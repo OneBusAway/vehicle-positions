@@ -194,6 +194,12 @@ they disagree. `early.js` is the one script in the head, because it has to
 run before a page is first drawn. Keep it small, and put anything that can
 wait in `app.js`.
 
+A page a tab has shown before arrives without its entrances: `early.js` marks
+it (`html[data-seen]`) from the list `app.js` keeps in `sessionStorage`. An
+entrance added to the stylesheet belongs in that rule too, unless it marks
+something that just happened, and `TestTravel_APageShownBeforeHasNoEntrances`
+fails until it is one or the other.
+
 Running behind a reverse proxy locally (rare, but if you're testing that
 path)? Set `TRUST_PROXY_HEADERS=true` so client-IP-based rate limiting and
 the session cookie's `Secure` flag look at `X-Forwarded-For` /

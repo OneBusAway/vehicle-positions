@@ -941,6 +941,9 @@
     .grow-x > i { animation: grow-x var(--t-move) var(--ease-enter) both; }
     .float-in { animation: rise-in var(--t-enter) var(--ease-enter) both; }
     .tone-in { animation: tone 1200ms var(--ease-enter) both; }
+    /* A page this tab has shown before (early.js marks it) arrives without these: a chart that has drawn
+       does not draw again when its page is opened a second time or refreshes itself. */
+    html[data-seen] :is(.rise > *, .pop, .draw-in, .grow-y > *, .grow-x > i) { animation: none; }
     /* A dialog, the search, the account menu and the map's vehicle list and card come in as transitions, from
        the starting style below. A transition carries on from where a thing is, so one closed while it arrives,
        or opened again while it leaves, never jumps. */

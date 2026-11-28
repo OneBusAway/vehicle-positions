@@ -201,3 +201,38 @@ func TestTravel_AThemeChangeKeepsNoNames(t *testing.T) {
 		assert.True(t, covered, "%s keeps its name through a theme change", selector)
 	}
 }
+
+// TestTravel_APageShownBeforeHasNoEntrances: the rows of a list rise and a
+// chart draws the first time a tab shows a page. A page it has shown before,
+// which the head script marks, arrives with none of that: Alerts and Feed
+// health refresh themselves, and would otherwise play it all again each time.
+// A new key's banner and a new row's tint mark something that just happened,
+// and still play.
+func TestTravel_APageShownBeforeHasNoEntrances(t *testing.T) {
+	wanted, always := whereMotionIsWanted(t, builtStylesheet(t))
+	assert.NotContains(t, always, "data-seen")
+	assert.Regexp(t, `html\[data-seen\] :is\([^{}]*\)\{animation:none\}`, wanted)
+	quiet := isList(t, wanted, "html[data-seen] ")
+
+	entrances := map[string]bool{}
+	for _, selector := range selectorsThatSet(wanted, regexp.MustCompile(`animation:[^;}]*\b(rise-in|pop-in|draw|grow-y|grow-x)\b`)) {
+		entrances[selector] = true
+	}
+	for _, once := range []string{".float-in", ".pic.play .chip-heard"} {
+		require.True(t, entrances[once], "%s is an entrance", once)
+		delete(entrances, once)
+		assert.False(t, slices.Contains(quiet, once), "%s still plays", once)
+	}
+	require.Len(t, entrances, 5, "rows, a chart's line, its last point, its bars and a share's bars")
+	for selector := range entrances {
+		assert.True(t, slices.Contains(quiet, selector), "%s plays again on a page shown before", selector)
+	}
+
+	// The pages that refresh themselves say so in a header, which the browser obeys with or without scripts.
+	ui := newTestAdminUI(t)
+	mux := http.NewServeMux()
+	registerAdminUI(mux, ui)
+	for _, path := range []string{"/admin/alerts", "/admin/health"} {
+		assert.NotEmpty(t, requestAdminPage(t, mux, path).Header().Get("Refresh"), path)
+	}
+}

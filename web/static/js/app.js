@@ -59,7 +59,8 @@
     $$('[popovertarget="account"]').forEach(function (b) { b.addEventListener("click", function () { location.href = "/admin/more"; }); });
   }
 
-  /* Numbers count to their value once, and from their old value when they change. */
+  /* Numbers count to their value once, and from their old value when they change. The values a page showed
+     are kept for the tab, so a page that is opened again, or refreshes itself, counts from what it showed. */
   var fmt = new Intl.NumberFormat("en");
   VT.setCount = function (el, to) {
     var from = Number(el.dataset.shown || 0);
@@ -73,7 +74,34 @@
       if (p < 1) el._raf = requestAnimationFrame(step); else el.dataset.shown = to;
     })(t0);
   };
-  $$(".count-up[data-count]").forEach(function (el) { VT.setCount(el, Number(el.dataset.count)); });
+  var here = location.pathname + location.search, seen = {}, counts = $$(".count-up[data-count]");
+  try { seen = JSON.parse(sessionStorage.getItem("seen")) || {}; } catch (e) {}
+  (seen[here] || []).forEach(function (n, i) { if (counts[i]) counts[i].dataset.shown = n; });
+  /* early.js reads this list before a page is drawn: one that is on it arrives without its entrances. The
+     thirty pages shown last are kept. */
+  delete seen[here];
+  seen[here] = counts.map(function (el) { return Number(el.dataset.count); });
+  if (Object.keys(seen).length > 30) delete seen[Object.keys(seen)[0]];
+  try { sessionStorage.setItem("seen", JSON.stringify(seen)); } catch (e) {}
+
+  /* A number counts, and a chart draws, when it is on the screen: one below the fold is held at its start
+     until it scrolls into view. */
+  var held = function (el) { return el.getAnimations ? el.getAnimations({ subtree: true }) : []; };
+  var inView = !reduce && window.IntersectionObserver && new IntersectionObserver(function (found) {
+    found.forEach(function (f) {
+      if (!f.isIntersecting) return;
+      inView.unobserve(f.target);
+      if (f.target.dataset.count) VT.setCount(f.target, Number(f.target.dataset.count));
+      else held(f.target).forEach(function (a) { a.play(); });
+    });
+  }, { threshold: 0.25 });
+  counts.concat($$(".chart, .grow-x")).forEach(function (el) {
+    var counted = !!el.dataset.count;
+    if (!inView || el.getBoundingClientRect().top < window.innerHeight) { if (counted) VT.setCount(el, Number(el.dataset.count)); return; }
+    if (counted) el.textContent = fmt.format(Number(el.dataset.shown || 0));
+    else held(el).forEach(function (a) { a.pause(); a.currentTime = 0; });
+    inView.observe(el);
+  });
 
   /* A chart's value under the pointer. The same numbers are in the page as text. */
   var tip = $("#tip");
