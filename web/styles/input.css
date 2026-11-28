@@ -60,21 +60,23 @@
   --shadow-2: 0 1px 2px rgb(31 31 31 / 0.16), 0 4px 14px rgb(31 31 31 / 0.12);
   --shadow-3: 0 2px 6px rgb(31 31 31 / 0.16), 0 12px 32px rgb(31 31 31 / 0.18);
 
-  --t-out: 90ms;
-  --t-in: 210ms;
-  --t-switch: 300ms;
-  --ease-emph: cubic-bezier(0.05, 0.7, 0.1, 1);
-  --ease-std: cubic-bezier(0.2, 0, 0, 1);
-  --spring: cubic-bezier(0.2, 0, 0, 1);
-  --spring-pop: cubic-bezier(0.2, 0, 0, 1);
+  /* Motion. A small change made often is short; a larger one takes longer and lands softly. */
+  --t-hover: 140ms;
+  --t-state: 220ms;
+  --t-enter: 340ms;
+  --t-exit: 200ms;
+  --t-page: 420ms;
+  --t-move: 520ms;
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --spring: var(--ease-enter);
   --rail: 232px;
 }
 
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
-    /* Material's springs as the apps use them (Motion.kt): spatial 0.9/700, and the bouncier 0.6/800 for small things landing. */
-    --spring: linear(0, 0.081, 0.248, 0.428, 0.588, 0.716, 0.813, 0.881, 0.928, 0.959, 0.978, 0.989, 0.996, 0.999, 1.001, 1.001, 1);
-    --spring-pop: linear(0, 0.112, 0.352, 0.611, 0.827, 0.976, 1.06, 1.092, 1.091, 1.071, 1.047, 1.024, 1.007, 0.997, 0.992, 0.991, 0.995, 0.999, 1);
+    /* A spring that comes to rest without a bounce, for what turns or lands: critically damped, sampled until it is still. */
+    --spring: linear(0, 0.11, 0.31, 0.503, 0.657, 0.771, 0.85, 0.904, 0.939, 0.962, 0.976, 0.985, 0.991, 0.994, 0.997, 0.998, 1);
   }
 }
 
@@ -197,23 +199,23 @@
   [hidden] { display: none !important; }
 }
 
-/* Page changes: the apps' shared axis (a 30 px slide under a 90 ms out, 210 ms in cross-fade). The rail and
-   top bar keep their names so they stay put. Browsers without cross-document view transitions just load. */
+/* Page changes: the page that leaves fades out while the one that comes fades in and rises 12 px into place.
+   The rail and top bar keep their names so they stay put. Browsers without cross-document view transitions
+   just load. */
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
   .rail { view-transition-name: rail; }
   .topbar { view-transition-name: topbar; }
   .tabbar { view-transition-name: tabbar; }
   .page { view-transition-name: page; }
-  ::view-transition-old(page) { animation: var(--t-out) linear both vt-fade-out, var(--t-switch) var(--ease-emph) both vt-slide-out; }
-  ::view-transition-new(page) { animation: var(--t-in) linear var(--t-out) both vt-fade-in, var(--t-switch) var(--ease-emph) both vt-slide-in; }
-  ::view-transition-group(rail), ::view-transition-group(topbar), ::view-transition-group(tabbar) { animation-duration: var(--t-in); }
+  ::view-transition-old(page) { animation: calc(var(--t-page) * 0.45) linear both vt-fade-out; }
+  ::view-transition-new(page) { animation: calc(var(--t-page) * 0.6) linear calc(var(--t-page) * 0.2) both vt-fade-in, var(--t-page) var(--ease-enter) both vt-rise; }
+  ::view-transition-group(rail), ::view-transition-group(topbar), ::view-transition-group(tabbar) { animation-duration: var(--t-state); }
 }
 @keyframes vt-fade-out { to { opacity: 0; } }
 @keyframes vt-fade-in { from { opacity: 0; } }
-@keyframes vt-slide-out { to { transform: translateX(-30px); } }
-@keyframes vt-slide-in { from { transform: translateX(30px); } }
-@keyframes rise-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes vt-rise { from { transform: translateY(12px); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(12px); } }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes pop-in { from { opacity: 0; transform: scale(0.5); } }
 @keyframes ring-out { from { opacity: 0.55; transform: scale(0.55); } to { opacity: 0; transform: scale(2.7); } }
@@ -253,7 +255,7 @@
   .pic .n { display: inline-grid; }
   .pic .n b { grid-area: 1 / 1; font-weight: 500; }
   @media (prefers-reduced-motion: no-preference) {
-    .pic.play .veh { animation: pic-glide 2400ms var(--ease-emph) 500ms both; }
+    .pic.play .veh { animation: pic-glide 2400ms var(--ease-enter) 500ms both; }
     .pic.play .disc { animation: pic-live 300ms linear 500ms both; }
     .pic.play .ring.go { animation: ring-out 1500ms ease-out both; }
     .pic.play .ring.g1 { animation-delay: 500ms; }
@@ -261,7 +263,7 @@
     .pic.play .ring.g3 { animation-delay: 1500ms; }
     .pic.play .ring.still1, .pic.play .ring.still2 { animation: fade-in 400ms linear 3400ms backwards; }
     .pic.play .riders { animation: pic-lit 300ms linear 1200ms both; }
-    .pic.play .chip-heard { animation: rise-in 350ms var(--ease-emph) 1500ms both; }
+    .pic.play .chip-heard { animation: rise-in 350ms var(--ease-enter) 1500ms both; }
     .pic.play .n b:nth-child(1) { animation: pic-n1 1ms linear 2200ms forwards; }
     .pic.play .n b:nth-child(2) { opacity: 0; animation: pic-n2 700ms steps(1) 2200ms forwards; }
     .pic.play .n b:nth-child(3) { opacity: 0; animation: pic-n3 1ms linear 2900ms forwards; }
@@ -403,7 +405,7 @@
   .an-table > summary { cursor: pointer; border-top: 0; color: var(--primary); font-weight: 500; }
   .an-table > .table-wrap { max-height: 260px; }
   .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-bottom: 1px solid var(--line); }
-  .metric { display: flex; flex-direction: column; gap: 2px; padding: 14px 18px; background: var(--bg); color: var(--ink); position: relative; border-right: 1px solid var(--line); transition: background-color var(--t-out) linear; }
+  .metric { display: flex; flex-direction: column; gap: 2px; padding: 14px 18px; background: var(--bg); color: var(--ink); position: relative; border-right: 1px solid var(--line); transition: background-color var(--t-hover) ease-out; }
   .metric:hover { background: var(--surface-2); text-decoration: none; }
   .metric[aria-current="true"] { background: var(--surface); }
   .metric[aria-current="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--primary); }
@@ -474,7 +476,7 @@
   form.card > * { min-width: 0; }
   .drop input { max-width: 100%; font: inherit; color: var(--ink-2); }
   .drop input::file-selector-button { height: 36px; margin-right: 12px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--selected); color: var(--on-selected); font: 500 14px/20px var(--font-sans); cursor: pointer; }
-  .drop { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 28px 20px; border-radius: 16px; border: 2px dashed var(--line-strong); background: var(--surface-2); text-align: center; cursor: pointer; transition: border-color var(--t-out) linear, background-color var(--t-out) linear; }
+  .drop { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 28px 20px; border-radius: 16px; border: 2px dashed var(--line-strong); background: var(--surface-2); text-align: center; cursor: pointer; transition: border-color var(--t-hover) ease-out, background-color var(--t-hover) ease-out; }
   .drop:hover, .drop.over { border-color: var(--primary); background: var(--ok-soft); }
 
   /* Driver setup: the ticket. It is paper, so it stays light in dark mode. */
@@ -559,7 +561,7 @@
   .rail-item {
     position: relative; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px;
     border-radius: 20px; color: var(--ink-2); font: 500 14px/20px var(--font-sans); white-space: nowrap;
-    transition: background-color var(--t-out) linear;
+    transition: background-color var(--t-hover) ease-out;
   }
   .rail-item:hover { background: var(--surface-2); text-decoration: none; }
   .rail-item[aria-current="page"] { background: var(--selected); color: var(--on-selected); }
@@ -602,15 +604,15 @@
   .pulse-mark circle { fill: currentColor; }
   .pulse[data-state="stale"] .pulse-mark, .pulse[data-state="idle"] .pulse-mark { color: var(--nodata); }
   .pulse[data-state="stale"] .pulse-age { color: var(--warn-text); font-weight: 500; }
-  .pulse.beat .arc-1 { animation: fade-in 300ms var(--ease-std) both; }
-  .pulse.beat .arc-2 { animation: fade-in 300ms 120ms var(--ease-std) both; }
+  .pulse.beat .arc-1 { animation: fade-in 300ms var(--ease-enter) both; }
+  .pulse.beat .arc-2 { animation: fade-in 300ms 120ms var(--ease-enter) both; }
 
   /* Buttons */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 18px;
     border: 0; border-radius: 20px; font: 500 14px/20px var(--font-sans); white-space: nowrap; cursor: pointer;
     background: transparent; color: var(--primary); text-decoration: none;
-    transition: background-color var(--t-out) linear, box-shadow var(--t-out) linear, transform var(--t-out) linear;
+    transition: background-color var(--t-hover) ease-out, box-shadow var(--t-hover) ease-out, transform var(--t-hover) ease-out;
   }
   .btn:hover { text-decoration: none; background: color-mix(in srgb, var(--primary) 8%, transparent); }
   .btn:active { transform: scale(0.98); }
@@ -620,7 +622,7 @@
   .going { background-image: linear-gradient(var(--pressed), var(--pressed)); }
   html.waiting::after { content: ""; position: fixed; z-index: 700; left: 0; top: 0; width: 100%; height: 3px; background: var(--primary); transform-origin: 0 50%; transform: scaleX(0); animation: wait-shown 1ms linear 150ms both; }
   @media (prefers-reduced-motion: no-preference) {
-    html.waiting::after { animation: wait-line 8s var(--ease-emph) 150ms both; }
+    html.waiting::after { animation: wait-line 8s var(--ease-enter) 150ms both; }
   }
   .btn-primary { background: var(--primary); color: var(--on-primary); }
   .btn-primary:hover { background: color-mix(in srgb, var(--primary) 90%, var(--ink)); box-shadow: var(--shadow-1); }
@@ -634,14 +636,14 @@
   .btn-danger-fill:hover { background: color-mix(in srgb, var(--error) 88%, var(--ink)); }
   .btn-sm { height: 32px; padding: 0 12px; border-radius: 16px; font-size: 13px; }
   .btn[disabled], .btn[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
-  .icon-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 20px; background: transparent; color: var(--ink-2); cursor: pointer; position: relative; flex: none; transition: background-color var(--t-out) linear; }
+  .icon-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 20px; background: transparent; color: var(--ink-2); cursor: pointer; position: relative; flex: none; transition: background-color var(--t-hover) ease-out; }
   .icon-btn:hover { background: var(--surface-2); }
   .count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: var(--surface); font: 600 11px/1 var(--font-sans); }
   .icon-btn .count { position: absolute; right: 2px; top: 2px; }
   .avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--selected); color: var(--on-selected); font: 500 13px/1 var(--font-sans); flex: none; }
   button.avatar { border: 0; cursor: pointer; }
   .avatar.admin { background: var(--primary-container); color: var(--on-primary-container); }
-  .account-menu { position: fixed; inset: 60px 16px auto auto; margin: 0; padding: 8px; border: 0; width: 240px; color: var(--ink); }
+  .account-menu { position: fixed; inset: 60px 16px auto auto; margin: 0; padding: 8px; border: 0; width: 240px; color: var(--ink); transform-origin: 100% 0; }
   .account-who { padding: 8px 12px 10px; }
   .theme-mark { width: 18px; height: 18px; margin: 1px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 2px currentColor; background: linear-gradient(90deg, currentColor 50%, transparent 0); }
   .theme-mark-lg { width: 20px; height: 20px; margin: 2px; }
@@ -680,7 +682,7 @@
   .num, .table td, .tile-value, .age, .pulse, .count, .kv dd, .chart text, .chart-x, .pager, .chip .n { font-variant-numeric: tabular-nums; }
 
   /* Stat tile */
-  .tile { display: flex; flex-direction: column; gap: 2px; padding: 16px 18px; min-height: 152px; color: var(--ink); transition: border-color var(--t-out) linear, box-shadow var(--t-out) linear; }
+  .tile { display: flex; flex-direction: column; gap: 2px; padding: 16px 18px; min-height: 152px; color: var(--ink); transition: border-color var(--t-hover) ease-out, box-shadow var(--t-hover) ease-out; }
   a.tile:hover { text-decoration: none; border-color: var(--line-strong); box-shadow: var(--shadow-1); }
   .tile-label { display: flex; align-items: center; gap: 6px; font: 500 13px/20px var(--font-sans); color: var(--ink-2); }
   .tile-label .icon { margin-left: auto; color: var(--ink-3); }
@@ -706,7 +708,7 @@
   .dot-off { background: var(--nodata); }
   .route { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 6px; background: var(--nodata-fill); color: #fff; font: 600 12px/1 var(--font-sans); flex: none; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12); }
   .route-lg { min-width: 40px; height: 40px; border-radius: 10px; font-size: 20px; padding: 0 8px; }
-  .chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 12px; border: 0; border-radius: 18px; background: var(--surface); color: var(--ink); font: 500 13px/20px var(--font-sans); white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color var(--t-out) linear; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 12px; border: 0; border-radius: 18px; background: var(--surface); color: var(--ink); font: 500 13px/20px var(--font-sans); white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color var(--t-state) var(--ease-enter), color var(--t-state) var(--ease-enter), box-shadow var(--t-state) var(--ease-enter); }
   .chip:hover { background: var(--surface-2); text-decoration: none; }
   .chip[aria-pressed="true"], .chip[aria-current="true"] { background: var(--selected); color: var(--on-selected); box-shadow: none; }
   .chip .n { font-weight: 400; color: var(--ink-3); }
@@ -718,7 +720,7 @@
   .input, .select {
     height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--surface); color: var(--ink);
     font: 400 15px/20px var(--font-sans); box-shadow: inset 0 0 0 1px var(--outline); width: 100%;
-    transition: box-shadow var(--t-out) linear;
+    transition: box-shadow var(--t-hover) ease-out;
   }
   .input::placeholder { color: var(--ink-3); }
   .input:hover, .select:hover { box-shadow: inset 0 0 0 1px var(--ink); }
@@ -728,7 +730,7 @@
   .input-sm { height: 36px; font-size: 14px; border-radius: 18px; padding: 0 14px; box-shadow: inset 0 0 0 1px var(--line-strong); }
   .help { font-size: 13px; line-height: 18px; color: var(--ink-3); }
   .field-error { display: flex; gap: 6px; align-items: flex-start; font: 500 13px/18px var(--font-sans); color: var(--error); }
-  .search { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 7px 0 12px; border: 0; border-radius: 18px; background: var(--surface-2); color: var(--ink-3); font: 400 14px/20px var(--font-sans); cursor: text; width: 100%; max-width: 420px; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; transition: background-color var(--t-out) linear; }
+  .search { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 7px 0 12px; border: 0; border-radius: 18px; background: var(--surface-2); color: var(--ink-3); font: 400 14px/20px var(--font-sans); cursor: text; width: 100%; max-width: 420px; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; transition: background-color var(--t-hover) ease-out; }
   .search:hover { background: var(--surface-3); }
   .search-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .banner { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: 12px; background: var(--surface-2); color: var(--ink); font-size: 14px; line-height: 20px; }
@@ -748,7 +750,7 @@
   .table th { position: sticky; top: 0; z-index: 1; text-align: left; white-space: nowrap; height: 40px; padding: 0 18px; font: 500 12px/16px var(--font-sans); color: var(--ink-3); background: var(--surface); border-bottom: 1px solid var(--line); }
   .table td { height: 52px; padding: 6px 18px; border-bottom: 1px solid var(--line); vertical-align: middle; }
   .table tr:last-child td { border-bottom: 0; }
-  .table tbody tr { transition: background-color var(--t-out) linear; }
+  .table tbody tr { transition: background-color var(--t-hover) ease-out; }
   .table tbody tr:hover { background: var(--surface-2); }
   .table .nowrap { white-space: nowrap; }
   .actions .btn { min-width: 76px; }
@@ -760,7 +762,7 @@
   .actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
   .pager { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
   .seg { display: inline-flex; padding: 3px; border-radius: 20px; background: var(--surface-2); gap: 2px; }
-  .seg > * { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: transparent; color: var(--ink-2); font: 500 13px/18px var(--font-sans); cursor: pointer; white-space: nowrap; }
+  .seg > * { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: transparent; color: var(--ink-2); font: 500 13px/18px var(--font-sans); cursor: pointer; white-space: nowrap; transition: background-color var(--t-state) var(--ease-enter), color var(--t-state) var(--ease-enter), box-shadow var(--t-state) var(--ease-enter); }
   .seg > *:hover { text-decoration: none; color: var(--ink); }
   .seg > [aria-pressed="true"], .seg > [aria-current="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
 
@@ -815,7 +817,7 @@
   .chart .bar-warn { fill: var(--warn); }
   .chart .pt { fill: var(--surface); stroke: var(--tone, var(--chart-1)); stroke-width: 2; }
   .chart .hit { fill: transparent; }
-  .tip { position: absolute; z-index: 40; pointer-events: none; padding: 8px 10px; border-radius: 8px; background: var(--problem); color: var(--on-problem); font: 400 12px/16px var(--font-sans); box-shadow: var(--shadow-2); white-space: nowrap; opacity: 0; transition: opacity var(--t-out) linear; }
+  .tip { position: absolute; z-index: 40; pointer-events: none; padding: 8px 10px; border-radius: 8px; background: var(--problem); color: var(--on-problem); font: 400 12px/16px var(--font-sans); box-shadow: var(--shadow-2); white-space: nowrap; opacity: 0; transition: opacity var(--t-state) var(--ease-enter); }
   .tip b { font-weight: 500; display: block; }
   .tip.show { opacity: 1; }
 
@@ -845,7 +847,7 @@
   .list-group { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 16px; font: 500 13px/20px var(--font-sans); color: var(--ink-2); border: 0; border-top: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 1; text-align: left; }
   button.list-group { cursor: pointer; }
   button.list-group:hover { background: var(--surface-2); }
-  button.list-group .icon { transition: transform var(--t-switch) var(--ease-emph); }
+  button.list-group .icon { transition: transform var(--t-move) var(--spring); }
   button.list-group[aria-expanded="true"] .icon { transform: rotate(180deg); }
   .list-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 16px 4px 46px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
   .list-row:hover { background: var(--surface-2); }
@@ -875,7 +877,7 @@
   .kv dt { font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .kv dd { margin: 0; font: 500 14px/20px var(--font-sans); }
   .veh-marker { position: relative; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--veh-fill); border: 2.5px solid var(--map-vehicle-edge); box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 2px 6px rgb(0 0 0 / 0.22); }
-  .veh-marker svg { width: 16px; height: 16px; fill: var(--veh-ink); transition: transform var(--t-switch) var(--ease-emph); }
+  .veh-marker svg { width: 16px; height: 16px; fill: var(--veh-ink); transition: transform var(--t-move) var(--spring); }
   .veh-marker.no-bearing svg { display: none; }
   .veh-marker.no-bearing::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--veh-ink); }
   .veh-marker.quiet svg { fill: #fff; }
@@ -915,20 +917,42 @@
   /* Motion helpers. Everything plays once, from a visible resting state, and only moves transform and opacity. */
   .count-up { display: inline-block; }
   @media (prefers-reduced-motion: no-preference) {
-    .rise > * { animation: rise-in 350ms var(--ease-emph) both; }
+    .rise > * { animation: rise-in var(--t-enter) var(--ease-enter) both; }
     .rise > *:nth-child(2) { animation-delay: 40ms; }
     .rise > *:nth-child(3) { animation-delay: 80ms; }
     .rise > *:nth-child(4) { animation-delay: 120ms; }
     .rise > *:nth-child(5) { animation-delay: 160ms; }
     .rise > *:nth-child(n + 6) { animation-delay: 200ms; }
-    .pop { animation: pop-in 450ms var(--spring-pop) both; }
-    .draw-in { stroke-dasharray: 1; animation: draw 700ms var(--ease-emph) both; }
-    .grow-y > * { transform-box: fill-box; transform-origin: bottom; animation: grow-y 500ms var(--ease-emph) both; }
-    .grow-x > i { animation: grow-x 500ms var(--ease-emph) both; }
-    .float-in { animation: rise-in var(--t-switch) var(--ease-emph) both; }
-    .tone-in { animation: tone 1200ms var(--ease-std) both; }
-    dialog.dialog[open], dialog.palette[open] { animation: rise-in var(--t-in) var(--ease-emph) both; }
-    dialog[open]::backdrop { animation: fade-in var(--t-in) linear both; }
+    .pop { animation: pop-in var(--t-move) var(--spring) both; }
+    .draw-in { stroke-dasharray: 1; animation: draw 700ms var(--ease-enter) both; }
+    .grow-y > * { transform-box: fill-box; transform-origin: bottom; animation: grow-y var(--t-move) var(--ease-enter) both; }
+    .grow-x > i { animation: grow-x var(--t-move) var(--ease-enter) both; }
+    .float-in { animation: rise-in var(--t-enter) var(--ease-enter) both; }
+    .tone-in { animation: tone 1200ms var(--ease-enter) both; }
+    /* A dialog, the search, the account menu and the map's vehicle list and card come in as transitions, from
+       the starting style below. A transition carries on from where a thing is, so one closed while it arrives,
+       or opened again while it leaves, never jumps. */
+    dialog.dialog[open], dialog.palette[open], .account-menu:popover-open, .map-list, .map-detail { transition: opacity var(--t-enter) var(--ease-enter), transform var(--t-enter) var(--ease-enter); }
+    dialog[open]::backdrop { transition: opacity var(--t-enter) linear; }
+    @starting-style {
+      dialog.dialog[open], dialog.palette[open] { opacity: 0; transform: translateY(12px) scale(0.98); }
+      dialog[open]::backdrop { opacity: 0; }
+      .account-menu:popover-open { opacity: 0; transform: translateY(-8px) scale(0.98); }
+      .map-list, .map-detail { opacity: 0; transform: translateY(12px); }
+    }
+    /* What comes in also goes out. A message, the vehicle list and the vehicle card are hidden with the hidden
+       attribute, and stay drawn for the time it takes them to fade. */
+    .toast[hidden], .map-list[hidden], .map-detail[hidden] { transition: opacity var(--t-exit) var(--ease-exit), transform var(--t-exit) var(--ease-exit), display var(--t-exit) allow-discrete; }
+    .toast[hidden] { opacity: 0; transform: translate(-50%, 8px); }
+    .map-list[hidden], .map-detail[hidden] { opacity: 0; transform: translateY(8px); pointer-events: none; }
+    /* A dialog, the search and the account menu are drawn over the page, and only a browser with the overlay
+       property keeps them there while they leave. Any other closes them at once, as before. */
+    @supports (overlay: auto) {
+      dialog.dialog:not([open]), dialog.palette:not([open]), .account-menu:not(:popover-open) { transition: opacity var(--t-exit) var(--ease-exit), transform var(--t-exit) var(--ease-exit), overlay var(--t-exit) allow-discrete, display var(--t-exit) allow-discrete; }
+      dialog.dialog:not([open]), dialog.palette:not([open]) { opacity: 0; transform: translateY(6px) scale(0.98); }
+      .account-menu:not(:popover-open) { opacity: 0; transform: translateY(-6px) scale(0.98); }
+      dialog:not([open])::backdrop { opacity: 0; transition: opacity var(--t-exit) linear, overlay var(--t-exit) allow-discrete, display var(--t-exit) allow-discrete; }
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .leaflet-container .leaflet-marker-icon.veh-icon, .veh-marker svg, .the-line .veh { transition: none !important; }
