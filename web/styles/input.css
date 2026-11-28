@@ -56,6 +56,7 @@
   --veh-ink: #ffffff;
   --scrim: rgb(0 0 0 / 0.4);
   --pressed: rgb(31 31 31 / 0.1);
+  --bar-shade: rgb(31 31 31 / 0.1);
   --shadow-1: 0 1px 2px rgb(31 31 31 / 0.1), 0 1px 3px rgb(31 31 31 / 0.08);
   --shadow-2: 0 1px 2px rgb(31 31 31 / 0.16), 0 4px 14px rgb(31 31 31 / 0.12);
   --shadow-3: 0 2px 6px rgb(31 31 31 / 0.16), 0 12px 32px rgb(31 31 31 / 0.18);
@@ -119,6 +120,7 @@
     --veh-ink: #1f1f1f;
     --scrim: rgb(0 0 0 / 0.6);
     --pressed: rgb(255 255 255 / 0.12);
+    --bar-shade: rgb(0 0 0 / 0.4);
     --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5);
     --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.55), 0 6px 18px rgb(0 0 0 / 0.5);
     --shadow-3: 0 2px 6px rgb(0 0 0 / 0.6), 0 16px 40px rgb(0 0 0 / 0.6);
@@ -162,6 +164,7 @@
   --veh-ink: #1f1f1f;
   --scrim: rgb(0 0 0 / 0.6);
   --pressed: rgb(255 255 255 / 0.12);
+  --bar-shade: rgb(0 0 0 / 0.4);
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5);
   --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.55), 0 6px 18px rgb(0 0 0 / 0.5);
   --shadow-3: 0 2px 6px rgb(0 0 0 / 0.6), 0 16px 40px rgb(0 0 0 / 0.6);
@@ -235,6 +238,7 @@
 @keyframes tone { from { background-color: var(--selected); } }
 @keyframes wait-line { to { transform: scaleX(0.9); } }
 @keyframes wait-shown { to { transform: none; } }
+@keyframes bar-shadow { to { opacity: 1; } }
 
 /* Rules one page owns. They come before the shared components, so a component wins a tie. */
 @layer components {
@@ -593,6 +597,10 @@
     position: fixed; inset: 0 0 auto var(--rail); height: 56px; z-index: 20;
     display: flex; align-items: center; gap: 16px; padding: 0 20px 0 24px;
     background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  /* The bar gains a shadow as the page scrolls under it, where the browser can tie one to the scroll. */
+  @supports (animation-timeline: scroll()) {
+    .topbar::after { content: ""; position: absolute; inset: 100% 0 auto; height: 8px; pointer-events: none; background: linear-gradient(var(--bar-shade), transparent); opacity: 0; animation: bar-shadow linear both; animation-timeline: scroll(root); animation-range: 0 32px; }
   }
   .topbar-title { font: 500 18px/24px var(--font-sans); white-space: nowrap; }
   .main { padding: 56px 0 0 var(--rail); min-height: 100vh; min-height: 100dvh; }

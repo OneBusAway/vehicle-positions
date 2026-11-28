@@ -236,3 +236,23 @@ func TestTravel_APageShownBeforeHasNoEntrances(t *testing.T) {
 		assert.NotEmpty(t, requestAdminPage(t, mux, path).Header().Get("Refresh"), path)
 	}
 }
+
+// TestTravel_TheBarsShadowFollowsTheScroll: the bar on top gains its shadow as
+// the page scrolls under it. The shadow is tied to the scroll position, not to
+// a clock, so it is only there for a browser that can tie it, and it changes
+// opacity alone.
+func TestTravel_TheBarsShadowFollowsTheScroll(t *testing.T) {
+	css := builtStylesheet(t)
+	tied := regexp.MustCompile(`@supports \(animation-timeline:scroll\(\)\)\{((?:[^{}]*\{[^{}]*\})*)\}`).FindStringSubmatch(css)
+	require.NotNil(t, tied)
+	shadow := ruleBody(t, "}"+tied[1], ".topbar:after")
+	assert.Contains(t, shadow, "animation-timeline:scroll(root)")
+	assert.Contains(t, shadow, "opacity:0", "no shadow until the page has scrolled")
+	assert.Contains(t, shadow, "pointer-events:none")
+	assert.Regexp(t, `animation:[^;}]*\bbar-shadow\b`, shadow)
+	assert.Contains(t, css, "@keyframes bar-shadow{to{opacity:1}}")
+	assert.NotContains(t, strings.Replace(css, tied[0], "", 1), "animation-timeline", "nothing outside the check asks for a scroll timeline")
+	// Drawn with a tint that is set for light and for both ways to dark.
+	assert.Contains(t, shadow, "var(--bar-shade)")
+	assert.Len(t, regexp.MustCompile(`--bar-shade:#[0-9a-f]{4,8}`).FindAllString(css, -1), 3)
+}
