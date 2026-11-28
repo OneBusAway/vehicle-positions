@@ -9,7 +9,7 @@
   <div style="flex:1;min-width:280px">
     <a class="back" href="/admin/trips">{{template "icon-sm" "arrow_back"}}All trips</a>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      {{template "route-badge-lg" .Route}}
+      {{if .Route.Name}}<span data-landing="mark">{{template "route-badge-lg" .Route}}</span>{{end}}
       <div>
         <h2 class="h1 trip-title">{{.VehicleLabel}} {{if .Active}}<span class="pill pill-ok">Running</span>{{else if eq .Status "completed"}}<span class="pill">Completed</span>{{else}}<span class="pill">{{.Status}}</span>{{end}}{{with .LastStop}}{{if eq .Tone "on-time"}}<span class="pill pill-ok">On time at the last stop</span>{{else if eq .Tone "early"}}<span class="pill pill-early">{{.Text}} at the last stop</span>{{else if eq .Tone "late"}}<span class="pill pill-late">{{.Text}} at the last stop</span>{{end}}{{end}}</h2>
         <p class="lede" style="margin:0">{{with .RouteLine}}{{.}}. {{end}}Times are {{.Timezone}} time.</p>

@@ -200,16 +200,22 @@
 }
 
 /* Page changes: the page that leaves fades out while the one that comes fades in and rises 12 px into place.
-   The rail and top bar keep their names so they stay put. Browsers without cross-document view transitions
-   just load. */
+   The rail and top bar keep their names so they stay put. What a list's row and the page it opens share, a
+   vehicle's or a driver's name or a trip's route, travels from one to the other: the page's heading has the
+   name here, and early.js gives it to the one row for the change. Reached some other way, so that only one
+   side has it, it comes and goes as the page does. Browsers without cross-document view transitions just
+   load. */
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
   .rail { view-transition-name: rail; }
   .topbar { view-transition-name: topbar; }
   .tabbar { view-transition-name: tabbar; }
   .page { view-transition-name: page; }
-  ::view-transition-old(page) { animation: calc(var(--t-page) * 0.45) linear both vt-fade-out; }
-  ::view-transition-new(page) { animation: calc(var(--t-page) * 0.6) linear calc(var(--t-page) * 0.2) both vt-fade-in, var(--t-page) var(--ease-enter) both vt-rise; }
+  [data-landing="subject"] { view-transition-name: subject; }
+  [data-landing="mark"] { view-transition-name: mark; }
+  ::view-transition-old(page), ::view-transition-old(subject):only-child, ::view-transition-old(mark):only-child { animation: calc(var(--t-page) * 0.45) linear both vt-fade-out; }
+  ::view-transition-new(page), ::view-transition-new(subject):only-child, ::view-transition-new(mark):only-child { animation: calc(var(--t-page) * 0.6) linear calc(var(--t-page) * 0.2) both vt-fade-in, var(--t-page) var(--ease-enter) both vt-rise; }
+  ::view-transition-group(subject), ::view-transition-group(mark) { animation-duration: var(--t-page); animation-timing-function: var(--ease-enter); }
   ::view-transition-group(rail), ::view-transition-group(topbar), ::view-transition-group(tabbar) { animation-duration: var(--t-state); }
 }
 @keyframes vt-fade-out { to { opacity: 0; } }
@@ -759,6 +765,9 @@
   .table .sub { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .table-dense td { height: 44px; }
   .row-link { color: var(--ink); font-weight: 500; }
+  /* What travels between a row and its page is a box of its own, as wide as its words. */
+  :where([data-travel], [data-landing]) { display: inline-block; }
+  .row-link.clip[data-travel] { width: fit-content; max-width: 100%; }
   .actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
   .pager { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
   .seg { display: inline-flex; padding: 3px; border-radius: 20px; background: var(--surface-2); gap: 2px; }

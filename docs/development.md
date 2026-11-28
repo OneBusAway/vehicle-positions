@@ -184,6 +184,16 @@ keyframes: Chrome starts no transition on a property that a keyframe
 animation has been holding, so it would vanish when closed
 (`TestMotion_NothingThatLeavesIsHeldByKeyframes`).
 
+A row in a list can travel to the heading of the page it opens, and back on
+Back. Mark what travels with `data-travel="subject"`, inside the same `<tr>`
+as the row's `a.row-link`, and mark the same thing on the page it opens with
+`data-landing="subject"`. `mark` is a second name, used for a trip's route.
+`web/static/js/early.js` gives the row the name for the page change, and
+`TestTravel_ARowAndItsPageMarkTheSameThing` renders both pages and fails when
+they disagree. `early.js` is the one script in the head, because it has to
+run before a page is first drawn. Keep it small, and put anything that can
+wait in `app.js`.
+
 Running behind a reverse proxy locally (rare, but if you're testing that
 path)? Set `TRUST_PROXY_HEADERS=true` so client-IP-based rate limiting and
 the session cookie's `Secure` flag look at `X-Forwarded-For` /

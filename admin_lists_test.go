@@ -186,14 +186,14 @@ func TestVehicleEditPage_Actions(t *testing.T) {
 
 	active := getAdminPage(t, mux, "/admin/vehicles/bus-1/edit")
 	assert.Contains(t, active, `<h1 class="topbar-title">Edit vehicle</h1>`)
-	assert.Contains(t, active, `<h2 class="h1">Bus One</h2>`)
+	assert.Contains(t, active, `<h2 class="h1"><span data-landing="subject">Bus One</span></h2>`)
 	assert.Contains(t, active, `value="bus-1" readonly`)
 	assert.Contains(t, active, `<form method="post" action="/admin/vehicles/bus-1/deactivate" data-confirm="Deactivate this vehicle?" data-confirm-text="Bus One leaves the map at once`)
 	assert.Contains(t, active, `href="/api/v1/admin/vehicles/bus-1/locations?format=csv&amp;limit=1000"`)
 	assert.NotContains(t, active, "/activate")
 
 	inactive := getAdminPage(t, mux, "/admin/vehicles/bus-2/edit")
-	assert.Contains(t, inactive, `<h2 class="h1">bus-2</h2>`, "a vehicle with no label goes by its id")
+	assert.Contains(t, inactive, `<h2 class="h1"><span data-landing="subject">bus-2</span></h2>`, "a vehicle with no label goes by its id")
 	assert.Contains(t, inactive, `<form method="post" action="/admin/vehicles/bus-2/activate">`)
 	assert.NotContains(t, inactive, "/deactivate")
 }
@@ -296,7 +296,7 @@ func TestUserEditPage_Actions(t *testing.T) {
 
 	driver := getAdminPage(t, mux, "/admin/users/2/edit")
 	assert.Contains(t, driver, `<h1 class="topbar-title">Edit user</h1>`)
-	assert.Contains(t, driver, `<h2 class="h1">Dana Driver</h2>`)
+	assert.Contains(t, driver, `<h2 class="h1"><span data-landing="subject">Dana Driver</span></h2>`)
 	assert.Contains(t, driver, `<a class="btn btn-tonal" href="/admin/driver-setup?user=2">`)
 	assert.Contains(t, driver, `action="/admin/users/2/deactivate" data-confirm="Deactivate this account?"`)
 	assert.Contains(t, driver, "No vehicles assigned.")

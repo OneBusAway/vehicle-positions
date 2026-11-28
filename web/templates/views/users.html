@@ -29,7 +29,7 @@
       <tbody>
         {{range .Users}}
         <tr>
-          <td><div class="who"><span class="avatar{{if eq .Role "admin"}} admin{{end}}" aria-hidden="true">{{.Initials}}</span><span style="min-width:0"><a class="row-link" href="/admin/users/{{.ID}}/edit">{{.Name}}</a><span class="sub clip" style="max-width:280px">{{.Email}}</span></span></div></td>
+          <td><div class="who"><span class="avatar{{if eq .Role "admin"}} admin{{end}}" aria-hidden="true">{{.Initials}}</span><span style="min-width:0"><a class="row-link" href="/admin/users/{{.ID}}/edit" data-travel="subject">{{.Name}}</a><span class="sub clip" style="max-width:280px">{{.Email}}</span></span></div></td>
           <td class="c-side nowrap">{{if eq .Role "admin"}}<span class="pill plain">Admin</span>{{else if eq .Role "viewer"}}<span class="muted">Viewer</span>{{else}}<span class="muted">Driver</span>{{end}}</td>
           <td{{if .Active}} class="hide-phone"{{end}}>{{if .Active}}<span class="muted">Active</span>{{else}}<span class="pill plain">Deactivated</span>{{end}}</td>
           {{if eq .Role "driver"}}<td class="num nowrap" data-label="May drive">{{.MayDrive}}</td>{{else}}<td class="hide-phone"></td>{{end}}

@@ -4,7 +4,7 @@
   <div class="page-head">
     <div class="page-head-main">
       <a class="back" href="/admin/vehicles">{{template "icon-sm" "arrow_back"}}Vehicles</a>
-      <h2 class="h1">{{if .IsEdit}}{{.Name}}{{else}}New vehicle{{end}}</h2>
+      <h2 class="h1">{{if .IsEdit}}<span data-landing="subject">{{.Name}}</span>{{else}}New vehicle{{end}}</h2>
       <p class="lede">{{if and .IsEdit $.Shell.ReadOnly}}The vehicle as drivers and the feed know it.{{else if .IsEdit}}Update this vehicle's label and agency tag.{{else}}Register a vehicle so a driver can pick it.{{end}}</p>
     </div>
     {{if .Active}}
