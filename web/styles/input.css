@@ -217,6 +217,9 @@
   ::view-transition-new(page), ::view-transition-new(subject):only-child, ::view-transition-new(mark):only-child { animation: calc(var(--t-page) * 0.6) linear calc(var(--t-page) * 0.2) both vt-fade-in, var(--t-page) var(--ease-enter) both vt-rise; }
   ::view-transition-group(subject), ::view-transition-group(mark) { animation-duration: var(--t-page); animation-timing-function: var(--ease-enter); }
   ::view-transition-group(rail), ::view-transition-group(topbar), ::view-transition-group(tabbar) { animation-duration: var(--t-state); }
+  /* Light to dark: the window cross-fades as one picture, so for that change nothing keeps a name. */
+  html.theming :is(.rail, .topbar, .tabbar, .page, [data-landing]) { view-transition-name: none; }
+  html.theming::view-transition-old(root), html.theming::view-transition-new(root) { animation-duration: var(--t-enter); }
 }
 @keyframes vt-fade-out { to { opacity: 0; } }
 @keyframes vt-fade-in { from { opacity: 0; } }

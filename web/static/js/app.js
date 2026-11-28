@@ -36,13 +36,20 @@
     });
   });
 
-  /* Light or dark: the system setting until someone picks one here. */
+  /* Light or dark: the system setting until someone picks one here. Where the browser can, and motion is
+     wanted, the window cross-fades from one to the other as a single picture. */
   $$("[data-theme-toggle]").forEach(function (b) {
     b.addEventListener("click", function () {
       var root = document.documentElement;
-      var dark = root.dataset.theme ? root.dataset.theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-      root.dataset.theme = dark ? "light" : "dark";
-      store.set("theme", root.dataset.theme);
+      var flip = function () {
+        var dark = root.dataset.theme ? root.dataset.theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        root.dataset.theme = dark ? "light" : "dark";
+        store.set("theme", root.dataset.theme);
+      };
+      if (reduce || !document.startViewTransition) { flip(); return; }
+      var done = function () { root.classList.remove("theming"); };
+      root.classList.add("theming");
+      document.startViewTransition(flip).finished.then(done, done);
     });
   });
 

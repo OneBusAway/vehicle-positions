@@ -4,6 +4,7 @@ import (
 	"html"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -157,4 +158,46 @@ func TestTravel_TheHeadScriptRunsBeforeThePageIsDrawn(t *testing.T) {
 	signIn := request(mux, http.MethodGet, "/admin/login")
 	require.Equal(t, http.StatusOK, signIn.Code)
 	assert.NotContains(t, signIn.Body.String(), "early.js")
+}
+
+// selectorsThatSet returns every selector whose rule sets the declaration.
+func selectorsThatSet(css string, declaration *regexp.Regexp) []string {
+	var selectors []string
+	for _, rule := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+		if declaration.MatchString(rule[2]) {
+			selectors = append(selectors, splitOutsideBrackets(rule[1])...)
+		}
+	}
+	return selectors
+}
+
+// isList is the list inside the :is() of the one rule whose selector starts
+// with prefix.
+func isList(t *testing.T, css, prefix string) []string {
+	t.Helper()
+	rule := regexp.MustCompile(regexp.QuoteMeta(prefix)+`:is\(([^{}]*)\)\{`).FindAllStringSubmatch(css, -1)
+	require.Len(t, rule, 1, "%s:is(...)", prefix)
+	return splitOutsideBrackets(rule[0][1])
+}
+
+// TestTravel_AThemeChangeKeepsNoNames: light to dark cross-fades the window as
+// one picture. Whatever has a name of its own for a page change would be cut
+// out of that picture and faded separately, so for a theme change every one
+// of them gives its name up. A part named later must be added to that rule.
+func TestTravel_AThemeChangeKeepsNoNames(t *testing.T) {
+	wanted, always := whereMotionIsWanted(t, builtStylesheet(t))
+	named := selectorsThatSet(wanted, regexp.MustCompile(`view-transition-name:[a-z]`))
+	require.GreaterOrEqual(t, len(named), 6, "the rail, the two bars, the page and the two marks")
+	assert.NotContains(t, always, "view-transition-name")
+
+	gaveUp := isList(t, wanted, "html.theming ")
+	assert.Regexp(t, `html\.theming :is\([^{}]*\)\{view-transition-name:none\}`, wanted)
+	for _, selector := range named {
+		if strings.HasPrefix(selector, "html.theming ") {
+			continue
+		}
+		// [data-landing] covers each of [data-landing=subject] and [data-landing=mark].
+		covered := slices.Contains(gaveUp, selector) || (strings.HasPrefix(selector, "[data-landing=") && slices.Contains(gaveUp, "[data-landing]"))
+		assert.True(t, covered, "%s keeps its name through a theme change", selector)
+	}
 }
