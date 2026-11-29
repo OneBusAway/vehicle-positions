@@ -311,11 +311,16 @@ func TestMotion_WhatComesInGoesOut(t *testing.T) {
 	for _, rule := range []string{
 		"dialog.dialog:not([open]),dialog.palette:not([open]){" + onTopLeave + "}",
 		".account-menu:not(:popover-open){" + onTopLeave + "}",
-		"dialog.dialog:not([open]),dialog.palette:not([open]){opacity:0;transform:translateY(6px)scale(.98)}",
-		".account-menu:not(:popover-open){opacity:0;transform:translateY(-6px)scale(.98)}",
-		"dialog:not([open])::backdrop{opacity:0;transition:opacity var(--t-exit) linear, overlay var(--t-exit) allow-discrete, display var(--t-exit) allow-discrete}",
+		"dialog.dialog:not([open]),dialog.palette:not([open]){opacity:0;pointer-events:none;transform:translateY(6px)scale(.98)}",
+		".account-menu:not(:popover-open){opacity:0;pointer-events:none;transform:translateY(-6px)scale(.98)}",
+		"dialog:not([open])::backdrop{opacity:0;pointer-events:none;transition:opacity var(--t-exit) linear, overlay var(--t-exit) allow-discrete, display var(--t-exit) allow-discrete}",
 	} {
 		assert.Contains(t, onTop[1], rule)
+	}
+
+	// What is leaving is still drawn for a moment. A click in that moment is meant for the page under it.
+	for _, leaving := range regexp.MustCompile(`[^{}]*(?::not\(\[open\]\)|:not\(:popover-open\)|\.map-detail\[hidden\])[^{}]*\{[^{}]*opacity:0[^{}]*\}`).FindAllString(wanted, -1) {
+		assert.Contains(t, leaving, "pointer-events:none", leaving)
 	}
 
 	// The scripts hide these; taking one out of the page would leave nothing to fade.

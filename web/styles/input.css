@@ -972,9 +972,10 @@
        property keeps them there while they leave. Any other closes them at once, as before. */
     @supports (overlay: auto) {
       dialog.dialog:not([open]), dialog.palette:not([open]), .account-menu:not(:popover-open) { transition: opacity var(--t-exit) var(--ease-exit), transform var(--t-exit) var(--ease-exit), overlay var(--t-exit) allow-discrete, display var(--t-exit) allow-discrete; }
-      dialog.dialog:not([open]), dialog.palette:not([open]) { opacity: 0; transform: translateY(6px) scale(0.98); }
-      .account-menu:not(:popover-open) { opacity: 0; transform: translateY(-6px) scale(0.98); }
-      dialog:not([open])::backdrop { opacity: 0; transition: opacity var(--t-exit) linear, overlay var(--t-exit) allow-discrete, display var(--t-exit) allow-discrete; }
+      /* What is leaving is still drawn, and takes no clicks: they go to the page under it. */
+      dialog.dialog:not([open]), dialog.palette:not([open]) { opacity: 0; transform: translateY(6px) scale(0.98); pointer-events: none; }
+      .account-menu:not(:popover-open) { opacity: 0; transform: translateY(-6px) scale(0.98); pointer-events: none; }
+      dialog:not([open])::backdrop { opacity: 0; pointer-events: none; transition: opacity var(--t-exit) linear, overlay var(--t-exit) allow-discrete, display var(--t-exit) allow-discrete; }
     }
   }
   @media (prefers-reduced-motion: reduce) {
