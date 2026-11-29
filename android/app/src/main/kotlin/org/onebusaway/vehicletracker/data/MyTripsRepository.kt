@@ -3,6 +3,7 @@ package org.onebusaway.vehicletracker.data
 import kotlinx.coroutines.CancellationException
 import org.onebusaway.vehicletracker.data.api.MyTripDto
 import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
+import retrofit2.HttpException
 import java.time.Instant
 import java.time.OffsetDateTime
 import javax.inject.Inject
@@ -34,6 +35,17 @@ fun interface MyTripsSource {
     suspend fun page(limit: Int, offset: Int): Result<MyTripsPage>
 }
 
+/** The server answered 404: a version from before it could list a driver's own trips (e5fe1b14, 2026-11-25; #707). */
+class MyTripsNotOnServer : Exception("the server can't list a driver's trips")
+
+/**
+ * Sends the ends of the trips this driver ended on this phone alone. The server still has each of them open until it
+ * hears, and lists a trip only once it has ended (#706). [TripRepository.sendUnconfirmedEnds].
+ */
+fun interface KeptTripEnds {
+    suspend fun send(): Result<Unit>
+}
+
 /** `GET /api/v1/trips`, with the failures as the pickers' loads give them. */
 class MyTripsRepository @Inject constructor(private val apiProvider: TrackerApiProvider) : MyTripsSource {
     override suspend fun page(limit: Int, offset: Int): Result<MyTripsPage> = try {
@@ -44,7 +56,7 @@ class MyTripsRepository @Inject constructor(private val apiProvider: TrackerApiP
         throw e
     } catch (e: Exception) {
         AppLog.w(TAG, "Could not load the driver's trips from $offset", e)
-        Result.failure(mapHttpError(e))
+        Result.failure(if (e is HttpException && e.code() == 404) MyTripsNotOnServer() else mapHttpError(e))
     }
 }
 

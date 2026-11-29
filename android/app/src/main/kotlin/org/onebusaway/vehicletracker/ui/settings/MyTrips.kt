@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.onebusaway.vehicletracker.data.ApiError
 import org.onebusaway.vehicletracker.data.AuthRepository
+import org.onebusaway.vehicletracker.data.KeptTripEnds
 import org.onebusaway.vehicletracker.data.MyTrip
+import org.onebusaway.vehicletracker.data.MyTripsNotOnServer
 import org.onebusaway.vehicletracker.data.MyTripsPage
 import org.onebusaway.vehicletracker.data.MyTripsSource
 import java.time.Duration
@@ -32,7 +34,8 @@ internal const val MY_TRIPS_PAGE_SIZE = 50
 /** The page to load as the list ends. [generation] tells one asked for before a refresh from one asked for after it. */
 data class TripsPageRequest(val offset: Int, val generation: Int)
 
-enum class MyTripsLoad { LOADING, FAILED, LOADED }
+/** [NOT_ON_SERVER] is a server too old to list a driver's trips, where trying again can't help. */
+enum class MyTripsLoad { LOADING, FAILED, NOT_ON_SERVER, LOADED }
 
 /**
  * My trips as it loads, a page at a time (the design's sheet 10): the trips the driver has ended, newest first. Every
@@ -71,6 +74,9 @@ data class MyTripsList(
 
     /** A refresh that fails keeps the list; a first load takes the screen. */
     fun firstFailed(): MyTripsList = if (load == MyTripsLoad.LOADED) copy(refreshFailed = true) else copy(load = MyTripsLoad.FAILED)
+
+    /** As [firstFailed], for a server that can't list a driver's trips: the screen then says so, with no Try again. */
+    fun notOnServer(): MyTripsList = if (load == MyTripsLoad.LOADED) copy(refreshFailed = true) else copy(load = MyTripsLoad.NOT_ON_SERVER)
 
     /**
      * A trip started since the first page pushes the rest one place down, so the next page can repeat the last trip
@@ -158,11 +164,15 @@ internal fun myTripRow(trip: MyTrip, zone: ZoneId, locale: Locale): MyTripRow {
     )
 }
 
-/** My trips' list as it loads, and whether a pull to refresh is out. A 401 ends the session, as on the pickers. */
+/**
+ * My trips' list as it loads, and whether a pull to refresh is out. A 401 ends the session, as on the pickers. Each first
+ * page goes after [keptEnds], so a trip ended on this phone alone is listed once there is a connection.
+ */
 @HiltViewModel
 class MyTripsViewModel @Inject constructor(
     private val trips: MyTripsSource,
     private val auth: AuthRepository,
+    private val keptEnds: KeptTripEnds,
 ) : ViewModel() {
     private val _list = MutableStateFlow(MyTripsList())
     val list: StateFlow<MyTripsList> = _list.asStateFlow()
@@ -206,9 +216,18 @@ class MyTripsViewModel @Inject constructor(
 
     private fun loadFirst() {
         viewModelScope.launch {
+            // The server lists a trip ended on this phone alone only once it hears the end (#706). One that doesn't get
+            // through waits for the next start or sign-out, as before, and the list loads either way.
+            keptEnds.send()
             trips.page(MY_TRIPS_PAGE_SIZE, 0)
                 .onSuccess { page -> _list.update { it.receivedFirst(page) } }
-                .onFailure { e -> if (!endedSession(e)) _list.update { it.firstFailed() } }
+                .onFailure { e ->
+                    when {
+                        endedSession(e) -> Unit
+                        e is MyTripsNotOnServer -> _list.update { it.notOnServer() }
+                        else -> _list.update { it.firstFailed() }
+                    }
+                }
             _refreshing.value = false
         }
     }

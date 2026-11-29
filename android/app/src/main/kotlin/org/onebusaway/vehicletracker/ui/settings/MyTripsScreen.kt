@@ -97,6 +97,12 @@ internal fun MyTripsContent(
                 action = stringResource(R.string.my_trips_retry),
                 onAction = onRetry,
             )
+            // Trying again can't help until the agency updates its server (#707).
+            MyTripsLoad.NOT_ON_SERVER -> EmptyState(
+                icon = R.drawable.ic_dns,
+                title = stringResource(R.string.my_trips_error_title),
+                body = stringResource(R.string.my_trips_older_server),
+            )
             MyTripsLoad.LOADED -> PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
                 if (list.trips.isEmpty() && !list.hasMore) {
                     // Scrolls, so a pull works here too: a trip may have ended since.

@@ -101,6 +101,17 @@ class MyTripsTest {
         assertEquals(next, list.nextPage)
     }
 
+    @Test fun `a server that can't list trips takes the screen with no next page, and a refresh then keeps the list`() {
+        val first = MyTripsList().notOnServer()
+        assertEquals(MyTripsLoad.NOT_ON_SERVER, first.load)
+        assertNull(first.nextPage)
+
+        val list = MyTripsList().receivedFirst(page(1L..3L, hasMore = false)).notOnServer()
+        assertEquals(MyTripsLoad.LOADED, list.load)
+        assertTrue(list.refreshFailed)
+        assertEquals(3, list.trips.size)
+    }
+
     @Test fun `a failed refresh keeps the list, and a failed first load takes the screen`() {
         val first = MyTripsList().firstFailed()
         assertEquals(MyTripsLoad.FAILED, first.load)

@@ -269,6 +269,8 @@
     <string name="my_trips_error_title">Couldn\'t load your trips</string>
     <string name="my_trips_error_detail">Check your connection and try again.</string>
     <string name="my_trips_retry">Try again</string>
+    <!-- My trips, under "Couldn't load your trips", when the agency's server is a version from before it could list a driver's trips. There is no Try again: it can't work until the agency updates its server. As Change password's line for such a server. -->
+    <string name="my_trips_older_server">Your agency\'s server can\'t list your trips yet.</string>
     <!-- Change password, opened from Settings, Account. The row, the title of its page and the button at its foot, which changes the driver's password. -->
     <string name="change_password_title">Change password</string>
     <!-- Change password's three fields: the password the driver signs in with now, then the new one, typed twice to catch a slip. -->
