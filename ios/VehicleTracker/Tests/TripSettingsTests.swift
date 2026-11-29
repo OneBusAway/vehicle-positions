@@ -120,6 +120,7 @@ import Testing
         #expect(TripSettingsText.screen == "Screen")
         #expect(ScreenOn.allCases.map(TripSettingsText.name(of:)) == ["On while charging", "Always on"])
         #expect(ScreenOn.allCases.map(TripSettingsText.detail(of:)) == ["On battery it goes dark as usual", "Uses more battery"])
+        #expect(TripSettingsText.lowPowerMode == "Low Power Mode is on, so the screen may lock")
         #expect(TripSettingsText.map == "Map")
         #expect(MapUp.allCases.map(TripSettingsText.name(of:)) == ["The way you drive", "North up"])
         #expect(TripSettingsText.vibrate == "Vibrate when reporting has a problem")

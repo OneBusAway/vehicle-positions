@@ -44,11 +44,15 @@ final class ScreenAwakeCoordinator {
     @ObservationIgnored private var stateBeforeHold = false
     @ObservationIgnored private var isHolding = false
     @ObservationIgnored private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "screen-awake")
+    /// Low Power Mode, which lets the screen lock even on the charger. During
+    /// a trip says so under "On while charging" while it is on.
+    private(set) var isLowPowerModeOn: Bool
 
     init(power: any PowerSource, idleTimer: any IdleTimer) {
         self.power = power
         self.idleTimer = idleTimer
-        power.onChange = { [weak self] in self?.apply() }
+        isLowPowerModeOn = power.isLowPowerModeEnabled
+        power.onChange = { [weak self] in self?.powerChanged() }
     }
 
     /// How many owners hold a lease: a test seam.
@@ -70,6 +74,11 @@ final class ScreenAwakeCoordinator {
             return
         }
         if owners.isEmpty { power.isBatteryMonitoringEnabled = false }
+        apply()
+    }
+
+    private func powerChanged() {
+        if isLowPowerModeOn != power.isLowPowerModeEnabled { isLowPowerModeOn = power.isLowPowerModeEnabled }
         apply()
     }
 
