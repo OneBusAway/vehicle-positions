@@ -35,6 +35,8 @@
   });
   addEventListener("pagereveal", function (ev) {
     var from = window.navigation && navigation.activation && navigation.activation.from;
+    // A page that comes back as it was left, with no change to play, still has the names its row left with.
+    settle();
     if (!ev.viewTransition || !from) return;
     /* A page that refreshes itself, as Alerts and Feed health do, or comes back to itself after a form, is the
        same page: it does not change, it updates. */

@@ -38,6 +38,7 @@
 
   /* Light or dark: the system setting until someone picks one here. Where the browser can, and motion is
      wanted, the window cross-fades from one to the other as a single picture. */
+  var fade;
   $$("[data-theme-toggle]").forEach(function (b) {
     b.addEventListener("click", function () {
       var root = document.documentElement;
@@ -47,9 +48,12 @@
         store.set("theme", root.dataset.theme);
       };
       if (reduce || !document.startViewTransition) { flip(); return; }
-      var done = function () { root.classList.remove("theming"); };
+      // A second click starts a new fade, which ends the one still playing. The window stays one picture until
+      // the newest is over.
       root.classList.add("theming");
-      document.startViewTransition(flip).finished.then(done, done);
+      var mine = (fade = document.startViewTransition(flip));
+      var done = function () { if (fade === mine) root.classList.remove("theming"); };
+      mine.finished.then(done, done);
     });
   });
 
