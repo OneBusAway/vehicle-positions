@@ -462,7 +462,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"vendor/leaflet/leaflet.js":    47_000,
 
 		// On the two map pages, and only when there is a map file.
-		"js/map-file.js":                                2_450,
+		"js/map-file.js":                                4_050,
 		"vendor/pmtiles/pmtiles.js":                     8_900,
 		"vendor/protomaps-leaflet/protomaps-leaflet.js": 41_800,
 	}

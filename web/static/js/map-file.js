@@ -58,9 +58,57 @@
   });
   readable.catch(function (e) { console.warn("The map file is not used, and the map draws OpenStreetMap's tiles:", url, e); });
 
+  /* The colours. In the light theme they are protomaps-leaflet's own. Its dark set puts the roads and every
+     name within a shade or two of the ground, too dim to read a street by, so the dark theme has that set with
+     the ground, the water, the roads and the names changed. The library does not hand its sets out, so this
+     one is written out whole, from the set in version 5.1.0. */
+  var DARK = {
+    background: "#1a2733", earth: "#25272b", park_a: "#233029", park_b: "#223a2d", hospital: "#2c2829",
+    industrial: "#27292d", school: "#2b2a27", wood_a: "#232e29", wood_b: "#232e29", pedestrian: "#2a2c30",
+    scrub_a: "#252d2a", scrub_b: "#252d2a", glacier: "#2b2d31", sand: "#2c2b28", beach: "#302e29",
+    aerodrome: "#2a2c31", runway: "#3a3d43", water: "#1a2733", zoo: "#253029", military: "#2a2828",
+    tunnel_other_casing: "#1c1e21", tunnel_minor_casing: "#1c1e21", tunnel_link_casing: "#1c1e21",
+    tunnel_major_casing: "#1c1e21", tunnel_highway_casing: "#1c1e21", tunnel_other: "#2e3135",
+    tunnel_minor: "#33363b", tunnel_link: "#3d4147", tunnel_major: "#3d4147", tunnel_highway: "#484d54",
+    pier: "#3a3d43", buildings: "#2f3237", minor_service_casing: "#1c1e21", minor_casing: "#1c1e21",
+    link_casing: "#1c1e21", major_casing_late: "#1c1e21", highway_casing_late: "#1c1e21", other: "#34373c",
+    minor_service: "#34373c", minor_a: "#3f4349", minor_b: "#3f4349", link: "#50555d", major_casing_early: "#1c1e21",
+    major: "#50555d", highway_casing_early: "#1c1e21", highway: "#646a74", railway: "#17181a", boundaries: "#6b7384",
+    bridges_other_casing: "#1c1e21", bridges_minor_casing: "#1c1e21", bridges_link_casing: "#1c1e21",
+    bridges_major_casing: "#1c1e21", bridges_highway_casing: "#1c1e21", bridges_other: "#34373c",
+    bridges_minor: "#3f4349", bridges_link: "#50555d", bridges_major: "#50555d", bridges_highway: "#646a74",
+    roads_label_minor: "#a4a9b0", roads_label_minor_halo: "#25272b", roads_label_major: "#c1c5cb",
+    roads_label_major_halo: "#25272b", ocean_label: "#8fa9c9", subplace_label: "#b3b8bf",
+    subplace_label_halo: "#25272b", city_label: "#e3e3e3", city_label_halo: "#25272b", state_label: "#7a8088",
+    state_label_halo: "#25272b", country_label: "#959ba4", address_label: "#8e949b", address_label_halo: "#25272b",
+    pois: { blue: "#4299BB", green: "#30C573", lapis: "#2B5CEA", pink: "#EF56BA", red: "#F2567A", slategray: "#93939F", tangerine: "#F19B6E", turquoise: "#00C3D4" },
+    landcover: { grassland: "rgba(30, 41, 31, 1)", barren: "rgba(38, 38, 36, 1)", urban_area: "rgba(28, 28, 28, 1)", farmland: "rgba(31, 36, 32, 1)", glacier: "rgba(43, 43, 43, 1)", scrub: "rgba(34, 36, 30, 1)", forest: "rgba(28, 41, 37, 1)" },
+  };
+
+  /* District names. The library's own rules leave them out. A Protomaps file has them, as "macrohood" for a
+     quarter and "neighbourhood" for the smaller ones, each from the zoom the file gives it, so they are drawn
+     first, before the streets take the room. */
+  function districts(fill, halo) {
+    return {
+      dataLayer: "places",
+      symbolizer: new protomapsL.CenteredTextSymbolizer({ labelProps: ["name:en", "name"], fill: fill, stroke: halo, width: 2, lineHeight: 1.4, letterSpacing: 0.5, font: "600 11px sans-serif", textTransform: "uppercase" }),
+      filter: function (z, f) { return f.props.kind === "neighbourhood" || f.props.kind === "macrohood"; },
+    };
+  }
+
   var dark = function () { return getComputedStyle(document.documentElement).colorScheme === "dark"; };
   function layer(header) {
-    return protomapsL.leafletLayer({ url: archive, flavor: dark() ? "dark" : "light", lang: "en", pane: PANE, maxDataZoom: header.maxZoom, maxZoom: 19, keepBuffer: 4, attribution: CREDIT });
+    var o = { url: archive, lang: "en", pane: PANE, maxDataZoom: header.maxZoom, maxZoom: 19, keepBuffer: 4, attribution: CREDIT };
+    if (dark()) {
+      o.paintRules = protomapsL.paintRules(DARK);
+      o.labelRules = [districts(DARK.subplace_label, DARK.earth)].concat(protomapsL.labelRules(DARK, o.lang));
+      o.backgroundColor = DARK.background;
+      return protomapsL.leafletLayer(o);
+    }
+    o.flavor = "light";
+    var l = protomapsL.leafletLayer(o);
+    l.labelRules.unshift(districts("#6b6b6b", "#e2dfda"));
+    return l;
   }
 
   // maps.js asks for the map's layer when the map has its first real view: put(layer), or put() for its own.
