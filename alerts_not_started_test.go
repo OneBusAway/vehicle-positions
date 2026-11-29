@@ -354,7 +354,7 @@ func TestAlerts_NotStartedFromStore(t *testing.T) {
 
 	trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "R1", "T1")
 	require.NoError(t, err)
-	_, err = store.EndTrip(ctx, trip.ID, userID)
+	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
 	// The trip ran T1 a minute late on the test day.
 	_, err = store.pool.Exec(ctx, `UPDATE trips SET start_time = $1, end_time = $2 WHERE id = $3`,

@@ -235,9 +235,13 @@ VALUES ($1, $2, $3, $4)
 RETURNING id, user_id, vehicle_id, route_id, gtfs_trip_id, start_time, end_time, status, created_at, updated_at;
 
 -- name: EndTrip :one
+-- end_time is when the phone says the driver ended the trip, or NULL for now.
+-- It is kept between the trip's start and now: the start is the server's clock
+-- and the end the phone's, so a short trip on a phone running behind could
+-- otherwise end before it began.
 UPDATE trips
-SET status = 'completed', end_time = NOW()
-WHERE id = $1 AND user_id = $2 AND status = 'active'
+SET status = 'completed', end_time = GREATEST(start_time, LEAST(sqlc.narg(end_time)::timestamptz, NOW()))
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND status = 'active'
 RETURNING vehicle_id;
 
 -- name: EndTripByID :execrows

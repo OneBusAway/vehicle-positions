@@ -456,7 +456,7 @@ func TestStore_EndTrip_Success(t *testing.T) {
 	trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "")
 	require.NoError(t, err)
 
-	vehicleID, err := store.EndTrip(ctx, trip.ID, userID)
+	vehicleID, err := store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "bus-trip-1", vehicleID, "the handler removes this vehicle from the feed")
 
@@ -473,12 +473,76 @@ func TestStore_EndTrip_Success(t *testing.T) {
 	assert.True(t, endTimeSet, "end_time should be set after ending trip")
 }
 
+// A phone that ended the trip offline sends the end later with the time it
+// ended. That time is kept, held between the trip's start and now.
+func TestStore_EndTrip_KeepsTheTimeThePhoneGives(t *testing.T) {
+	startedAgo := 2 * time.Hour
+	tests := []struct {
+		name string
+		// endTime is relative to the trip's start; nil sends no time.
+		afterStart *time.Duration
+		want       func(start, before, after time.Time) (time.Time, time.Time)
+	}{
+		{
+			name:       "a time during the trip is kept as sent",
+			afterStart: ptrTo(30 * time.Minute),
+			want: func(start, _, _ time.Time) (time.Time, time.Time) {
+				return start.Add(30 * time.Minute), start.Add(30 * time.Minute)
+			},
+		},
+		{
+			name: "no time is now",
+			want: func(_, before, after time.Time) (time.Time, time.Time) { return before, after },
+		},
+		{
+			name:       "a time after now is now",
+			afterStart: ptrTo(startedAgo + time.Hour),
+			want:       func(_, before, after time.Time) (time.Time, time.Time) { return before, after },
+		},
+		{
+			name:       "a time before the start is the start",
+			afterStart: ptrTo(-10 * time.Minute),
+			want:       func(start, _, _ time.Time) (time.Time, time.Time) { return start, start },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			userID := setupTripTestData(t, store)
+			ctx := context.Background()
+
+			trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "")
+			require.NoError(t, err)
+			var start time.Time
+			require.NoError(t, store.pool.QueryRow(ctx,
+				"UPDATE trips SET start_time = date_trunc('second', NOW()) - $2 * interval '1 second' WHERE id = $1 RETURNING start_time",
+				trip.ID, int64(startedAgo.Seconds())).Scan(&start))
+
+			var endTime *time.Time
+			if tc.afterStart != nil {
+				at := start.Add(*tc.afterStart)
+				endTime = &at
+			}
+			before := time.Now().Add(-time.Second)
+			_, err = store.EndTrip(ctx, trip.ID, userID, endTime)
+			require.NoError(t, err)
+			after := time.Now().Add(time.Second)
+
+			var got time.Time
+			require.NoError(t, store.pool.QueryRow(ctx, "SELECT end_time FROM trips WHERE id = $1", trip.ID).Scan(&got))
+			earliest, latest := tc.want(start, before, after)
+			assert.False(t, got.Before(earliest), "end_time %s is before %s", got, earliest)
+			assert.False(t, got.After(latest), "end_time %s is after %s", got, latest)
+		})
+	}
+}
+
 func TestStore_EndTrip_NotFound(t *testing.T) {
 	store := newTestStore(t)
 	_ = setupTripTestData(t, store)
 	ctx := context.Background()
 
-	_, err := store.EndTrip(ctx, 99999, 1)
+	_, err := store.EndTrip(ctx, 99999, 1, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrTripNotFound)
 }
@@ -492,7 +556,7 @@ func TestStore_EndTrip_WrongUser(t *testing.T) {
 	require.NoError(t, err)
 
 	// Try to end with a different user ID.
-	_, err = store.EndTrip(ctx, trip.ID, userID+999)
+	_, err = store.EndTrip(ctx, trip.ID, userID+999, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrTripNotFound, "should not allow ending another user's trip")
 }
@@ -506,11 +570,11 @@ func TestStore_EndTrip_AlreadyEnded(t *testing.T) {
 	require.NoError(t, err)
 
 	// End once.
-	_, err = store.EndTrip(ctx, trip.ID, userID)
+	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
 
 	// End again — should fail.
-	_, err = store.EndTrip(ctx, trip.ID, userID)
+	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrTripNotFound, "ending an already-completed trip should return not found")
 }
@@ -629,7 +693,7 @@ func TestStore_StartTrip_AfterEndingPrevious(t *testing.T) {
 	// Start and end a trip.
 	trip1, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "")
 	require.NoError(t, err)
-	_, err = store.EndTrip(ctx, trip1.ID, userID)
+	_, err = store.EndTrip(ctx, trip1.ID, userID, nil)
 	require.NoError(t, err)
 
 	// Should be able to start a new trip.
@@ -716,7 +780,7 @@ func TestStore_EndTrip_UpdatedAtChanges(t *testing.T) {
 	// Small delay to ensure the DB clock advances.
 	time.Sleep(time.Millisecond)
 
-	_, err = store.EndTrip(ctx, trip.ID, userID)
+	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
 
 	var afterUpdated time.Time
@@ -834,7 +898,7 @@ func TestStore_GetRecentLocations_SkipsEndedTrips(t *testing.T) {
 	for _, id := range []string{"bus-running", "bus-done"} {
 		require.NoError(t, store.SaveLocation(ctx, &LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}))
 	}
-	_, err = store.EndTrip(ctx, ended.ID, done)
+	_, err = store.EndTrip(ctx, ended.ID, done, nil)
 	require.NoError(t, err)
 
 	locs, err := store.GetRecentLocations(ctx, time.Now().Add(-time.Minute))
@@ -910,7 +974,7 @@ func TestStore_StartTrip_ConcurrentDriversOneVehicle(t *testing.T) {
 // mustEndTrip ends a trip and fails the test if it cannot.
 func mustEndTrip(t *testing.T, store *Store, ctx context.Context, tripID, userID int64) {
 	t.Helper()
-	_, err := store.EndTrip(ctx, tripID, userID)
+	_, err := store.EndTrip(ctx, tripID, userID, nil)
 	require.NoError(t, err)
 }
 
