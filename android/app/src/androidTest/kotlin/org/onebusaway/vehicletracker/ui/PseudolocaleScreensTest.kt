@@ -277,7 +277,7 @@ class PseudolocaleScreensTest(private val tag: String) {
     fun settings() = check("settings", R.string.settings_title) {
         val grants = Grants(Build.VERSION.SDK_INT, fine = true, coarse = true, background = true, notifications = true, batteryExempt = false)
         SettingsContent(
-            readiness = readiness(PhoneAccess(grants, locationServicesOn = true), waiting = null),
+            readiness = readiness(PhoneAccess(grants, locationServicesOn = true, notificationsOn = true), waiting = null),
             locationFix = Fix.ALLOW,
             account = AccountUiState("driver@example.com", "tracker.example.org"),
             version = "0.1.0 (1)",
@@ -311,7 +311,7 @@ class PseudolocaleScreensTest(private val tag: String) {
     @Test
     fun permissionCheck() = check("permission-check", R.string.permission_check_title) {
         val grants = Grants(sdk = 36, fine = false, coarse = true, background = false, notifications = false, batteryExempt = false)
-        PermissionCheckContent(readiness(PhoneAccess(grants, locationServicesOn = true), waiting = null), PermissionFixes(emptySet()) {}, onBack = {})
+        PermissionCheckContent(readiness(PhoneAccess(grants, locationServicesOn = true, notificationsOn = true), waiting = null), PermissionFixes(emptySet()) {}, onBack = {})
     }
 
     @Test

@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.ui
 
+import android.os.Build
 import androidx.lifecycle.SavedStateHandle
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -8,6 +9,7 @@ import org.onebusaway.vehicletracker.ui.permissions.PermissionAnswers
 import org.onebusaway.vehicletracker.ui.permissions.PermissionRow
 import org.onebusaway.vehicletracker.ui.permissions.afterAsking
 import org.onebusaway.vehicletracker.ui.permissions.fixOf
+import org.onebusaway.vehicletracker.ui.permissions.onlyInSettingsOn
 
 /** What a tap on a row of Permission check does, how an answer from Android changes it, and where that is kept. */
 class PermissionFixesTest {
@@ -25,6 +27,15 @@ class PermissionFixesTest {
         assertEquals(Fix.OPEN_SETTINGS, fixOf(PermissionRow.NOTIFICATIONS, setOf(PermissionRow.NOTIFICATIONS)))
         assertEquals(Fix.ALLOW, fixOf(PermissionRow.LOCATION, setOf(PermissionRow.NOTIFICATIONS)))
         assertEquals(Fix.TURN_ON, fixOf(PermissionRow.LOCATION_SERVICES, PermissionRow.entries.toSet()))
+    }
+
+    // Below Android 13 there is no prompt for notifications, so only the phone's settings can turn them back on.
+    @Test
+    fun `below Android 13 notifications are only in the settings, and from 13 Android is asked`() {
+        assertEquals(setOf(PermissionRow.NOTIFICATIONS), onlyInSettingsOn(Build.VERSION_CODES.S_V2, none))
+        assertEquals(setOf(PermissionRow.LOCATION, PermissionRow.NOTIFICATIONS), onlyInSettingsOn(Build.VERSION_CODES.O, setOf(PermissionRow.LOCATION)))
+        assertEquals(none, onlyInSettingsOn(Build.VERSION_CODES.TIRAMISU, none))
+        assertEquals(Fix.OPEN_SETTINGS, fixOf(PermissionRow.NOTIFICATIONS, onlyInSettingsOn(Build.VERSION_CODES.S_V2, none)))
     }
 
     @Test
