@@ -524,6 +524,7 @@ write):
 
 ```bash
 sudo mkdir -p /var/backups/vehicle-positions
+sudo chmod 0700 /var/backups/vehicle-positions
 docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions \
   | sudo tee /var/backups/vehicle-positions/vehicle_positions-$(date +%F).dump >/dev/null
 ```
@@ -546,7 +547,8 @@ ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positi
 For the Docker Compose deployment, use this service in its place. It runs as
 root, which can reach Docker, from the directory that holds `compose.yaml`. The
 dump goes to a `.part` file first, so a dump that fails never leaves an empty
-file under the day's name:
+file under the day's name. `UMask=0077` makes each dump readable by root only,
+since it holds every password hash and the drivers' location history:
 
 ```ini
 # /etc/systemd/system/vehicle-positions-backup.service (option A)
@@ -558,6 +560,7 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/srv/vehicle-positions
+UMask=0077
 ExecStart=/bin/sh -c 'f=/var/backups/vehicle-positions/vehicle_positions-$(date +%%F).dump; docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions > "$$f.part" && mv "$$f.part" "$$f"'
 ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positions-*.dump*" -mtime +30 -delete
 ```
