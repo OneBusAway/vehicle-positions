@@ -46,10 +46,12 @@ data class ActiveTrip(
  * A trip ended on this phone only, whose end the server has not confirmed. [driverId] is the
  * driver the trip belongs to ([Session.driverId]): the one who started it, or for a trip saved
  * before that was recorded, the one signed in when it was ended. Null for an end stored before
- * drivers were recorded at all.
+ * drivers were recorded at all. [endedAtEpochSec] is when the driver ended it, by the phone's
+ * clock, sent with the end so the trip doesn't end when the server first hears (#706). Null for
+ * an end stored before it was kept.
  */
 @Serializable
-data class UnconfirmedEnd(val tripDbId: Long, val driverId: String?) {
+data class UnconfirmedEnd(val tripDbId: Long, val driverId: String?, val endedAtEpochSec: Long? = null) {
     /**
      * Only the trip's own driver can send its end: for anyone else the server answers 404, and
      * a 404 would clear it for good while it is still open. An end stored without a driver goes
@@ -117,6 +119,8 @@ internal fun legacyGtfsTripId(legacy: String?, routeId: String): String =
 class DataStoreTripStateStore(
     private val dataStore: DataStore<Preferences>,
     private val zone: ZoneId,
+    /** Seconds since the epoch, for when a trip ended on this phone was ended. */
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : TripStateStore {
     private object Keys {
         val TRIP_DB_ID = longPreferencesKey("trip_db_id")
@@ -240,7 +244,7 @@ class DataStoreTripStateStore(
                 val owner = prefs[Keys.TRIP_DRIVER_ID] ?: signedInDriverId
                 val ends = prefs.unconfirmedEnds()
                 prefs.writeUnconfirmedEnds(
-                    if (ends.any { it.tripDbId == tripDbId }) ends else ends + UnconfirmedEnd(tripDbId, owner),
+                    if (ends.any { it.tripDbId == tripDbId }) ends else ends + UnconfirmedEnd(tripDbId, owner, now()),
                 )
             }
             prefs.removeActiveTrip()

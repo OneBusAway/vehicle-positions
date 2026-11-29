@@ -152,6 +152,9 @@ class TripStateStoreTest {
         assertFalse(dataStore.data.first().contains(stringPreferencesKey("trip_location_id")))
     }
 
+    /** When the trips below are ended on this phone, by the store's clock. */
+    private val endedAt = 1_790_000_000L
+
     /** Starts trip [tripDbId] as [startedBy], then ends it on this phone only while [signedIn] is signed in. */
     private suspend fun TripStateStore.endLocally(tripDbId: Long, startedBy: String?, signedIn: String? = startedBy) {
         saveActiveTrip(ActiveTrip(tripDbId, "trip-0830", "bus-1", "5", "20260804", 100L, driverId = startedBy))
@@ -160,12 +163,12 @@ class TripStateStoreTest {
 
     @Test fun `a trip ended on this phone keeps its server id and driver until the end is confirmed`() = runTest {
         val dataStore = newDataStore()
-        val store = DataStoreTripStateStore(dataStore, nairobi)
+        val store = DataStoreTripStateStore(dataStore, nairobi, now = { endedAt })
 
         store.endLocally(7L, startedBy = "2")
 
         assertNull(store.activeTrip.first())
-        assertEquals(listOf(UnconfirmedEnd(7L, "2")), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(7L, "2", endedAt)), store.unconfirmedEnds.first())
 
         store.clearUnconfirmedEnd(7L)
 
@@ -174,39 +177,39 @@ class TripStateStoreTest {
     }
 
     @Test fun `a second driver's end on this phone does not replace the first's`() = runTest {
-        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+        val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { endedAt })
 
         store.endLocally(7L, startedBy = "1")
         store.endLocally(8L, startedBy = "2")
 
-        assertEquals(listOf(UnconfirmedEnd(7L, "1"), UnconfirmedEnd(8L, "2")), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(7L, "1", endedAt), UnconfirmedEnd(8L, "2", endedAt)), store.unconfirmedEnds.first())
     }
 
     @Test fun `a trip ended after another driver signs in is kept under the driver who started it`() = runTest {
-        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+        val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { endedAt })
 
         store.endLocally(7L, startedBy = "1", signedIn = "2")
 
-        assertEquals(listOf(UnconfirmedEnd(7L, "1")), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(7L, "1", endedAt)), store.unconfirmedEnds.first())
     }
 
     @Test fun `a trip saved before drivers were recorded is kept under the driver signed in`() = runTest {
-        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+        val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { endedAt })
 
         store.endLocally(7L, startedBy = null, signedIn = "2")
 
-        assertEquals(listOf(UnconfirmedEnd(7L, "2")), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(7L, "2", endedAt)), store.unconfirmedEnds.first())
     }
 
     @Test fun `a trip ended with no readable driver does not keep an earlier driver`() = runTest {
         val dataStore = newDataStore()
-        val store = DataStoreTripStateStore(dataStore, nairobi)
+        val store = DataStoreTripStateStore(dataStore, nairobi, now = { endedAt })
         // Left behind by hand, as a write that never cleared it would.
         dataStore.edit { it[stringPreferencesKey("unconfirmed_end_driver_id")] = "1" }
 
         store.endLocally(7L, startedBy = null, signedIn = null)
 
-        assertEquals(listOf(UnconfirmedEnd(7L, null)), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(7L, null, endedAt)), store.unconfirmedEnds.first())
     }
 
     @Test fun `an end stored before drivers were recorded reads back without a driver`() = runTest {
@@ -216,6 +219,13 @@ class TripStateStoreTest {
         assertEquals(listOf(UnconfirmedEnd(7L, null)), DataStoreTripStateStore(dataStore, nairobi).unconfirmedEnds.first())
     }
 
+    @Test fun `an end kept before its time was kept reads back without one`() = runTest {
+        val dataStore = newDataStore()
+        dataStore.edit { it[stringPreferencesKey("unconfirmed_ends")] = """[{"tripDbId":7,"driverId":"2"}]""" }
+
+        assertEquals(listOf(UnconfirmedEnd(7L, "2", endedAtEpochSec = null)), DataStoreTripStateStore(dataStore, nairobi).unconfirmedEnds.first())
+    }
+
     @Test fun `an end left in the old single slot survives the next end on this phone`() = runTest {
         val dataStore = newDataStore()
         // As the build before ends were kept per driver wrote it.
@@ -223,13 +233,13 @@ class TripStateStoreTest {
             prefs[longPreferencesKey("unconfirmed_end_trip_db_id")] = 7L
             prefs[stringPreferencesKey("unconfirmed_end_driver_id")] = "1"
         }
-        val store = DataStoreTripStateStore(dataStore, nairobi)
+        val store = DataStoreTripStateStore(dataStore, nairobi, now = { endedAt })
 
         assertEquals(listOf(UnconfirmedEnd(7L, "1")), store.unconfirmedEnds.first())
 
         store.endLocally(8L, startedBy = "2")
 
-        assertEquals(listOf(UnconfirmedEnd(7L, "1"), UnconfirmedEnd(8L, "2")), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(7L, "1"), UnconfirmedEnd(8L, "2", endedAt)), store.unconfirmedEnds.first())
         val prefs = dataStore.data.first()
         assertFalse(prefs.contains(longPreferencesKey("unconfirmed_end_trip_db_id")))
         assertFalse(prefs.contains(stringPreferencesKey("unconfirmed_end_driver_id")))
@@ -249,22 +259,24 @@ class TripStateStoreTest {
     }
 
     @Test fun `confirming one end clears only that one`() = runTest {
-        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+        val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { endedAt })
         store.endLocally(7L, startedBy = "1")
         store.endLocally(8L, startedBy = "2")
 
         store.clearUnconfirmedEnd(7L)
 
-        assertEquals(listOf(UnconfirmedEnd(8L, "2")), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(8L, "2", endedAt)), store.unconfirmedEnds.first())
     }
 
-    @Test fun `ending the same trip twice keeps one end`() = runTest {
-        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+    @Test fun `ending the same trip twice keeps one end, at the first time`() = runTest {
+        var now = endedAt
+        val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { now })
 
         store.endLocally(7L, startedBy = "1")
+        now += 60
         store.endLocally(7L, startedBy = "1")
 
-        assertEquals(listOf(UnconfirmedEnd(7L, "1")), store.unconfirmedEnds.first())
+        assertEquals(listOf(UnconfirmedEnd(7L, "1", endedAt)), store.unconfirmedEnds.first())
     }
 
     @Test fun `an unreadable list of ends reads as none instead of failing`() = runTest {
