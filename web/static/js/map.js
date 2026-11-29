@@ -3,7 +3,7 @@
   "use strict";
   var el = document.getElementById("main-map");
   var VT = window.VT || {};
-  if (!el || typeof L === "undefined" || !VT.getJSON) return;
+  if (!el || typeof L === "undefined" || !VT.getJSON || !VT.newMap) return;
   var root = document.getElementById("map-root");
   var QUIET = Number(el.dataset.quietAfter), POLL = 10000, GTFS = el.dataset.gtfsUrl;
   // The on-time window in seconds, early and late, both ends on time: the one the trip page and the Trips list judge by.
@@ -13,17 +13,8 @@
   var phone = window.matchMedia("(max-width: 767px)");
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var map = L.map(el, { zoomControl: false, zoomAnimation: !reduce, fadeAnimation: !reduce, markerZoomAnimation: !reduce }).setView([0, 0], 2);
-  // OpenStreetMap's own tiles, which need no API key. Their usage policy
-  // (https://operations.osmfoundation.org/policies/tiles/) allows only this
-  // exact URL, with no {s} subdomain, and a credit that names the licence,
-  // which the link to /copyright does. It also requires a Referer on tile
-  // requests: setting it on the tiles keeps it whatever the page's own policy.
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    maxZoom: 19,
-    referrerPolicy: "strict-origin-when-cross-origin",
-  }).addTo(map);
+  // The map and its tiles are set up in maps.js, which the trip page shares.
+  var map = VT.newMap(el);
   var box = map.getContainer();
   // Leaflet runs its own 0.25 s marker transition while it zooms; the 10 s glide stands aside for it.
   map.on("zoomstart", function () { box.classList.add("is-zooming"); });

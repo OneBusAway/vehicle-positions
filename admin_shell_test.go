@@ -111,18 +111,23 @@ func TestShell_LeafletOnlyWhereThereIsAMap(t *testing.T) {
 // TestShell_MapPagesConnectToTheTileServerEarly: the map's tiles come from
 // another server, which the browser learns of only when the map script runs.
 // The live map names it in the page's head, so the connection is open by
-// then, and it must be the server the scripts take their tiles from.
+// then, and it must be the server the maps take their tiles from. Both maps
+// are set up by maps.js, the one script that names a tile server.
 func TestShell_MapPagesConnectToTheTileServerEarly(t *testing.T) {
 	_, mux := newShellMux(t)
-	const early = `<link rel="preconnect" href="https://tile.openstreetmap.org">`
+	shared, err := fs.ReadFile(files, "web/static/js/maps.js")
+	require.NoError(t, err)
+	server := regexp.MustCompile(`"(https://[^/"]+)/\{z\}/\{x\}/\{y\}\.png"`).FindSubmatch(shared)
+	require.NotNil(t, server, "maps.js names the tile server")
 
-	assert.Contains(t, getAdminPage(t, mux, "/admin/map"), early)
+	assert.Contains(t, getAdminPage(t, mux, "/admin/map"), `<link rel="preconnect" href="`+string(server[1])+`">`)
 	assert.NotContains(t, getAdminPage(t, mux, "/admin/vehicles"), "preconnect")
 
 	for _, name := range []string{"web/static/js/map.js", "web/static/js/trip_detail.js"} {
 		script, err := fs.ReadFile(files, name)
 		require.NoError(t, err)
-		assert.True(t, strings.Contains(string(script), `L.tileLayer("https://tile.openstreetmap.org/`), "%s takes its tiles from the server the page connects to", name)
+		assert.NotContains(t, string(script), "{z}", "%s takes its tiles from the shared setup", name)
+		assert.Contains(t, string(script), "VT.newMap(", name)
 	}
 }
 

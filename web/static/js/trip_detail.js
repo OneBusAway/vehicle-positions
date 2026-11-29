@@ -6,7 +6,8 @@
 (function () {
   const el = document.getElementById("trip-map");
   const dataEl = document.getElementById("trip-data");
-  if (!el || !dataEl || typeof L === "undefined") return;
+  const VT = window.VT || {};
+  if (!el || !dataEl || typeof L === "undefined" || !VT.newMap) return;
   const byId = id => document.getElementById(id);
 
   const cfg = JSON.parse(dataEl.textContent);
@@ -14,22 +15,10 @@
   // The route's colour is the feed's; it reaches a style only as six hex digits.
   const color = /^#[0-9a-fA-F]{6}$/.test(cfg.color) ? cfg.color : "#3B6939";
 
+  // The map and its tiles are set up in maps.js, which the live map shares.
   // The canvas renderer draws a trail of thousands of reports as a few
   // shapes instead of thousands of SVG nodes.
-  const map = L.map(el, {
-    zoomControl: false,
-    preferCanvas: true,
-    zoomAnimation: !reduceMotion,
-    fadeAnimation: !reduceMotion,
-    markerZoomAnimation: !reduceMotion,
-  }).setView([0, 0], 2);
-  // The same OpenStreetMap tiles, credit and Referer as the live map
-  // (map.js), which explains the tile policy.
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    maxZoom: 19,
-    referrerPolicy: "strict-origin-when-cross-origin",
-  }).addTo(map);
+  const map = VT.newMap(el, { preferCanvas: true });
   byId("trip-in").addEventListener("click", () => map.zoomIn());
   byId("trip-out").addEventListener("click", () => map.zoomOut());
 
