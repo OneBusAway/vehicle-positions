@@ -32,13 +32,17 @@ func (m *mockTripStarter) StartTrip(ctx context.Context, userID int64, vehicleID
 	return m.trip, nil
 }
 
-// mockTripEnder implements TripEnder for tests.
+// mockTripEnder implements TripEnder for tests, keeping the end time it was given.
 type mockTripEnder struct {
 	vehicleID string
 	err       error
+	calls     int
+	endTime   *time.Time
 }
 
 func (m *mockTripEnder) EndTrip(ctx context.Context, tripID, userID int64, endTime *time.Time) (string, error) {
+	m.calls++
+	m.endTime = endTime
 	return m.vehicleID, m.err
 }
 
@@ -207,6 +211,64 @@ func TestHandleEndTrip_Validation(t *testing.T) {
 			}
 			assert.Equal(t, tc.code, w.Code)
 			assert.Contains(t, decodeError(t, w), tc.errContains)
+		})
+	}
+}
+
+// The phone sends the time the driver ended the trip, so an end sent later
+// still says when the trip ended.
+func TestHandleEndTrip_PassesTheEndTimeToTheStore(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want *time.Time
+	}{
+		{"a time with an offset", `{"trip_id":1,"end_time":"2026-11-28T21:30:00+03:00"}`, ptrTo(time.Date(2026, 11, 28, 18, 30, 0, 0, time.UTC))},
+		{"a time with fractional seconds", `{"trip_id":1,"end_time":"2026-11-28T18:30:00.25Z"}`, ptrTo(time.Date(2026, 11, 28, 18, 30, 0, 250_000_000, time.UTC))},
+		{"no end_time", `{"trip_id":1}`, nil},
+		{"a null end_time", `{"trip_id":1,"end_time":null}`, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &mockTripEnder{}
+			handler := handleEndTrip(store, NewTracker(5*time.Minute))
+
+			w := tripRawRequest(t, handler, "42", []byte(tc.body))
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Equal(t, 1, store.calls)
+			if tc.want == nil {
+				assert.Nil(t, store.endTime)
+				return
+			}
+			require.NotNil(t, store.endTime)
+			assert.True(t, tc.want.Equal(*store.endTime), "got %s, want %s", store.endTime, tc.want)
+		})
+	}
+}
+
+func TestHandleEndTrip_RejectsAnEndTimeItCannotRead(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		errContains string
+	}{
+		{"words", `{"trip_id":1,"end_time":"yesterday"}`, "end_time must be an RFC 3339 time"},
+		{"a space for the T", `{"trip_id":1,"end_time":"2026-11-28 18:30:00Z"}`, "end_time must be an RFC 3339 time"},
+		{"no offset", `{"trip_id":1,"end_time":"2026-11-28T18:30:00"}`, "end_time must be an RFC 3339 time"},
+		{"empty", `{"trip_id":1,"end_time":""}`, "end_time must be an RFC 3339 time"},
+		{"unix seconds", `{"trip_id":1,"end_time":1764354600}`, `field "end_time" has invalid type`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &mockTripEnder{}
+			handler := handleEndTrip(store, NewTracker(5*time.Minute))
+
+			w := tripRawRequest(t, handler, "42", []byte(tc.body))
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, decodeError(t, w), tc.errContains)
+			assert.Zero(t, store.calls, "a trip is not ended with a time that could not be read")
 		})
 	}
 }

@@ -2382,6 +2382,8 @@ paths:
       description: |
         Ends the trip and removes its vehicle from the GTFS-RT feed at once;
         later reports for the vehicle are refused until a new trip starts.
+        With `end_time`, the trip ends at that time instead of now. A server
+        from before `end_time` answers 400 for the unknown field.
         Request bodies are capped at 1 KiB.
       requestBody:
         required: true
@@ -4740,6 +4742,13 @@ components:
           type: integer
           format: int64
           minimum: 1
+        end_time:
+          type: string
+          format: date-time
+          description: |
+            When the driver ended the trip, by the phone's clock. A phone that
+            ended the trip offline sends it with the end it sends later. It is
+            kept between the trip's start and now; absent means now.
 
     Trip:
       type: object
