@@ -38,6 +38,7 @@
 
   /* Light or dark: the system setting until someone picks one here. Where the browser can, and motion is
      wanted, the window cross-fades from one to the other as a single picture. */
+  var fade;
   $$("[data-theme-toggle]").forEach(function (b) {
     b.addEventListener("click", function () {
       var root = document.documentElement;
@@ -47,9 +48,12 @@
         store.set("theme", root.dataset.theme);
       };
       if (reduce || !document.startViewTransition) { flip(); return; }
-      var done = function () { root.classList.remove("theming"); };
+      // A second click starts a new fade, which ends the one still playing. The window stays one picture until
+      // the newest is over.
       root.classList.add("theming");
-      document.startViewTransition(flip).finished.then(done, done);
+      var mine = (fade = document.startViewTransition(flip));
+      var done = function () { if (fade === mine) root.classList.remove("theming"); };
+      mine.finished.then(done, done);
     });
   });
 
@@ -60,11 +64,14 @@
   }
 
   /* Numbers count to their value once, and from their old value when they change. The values a page showed
-     are kept for the tab, so a page that is opened again, or refreshes itself, counts from what it showed. */
+     are kept for the tab, each under its tile's key, so a page that is opened again, or refreshes itself,
+     counts from what it showed, whichever tiles have a number this time. */
   var fmt = new Intl.NumberFormat("en");
   VT.setCount = function (el, to) {
-    var from = Number(el.dataset.shown || 0);
+    var from = Number(el.dataset.shown || 0), changed = Number(el.dataset.count) !== to;
     el.dataset.count = to;
+    // A number the page changes while it is open is the one to count from next time.
+    if (changed) keep();
     if (reduce || from === to) { el.textContent = fmt.format(to); el.dataset.shown = to; return; }
     var t0 = performance.now();
     cancelAnimationFrame(el._raf);
@@ -74,15 +81,22 @@
       if (p < 1) el._raf = requestAnimationFrame(step); else el.dataset.shown = to;
     })(t0);
   };
-  var here = location.pathname + location.search, seen = {}, counts = $$(".count-up[data-count]");
-  try { seen = JSON.parse(sessionStorage.getItem("seen")) || {}; } catch (e) {}
-  (seen[here] || []).forEach(function (n, i) { if (counts[i]) counts[i].dataset.shown = n; });
+  var here = location.pathname + location.search, counts = $$(".count-up[data-count]");
+  var keyOf = function (el) { var tile = el.closest("[data-count-key]"); return tile && tile.dataset.countKey; };
+  var stored = function () { try { return JSON.parse(sessionStorage.getItem("seen")) || {}; } catch (e) { return {}; } };
+  var was = stored()[here] || {};
+  counts.forEach(function (el) { var n = was[keyOf(el)]; if (typeof n === "number") el.dataset.shown = n; });
   /* early.js reads this list before a page is drawn: one that is on it arrives without its entrances. The
      thirty pages shown last are kept. */
-  delete seen[here];
-  seen[here] = counts.map(function (el) { return Number(el.dataset.count); });
-  if (Object.keys(seen).length > 30) delete seen[Object.keys(seen)[0]];
-  try { sessionStorage.setItem("seen", JSON.stringify(seen)); } catch (e) {}
+  function keep() {
+    var seen = stored(), mine = {};
+    $$(".count-up[data-count]").forEach(function (el) { var key = keyOf(el); if (key) mine[key] = Number(el.dataset.count); });
+    delete seen[here];
+    seen[here] = mine;
+    if (Object.keys(seen).length > 30) delete seen[Object.keys(seen)[0]];
+    try { sessionStorage.setItem("seen", JSON.stringify(seen)); } catch (e) {}
+  }
+  keep();
 
   /* A number counts, and a chart draws, when it is on the screen: one below the fold is held at its start
      until it scrolls into view. */
