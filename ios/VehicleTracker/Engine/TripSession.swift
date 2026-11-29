@@ -461,9 +461,17 @@ final class TripSession {
     /// A page of the driver's own trips, for My trips. A 401 is the caller's,
     /// as for the pickers' loads (`handleIfUnauthorized`). A load cancelled
     /// because the driver left the page didn't fail, so it isn't logged.
+    ///
+    /// The first page goes after the ends of the trips this driver ended on
+    /// this phone alone: the server still has each open until it hears, and
+    /// lists a trip only once it has ended (#706). One that can't be sent
+    /// waits for the next start or sign-out, as before, and the page is asked
+    /// for either way.
     func myTrips(limit: Int, offset: Int) async throws -> MyTripsPage {
         do {
-            return try await requireAPI().myTrips(limit: limit, offset: offset)
+            let api = try requireAPI()
+            if offset == 0 { await sendKeptEnds(api) }
+            return try await api.myTrips(limit: limit, offset: offset)
         } catch {
             if !Task.isCancelled {
                 log.error("could not load the driver's trips from \(offset): \(String(describing: error), privacy: .public)")
@@ -545,6 +553,16 @@ final class TripSession {
             }
             pending.removeAll { $0 == pendingEnd }
             try store.savePendingEnds(pending)
+        }
+    }
+
+    /// `sendPendingEnds` for My trips, where a failure goes no further than
+    /// the log: the ends wait for the next start or sign-out.
+    private func sendKeptEnds(_ api: any TrackerAPI) async {
+        do {
+            try await sendPendingEnds(api)
+        } catch {
+            log.notice("could not send the trips ended on this phone before listing the driver's trips; they wait for this driver's next start: \(String(describing: error), privacy: .public)")
         }
     }
 

@@ -67,6 +67,7 @@ import Foundation
     }
     func myTrips(limit: Int, offset: Int) async throws -> MyTripsPage {
         myTripsRequests.append((limit, offset))
+        calls.append("trips \(offset)")
         let answer = myTripsAnswers.count > 1 ? myTripsAnswers.removeFirst() : myTripsAnswers[0]
         return try answer.get()
     }
