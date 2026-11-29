@@ -33,6 +33,9 @@ struct MyTripsView: View {
                 list.reload()
                 loadRequest += 1
             }
+        case .notOnServer:
+            // Trying again can't help until the agency updates its server.
+            EmptyState(symbol: "exclamationmark.circle", title: MyTripsText.loadFailed, detail: MyTripsText.olderServer)
         case .loaded:
             if list.trips.isEmpty && !list.hasMore {
                 // A pull still works here: a trip may have ended since.
@@ -106,7 +109,7 @@ struct MyTripsView: View {
             // The view went away mid-load; the next visit loads afresh.
             guard !Task.isCancelled else { return }
             guard !session.handleIfUnauthorized(error) else { return }
-            list.firstFailed()
+            list.firstFailed(error)
         }
     }
 

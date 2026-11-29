@@ -74844,6 +74844,9 @@
         }
       }
     },
+    "Your agency's server can't list your trips yet." : {
+      "comment" : "My trips: under 'Couldn't load your trips', when the agency's server is a version from before it could list a driver's trips. There is no Try again: it can't work until the agency updates its server. As Change password's line for such a server."
+    },
     "Your agency's server setting is not a valid address, so type it here." : {
       "comment" : "Under the server field when the agency's device management set a server the app can't use.",
       "localizations" : {

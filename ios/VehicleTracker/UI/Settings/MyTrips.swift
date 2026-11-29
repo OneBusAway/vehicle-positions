@@ -7,8 +7,10 @@ nonisolated struct MyTripsList: Equatable {
     /// The server's own default page.
     static let pageSize = 50
 
+    /// `notOnServer` is a server too old to list a driver's trips, where
+    /// trying again can't help.
     nonisolated enum Load: Equatable {
-        case loading, failed, loaded
+        case loading, failed, notOnServer, loaded
     }
 
     /// The next page to ask for. `generation` tells a page asked for before a
@@ -49,10 +51,14 @@ nonisolated struct MyTripsList: Equatable {
         load = .loaded
     }
 
-    /// A refresh that fails keeps the list; a first load takes the screen.
-    mutating func firstFailed() {
+    /// A refresh that fails keeps the list; a first load takes the screen. A
+    /// 404 is a server from before it could list a driver's trips (e5fe1b14,
+    /// 2026-11-25), which the screen says, with no Try again (#707).
+    mutating func firstFailed(_ error: any Error) {
         if load == .loaded {
             refreshFailed = true
+        } else if case APIError.status(404, _) = error {
+            load = .notOnServer
         } else {
             load = .failed
         }

@@ -30,4 +30,8 @@ nonisolated enum MyTripsText {
     static var loadFailed: String {
         String(localized: "Couldn't load your trips", comment: "My trips: the title when the list could not be loaded, and the banner when a refresh or the next page failed.")
     }
+
+    static var olderServer: String {
+        String(localized: "Your agency's server can't list your trips yet.", comment: "My trips: under 'Couldn't load your trips', when the agency's server is a version from before it could list a driver's trips. There is no Try again: it can't work until the agency updates its server. As Change password's line for such a server.")
+    }
 }

@@ -123,16 +123,31 @@ import Testing
         #expect(list.nextPage == next)
     }
 
+    /// A 404 is a server from before it could list a driver's trips, where
+    /// Try again can't help (#707). A refresh that meets one keeps the list.
+    @Test func aServerTooOldToListTripsTakesTheScreen_withNoNextPage() {
+        var first = MyTripsList()
+        first.firstFailed(APIError.status(404, message: "404 page not found"))
+        #expect(first.load == .notOnServer)
+        #expect(first.nextPage == nil)
+
+        var list = MyTripsList()
+        list.receivedFirst(Self.page(1...3, hasMore: false))
+        list.firstFailed(APIError.status(404, message: ""))
+        #expect(list.load == .loaded)
+        #expect(list.refreshFailed)
+    }
+
     @Test func aFailedRefreshKeepsTheList_andAFailedFirstLoadTakesTheScreen() {
         var first = MyTripsList()
-        first.firstFailed()
+        first.firstFailed(APIError.transport("offline"))
         #expect(first.load == .failed)
         first.reload()
         #expect(first.load == .loading)
 
         var list = MyTripsList()
         list.receivedFirst(Self.page(1...3, hasMore: false))
-        list.firstFailed()
+        list.firstFailed(APIError.status(500, message: ""))
         #expect(list.load == .loaded)
         #expect(list.refreshFailed)
         #expect(list.trips.count == 3)

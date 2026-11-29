@@ -788,6 +788,40 @@ import VehiclePositionsKit
         #expect(s.activeTrip?.serverTripID == 42)
     }
 
+    /// The server lists a trip ended on this phone alone only once it hears
+    /// the end, so My trips' first page sends it first (#706). The next page
+    /// doesn't: a pull to refresh or Try again asks for the first again.
+    @Test func myTripsSendsTheEndsKeptOnThisPhoneBeforeItsFirstPage() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+        s.endLocally()
+
+        _ = try await s.myTrips(limit: 50, offset: 0)
+        #expect(Array(api.calls.suffix(2)) == ["end 42", "trips 0"])
+        #expect(try store.loadPendingEnds().isEmpty)
+
+        try store.savePendingEnds([PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)])
+        _ = try await s.myTrips(limit: 50, offset: 50)
+        #expect(api.calls.last == "trips 50")
+        #expect(api.ends == [42], "the next page sends nothing")
+    }
+
+    /// An end that can't be sent waits for the next start or sign-out, as
+    /// before, and the list loads anyway.
+    @Test func aKeptEndThatCannotBeSentStillLetsMyTripsLoad() async throws {
+        let owed = PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        try store.savePendingEnds([owed])
+        api.endError = APIError.transport("offline")
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+
+        let page = try await s.myTrips(limit: 50, offset: 0)
+        #expect(page.trips.isEmpty)
+        #expect(api.ends == [7])
+        #expect(try store.loadPendingEnds() == [owed], "kept for the next start")
+    }
+
     /// A trip ended locally twice (its record outlived the first time, as it
     /// does if clearing it fails) is still one pending end.
     @Test func endingTheSameTripLocallyTwiceRemembersItOnce() throws {
