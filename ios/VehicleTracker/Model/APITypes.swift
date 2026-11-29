@@ -231,9 +231,14 @@ nonisolated struct StartTripResponse: Sendable, Decodable {
 
 nonisolated struct EndTripRequest: Sendable, Encodable {
     var tripID: Int64
+    /// When the driver ended a trip ended on this phone alone, so the server
+    /// ends it then rather than when it hears. Left out when nil: a server
+    /// from before it refuses the field.
+    var endTime: Date?
 
     private enum CodingKeys: String, CodingKey {
         case tripID = "trip_id"
+        case endTime = "end_time"
     }
 }
 

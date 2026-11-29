@@ -69,8 +69,15 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         return try decode(StartTripResponse.self, try await send("POST", "api/v1/trips/start", body: body)).id
     }
 
-    func endTrip(id: Int64) async throws {
-        _ = try await send("POST", "api/v1/trips/end", body: try encode(EndTripRequest(tripID: id)))
+    /// A server from before `end_time` refuses it with a 400 that names it:
+    /// the end then goes again without it, and the trip ends when the server
+    /// hears, as it did before.
+    func endTrip(id: Int64, endedAt: Date?) async throws {
+        do {
+            _ = try await send("POST", "api/v1/trips/end", body: try encode(EndTripRequest(tripID: id, endTime: endedAt)))
+        } catch APIError.status(400, let message) where endedAt != nil && message.contains("end_time") {
+            _ = try await send("POST", "api/v1/trips/end", body: try encode(EndTripRequest(tripID: id)))
+        }
     }
 
     func postLocation(_ report: LocationReport) async throws {

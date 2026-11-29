@@ -28,4 +28,25 @@ import Testing
 
         #expect(try store.loadPendingEnds().map(\.endedAt) == [TripFixtures.at(8, 55)])
     }
+
+    @Test func itsEndIsSentWithThatTime() async throws {
+        let session = try await onATrip()
+        clock.advance(55 * 60)
+        session.endLocally()
+        clock.advance(60 * 60)
+
+        _ = try await session.myTrips(limit: 50, offset: 0)
+
+        #expect(api.ends == [42])
+        #expect(api.endTimes == [TripFixtures.at(8, 55)], "when the driver ended it, not an hour later")
+    }
+
+    @Test func anEndTheServerHearsAsItHappensSaysNoTime() async throws {
+        let session = try await onATrip()
+
+        try await session.end()
+
+        #expect(api.ends == [42])
+        #expect(api.endTimes == [nil])
+    }
 }

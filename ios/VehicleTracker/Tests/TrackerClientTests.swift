@@ -125,6 +125,35 @@ import Testing
         #expect(body == ["trip_id": 42])
     }
 
+    @Test func endTripSaysWhenATripEndedOnThePhoneWasEnded() async throws {
+        StubURLProtocol.reset { _ in (200, Data(#"{"status":"trip ended"}"#.utf8)) }
+        try await client().endTrip(id: 42, endedAt: Date(timeIntervalSince1970: 1_790_000_000))
+        let body = try JSONSerialization.jsonObject(with: StubURLProtocol.last!.body!) as! [String: Any]
+        #expect(body["trip_id"] as? Int == 42)
+        #expect(body["end_time"] as? String == "2026-09-21T14:13:20Z")
+    }
+
+    /// A server from before end_time (#719) refuses the field it doesn't know.
+    @Test func aServerThatCantTakeTheEndTimeGetsTheEndAgainWithoutIt() async throws {
+        StubURLProtocol.reset { _ in
+            StubURLProtocol.count == 1
+                ? (400, Data(#"{"error":"invalid JSON: json: unknown field \"end_time\""}"#.utf8))
+                : (200, Data(#"{"status":"trip ended"}"#.utf8))
+        }
+        try await client().endTrip(id: 42, endedAt: Date(timeIntervalSince1970: 1_790_000_000))
+        #expect(StubURLProtocol.count == 2)
+        let body = try JSONSerialization.jsonObject(with: StubURLProtocol.last!.body!) as! [String: Int]
+        #expect(body == ["trip_id": 42], "sent again without it")
+    }
+
+    @Test func a400AboutSomethingElseIsTheCallers() async throws {
+        StubURLProtocol.reset { _ in (400, Data(#"{"error":"trip_id is required and must be positive"}"#.utf8)) }
+        await #expect(throws: APIError.status(400, message: "trip_id is required and must be positive")) {
+            try await client().endTrip(id: 42, endedAt: Date(timeIntervalSince1970: 1_790_000_000))
+        }
+        #expect(StubURLProtocol.count == 1)
+    }
+
     @Test func locationReportOmitsAbsentFields() async throws {
         StubURLProtocol.reset { _ in (201, Data(#"{"status":"ok"}"#.utf8)) }
         let report = LocationReport(vehicleID: "bus-1", tripID: "T1", latitude: 47.6, longitude: -122.33,
