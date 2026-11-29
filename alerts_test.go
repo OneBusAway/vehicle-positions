@@ -525,7 +525,7 @@ func TestAlerts_FromStore(t *testing.T) {
 	assert.Equal(t, "R1", got[0].Trip.RouteID)
 	assert.Equal(t, "T1", got[0].Trip.GtfsTripID)
 
-	_, err = store.EndTrip(ctx, trip.ID, userID)
+	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
 	got, err = w.list(ctx, quietAt)
 	require.NoError(t, err)

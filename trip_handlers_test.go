@@ -38,7 +38,7 @@ type mockTripEnder struct {
 	err       error
 }
 
-func (m *mockTripEnder) EndTrip(ctx context.Context, tripID, userID int64) (string, error) {
+func (m *mockTripEnder) EndTrip(ctx context.Context, tripID, userID int64, endTime *time.Time) (string, error) {
 	return m.vehicleID, m.err
 }
 

@@ -80,7 +80,7 @@ type TripStarter interface {
 
 // TripEnder is the store interface for ending trips.
 type TripEnder interface {
-	EndTrip(ctx context.Context, tripID, userID int64) (vehicleID string, err error)
+	EndTrip(ctx context.Context, tripID, userID int64, endTime *time.Time) (vehicleID string, err error)
 }
 
 // TripLister lists trip summaries with optional filters, for the admin trips page.
@@ -229,11 +229,14 @@ func (s *Store) StartTrip(ctx context.Context, userID int64, vehicleID, routeID,
 }
 
 // EndTrip marks an active trip as completed and returns the vehicle it ran on.
-func (s *Store) EndTrip(ctx context.Context, tripID, userID int64) (string, error) {
-	vehicleID, err := s.queries.EndTrip(ctx, db.EndTripParams{
-		ID:     tripID,
-		UserID: userID,
-	})
+// endTime is when the driver ended it, as the phone saw it, or nil for now; it
+// is kept between the trip's start and now.
+func (s *Store) EndTrip(ctx context.Context, tripID, userID int64, endTime *time.Time) (string, error) {
+	params := db.EndTripParams{ID: tripID, UserID: userID}
+	if endTime != nil {
+		params.EndTime = pgtype.Timestamptz{Time: *endTime, Valid: true}
+	}
+	vehicleID, err := s.queries.EndTrip(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrTripNotFound
 	}

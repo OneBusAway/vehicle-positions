@@ -108,7 +108,7 @@ func (*tripsOnBus1) StartTrip(_ context.Context, userID int64, vehicleID, routeI
 	return &TripResponse{ID: 2, UserID: userID, VehicleID: vehicleID, RouteID: routeID, GtfsTripID: gtfsTripID, Status: "active"}, nil
 }
 
-func (*tripsOnBus1) EndTrip(_ context.Context, _, _ int64) (string, error) {
+func (*tripsOnBus1) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string, error) {
 	return "bus-1", nil
 }
 

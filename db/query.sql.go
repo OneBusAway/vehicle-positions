@@ -677,18 +677,23 @@ func (q *Queries) EndRide(ctx context.Context, arg EndRideParams) (string, error
 
 const endTrip = `-- name: EndTrip :one
 UPDATE trips
-SET status = 'completed', end_time = NOW()
-WHERE id = $1 AND user_id = $2 AND status = 'active'
+SET status = 'completed', end_time = GREATEST(start_time, LEAST($1::timestamptz, NOW()))
+WHERE id = $2 AND user_id = $3 AND status = 'active'
 RETURNING vehicle_id
 `
 
 type EndTripParams struct {
-	ID     int64
-	UserID int64
+	EndTime pgtype.Timestamptz
+	ID      int64
+	UserID  int64
 }
 
+// end_time is when the phone says the driver ended the trip, or NULL for now.
+// It is kept between the trip's start and now: the start is the server's clock
+// and the end the phone's, so a short trip on a phone running behind could
+// otherwise end before it began.
 func (q *Queries) EndTrip(ctx context.Context, arg EndTripParams) (string, error) {
-	row := q.db.QueryRow(ctx, endTrip, arg.ID, arg.UserID)
+	row := q.db.QueryRow(ctx, endTrip, arg.EndTime, arg.ID, arg.UserID)
 	var vehicle_id string
 	err := row.Scan(&vehicle_id)
 	return vehicle_id, err

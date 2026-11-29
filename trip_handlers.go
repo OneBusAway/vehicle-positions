@@ -184,7 +184,7 @@ func handleEndTrip(store TripEnder, tracker *Tracker) http.HandlerFunc {
 			return
 		}
 
-		vehicleID, err := store.EndTrip(r.Context(), req.TripID, userID)
+		vehicleID, err := store.EndTrip(r.Context(), req.TripID, userID, nil)
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
 				slog.Warn("end trip: no matching active trip", "trip_id", req.TripID, "user_id", userID)
