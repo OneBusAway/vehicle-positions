@@ -122,6 +122,7 @@
     <string name="help_problem_no_gps">Hành khách thấy vị trí cuối cùng của bạn cho đến khi có lại tín hiệu.</string>
     <string name="help_problem_clock_skew">Bật đặt giờ tự động trong phần cài đặt của điện thoại.</string>
     <string name="help_problem_reports_refused">Máy chủ không nhận vị trí của xe này. Hãy hỏi điều độ.</string>
+    <string name="help_problem_server_error">Máy chủ đang gặp lỗi hoặc từ chối vị trí của bạn. Bạn không thể tự khắc phục. Hãy tiếp tục lái xe.</string>
     <string name="help_problem_signed_out">Đã ngừng gửi vị trí. Đăng nhập để tiếp tục. Hành trình của bạn vẫn đang mở.</string>
     <string name="help_problem_reports_paused">Một thông báo. Mở ứng dụng để tiếp tục gửi vị trí.</string>
     <string name="settings_title">Cài đặt</string>
@@ -175,6 +176,7 @@
     <string name="theme_system_detail">Giống như điện thoại</string>
     <string name="theme_light">Sáng</string>
     <string name="theme_dark">Tối</string>
+    <string name="theme_list_cancel">Hủy</string>
     <string name="location_notice_title">Vị trí của bạn trong hành trình</string>
     <string name="location_notice_text">%1$s thu thập dữ liệu vị trí để hiển thị xe của bạn cho hành khách trong hành trình, ngay cả khi ứng dụng đã đóng hoặc không được sử dụng.</string>
     <string name="location_notice_when">Chỉ trong hành trình</string>
@@ -421,6 +423,8 @@
     <string name="tracking_problem_clock_skew_detail">Bật đặt giờ tự động</string>
     <string name="tracking_problem_reports_refused">Vị trí bị từ chối</string>
     <string name="tracking_problem_reports_refused_detail">Hỏi điều độ</string>
+    <string name="tracking_problem_server_error">Lỗi máy chủ</string>
+    <string name="tracking_problem_server_error_detail">Hành khách không thấy bạn</string>
     <plurals name="tracking_waiting">
         <item quantity="other">%1$,d vị trí chờ gửi khi có mạng</item>
     </plurals>
@@ -485,6 +489,7 @@
     <string name="tracking_notification_next">Tiếp theo %1$s · %2$s · %3$s</string>
     <string name="tracking_notification_signed_out">Đã đăng xuất. Mở ứng dụng để đăng nhập.</string>
     <string name="tracking_notification_reports_refused">Vị trí bị từ chối. Hãy hỏi điều độ.</string>
+    <string name="tracking_notification_server_error">Lỗi máy chủ. Hành khách không thấy bạn.</string>
     <string name="tracking_notification_resume_title">Đã tạm dừng gửi vị trí</string>
     <string name="tracking_notification_resume_text">Mở ứng dụng để tiếp tục gửi vị trí.</string>
     <string name="tracking_notification_attention_channel_name">Hành trình cần bạn chú ý</string>

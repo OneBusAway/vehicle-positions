@@ -124,6 +124,7 @@
     <string name="help_problem_no_gps">እስኪመለስ ድረስ ተሳፋሪዎች የመጨረሻ ቦታዎን ያያሉ።</string>
     <string name="help_problem_clock_skew">በስልኩ ቅንብሮች ውስጥ ራስ-ሰር ሰዓትን ያብሩ።</string>
     <string name="help_problem_reports_refused">ሰርቨሩ የዚህን መኪና ሪፖርቶች እየተቀበለ አይደለም። ተቆጣጣሪዎን ይጠይቁ።</string>
+    <string name="help_problem_server_error">ሰርቨሩ ችግር ገጥሞታል ወይም ሪፖርቶችዎን እየተቀበለ አይደለም። እርስዎ የሚያስተካክሉት ነገር የለም። መንዳትዎን ይቀጥሉ።</string>
     <string name="help_problem_signed_out">ሪፖርት መላክ ቆሟል። ለመቀጠል ይግቡ። ጉዞዎ አሁንም ክፍት ነው።</string>
     <string name="help_problem_reports_paused">ማሳወቂያ ነው። ሪፖርት መላክ ለመቀጠል መተግበሪያውን ይክፈቱ።</string>
     <string name="settings_title">ቅንብሮች</string>
@@ -179,6 +180,7 @@
     <string name="theme_system_detail">እንደ ስልኩ</string>
     <string name="theme_light">ብሩህ</string>
     <string name="theme_dark">ጨለማ</string>
+    <string name="theme_list_cancel">ይቅር</string>
     <string name="location_notice_title">በጉዞ ጊዜ ያሉበት አካባቢ</string>
     <string name="location_notice_text">%1$s በጉዞ ጊዜ መኪናዎን ለተሳፋሪዎች ለማሳየት የአካባቢ ውሂብ ይሰበስባል፣ መተግበሪያው ዝግ ቢሆንም ወይም ጥቅም ላይ ባይውልም።</string>
     <string name="location_notice_when">በጉዞ ጊዜ ብቻ</string>
@@ -430,6 +432,8 @@
     <string name="tracking_problem_clock_skew_detail">ራስ-ሰር ሰዓትን ያብሩ</string>
     <string name="tracking_problem_reports_refused">ሪፖርቶች ውድቅ ሆነዋል</string>
     <string name="tracking_problem_reports_refused_detail">ተቆጣጣሪዎን ይጠይቁ</string>
+    <string name="tracking_problem_server_error">የሰርቨር ስህተት</string>
+    <string name="tracking_problem_server_error_detail">ተሳፋሪዎች ሊያዩዎት አይችሉም</string>
     <plurals name="tracking_waiting">
         <item quantity="one">%1$,d ሪፖርት ግንኙነት ሲገኝ ይላካል</item>
         <item quantity="other">%1$,d ሪፖርቶች ግንኙነት ሲገኝ ይላካሉ</item>
@@ -499,6 +503,7 @@
     <string name="tracking_notification_next">ቀጣይ %1$s · %2$s · %3$s</string>
     <string name="tracking_notification_signed_out">ከመለያ ወጥተዋል። ለመግባት መተግበሪያውን ይክፈቱ።</string>
     <string name="tracking_notification_reports_refused">ሪፖርቶች ውድቅ ሆነዋል። ተቆጣጣሪዎን ይጠይቁ።</string>
+    <string name="tracking_notification_server_error">የሰርቨር ስህተት። ተሳፋሪዎች ሊያዩዎት አይችሉም።</string>
     <string name="tracking_notification_resume_title">ሪፖርት መላክ ቆሟል</string>
     <string name="tracking_notification_resume_text">ሪፖርት መላክ ለመቀጠል መተግበሪያውን ይክፈቱ።</string>
     <string name="tracking_notification_attention_channel_name">ጉዞው እርስዎን ይፈልጋል</string>
