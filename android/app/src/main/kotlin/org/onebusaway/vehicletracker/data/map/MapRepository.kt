@@ -66,6 +66,8 @@ class MapRepository @Inject constructor(
 ) : OfflineMapSource {
     private val _state = MutableStateFlow<MapFileState>(MapFileState.None)
     override val state: StateFlow<MapFileState> = _state.asStateFlow()
+    private val _checks = MutableStateFlow(0)
+    override val checks: StateFlow<Int> = _checks.asStateFlow()
 
     private val started: Job = scope.launch { orLogged("Reading the map record", otherwise = {}) { start() } }
     private val lock = Any()
@@ -319,6 +321,7 @@ class MapRepository @Inject constructor(
                 if (kept?.url == url) {
                     store.save(latest.copy(current = kept.copy(checkedAtEpochSec = now(), server = signedInTo)))
                     _state.value = MapFileState.Ready(store.file(kept.fileName))
+                    _checks.value++
                     Outcome.DONE
                 } else {
                     // The host still serves the file that was turned down.

@@ -185,6 +185,7 @@ class OfflineMapScreenTest {
     fun withNoMapLeft_thePageGoesOnce_andShowsItsBarMeanwhile() {
         val source = object : OfflineMapSource {
             override val state = MutableStateFlow<MapFileState>(MapFileState.Ready(java.io.File("map-a.pmtiles")))
+            override val checks = MutableStateFlow(0)
             override suspend fun details() = ready.details
             override fun refresh() = Unit
             override fun delete() = Unit

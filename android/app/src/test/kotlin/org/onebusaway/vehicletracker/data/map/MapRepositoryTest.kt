@@ -245,6 +245,7 @@ class MapRepositoryTest {
 
         assertTrue(server.askedAt.isEmpty())
         assertTrue(fetcher.requests.isEmpty())
+        assertEquals(0, repository.checks.value)
     }
 
     @Test fun `after a day the host is asked whether the map changed`() = runTest {
@@ -261,6 +262,7 @@ class MapRepositoryTest {
         assertNull(request.partVersion)
         assertEquals(clock, store.load().current!!.checkedAtEpochSec)
         assertEquals(MapFileState.Ready(map), repository.state.value)
+        assertEquals("the state is the same, so Settings is told to read when it was checked", 1, repository.checks.value)
     }
 
     @Test fun `a clock set back makes the check due`() = runTest {

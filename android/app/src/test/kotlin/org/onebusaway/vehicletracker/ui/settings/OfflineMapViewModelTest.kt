@@ -27,6 +27,7 @@ class OfflineMapViewModelTest {
 
     private class FakeSource(var details: MapDetails?) : OfflineMapSource {
         override val state = MutableStateFlow<MapFileState>(MapFileState.None)
+        override val checks = MutableStateFlow(0)
         val asked = mutableListOf<String>()
         var detailsRead = 0
 
@@ -56,6 +57,20 @@ class OfflineMapViewModelTest {
         source.state.value = MapFileState.Ready(File("map-b.pmtiles"))
         advanceUntilIdle()
         assertEquals(OfflineMapView.Read(OfflineMap.Ready(newer)), vm.map.value)
+    }
+
+    @Test fun `a check that finds the map current reads when it was checked again`() = runTest(dispatcher) {
+        val source = FakeSource(details)
+        val vm = OfflineMapViewModel(source)
+        source.state.value = MapFileState.Ready(File("map-a.pmtiles"))
+        advanceUntilIdle()
+
+        val checked = details.copy(checkedAtEpochSec = details.checkedAtEpochSec + 86_400)
+        source.details = checked
+        source.checks.value++
+        advanceUntilIdle()
+
+        assertEquals("the map's state is the same, its Last checked is not", OfflineMapView.Read(OfflineMap.Ready(checked)), vm.map.value)
     }
 
     @Test fun `a download's progress reads nothing from the disk`() = runTest(dispatcher) {

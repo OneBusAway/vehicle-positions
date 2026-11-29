@@ -66,6 +66,9 @@ interface OfflineMapSource : MapFileSource {
     /** The map on the phone for the server signed in; null when there is none, as one from another server is not its. */
     suspend fun details(): MapDetails?
 
+    /** How many checks have found the map here current. Its state stays the same then, but its [details] do not. */
+    val checks: StateFlow<Int>
+
     fun refresh()
 
     fun delete()
