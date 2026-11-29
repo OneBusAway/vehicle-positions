@@ -1174,6 +1174,36 @@ class MapRepositoryTest {
         assertEquals(MapFileState.Ready(fetcher.requests.last().target), repository.state.value)
     }
 
+    @Test fun `a new copy tried again says why the last try failed until the file comes`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        val states = statesOf(repository)
+        val failed = MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.NETWORK))
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        fetcher.steps += fetcher.complete(v1, progress = listOf(40L to 100L))
+
+        repository.getAgain()
+        settle()
+        advanceTimeBy(FIRST_RETRY_MS)
+        settle()
+        advanceTimeBy(2 * FIRST_RETRY_MS)
+        settle()
+
+        assertEquals(3, fetcher.requests.size)
+        assertEquals(
+            "no Downloading, 0% between the tries",
+            listOf(
+                MapFileState.Ready(map),
+                MapFileState.Ready(map, update = MapFileState.Downloading(0, -1)),
+                failed,
+                MapFileState.Ready(map, update = MapFileState.Downloading(40, 100)),
+                MapFileState.Ready(fetcher.requests.last().target),
+            ),
+            states,
+        )
+    }
+
     @Test fun `signed out while a new copy waits to be tried again, the page stops saying it tries, also once back`() = runTest {
         setUp()
         val (repository, map) = readyRepository()

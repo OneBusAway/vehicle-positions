@@ -183,7 +183,9 @@ class MapRepository @Inject constructor(
         // With nobody signed in there is no server to ask for a map.
         signIn ?: return
         var wait = FIRST_RETRY_MS
-        while (orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) { check(signIn.server, asked) } == Outcome.RETRY) {
+        var retrying = false
+        while (orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) { check(signIn.server, asked, retrying) } == Outcome.RETRY) {
+            retrying = true
             val nudged = try {
                 waitToRetry(wait)
             } catch (e: CancellationException) {
@@ -223,9 +225,10 @@ class MapRepository @Inject constructor(
 
     /**
      * Checks the map for [signedInTo], the server signed in. [asked] downloads it again even when the one here is current,
-     * showing its progress, and tries again after a broken connection.
+     * showing its progress, and tries again after a broken connection. A try again after one, [retrying], shows progress
+     * only once the file comes: until then the page goes on saying why the last try failed.
      */
-    private suspend fun check(signedInTo: String, asked: Boolean): Outcome {
+    private suspend fun check(signedInTo: String, asked: Boolean, retrying: Boolean = false): Outcome {
         // A delete that failed before this check is old news once it runs, whatever it finds.
         dropDeleteFailed()
         val record = store.load()
@@ -251,7 +254,7 @@ class MapRepository @Inject constructor(
             shown = (if (firstCopy) progress else MapFileState.Ready(store.file(current!!.fileName), progress)).also { _state.value = it }
         }
         // Asked for, it shows at once.
-        if (asked) show(0, -1)
+        if (asked && !retrying) show(0, -1)
         try {
             return fetchFor(signedInTo, asked, record, kept, current, firstCopy, ::show)
         } finally {
