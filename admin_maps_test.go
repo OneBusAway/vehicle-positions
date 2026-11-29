@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The live map and a trip's map are set up by one script, maps.js: their
@@ -50,4 +51,21 @@ func TestMaps_BothPagesRunTheSharedSetupBeforeTheirOwnScript(t *testing.T) {
 	}
 	// A page with no map loads none of it.
 	assert.Equal(t, []string{"js/app.js"}, deferredScripts(getAdminPage(t, shell, "/admin/more")))
+}
+
+// TestMaps_AVehicleIsItsOwnLayerWhileTheMapZooms: a wheel or a flight moves
+// every marker on every frame. Each is promoted to a layer of its own so the
+// browser moves it without painting it again, and that must hold while the map
+// zooms, when it matters most: with two hundred vehicles, losing it there cost
+// 39 slow frames in one zoom out.
+func TestMaps_AVehicleIsItsOwnLayerWhileTheMapZooms(t *testing.T) {
+	css := builtStylesheet(t)
+	var promoted []string
+	for _, rule := range regexp.MustCompile(`([^{}]+)\{[^{}]*will-change:transform[^{}]*\}`).FindAllStringSubmatch(css, -1) {
+		if strings.Contains(rule[1], "veh-icon") {
+			promoted = append(promoted, rule[1])
+		}
+	}
+	require.Equal(t, []string{".page-map .leaflet-marker-icon.veh-icon"}, promoted)
+	assert.NotContains(t, promoted[0], ":not(", "whatever the map is doing")
 }

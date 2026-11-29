@@ -1,4 +1,4 @@
-// What the admin's two maps share, the live map and a trip's: their tiles.
+// What the admin's two maps share, the live map and a trip's: their tiles and how the wheel zooms them.
 (function () {
   "use strict";
   var VT = (window.VT = window.VT || {});
@@ -27,6 +27,97 @@
     var show = function () { if (!map.hasLayer(tiles)) tiles.addTo(map); };
     map.once("moveend", show);
     setTimeout(show, 2500);
+    if (!reduce) wheel(map);
     return map;
   };
+
+  /* Leaflet's tile layer loads as the map zooms and as it moves: every level a zoom crosses, each one dropped
+     as the next is reached. While the wheel turns or a flight is in the air that is tiles asked for and thrown
+     away. So the layer is held: it loads nothing by itself and keeps the tiles it has, stretched, until the
+     map has come to rest. The view the map is about to rest on is asked for once, as soon as it is known, and
+     put on over them.
+
+     Leaflet has no way to say this, so it is done with the tile layer's own workings, for the Leaflet in
+     vendor/: the layer is told the map is already at the view it will rest on, which makes it load that view.
+     `able` is whether this Leaflet has those workings. Without them the tiles load as Leaflet loads them. */
+  var grid = L.GridLayer.prototype;
+  var able = !!(grid._setView && grid._resetView && grid._setZoomTransforms && grid._pruneTiles && L.Map.prototype._getBoundsCenterZoom);
+  var held = new WeakMap();
+  function hold(map) {
+    if (!able || held.has(map)) return;
+    var layers = [];
+    map.eachLayer(function (l) { if (l instanceof L.TileLayer) layers.push(l); });
+    held.set(map, layers);
+    layers.forEach(function (l) {
+      l.options.updateWhenZooming = false;
+      if (l._onMove) map.off("move", l._onMove, l);
+      l._pruneTiles = function () {};
+    });
+    map.once("moveend", function () {
+      held.delete(map);
+      layers.forEach(function (l) {
+        l.options.updateWhenZooming = true;
+        if (l._onMove) map.on("move", l._onMove, l);
+        delete l._pruneTiles;
+        l._noPrune = false;
+        // If the map came to rest somewhere it was not expected to, the layer loads that now.
+        if (l._tileZoom !== Math.round(map.getZoom())) l._resetView(); else l._pruneTiles();
+      });
+    });
+  }
+  function ahead(map, center, zoom) {
+    var now = map.getZoom();
+    (held.get(map) || []).forEach(function (l) {
+      map._zoom = zoom;
+      l._setView(center, zoom, true);
+      map._zoom = now;
+      l._setZoomTransforms(map.getCenter(), now);
+    });
+  }
+
+  /* The wheel zooms without steps. Each turn moves a goal, and the map closes a part of the distance to it on
+     every frame, about the place under the pointer. When the wheel stops the goal becomes a whole level, where
+     the tiles are sharp: the nearest, or the next one along when the wheel moved the map at all, so one notch
+     of a mouse wheel is still one level. That level's tiles are asked for then, and none before, but for a
+     long turn, which is refreshed when what is shown is more than two levels behind. Leaflet's own wheel zoom
+     goes a level at a time and drops the turns that come while a step is playing. */
+  function wheel(map) {
+    var goal = 0, began = 0, shown = 0, at = null, frame = 0, rest = 0;
+    var within = function (zoom) { return Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), zoom)); };
+    // Where the middle of the map is once it has zoomed to a level about the pointer.
+    var about = function (zoom) {
+      var half = map.getSize().divideBy(2);
+      return map.containerPointToLatLng(half.add(at.subtract(half).multiplyBy(1 - 1 / map.getZoomScale(zoom, map.getZoom()))));
+    };
+    map.scrollWheelZoom.disable();
+    function step() {
+      var zoom = map.getZoom(), next = Math.abs(goal - zoom) < 0.01 ? goal : zoom + (goal - zoom) * 0.28;
+      if (next !== zoom) map._move(about(next), next, { flyTo: true });
+      if (rest && Math.abs(next - shown) > 2.5) { shown = Math.round(next); ahead(map, map.getCenter(), shown); }
+      if (next !== goal || rest) { frame = requestAnimationFrame(step); return; }
+      frame = 0;
+      map._moveEnd(true);
+    }
+    map.getContainer().addEventListener("wheel", function (ev) {
+      ev.preventDefault();
+      if (!frame) {
+        map._stop();
+        began = goal = shown = map.getZoom();
+        map._moveStart(true, false);
+        hold(map);
+        frame = requestAnimationFrame(step);
+      }
+      at = map.mouseEventToContainerPoint(ev);
+      // A pinch on a trackpad arrives as a wheel turn with Ctrl held, in finer steps.
+      goal = within(goal + (ev.ctrlKey ? -ev.deltaY / 70 : L.DomEvent.getWheelDelta(ev) / 50));
+      clearTimeout(rest);
+      rest = setTimeout(function () {
+        rest = 0;
+        var level = Math.round(goal);
+        if (level === Math.round(began) && Math.abs(goal - began) > 0.15) level += goal > began ? 1 : -1;
+        goal = shown = within(level);
+        ahead(map, about(goal), goal);
+      }, 140);
+    }, { passive: false });
+  }
 })();
