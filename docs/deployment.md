@@ -528,7 +528,7 @@ docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions \
   | sudo tee /var/backups/vehicle-positions/vehicle_positions-$(date +%F).dump >/dev/null
 ```
 
-Automate it with a systemd timer. Two files:
+Automate it with a systemd timer. Two files, the service for option B first:
 
 ```ini
 # /etc/systemd/system/vehicle-positions-backup.service
@@ -542,6 +542,27 @@ User=postgres
 ExecStart=/bin/sh -c 'pg_dump -Fc vehicle_positions -f /var/backups/vehicle-positions/vehicle_positions-$(date +%%F).dump'
 ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positions-*.dump" -mtime +30 -delete
 ```
+
+For the Docker Compose deployment, use this service in its place. It runs as
+root, which can reach Docker, from the directory that holds `compose.yaml`. The
+dump goes to a `.part` file first, so a dump that fails never leaves an empty
+file under the day's name:
+
+```ini
+# /etc/systemd/system/vehicle-positions-backup.service (option A)
+[Unit]
+Description=Back up the vehicle-positions database
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/vehicle-positions
+ExecStart=/bin/sh -c 'f=/var/backups/vehicle-positions/vehicle_positions-$(date +%%F).dump; docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions > "$$f.part" && mv "$$f.part" "$$f"'
+ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positions-*.dump*" -mtime +30 -delete
+```
+
+The timer is the same for both:
 
 ```ini
 # /etc/systemd/system/vehicle-positions-backup.timer
@@ -557,13 +578,14 @@ WantedBy=timers.target
 ```
 
 ```bash
-# The unit runs as postgres, into the directory you chowned above.
+# Option B's unit runs as postgres, into the directory you chowned above.
 sudo systemctl daemon-reload
 sudo systemctl enable --now vehicle-positions-backup.timer
 sudo systemctl start vehicle-positions-backup.service   # prove it works now
 ```
 
-`%%F` is doubled because systemd itself uses `%` for specifiers. Copy the dumps
+`%%F` is doubled because systemd itself uses `%` for specifiers, and `$$f` for
+the same reason: systemd reads `$` too, and passes `$$` on as `$`. Copy the dumps
 off the host — a backup on the same disk as the database is not a backup.
 
 ### 6.4 Restore
@@ -571,10 +593,21 @@ off the host — a backup on the same disk as the database is not a backup.
 Stop the server first so nothing writes while the schema is being replaced.
 
 ```bash
-sudo systemctl stop vehicle-positions          # or: docker compose stop server
+sudo systemctl stop vehicle-positions
 sudo -u postgres pg_restore --clean --if-exists \
   -d vehicle_positions /var/backups/vehicle-positions/vehicle_positions-2026-09-01.dump
-sudo systemctl start vehicle-positions         # or: docker compose start server
+sudo systemctl start vehicle-positions
+```
+
+For the Docker Compose deployment, feed the dump to `pg_restore` inside the
+database container, from the directory that holds `compose.yaml`:
+
+```bash
+cd /srv/vehicle-positions
+docker compose stop server
+sudo cat /var/backups/vehicle-positions/vehicle_positions-2026-09-01.dump \
+  | docker compose exec -T db pg_restore -U vehicle_positions --clean --if-exists -d vehicle_positions
+docker compose start server
 ```
 
 ### 6.5 Retention
