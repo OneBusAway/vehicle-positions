@@ -7,6 +7,7 @@ import org.onebusaway.vehicletracker.data.api.StartTripRequest
 import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
 import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import retrofit2.HttpException
+import java.time.Instant
 import javax.inject.Inject
 
 private const val TAG = "TripRepository"
@@ -100,7 +101,7 @@ class TripRepository @Inject constructor(
         tripStateStore.unconfirmedEnds.first()
             .filter { it.belongsTo(signedInDriverId) }
             .forEach { pending ->
-                sendEnd(pending.tripDbId)
+                sendEnd(pending.tripDbId, pending.endedAtEpochSec)
                 tripStateStore.clearUnconfirmedEnd(pending.tripDbId)
             }
         Result.success(Unit)
@@ -112,14 +113,25 @@ class TripRepository @Inject constructor(
     }
 
     /**
-     * A 404 means the server has no open trip of this driver's under that id, which is what the
-     * end was for: usually an earlier end got through and only its reply was lost.
+     * Ends trip [tripDbId], at [endedAtEpochSec] for one ended on this phone only, or now. A 404
+     * means the server has no open trip of this driver's under that id, which is what the end was
+     * for: usually an earlier end got through and only its reply was lost. A server from before
+     * `end_time` refuses it with a 400 that names it: the end goes again without it, and the trip
+     * ends when the server hears, as it did before.
      */
-    private suspend fun sendEnd(tripDbId: Long) {
+    private suspend fun sendEnd(tripDbId: Long, endedAtEpochSec: Long? = null) {
+        val endTime = endedAtEpochSec?.let { Instant.ofEpochSecond(it).toString() }
         try {
-            apiProvider.get().endTrip(EndTripRequest(tripDbId))
+            apiProvider.get().endTrip(EndTripRequest(tripDbId, endTime))
         } catch (e: HttpException) {
-            if (e.code() != 404) throw e
+            when {
+                e.code() == 404 -> Unit
+                endTime != null && e.code() == 400 && e.errorText()?.contains("end_time") == true -> {
+                    AppLog.w(TAG, "The server can't take when trip $tripDbId ended; sending its end without it")
+                    sendEnd(tripDbId)
+                }
+                else -> throw e
+            }
         }
     }
 }

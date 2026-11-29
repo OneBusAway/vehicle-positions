@@ -388,6 +388,81 @@ class RepositoriesTest {
         server.shutdown()
     }
 
+    /** What [server]'s next request sent as `end_time`, or null when it sent none. */
+    private fun sentEndTime(server: MockWebServer): String? =
+        Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["end_time"]?.jsonPrimitive?.content
+
+    @Test fun `trip end with a connection sends no end time, as the server's now is right`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore()
+        store.saveActiveTrip(ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L))
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), FakeSessionStore(), clock = { 0L })
+
+        assertTrue(repo.end(7L).isSuccess)
+
+        assertEquals(1, server.requestCount)
+        assertNull(sentEndTime(server))
+        server.shutdown()
+    }
+
+    @Test fun `a trip ended on this phone is sent with when the driver ended it`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(1, server.requestCount)
+        assertEquals("2026-09-21T14:13:20Z", sentEndTime(server))
+        assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
+        server.shutdown()
+    }
+
+    @Test fun `an end kept before its time was kept goes without one`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2")) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(1, server.requestCount)
+        assertNull(sentEndTime(server))
+        server.shutdown()
+    }
+
+    // A server from before end_time (#719) refuses the field it doesn't know.
+    @Test fun `a server that can't take the end time gets the end again without it`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"invalid JSON: json: unknown field \"end_time\""}"""))
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(2, server.requestCount)
+        assertEquals("2026-09-21T14:13:20Z", sentEndTime(server))
+        assertNull("sent again without it", sentEndTime(server))
+        assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
+        server.shutdown()
+    }
+
+    @Test fun `a 400 about something else is not sent again, and the end is kept`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"trip_id is required and must be positive"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertEquals(ApiError.PreviousTripNotEnded, repo.sendUnconfirmedEnds().exceptionOrNull())
+
+        assertEquals(1, server.requestCount)
+        assertEquals(listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)), store.unconfirmedEnds.first())
+        server.shutdown()
+    }
+
     private val startedTrip9 =
         """{"id":9,"user_id":1,"vehicle_id":"bus-1","route_id":"5","gtfs_trip_id":"","start_time":"2026-08-04T08:30:00Z","status":"active"}"""
 
