@@ -44,6 +44,17 @@ import Testing
         #expect(!idleTimer.isDisabled)
     }
 
+    /// During a trip reads it to say the screen may lock on the charger.
+    @Test func itSaysWhetherLowPowerModeIsOn_asItChanges() {
+        power.setLowPowerMode(true)
+        let awake = coordinator()
+        #expect(awake.isLowPowerModeOn)
+        power.setLowPowerMode(false)
+        #expect(!awake.isLowPowerModeOn)
+        power.setLowPowerMode(true)
+        #expect(awake.isLowPowerModeOn)
+    }
+
     @Test func lowPowerModeLetsTheScreenSleep() {
         power.batteryState = .charging
         let awake = coordinator()

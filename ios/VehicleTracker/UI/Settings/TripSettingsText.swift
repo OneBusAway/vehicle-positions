@@ -24,6 +24,10 @@ nonisolated enum TripSettingsText {
         }
     }
 
+    static var lowPowerMode: String {
+        String(localized: "Low Power Mode is on, so the screen may lock", comment: "During a trip, under 'On while charging', only while the iPhone's Low Power Mode is on: iOS can then lock the screen even while the phone charges. Use the name iOS gives Low Power Mode in this language.")
+    }
+
     static var map: String {
         String(localized: "Map", comment: "During a trip: the heading over two choices, with a picture each, of what is at the top of the map.")
     }

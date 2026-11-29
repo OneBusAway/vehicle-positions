@@ -5,6 +5,7 @@ import SwiftUI
 /// `TripSettingsScreen`.
 struct TripSettingsView: View {
     @Environment(TripSession.self) private var session
+    @Environment(ScreenAwakeCoordinator.self) private var screenAwake
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -14,7 +15,9 @@ struct TripSettingsView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsGroupTitle(title: TripSettingsText.screen)
                     VStack(spacing: 0) {
-                        ScreenRow(choice: .charging, chosen: $settings.screenOn)
+                        // Low Power Mode lets the screen lock on the charger too; Always on still holds it.
+                        ScreenRow(choice: .charging, chosen: $settings.screenOn,
+                                  note: screenAwake.isLowPowerModeOn ? TripSettingsText.lowPowerMode : nil)
                         Divider().padding(.leading, TripRow.inset)
                         ScreenRow(choice: .always, chosen: $settings.screenOn)
                     }
@@ -55,6 +58,7 @@ private struct TripRow: ViewModifier {
     struct Words: View {
         let title: String
         let detail: String
+        var note: String?
 
         var body: some View {
             VStack(alignment: .leading, spacing: 2) {
@@ -62,6 +66,11 @@ private struct TripRow: ViewModifier {
                 Text(detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                if let note {
+                    Text(note)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -71,13 +80,14 @@ private struct TripRow: ViewModifier {
 private struct ScreenRow: View {
     let choice: ScreenOn
     @Binding var chosen: ScreenOn
+    var note: String?
 
     private var isChosen: Bool { chosen == choice }
 
     var body: some View {
         Button { chosen = choice } label: {
             HStack(spacing: 14) {
-                TripRow.Words(title: TripSettingsText.name(of: choice), detail: TripSettingsText.detail(of: choice))
+                TripRow.Words(title: TripSettingsText.name(of: choice), detail: TripSettingsText.detail(of: choice), note: note)
                 Image(systemName: "checkmark")
                     .fontWeight(.semibold)
                     .foregroundStyle(.accent)
