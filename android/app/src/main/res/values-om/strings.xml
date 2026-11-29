@@ -124,6 +124,7 @@
     <string name="help_problem_no_gps">Hamma GPS deebi\'utti imaltoonni bakka kee isa dhumaa argu.</string>
     <string name="help_problem_clock_skew">Qindaa\'ina bilbilaa keessatti yeroo ofumaan qindaa\'u filadhu.</string>
     <string name="help_problem_reports_refused">Sarvariin gabaasa konkolaataa kanaa fudhachaa hin jiru. To\'ataa kee gaafadhu.</string>
+    <string name="help_problem_server_error">Sarvariin rakkoo qaba ykn gabaasa kee didaa jira. Wanti ati sirreessuu dandeessu hin jiru. Konkolaachisuu itti fufi.</string>
     <string name="help_problem_signed_out">Gabaasni dhaabbateera. Itti fufuuf seeni. Imalli kee ammallee banaadha.</string>
     <string name="help_problem_reports_paused">Beeksisa tokko. Gabaasuu itti fufuuf appii bani.</string>
     <string name="settings_title">Qindaa\'ina</string>
@@ -179,6 +180,7 @@
     <string name="theme_system_detail">Akkuma bilbilaa</string>
     <string name="theme_light">Ifaa</string>
     <string name="theme_dark">Dukkana</string>
+    <string name="theme_list_cancel">Haqi</string>
     <string name="location_notice_title">Bakka kee yeroo imalaa</string>
     <string name="location_notice_text">%1$s yeroo imalaa konkolaataa kee imaltootaaf agarsiisuuf odeeffannoo bakkaa ni sassaaba, yeroo appiin cufamee jiru yookaan hojii irra hin jirre illee.</string>
     <string name="location_notice_when">Yeroo imalaa qofa</string>
@@ -430,6 +432,8 @@
     <string name="tracking_problem_clock_skew_detail">Yeroo ofumaan qindaa\'u filadhu</string>
     <string name="tracking_problem_reports_refused">Gabaasni didame</string>
     <string name="tracking_problem_reports_refused_detail">To\'ataa kee gaafadhu</string>
+    <string name="tracking_problem_server_error">Dogoggora sarvarii</string>
+    <string name="tracking_problem_server_error_detail">Imaltoonni si arguu hin danda\'an</string>
     <plurals name="tracking_waiting">
         <item quantity="one">Gabaasa %1$,d interneetii eeggata</item>
         <item quantity="other">Gabaasota %1$,d interneetii eeggatu</item>
@@ -499,6 +503,7 @@
     <string name="tracking_notification_next">Itti aanu %1$s · %2$s · %3$s</string>
     <string name="tracking_notification_signed_out">Seensi kee xumurameera. Seenuuf appii bani.</string>
     <string name="tracking_notification_reports_refused">Gabaasni didame. To\'ataa kee gaafadhu.</string>
+    <string name="tracking_notification_server_error">Dogoggora sarvarii. Imaltoonni si arguu hin danda\'an.</string>
     <string name="tracking_notification_resume_title">Gabaasni yeroof dhaabbate</string>
     <string name="tracking_notification_resume_text">Gabaasuu itti fufuuf appii bani.</string>
     <string name="tracking_notification_attention_channel_name">Imalli si barbaada</string>

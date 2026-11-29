@@ -120,6 +120,7 @@
     <string name="help_problem_no_gps">इसके लौटने तक यात्री आपकी आखिरी लोकेशन देखते हैं।</string>
     <string name="help_problem_clock_skew">फ़ोन की सेटिंग में समय अपने-आप सेट होना चालू करें।</string>
     <string name="help_problem_reports_refused">सर्वर इस गाड़ी की रिपोर्ट नहीं ले रहा। कंट्रोल रूम से पूछें।</string>
+    <string name="help_problem_server_error">सर्वर में गड़बड़ी है या वह आपकी रिपोर्ट नहीं ले रहा। आप इसे ठीक नहीं कर सकते। गाड़ी चलाते रहें।</string>
     <string name="help_problem_signed_out">रिपोर्ट रुक गई हैं। आगे बढ़ने के लिए साइन इन करें। आपकी ट्रिप अभी खुली है।</string>
     <string name="help_problem_reports_paused">एक नोटिफ़िकेशन। रिपोर्ट भेजते रहने के लिए ऐप खोलें।</string>
     <string name="settings_title">सेटिंग</string>
@@ -175,6 +176,7 @@
     <string name="theme_system_detail">फ़ोन के हिसाब से</string>
     <string name="theme_light">लाइट</string>
     <string name="theme_dark">डार्क</string>
+    <string name="theme_list_cancel">रद्द करें</string>
     <string name="location_notice_title">ट्रिप के दौरान आपकी लोकेशन</string>
     <string name="location_notice_text">%1$s ट्रिप के दौरान यात्रियों को आपकी गाड़ी दिखाने के लिए लोकेशन डेटा इकट्ठा करता है, तब भी जब ऐप बंद हो या इस्तेमाल में न हो।</string>
     <string name="location_notice_when">सिर्फ़ ट्रिप के दौरान</string>
@@ -426,6 +428,8 @@
     <string name="tracking_problem_clock_skew_detail">समय अपने-आप सेट होने दें</string>
     <string name="tracking_problem_reports_refused">रिपोर्ट नहीं ली जा रहीं</string>
     <string name="tracking_problem_reports_refused_detail">कंट्रोल रूम से पूछें</string>
+    <string name="tracking_problem_server_error">सर्वर में गड़बड़ी</string>
+    <string name="tracking_problem_server_error_detail">यात्री आपको नहीं देख सकते</string>
     <plurals name="tracking_waiting">
         <item quantity="one">%1$,d रिपोर्ट नेटवर्क आने पर जाएगी</item>
         <item quantity="other">%1$,d रिपोर्ट नेटवर्क आने पर जाएँगी</item>
@@ -495,6 +499,7 @@
     <string name="tracking_notification_next">अगला %1$s · %2$s · %3$s</string>
     <string name="tracking_notification_signed_out">साइन आउट हो गया। साइन इन करने के लिए ऐप खोलें।</string>
     <string name="tracking_notification_reports_refused">रिपोर्ट नहीं ली जा रहीं। कंट्रोल रूम से पूछें।</string>
+    <string name="tracking_notification_server_error">सर्वर में गड़बड़ी। यात्री आपको नहीं देख सकते।</string>
     <string name="tracking_notification_resume_title">रिपोर्ट रुकी हुई हैं</string>
     <string name="tracking_notification_resume_text">रिपोर्ट भेजते रहने के लिए ऐप खोलें।</string>
     <string name="tracking_notification_attention_channel_name">ट्रिप में आपकी ज़रूरत है</string>

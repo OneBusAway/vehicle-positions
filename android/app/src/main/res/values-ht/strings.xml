@@ -126,6 +126,7 @@
     <string name="help_problem_no_gps">Pasaje yo wè dènye pozisyon ou jiskaske GPS la tounen.</string>
     <string name="help_problem_clock_skew">Aktive lè otomatik nan paramèt telefòn nan.</string>
     <string name="help_problem_reports_refused">Sèvè a pa pran rapò machin sa a. Mande sant kontwòl la.</string>
+    <string name="help_problem_server_error">Sèvè a gen pwoblèm oswa li refize rapò ou yo. Ou pa ka ranje sa. Kontinye kondwi.</string>
     <string name="help_problem_signed_out">Rapò yo kanpe. Konekte pou kontinye. Vwayaj ou a toujou louvri.</string>
     <string name="help_problem_reports_paused">Yon notifikasyon. Louvri aplikasyon an pou kontinye voye rapò.</string>
     <string name="settings_title">Paramèt</string>
@@ -179,6 +180,7 @@
     <string name="theme_system_detail">Menm jan ak telefòn nan</string>
     <string name="theme_light">Klè</string>
     <string name="theme_dark">Fonse</string>
+    <string name="theme_list_cancel">Anile</string>
     <string name="location_notice_title">Pozisyon ou pandan yon vwayaj</string>
     <string name="location_notice_text">%1$s ranmase done pozisyon pou montre pasaje yo machin ou pandan yon vwayaj, menm lè aplikasyon an fèmen oswa ou pa sèvi avè l.</string>
     <string name="location_notice_when">Sèlman pandan yon vwayaj</string>
@@ -425,6 +427,8 @@
     <string name="tracking_problem_clock_skew_detail">Aktive lè otomatik</string>
     <string name="tracking_problem_reports_refused">Sèvè a refize rapò yo</string>
     <string name="tracking_problem_reports_refused_detail">Mande sant kontwòl la</string>
+    <string name="tracking_problem_server_error">Erè sèvè</string>
+    <string name="tracking_problem_server_error_detail">Pasaje yo pa ka wè w</string>
     <plurals name="tracking_waiting">
         <item quantity="other">%1$,d rapò ap tann entènèt</item>
     </plurals>
@@ -489,6 +493,7 @@
     <string name="tracking_notification_next">Pwochen %1$s · %2$s · %3$s</string>
     <string name="tracking_notification_signed_out">Ou dekonekte. Louvri aplikasyon an pou konekte.</string>
     <string name="tracking_notification_reports_refused">Sèvè a refize rapò yo. Mande sant kontwòl la.</string>
+    <string name="tracking_notification_server_error">Erè sèvè. Pasaje yo pa ka wè w.</string>
     <string name="tracking_notification_resume_title">Rapò yo an poz</string>
     <string name="tracking_notification_resume_text">Louvri aplikasyon an pou kontinye voye rapò.</string>
     <string name="tracking_notification_attention_channel_name">Vwayaj la bezwen ou</string>

@@ -124,6 +124,7 @@
     <string name="help_problem_no_gps">អ្នកដំណើរឃើញទីតាំងចុងក្រោយរបស់អ្នក រហូតដល់មានសញ្ញា GPS វិញ។</string>
     <string name="help_problem_clock_skew">សូមបើកម៉ោងស្វ័យប្រវត្តិ នៅក្នុងការកំណត់ទូរសព្ទ។</string>
     <string name="help_problem_reports_refused">ម៉ាស៊ីនមេមិនទទួលទីតាំងរបស់យានយន្តនេះទេ។ សូមសួរបន្ទប់បញ្ជា។</string>
+    <string name="help_problem_server_error">ម៉ាស៊ីនមេមានបញ្ហា ឬកំពុងបដិសេធទីតាំងរបស់អ្នក។ អ្នកមិនអាចជួសជុលវាបានទេ។ សូមបន្តបើកបរ។</string>
     <string name="help_problem_signed_out">ការផ្ញើទីតាំងបានឈប់។ សូមចូលគណនី ដើម្បីបន្ត។ ដំណើររបស់អ្នកមិនទាន់បញ្ចប់ទេ។</string>
     <string name="help_problem_reports_paused">ជាការជូនដំណឹង។ សូមបើកកម្មវិធី ដើម្បីបន្តផ្ញើទីតាំង។</string>
     <string name="settings_title">ការកំណត់</string>
@@ -177,6 +178,7 @@
     <string name="theme_system_detail">ដូចទូរសព្ទ</string>
     <string name="theme_light">ភ្លឺ</string>
     <string name="theme_dark">ងងឹត</string>
+    <string name="theme_list_cancel">បោះបង់</string>
     <string name="location_notice_title">ទីតាំងរបស់អ្នក ពេលធ្វើដំណើរ</string>
     <string name="location_notice_text">%1$s ប្រមូលទិន្នន័យទីតាំង ដើម្បីបង្ហាញយានយន្តរបស់អ្នកដល់អ្នកដំណើរ ពេលធ្វើដំណើរ ទោះបីជាកម្មវិធីត្រូវបានបិទ ឬមិនកំពុងប្រើក៏ដោយ។</string>
     <string name="location_notice_when">តែពេលកំពុងធ្វើដំណើរប៉ុណ្ណោះ</string>
@@ -423,6 +425,8 @@
     <string name="tracking_problem_clock_skew_detail">កំណត់ម៉ោងស្វ័យប្រវត្តិ</string>
     <string name="tracking_problem_reports_refused">ទីតាំងត្រូវបានបដិសេធ</string>
     <string name="tracking_problem_reports_refused_detail">សូមសួរបន្ទប់បញ្ជា</string>
+    <string name="tracking_problem_server_error">កំហុសម៉ាស៊ីនមេ</string>
+    <string name="tracking_problem_server_error_detail">អ្នកដំណើរមើលមិនឃើញអ្នក</string>
     <plurals name="tracking_waiting">
         <item quantity="other">ទីតាំង %1$,d នឹងផ្ញើពេលមានអ៊ីនធឺណិត</item>
     </plurals>
@@ -487,6 +491,7 @@
     <string name="tracking_notification_next">ចំណតបន្ទាប់ %1$s · %2$s · %3$s</string>
     <string name="tracking_notification_signed_out">បានចេញពីគណនី។ សូមបើកកម្មវិធី ដើម្បីចូលគណនី។</string>
     <string name="tracking_notification_reports_refused">ទីតាំងត្រូវបានបដិសេធ។ សូមសួរបន្ទប់បញ្ជា។</string>
+    <string name="tracking_notification_server_error">កំហុសម៉ាស៊ីនមេ។ អ្នកដំណើរមើលមិនឃើញអ្នក។</string>
     <string name="tracking_notification_resume_title">ការផ្ញើទីតាំងបានផ្អាក</string>
     <string name="tracking_notification_resume_text">សូមបើកកម្មវិធី ដើម្បីបន្តផ្ញើទីតាំង។</string>
     <string name="tracking_notification_attention_channel_name">ដំណើរត្រូវការអ្នក</string>
