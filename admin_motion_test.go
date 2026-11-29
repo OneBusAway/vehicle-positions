@@ -162,7 +162,7 @@ func TestMotion_FrequentChangesStayQuick(t *testing.T) {
 // out again, and a change of colour or shadow with a repaint alone. Anything
 // else that moves lays the page out on every frame.
 var paintOnly = map[string]bool{
-	"opacity": true, "transform": true,
+	"opacity": true, "transform": true, "scale": true,
 	"background-color": true, "background": true, "color": true, "border-color": true, "box-shadow": true, "stroke-dashoffset": true,
 }
 

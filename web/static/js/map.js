@@ -186,7 +186,7 @@
     Object.keys(markers).forEach(function (id) {
       if (ids[id]) return;
       if (picked === id) { $("map-said").textContent = markers[id].v.label + " is no longer on the map."; closeCard(true); }
-      map.removeLayer(markers[id].mk); delete markers[id];
+      leave(markers[id]); delete markers[id];
     });
     // The chips come first, so the first fit knows how many rows of them there are.
     chips(live);
@@ -202,6 +202,16 @@
       cardUpdate(markers[picked].v);
       if (follow) map.panTo(markers[picked].mk.getLatLng(), { animate: !reduce, duration: POLL / 1000, easeLinearity: 1 });
     }
+  }
+
+  // A vehicle that has left fades out, and its marker is taken off the map when the fade is over. The
+  // stylesheet times the fade; the timer is for a marker that has none, hidden by a route chip.
+  function leave(m) {
+    var off = function () { map.removeLayer(m.mk); };
+    if (reduce) { off(); return; }
+    m.el.classList.add("leaving");
+    m.el.addEventListener("transitionend", off, { once: true });
+    setTimeout(off, 500);
   }
 
   function fit(animate) {

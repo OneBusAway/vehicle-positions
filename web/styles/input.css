@@ -952,6 +952,11 @@
     .grow-x > i { animation: grow-x var(--t-move) var(--ease-enter) both; }
     .float-in { animation: rise-in var(--t-enter) var(--ease-enter) both; }
     .tone-in { animation: tone 1200ms var(--ease-enter) both; }
+    /* A vehicle fades and grows in when it comes onto the map, and out when it leaves. Its size here is the
+       scale property, so the dots of a crowded map, which are a transform, still switch at once. */
+    .veh-icon .veh-marker { transition: opacity var(--t-enter) var(--ease-enter), scale var(--t-enter) var(--ease-enter); }
+    @starting-style { .veh-icon .veh-marker { opacity: 0; scale: 0.6; } }
+    .veh-icon .veh-marker.leaving { opacity: 0; scale: 0.6; pointer-events: none; transition: opacity var(--t-exit) var(--ease-exit), scale var(--t-exit) var(--ease-exit); }
     /* A page this tab has shown before (early.js marks it) arrives without these: a chart that has drawn
        does not draw again when its page is opened a second time or refreshes itself. */
     html[data-seen] :is(.rise > *, .pop, .draw-in, .grow-y > *, .grow-x > i) { animation: none; }
