@@ -610,9 +610,9 @@ notification disappears, and the vehicle drops out of the feed once its last
 report ages past the staleness threshold. If the server cannot be reached at
 that moment the app offers **Trip not ended yet** with **Try again** and **End
 on this phone**. **End on this phone** stops the phone at once, but the trip stays
-**Running** on your **Trips** page until the driver starts their next trip: the
-app sends the end just before that start, so the trip's end time shows when the
-next one began, not when the run finished.
+**Running** on your **Trips** page until the app can send the end: when the
+driver next opens **My trips**, starts a trip or signs out. The end says when
+the driver ended the trip, so that is the end time the trip shows.
 
 Teach every driver the same three habits: start the trip before pulling out,
 check there is no dark line under the status card, and end the trip when the
