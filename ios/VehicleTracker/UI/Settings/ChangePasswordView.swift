@@ -71,8 +71,8 @@ struct ChangePasswordView: View {
             if typingIn == .new && now != .new { animated { form.leftNew(new) } }
             typingIn = now
         }
-        .onChange(of: form.said) { _, said in
-            if let said { AccessibilityNotification.Announcement(said).post() }
+        .onChange(of: form.announcement) { _, now in
+            if let said = now.said { AccessibilityNotification.Announcement(said).post() }
         }
         .onDisappear { changing?.cancel() }
     }
