@@ -1,9 +1,11 @@
 package org.onebusaway.vehicletracker.ui
 
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -75,20 +78,22 @@ class MyTripsScreenTest {
     private val loadMore = mutableListOf<TripsPageRequest>()
     private var moreRetries = 0
 
-    private fun show() = compose.setContent {
-        AppTheme(darkTheme = false) {
-            Surface {
-                MyTripsContent(
-                    list = list,
-                    refreshing = refreshing,
-                    today = today,
-                    onBack = {},
-                    onRetry = { retries++ },
-                    onRefresh = { refreshes++ },
-                    onLoadMore = { loadMore += it },
-                    onRetryMore = { moreRetries++ },
-                    zone = zone,
-                )
+    private fun show(direction: LayoutDirection = LayoutDirection.Ltr) = compose.setContent {
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            AppTheme(darkTheme = false) {
+                Surface {
+                    MyTripsContent(
+                        list = list,
+                        refreshing = refreshing,
+                        today = today,
+                        onBack = {},
+                        onRetry = { retries++ },
+                        onRefresh = { refreshes++ },
+                        onLoadMore = { loadMore += it },
+                        onRetryMore = { moreRetries++ },
+                        zone = zone,
+                    )
+                }
             }
         }
     }
@@ -112,6 +117,18 @@ class MyTripsScreenTest {
         compose.onNode(said("Route 7, Downtown Seattle, 7:13 AM to 8:02 AM · Vehicle 4317")).assertIsDisplayed()
         compose.onNode(said("Route E, Aurora Village, 4:30 PM to 5:41 PM · Vehicle 4401")).assertIsDisplayed()
         compose.onAllNodes(hasClickAction() and said("Vehicle")).assertCountEquals(0)
+    }
+
+    // Laid out right to left, as in Arabic or Persian, a vehicle like "12-B" read "B-12" in a row. The vehicle, and the
+    // route in what TalkBack reads, are set apart to keep their own direction, as everywhere else the app shows them.
+    @Test
+    fun rightToLeft_theVehicleAndRouteKeepTheirOwnDirection() {
+        list = MyTripsList().receivedFirst(MyTripsPage(hasMore = false, trips = listOf(trip(7, 25, 7, 13, 49, route7, "Downtown Seattle", "12-B"))))
+        show(LayoutDirection.Rtl)
+
+        // The row's own text is cleared for TalkBack; what it reads is built from the same line the row shows.
+        compose.onNode(said("Route \u20687\u2069, Downtown Seattle")).assertIsDisplayed()
+        compose.onNode(said("Vehicle \u206812-B\u2069")).assertIsDisplayed()
     }
 
     // Aaron on #687: left open past midnight, the page moves its titles on.

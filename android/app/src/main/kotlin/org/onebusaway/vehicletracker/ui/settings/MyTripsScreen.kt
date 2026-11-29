@@ -42,6 +42,7 @@ import org.onebusaway.vehicletracker.ui.components.EmptyState
 import org.onebusaway.vehicletracker.ui.components.GroupTitle
 import org.onebusaway.vehicletracker.ui.components.groupPlace
 import org.onebusaway.vehicletracker.ui.components.groupRow
+import org.onebusaway.vehicletracker.ui.isolated
 import org.onebusaway.vehicletracker.ui.routes.RouteBadge
 import java.time.LocalDate
 import java.time.ZoneId
@@ -194,8 +195,8 @@ private fun dateTitle(date: LocalDate, withYear: Boolean, locale: Locale): Strin
 private fun TripRow(trip: MyTrip, zone: ZoneId, modifier: Modifier) {
     val locale = LocalConfiguration.current.locales[0]
     val row = remember(trip, zone, locale) { myTripRow(trip, zone, locale) }
-    val detail = stringResource(R.string.my_trips_times, row.start, row.end, row.vehicle)
-    val said = listOfNotNull(row.badge.ifEmpty { null }?.let { stringResource(R.string.setup_route, it) }, row.title, detail).joinToString()
+    val detail = stringResource(R.string.my_trips_times, row.start, row.end, isolated(row.vehicle))
+    val said = listOfNotNull(row.badge.ifEmpty { null }?.let { stringResource(R.string.setup_route, isolated(it)) }, row.title, detail).joinToString()
     ListItem(
         leadingContent = { RouteBadge(row.badge, row.color, row.textColor) },
         headlineContent = { Text(row.title ?: detail) },
