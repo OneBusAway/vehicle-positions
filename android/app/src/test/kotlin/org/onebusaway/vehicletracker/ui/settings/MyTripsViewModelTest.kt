@@ -23,6 +23,7 @@ import org.onebusaway.vehicletracker.data.FakeSessionStore
 import org.onebusaway.vehicletracker.data.FakeTripStateStore
 import org.onebusaway.vehicletracker.data.KeptTripEnds
 import org.onebusaway.vehicletracker.data.MyTrip
+import org.onebusaway.vehicletracker.data.MyTripsNotOnServer
 import org.onebusaway.vehicletracker.data.MyTripsPage
 import org.onebusaway.vehicletracker.data.MyTripsSource
 import org.onebusaway.vehicletracker.data.Session
@@ -125,6 +126,14 @@ class MyTripsViewModelTest {
         runCurrent()
         assertEquals(listOf(0, 0), failing.asked)
         assertEquals(MyTripsLoad.LOADED, other.list.value.load)
+    }
+
+    @Test fun `a server that can't list trips says so, rather than failing`() = runTest(dispatcher) {
+        val trips = Trips().apply { answers += Result.failure(MyTripsNotOnServer()) }
+        val vm = MyTripsViewModel(trips, auth, Ends())
+        runCurrent()
+
+        assertEquals(MyTripsLoad.NOT_ON_SERVER, vm.list.value.load)
     }
 
     // A trip ended on this phone alone is open on the server until it hears the end, and only then listed (#706).

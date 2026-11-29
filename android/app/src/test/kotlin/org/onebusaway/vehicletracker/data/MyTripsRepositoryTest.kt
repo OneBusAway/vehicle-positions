@@ -74,6 +74,13 @@ class MyTripsRepositoryTest {
         assertEquals(ApiError.Unauthorized, repository().page(50, 0).exceptionOrNull())
     }
 
+    // A server from before e5fe1b14 has no such route (#707).
+    @Test fun `a server too old to list trips is told apart`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("404 page not found"))
+
+        assertTrue(repository().page(50, 0).exceptionOrNull() is MyTripsNotOnServer)
+    }
+
     // Aaron on #687: leaving the page while it loads is not a failure, so it leaves no warning in Share diagnostics.
     @Test fun `a load the driver leaves is not logged, and one that fails is`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))

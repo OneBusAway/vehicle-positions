@@ -151,6 +151,17 @@ class MyTripsScreenTest {
         assertEquals(1, retries)
     }
 
+    // Trying again can't help until the agency updates its server (#707).
+    @Test
+    fun aServerTooOldToListTripsSaysSo_withNoTryAgain() {
+        list = MyTripsList().notOnServer()
+        show()
+
+        compose.onNodeWithText(string(R.string.my_trips_error_title)).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.my_trips_older_server)).assertIsDisplayed()
+        compose.onNode(hasText(string(R.string.my_trips_retry))).assertDoesNotExist()
+    }
+
     @Test
     fun aPullRefreshes_andAFailedRefreshKeepsTheListUnderTheBanner() {
         list = MyTripsList().receivedFirst(sheet)
