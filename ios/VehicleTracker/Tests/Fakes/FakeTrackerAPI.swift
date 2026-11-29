@@ -18,7 +18,7 @@ import Foundation
     /// Awaited, before recording the call, so tests can exercise a request
     /// that is still in flight.
     nonisolated(unsafe) var endDelay: Duration?
-    /// Awaited inside `endTrip(id:)`, before recording the call, so a test
+    /// Awaited inside `endTrip(id:endedAt:)`, before recording the call, so a test
     /// can act while an end is out, or hold it until it is cancelled: what it
     /// throws then is the end's error, as a cancelled request's is.
     nonisolated(unsafe) var whileEnding: (() async throws -> Void)?
@@ -47,6 +47,8 @@ import Foundation
     private(set) nonisolated(unsafe) var tripRequests: [String] = []
     private(set) nonisolated(unsafe) var starts: [(String, String, String)] = []
     private(set) nonisolated(unsafe) var ends: [Int64] = []
+    /// When each end in `ends` said the trip ended: nil for now.
+    private(set) nonisolated(unsafe) var endTimes: [Date?] = []
     private(set) nonisolated(unsafe) var posted: [LocationReport] = []
     private(set) nonisolated(unsafe) var historyUploads: [LocationHistoryRequest] = []
     /// The trip, start, end and logout calls in the order they were made, for
@@ -84,10 +86,11 @@ import Foundation
         if let startError { throw startError }
         return startedID
     }
-    func endTrip(id: Int64) async throws {
+    func endTrip(id: Int64, endedAt: Date?) async throws {
         if let endDelay { try? await Task.sleep(for: endDelay) }
         try await whileEnding?()
         ends.append(id)
+        endTimes.append(endedAt)
         calls.append("end \(id)")
         if let endError { throw endError }
     }
