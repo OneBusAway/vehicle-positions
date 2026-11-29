@@ -8,6 +8,7 @@ import org.onebusaway.vehicletracker.ui.permissions.Fix
 import org.onebusaway.vehicletracker.ui.permissions.PermissionAnswers
 import org.onebusaway.vehicletracker.ui.permissions.PermissionRow
 import org.onebusaway.vehicletracker.ui.permissions.afterAsking
+import org.onebusaway.vehicletracker.ui.permissions.answerLocationOff
 import org.onebusaway.vehicletracker.ui.permissions.fixOf
 import org.onebusaway.vehicletracker.ui.permissions.onlyInSettingsOn
 
@@ -77,5 +78,24 @@ class PermissionFixesTest {
         answers.answered(PermissionRow.LOCATION, allowed = true, rationale = false)
 
         assertEquals(setOf(PermissionRow.NOTIFICATIONS), answers.onlyInSettings.value)
+    }
+
+    // Turn on location, then Back or a rotation before Play services answers: its launcher is gone by then.
+    @Test
+    fun `location off is not answered once the page that asked has gone`() {
+        val done = mutableListOf<String>()
+
+        answerLocationOff(Exception("location is off"), pageShown = false, ask = { done += "ask" }, openSettings = { done += "settings" })
+
+        assertEquals(emptyList<String>(), done)
+    }
+
+    @Test
+    fun `location off with no prompt to show opens the location settings while the page is up`() {
+        val done = mutableListOf<String>()
+
+        answerLocationOff(Exception("location is off"), pageShown = true, ask = { done += "ask" }, openSettings = { done += "settings" })
+
+        assertEquals(listOf("settings"), done)
     }
 }
