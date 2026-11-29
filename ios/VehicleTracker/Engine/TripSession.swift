@@ -681,7 +681,7 @@ final class TripSession {
             let server = settings.serverURLString
             if !pending.contains(where: { $0.serverTripID == active.serverTripID && $0.isOwed(to: server) }) {
                 pending.append(PendingTripEnd(serverTripID: active.serverTripID, driverEmail: active.driverEmail,
-                                              serverURL: server))
+                                              serverURL: server, endedAt: now()))
                 try store.savePendingEnds(pending)
             }
             log.notice("remembered the end of trip \(active.serverTripID) for the next start")

@@ -32,6 +32,10 @@ nonisolated struct PendingTripEnd: Sendable, Codable, Equatable {
     /// End Trip would have sent it. Trip ids are numbered per server, so the
     /// end is sent there and nowhere else.
     var serverURL: String
+    /// When the driver ended the trip, by the phone's clock. It goes with the
+    /// end so the trip doesn't end when the server first hears (#706). Nil
+    /// for an end kept before it was.
+    var endedAt: Date?
 
     /// Whether `address` names the server this end is owed to. Case, a
     /// trailing slash or a written-out default port don't make it another
