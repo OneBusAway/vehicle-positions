@@ -36,6 +36,9 @@ nonisolated struct PasswordChange: Equatable {
     private(set) var wrongCurrent = false
     private(set) var failure: Failure?
     private(set) var isChanging = false
+    /// How many taps of Change password ended in something to say: a check
+    /// that failed, or the server's answer.
+    private(set) var answered = 0
 
     /// Change password can be tapped once all three hold something.
     static func canSend(current: String, new: String, again: String) -> Bool {
@@ -62,7 +65,10 @@ nonisolated struct PasswordChange: Equatable {
         noMatch = new != again
         wrongCurrent = false
         failure = nil
-        guard newProblem == nil, !noMatch else { return false }
+        guard newProblem == nil, !noMatch else {
+            answered += 1
+            return false
+        }
         isChanging = true
         return true
     }
@@ -71,6 +77,7 @@ nonisolated struct PasswordChange: Equatable {
     /// which ends the session (`TripSession.handleIfUnauthorized`).
     mutating func failed(_ error: any Error, server: String) {
         isChanging = false
+        answered += 1
         switch error {
         case APIError.status(422, _): wrongCurrent = true
         case APIError.status(429, _): failure = .tooManyTries
@@ -123,5 +130,17 @@ nonisolated struct PasswordChange: Equatable {
     /// the first line under a field.
     var said: String? {
         banner?.text ?? PasswordChangeField.allCases.lazy.compactMap(error(for:)).first
+    }
+
+    /// The screen has VoiceOver say `said` whenever this changes. It changes
+    /// with each tap that ends in something to say, so a second tap that
+    /// fails the same way is heard as the first was.
+    var announcement: Announcement {
+        Announcement(said: said, tap: answered)
+    }
+
+    nonisolated struct Announcement: Equatable {
+        let said: String?
+        let tap: Int
     }
 }

@@ -131,6 +131,26 @@ import Testing
         #expect(after(APIError.status(429, message: "")).said == "Too many tries. Wait a minute, then try again.")
     }
 
+    /// The screen speaks when the announcement changes, so the same words
+    /// after another tap must still change it.
+    @Test func aSecondTapThatFailsTheSameWayIsSaidAgain() {
+        var form = PasswordChange()
+        _ = form.begin(current: "old-secret", new: "short", again: "short")
+        let first = form.announcement
+        _ = form.begin(current: "old-secret", new: "short", again: "short")
+        #expect(form.announcement.said == "Use at least 8 characters.")
+        #expect(form.announcement != first, "the same check failing again")
+
+        var sent = PasswordChange()
+        _ = sent.begin(current: "old-secret", new: "new-secret", again: "new-secret")
+        sent.failed(APIError.status(500, message: ""), server: "positions.example.org")
+        let answer = sent.announcement
+        _ = sent.begin(current: "old-secret", new: "new-secret", again: "new-secret")
+        sent.failed(APIError.status(500, message: ""), server: "positions.example.org")
+        #expect(sent.announcement != answer, "the server failing again the same way")
+        #expect(sent.announcement.said == answer.said)
+    }
+
     @Test func noWordSaysBus() {
         let words = [ChangePasswordText.title, ChangePasswordText.current, ChangePasswordText.new, ChangePasswordText.again,
                      ChangePasswordText.rule, ChangePasswordText.othersSignedOut, ChangePasswordText.wrongCurrent,
