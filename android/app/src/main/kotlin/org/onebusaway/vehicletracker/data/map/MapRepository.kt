@@ -49,8 +49,8 @@ internal const val LAST_RETRY_MS = 5 * 60_000L
  * A file a map may have open is never changed or deleted (maplibre-native #3658: MapLibre crashes
  * if it is). A newer version downloads under a new name and the state moves to it, so the next
  * map to open reads it while an open one keeps the old. Files nothing points to any more are
- * deleted when the app next starts, before any map opens, and when the driver deletes the map
- * while no map is open.
+ * deleted when the app next starts, before any map opens, and when the driver deletes the map or
+ * a new copy replaces it while no map is open.
  *
  * The driver can [delete] the map, and it stays off the phone for that server, whatever later
  * refreshes find, until they [getAgain]. A delete that can't be saved leaves the map, and says so.
@@ -66,6 +66,8 @@ class MapRepository @Inject constructor(
 ) : OfflineMapSource {
     private val _state = MutableStateFlow<MapFileState>(MapFileState.None)
     override val state: StateFlow<MapFileState> = _state.asStateFlow()
+    private val _checks = MutableStateFlow(0)
+    override val checks: StateFlow<Int> = _checks.asStateFlow()
 
     private val started: Job = scope.launch { orLogged("Reading the map record", otherwise = {}) { start() } }
     private val lock = Any()
@@ -183,7 +185,9 @@ class MapRepository @Inject constructor(
         // With nobody signed in there is no server to ask for a map.
         signIn ?: return
         var wait = FIRST_RETRY_MS
-        while (orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) { check(signIn.server, asked) } == Outcome.RETRY) {
+        var retrying = false
+        while (orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) { check(signIn.server, asked, retrying) } == Outcome.RETRY) {
+            retrying = true
             val nudged = try {
                 waitToRetry(wait)
             } catch (e: CancellationException) {
@@ -223,9 +227,10 @@ class MapRepository @Inject constructor(
 
     /**
      * Checks the map for [signedInTo], the server signed in. [asked] downloads it again even when the one here is current,
-     * showing its progress, and tries again after a broken connection.
+     * showing its progress, and tries again after a broken connection. A try again after one, [retrying], shows progress
+     * only once the file comes: until then the page goes on saying why the last try failed.
      */
-    private suspend fun check(signedInTo: String, asked: Boolean): Outcome {
+    private suspend fun check(signedInTo: String, asked: Boolean, retrying: Boolean = false): Outcome {
         // A delete that failed before this check is old news once it runs, whatever it finds.
         dropDeleteFailed()
         val record = store.load()
@@ -251,7 +256,7 @@ class MapRepository @Inject constructor(
             shown = (if (firstCopy) progress else MapFileState.Ready(store.file(current!!.fileName), progress)).also { _state.value = it }
         }
         // Asked for, it shows at once.
-        if (asked) show(0, -1)
+        if (asked && !retrying) show(0, -1)
         try {
             return fetchFor(signedInTo, asked, record, kept, current, firstCopy, ::show)
         } finally {
@@ -316,6 +321,7 @@ class MapRepository @Inject constructor(
                 if (kept?.url == url) {
                     store.save(latest.copy(current = kept.copy(checkedAtEpochSec = now(), server = signedInTo)))
                     _state.value = MapFileState.Ready(store.file(kept.fileName))
+                    _checks.value++
                     Outcome.DONE
                 } else {
                     // The host still serves the file that was turned down.
@@ -325,9 +331,13 @@ class MapRepository @Inject constructor(
             }
             is FetchResult.Complete -> {
                 // The servers whose map was deleted as they are now, not as when the check began.
-                store.save(MapRecord(current = StoredMap(url, pending.fileName, result.version, now(), signedInTo), deleted = store.load().deleted))
+                val replaced = MapRecord(current = StoredMap(url, pending.fileName, result.version, now(), signedInTo), deleted = store.load().deleted)
+                store.save(replaced)
                 _state.value = MapFileState.Ready(store.file(pending.fileName))
                 Log.i(TAG, "Map file ready, ${result.length} bytes")
+                // The copy it replaces goes now, so each Get it again doesn't leave one more on the phone. With a map up
+                // it may be reading it, so it waits for the next start.
+                orLogged("Deleting the copy replaced", otherwise = {}) { store.deleteUnlisted(replaced) }
                 Outcome.DONE
             }
             is FetchResult.Failed -> {

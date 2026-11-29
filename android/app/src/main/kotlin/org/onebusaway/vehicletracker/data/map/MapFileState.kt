@@ -24,8 +24,8 @@ sealed interface MapFileState {
     ) : MapFileState
 
     /**
-     * The first copy could not be fetched. When the app tries again depends on [reason]. [size] is the file's, in bytes,
-     * when its host said: with too little space, what the map needs.
+     * The first copy could not be fetched. When the app tries again depends on [reason]. [size] is, with too little space,
+     * the free space the map needs in bytes, when its host said how big the file is: the file and 50 MB to spare.
      */
     data class Failed(val reason: MapFailure, val size: Long? = null) : MapFileState
 
@@ -65,6 +65,9 @@ data class MapDetails(val bytes: Long, val fetchedAtMs: Long, val checkedAtEpoch
 interface OfflineMapSource : MapFileSource {
     /** The map on the phone for the server signed in; null when there is none, as one from another server is not its. */
     suspend fun details(): MapDetails?
+
+    /** How many checks have found the map here current. Its state stays the same then, but its [details] do not. */
+    val checks: StateFlow<Int>
 
     fun refresh()
 

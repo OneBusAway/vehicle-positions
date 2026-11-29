@@ -315,7 +315,7 @@
     <string name="offline_map_downloading">Downloading, %1$d%%</string>
     <!-- How much of the map has downloaded, and how big it is, e.g. "20 MB of 48 MB". -->
     <string name="offline_map_downloaded_of">%1$s of %2$s</string>
-    <!-- Under Not enough space: the map's size, e.g. "The map needs 48 MB". -->
+    <!-- Under Not enough space: the free space the map needs, its file and 50 MB to spare, e.g. "The map needs 98 MB". -->
     <string name="offline_map_needs">The map needs %1$s</string>
     <!-- Under Not downloaded yet. -->
     <string name="offline_map_tries_by_itself">The app tries again by itself</string>
@@ -329,7 +329,7 @@
     <string name="offline_map_deleted_detail">You deleted it</string>
     <!-- Under Ready, when the new copy the driver asked for with Get it again did not come: the map already here stays. The first is a heading over one of the others, which say why. -->
     <string name="offline_map_again_failed">Couldn\'t get it again</string>
-    <!-- The map's size, e.g. "Not enough space: it needs 48 MB. Free some space, then try again." -->
+    <!-- The free space the map needs, its file and 50 MB to spare, e.g. "Not enough space: it needs 98 MB. Free some space, then try again." -->
     <string name="offline_map_again_no_space">Not enough space: it needs %1$s. Free some space, then try again.</string>
     <string name="offline_map_again_no_space_unknown">Not enough space. Free some space, then try again.</string>
     <string name="offline_map_again_no_connection">No connection. The app tries again by itself.</string>
