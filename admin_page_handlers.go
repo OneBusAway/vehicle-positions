@@ -111,6 +111,9 @@ type adminUI struct {
 	jwtSecret      []byte
 	loginLimiter   *LoginRateLimiter
 	cfg            adminUIConfig
+	// mapFile is the agency's map file, which the two map pages draw when
+	// there is one.
+	mapFile mapFile
 }
 
 // newAdminUI loads the embedded templates and wires the admin UI's
@@ -408,6 +411,7 @@ func (ui *adminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 		// attribute as an event handler and writes its value as script.
 		"OnTimeEarly": int(ui.reports.settings.onTimeEarly / time.Second),
 		"OnTimeLate":  int(ui.reports.settings.onTimeLate / time.Second),
+		"MapFile":     ui.mapFile,
 	})
 }
 

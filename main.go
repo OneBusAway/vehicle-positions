@@ -228,6 +228,9 @@ func newHandler(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimite
 		if riderSvc != nil {
 			ui.rider = riderSvc
 		}
+		if appConfig != nil {
+			ui.mapFile = newMapFile(appConfig.mapPMTilesURL)
+		}
 		mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 		registerAdminUI(mux, ui)
 	}
