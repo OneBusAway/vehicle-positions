@@ -4,7 +4,7 @@
   <div class="page-head">
     <div class="page-head-main">
       <a class="back" href="/admin/users">{{template "icon-sm" "arrow_back"}}Drivers and users</a>
-      <h2 class="h1">{{if not .IsEdit}}New user{{else if .Name}}{{.Name}}{{else}}Edit user{{end}}</h2>
+      <h2 class="h1">{{if not .IsEdit}}New user{{else if .Name}}<span data-landing="subject">{{.Name}}</span>{{else}}Edit user{{end}}</h2>
       <p class="lede">{{if and .IsEdit $.Shell.ReadOnly}}This account, and the vehicles it may pick if it drives.{{else if .IsEdit}}Update this account, its password, or the vehicles the driver may pick.{{else}}Add a driver for the app, or an admin or a viewer for this site.{{end}}</p>
     </div>
     {{if .Active}}

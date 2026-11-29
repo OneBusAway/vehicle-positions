@@ -56,6 +56,7 @@
   --veh-ink: #ffffff;
   --scrim: rgb(0 0 0 / 0.4);
   --pressed: rgb(31 31 31 / 0.1);
+  --bar-shade: rgb(31 31 31 / 0.1);
   --shadow-1: 0 1px 2px rgb(31 31 31 / 0.1), 0 1px 3px rgb(31 31 31 / 0.08);
   --shadow-2: 0 1px 2px rgb(31 31 31 / 0.16), 0 4px 14px rgb(31 31 31 / 0.12);
   --shadow-3: 0 2px 6px rgb(31 31 31 / 0.16), 0 12px 32px rgb(31 31 31 / 0.18);
@@ -119,6 +120,7 @@
     --veh-ink: #1f1f1f;
     --scrim: rgb(0 0 0 / 0.6);
     --pressed: rgb(255 255 255 / 0.12);
+    --bar-shade: rgb(0 0 0 / 0.4);
     --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5);
     --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.55), 0 6px 18px rgb(0 0 0 / 0.5);
     --shadow-3: 0 2px 6px rgb(0 0 0 / 0.6), 0 16px 40px rgb(0 0 0 / 0.6);
@@ -162,6 +164,7 @@
   --veh-ink: #1f1f1f;
   --scrim: rgb(0 0 0 / 0.6);
   --pressed: rgb(255 255 255 / 0.12);
+  --bar-shade: rgb(0 0 0 / 0.4);
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5);
   --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.55), 0 6px 18px rgb(0 0 0 / 0.5);
   --shadow-3: 0 2px 6px rgb(0 0 0 / 0.6), 0 16px 40px rgb(0 0 0 / 0.6);
@@ -200,17 +203,26 @@
 }
 
 /* Page changes: the page that leaves fades out while the one that comes fades in and rises 12 px into place.
-   The rail and top bar keep their names so they stay put. Browsers without cross-document view transitions
-   just load. */
+   The rail and top bar keep their names so they stay put. What a list's row and the page it opens share, a
+   vehicle's or a driver's name or a trip's route, travels from one to the other: the page's heading has the
+   name here, and early.js gives it to the one row for the change. Reached some other way, so that only one
+   side has it, it comes and goes as the page does. Browsers without cross-document view transitions just
+   load. */
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
   .rail { view-transition-name: rail; }
   .topbar { view-transition-name: topbar; }
   .tabbar { view-transition-name: tabbar; }
   .page { view-transition-name: page; }
-  ::view-transition-old(page) { animation: calc(var(--t-page) * 0.45) linear both vt-fade-out; }
-  ::view-transition-new(page) { animation: calc(var(--t-page) * 0.6) linear calc(var(--t-page) * 0.2) both vt-fade-in, var(--t-page) var(--ease-enter) both vt-rise; }
+  [data-landing="subject"] { view-transition-name: subject; }
+  [data-landing="mark"] { view-transition-name: mark; }
+  ::view-transition-old(page), ::view-transition-old(subject):only-child, ::view-transition-old(mark):only-child { animation: calc(var(--t-page) * 0.45) linear both vt-fade-out; }
+  ::view-transition-new(page), ::view-transition-new(subject):only-child, ::view-transition-new(mark):only-child { animation: calc(var(--t-page) * 0.6) linear calc(var(--t-page) * 0.2) both vt-fade-in, var(--t-page) var(--ease-enter) both vt-rise; }
+  ::view-transition-group(subject), ::view-transition-group(mark) { animation-duration: var(--t-page); animation-timing-function: var(--ease-enter); }
   ::view-transition-group(rail), ::view-transition-group(topbar), ::view-transition-group(tabbar) { animation-duration: var(--t-state); }
+  /* Light to dark: the window cross-fades as one picture, so for that change nothing keeps a name. */
+  html.theming :is(.rail, .topbar, .tabbar, .page, [data-landing]) { view-transition-name: none; }
+  html.theming::view-transition-old(root), html.theming::view-transition-new(root) { animation-duration: var(--t-enter); }
 }
 @keyframes vt-fade-out { to { opacity: 0; } }
 @keyframes vt-fade-in { from { opacity: 0; } }
@@ -226,6 +238,7 @@
 @keyframes tone { from { background-color: var(--selected); } }
 @keyframes wait-line { to { transform: scaleX(0.9); } }
 @keyframes wait-shown { to { transform: none; } }
+@keyframes bar-shadow { to { opacity: 1; } }
 
 /* Rules one page owns. They come before the shared components, so a component wins a tie. */
 @layer components {
@@ -585,6 +598,10 @@
     display: flex; align-items: center; gap: 16px; padding: 0 20px 0 24px;
     background: var(--surface); border-bottom: 1px solid var(--line);
   }
+  /* The bar gains a shadow as the page scrolls under it, where the browser can tie one to the scroll. */
+  @supports (animation-timeline: scroll()) {
+    .topbar::after { content: ""; position: absolute; inset: 100% 0 auto; height: 8px; pointer-events: none; background: linear-gradient(var(--bar-shade), transparent); opacity: 0; animation: bar-shadow linear both; animation-timeline: scroll(root); animation-range: 0 32px; }
+  }
   .topbar-title { font: 500 18px/24px var(--font-sans); white-space: nowrap; }
   .main { padding: 56px 0 0 var(--rail); min-height: 100vh; min-height: 100dvh; }
   .page { padding: 24px 28px 40px; max-width: 1440px; }
@@ -759,6 +776,9 @@
   .table .sub { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
   .table-dense td { height: 44px; }
   .row-link { color: var(--ink); font-weight: 500; }
+  /* What travels between a row and its page is a box of its own, as wide as its words. */
+  :where([data-travel], [data-landing]) { display: inline-block; }
+  .row-link.clip[data-travel] { width: fit-content; max-width: 100%; }
   .actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
   .pager { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
   .seg { display: inline-flex; padding: 3px; border-radius: 20px; background: var(--surface-2); gap: 2px; }
@@ -929,6 +949,9 @@
     .grow-x > i { animation: grow-x var(--t-move) var(--ease-enter) both; }
     .float-in { animation: rise-in var(--t-enter) var(--ease-enter) both; }
     .tone-in { animation: tone 1200ms var(--ease-enter) both; }
+    /* A page this tab has shown before (early.js marks it) arrives without these: a chart that has drawn
+       does not draw again when its page is opened a second time or refreshes itself. */
+    html[data-seen] :is(.rise > *, .pop, .draw-in, .grow-y > *, .grow-x > i) { animation: none; }
     /* A dialog, the search, the account menu and the map's vehicle list and card come in as transitions, from
        the starting style below. A transition carries on from where a thing is, so one closed while it arrives,
        or opened again while it leaves, never jumps. */

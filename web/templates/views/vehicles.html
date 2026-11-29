@@ -28,7 +28,7 @@
       <tbody>
         {{range .Vehicles}}
         <tr>
-          <td style="max-width:340px"><a class="row-link clip" href="/admin/vehicles/{{.ID}}/edit" title="{{.Name}}">{{.Name}}</a><span class="sub">{{.ID}}</span></td>
+          <td style="max-width:340px"><a class="row-link clip" href="/admin/vehicles/{{.ID}}/edit" title="{{.Name}}" data-travel="subject">{{.Name}}</a><span class="sub">{{.ID}}</span></td>
           <td class="hide-phone hide-md">{{if .AgencyTag}}<span class="pill plain">{{.AgencyTag}}</span>{{else}}<span class="muted">none</span>{{end}}</td>
           <td{{if .Active}} class="hide-phone"{{end}}>{{if .Active}}<span class="muted">Active</span>{{else}}<span class="pill plain">Deactivated</span>{{end}}</td>
           <td class="num nowrap c-side">{{if eq .Report.State "live"}}<span class="age"><span class="dot"></span>{{.Report.Text}}</span>{{else if eq .Report.State "quiet"}}<span class="age tone-warn" style="font-weight:500"><span class="dot dot-quiet"></span>{{.Report.Text}}</span>{{else}}<span class="muted">{{.Report.Text}}</span>{{end}}</td>

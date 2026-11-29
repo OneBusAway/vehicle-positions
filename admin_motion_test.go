@@ -354,7 +354,8 @@ func TestMotion_NothingThatLeavesIsHeldByKeyframes(t *testing.T) {
 // less motion sees every change and none of the travel. Outside the rules for
 // everyone else, these are the only animations: the script plays the first
 // two only where motion is wanted, the next is the 1 ms that shows the line
-// along the top with no growth, and the last two are switched off by name.
+// along the top with no growth, the next two are switched off by name, and the
+// last is the top bar's shadow, which follows the scroll and is not played.
 func TestMotion_OnlyWhereMotionIsWanted(t *testing.T) {
 	_, always := whereMotionIsWanted(t, builtStylesheet(t))
 	played := map[string]bool{}
@@ -367,6 +368,7 @@ func TestMotion_OnlyWhereMotionIsWanted(t *testing.T) {
 		".pulse.beat .arc-1": true, ".pulse.beat .arc-2": true,
 		"html.waiting:after": true,
 		".skeleton":          true, ".veh-marker.heard .veh-ring": true,
+		".topbar:after": true,
 	}, played)
 	assert.Regexp(t, `@media \(prefers-reduced-motion:reduce\)\{[^@]*\.veh-marker\.heard \.veh-ring,\.skeleton\{animation:none\}`, always)
 
