@@ -254,8 +254,9 @@ internal fun ReadinessHeader(
 
     Layout(
         content = {
-            // Under the rest, so it has the taps that nothing else there takes. The words say it to TalkBack.
-            Box(Modifier.layoutId(HeaderPart.TAPS).clickable(onClick = onPermissionCheck).clearAndSetSemantics {})
+            // Under the rest, so it has the taps that nothing else there takes. The words say it to TalkBack, so this
+            // says nothing: the clearing goes after the click, which it would otherwise leave on a node with no name.
+            Box(Modifier.layoutId(HeaderPart.TAPS).clearAndSetSemantics {}.clickable(onClick = onPermissionCheck))
             Words(words, fixNameOf(shown.state, locationFix), content, fold, onFix, onPermissionCheck, Modifier.layoutId(HeaderPart.WORDS))
             // The words go up under it, and its button with them. Where it is, it takes the taps they would.
             Box(

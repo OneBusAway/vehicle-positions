@@ -272,6 +272,23 @@ class SettingsScreenTest {
         assertTrue("the notice is a traversal group of its own", compose.onAllNodes(notices).fetchSemanticsNodes().isNotEmpty())
     }
 
+    // TalkBack stops on whatever can be tapped, and one with no words is a button it can't name (#708).
+    @Test
+    fun everythingTalkBackCanTapHasAName() {
+        val nameless = SemanticsMatcher("has no words to read") { node ->
+            node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.all { it.isEmpty() } &&
+                node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.all { it.isEmpty() }
+        }
+        var shown by mutableStateOf(ready())
+        compose.setContent { Content(shown) }
+
+        for (readiness in listOf(ready(), ready(refused))) {
+            shown = readiness
+            val unnamed = compose.onAllNodes(hasClickAction() and nameless).fetchSemanticsNodes().map { it.boundsInRoot }
+            assertEquals("tappable with no name, for ${readiness.state}", emptyList<Any>(), unnamed)
+        }
+    }
+
     @Test
     fun theAccountRowsOpenMyTripsAndChangePassword() {
         compose.setContent { Content() }
