@@ -30,6 +30,7 @@ import org.onebusaway.vehicletracker.data.DriverFlagsStore
 import org.onebusaway.vehicletracker.data.EncryptedSessionStore
 import org.onebusaway.vehicletracker.data.FileOfflineFixQueue
 import org.onebusaway.vehicletracker.data.FileTripGeometryStore
+import org.onebusaway.vehicletracker.data.KeptTripEnds
 import org.onebusaway.vehicletracker.data.KeystoreCryptor
 import org.onebusaway.vehicletracker.data.LocationNoticeStore
 import org.onebusaway.vehicletracker.data.ManagedServerSource
@@ -43,6 +44,7 @@ import org.onebusaway.vehicletracker.data.RestrictionsManagedServerSource
 import org.onebusaway.vehicletracker.data.SessionStore
 import org.onebusaway.vehicletracker.data.TrackerPrivacyPolicy
 import org.onebusaway.vehicletracker.data.TripGeometryStore
+import org.onebusaway.vehicletracker.data.TripRepository
 import org.onebusaway.vehicletracker.data.TripSettingsStore
 import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.VehiclePrefsStore
@@ -297,6 +299,9 @@ object AppModule {
 
     @Provides
     fun provideMyTripsSource(repository: MyTripsRepository): MyTripsSource = repository
+
+    @Provides
+    fun provideKeptTripEnds(trips: TripRepository): KeptTripEnds = KeptTripEnds(trips::sendUnconfirmedEnds)
 
     /**
      * A lazy accessor for repositories (`VehicleRepository`, `TripRepository`) that must not

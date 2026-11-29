@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.onebusaway.vehicletracker.data.ApiError
 import org.onebusaway.vehicletracker.data.AuthRepository
+import org.onebusaway.vehicletracker.data.KeptTripEnds
 import org.onebusaway.vehicletracker.data.MyTrip
 import org.onebusaway.vehicletracker.data.MyTripsPage
 import org.onebusaway.vehicletracker.data.MyTripsSource
@@ -158,11 +159,15 @@ internal fun myTripRow(trip: MyTrip, zone: ZoneId, locale: Locale): MyTripRow {
     )
 }
 
-/** My trips' list as it loads, and whether a pull to refresh is out. A 401 ends the session, as on the pickers. */
+/**
+ * My trips' list as it loads, and whether a pull to refresh is out. A 401 ends the session, as on the pickers. Each first
+ * page goes after [keptEnds], so a trip ended on this phone alone is listed once there is a connection.
+ */
 @HiltViewModel
 class MyTripsViewModel @Inject constructor(
     private val trips: MyTripsSource,
     private val auth: AuthRepository,
+    private val keptEnds: KeptTripEnds,
 ) : ViewModel() {
     private val _list = MutableStateFlow(MyTripsList())
     val list: StateFlow<MyTripsList> = _list.asStateFlow()
@@ -206,6 +211,9 @@ class MyTripsViewModel @Inject constructor(
 
     private fun loadFirst() {
         viewModelScope.launch {
+            // The server lists a trip ended on this phone alone only once it hears the end (#706). One that doesn't get
+            // through waits for the next start or sign-out, as before, and the list loads either way.
+            keptEnds.send()
             trips.page(MY_TRIPS_PAGE_SIZE, 0)
                 .onSuccess { page -> _list.update { it.receivedFirst(page) } }
                 .onFailure { e -> if (!endedSession(e)) _list.update { it.firstFailed() } }
