@@ -219,9 +219,23 @@ class MapFileDownloaderTest {
 
         val result = fetch(downloader = downloader(freeSpace = file.size + SPACE_TO_SPARE - 1))
 
-        assertEquals("with the size it needs", FetchResult.Failed(MapFailure.NO_SPACE, FileVersion(etag = "\"v1\""), file.size.toLong()), result)
+        assertEquals("with the space it needs, the file and some to spare", FetchResult.Failed(MapFailure.NO_SPACE, FileVersion(etag = "\"v1\""), file.size + SPACE_TO_SPARE), result)
         assertFalse(part.exists())
         assertTrue(versions.isEmpty())
+    }
+
+    @Test fun `too little room for the rest of a resumed file says the space the rest needs`() = runTest {
+        part.writeBytes(file.copyOfRange(0, 150_000))
+        server.enqueue(
+            MockResponse().setResponseCode(206)
+                .setHeader("ETag", "\"v1\"")
+                .setHeader("Content-Range", "bytes 150000-${file.size - 1}/${file.size}")
+                .setBody(body(file.copyOfRange(150_000, file.size))),
+        )
+
+        val result = fetch(partVersion = FileVersion(etag = "\"v1\""), downloader = downloader(freeSpace = SPACE_TO_SPARE))
+
+        assertEquals(FetchResult.Failed(MapFailure.NO_SPACE, FileVersion(etag = "\"v1\""), file.size - 150_000 + SPACE_TO_SPARE), result)
     }
 
     @Test fun `room for the rest of a resumed file is enough`() = runTest {

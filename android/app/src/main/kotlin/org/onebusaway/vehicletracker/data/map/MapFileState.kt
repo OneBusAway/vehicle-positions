@@ -24,8 +24,8 @@ sealed interface MapFileState {
     ) : MapFileState
 
     /**
-     * The first copy could not be fetched. When the app tries again depends on [reason]. [size] is the file's, in bytes,
-     * when its host said: with too little space, what the map needs.
+     * The first copy could not be fetched. When the app tries again depends on [reason]. [size] is, with too little space,
+     * the free space the map needs in bytes, when its host said how big the file is: the file and 50 MB to spare.
      */
     data class Failed(val reason: MapFailure, val size: Long? = null) : MapFileState
 

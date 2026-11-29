@@ -20,7 +20,7 @@ internal sealed interface OfflineMap {
         val percent: Int get() = downloadPercent(bytes, total)
     }
 
-    /** [needs] is the map's size, when its host said. */
+    /** [needs] is the free space the map needs, its file and some to spare, when its host said how big it is. */
     data class NoSpace(val needs: Long?) : OfflineMap
 
     /** Not here yet. The app tries again by itself, or with [byItself] false only when it is next opened. */

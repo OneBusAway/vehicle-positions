@@ -59,7 +59,10 @@ sealed interface FetchResult {
     /** The whole file is at [FetchRequest.target], checked. */
     data class Complete(val version: FileVersion, val length: Long) : FetchResult
 
-    /** [version] is what the host sent, when it sent anything, and [size] the file's length, when it said. */
+    /**
+     * [version] is what the host sent, when it sent anything. [size] is the free space the phone lacks room for, once the
+     * host said how big the file is: what is left of it, and [SPACE_TO_SPARE].
+     */
     data class Failed(val reason: MapFailure, val version: FileVersion? = null, val size: Long? = null) : FetchResult
 }
 
@@ -174,7 +177,8 @@ class MapFileDownloader(
             val directory = requireNotNull(request.part.absoluteFile.parentFile)
             directory.mkdirs()
             val needed = (if (total > 0) total - start else 0L) + SPACE_TO_SPARE
-            if (freeSpace(directory) < needed) return Attempt.Done(FetchResult.Failed(MapFailure.NO_SPACE, version, total.takeIf { it > 0 }))
+            // The space it needs, not the file's size: with only the file's, the driver could free that much and still be short.
+            if (freeSpace(directory) < needed) return Attempt.Done(FetchResult.Failed(MapFailure.NO_SPACE, version, needed.takeIf { total > 0 }))
 
             // The first bytes say whether this is a map file at all, so a wrong URL costs a few
             // bytes rather than the whole download.
