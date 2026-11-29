@@ -211,6 +211,20 @@ that every tile asked for is of the level the map lands on. With a Leaflet
 that lacks those internals the flight is Leaflet's own, which asks for every
 level it crosses.
 
+With a map file (`MAP_PMTILES_URL`) the two map pages also load
+`web/static/js/map-file.js` and the two libraries in `web/static/vendor/` it
+stands on: `pmtiles`, which reads the file a byte range at a time, and
+`protomaps-leaflet`, which draws it as one more Leaflet layer. `VT.newMap` asks
+`map-file.js` for the map's layer and takes its own image tiles when it gets
+none, so everything else on a map is the same either way. To try it, serve a
+PMTiles file from a host that answers byte ranges and sends
+`Access-Control-Allow-Origin` (`npx http-server --cors` does both), and start
+the server with `MAP_PMTILES_URL` set to it. After changing either library,
+open the Live map in the light and the dark theme: the map should be drawn
+with its district and street names, a second visit should ask the file's host
+for its first 16 KB only, and with the file's host stopped the map should draw
+OpenStreetMap's tiles.
+
 Running behind a reverse proxy locally (rare, but if you're testing that
 path)? Set `TRUST_PROXY_HEADERS=true` so client-IP-based rate limiting and
 the session cookie's `Secure` flag look at `X-Forwarded-For` /

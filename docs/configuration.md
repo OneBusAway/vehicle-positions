@@ -89,7 +89,7 @@ hosting one. Unset, the app draws the route on a plain background.
 
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
-| `MAP_PMTILES_URL` | unset | Optional | `http` or `https` URL of the PMTiles map file, handed as is to drivers at `GET /api/v1/map`. When it is unset, empty or only whitespace, `pmtiles_url` is `null`. A value that is not an `http` or `https` URL with a host, or that carries a username or password (the URL goes to every driver's phone), **refuses to start**; the check runs before the database is opened. Plain `http` starts with a `WARN`: Android blocks cleartext downloads in release builds, so use `https` in production. |
+| `MAP_PMTILES_URL` | unset | Optional | `http` or `https` URL of the PMTiles map file, handed as is to drivers at `GET /api/v1/map`, and to the admin website's Live map and trip pages, which draw it in place of OpenStreetMap's tiles. A browser reads it there, so its host has to send `Access-Control-Allow-Origin` ([deployment, 12.6](deployment.md#126-offline-street-map)). When it is unset, empty or only whitespace, `pmtiles_url` is `null`. A value that is not an `http` or `https` URL with a host, or that carries a username or password (the URL goes to every driver's phone), **refuses to start**; the check runs before the database is opened. Plain `http` starts with a `WARN`: Android blocks cleartext downloads in release builds, so use `https` in production. |
 
 ## Driver app privacy policy
 
