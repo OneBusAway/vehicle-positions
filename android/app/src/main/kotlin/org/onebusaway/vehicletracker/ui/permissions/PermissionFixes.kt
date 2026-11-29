@@ -53,6 +53,13 @@ internal fun Set<PermissionRow>.afterAsking(row: PermissionRow, allowed: Boolean
     if (allowed || rationale) this - row else this + row
 
 /**
+ * The rows only the phone's settings can change: those Android's answers have [answered] for, and below Android 13 the
+ * app's notifications, which Android has no prompt for there.
+ */
+internal fun onlyInSettingsOn(sdk: Int, answered: Set<PermissionRow>): Set<PermissionRow> =
+    if (sdk < Build.VERSION_CODES.TIRAMISU) answered + PermissionRow.NOTIFICATIONS else answered
+
+/**
  * The rows only the phone's settings can change, as far as Android's answers have shown. The activity keeps them, not
  * a page, so a refusal for good on Settings or on Permission check is known on both, each time they open. They are saved
  * with the activity's state.
@@ -121,7 +128,8 @@ internal fun rememberPermissionFixes(
     val latestOnAnswer by rememberUpdatedState(onAnswer)
     val settingsClient = remember { LocationServices.getSettingsClient(context) }
     val permissionAnswers = activityPermissionAnswers()
-    val onlyInSettings by permissionAnswers.onlyInSettings.collectAsState()
+    val answered by permissionAnswers.onlyInSettings.collectAsState()
+    val onlyInSettings = onlyInSettingsOn(Build.VERSION.SDK_INT, answered)
     // Saved with them: the answer to a prompt that was out comes back to the activity that replaces this one.
     var asking by rememberSaveable { mutableStateOf<PermissionRow?>(null) }
     var noticeFor by rememberSaveable { mutableStateOf<PermissionRow?>(null) }

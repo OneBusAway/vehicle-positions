@@ -55,7 +55,7 @@ class PermissionCheckScreenTest {
     private val everything = Grants(Build.VERSION_CODES.BAKLAVA, fine = true, coarse = true, background = true, notifications = true, batteryExempt = true)
     private val refused = everything.copy(fine = false, coarse = false, background = false)
 
-    private fun ready(grants: Grants = everything, locationServicesOn: Boolean = true) = readiness(PhoneAccess(grants, locationServicesOn), waiting = null)
+    private fun ready(grants: Grants = everything, locationServicesOn: Boolean = true) = readiness(PhoneAccess(grants, locationServicesOn, notificationsOn = true), waiting = null)
 
     private val fixed = mutableListOf<PermissionRow>()
     private var back = 0

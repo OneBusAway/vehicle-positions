@@ -5,10 +5,17 @@ import org.onebusaway.vehicletracker.data.ReportsWaiting
 import org.onebusaway.vehicletracker.ui.permissions.Grants
 import org.onebusaway.vehicletracker.ui.permissions.PermissionRow
 
-/** What the phone lets the app do right now: the checklist's grants, and whether location is on for the whole phone. */
-internal data class PhoneAccess(val grants: Grants, val locationServicesOn: Boolean) {
-    fun allows(row: PermissionRow): Boolean =
-        if (row == PermissionRow.LOCATION_SERVICES) locationServicesOn else grants.allows(row)
+/**
+ * What the phone lets the app do right now: the checklist's grants, whether location is on for the whole phone, and
+ * whether the app's notifications are on. Android 8 to 12 have no permission to ask for notifications, so the checklist
+ * counts them as allowed there, but a driver can still turn them off in the phone's settings.
+ */
+internal data class PhoneAccess(val grants: Grants, val locationServicesOn: Boolean, val notificationsOn: Boolean) {
+    fun allows(row: PermissionRow): Boolean = when (row) {
+        PermissionRow.LOCATION_SERVICES -> locationServicesOn
+        PermissionRow.NOTIFICATIONS -> grants.allows(row) && notificationsOn
+        else -> grants.allows(row)
+    }
 }
 
 /** What Settings says about this phone reporting a trip. */

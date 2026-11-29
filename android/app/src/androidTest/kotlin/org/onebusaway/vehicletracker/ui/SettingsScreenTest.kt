@@ -99,7 +99,7 @@ class SettingsScreenTest {
     private val refused = everything.copy(fine = false, coarse = false, background = false)
 
     private fun ready(grants: Grants = everything, locationServicesOn: Boolean = true, waiting: ReportsWaiting? = null) =
-        readiness(PhoneAccess(grants, locationServicesOn), waiting)
+        readiness(PhoneAccess(grants, locationServicesOn, notificationsOn = true), waiting)
 
     private val account = AccountUiState(email = "d@example.com", server = "tracker.example.com")
 

@@ -27,8 +27,8 @@ class ReadinessTest {
     )
     private val nothing = everything.copy(fine = false, coarse = false, background = false, notifications = false, batteryExempt = false)
 
-    private fun of(grants: Grants = everything, locationServicesOn: Boolean = true, waiting: ReportsWaiting? = null) =
-        readiness(PhoneAccess(grants, locationServicesOn), waiting)
+    private fun of(grants: Grants = everything, locationServicesOn: Boolean = true, waiting: ReportsWaiting? = null, notificationsOn: Boolean = true) =
+        readiness(PhoneAccess(grants, locationServicesOn, notificationsOn), waiting)
 
     /** Past the last of the six checks. */
     private val byTheRiders = 7
@@ -124,6 +124,17 @@ class ReadinessTest {
         val old = Grants(sdk = Build.VERSION_CODES.P, fine = true, coarse = true, background = false, notifications = false, batteryExempt = true)
 
         assertEquals(List(6) { ALLOWED }, of(old).stops)
+    }
+
+    // Android 8 to 12 have no notification permission to ask for, but the app's notifications can be off all the same.
+    @Test fun `notifications turned off in the phone's settings are one thing to fix, on any Android`() {
+        val android12 = Grants(sdk = Build.VERSION_CODES.S_V2, fine = true, coarse = true, background = true, notifications = false, batteryExempt = true)
+
+        val old = of(android12, notificationsOn = false)
+        assertEquals(ReadinessState.Ready(listOf(PermissionRow.NOTIFICATIONS), null), old.state)
+        assertEquals(MISSING, old.stops[PermissionRow.NOTIFICATIONS.ordinal])
+        assertEquals(ReadinessState.Ready(listOf(PermissionRow.NOTIFICATIONS), null), of(notificationsOn = false).state)
+        assertEquals(ReadinessState.Ready(emptyList(), null), of(android12).state)
     }
 
     // --- Along the line ---
