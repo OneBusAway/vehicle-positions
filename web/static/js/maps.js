@@ -24,6 +24,9 @@
       referrerPolicy: REFERRER,
       keepBuffer: 4,
     });
+    // Leaflet loads tiles as the map moves, a fifth of a second apart at most, so a load it has put off can come
+    // after the map is held (below). The layer asks first.
+    tiles._onMove = L.Util.throttle(function () { if (!held.has(map)) tiles._onMoveEnd(); }, tiles.options.updateInterval, tiles);
     // The map is made before the page knows where its vehicles are, looking at the whole world. The tiles go
     // on when it first moves to a real view, so the world's are never asked for. If no view has come after a
     // moment, the world is what there is to show.
@@ -45,7 +48,7 @@
      `able` is whether this Leaflet has those workings. Without them the tiles load as Leaflet loads them. */
   var grid = L.GridLayer.prototype;
   var able = !!(grid._setView && grid._resetView && grid._setZoomTransforms && grid._pruneTiles && L.Map.prototype._getBoundsCenterZoom);
-  var held = new WeakMap();
+  var held = new WeakMap(), wheels = new WeakMap();
   function hold(map) {
     if (!able || held.has(map)) return;
     var layers = [];
@@ -53,14 +56,12 @@
     held.set(map, layers);
     layers.forEach(function (l) {
       l.options.updateWhenZooming = false;
-      if (l._onMove) map.off("move", l._onMove, l);
       l._pruneTiles = function () {};
     });
     map.once("moveend", function () {
       held.delete(map);
       layers.forEach(function (l) {
         l.options.updateWhenZooming = true;
-        if (l._onMove) map.on("move", l._onMove, l);
         delete l._pruneTiles;
         l._noPrune = false;
         // If the map came to rest somewhere it was not expected to, the layer loads that now.
@@ -93,6 +94,8 @@
       return map.containerPointToLatLng(half.add(at.subtract(half).multiplyBy(1 - 1 / map.getZoomScale(zoom, map.getZoom()))));
     };
     map.scrollWheelZoom.disable();
+    // A flight ends the wheel's zoom where it is (VT.fly).
+    wheels.set(map, function () { cancelAnimationFrame(frame); clearTimeout(rest); frame = rest = 0; });
     function step() {
       var zoom = map.getZoom(), next = Math.abs(goal - zoom) < 0.01 ? goal : zoom + (goal - zoom) * 0.28;
       if (next !== zoom) map._move(about(next), next, { flyTo: true });
@@ -132,6 +135,11 @@
     options = options || {};
     var bounds = L.latLngBounds(places);
     if (reduce) { map.fitBounds(bounds, Object.assign({ animate: false }, options)); return; }
+    // What is moving the map ends first. A wheel zoom still closing on its level would go on writing the map
+    // under the flight, and end it on the wheel's zoom. An animated pan, as following a vehicle is, says moveend
+    // when the flight stops it, which would let go of the hold taken below.
+    if (wheels.has(map)) wheels.get(map)();
+    map._stop();
     if (!able) { map.flyToBounds(bounds, Object.assign({ duration: FLIGHT }, options)); return; }
     var landing = map._getBoundsCenterZoom(bounds, options);
     hold(map);
