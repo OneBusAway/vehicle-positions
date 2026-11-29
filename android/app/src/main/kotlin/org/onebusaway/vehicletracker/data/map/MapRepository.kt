@@ -49,8 +49,8 @@ internal const val LAST_RETRY_MS = 5 * 60_000L
  * A file a map may have open is never changed or deleted (maplibre-native #3658: MapLibre crashes
  * if it is). A newer version downloads under a new name and the state moves to it, so the next
  * map to open reads it while an open one keeps the old. Files nothing points to any more are
- * deleted when the app next starts, before any map opens, and when the driver deletes the map
- * while no map is open.
+ * deleted when the app next starts, before any map opens, and when the driver deletes the map or
+ * a new copy replaces it while no map is open.
  *
  * The driver can [delete] the map, and it stays off the phone for that server, whatever later
  * refreshes find, until they [getAgain]. A delete that can't be saved leaves the map, and says so.
@@ -328,9 +328,13 @@ class MapRepository @Inject constructor(
             }
             is FetchResult.Complete -> {
                 // The servers whose map was deleted as they are now, not as when the check began.
-                store.save(MapRecord(current = StoredMap(url, pending.fileName, result.version, now(), signedInTo), deleted = store.load().deleted))
+                val replaced = MapRecord(current = StoredMap(url, pending.fileName, result.version, now(), signedInTo), deleted = store.load().deleted)
+                store.save(replaced)
                 _state.value = MapFileState.Ready(store.file(pending.fileName))
                 Log.i(TAG, "Map file ready, ${result.length} bytes")
+                // The copy it replaces goes now, so each Get it again doesn't leave one more on the phone. With a map up
+                // it may be reading it, so it waits for the next start.
+                orLogged("Deleting the copy replaced", otherwise = {}) { store.deleteUnlisted(replaced) }
                 Outcome.DONE
             }
             is FetchResult.Failed -> {

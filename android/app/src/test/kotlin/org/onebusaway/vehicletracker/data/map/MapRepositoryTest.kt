@@ -275,14 +275,16 @@ class MapRepositoryTest {
         assertEquals(1, fetcher.requests.size)
     }
 
-    @Test fun `a newer version downloads under a new name, and the old file waits for the next start`() = runTest {
+    @Test fun `a newer version downloads under a new name, and with a map open the old file waits for the next start`() = runTest {
         setUp()
         val old = mapHere(checkedAt = clock - day)
         fetcher.steps += fetcher.complete(v2)
         val repository = started()
 
-        repository.refresh()
-        settle()
+        whileAMapIsOpen {
+            repository.refresh()
+            settle()
+        }
 
         val new = fetcher.requests.single().target
         assertNotEquals(old, new)
@@ -319,8 +321,10 @@ class MapRepositoryTest {
         val repository = started()
         val states = statesOf(repository)
 
-        repository.refresh()
-        settle()
+        whileAMapIsOpen {
+            repository.refresh()
+            settle()
+        }
 
         val new = fetcher.requests.single().target
         assertNull("another file says nothing about this one", fetcher.requests.single().knownVersion)
@@ -924,6 +928,16 @@ class MapRepositoryTest {
     // --- Deleted by the driver, and got again ---
 
     /** A map that is here and current, as when the driver opens Offline map. */
+    /** Runs [block] with a map up, as the tracking screen's, which may be reading the file on screen. */
+    private inline fun whileAMapIsOpen(block: () -> Unit) {
+        OpenMaps.opened()
+        try {
+            block()
+        } finally {
+            OpenMaps.closed()
+        }
+    }
+
     private suspend fun TestScope.readyRepository(): Pair<MapRepository, File> {
         val map = mapHere()
         val repository = started()
@@ -1138,8 +1152,10 @@ class MapRepositoryTest {
         val states = statesOf(repository)
         fetcher.steps += fetcher.complete(v1, progress = listOf(40L to 100L))
 
-        repository.getAgain()
-        settle()
+        whileAMapIsOpen {
+            repository.getAgain()
+            settle()
+        }
 
         val request = fetcher.requests.single()
         assertNull("whatever version it is", request.knownVersion)
@@ -1155,6 +1171,25 @@ class MapRepositoryTest {
             states,
         )
         assertTrue("an open map may be reading it", map.exists())
+    }
+
+    @Test fun `with no map open, the copy a new one replaces goes at once`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += fetcher.complete(v1)
+        fetcher.steps += fetcher.complete(v1)
+
+        repository.getAgain()
+        settle()
+        val first = fetcher.requests.last().target
+        assertFalse(map.exists())
+        repository.getAgain()
+        settle()
+
+        val second = fetcher.requests.last().target
+        assertEquals(MapFileState.Ready(second), repository.state.value)
+        assertEquals("one copy on the phone, however often it is got again", setOf("map.json", second.name), dir.list()!!.toSet())
+        assertNotEquals(first, second)
     }
 
     @Test fun `a new copy asked for is tried again after a broken connection, with the map here kept`() = runTest {
