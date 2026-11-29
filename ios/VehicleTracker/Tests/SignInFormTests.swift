@@ -173,6 +173,34 @@ import Testing
             + "This account can only view the admin site. Ask your agency's admin for a driver account.")
     }
 
+    @Test func voiceOverHearsTheBannerFirst_elseTheFirstLine() {
+        #expect(SignInForm().said == nil)
+        #expect(failed(APIError.transport("offline")).said == "Can't reach tracker.example.org. Check your connection, or the server address.")
+        #expect(failed(APIError.status(401, message: "")).said == "Wrong email or password. Try again.")
+        var form = SignInForm()
+        _ = form.begin(server: server, email: "", password: "")
+        #expect(form.said == "Enter your email")
+    }
+
+    /// The screen speaks each time `failures` goes up, so the same failure
+    /// on a second tap must still count.
+    @Test func aSecondTapThatFailsTheSameWayCountsAgain() {
+        var form = SignInForm()
+        _ = form.begin(server: server, email: email, password: "")
+        #expect(form.failures == 1)
+        _ = form.begin(server: server, email: email, password: "")
+        #expect(form.failures == 2, "the same check failing again")
+        #expect(form.said == "Enter your password")
+
+        form.edited()
+        #expect(form.failures == 2, "an edit takes the line back and says nothing")
+        #expect(form.begin(server: server, email: email, password: "pw") != nil)
+        form.failed(APIError.status(401, message: ""), server: server)
+        #expect(form.begin(server: server, email: email, password: "pw") != nil)
+        form.failed(APIError.status(401, message: ""), server: server)
+        #expect(form.failures == 4, "the server failing the same way again")
+    }
+
     @Test func onlyAnEmptyFieldTakesTheFocus() {
         var form = SignInForm()
         _ = form.begin(server: server, email: "", password: "pw")
