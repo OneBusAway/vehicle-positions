@@ -1,4 +1,5 @@
-// What the admin's two maps share, the live map and a trip's: their tiles and how the wheel zooms them.
+// What the admin's two maps share, the live map and a trip's: their tiles, how the wheel zooms them and how
+// they fly from one view to another.
 (function () {
   "use strict";
   var VT = (window.VT = window.VT || {});
@@ -10,6 +11,8 @@
   // which the link to /copyright does. It also requires a Referer on tile
   // requests: setting it on the tiles keeps it whatever the page's own policy.
   var TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png", REFERRER = "strict-origin-when-cross-origin";
+  // A flight crosses a city, so it takes longer than anything the stylesheet times.
+  var FLIGHT = 0.7;
 
   VT.newMap = function (el, options) {
     var map = L.map(el, Object.assign({ zoomControl: false, zoomAnimation: !reduce, fadeAnimation: !reduce, markerZoomAnimation: !reduce }, options)).setView([0, 0], 2);
@@ -120,4 +123,19 @@
       }, 140);
     }, { passive: false });
   }
+
+  /* A flight to the view that holds the given places. The tiles of the view it lands on are put on the map as
+     it takes off, over the ones already there, so the map is covered all the way: flying out, they fill what
+     would be grey around the shrinking view, and flying in, the place it is going to is sharp before it
+     arrives. Nothing else is asked for on the way. */
+  VT.fly = function (map, places, options) {
+    options = options || {};
+    var bounds = L.latLngBounds(places);
+    if (reduce) { map.fitBounds(bounds, Object.assign({ animate: false }, options)); return; }
+    if (!able) { map.flyToBounds(bounds, Object.assign({ duration: FLIGHT }, options)); return; }
+    var landing = map._getBoundsCenterZoom(bounds, options);
+    hold(map);
+    ahead(map, landing.center, landing.zoom);
+    map.flyTo(landing.center, landing.zoom, { duration: FLIGHT });
+  };
 })();

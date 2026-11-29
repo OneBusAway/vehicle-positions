@@ -200,6 +200,17 @@ entrance added to the stylesheet belongs in that rule too, unless it marks
 something that just happened, and `TestTravel_APageShownBeforeHasNoEntrances`
 fails until it is one or the other.
 
+The live map and a trip's map are both made by `VT.newMap` in
+`web/static/js/maps.js`, which sets up their tiles and how the wheel zooms
+them, and a map moves to a new view with `VT.fly`. A flight asks the tile
+server only for the view it lands on. Leaflet cannot be told to do that, so
+`VT.fly` works the tile layer's internals, for the Leaflet in
+`web/static/vendor/`. After changing that Leaflet, open the live map with the
+browser's network panel showing, pick a vehicle from a wide view, and check
+that every tile asked for is of the level the map lands on. With a Leaflet
+that lacks those internals the flight is Leaflet's own, which asks for every
+level it crosses.
+
 Running behind a reverse proxy locally (rare, but if you're testing that
 path)? Set `TRUST_PROXY_HEADERS=true` so client-IP-based rate limiting and
 the session cookie's `Secure` flag look at `X-Forwarded-For` /

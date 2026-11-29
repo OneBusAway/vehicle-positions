@@ -289,7 +289,7 @@
     setPlaying(false);
     goTo(i);
     const next = points[Math.min(i + 1, points.length - 1)];
-    map.fitBounds([latLng(points[i]), latLng(next)], { padding: [60, 60], maxZoom: 17, animate: !reduceMotion });
+    VT.fly(map, [latLng(points[i]), latLng(next)], { padding: [60, 60], maxZoom: 17 });
     el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
   });
 
