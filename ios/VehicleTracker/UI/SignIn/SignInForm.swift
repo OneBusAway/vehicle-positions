@@ -54,6 +54,10 @@ nonisolated struct SignInForm: Equatable {
     /// The driver asked to change the saved server, or a failure is about
     /// it. Once open it stays open.
     private(set) var changingServer = false
+    /// How many sign-ins have failed, checked here or answered by the
+    /// server. The screen says what went wrong each time this goes up, so the
+    /// same failure on a second tap is heard as the first was.
+    private(set) var failures = 0
 
     init(isAgain: Bool = false) {
         self.isAgain = isAgain
@@ -146,6 +150,7 @@ nonisolated struct SignInForm: Equatable {
     // server, so the banner alone names it.
     private mutating func fail(_ failure: SignInFailure) {
         self.failure = failure
+        failures += 1
         if !isAgain && fieldError(for: .server) != nil {
             changingServer = true
         }
@@ -174,6 +179,12 @@ nonisolated struct SignInForm: Equatable {
         case .viewerAccount: SignInBanner(symbol: "person.crop.circle.fill.badge.xmark", text: SignInText.viewerAccount)
         case .missing, .invalidCredentials, .insecure, nil: nil
         }
+    }
+
+    /// What VoiceOver says once a sign-in fails: the banner, or the first
+    /// line under a field.
+    var said: String? {
+        banner?.text ?? SignInField.allCases.lazy.compactMap(fieldError(for:)).first
     }
 
     /// The field that takes focus after a failure: only an empty one, as on
