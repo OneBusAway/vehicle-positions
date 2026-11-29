@@ -3,9 +3,11 @@
   "use strict";
   var el = document.getElementById("main-map");
   var VT = window.VT || {};
-  if (!el || typeof L === "undefined" || !VT.getJSON) return;
+  if (!el || typeof L === "undefined" || !VT.getJSON || !VT.newMap) return;
   var root = document.getElementById("map-root");
   var QUIET = Number(el.dataset.quietAfter), POLL = 10000, GTFS = el.dataset.gtfsUrl;
+  // The zoom a picked vehicle is flown to: its street and the next few.
+  var NEAR = 15;
   // The on-time window in seconds, early and late, both ends on time: the one the trip page and the Trips list judge by.
   var EARLY = Number(el.dataset.windowEarly), LATE = Number(el.dataset.windowLate);
   var ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 19.5 21 12 17.2 4.5 21Z"/></svg>';
@@ -13,17 +15,8 @@
   var phone = window.matchMedia("(max-width: 767px)");
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var map = L.map(el, { zoomControl: false, zoomAnimation: !reduce, fadeAnimation: !reduce, markerZoomAnimation: !reduce }).setView([0, 0], 2);
-  // OpenStreetMap's own tiles, which need no API key. Their usage policy
-  // (https://operations.osmfoundation.org/policies/tiles/) allows only this
-  // exact URL, with no {s} subdomain, and a credit that names the licence,
-  // which the link to /copyright does. It also requires a Referer on tile
-  // requests: setting it on the tiles keeps it whatever the page's own policy.
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    maxZoom: 19,
-    referrerPolicy: "strict-origin-when-cross-origin",
-  }).addTo(map);
+  // The map and its tiles are set up in maps.js, which the trip page shares.
+  var map = VT.newMap(el);
   var box = map.getContainer();
   // Leaflet runs its own 0.25 s marker transition while it zooms; the 10 s glide stands aside for it.
   map.on("zoomstart", function () { box.classList.add("is-zooming"); });
@@ -193,7 +186,7 @@
     Object.keys(markers).forEach(function (id) {
       if (ids[id]) return;
       if (picked === id) { $("map-said").textContent = markers[id].v.label + " is no longer on the map."; closeCard(true); }
-      map.removeLayer(markers[id].mk); delete markers[id];
+      leave(markers[id]); delete markers[id];
     });
     // The chips come first, so the first fit knows how many rows of them there are.
     chips(live);
@@ -211,11 +204,21 @@
     }
   }
 
+  // A vehicle that has left fades out, and its marker is taken off the map when the fade is over. The
+  // stylesheet times the fade; the timer is for a marker that has none, hidden by a route chip.
+  function leave(m) {
+    var off = function () { map.removeLayer(m.mk); };
+    if (reduce) { off(); return; }
+    m.el.classList.add("leaving");
+    m.el.addEventListener("transitionend", off, { once: true });
+    setTimeout(off, 500);
+  }
+
   function fit(animate) {
     var pts = Object.keys(markers).filter(function (id) { return shown(markers[id].v); }).map(function (id) { return markers[id].mk.getLatLng(); });
     if (!pts.length) return;
-    var o = pads(); o.maxZoom = 14; o.animate = animate !== false && !reduce;
-    map.fitBounds(L.latLngBounds(pts), o);
+    var o = pads(); o.maxZoom = 14;
+    if (animate === false) { o.animate = false; map.fitBounds(L.latLngBounds(pts), o); } else VT.fly(map, pts, o);
   }
 
   // With many vehicles in a wide view each one is a dot; zoom in and they are markers again. One class, no work per marker.
@@ -336,14 +339,16 @@
     m.mk.setZIndexOffset(2000);
     var fromList = $("map-list").contains(document.activeElement);
     if (phone.matches) setList(false);
-    // The card answers the click at once; the pan follows on the next frame and the trip's line when the schedule answers.
+    // The card answers the click at once; the map moves on the next frame and the trip's line comes when the schedule answers.
     detail(v); shell.hidden = false;
     if (fromList && phone.matches) card.close.focus();
     $("map-said").textContent = v.label + ", " + card.word.textContent + ".";
     requestAnimationFrame(function () {
       if (mine !== picks || !markers[id]) return;
-      var o = pads(); o.animate = !reduce;
-      map.panInside(markers[id].mk.getLatLng(), o);
+      // From a wide view the map flies in to the vehicle. Already close, it moves only as far as it takes to bring
+      // the vehicle out from under the list and the card, and keeps the zoom the dispatcher chose.
+      var at = markers[id].mk.getLatLng(), o = pads();
+      if (map.getZoom() < NEAR) { o.maxZoom = NEAR; VT.fly(map, [at], o); } else { o.animate = !reduce; map.panInside(at, o); }
     });
     showTrip(v, ask);
   }

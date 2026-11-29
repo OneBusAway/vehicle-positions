@@ -413,14 +413,15 @@ func TestStaticAssets_FirstVisitBudgets(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		// files is how many static files the page names: the stylesheet, the
-		// font and the icons, the shell's two scripts, and the map's Leaflet.
+		// font and the icons, the shell's two scripts, and the map's Leaflet
+		// with the script the two maps share.
 		files  int
 		budget int
 	}{
 		{"/admin/login", 3, 70_000},
 		{"/admin/more", 5, 70_000},
 		{"/admin/trips", 5, 70_000},
-		{"/admin/map", 8, 140_000},
+		{"/admin/map", 9, 140_000},
 	} {
 		page := getPage(t, h, tc.path, "Accept-Encoding", "gzip")
 		require.Equal(t, http.StatusOK, page.Code, tc.path)
@@ -455,6 +456,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"js/early.js":                  1_200,
 		"js/line.js":                   1_300,
 		"js/map.js":                    12_500,
+		"js/maps.js":                   3_500,
 		"js/trip_detail.js":            6_800,
 		"vendor/leaflet/leaflet.css":   3_900,
 		"vendor/leaflet/leaflet.js":    47_000,
