@@ -10,9 +10,9 @@
 <div class="card" id="rider-off"><div class="empty"><span class="step-icon">{{template "icon-lg" "hail"}}</span><div class="empty-title">Turn it on when the server starts</div><p>Start the server with RIDER_MODE_ENABLED=true. Nothing else changes for drivers. TRUSTED_GTFS_RT_URLS adds feeds you already trust.</p><a class="btn btn-tonal" href="https://github.com/OneBusAway/vehicle-positions/blob/main/docs/configuration.md#rider-mode" target="_blank" rel="noopener">{{template "icon" "open_in_new"}}How to turn it on</a></div></div>
 {{else}}
 <div class="rise tile-row">
-  <div class="card tile"><span class="tile-label">Riders</span><span class="tile-value" id="rider-total"><span class="count-up" data-count="{{.Riders.Total}}">{{.Riders.Total}}</span></span><span class="tile-note">{{.Riders.Trusted}} trusted, {{.Riders.Blocked}} blocked</span></div>
-  <div class="card tile"><span class="tile-label">Rides in progress</span><span class="tile-value" id="rider-active"><span class="count-up" data-count="{{.Rides.Active}}">{{.Rides.Active}}</span></span><span class="tile-note">Riders sharing where they are</span></div>
-  <div class="card tile"><span class="tile-label">In the feed</span><span class="tile-value" id="rider-publishable"><span class="count-up" data-count="{{.Rides.Publishable}}">{{.Rides.Publishable}}</span></span><span class="tile-note">Vehicles placed by riders</span></div>
+  <div class="card tile" data-count-key="riders"><span class="tile-label">Riders</span><span class="tile-value" id="rider-total"><span class="count-up" data-count="{{.Riders.Total}}">{{.Riders.Total}}</span></span><span class="tile-note">{{.Riders.Trusted}} trusted, {{.Riders.Blocked}} blocked</span></div>
+  <div class="card tile" data-count-key="active"><span class="tile-label">Rides in progress</span><span class="tile-value" id="rider-active"><span class="count-up" data-count="{{.Rides.Active}}">{{.Rides.Active}}</span></span><span class="tile-note">Riders sharing where they are</span></div>
+  <div class="card tile" data-count-key="publishable"><span class="tile-label">In the feed</span><span class="tile-value" id="rider-publishable"><span class="count-up" data-count="{{.Rides.Publishable}}">{{.Rides.Publishable}}</span></span><span class="tile-note">Vehicles placed by riders</span></div>
   <div class="card tile"><span class="tile-label">Trusted feeds</span><span class="tile-value" id="rider-feeds">{{len .Feeds}}</span><span class="tile-note">Plus your own drivers</span></div>
 </div>
 

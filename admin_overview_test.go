@@ -401,7 +401,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	assert.Contains(t, body, `<h2 class="h1" data-live="headline">1 of 1 vehicle is reporting</h2>`)
 	assert.Contains(t, body, "America/Los_Angeles time")
 	assert.Contains(t, body, `<span class="count-up" data-count="1" data-live="on-trip">1</span><span class="tile-unit" data-live="vehicles">of 14 vehicles</span>`)
-	assert.Contains(t, body, `<a class="card tile" href="/admin/reports?date=2026-09-02&amp;range=day">`)
+	assert.Contains(t, body, `<a class="card tile" href="/admin/reports?date=2026-09-02&amp;range=day" data-count-key="on-time">`)
 	assert.Contains(t, body, `<a class="line-row" href="/admin/reports?date=2026-09-02&amp;route_id=R1" data-route="R1">`)
 	assert.Contains(t, body, `<span class="veh" style="left:50.0%" data-veh="bus-1" title="Bus &lt;1&gt;">`, "the vehicle halfway along its route, its label escaped")
 	assert.Equal(t, 3, strings.Count(body, `<span class="stop" style="left:`), "T1's stops")
