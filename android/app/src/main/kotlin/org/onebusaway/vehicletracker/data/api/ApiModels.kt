@@ -41,7 +41,11 @@ import org.onebusaway.vehicletracker.data.OccupancyStatus
     @SerialName("gtfs_trip_id") val gtfsTripId: String,
 )
 
-@Serializable data class EndTripRequest(@SerialName("trip_id") val tripId: Long)
+/**
+ * [endTime] is when the driver ended a trip ended on this phone only, as an RFC 3339 time, so the server ends it then
+ * rather than when it hears. Left out of the JSON when null, as a server from before it refuses the field.
+ */
+@Serializable data class EndTripRequest(@SerialName("trip_id") val tripId: Long, @SerialName("end_time") val endTime: String? = null)
 
 /** A page of the driver's own trips (`GET /api/v1/trips`), newest first, the running one included. */
 @Serializable data class MyTripsPageDto(

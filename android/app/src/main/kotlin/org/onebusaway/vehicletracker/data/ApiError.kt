@@ -81,12 +81,14 @@ fun mapHttpError(e: Exception): ApiError = when {
  */
 fun mapStartTripError(e: Exception): ApiError {
     if (e !is HttpException || e.code() != 409) return mapHttpError(e)
-    val message = runCatching {
-        e.response()?.errorBody()?.string()?.let { Json.parseToJsonElement(it).jsonObject["error"]?.jsonPrimitive?.content }
-    }.getOrNull()
-    return when (message) {
+    return when (e.errorText()) {
         "vehicle already has an active trip" -> ApiError.VehicleBusy
         "vehicle is inactive" -> ApiError.VehicleInactive
         else -> ApiError.TripAlreadyActive
     }
 }
+
+/** The server's `error` text, or null when it sent none, or nothing that reads as JSON. The body can be read once. */
+internal fun HttpException.errorText(): String? = runCatching {
+    response()?.errorBody()?.string()?.let { Json.parseToJsonElement(it).jsonObject["error"]?.jsonPrimitive?.content }
+}.getOrNull()

@@ -227,8 +227,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideTripStateStore(@ApplicationContext context: Context, zone: ZoneId): TripStateStore =
-        DataStoreTripStateStore(context.tripStateDataStore, zone)
+    fun provideTripStateStore(@ApplicationContext context: Context, zone: ZoneId, @EpochSecondsClock clock: () -> Long): TripStateStore =
+        DataStoreTripStateStore(context.tripStateDataStore, zone, clock)
 
     @Provides
     @Singleton
