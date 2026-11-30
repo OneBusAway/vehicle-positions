@@ -4747,8 +4747,8 @@ components:
           format: date-time
           description: |
             When the driver ended the trip, by the phone's clock. A phone that
-            ended the trip offline sends it with the end it sends later. It is
-            kept between the trip's start and now; absent means now.
+            ended the trip offline sends this when it reconnects. It is kept
+            between the trip's start and now; absent means now.
 
     Trip:
       type: object
