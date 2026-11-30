@@ -37,8 +37,21 @@ type gtfsRuntime struct {
 // copy a failure to load is fatal by policy (spec §4.1), even when only the
 // driver catalog needs the schedule and rider mode is off, so a misconfigured
 // feed is noticed at deploy time rather than as an empty picker. A failed
-// reload keeps the previous index and logs.
+// reload keeps the previous index and logs. After a start on the cached copy
+// the feed is asked for again every gtfsCachedRetry until it loads, so the
+// server leaves the copy soon after the host is back rather than a whole
+// `refresh` later.
 func newGTFSRuntime(ctx context.Context, source string, refresh time.Duration, cache gtfsFeedCache) (*gtfsRuntime, error) {
+	return newGTFSRuntimeRetrying(ctx, source, refresh, gtfsCachedRetry, cache)
+}
+
+// gtfsCachedRetry is how often the feed is asked for again while the server
+// runs on the cached copy.
+const gtfsCachedRetry = 5 * time.Minute
+
+// newGTFSRuntimeRetrying is newGTFSRuntime with the wait between tries while
+// on the cached copy given, which is never longer than `refresh`.
+func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedRetry time.Duration, cache gtfsFeedCache) (*gtfsRuntime, error) {
 	// http.DefaultClient carries no timeout of its own, which is what the
 	// download wants: it applies its own, and a static feed is far too large
 	// for a short one.
@@ -63,6 +76,7 @@ func newGTFSRuntime(ctx context.Context, source string, refresh time.Duration, c
 		return index, nil
 	}
 
+	onCache := false
 	index, err := load(ctx)
 	if err != nil {
 		cached, cacheErr := loadCachedGTFS(ctx, cache, source)
@@ -72,6 +86,7 @@ func newGTFSRuntime(ctx context.Context, source string, refresh time.Duration, c
 		slog.Warn("gtfs: could not load the schedule, starting on the cached copy",
 			"source", rider.ShownGTFSSource(source), "cached_at", cached.Stats().LoadedAt, "error", err)
 		index = cached
+		onCache = true
 	}
 	stats := index.Stats()
 	slog.Info("gtfs: loaded schedule", "source", rider.ShownGTFSSource(source), "routes", stats.Routes, "trips", stats.Trips,
@@ -84,9 +99,30 @@ func newGTFSRuntime(ctx context.Context, source string, refresh time.Duration, c
 	rt.wg.Add(1)
 	go func() {
 		defer rt.wg.Done()
+		if onCache && !reloadUntilLoaded(runCtx, refresher, min(cachedRetry, refresh)) {
+			return
+		}
 		refresher.Start(runCtx, refresh)
 	}()
 	return rt, nil
+}
+
+// reloadUntilLoaded reloads the schedule every `every` until one reload
+// succeeds, and reports whether one did before ctx was done.
+func reloadUntilLoaded(ctx context.Context, refresher *rider.Refresher, every time.Duration) bool {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	loaded := false
+	rider.TickUntilDone(ctx, every, func(time.Time) {
+		if err := refresher.RefreshNow(ctx); err != nil {
+			slog.Warn("gtfs: still could not load the schedule, staying on the cached copy", "error", err)
+			return
+		}
+		slog.Info("gtfs: loaded the schedule, no longer on the cached copy")
+		loaded = true
+		stop()
+	})
+	return loaded
 }
 
 // loadCachedGTFS indexes the cached feed, which must be from source: a copy
