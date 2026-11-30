@@ -638,13 +638,13 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/v1/gtfs/tri
   - check `DATABASE_URL`
   - verify Postgres container is healthy (`docker compose ps`)
 - `address already in use` for `0.0.0.0:5432` when running `make up`:
-   - another local Postgres is using port `5432`
-   - stop that service, or update [docker-compose.yml](docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
+  - another local Postgres is using port `5432`
+  - stop that service, or update [docker-compose.yml](docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
 - `401` from the feed:
-   - `FEED_AUTH_ENABLED=true` requires an `X-API-Key` header; the seeded dev key is `local-dev-feed-key`
-   - `inactive API key` means the key exists but was revoked — mint a new one via `POST /api/v1/admin/api-keys`
+  - `FEED_AUTH_ENABLED=true` requires an `X-API-Key` header; the seeded dev key is `local-dev-feed-key`
+  - `inactive API key` means the key exists but was revoked — mint a new one via `POST /api/v1/admin/api-keys`
 - empty feed:
-   - make sure timestamp is within 5 minutes of server time (this is request validation in `handlers.go`, independent of `STALENESS_THRESHOLD`)
+  - make sure timestamp is within 5 minutes of server time (this is request validation in `handlers.go`, independent of `STALENESS_THRESHOLD`)
   - ensure coordinates are valid and non-zero
 
 ## iOS driver app
