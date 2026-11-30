@@ -10,10 +10,10 @@ import (
 // JWT claims, so any authenticated driver can call it — no admin role required.
 func handleListMyVehicles(store DriverVehicleLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, claimsErr, status := userIDFromClaims(r)
+		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleListMyVehicles: invalid claims", "error", claimsErr)
-			writeJSON(w, status, map[string]string{"error": claimsErr.Error()})
+			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 

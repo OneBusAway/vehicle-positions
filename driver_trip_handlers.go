@@ -33,10 +33,10 @@ type myTripListResponse struct {
 // driver can list no one else's.
 func handleListMyTrips(store TripLister, catalog *gtfsCatalog) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, claimsErr, status := userIDFromClaims(r)
+		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleListMyTrips: invalid claims", "error", claimsErr)
-			writeJSON(w, status, map[string]string{"error": claimsErr.Error()})
+			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 		// TripFilter reads 0 as every driver.

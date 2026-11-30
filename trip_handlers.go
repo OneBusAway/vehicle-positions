@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -15,21 +14,31 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// userIDFromClaims extracts the user ID from JWT claims on the request context.
-func userIDFromClaims(r *http.Request) (int64, error, int) {
+// claimsError is why a request's JWT claims gave no user ID, with the status
+// to answer it with.
+type claimsError struct {
+	status int
+	msg    string
+}
+
+func (e *claimsError) Error() string { return e.msg }
+
+// userIDFromClaims extracts the user ID from JWT claims on the request
+// context. The error is nil when it has one.
+func userIDFromClaims(r *http.Request) (int64, *claimsError) {
 	claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
 	if !ok {
-		return 0, errors.New("internal server error"), http.StatusInternalServerError
+		return 0, &claimsError{http.StatusInternalServerError, "internal server error"}
 	}
 	sub, ok := claims["sub"].(string)
 	if !ok || sub == "" {
-		return 0, errors.New("invalid token: missing subject"), http.StatusUnauthorized
+		return 0, &claimsError{http.StatusUnauthorized, "invalid token: missing subject"}
 	}
 	userID, err := strconv.ParseInt(sub, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("invalid token: invalid subject"), http.StatusUnauthorized
+		return 0, &claimsError{http.StatusUnauthorized, "invalid token: invalid subject"}
 	}
-	return userID, nil, 0
+	return userID, nil
 }
 
 // StartTripRequest is the JSON payload for POST /api/v1/trips/start.
@@ -59,10 +68,10 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) 
 			return
 		}
 
-		userID, claimsErr, status := userIDFromClaims(r)
+		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleStartTrip: invalid claims", "error", claimsErr)
-			writeJSON(w, status, map[string]string{"error": claimsErr.Error()})
+			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
@@ -155,10 +164,10 @@ func handleEndTrip(store TripEnder, tracker *Tracker) http.HandlerFunc {
 			return
 		}
 
-		userID, claimsErr, status := userIDFromClaims(r)
+		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleEndTrip: invalid claims", "error", claimsErr)
-			writeJSON(w, status, map[string]string{"error": claimsErr.Error()})
+			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
