@@ -1,7 +1,7 @@
 # Benchmarks
 
 Macrobenchmarks of the driver's journeys, measured on a build the way a driver gets it: minified, not debuggable.
-The same journeys, in `Journeys.kt`, generate the app's baseline profile.
+The same journeys, in `Journeys.kt`, generate the app's baseline profile and startup profile.
 
 | Benchmark | What it measures |
 |---|---|
@@ -11,8 +11,10 @@ The same journeys, in `Journeys.kt`, generate the app's baseline profile.
 | `JourneyBenchmark.resumeAfterTheAppWasKilled` | Reopening after the app was killed mid-trip, through Resume to Tracking, then ending the trip |
 | `JourneyBenchmark.settingsAndMyTrips` | Settings from the vehicle screen, down its page, then My trips and down its list, and Back |
 
-Each journey starts from a fresh app process, because the first time a screen opens is the slow case. The first
-launch and the first sign-in are not benchmarked: clearing the app's data from inside a benchmark also stops the
+Each benchmark runs twice: with no compiled code (`None`, a fresh install before Android compiles anything) and
+compiled from the app's profiles (`Partial`, what a driver gets from the Play Store). Each journey starts from a fresh
+app process, because the first time a screen opens is the slow case. The first launch and the first sign-in are not
+benchmarked: clearing the app's data from inside a benchmark also stops the
 benchmark, because Android counts its process as using the app. The profile generator still covers sign-in, since a
 fresh install starts signed out.
 
@@ -74,11 +76,25 @@ The commands use their own ports, so they don't collide with anything already on
    ./gradlew :benchmark:connectedBenchmarkReleaseAndroidTest
    ```
 
-   - **One benchmark:** add `-Pandroid.testInstrumentationRunnerArguments.class=org.onebusaway.vehicletracker.benchmark.JourneyBenchmark#chooseVehicleRouteAndRun`.
+   - **One benchmark:** add `-Pandroid.testInstrumentationRunnerArguments.tests_regex=.*chooseVehicleRouteAndRun.*`.
+     A `class=...#chooseVehicleRouteAndRun` filter matches nothing, because each test's name ends in its compilation
+     mode.
    - **Check the journeys without timing them:** add `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.dryRunMode.enable=true`, which runs each once.
    - **A different server:** pass `-Pandroid.testInstrumentationRunnerArguments.benchServer=http://<host>:<port>`, and the same for `benchEmail` and `benchPassword`.
 
 Results go to `benchmark/build/outputs/connected_android_test_additional_output/`, as JSON and Perfetto traces you can open in Android Studio or https://ui.perfetto.dev.
+
+## Regenerate the profiles
+
+After a change to the screens the journeys walk through, regenerate them with the server, map and GPS from the steps
+above running:
+
+```sh
+./gradlew :app:generateReleaseBaselineProfile
+```
+
+It writes `app/src/release/generated/baselineProfiles/baseline-prof.txt` and `startup-prof.txt`; commit both. The
+`Partial` benchmarks fail if a build has no profile, so a missing one cannot go unnoticed.
 
 ## Reading the numbers
 
@@ -86,7 +102,9 @@ Results go to `benchmark/build/outputs/connected_android_test_additional_output/
 - **`frameOverrunMs`** is how late the frame was against its deadline (Android 12 and later); a positive value is a dropped frame.
 - Compare P50, P90, P95 and P99.
 - **Startup:** `timeToInitialDisplayMs` is the first frame; `timeToFullDisplayMs` is when the screen reports it has its content.
-- **Emulator numbers are relative:** compare two builds on the same emulator in the same session, not against a phone.
+- **Judge a change on a phone.** On an emulator the same build's frame times swing up to five times between
+  iterations, mostly waiting on the Mac's GPU, which hides what a profile or a small fix changes. An emulator is still
+  fine for checking that the journeys run, and its traces show what the code does.
 
 ## Finding where the time goes
 
