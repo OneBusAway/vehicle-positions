@@ -267,9 +267,11 @@ class LocationTrackingService : Service() {
     }
 
     private fun observeTrackingState() {
-        // Posted when what it says changes, at most once a fix or a new waiting count: not for each report sent. On the
-        // main thread, like every other post: one built off it just before a change of language could otherwise be
-        // posted after onConfigurationChanged's, and stay in the old language until the text next changes.
+        // Posted when what it says changes, at most once a fix or a change in the queue: not for each report sent.
+        // Fixes too old to send post it again with the same words as they leave the queue, since the waiting reports
+        // count them too. On the main thread, like every other post: one built off it just before a change of language
+        // could otherwise be posted after onConfigurationChanged's, and stay in the old language until the text next
+        // changes.
         scope.launch(Dispatchers.Main) {
             combine(trackingRepository.state, waitingReports.waiting.onEach { waiting = it }) { state, waitingNow ->
                 notificationText(state, activeTrip, waitingNow)
