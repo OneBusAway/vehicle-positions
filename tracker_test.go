@@ -137,7 +137,6 @@ func TestNewTracker_PanicsOnInvalidMaxAge(t *testing.T) {
 }
 
 func TestTracker_Cleanup(t *testing.T) {
-
 	maxAge := 10 * time.Millisecond
 	tracker := NewTracker(maxAge)
 	defer tracker.Stop()
