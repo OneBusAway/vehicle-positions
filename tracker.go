@@ -72,10 +72,12 @@ type Tracker struct {
 	// removedAt is when Remove last dropped each vehicle, so UpdateAuthorized
 	// can tell a report that raced a removal from one that came after it.
 	removedAt map[string]time.Time
-	// tripStarted holds each vehicle that has started a trip since its last
-	// report: that report is the trip's first, and is placed from the start
-	// of the shape.
-	tripStarted map[string]struct{}
+	// tripStarted is when each vehicle started a trip, for those that have
+	// since their last report: that report is the trip's first, and is placed
+	// from the start of the shape. cleanup drops a start older than maxAge, so
+	// a first report that comes after a long silence gets no hint, like any
+	// other vehicle with no recent place.
+	tripStarted map[string]time.Time
 	// locator places each accepted report on its GTFS trip; nil places none,
 	// which leaves every vehicle's stop fields unset.
 	locator  *tripLocator
@@ -94,7 +96,7 @@ func NewTracker(maxAge time.Duration) *Tracker {
 		vehicles:    make(map[string]*VehicleState),
 		seen:        make(map[string]struct{}),
 		removedAt:   make(map[string]time.Time),
-		tripStarted: make(map[string]struct{}),
+		tripStarted: make(map[string]time.Time),
 		maxAge:      maxAge,
 		done:        make(chan struct{}),
 	}
@@ -178,7 +180,7 @@ func (t *Tracker) place(loc *LocationReport) tripPlace {
 func (t *Tracker) MarkTripStarted(vehicleID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.tripStarted[vehicleID] = struct{}{}
+	t.tripStarted[vehicleID] = time.Now()
 }
 
 // hint is where to project loc from, with t.mu held: the vehicle's last place
@@ -391,6 +393,11 @@ func (t *Tracker) cleanup() {
 	for id, at := range t.removedAt {
 		if at.Before(cutoff) {
 			delete(t.removedAt, id)
+		}
+	}
+	for id, at := range t.tripStarted {
+		if at.Before(cutoff) {
+			delete(t.tripStarted, id)
 		}
 	}
 }
