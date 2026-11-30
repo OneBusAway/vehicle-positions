@@ -635,8 +635,8 @@ private fun NavGraphBuilder.vehicleStep(route: String, navController: NavControl
             backStackEntry.ifResumed<String> { vehicleId -> navController.navigate("trip/${arg(vehicleId)}") }
         }
         // The one vehicle, once its assignment has landed. The skip waits while Settings is over this step rather than
-        // being dropped: the screen names the vehicle once, and the back gesture brings the step back without asking
-        // it again.
+        // being dropped. The screen reports the vehicle again each time the step is drawn again, as after a back
+        // gesture, but the skip doesn't count on that: it goes ahead once the step is on top.
         var onlyVehicle by remember { mutableStateOf<String?>(null) }
         val onTop = navController.currentBackStackEntryAsState().value?.id == backStackEntry.id
         LaunchedEffect(onlyVehicle, onTop) {
