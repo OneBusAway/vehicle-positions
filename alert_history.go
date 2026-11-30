@@ -179,8 +179,9 @@ func (r *alertRecorder) logFailure(msg string, args ...any) {
 
 // check works the alerts out at now, records as cleared each alert open that
 // is not listed, at the check that first found it gone, and raises each
-// listed that is not open. A write that fails is tried again at the next
-// check, a raise even when its alert has gone by then.
+// listed that is not open, or that is open but whose clear failed. A write
+// that fails is tried again at the next check, a raise even when its alert
+// has gone by then.
 func (r *alertRecorder) check(now time.Time) {
 	ctx, cancel := context.WithTimeout(r.ctx, r.interval)
 	defer cancel()
