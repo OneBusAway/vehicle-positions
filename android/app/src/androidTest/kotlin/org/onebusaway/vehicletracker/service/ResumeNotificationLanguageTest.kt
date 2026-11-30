@@ -21,6 +21,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.onebusaway.vehicletracker.R
 
+/** Long enough for Android to have applied a language change's updates of "Reports paused". */
+private const val UPDATES_LAND_MS = 1_000L
+
 /**
  * "Reports paused" asks the driver to act, so one that is showing says it again in a new language at once, as the
  * ongoing notification does. en-XA, a debug build's accented English, stands in for another language.
@@ -104,6 +107,12 @@ class ResumeNotificationLanguageTest {
 
             assertEquals(accented, shownTitleOnceIt(accented))
         } finally {
+            // A change of language posts "Reports paused" twice, as the app and its receiver both hear of it. Changed
+            // back a few tens of milliseconds later, the app posts the first language last, yet the notification
+            // sometimes keeps the other one. No driver changes language twice that fast, so this change's posts land
+            // before the next change's are made. No condition can say when they have: the first post already shows
+            // the text the second one has.
+            SystemClock.sleep(UPDATES_LAND_MS)
             // Back to the language the app had, before any other test reads a string.
             locales.applicationLocales = chosenBefore
             assertEquals(asItWas, shownTitleOnceIt(asItWas))
