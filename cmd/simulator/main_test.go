@@ -548,7 +548,9 @@ func TestProvisionDriversGivesEachVehicleItsOwnIdentity(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	sessions, err := provisionDrivers(t.Context(), srv.Client(), srv.URL, "admin-token", "runid123", 3)
+	admin := newSession("admin", srv.URL, srv.Client(),
+		tokenResponse{AccessToken: "admin-token", RefreshToken: "admin-refresh", ExpiresIn: 900}, time.Now)
+	sessions, err := provisionDrivers(t.Context(), srv.Client(), srv.URL, admin, "runid123", 3)
 	if err != nil {
 		t.Fatalf("provisionDrivers: %v", err)
 	}
@@ -592,6 +594,130 @@ func TestProvisionDriversGivesEachVehicleItsOwnIdentity(t *testing.T) {
 		}
 		pw[p] = true
 	}
+}
+
+// provisioningServer answers what provisionDrivers asks for and holds the
+// admin to their newest access token while it lasts, on a clock that moves on
+// a minute with each vehicle provisioned. The admin's session under test reads
+// the same clock.
+type provisioningServer struct {
+	*httptest.Server
+
+	mu         sync.Mutex
+	clock      time.Time
+	lifetime   time.Duration
+	generation int
+	expiresAt  time.Time
+	presented  []string // refresh tokens sent to POST /api/v1/auth/refresh
+	refused    []string // paths of admin requests sent without a token that works
+	vehicles   int
+}
+
+func newProvisioningServer(t *testing.T, lifetime time.Duration) *provisioningServer {
+	p := &provisioningServer{clock: time.Date(2026, 11, 13, 6, 0, 0, 0, time.UTC), lifetime: lifetime, generation: 1}
+	p.expiresAt = p.clock.Add(lifetime)
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decoding %s: %v", r.URL.Path, err)
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			json.NewEncoder(w).Encode(tokenResponse{AccessToken: "driver-access", RefreshToken: "driver-refresh", ExpiresIn: 900})
+			return
+		case "/api/v1/auth/refresh":
+			token, _ := body["refresh_token"].(string)
+			p.presented = append(p.presented, token)
+			if token != fmt.Sprintf("r%d", p.generation) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			p.generation++
+			p.expiresAt = p.clock.Add(p.lifetime)
+			json.NewEncoder(w).Encode(p.tokens())
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+p.tokens().AccessToken || !p.clock.Before(p.expiresAt) {
+			p.refused = append(p.refused, r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		switch r.URL.Path {
+		case "/api/v1/admin/vehicles":
+			p.vehicles++
+		case "/api/v1/admin/users":
+			json.NewEncoder(w).Encode(map[string]int{"id": p.vehicles})
+		case "/api/v1/admin/assignments":
+			// The last thing the admin does for a vehicle.
+			p.clock = p.clock.Add(time.Minute)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+// tokens is the admin's newest token pair. The caller holds p.mu, or no
+// request is in flight.
+func (p *provisioningServer) tokens() tokenResponse {
+	return tokenResponse{
+		AccessToken:  fmt.Sprintf("a%d", p.generation),
+		RefreshToken: fmt.Sprintf("r%d", p.generation),
+		ExpiresIn:    int(p.lifetime.Seconds()),
+	}
+}
+
+func (p *provisioningServer) now() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.clock
+}
+
+// TestProvisionDriversOutlastsTheAdminToken: a run of many vehicles takes
+// longer to provision than one access token lasts, so the admin's token is
+// refreshed along the way. Here a token lasts three minutes and each vehicle
+// takes one, so the token the admin signed in with is dead by the fourth.
+func TestProvisionDriversOutlastsTheAdminToken(t *testing.T) {
+	p := newProvisioningServer(t, 3*time.Minute)
+	admin := newSession("admin", p.URL, p.Client(), p.tokens(), p.now)
+
+	sessions, err := provisionDrivers(t.Context(), p.Client(), p.URL, admin, "runid123", 5)
+	require.NoError(t, err)
+	assert.Len(t, sessions, 5)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	assert.Equal(t, 5, p.vehicles)
+	assert.Empty(t, p.refused, "an admin request went out with a token that no longer works")
+	// Due a minute before each expiry: at the third vehicle, two minutes in,
+	// and at the fifth, two minutes after that. Not once per vehicle.
+	assert.Equal(t, []string{"r1", "r2"}, p.presented)
+}
+
+// TestProvisionDriversStopsWhenTheAdminIsSignedOut: a refresh the server
+// refuses ends the admin's session, and provisioning with it, before another
+// account is asked for with a token that cannot work.
+func TestProvisionDriversStopsWhenTheAdminIsSignedOut(t *testing.T) {
+	p := newProvisioningServer(t, 3*time.Minute)
+	stale := p.tokens()
+	stale.RefreshToken = "spent"
+	admin := newSession("admin", p.URL, p.Client(), stale, p.now)
+
+	sessions, err := provisionDrivers(t.Context(), p.Client(), p.URL, admin, "runid123", 5)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "the admin's session")
+	assert.ErrorContains(t, err, "signed out")
+	assert.Nil(t, sessions)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	assert.Equal(t, []string{"spent"}, p.presented)
+	assert.Equal(t, 2, p.vehicles, "the two vehicles before the refresh was due were provisioned")
+	assert.Empty(t, p.refused)
 }
 
 // TestSameOriginOnlyBlocksCredentialLeaks pins why the policy exists:
