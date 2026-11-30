@@ -96,6 +96,45 @@ func TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown(t *testing.T) {
 	assert.Zero(t, cache.saves, "a failed download must not overwrite the cache")
 }
 
+// TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack: a server that
+// started on the cached copy asks for the feed again at the short wait, not a
+// whole refresh interval later, and goes back to the long one once it loads.
+func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
+	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	require.NoError(t, err)
+	var up atomic.Bool
+	var asked atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		if !up.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	defer host.Close()
+	source := host.URL + "/gtfs.zip"
+	cachedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
+
+	rt, err := newGTFSRuntimeRetrying(context.Background(), source, time.Hour, 5*time.Millisecond, cache)
+	require.NoError(t, err)
+	defer rt.Stop()
+	require.Equal(t, cachedAt, rt.Index().Stats().LoadedAt, "started on the cached copy")
+
+	// Still down: it keeps asking, and stays on the copy.
+	assert.Eventually(t, func() bool { return asked.Load() >= 3 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, cachedAt, rt.Index().Stats().LoadedAt)
+
+	up.Store(true)
+	assert.Eventually(t, func() bool { return rt.Index().Stats().LoadedAt.After(cachedAt) },
+		time.Second, 5*time.Millisecond, "the live feed replaces the copy at the next try")
+
+	// Loaded: the next try is an hour away, so the host is asked no more.
+	after := asked.Load()
+	assert.Never(t, func() bool { return asked.Load() > after }, 50*time.Millisecond, 10*time.Millisecond)
+}
+
 func TestNewGTFSRuntime_IgnoresCacheOfAnotherSource(t *testing.T) {
 	body, err := os.ReadFile("rider/testdata/fixture.zip")
 	require.NoError(t, err)
