@@ -790,10 +790,7 @@ func TestHandlePostLocation_InvalidJSON(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	handler := handlePostLocation(nil, tracker, NewVehicleRateLimiter())
 
-	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader([]byte("{bad json")))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	handler(w, req)
+	w := postLocationWithBody(handler, []byte("{bad json"), "application/json")
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
