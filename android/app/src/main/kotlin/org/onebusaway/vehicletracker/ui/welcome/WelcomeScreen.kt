@@ -1,6 +1,7 @@
 package org.onebusaway.vehicletracker.ui.welcome
 
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.ReportDrawn
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Transition
@@ -102,6 +103,8 @@ private val LeastPicture = 200.dp
 fun WelcomeScreen(onDone: () -> Unit, marksSeen: Boolean = true, viewModel: WelcomeViewModel = hiltViewModel()) {
     val left by viewModel.left.collectAsStateWithLifecycle()
     LaunchedEffect(left) { if (left) onDone() }
+    // For startup timing: the welcome's first step is complete as soon as it is composed.
+    ReportDrawn()
     WelcomeContent(onLeave = { viewModel.leave(marksSeen) })
 }
 

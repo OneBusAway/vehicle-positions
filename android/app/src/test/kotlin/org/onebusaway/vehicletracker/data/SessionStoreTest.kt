@@ -10,9 +10,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +30,7 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.util.Base64
+import java.util.concurrent.Executors
 
 /**
  * Exercises [EncryptedSessionStore] against a real file-backed DataStore and a [FakeCryptor],
@@ -209,6 +212,22 @@ class SessionStoreTest {
         }
 
         assertEquals(SIGNED_IN.copy(email = null), EncryptedSessionStore(dataStore, FakeCryptor()).session.first())
+    }
+
+    @Test fun `the tokens are decrypted off the thread that reads the session`() = runTest {
+        val dataStore = newDataStore()
+        val cryptor = FakeCryptor()
+        EncryptedSessionStore(dataStore, cryptor).saveLogin(SERVER, EMAIL, TOKENS)
+        val reader = Executors.newSingleThreadExecutor { Thread(it, "reader") }.asCoroutineDispatcher()
+
+        val session = try {
+            withContext(reader) { EncryptedSessionStore(dataStore, cryptor).session.first() }
+        } finally {
+            reader.close()
+        }
+
+        assertEquals(SIGNED_IN, session)
+        assertTrue("decrypted on ${cryptor.decryptedOn}", cryptor.decryptedOn.isNotEmpty() && "reader" !in cryptor.decryptedOn)
     }
 
     @Test fun `the session flow re-emits after each write`() = runTest {

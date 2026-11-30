@@ -40,6 +40,9 @@ jobs:
           name: app-release-unsigned
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      # The benchmarks need an ARM device and a local server (android/benchmark/README.md), so CI only builds them.
+      - name: Build benchmarks
+        run: ./gradlew :benchmark:assembleBenchmarkRelease
 
   instrumented:
     runs-on: ubuntu-latest
