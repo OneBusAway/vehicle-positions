@@ -78,6 +78,9 @@ opens. The tool writes it from the apps and writes it back into them.
    xcodebuild -exportLocalizations -project VehicleTracker.xcodeproj -localizationPath /tmp/l10n -exportLanguage hi
    ```
 
+   `hi` is Hindi, here and in the next step. Use your own language's tag in all three places: `-exportLanguage`,
+   the `.xcloc` folder Xcode names after it, and the export command.
+
 2. From the repository's root, write the sheet, `hi.csv`:
 
    ```
