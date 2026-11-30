@@ -36,7 +36,7 @@ class ServerSetupTest {
         assertNull(tripState.tripState.value)
     }
 
-    /** The agency sets no server; the reads after [hold] reads wait until [held] completes. */
+    /** The agency sets no server. Its read number [hold], from 1, waits until [held] completes. */
     private class SlowManagedServer(private val hold: Int) : ManagedServerSource {
         val held = CompletableDeferred<Unit>()
         private var reads = 0
@@ -68,6 +68,26 @@ class ServerSetupTest {
         advanceUntilIdle()
 
         assertEquals("https://other.example.org/", setup.linkedServer.value)
+    }
+
+    // Each link is checked on its own too. The first one's check finishing last must not put its dialog over the one
+    // for the link that came after it, which the driver might then agree to without seeing.
+    @Test fun `a link checked late does not replace a newer link's dialog`() = runTest {
+        val other = "obavehicletracker://setup?server=https%3A%2F%2Fother.example.org"
+        // Reads: the first link's check, which is held, then the second link's.
+        val slow = SlowManagedServer(hold = 1)
+        val setup = ServerSetup(sessionStore, tripState, slow, debuggable = false, scope = this)
+
+        setup.open(link)
+        runCurrent()
+        setup.open(other)
+        advanceUntilIdle()
+        assertEquals(Decision.Confirm("https://other.example.org/", "other.example.org"), setup.prompt.value)
+
+        slow.held.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(Decision.Confirm("https://other.example.org/", "other.example.org"), setup.prompt.value)
     }
 
     @Test fun `a token left on the phone refuses a link, and is never paired with its host`() = runTest {
