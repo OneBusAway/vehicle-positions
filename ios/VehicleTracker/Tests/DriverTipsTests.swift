@@ -120,6 +120,23 @@ enum TestTipKit {
         #expect(tips.finishedTrip?.sent == 12, "the next driver's first trip")
     }
 
+    /// A sign-out in the moment before the sheet rises: the count is the last
+    /// driver's, so the next driver never sees it, and their own first trip
+    /// still gets the sheet.
+    @Test func firstTripDoneIsDroppedForTheNextDriver() {
+        let tips = DriverTips()
+        let settings = settings()
+        tips.tripEnded(sent: 142, settings: settings)
+        signIn(settings, as: "omar@metro.example")
+
+        #expect(tips.finishedTripShown(settings: settings) == nil)
+        #expect(tips.finishedTrip == nil)
+        #expect(!settings.hasSeen(.firstTripDone), "the next driver has not seen it")
+        #expect(tips.mayShow(.runBoard, settings: settings), "nothing waits in front of their tips")
+        tips.tripEnded(sent: 12, settings: settings)
+        #expect(tips.finishedTripShown(settings: settings)?.sent == 12)
+    }
+
     /// A trip that sent nothing gets no sheet, and leaves it for the first
     /// trip that does.
     @Test func firstTripDoneIsNotShownAtZero() {

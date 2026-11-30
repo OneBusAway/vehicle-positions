@@ -89,7 +89,7 @@ struct PickersTipHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: DriverTips.shared.finishedTrip) {
-                guard let trip = DriverTips.shared.finishedTrip else { return }
+                guard DriverTips.shared.finishedTrip != nil else { return }
                 // RootView fades the pickers in over 0.35 s; the sheet rises
                 // over a screen that has stopped moving.
                 do {
@@ -97,8 +97,8 @@ struct PickersTipHost: ViewModifier {
                 } catch {
                     return
                 }
-                DriverTips.shared.finishedTripShown(settings: session.settings)
-                presented = trip
+                // Nil when the driver who ended it has signed out since.
+                presented = DriverTips.shared.finishedTripShown(settings: session.settings)
             }
             .sheet(item: $presented, onDismiss: { DriverTips.shared.finishedTripClosed() }) { trip in
                 FirstTripDoneSheet(sent: trip.sent)

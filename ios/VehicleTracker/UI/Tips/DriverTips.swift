@@ -22,10 +22,12 @@ final class DriverTips {
         }
     }
 
-    /// The trip First trip done is about.
+    /// The trip First trip done is about, and the driver who ended it, by
+    /// their key.
     nonisolated struct FinishedTrip: Identifiable, Equatable {
         let id = UUID()
         let sent: Int
+        let driver: String
     }
 
     /// The app's one. TipKit is configured as it is made, by the first
@@ -102,13 +104,22 @@ final class DriverTips {
         SentCountTip.close(.actionPerformed, settings: settings, tips: self)
         hidden(.sentCount)
         guard sent > 0, mayShow(.firstTripDone, settings: settings) else { return }
-        finishedTrip = FinishedTrip(sent: sent)
+        finishedTrip = FinishedTrip(sent: sent, driver: Self.key(of: settings))
     }
 
-    /// First trip done is up: it is shown once, however it closes.
-    func finishedTripShown(settings: AppSettings) {
+    /// First trip done is going up, with the trip it is about: it is shown
+    /// once, however it closes. A trip another driver ended, before a sign-out
+    /// in the moment the sheet waits, is dropped instead, and nil returned:
+    /// its count is not this driver's.
+    @discardableResult
+    func finishedTripShown(settings: AppSettings) -> FinishedTrip? {
+        guard let trip = finishedTrip, trip.driver == Self.key(of: settings) else {
+            finishedTrip = nil
+            return nil
+        }
         showing = .firstTripDone
         settings.markSeen(.firstTripDone)
+        return trip
     }
 
     func finishedTripClosed() {
