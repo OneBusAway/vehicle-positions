@@ -82,7 +82,9 @@ The server does not start without a schedule in `GTFS_STATIC_URL`, and serves
 the driver catalog (`/api/v1/gtfs/...`) from it — rider mode does not have to
 be on. Use the repo's test fixture, which contains route `R1` ("1 Straight")
 and trip `T1`: a straight 1 km run due north with stops `ST1`/`ST2`/`ST3` at
-0 / 500 / 1001 m, scheduled 08:00 / 08:05 / 08:10 America/Los_Angeles.
+0 / 500 / 1001 m, scheduled 08:00 / 08:05 / 08:10 America/Los_Angeles on
+weekdays. On a Sunday in Los Angeles nothing runs, and **Choose a run** is
+empty.
 
 From the repo root (see [`docs/development.md`](development.md#local-server-run-without-docker-server-container)
 for the full "Local Server Run" recipe):
@@ -108,7 +110,7 @@ curl -s $BASE/health
 ```
 
 Migrations run at startup. The log should show
-`gtfs: loaded schedule ... routes=2 trips=3` and
+`gtfs: loaded schedule ... routes=2 trips=4` and
 `bootstrapped initial admin user`.
 
 ### 2. The admin user

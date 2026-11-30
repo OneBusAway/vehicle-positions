@@ -76,11 +76,13 @@ curl -s $BASE/health
 ```
 
 Migrations run at startup. The log should show `gtfs: loaded schedule ...
-routes=2 trips=3` and `bootstrapped initial admin user`.
+routes=2 trips=4` and `bootstrapped initial admin user`.
 
 What the fixture offers the picker, all in `America/Los_Angeles`:
 
-- **`R1` — "1 Straight"**, one run today, `T1`, 08:00 to 08:10.
+- **`R1` — "1 Straight"**, two runs on weekdays: `T1`, 08:00 to 08:10, and
+  `T4`, 10:00 to 10:10, which has no shape. On Saturdays it runs `T2`, 09:00
+  to 09:10. On a Sunday nothing runs, and **Choose a run** is empty.
 - **`R2` — "2 Loop"**, one run, `T3`, scheduled `25:00` — GTFS's way of writing
   01:00 the morning after the service date.
 
