@@ -23,8 +23,19 @@
   address.hash = "";
   function Kept() { this.source = new pmtiles.FetchSource(url); }
   Kept.prototype.getKey = function () { return url; };
-  Kept.prototype.getBytes = function (offset, length, signal, etag) {
+  /* A range can come back as another file's than the first 16 KB (its ETag says so): a cache on the way still
+     has the old file's. The reader asks past caches from then on, so the range is asked for once more. Left to
+     the reader alone, a directory that failed this way stays failed: it keeps the failure under the file's
+     ETag, and here the first 16 KB, read again, give it the same one, for they were fresh to begin with. */
+  Kept.prototype.read = function (offset, length, signal, etag) {
     var source = this.source;
+    return source.getBytes(offset, length, signal, etag).catch(function (e) {
+      if (!(e instanceof pmtiles.EtagMismatch)) throw e;
+      return source.getBytes(offset, length, signal, etag);
+    });
+  };
+  Kept.prototype.getBytes = function (offset, length, signal, etag) {
+    var source = this.source, self = this;
     if (offset === 0) {
       // The reader looks at this as it starts the request, so it holds for this one only. It goes back to what
       // it was, not to false: the reader sets it itself once a range turns out to be of another file, and then
@@ -40,19 +51,19 @@
         return r;
       });
     }
-    if (!etag || !window.caches) return source.getBytes(offset, length, signal, etag);
+    if (!etag || !window.caches) return self.read(offset, length, signal, etag);
     var range = new URL(address);
     range.searchParams.set("bytes", offset + "-" + length);
     var key = range.href;
     return caches.open(KEPT + etag).then(function (kept) {
       return kept.match(key).then(function (hit) {
         if (hit) return hit.arrayBuffer().then(function (data) { return { data: data, etag: etag }; });
-        return source.getBytes(offset, length, signal, etag).then(function (r) {
+        return self.read(offset, length, signal, etag).then(function (r) {
           kept.put(key, new Response(r.data.slice(0))).catch(function () {});
           return r;
         });
       });
-    }, function () { return source.getBytes(offset, length, signal, etag); });
+    }, function () { return self.read(offset, length, signal, etag); });
   };
   // Every cache of an earlier file at this address goes.
   function forget(etag) {
