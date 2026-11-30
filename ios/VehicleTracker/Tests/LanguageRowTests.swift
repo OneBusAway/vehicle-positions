@@ -6,9 +6,16 @@ import Testing
 /// The Language row on the first welcome screen, as Android's, and in
 /// Settings: the language shown, named in that language.
 @Suite struct LanguageRowTests {
-    @Test func theRowNamesTheLanguageShown() {
-        #expect(AppLanguage.shownCode == "en")
-        #expect(LanguageText.row(AppLanguage.ownName(AppLanguage.shownCode)) == "Language: English")
+    /// The tests can run in any of the app's languages, so the row is checked
+    /// against the one iOS picked, and word for word in English.
+    @Test func theRowNamesTheLanguageShown() throws {
+        let shown = try #require(Bundle.main.preferredLocalizations.first)
+        #expect(AppLanguage.shownCode == shown)
+        let row = LanguageText.row(AppLanguage.ownName(shown))
+        #expect(row.contains(AppLanguage.ownName(shown)))
+        if shown == "en" {
+            #expect(row == "Language: English")
+        }
     }
 
     /// In its own words and script, starting in upper case after "Language:"
