@@ -58,8 +58,11 @@
   });
 
   /* The account menu, with Sign out, is a popover. A browser without popovers opens the account page
-     instead, which has Sign out too. */
+     instead, which has Sign out too. Such a browser does not hide the menu either, so it is hidden here:
+     it would sit open over the top right of every page. */
   if (!("popover" in HTMLElement.prototype)) {
+    var account = $("#account");
+    if (account) account.hidden = true;
     $$('[popovertarget="account"]').forEach(function (b) { b.addEventListener("click", function () { location.href = "/admin/more"; }); });
   }
 
