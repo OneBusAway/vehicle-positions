@@ -180,7 +180,7 @@ func TestRevokeSessionCookie(t *testing.T) {
 
 		assert.ErrorIs(t, err, storeErr, "the token is still live, so the caller must keep the session")
 	})
-	t.Run("no jti cookies revokes nothing", func(t *testing.T) {
+	t.Run("cookie without jti revokes nothing", func(t *testing.T) {
 		cookie := cookieFor(t, "admin")
 		claims, err := parseSessionToken(cookie.Value, testSecret)
 		require.NoError(t, err)
