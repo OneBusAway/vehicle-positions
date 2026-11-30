@@ -147,6 +147,9 @@ func checkTranslation(r *report, u *unit, lang string, glossary []term, status s
 			for _, msg := range otherSpecifiers(english.value, f.value) {
 				r.add(u.finding(errorLevel, rulePlaceholders, lang, v, at+msg))
 			}
+			for _, msg := range unnumberedPlurals(english.value, f.value) {
+				r.add(u.finding(errorLevel, rulePlaceholders, lang, v, at+msg))
+			}
 		}
 		have := numbers(u.format(), f.value)
 		for _, n := range numbers(u.format(), english.value) {
@@ -200,6 +203,42 @@ func otherSpecifiers(english, translated string) []string {
 		if w, ok := want[v.arg]; ok && w.kind == v.kind && w.specifier != v.specifier {
 			out = append(out, fmt.Sprintf("%s is %s: write it as the English does, %s", describe([]string{fmt.Sprintf("%d:%s", v.arg, v.kind)}), v.written, w.written))
 		}
+	}
+	return out
+}
+
+// unnumberedPlurals says which of an iOS translation's plural substitutions
+// are written without their position (%#@reports@) in a text that takes more
+// than one value. iOS reads them by the substitution's argNum, so they show
+// the right count today, but a value added or moved in the English would
+// quietly take another's place. The English writes them numbered.
+func unnumberedPlurals(english, translated string) []string {
+	matches := iosPlaceholder.FindAllStringSubmatch(translated, -1)
+	values := 0
+	for _, m := range matches {
+		if m[2] != "" || placeholderType(m[len(m)-1]) != "" {
+			values++
+		}
+	}
+	if values < 2 {
+		return nil
+	}
+	written := map[string]string{}
+	for _, m := range iosPlaceholder.FindAllStringSubmatch(english, -1) {
+		if m[2] != "" {
+			written[m[2]] = m[0]
+		}
+	}
+	var out []string
+	for _, m := range matches {
+		if m[2] == "" || m[1] != "" {
+			continue
+		}
+		msg := m[0] + " has no position: write it as the English does"
+		if w, ok := written[m[2]]; ok {
+			msg += ", " + w
+		}
+		out = append(out, msg)
 	}
 	return out
 }
