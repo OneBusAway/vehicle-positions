@@ -77,9 +77,9 @@ func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimite
 			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
-		userID, claimsErr, status := userIDFromClaims(r)
+		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
-			writeJSON(w, status, map[string]string{"error": claimsErr.Error()})
+			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
