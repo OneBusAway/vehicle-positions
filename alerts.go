@@ -167,6 +167,10 @@ type routeState struct {
 	// offSince and offLast are the first and the latest report off the shape
 	// since the last one near it, both zero when there is none.
 	offSince, offLast time.Time
+	// newest is when the latest report that could tell where the vehicle is
+	// came. One older than it lost a race with a later report, or came late
+	// from the run before, and changes nothing.
+	newest time.Time
 }
 
 // shapeSide is where a report puts its vehicle against the off-route distance.
@@ -331,9 +335,10 @@ func stillSince(samples []positionSample) time.Time {
 }
 
 // recordRoute updates the vehicle's routeState with a report accepted at at. A
-// report that cannot tell changes nothing. A report near the shape starts the
-// state over for its own trip, so a vehicle that ends one trip off its route
-// and starts the next carries none of it over.
+// report that cannot tell changes nothing, and nor does one older than the
+// newest that could, as in record. A report near the shape starts the state
+// over for its own trip, so a vehicle that ends one trip off its route and
+// starts the next carries none of it over.
 func (w *alertWatcher) recordRoute(loc *LocationReport, at time.Time) {
 	w.mu.Lock()
 	schedule := w.schedule
@@ -348,6 +353,9 @@ func (w *alertWatcher) recordRoute(loc *LocationReport, at time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	state := w.routes[loc.VehicleID]
+	if at.Before(state.newest) {
+		return
+	}
 	switch {
 	case side == sideNear:
 		state = routeState{tripStart: loc.TripStartedAt}
@@ -356,6 +364,7 @@ func (w *alertWatcher) recordRoute(loc *LocationReport, at time.Time) {
 	default:
 		state.offLast = at
 	}
+	state.newest = at
 	w.routes[loc.VehicleID] = state
 }
 

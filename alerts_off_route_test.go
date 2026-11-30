@@ -232,6 +232,24 @@ func TestAlerts_OffRouteClearsWhenTripEnds(t *testing.T) {
 	}
 }
 
+// TestAlerts_OffRouteDropsAnOlderReport: a report older than the newest its
+// vehicle has sent changes nothing, as in the position history. Counted, an
+// off-route report of the last run that arrives after a near one of the new
+// run would start a spell on the new run.
+func TestAlerts_OffRouteDropsAnOlderReport(t *testing.T) {
+	w := newRouteWatcher(plainFixtureIndex(t))
+	nextRun := alertT0.Add(20 * time.Minute)
+	near := nextRun.Add(30 * time.Second)
+	w.report(onRun(routeFix("T1", alongT1(10, 3), nil), nextRun), near)
+
+	// Off the shape, from the run that started at alertT0, and 10 s older.
+	w.report(routeFix("T1", alongT1(500, 200), nil), near.Add(-10*time.Second))
+
+	state := w.routes["bus-7"]
+	assert.True(t, state.offSince.IsZero(), "the late report starts no time off the route")
+	assert.Equal(t, nextRun, state.tripStart)
+}
+
 // TestAlerts_OffRouteOnlyAfterJoiningTheRoute: a trip can go off its route
 // only once it has been on it. A driver who starts the trip at a layover spot
 // or a depot away from the shape is on the way to the route, not off it, and
