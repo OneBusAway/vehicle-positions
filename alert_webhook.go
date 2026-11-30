@@ -585,7 +585,12 @@ func (h *alertWebhook) post(body []byte) (retry bool, err error) {
 			err:    fmt.Errorf("answered %d, a redirect, which is not followed: set ALERT_WEBHOOK_URL to where it leads", code),
 		}
 	}
-	err = &webhookFailure{status: code, plain: fmt.Sprintf("Answered %d %s", code, http.StatusText(code)), err: fmt.Errorf("answered %d", code)}
+	// http.StatusText has no name for a code it does not know.
+	plain := fmt.Sprintf("Answered %d", code)
+	if name := http.StatusText(code); name != "" {
+		plain += " " + name
+	}
+	err = &webhookFailure{status: code, plain: plain, err: fmt.Errorf("answered %d", code)}
 	return code >= 500 || code == http.StatusTooManyRequests, err
 }
 
