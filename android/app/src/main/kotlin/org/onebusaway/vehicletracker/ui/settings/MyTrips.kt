@@ -65,7 +65,7 @@ data class MyTripsList(
     fun receivedFirst(page: MyTripsPage): MyTripsList = copy(
         load = MyTripsLoad.LOADED,
         trips = page.trips.filter { it.end != null },
-        hasMore = page.hasMore,
+        hasMore = page.goesOn,
         refreshFailed = false,
         moreFailed = false,
         received = page.trips.size,
@@ -88,9 +88,16 @@ data class MyTripsList(
         return copy(
             trips = trips + page.trips.filter { it.end != null && it.id !in shown },
             received = received + page.trips.size,
-            hasMore = page.hasMore,
+            hasMore = page.goesOn,
         )
     }
+
+    /**
+     * Whether a page after [page] can hold more. One with no rows ends the list whatever it says: the next request
+     * would be this one again, which the screen doesn't send twice, so its spinner would stay. Today's server never
+     * sends that.
+     */
+    private val MyTripsPage.goesOn: Boolean get() = hasMore && trips.isNotEmpty()
 
     fun failed(request: TripsPageRequest): MyTripsList = if (request == nextPage) copy(moreFailed = true) else this
 

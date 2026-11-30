@@ -75,6 +75,18 @@ class MyTripsTest {
         assertNull("no more to load", list.nextPage)
     }
 
+    // The next request would be the same as the last, so the list would wait on a page that never comes.
+    @Test fun `a page with no trips ends the list, whatever it says about more`() {
+        var list = MyTripsList().receivedFirst(page(51L..100L, hasMore = true))
+
+        list = list.received(MyTripsPage(hasMore = true, trips = emptyList()), list.nextPage!!)
+
+        assertEquals((100L downTo 51L).toList(), list.trips.map { it.id })
+        assertFalse(list.hasMore)
+        assertNull(list.nextPage)
+        assertNull("nor a first page with none", MyTripsList().receivedFirst(MyTripsPage(hasMore = true, trips = emptyList())).nextPage)
+    }
+
     @Test fun `a page asked for before a refresh is dropped`() {
         var list = MyTripsList().receivedFirst(page(51L..100L, hasMore = true))
         val before = list.nextPage!!
