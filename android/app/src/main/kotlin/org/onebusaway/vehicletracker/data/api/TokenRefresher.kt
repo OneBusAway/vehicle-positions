@@ -73,7 +73,9 @@ class TokenRefresher(
      * expire, otherwise [currentToken]. An early refresh that fails or is refused never fails the
      * request, which goes out with [currentToken] while it still works; the 401 that follows its
      * expiry is where a refused refresh token is dropped and a failure is reported. It does hold
-     * back the next early refresh for a minute, though never the refresh after a 401.
+     * back the next early refresh for a minute, though never the refresh after a 401. A request
+     * made before another driver signed in also goes out with [currentToken]: the stored token is
+     * the next driver's, so it is neither sent in its place nor refreshed here.
      */
     fun beforeExpiry(currentToken: String): String {
         if (!isDue(cachedRefreshDueAt())) return currentToken
