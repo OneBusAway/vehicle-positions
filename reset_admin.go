@@ -46,6 +46,11 @@ func resetAdmin(ctx context.Context, store resetAdminStore, email, password stri
 	if err != nil {
 		return fmt.Errorf("look up %s: %w", email, err)
 	}
+	// The password goes first: each write is its own transaction, and one that
+	// fails after the others would leave an active admin with the old password.
+	if err := store.SetUserPasswordAndRevokeSessions(ctx, user.ID, password); err != nil {
+		return fmt.Errorf("set password for %s: %w", email, err)
+	}
 	if user.Role != roleAdmin {
 		if _, err := store.UpdateUser(ctx, user.ID, user.Name, user.Email, roleAdmin); err != nil {
 			return fmt.Errorf("make %s an admin: %w", email, err)
@@ -55,9 +60,6 @@ func resetAdmin(ctx context.Context, store resetAdminStore, email, password stri
 		if err := store.SetUserActiveAndRevokeSessions(ctx, user.ID, true); err != nil {
 			return fmt.Errorf("reactivate %s: %w", email, err)
 		}
-	}
-	if err := store.SetUserPasswordAndRevokeSessions(ctx, user.ID, password); err != nil {
-		return fmt.Errorf("set password for %s: %w", email, err)
 	}
 	slog.Info("reset-admin: reset admin account", "email", email, "was_role", user.Role, "was_active", user.Active)
 	return nil
