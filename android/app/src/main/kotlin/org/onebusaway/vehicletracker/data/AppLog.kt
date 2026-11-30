@@ -74,8 +74,9 @@ private val DECIMAL = Regex("""-?\d+(?:\.\d+)+""")
 internal fun scrubbed(text: String): String = text
     .replace(URL) { match ->
         val scheme = match.value.substringBefore("://")
-        val authority = match.value.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
-        val host = authority.substringAfterLast('@').substringBefore(':')
+        // The user and password end at the last @ before the path: a password can hold a ? or a #.
+        val afterUser = match.value.substringAfter("://").substringBefore('/').substringAfterLast('@')
+        val host = afterUser.substringBefore('?').substringBefore('#').substringBefore(':')
         if (host.isEmpty()) "<url>" else "$scheme://$host"
     }
     .replace(AUTHORIZATION) { "${it.groupValues[1]}<hidden>" }
