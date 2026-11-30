@@ -350,11 +350,20 @@ func TestDriverSetupPage_UserLookup(t *testing.T) {
 		{"unknown user", "?user=99", false, http.StatusNotFound},
 		{"not an id", "?user=asha", false, http.StatusNotFound},
 		{"store error", "?user=7", true, http.StatusInternalServerError},
+		// None of these can sign in to a driver app, so none has a sheet.
+		{"a deactivated driver", "?user=8", false, http.StatusNotFound},
+		{"a deactivated admin", "?user=9", false, http.StatusNotFound},
+		{"a viewer", "?user=10", false, http.StatusNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ui := newTestAdminUI(t)
-			users := newFakeUserStore(UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: roleDriver, Active: true})
+			users := newFakeUserStore(
+				UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: roleDriver, Active: true},
+				UserResponse{ID: 8, Name: "Gone Driver", Email: "gone.driver@agency.example", Role: roleDriver, Active: false},
+				UserResponse{ID: 9, Name: "Gone Admin", Email: "gone.admin@agency.example", Role: roleAdmin, Active: false},
+				UserResponse{ID: 10, Name: "Vera Viewer", Email: "vera.viewer@agency.example", Role: roleViewer, Active: true},
+			)
 			wireFakeUserStore(ui, users, newFakeAssignmentStore())
 			if tc.fail {
 				ui.userManager = failingUserGetter{users}
@@ -363,9 +372,22 @@ func TestDriverSetupPage_UserLookup(t *testing.T) {
 			w := requestDriverSetup(t, ui, "/admin/driver-setup"+tc.query, nil)
 
 			assert.Equal(t, tc.want, w.Code)
-			assert.NotContains(t, w.Body.String(), "asha.rao@agency.example")
+			assert.NotContains(t, w.Body.String(), "@agency.example", "no user's email is on a page that names no user with a sheet")
 		})
 	}
+}
+
+// TestDriverSetupPage_AdminSheet: the driver API admits an admin, so an admin
+// who drives can have a sheet, though no page links to it.
+func TestDriverSetupPage_AdminSheet(t *testing.T) {
+	ui := newTestAdminUI(t)
+	users := newFakeUserStore(UserResponse{ID: 3, Name: "Ada Admin", Email: "ada@agency.example", Role: roleAdmin, Active: true})
+	wireFakeUserStore(ui, users, newFakeAssignmentStore())
+
+	w := requestDriverSetup(t, ui, "https://tracker.example.org/admin/driver-setup?user=3", nil)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `<div class="sheet-for">For Ada Admin</div>`)
 }
 
 func TestUsersPage_SetupSheetLink(t *testing.T) {
