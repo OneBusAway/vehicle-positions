@@ -5,7 +5,8 @@
 #
 # With --check it fails instead when the committed catalogs and the code disagree, which is what CI runs. The check
 # compares the strings, their comments and their English, not the bytes, so a different Xcode version that writes
-# the same catalog in another layout still passes.
+# the same catalog in another layout still passes. Xcode rewrites the catalogs as it extracts the strings, so --check
+# puts back the copies it took first, and leaves the working tree as it found it.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -13,7 +14,11 @@ check=false
 if [ "${1:-}" = "--check" ]; then check=true; fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+  if [ "$check" = true ]; then cp "$work"/*.xcstrings Resources/; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 cp Resources/*.xcstrings "$work/"
 
 xcodegen generate --quiet
