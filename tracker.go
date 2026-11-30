@@ -206,29 +206,24 @@ func (t *Tracker) hint(loc *LocationReport) *float64 {
 	return prev.alongShape
 }
 
+// copyOf is a pointer to a copy of what p points to, and nil for nil. What
+// comes into the tracker and what goes out of it shares no memory with what
+// the tracker holds.
+func copyOf[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
 // update is Update with t.mu already held, recording place as the vehicle's
 // place on its trip.
 func (t *Tracker) update(loc *LocationReport, place tripPlace) {
 	t.seen[loc.VehicleID] = struct{}{}
 	delete(t.tripStarted, loc.VehicleID)
 
-	var bearing *float64
-	if loc.Bearing != nil {
-		v := *loc.Bearing
-		bearing = &v
-	}
-
-	var speed *float64
-	if loc.Speed != nil {
-		v := *loc.Speed
-		speed = &v
-	}
-
-	var accuracy *float64
-	if loc.Accuracy != nil {
-		v := *loc.Accuracy
-		accuracy = &v
-	}
+	bearing, speed, accuracy := copyOf(loc.Bearing), copyOf(loc.Speed), copyOf(loc.Accuracy)
 
 	var occupancy string
 	if loc.OccupancyStatus != nil {
@@ -292,30 +287,12 @@ func (t *Tracker) ActiveVehicles() []*VehicleState {
 	for _, v := range t.vehicles {
 		if v.UpdatedAt.After(cutoff) {
 			copy := *v
-			if v.Bearing != nil {
-				b := *v.Bearing
-				copy.Bearing = &b
-			}
-			if v.Speed != nil {
-				s := *v.Speed
-				copy.Speed = &s
-			}
-			if v.Accuracy != nil {
-				a := *v.Accuracy
-				copy.Accuracy = &a
-			}
-			if v.ScheduleDeviation != nil {
-				d := *v.ScheduleDeviation
-				copy.ScheduleDeviation = &d
-			}
-			if v.ScheduledArrival != nil {
-				a := *v.ScheduledArrival
-				copy.ScheduledArrival = &a
-			}
-			if v.alongShape != nil {
-				a := *v.alongShape
-				copy.alongShape = &a
-			}
+			copy.Bearing = copyOf(v.Bearing)
+			copy.Speed = copyOf(v.Speed)
+			copy.Accuracy = copyOf(v.Accuracy)
+			copy.ScheduleDeviation = copyOf(v.ScheduleDeviation)
+			copy.ScheduledArrival = copyOf(v.ScheduledArrival)
+			copy.alongShape = copyOf(v.alongShape)
 			active = append(active, &copy)
 		}
 	}
