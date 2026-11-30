@@ -92,7 +92,7 @@ private val HomeHeight = 44.dp
 fun PermissionCheckScreen(onBack: () -> Unit) {
     val access = rememberPhoneAccess()
     val notice = rememberLocationNotice()
-    val fixes = rememberPermissionFixes(onAnswer = access::refresh, notice = notice)
+    val fixes = rememberPermissionFixes(onAnswer = access::refresh, notice = notice, channelsToTurnOn = access.value.channelsToTurnOn)
     // A location row's Allow, before Android asks.
     LocationNoticeHost(fixes.noticeFor != null, notice.server, onAgree = fixes::agreeToNotice, onNotNow = fixes::declineNotice) {
         PermissionCheckContent(readiness(access.value, waiting = null), fixes, onBack)

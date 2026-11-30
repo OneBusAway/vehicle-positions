@@ -6,14 +6,24 @@ import org.onebusaway.vehicletracker.ui.permissions.Grants
 import org.onebusaway.vehicletracker.ui.permissions.PermissionRow
 
 /**
- * What the phone lets the app do right now: the checklist's grants, whether location is on for the whole phone, and
- * whether the app's notifications are on. Android 8 to 12 have no permission to ask for notifications, so the checklist
- * counts them as allowed there, but a driver can still turn them off in the phone's settings.
+ * What the phone lets the app do right now: the checklist's grants, whether location is on for the whole phone,
+ * whether the app's notifications are on, and the trip's notification channels turned off in the phone's settings, by
+ * id. Android 8 to 12 have no permission to ask for notifications, so the checklist counts them as allowed there, but
+ * a driver can still turn them off in the phone's settings, for the whole app or for one channel.
  */
-internal data class PhoneAccess(val grants: Grants, val locationServicesOn: Boolean, val notificationsOn: Boolean) {
+internal data class PhoneAccess(
+    val grants: Grants,
+    val locationServicesOn: Boolean,
+    val notificationsOn: Boolean,
+    val tripChannelsOff: List<String> = emptyList(),
+) {
+    /** The trip channels only the phone's settings can turn back on: Android's prompt, or the app's switch, comes first. */
+    val channelsToTurnOn: List<String>
+        get() = if (grants.allows(PermissionRow.NOTIFICATIONS) && notificationsOn) tripChannelsOff else emptyList()
+
     fun allows(row: PermissionRow): Boolean = when (row) {
         PermissionRow.LOCATION_SERVICES -> locationServicesOn
-        PermissionRow.NOTIFICATIONS -> grants.allows(row) && notificationsOn
+        PermissionRow.NOTIFICATIONS -> grants.allows(row) && notificationsOn && tripChannelsOff.isEmpty()
         else -> grants.allows(row)
     }
 }
