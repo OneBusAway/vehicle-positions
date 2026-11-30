@@ -27,6 +27,7 @@ the first sign-in, the first-use tips and First trip done. The journeys close ea
   - The release build ships only ARM native libraries (MapLibre), so x86 emulators cannot run it.
   - An Apple Silicon emulator works. Use a Google APIs image, because the app needs Play services for location.
   - Boot it with the host GPU (`-gpu host`). Software rendering times the CPU instead.
+- **Docker, curl and jq** for the server and `fixture/seed.sh`.
 - **The local benchmark server**, with `fixture/bench-gtfs.zip`:
   - 118 number-only routes;
   - route 7 runs every 30 minutes in both directions through its whole service day (03:00 to 27:00, matching the server's 03:00 cutoff), so there is always a Now run;
@@ -47,10 +48,14 @@ The commands use their own ports, so they don't collide with anything already on
    docker network create vt-bench
    docker run -d --name vt-bench-db --network vt-bench -e POSTGRES_PASSWORD=postgres \
      -e POSTGRES_DB=vehicle_positions_bench postgres:17-alpine
+   # The server gives up if the database isn't up yet. Ask over TCP: while the image sets the database up, it runs a
+   # server that only takes socket connections, and stops it again.
+   for i in $(seq 60); do docker exec vt-bench-db pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 1; done
    docker run -d --name vt-bench-server --network vt-bench -p 127.0.0.1:8083:8083 -v /tmp/vt-bench:/srv:ro \
      --entrypoint /srv/server -e PORT=8083 -e JWT_SECRET -e ADMIN_BOOTSTRAP_EMAIL -e ADMIN_BOOTSTRAP_PASSWORD \
      -e "DATABASE_URL=postgres://postgres:postgres@vt-bench-db:5432/vehicle_positions_bench?sslmode=disable" \
      -e GTFS_STATIC_URL=/srv/bench-gtfs.zip -e MAP_PMTILES_URL=http://127.0.0.1:8000/seattle.pmtiles postgres:17-alpine
+   for i in $(seq 30); do curl -sf http://127.0.0.1:8083/health >/dev/null && break; sleep 1; done
    ```
 
    If you use the street map, serve its folder: `python3 -m http.server 8000 --bind 127.0.0.1`.
