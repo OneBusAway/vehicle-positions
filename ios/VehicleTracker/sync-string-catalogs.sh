@@ -70,7 +70,12 @@ for path in paths:
         problems.append(f"{path}: new in the code, missing from the catalog: {key!r}")
     for key in sorted(before.keys() & after.keys()):
         if before[key] != after[key]:
-            what = "no longer in the code" if after[key][2] and not before[key][2] else "its comment or English changed"
+            if after[key][2] and not before[key][2]:
+                what = "no longer in the code"
+            elif before[key][2] and not after[key][2]:
+                what = "back in the code"
+            else:
+                what = "its comment or English changed"
             problems.append(f"{path}: {key!r}: {what}")
     for key in sorted(before.keys() - after.keys()):
         problems.append(f"{path}: in the catalog, gone from the export: {key!r}")
