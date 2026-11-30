@@ -98,7 +98,7 @@ Rules that apply to the whole table:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MAP_PMTILES_URL` | unset | The street map the driver app shows under the route: an `https` URL of a PMTiles file covering your service area, hosted wherever you like. Section [12.6](#126-offline-street-map) says how to make and host one. The server never fetches the file; it hands the URL to drivers at `GET /api/v1/map`. Unset, the app draws the route on a plain background. A value that is not an `http(s)` URL with a host, or that contains a username or password, stops the server at startup. Plain `http` is accepted with a warning, but Android release builds refuse to download over it. |
+| `MAP_PMTILES_URL` | unset | The street map the driver app shows under the route: an `https` URL of a PMTiles file covering your service area, hosted wherever you like. Section [12.6](#126-offline-street-map) says how to make and host one. The server never fetches the file; it hands the URL to drivers at `GET /api/v1/map`, and to the admin website, whose Live map and trip pages draw the same file in place of OpenStreetMap's tiles. Unset, the app draws the route on a plain background and the admin website draws OpenStreetMap's tiles. A value that is not an `http(s)` URL with a host, or that contains a username or password, stops the server at startup. Plain `http` is accepted with a warning, but Android release builds refuse to download over it. |
 
 ### Driver app privacy policy
 
@@ -1285,6 +1285,7 @@ The Tracking screen can draw the trip over a street map that works with no
 signal: the app downloads one map file of your service area and reads it from
 the phone. Without one it draws the route on a plain background. You host the
 file; the server only tells the app where it is (`MAP_PMTILES_URL`, section 3).
+The admin website draws the same file on its Live map and its trip pages.
 
 **Make the file.** Cut your area out of a [Protomaps](https://protomaps.com)
 daily build with the [`pmtiles`](https://github.com/protomaps/go-pmtiles) tool:
@@ -1307,6 +1308,20 @@ server, object storage, a release asset. It has to send an `ETag` or
 a download cut off part-way carries on where it stopped. Set `MAP_PMTILES_URL`
 to the file's URL and restart the server.
 
+For the admin website the host also has to let a web page on another address
+read the file, and read its `ETag`. It has to answer with two more headers:
+`Access-Control-Allow-Origin`, naming the admin website's address or `*`, and
+`Access-Control-Expose-Headers: ETag`. Phones need neither, so a host that has
+served them well can still lack them. On object storage it is the bucket's CORS
+setting: allow `GET` and the `Range` request header there, and expose the
+`ETag` response header.
+
+Without the first header the page cannot read the file, and the map draws
+OpenStreetMap's tiles. Without the second, or when the `ETag` is a weak one
+(it starts with `W/`), the map is drawn from your file but the browser keeps
+none of it between visits: every visit reads the file's pieces again, and the
+browser's console says so.
+
 **What phones do.** Once the driver has signed in, the app downloads the file
 in the background, on any connection, and shows "Downloading map" on the
 Tracking screen until it is done. It needs the file's size plus 50 MB free, and
@@ -1320,6 +1335,19 @@ screen opens. To drop the map, unset `MAP_PMTILES_URL`: within a day phones
 learn it is gone, the Tracking screen goes back to the plain background the next
 time it opens, and the file is deleted the next time the app starts. A Tracking
 screen that is open at the time keeps what it shows until then.
+
+**What the admin website does.** With `MAP_PMTILES_URL` set, the Live map and
+a trip's page read the file straight from your host, a piece at a time as the
+map is moved, and draw it in the light or the dark theme. Nothing is asked of
+openstreetmap.org. When the page can read your host's `ETag` (see "Host it")
+and the admin website is on `https`, the browser keeps the pieces it has read, and a second visit asks your
+host only for the file's first 16 KB, which say whether the file has changed;
+replace the file at the same URL and the next page load reads the new one. If the page cannot read the file (it is not there, the host does not send
+`Access-Control-Allow-Origin`, it is not a PMTiles vector file, or the host has not answered
+in four seconds), the map draws OpenStreetMap's tiles as it does with no map
+file, and the browser's console says why. Names are drawn with the browser's
+own fonts: the English name where OpenStreetMap has one, or else the local
+name in whatever script it is written.
 
 In the app's Settings, **Offline map** shows where the file stands on that
 phone: its size, the day it was fetched and when the app last asked about it.

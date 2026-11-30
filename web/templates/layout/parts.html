@@ -1,3 +1,12 @@
+{{/* What a page with a map loads. With a map file (MAP_PMTILES_URL) it draws that, and loads what reads and draws it; with none it loads only what it always did. */}}
+{{define "map-head"}}{{if and . .URL}}<link rel="preconnect" href="{{.Origin}}" crossorigin>{{else}}<link rel="preconnect" href="https://tile.openstreetmap.org">{{end}}<link rel="stylesheet" href="{{asset "vendor/leaflet/leaflet.css"}}">{{end}}
+{{define "map-scripts"}}<script src="{{asset "vendor/leaflet/leaflet.js"}}" defer></script>
+{{if and . .URL}}<script src="{{asset "vendor/pmtiles/pmtiles.js"}}" defer></script>
+<script src="{{asset "vendor/protomaps-leaflet/protomaps-leaflet.js"}}" defer></script>
+<script src="{{asset "js/map-file.js"}}" defer></script>
+{{end}}<script src="{{asset "js/maps.js"}}" defer></script>{{end}}
+{{define "map-file"}}{{if and . .URL}} data-map-file="{{.URL}}"{{end}}{{end}}
+
 {{define "icon"}}<svg class="icon" aria-hidden="true"><use href="{{asset "icons.svg"}}#{{.}}"/></svg>{{end}}
 {{define "icon-sm"}}<svg class="icon icon-sm" aria-hidden="true"><use href="{{asset "icons.svg"}}#{{.}}"/></svg>{{end}}
 {{define "icon-lg"}}<svg class="icon icon-lg" aria-hidden="true"><use href="{{asset "icons.svg"}}#{{.}}"/></svg>{{end}}

@@ -460,6 +460,11 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"js/trip_detail.js":            6_800,
 		"vendor/leaflet/leaflet.css":   3_900,
 		"vendor/leaflet/leaflet.js":    47_000,
+
+		// On the two map pages, and only when there is a map file.
+		"js/map-file.js":                                4_700,
+		"vendor/pmtiles/pmtiles.js":                     8_900,
+		"vendor/protomaps-leaflet/protomaps-leaflet.js": 41_800,
 	}
 	for name := range embeddedStaticFiles(t) {
 		// The licence texts and Leaflet's stock images are on no page.

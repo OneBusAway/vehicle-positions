@@ -26,11 +26,14 @@
     });
     // Leaflet loads tiles as the map moves, a fifth of a second apart at most, so a load it has put off can come
     // after the map is held (below). The layer asks first.
-    tiles._onMove = L.Util.throttle(function () { if (!held.has(map)) tiles._onMoveEnd(); }, tiles.options.updateInterval, tiles);
+    var asks = function (l) { l._onMove = L.Util.throttle(function () { if (!held.has(map)) l._onMoveEnd(); }, l.options.updateInterval, l); return l; };
+    asks(tiles);
     // The map is made before the page knows where its vehicles are, looking at the whole world. The tiles go
     // on when it first moves to a real view, so the world's are never asked for. If no view has come after a
     // moment, the world is what there is to show.
-    var show = function () { if (!map.hasLayer(tiles)) tiles.addTo(map); };
+    var put = function (l) { if (l && l !== tiles) tiles = asks(l); if (!map.hasLayer(tiles)) tiles.addTo(map); };
+    // With a map file the map draws that: map-file.js hands its layer over, or nothing if it cannot read the file.
+    var show = function () { if (VT.mapFile) VT.mapFile(map, put); else put(); };
     map.once("moveend", show);
     setTimeout(show, 2500);
     if (!reduce) {
@@ -55,7 +58,7 @@
   function hold(map) {
     if (!able || held.has(map)) return;
     var layers = [];
-    map.eachLayer(function (l) { if (l instanceof L.TileLayer) layers.push(l); });
+    map.eachLayer(function (l) { if (l instanceof L.GridLayer) layers.push(l); });
     held.set(map, layers);
     layers.forEach(function (l) {
       l.options.updateWhenZooming = false;
