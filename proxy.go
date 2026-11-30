@@ -25,6 +25,12 @@ func clientIP(r *http.Request, trustProxy bool) string {
 				if host, _, err := net.SplitHostPort(ip); err == nil {
 					return host
 				}
+				// A bracketed IPv6 address with no port fails it too. Without
+				// its brackets it is the address the bare form gives, so the
+				// two share a bucket.
+				if len(ip) > 2 && ip[0] == '[' && ip[len(ip)-1] == ']' {
+					return ip[1 : len(ip)-1]
+				}
 				return ip
 			}
 		}
