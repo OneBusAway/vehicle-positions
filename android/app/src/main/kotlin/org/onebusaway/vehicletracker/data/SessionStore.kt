@@ -10,11 +10,13 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -189,6 +191,8 @@ class EncryptedSessionStore(
         val LEGACY_TOKEN = stringPreferencesKey("token")
     }
 
+    // Each read decrypts both tokens, a Keystore call that takes up to 20 ms on a phone, and the view models read
+    // the session on the main thread, so the reads run on the IO dispatcher.
     override val session: Flow<Session> = flow {
         migrateLegacyToken()
         emitAll(
@@ -210,7 +214,7 @@ class EncryptedSessionStore(
                     )
                 },
         )
-    }
+    }.flowOn(Dispatchers.IO)
 
     /**
      * Re-encrypts a token left by a build that stored it in the clear.
