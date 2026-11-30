@@ -14,12 +14,15 @@ check=false
 if [ "${1:-}" = "--check" ]; then check=true; fi
 
 work=$(mktemp -d)
+# Set only once every copy is whole: a copy that failed part way must never be put back over a catalog.
+restore=false
 cleanup() {
-  if [ "$check" = true ]; then cp "$work"/*.xcstrings Resources/; fi
+  if [ "$restore" = true ]; then cp "$work"/*.xcstrings Resources/; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 cp Resources/*.xcstrings "$work/"
+restore=$check
 
 xcodegen generate --quiet
 # Xcode builds the app to find its strings and rewrites both catalogs in place; the .xcloc it also writes is not used.
