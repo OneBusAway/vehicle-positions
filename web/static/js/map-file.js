@@ -14,8 +14,13 @@
      and on Windows the reader asks with caching off. So what is read is kept here, in cache storage, in a
      cache named for the file's ETag. The first 16 KB, which carry that ETag, are always fetched, so a file
      replaced at the same address is noticed: its ranges go in a cache of their own, and the old one is
-     deleted. A host that sends no ETag, and a page over plain http, where there is no cache storage, get the
+     deleted. A host whose ETag the page cannot read (it sends none, sends a weak one, or does not name it in
+     Access-Control-Expose-Headers), and a page over plain http, where there is no cache storage, get the
      browser's own cache and nothing more. */
+  // A range's key is the file's address with the range in its query. A cache matches addresses without their
+  // fragment, so the fragment goes: written after one, the range would be no part of the key.
+  var address = new URL(url, location.href);
+  address.hash = "";
   function Kept() { this.source = new pmtiles.FetchSource(url); }
   Kept.prototype.getKey = function () { return url; };
   Kept.prototype.getBytes = function (offset, length, signal, etag) {
@@ -25,10 +30,17 @@
       source.mustReload = true;
       var first = source.getBytes(offset, length, signal, etag);
       source.mustReload = false;
-      return first.then(function (r) { forget(r.etag); return r; });
+      return first.then(function (r) {
+        forget(r.etag);
+        // Easy to miss: the map is drawn all the same.
+        if (!r.etag && window.caches) console.info("The map file is read again on every visit: its host sends no ETag this page can read. It has to be a strong one, named in Access-Control-Expose-Headers.", url);
+        return r;
+      });
     }
     if (!etag || !window.caches) return source.getBytes(offset, length, signal, etag);
-    var key = url + (url.indexOf("?") < 0 ? "?" : "&") + "bytes=" + offset + "-" + length;
+    var range = new URL(address);
+    range.searchParams.set("bytes", offset + "-" + length);
+    var key = range.href;
     return caches.open(KEPT + etag).then(function (kept) {
       return kept.match(key).then(function (hit) {
         if (hit) return hit.arrayBuffer().then(function (data) { return { data: data, etag: etag }; });
@@ -111,6 +123,25 @@
     return l;
   }
 
+  /* A layer goes on the map, and comes off it, while the map is at rest. maps.js holds the layers that are on
+     the map when a flight or a wheel zoom starts, so that they load only where it comes to rest. One put on in
+     the middle is not held, and loads every level on the way. One taken off in the middle is still held, and
+     is told to load when the map lets go, which a layer off the map cannot do.
+
+     `then` runs once no move is going on, after everything else that waits for the move to end; with `within`
+     after that long at the latest, so that a move that never says it has ended cannot leave the map bare. */
+  var moving = new WeakSet();
+  L.Map.addInitHook(function () {
+    this.on("movestart", function () { moving.add(this); }).on("moveend", function () { moving.delete(this); });
+  });
+  function atRest(map, then, within) {
+    var done = false, go = function () { if (!done) { done = true; then(); } };
+    (function wait() {
+      if (!moving.has(map)) go(); else map.once("moveend", function () { setTimeout(wait); });
+    })();
+    if (within) setTimeout(go, within);
+  }
+
   // maps.js asks for the map's layer when the map has its first real view: put(layer), or put() for its own.
   var shown = null;
   VT.mapFile = function (map, put) {
@@ -126,14 +157,16 @@
           if (dark() === wasDark) return;
           wasDark = dark();
           gone.push(shown);
-          shown = layer(header);
-          shown.once("load", function () { gone.splice(0).forEach(function (l) { map.removeLayer(l); }); });
-          put(shown);
+          var next = (shown = layer(header));
+          next.once("load", function () {
+            atRest(map, function () { if (next === shown) gone.splice(0).forEach(function (l) { map.removeLayer(l); }); });
+          });
+          atRest(map, function () { put(shown); }, 4000);
         };
         new MutationObserver(again).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
         window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", again);
       }
-      put(shown);
-    }, function () { put(); });
+      atRest(map, function () { put(shown); }, 4000);
+    }, function () { atRest(map, function () { put(); }, 4000); });
   };
 })();
