@@ -1241,6 +1241,34 @@ class MapRepositoryTest {
         )
     }
 
+    // The server answering for another sign-in is no failure, so the page has nothing to go on saying (#717's review).
+    @Test fun `a new copy tried again after the server answered for another sign-in shows its progress at once`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        val states = statesOf(repository)
+        server.answers += MapServerAnswer.OtherServer
+        fetcher.steps += fetcher.complete(v1, progress = listOf(40L to 100L))
+
+        repository.getAgain()
+        settle()
+        advanceTimeBy(FIRST_RETRY_MS)
+        settle()
+
+        assertEquals(1, fetcher.requests.size)
+        assertEquals(
+            "0% on each try",
+            listOf(
+                MapFileState.Ready(map),
+                MapFileState.Ready(map, update = MapFileState.Downloading(0, -1)),
+                MapFileState.Ready(map),
+                MapFileState.Ready(map, update = MapFileState.Downloading(0, -1)),
+                MapFileState.Ready(map, update = MapFileState.Downloading(40, 100)),
+                MapFileState.Ready(fetcher.requests.last().target),
+            ),
+            states,
+        )
+    }
+
     @Test fun `signed out while a new copy waits to be tried again, the page stops saying it tries, also once back`() = runTest {
         setUp()
         val (repository, map) = readyRepository()
