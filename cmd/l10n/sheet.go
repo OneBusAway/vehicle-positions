@@ -502,7 +502,7 @@ func importSheet(root, xliffPath, lang, sheetPath string, draft bool) (refused [
 			text = r.current
 		}
 		text = readTypedControls(text)
-		if err := writable(text); err != nil {
+		if err := writable(text, r.android != "", r.ios != ""); err != nil {
 			return nil, nil, fmt.Errorf("%s:%d: %w", sheetPath, r.line, err)
 		}
 		if r.android != "" {
@@ -588,14 +588,24 @@ func importSheet(root, xliffPath, lang, sheetPath string, draft bool) (refused [
 // writable says why text can't go into strings.xml or the XLIFF as it is: it
 // has bytes that are not UTF-8, as a sheet a spreadsheet saved in another
 // encoding does, or a character XML can't hold, such as the vertical tab that
-// text copied from Word can carry for a line break. nil when it can.
-func writable(text string) error {
+// text copied from Word can carry for a line break. nil when it can. android
+// and ios say which app's file the row is written to, and the refusal names
+// that file: an Android row never reaches the XLIFF, nor an iOS row
+// strings.xml.
+func writable(text string, android, ios bool) error {
 	if !utf8.ValidString(text) {
 		return errors.New("the text is not UTF-8: save the sheet as CSV UTF-8")
 	}
+	file := "strings.xml and the XLIFF"
+	switch {
+	case android && !ios:
+		file = "strings.xml"
+	case ios && !android:
+		file = "the XLIFF"
+	}
 	for _, r := range text {
 		if !isXMLChar(r) {
-			return fmt.Errorf("the text has %U, which strings.xml and the XLIFF can't hold", r)
+			return fmt.Errorf("the text has %U, which %s can't hold", r, file)
 		}
 	}
 	return nil
