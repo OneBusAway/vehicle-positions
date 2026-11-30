@@ -67,6 +67,28 @@ func TestClassifyStatus(t *testing.T) {
 	}
 }
 
+// TestFeedHealth_RecordReadsTheClockUnderTheLock: record reads the minute with
+// the lock held, as recordVehicle does, so two answers cannot reach the
+// buckets out of order.
+func TestFeedHealth_RecordReadsTheClockUnderTheLock(t *testing.T) {
+	var h *feedHealth
+	held := false
+	h = newFeedHealth(func() time.Time {
+		// newFeedHealth reads the clock too, before there is a lock to hold.
+		if h != nil {
+			held = !h.mu.TryLock()
+			if !held {
+				h.mu.Unlock()
+			}
+		}
+		return healthTestStart
+	})
+
+	h.record(healthReports, http.StatusCreated)
+
+	assert.True(t, held)
+}
+
 func TestFeedHealth_CountsLandInTheMinuteTheyHappened(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
 	h := newFeedHealth(clock.now)

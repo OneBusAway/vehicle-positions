@@ -127,10 +127,12 @@ func unixMinute(t time.Time) int64 { return t.Unix() / 60 }
 
 func (h *feedHealth) record(endpoint healthEndpoint, status int) {
 	outcome := classifyStatus(status)
-	minute := unixMinute(h.now())
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// The minute is read under the lock, as in recordVehicle, so two answers
+	// cannot reach the buckets out of order.
+	minute := unixMinute(h.now())
 	h.bucket(minute).counts[endpoint][outcome]++
 	h.tally(minute / 60).counts[endpoint][outcome]++
 	h.totals[endpoint][outcome]++
