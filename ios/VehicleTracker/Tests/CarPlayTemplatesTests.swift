@@ -303,7 +303,9 @@ import Testing
         alert.actions[0].handler(alert.actions[0])
         #expect(dismissed)
         let denied = CarPlayTemplates.startRefusedAlert(TripSessionError.locationDenied, vehicleID: "4317") {}
-        #expect(denied.titleVariants.first == TripSessionError.locationDenied.localizedDescription, "only the unasked start reads differently")
+        // Long then short, as for every other named refusal: the car shows the first that fits.
+        #expect(denied.titleVariants == ["Location is off for OBA Vehicle Tracker. Turn it on in Settings to start a trip.", "Couldn't start the trip."],
+                "only the unasked start reads differently")
     }
 
     @Test func routeSectionsPutRecentFirst() {
