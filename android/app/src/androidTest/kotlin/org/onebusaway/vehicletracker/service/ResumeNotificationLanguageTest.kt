@@ -41,6 +41,8 @@ class ResumeNotificationLanguageTest {
     @After
     fun takeItDown() {
         TrackingNotification(context).cancel()
+        // Android takes it down off this thread: the next test must not find it still showing.
+        assertEquals(null, shownTitleOnceIt(null))
     }
 
     private fun inLanguage(tag: String): Context =
@@ -88,21 +90,23 @@ class ResumeNotificationLanguageTest {
     @Test
     fun aLanguageChosenForTheAppAloneSaysReportsPausedAgainInIt() {
         assumeTrue("a language for one app comes with Android 13", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-        val english = titleIn(context)
+        // In the language the app shows now: the phone's, or one already chosen for the app.
+        val asItWas = titleIn(context)
         val accented = titleIn(inLanguage("en-XA"))
-        assertNotEquals("this debug build has en-XA strings", english, accented)
+        assertNotEquals("this debug build has en-XA strings", asItWas, accented)
         TrackingNotification(context).postResumeIfPermitted()
-        assertEquals(english, shownTitleOnceIt(english))
+        assertEquals(asItWas, shownTitleOnceIt(asItWas))
         val locales = context.getSystemService(LocaleManager::class.java)
+        val chosenBefore = locales.applicationLocales
 
         try {
             locales.applicationLocales = LocaleList.forLanguageTags("en-XA")
 
             assertEquals(accented, shownTitleOnceIt(accented))
         } finally {
-            // Back to the phone's language before any other test reads a string.
-            locales.applicationLocales = LocaleList.getEmptyLocaleList()
-            assertEquals(english, shownTitleOnceIt(english))
+            // Back to the language the app had, before any other test reads a string.
+            locales.applicationLocales = chosenBefore
+            assertEquals(asItWas, shownTitleOnceIt(asItWas))
         }
     }
 }
