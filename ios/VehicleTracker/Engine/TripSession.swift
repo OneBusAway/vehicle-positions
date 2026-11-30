@@ -525,15 +525,16 @@ final class TripSession {
 
     /// Sends the end of every trip this driver ended on this phone only, in
     /// the order they were ended: before a start, which the server would
-    /// refuse while the trip is open, and before a sign-out, the last moment
-    /// this driver's token works. Each is forgotten as soon as its own end is
-    /// confirmed, and a 404 confirms it too. If one cannot be sent,
-    /// ``TripSessionError/previousTripNotEnded`` is thrown, or the 401 itself
-    /// when the sign-in has ended, and the rest are kept: a start is refused,
-    /// and a sign-out goes on without them. Other drivers' ends wait for that
-    /// driver's own next start or sign-out: their open trips do not block this
-    /// driver's. Ends owed to another server wait until the driver signs in
-    /// there again.
+    /// refuse while the trip is open, before a sign-out, the last moment this
+    /// driver's token works, and before the first page of My trips, which
+    /// lists a trip only once it has ended (`sendKeptEnds`). Each is forgotten
+    /// as soon as its own end is confirmed, and a 404 confirms it too. If one
+    /// cannot be sent, ``TripSessionError/previousTripNotEnded`` is thrown, or
+    /// the 401 itself when the sign-in has ended, and the rest are kept: a
+    /// start is refused, a sign-out goes on without them, and My trips only
+    /// logs it. Other drivers' ends wait for that driver's own next start,
+    /// sign-out or My trips: their open trips do not block this driver's. Ends
+    /// owed to another server wait until the driver signs in there again.
     private func sendPendingEnds(_ api: any TrackerAPI) async throws {
         var pending = try store.loadPendingEnds()
         for pendingEnd in pending where pendingEnd.isOwed(to: settings.serverURLString)
@@ -665,7 +666,7 @@ final class TripSession {
 
     /// Stops tracking without waiting for the server. The end is remembered
     /// under the driver who started the trip and sent before that driver's
-    /// next start or sign-out (`sendPendingEnds`).
+    /// next start, sign-out or first page of My trips (`sendPendingEnds`).
     func endLocally() {
         guard let active = activeTrip else { return }
         rememberEnd(of: active)
