@@ -1600,7 +1600,7 @@
         "am" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@፣ %#@reports@"
+            "value" : "%1$@፣ %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1628,7 +1628,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@، %#@reports@"
+            "value" : "%1$@، %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1680,7 +1680,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1736,7 +1736,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1764,7 +1764,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@، %#@reports@"
+            "value" : "%1$@، %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1792,7 +1792,7 @@
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1820,7 +1820,7 @@
         "fil" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1848,7 +1848,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1876,7 +1876,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1904,7 +1904,7 @@
         "ht" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1956,7 +1956,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -1984,7 +1984,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@、%#@reports@"
+            "value" : "%1$@、%2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2006,7 +2006,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2028,7 +2028,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2050,7 +2050,7 @@
         "lo" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2072,7 +2072,7 @@
         "om" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2100,7 +2100,7 @@
         "pa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2128,7 +2128,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2168,7 +2168,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2196,7 +2196,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2236,7 +2236,7 @@
         "sm" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2288,7 +2288,7 @@
         "so" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2316,7 +2316,7 @@
         "sw" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2344,7 +2344,7 @@
         "ti" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@፣ %#@reports@"
+            "value" : "%1$@፣ %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2372,7 +2372,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2412,7 +2412,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@, %#@reports@"
+            "value" : "%1$@, %2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2434,7 +2434,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@，%#@reports@"
+            "value" : "%1$@，%2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -2456,7 +2456,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@，%#@reports@"
+            "value" : "%1$@，%2$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -41922,7 +41922,7 @@
         "am" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ሪፖርት መላክ ይቆማል፤ የመስመር %1$@ የ%2$@ ዙርም እንደተጠናቀቀ ይመዘገባል። %#@reports@"
+            "value" : "ሪፖርት መላክ ይቆማል፤ የመስመር %1$@ የ%2$@ ዙርም እንደተጠናቀቀ ይመዘገባል። %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -41950,7 +41950,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "سيتوقف إرسال التقارير، وستُعتبر دورة %2$@ على الخط %1$@ مكتملة. %#@reports@"
+            "value" : "سيتوقف إرسال التقارير، وستُعتبر دورة %2$@ على الخط %1$@ مكتملة. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42002,7 +42002,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Das Senden stoppt, und der Kurs um %2$@ auf Linie %1$@ wird als abgeschlossen markiert. %#@reports@"
+            "value" : "Das Senden stoppt, und der Kurs um %2$@ auf Linie %1$@ wird als abgeschlossen markiert. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42058,7 +42058,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Los reportes se detienen y la salida %2$@ de la ruta %1$@ se marca como completada. %#@reports@"
+            "value" : "Los reportes se detienen y la salida %2$@ de la ruta %1$@ se marca como completada. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42086,7 +42086,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "گزارش‌ها متوقف می‌شوند و سرویس ساعت %2$@ مسیر %1$@ تمام‌شده ثبت می‌شود. %#@reports@"
+            "value" : "گزارش‌ها متوقف می‌شوند و سرویس ساعت %2$@ مسیر %1$@ تمام‌شده ثبت می‌شود. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42114,7 +42114,7 @@
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Raportointi loppuu, ja %2$@ vuoro linjalla %1$@ merkitään ajetuksi. %#@reports@"
+            "value" : "Raportointi loppuu, ja %2$@ vuoro linjalla %1$@ merkitään ajetuksi. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42142,7 +42142,7 @@
         "fil" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Hihinto ang mga report, at mamarkahang tapos ang %2$@ na biyahe ng route %1$@. %#@reports@"
+            "value" : "Hihinto ang mga report, at mamarkahang tapos ang %2$@ na biyahe ng route %1$@. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42170,7 +42170,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "L’envoi s’arrêtera et la course de %2$@ sur la ligne %1$@ sera marquée comme terminée. %#@reports@"
+            "value" : "L’envoi s’arrêtera et la course de %2$@ sur la ligne %1$@ sera marquée comme terminée. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42198,7 +42198,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "रिपोर्ट रुक जाएँगी, और रूट %1$@ का %2$@ वाला फेरा पूरा माना जाएगा। %#@reports@"
+            "value" : "रिपोर्ट रुक जाएँगी, और रूट %1$@ का %2$@ वाला फेरा पूरा माना जाएगा। %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42226,7 +42226,7 @@
         "ht" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Rapò yo ap kanpe, epi kous %2$@ sou wout %1$@ ap make kòm fini. %#@reports@"
+            "value" : "Rapò yo ap kanpe, epi kous %2$@ sou wout %1$@ ap make kòm fini. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42278,7 +42278,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Le segnalazioni si interrompono e la corsa delle %2$@ della linea %1$@ viene segnata come completata. %#@reports@"
+            "value" : "Le segnalazioni si interrompono e la corsa delle %2$@ della linea %1$@ viene segnata come completata. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42306,7 +42306,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "送信が止まり、路線 %1$@ の %2$@発の便は完了となります。%#@reports@"
+            "value" : "送信が止まり、路線 %1$@ の %2$@発の便は完了となります。%3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42328,7 +42328,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ការផ្ញើទីតាំងនឹងឈប់ ហើយជើងម៉ោង %2$@ នៃខ្សែ %1$@ នឹងត្រូវកត់ត្រាថាបានបញ្ចប់។ %#@reports@"
+            "value" : "ការផ្ញើទីតាំងនឹងឈប់ ហើយជើងម៉ោង %2$@ នៃខ្សែ %1$@ នឹងត្រូវកត់ត្រាថាបានបញ្ចប់។ %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42350,7 +42350,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "위치 전송이 멈추고 노선 %1$@의 %2$@ 배차가 완료로 처리돼요. %#@reports@"
+            "value" : "위치 전송이 멈추고 노선 %1$@의 %2$@ 배차가 완료로 처리돼요. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42372,7 +42372,7 @@
         "lo" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ການລາຍງານຈະຢຸດ ແລະ ຖ້ຽວ %2$@ ຂອງສາຍ %1$@ ຈະຖືວ່າສຳເລັດ. %#@reports@"
+            "value" : "ການລາຍງານຈະຢຸດ ແລະ ຖ້ຽວ %2$@ ຂອງສາຍ %1$@ ຈະຖືວ່າສຳເລັດ. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42394,7 +42394,7 @@
         "om" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Gabaasni ni dhaabbata, marsaan %2$@ kan daandii %1$@ xumurame jedhamee galmeeffama. %#@reports@"
+            "value" : "Gabaasni ni dhaabbata, marsaan %2$@ kan daandii %1$@ xumurame jedhamee galmeeffama. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42422,7 +42422,7 @@
         "pa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ਰਿਪੋਰਟਾਂ ਰੁਕ ਜਾਣਗੀਆਂ, ਅਤੇ ਰੂਟ %1$@ ਦਾ %2$@ ਵਾਲਾ ਫੇਰਾ ਪੂਰਾ ਮੰਨਿਆ ਜਾਵੇਗਾ। %#@reports@"
+            "value" : "ਰਿਪੋਰਟਾਂ ਰੁਕ ਜਾਣਗੀਆਂ, ਅਤੇ ਰੂਟ %1$@ ਦਾ %2$@ ਵਾਲਾ ਫੇਰਾ ਪੂਰਾ ਮੰਨਿਆ ਜਾਵੇਗਾ। %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42450,7 +42450,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Raporty przestaną być wysyłane, a kurs linii %1$@ o %2$@ zostanie oznaczony jako wykonany. %#@reports@"
+            "value" : "Raporty przestaną być wysyłane, a kurs linii %1$@ o %2$@ zostanie oznaczony jako wykonany. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42490,7 +42490,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "O envio de posições vai parar e a partida das %2$@ da linha %1$@ será marcada como concluída. %#@reports@"
+            "value" : "O envio de posições vai parar e a partida das %2$@ da linha %1$@ será marcada como concluída. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42518,7 +42518,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Отправка остановится, а рейс в %2$@ по маршруту %1$@ будет считаться выполненным. %#@reports@"
+            "value" : "Отправка остановится, а рейс в %2$@ по маршруту %1$@ будет считаться выполненным. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42558,7 +42558,7 @@
         "sm" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "E taofi lipoti, ma e faʻamauina ʻua uma le taʻamilosaga o le %2$@ i le auala %1$@. %#@reports@"
+            "value" : "E taofi lipoti, ma e faʻamauina ʻua uma le taʻamilosaga o le %2$@ i le auala %1$@. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42610,7 +42610,7 @@
         "so" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Warbixinnadu way joogsan doonaan, wareegga %2$@ ee khadka %1$@ waxaa loo calaamadeyn doonaa inuu dhammaaday. %#@reports@"
+            "value" : "Warbixinnadu way joogsan doonaan, wareegga %2$@ ee khadka %1$@ waxaa loo calaamadeyn doonaa inuu dhammaaday. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42638,7 +42638,7 @@
         "sw" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ripoti zitasimama, na raundi ya %2$@ ya njia %1$@ itaandikwa kuwa imekamilika. %#@reports@"
+            "value" : "Ripoti zitasimama, na raundi ya %2$@ ya njia %1$@ itaandikwa kuwa imekamilika. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42666,7 +42666,7 @@
         "ti" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ጸብጻባት ደው ይብሉ፣ ናይ %2$@ ዙር ኣብ መስመር %1$@ ድማ ከም ዝተወድአ ይምዝገብ። %#@reports@"
+            "value" : "ጸብጻባት ደው ይብሉ፣ ናይ %2$@ ዙር ኣብ መስመር %1$@ ድማ ከም ዝተወድአ ይምዝገብ። %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42694,7 +42694,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Звіти припиняться, а рейс маршруту %1$@ о %2$@ буде позначено як завершений. %#@reports@"
+            "value" : "Звіти припиняться, а рейс маршруту %1$@ о %2$@ буде позначено як завершений. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42734,7 +42734,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sẽ ngừng gửi vị trí, và chuyến %2$@ của tuyến %1$@ sẽ được đánh dấu là hoàn thành. %#@reports@"
+            "value" : "Sẽ ngừng gửi vị trí, và chuyến %2$@ của tuyến %1$@ sẽ được đánh dấu là hoàn thành. %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42756,7 +42756,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "上报将停止，线路 %1$@ 的 %2$@ 班次将标记为已完成。%#@reports@"
+            "value" : "上报将停止，线路 %1$@ 的 %2$@ 班次将标记为已完成。%3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -42778,7 +42778,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "回報將停止，路線 %1$@ 的 %2$@ 班次會標示為已完成。%#@reports@"
+            "value" : "回報將停止，路線 %1$@ 的 %2$@ 班次會標示為已完成。%3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46524,7 +46524,7 @@
         "am" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "መስመር %1$@ ወደ %2$@፣ %#@reports@"
+            "value" : "መስመር %1$@ ወደ %2$@፣ %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46552,7 +46552,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "الخط %1$@ إلى %2$@، %#@reports@"
+            "value" : "الخط %1$@ إلى %2$@، %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46604,7 +46604,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Linie %1$@ Richtung %2$@, %#@reports@"
+            "value" : "Linie %1$@ Richtung %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46660,7 +46660,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ruta %1$@ hacia %2$@, %#@reports@"
+            "value" : "Ruta %1$@ hacia %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46688,7 +46688,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "مسیر %1$@ به سمت %2$@، %#@reports@"
+            "value" : "مسیر %1$@ به سمت %2$@، %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46716,7 +46716,7 @@
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Linja %1$@, suunta %2$@, %#@reports@"
+            "value" : "Linja %1$@, suunta %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46744,7 +46744,7 @@
         "fil" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Route %1$@ papuntang %2$@, %#@reports@"
+            "value" : "Route %1$@ papuntang %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46772,7 +46772,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ligne %1$@ vers %2$@, %#@reports@"
+            "value" : "Ligne %1$@ vers %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46800,7 +46800,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "रूट %1$@, %2$@ की ओर, %#@reports@"
+            "value" : "रूट %1$@, %2$@ की ओर, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46828,7 +46828,7 @@
         "ht" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Wout %1$@, direksyon %2$@, %#@reports@"
+            "value" : "Wout %1$@, direksyon %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46880,7 +46880,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Linea %1$@ per %2$@, %#@reports@"
+            "value" : "Linea %1$@ per %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46908,7 +46908,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "路線 %1$@、%2$@行き、%#@reports@"
+            "value" : "路線 %1$@、%2$@行き、%3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46930,7 +46930,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ខ្សែ %1$@ ទៅ %2$@, %#@reports@"
+            "value" : "ខ្សែ %1$@ ទៅ %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46952,7 +46952,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "노선 %1$@, %2$@ 방면, %#@reports@"
+            "value" : "노선 %1$@, %2$@ 방면, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46974,7 +46974,7 @@
         "lo" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ສາຍ %1$@ ໄປ %2$@, %#@reports@"
+            "value" : "ສາຍ %1$@ ໄປ %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -46996,7 +46996,7 @@
         "om" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Daandii %1$@ gara %2$@, %#@reports@"
+            "value" : "Daandii %1$@ gara %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47024,7 +47024,7 @@
         "pa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ਰੂਟ %1$@, %2$@ ਵੱਲ, %#@reports@"
+            "value" : "ਰੂਟ %1$@, %2$@ ਵੱਲ, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47052,7 +47052,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Linia %1$@, kierunek %2$@, %#@reports@"
+            "value" : "Linia %1$@, kierunek %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47092,7 +47092,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Linha %1$@, sentido %2$@, %#@reports@"
+            "value" : "Linha %1$@, sentido %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47120,7 +47120,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Маршрут %1$@, направление %2$@, %#@reports@"
+            "value" : "Маршрут %1$@, направление %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47160,7 +47160,7 @@
         "sm" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Auala %1$@ agaʻi i %2$@, %#@reports@"
+            "value" : "Auala %1$@ agaʻi i %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47212,7 +47212,7 @@
         "so" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Khadka %1$@ xagga %2$@, %#@reports@"
+            "value" : "Khadka %1$@ xagga %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47240,7 +47240,7 @@
         "sw" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Njia %1$@ kwenda %2$@, %#@reports@"
+            "value" : "Njia %1$@ kwenda %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47268,7 +47268,7 @@
         "ti" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "መስመር %1$@ ናብ %2$@፣ %#@reports@"
+            "value" : "መስመር %1$@ ናብ %2$@፣ %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47296,7 +47296,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Маршрут %1$@, напрямок: %2$@, %#@reports@"
+            "value" : "Маршрут %1$@, напрямок: %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47336,7 +47336,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tuyến %1$@ đi %2$@, %#@reports@"
+            "value" : "Tuyến %1$@ đi %2$@, %3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47358,7 +47358,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "线路 %1$@，开往 %2$@，%#@reports@"
+            "value" : "线路 %1$@，开往 %2$@，%3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -47380,7 +47380,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "路線 %1$@ 往 %2$@，%#@reports@"
+            "value" : "路線 %1$@ 往 %2$@，%3$#@reports@"
           },
           "substitutions" : {
             "reports" : {
@@ -55757,7 +55757,7 @@
         "am" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ከ%#@hours@ ከ%#@minutes@ በፊት፣ %3$@ ላይ ተጀምሯል"
+            "value" : "ከ%1$#@hours@ ከ%2$#@minutes@ በፊት፣ %3$@ ላይ ተጀምሯል"
           },
           "substitutions" : {
             "hours" : {
@@ -55805,7 +55805,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "بدأت قبل %#@hours@ و%#@minutes@، الساعة %3$@"
+            "value" : "بدأت قبل %1$#@hours@ و%2$#@minutes@، الساعة %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -55901,7 +55901,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "vor %#@hours@ und %#@minutes@ gestartet, um %3$@"
+            "value" : "vor %1$#@hours@ und %2$#@minutes@ gestartet, um %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -55997,7 +55997,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "iniciado hace %#@hours@ y %#@minutes@, a las %3$@"
+            "value" : "iniciado hace %1$#@hours@ y %2$#@minutes@, a las %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56045,7 +56045,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@hours@ و %#@minutes@ پیش، ساعت %3$@ شروع شد"
+            "value" : "%1$#@hours@ و %2$#@minutes@ پیش، ساعت %3$@ شروع شد"
           },
           "substitutions" : {
             "hours" : {
@@ -56093,7 +56093,7 @@
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "aloitettu %3$@, %#@hours@ ja %#@minutes@ sitten"
+            "value" : "aloitettu %3$@, %1$#@hours@ ja %2$#@minutes@ sitten"
           },
           "substitutions" : {
             "hours" : {
@@ -56141,7 +56141,7 @@
         "fil" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "nagsimula nang %3$@, %#@hours@ %#@minutes@ na ang nakalipas"
+            "value" : "nagsimula nang %3$@, %1$#@hours@ %2$#@minutes@ na ang nakalipas"
           },
           "substitutions" : {
             "hours" : {
@@ -56189,7 +56189,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "démarré il y a %#@hours@ %#@minutes@, à %3$@"
+            "value" : "démarré il y a %1$#@hours@ %2$#@minutes@, à %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56237,7 +56237,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@hours@ %#@minutes@ पहले, %3$@ पर शुरू हुई"
+            "value" : "%1$#@hours@ %2$#@minutes@ पहले, %3$@ पर शुरू हुई"
           },
           "substitutions" : {
             "hours" : {
@@ -56285,7 +56285,7 @@
         "ht" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "kòmanse sa gen %#@hours@ %#@minutes@, a %3$@"
+            "value" : "kòmanse sa gen %1$#@hours@ %2$#@minutes@, a %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56381,7 +56381,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "iniziato %#@hours@ e %#@minutes@ fa, alle %3$@"
+            "value" : "iniziato %1$#@hours@ e %2$#@minutes@ fa, alle %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56429,7 +56429,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@hours@%#@minutes@前、%3$@ に開始"
+            "value" : "%1$#@hours@%2$#@minutes@前、%3$@ に開始"
           },
           "substitutions" : {
             "hours" : {
@@ -56465,7 +56465,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "បានចាប់ផ្ដើម %#@hours@ %#@minutes@មុន នៅម៉ោង %3$@"
+            "value" : "បានចាប់ផ្ដើម %1$#@hours@ %2$#@minutes@មុន នៅម៉ោង %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56501,7 +56501,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@hours@ %#@minutes@ 전, %3$@에 시작"
+            "value" : "%1$#@hours@ %2$#@minutes@ 전, %3$@에 시작"
           },
           "substitutions" : {
             "hours" : {
@@ -56537,7 +56537,7 @@
         "lo" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ເລີ່ມເມື່ອ %#@hours@ %#@minutes@ກ່ອນ, ເວລາ %3$@"
+            "value" : "ເລີ່ມເມື່ອ %1$#@hours@ %2$#@minutes@ກ່ອນ, ເວລາ %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56573,7 +56573,7 @@
         "om" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@hours@ fi %#@minutes@ dura, %3$@ irratti jalqabame"
+            "value" : "%1$#@hours@ fi %2$#@minutes@ dura, %3$@ irratti jalqabame"
           },
           "substitutions" : {
             "hours" : {
@@ -56621,7 +56621,7 @@
         "pa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@hours@ %#@minutes@ ਪਹਿਲਾਂ, %3$@ 'ਤੇ ਸ਼ੁਰੂ ਹੋਈ"
+            "value" : "%1$#@hours@ %2$#@minutes@ ਪਹਿਲਾਂ, %3$@ 'ਤੇ ਸ਼ੁਰੂ ਹੋਈ"
           },
           "substitutions" : {
             "hours" : {
@@ -56669,7 +56669,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "rozpoczęty %#@hours@ %#@minutes@ temu, o %3$@"
+            "value" : "rozpoczęty %1$#@hours@ %2$#@minutes@ temu, o %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56741,7 +56741,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "começou há %#@hours@ e %#@minutes@, às %3$@"
+            "value" : "começou há %1$#@hours@ e %2$#@minutes@, às %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56789,7 +56789,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "начата %#@hours@ %#@minutes@ назад, в %3$@"
+            "value" : "начата %1$#@hours@ %2$#@minutes@ назад, в %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56861,7 +56861,7 @@
         "sm" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "na amata %#@hours@ %#@minutes@ talu ai, i le %3$@"
+            "value" : "na amata %1$#@hours@ %2$#@minutes@ talu ai, i le %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -56957,7 +56957,7 @@
         "so" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "wuxuu bilaabmay %#@hours@ iyo %#@minutes@ ka hor, %3$@"
+            "value" : "wuxuu bilaabmay %1$#@hours@ iyo %2$#@minutes@ ka hor, %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -57005,7 +57005,7 @@
         "sw" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ilianza %#@hours@ na %#@minutes@ zilizopita (%3$@)"
+            "value" : "ilianza %1$#@hours@ na %2$#@minutes@ zilizopita (%3$@)"
           },
           "substitutions" : {
             "hours" : {
@@ -57053,7 +57053,7 @@
         "ti" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ቅድሚ %#@hours@ %#@minutes@፣ ኣብ %3$@ ተጀሚሩ"
+            "value" : "ቅድሚ %1$#@hours@ %2$#@minutes@፣ ኣብ %3$@ ተጀሚሩ"
           },
           "substitutions" : {
             "hours" : {
@@ -57101,7 +57101,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "почалася %#@hours@ %#@minutes@ тому, о %3$@"
+            "value" : "почалася %1$#@hours@ %2$#@minutes@ тому, о %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -57173,7 +57173,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "bắt đầu %#@hours@ %#@minutes@ trước, lúc %3$@"
+            "value" : "bắt đầu %1$#@hours@ %2$#@minutes@ trước, lúc %3$@"
           },
           "substitutions" : {
             "hours" : {
@@ -57209,7 +57209,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%3$@ 开始，已过 %#@hours@ %#@minutes@"
+            "value" : "%3$@ 开始，已过 %1$#@hours@ %2$#@minutes@"
           },
           "substitutions" : {
             "hours" : {
@@ -57245,7 +57245,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@hours@ %#@minutes@前，於 %3$@ 開始"
+            "value" : "%1$#@hours@ %2$#@minutes@前，於 %3$@ 開始"
           },
           "substitutions" : {
             "hours" : {
@@ -57286,7 +57286,7 @@
         "am" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ከ%#@minutes@ በፊት፣ %2$@ ላይ ተጀምሯል"
+            "value" : "ከ%1$#@minutes@ በፊት፣ %2$@ ላይ ተጀምሯል"
           },
           "substitutions" : {
             "minutes" : {
@@ -57314,7 +57314,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "بدأت قبل %#@minutes@، الساعة %2$@"
+            "value" : "بدأت قبل %1$#@minutes@، الساعة %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57366,7 +57366,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Vor %#@minutes@ gestartet, um %2$@"
+            "value" : "Vor %1$#@minutes@ gestartet, um %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57422,7 +57422,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Iniciado hace %#@minutes@ (%2$@)"
+            "value" : "Iniciado hace %1$#@minutes@ (%2$@)"
           },
           "substitutions" : {
             "minutes" : {
@@ -57450,7 +57450,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ پیش، ساعت %2$@ شروع شد"
+            "value" : "%1$#@minutes@ پیش، ساعت %2$@ شروع شد"
           },
           "substitutions" : {
             "minutes" : {
@@ -57478,7 +57478,7 @@
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aloitettu %2$@, %#@minutes@ sitten"
+            "value" : "Aloitettu %2$@, %1$#@minutes@ sitten"
           },
           "substitutions" : {
             "minutes" : {
@@ -57506,7 +57506,7 @@
         "fil" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nagsimula nang %2$@, %#@minutes@ na ang nakalipas"
+            "value" : "Nagsimula nang %2$@, %1$#@minutes@ na ang nakalipas"
           },
           "substitutions" : {
             "minutes" : {
@@ -57534,7 +57534,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Démarré il y a %#@minutes@, à %2$@"
+            "value" : "Démarré il y a %1$#@minutes@, à %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57562,7 +57562,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ पहले, %2$@ पर शुरू हुई"
+            "value" : "%1$#@minutes@ पहले, %2$@ पर शुरू हुई"
           },
           "substitutions" : {
             "minutes" : {
@@ -57590,7 +57590,7 @@
         "ht" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Kòmanse sa gen %#@minutes@, a %2$@"
+            "value" : "Kòmanse sa gen %1$#@minutes@, a %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57642,7 +57642,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Iniziato %#@minutes@ fa, alle %2$@"
+            "value" : "Iniziato %1$#@minutes@ fa, alle %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57670,7 +57670,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@前（%2$@）に開始"
+            "value" : "%1$#@minutes@前（%2$@）に開始"
           },
           "substitutions" : {
             "minutes" : {
@@ -57692,7 +57692,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "បានចាប់ផ្ដើម %#@minutes@មុន នៅម៉ោង %2$@"
+            "value" : "បានចាប់ផ្ដើម %1$#@minutes@មុន នៅម៉ោង %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57714,7 +57714,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ 전, %2$@에 시작"
+            "value" : "%1$#@minutes@ 전, %2$@에 시작"
           },
           "substitutions" : {
             "minutes" : {
@@ -57736,7 +57736,7 @@
         "lo" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ເລີ່ມເມື່ອ %#@minutes@ກ່ອນ, ເວລາ %2$@"
+            "value" : "ເລີ່ມເມື່ອ %1$#@minutes@ກ່ອນ, ເວລາ %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57758,7 +57758,7 @@
         "om" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ dura, %2$@ irratti jalqabame"
+            "value" : "%1$#@minutes@ dura, %2$@ irratti jalqabame"
           },
           "substitutions" : {
             "minutes" : {
@@ -57786,7 +57786,7 @@
         "pa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ ਪਹਿਲਾਂ, %2$@ 'ਤੇ ਸ਼ੁਰੂ ਹੋਈ"
+            "value" : "%1$#@minutes@ ਪਹਿਲਾਂ, %2$@ 'ਤੇ ਸ਼ੁਰੂ ਹੋਈ"
           },
           "substitutions" : {
             "minutes" : {
@@ -57814,7 +57814,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Rozpoczęty %#@minutes@ temu, o %2$@"
+            "value" : "Rozpoczęty %1$#@minutes@ temu, o %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57854,7 +57854,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Começou há %#@minutes@, às %2$@"
+            "value" : "Começou há %1$#@minutes@, às %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57882,7 +57882,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Начата %#@minutes@ назад, в %2$@"
+            "value" : "Начата %1$#@minutes@ назад, в %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57922,7 +57922,7 @@
         "sm" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Na amata %#@minutes@ talu ai, i le %2$@"
+            "value" : "Na amata %1$#@minutes@ talu ai, i le %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -57974,7 +57974,7 @@
         "so" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Wuxuu bilaabmay %#@minutes@ ka hor, %2$@"
+            "value" : "Wuxuu bilaabmay %1$#@minutes@ ka hor, %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58002,7 +58002,7 @@
         "sw" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ilianza %#@minutes@ (%2$@)"
+            "value" : "Ilianza %1$#@minutes@ (%2$@)"
           },
           "substitutions" : {
             "minutes" : {
@@ -58030,7 +58030,7 @@
         "ti" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ቅድሚ %#@minutes@፣ ኣብ %2$@ ተጀሚሩ"
+            "value" : "ቅድሚ %1$#@minutes@፣ ኣብ %2$@ ተጀሚሩ"
           },
           "substitutions" : {
             "minutes" : {
@@ -58058,7 +58058,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Почалася %#@minutes@ тому, о %2$@"
+            "value" : "Почалася %1$#@minutes@ тому, о %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58098,7 +58098,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bắt đầu %#@minutes@ trước, lúc %2$@"
+            "value" : "Bắt đầu %1$#@minutes@ trước, lúc %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58120,7 +58120,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%2$@ 开始，已过 %#@minutes@"
+            "value" : "%2$@ 开始，已过 %1$#@minutes@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58142,7 +58142,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@前（%2$@）開始"
+            "value" : "%1$#@minutes@前（%2$@）開始"
           },
           "substitutions" : {
             "minutes" : {
@@ -58169,7 +58169,7 @@
         "am" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ከ%#@minutes@ በፊት፣ %2$@ ላይ ተጀምሯል"
+            "value" : "ከ%1$#@minutes@ በፊት፣ %2$@ ላይ ተጀምሯል"
           },
           "substitutions" : {
             "minutes" : {
@@ -58197,7 +58197,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "بدأت قبل %#@minutes@، الساعة %2$@"
+            "value" : "بدأت قبل %1$#@minutes@، الساعة %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58249,7 +58249,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "vor %#@minutes@ gestartet, um %2$@"
+            "value" : "vor %1$#@minutes@ gestartet, um %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58305,7 +58305,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "iniciado hace %#@minutes@, a las %2$@"
+            "value" : "iniciado hace %1$#@minutes@, a las %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58333,7 +58333,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ پیش، ساعت %2$@ شروع شد"
+            "value" : "%1$#@minutes@ پیش، ساعت %2$@ شروع شد"
           },
           "substitutions" : {
             "minutes" : {
@@ -58361,7 +58361,7 @@
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "aloitettu %2$@, %#@minutes@ sitten"
+            "value" : "aloitettu %2$@, %1$#@minutes@ sitten"
           },
           "substitutions" : {
             "minutes" : {
@@ -58389,7 +58389,7 @@
         "fil" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "nagsimula nang %2$@, %#@minutes@ na ang nakalipas"
+            "value" : "nagsimula nang %2$@, %1$#@minutes@ na ang nakalipas"
           },
           "substitutions" : {
             "minutes" : {
@@ -58417,7 +58417,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "démarré il y a %#@minutes@, à %2$@"
+            "value" : "démarré il y a %1$#@minutes@, à %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58445,7 +58445,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ पहले, %2$@ पर शुरू हुई"
+            "value" : "%1$#@minutes@ पहले, %2$@ पर शुरू हुई"
           },
           "substitutions" : {
             "minutes" : {
@@ -58473,7 +58473,7 @@
         "ht" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "kòmanse sa gen %#@minutes@, a %2$@"
+            "value" : "kòmanse sa gen %1$#@minutes@, a %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58525,7 +58525,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "iniziato %#@minutes@ fa, alle %2$@"
+            "value" : "iniziato %1$#@minutes@ fa, alle %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58553,7 +58553,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@前、%2$@ に開始"
+            "value" : "%1$#@minutes@前、%2$@ に開始"
           },
           "substitutions" : {
             "minutes" : {
@@ -58575,7 +58575,7 @@
         "km" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "បានចាប់ផ្ដើម %#@minutes@មុន នៅម៉ោង %2$@"
+            "value" : "បានចាប់ផ្ដើម %1$#@minutes@មុន នៅម៉ោង %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58597,7 +58597,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ 전, %2$@에 시작"
+            "value" : "%1$#@minutes@ 전, %2$@에 시작"
           },
           "substitutions" : {
             "minutes" : {
@@ -58619,7 +58619,7 @@
         "lo" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ເລີ່ມເມື່ອ %#@minutes@ກ່ອນ, ເວລາ %2$@"
+            "value" : "ເລີ່ມເມື່ອ %1$#@minutes@ກ່ອນ, ເວລາ %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58641,7 +58641,7 @@
         "om" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ dura, %2$@ irratti jalqabame"
+            "value" : "%1$#@minutes@ dura, %2$@ irratti jalqabame"
           },
           "substitutions" : {
             "minutes" : {
@@ -58669,7 +58669,7 @@
         "pa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@ ਪਹਿਲਾਂ, %2$@ 'ਤੇ ਸ਼ੁਰੂ ਹੋਈ"
+            "value" : "%1$#@minutes@ ਪਹਿਲਾਂ, %2$@ 'ਤੇ ਸ਼ੁਰੂ ਹੋਈ"
           },
           "substitutions" : {
             "minutes" : {
@@ -58697,7 +58697,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "rozpoczęty %#@minutes@ temu, o %2$@"
+            "value" : "rozpoczęty %1$#@minutes@ temu, o %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58737,7 +58737,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "começou há %#@minutes@, às %2$@"
+            "value" : "começou há %1$#@minutes@, às %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58765,7 +58765,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "начата %#@minutes@ назад, в %2$@"
+            "value" : "начата %1$#@minutes@ назад, в %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58805,7 +58805,7 @@
         "sm" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "na amata %#@minutes@ talu ai, i le %2$@"
+            "value" : "na amata %1$#@minutes@ talu ai, i le %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58857,7 +58857,7 @@
         "so" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "wuxuu bilaabmay %#@minutes@ ka hor, %2$@"
+            "value" : "wuxuu bilaabmay %1$#@minutes@ ka hor, %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58885,7 +58885,7 @@
         "sw" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ilianza %#@minutes@ (%2$@)"
+            "value" : "ilianza %1$#@minutes@ (%2$@)"
           },
           "substitutions" : {
             "minutes" : {
@@ -58913,7 +58913,7 @@
         "ti" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ቅድሚ %#@minutes@፣ ኣብ %2$@ ተጀሚሩ"
+            "value" : "ቅድሚ %1$#@minutes@፣ ኣብ %2$@ ተጀሚሩ"
           },
           "substitutions" : {
             "minutes" : {
@@ -58941,7 +58941,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "почалася %#@minutes@ тому, о %2$@"
+            "value" : "почалася %1$#@minutes@ тому, о %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -58981,7 +58981,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "bắt đầu %#@minutes@ trước, lúc %2$@"
+            "value" : "bắt đầu %1$#@minutes@ trước, lúc %2$@"
           },
           "substitutions" : {
             "minutes" : {
@@ -59003,7 +59003,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%2$@ 开始，已过 %#@minutes@"
+            "value" : "%2$@ 开始，已过 %1$#@minutes@"
           },
           "substitutions" : {
             "minutes" : {
@@ -59025,7 +59025,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%#@minutes@前，於 %2$@ 開始"
+            "value" : "%1$#@minutes@前，於 %2$@ 開始"
           },
           "substitutions" : {
             "minutes" : {
