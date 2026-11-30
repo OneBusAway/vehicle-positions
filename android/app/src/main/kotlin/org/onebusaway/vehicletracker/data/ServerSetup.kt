@@ -39,11 +39,22 @@ class ServerSetup @Inject constructor(
 
     private val _linkedServer = MutableStateFlow<String?>(null)
 
+    /**
+     * Counts the links and the answers to them, under [order]. Each check runs on its own, and one can finish after a
+     * newer link has arrived: it writes only if nothing has come since, so an older link's server never takes the
+     * place of a newer one's.
+     */
+    private var latest = 0L
+    private val order = Any()
+
     /** The server the driver agreed to, until Sign in has put it in its field ([linkUsed]). */
     val linkedServer: StateFlow<String?> = _linkedServer.asStateFlow()
 
     fun open(link: String) {
-        _linkedServer.value = null
+        synchronized(order) {
+            latest++
+            _linkedServer.value = null
+        }
         scope.launch {
             val decision = ServerSetupLink.decide(link, signedInTo(), isManaged(), debuggable)
             when (decision) {
@@ -62,12 +73,15 @@ class ServerSetup @Inject constructor(
      */
     fun confirm(server: String) {
         _prompt.value = null
+        val answer = synchronized(order) { ++latest }
         scope.launch {
             if (signedInTo() != null || isManaged()) {
                 Log.i(LOG_TAG, "Setup link not used: signed in or managed before it was confirmed.")
                 return@launch
             }
-            _linkedServer.value = server
+            synchronized(order) {
+                if (latest == answer) _linkedServer.value = server
+            }
         }
     }
 
