@@ -161,14 +161,23 @@ func TestTripsPage_LatenessWithNoTripRunning(t *testing.T) {
 	assert.Zero(t, store.trailReads)
 }
 
+// TestTripsPage_LatenessReadFails: when the trails cannot be read, the list
+// is shown all the same, without its lateness lines and with End trip on the
+// running trip, and the page does not say what went wrong.
 func TestTripsPage_LatenessReadFails(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	running, trail := runningFixtureTrip(t, ix, 3, hms(11, 12, 30))
-	mux, store := newLatenessMux(t, ix, []TripSummary{running}, map[int64][]LocationPoint{running.ID: trail})
+	ended, endedTrail := fixtureTrip(t, ix, 4)
+	mux, store := newLatenessMux(t, ix, []TripSummary{running, ended}, map[int64][]LocationPoint{running.ID: trail, ended.ID: endedTrail})
 	store.trailErr = errors.New("connection refused")
 
 	w := requestAdminPage(t, mux, "/admin/trips")
 
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-	assert.NotContains(t, w.Body.String(), "connection refused")
+	require.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Equal(t, 1, store.trailReads, "the read was tried")
+	assertNoLateness(t, tripListStatus(t, body, running.ID), "a running trip whose trail could not be read")
+	assertNoLateness(t, tripListStatus(t, body, ended.ID), "an ended trip")
+	assert.Contains(t, body, `action="/admin/trips/`+strconv.FormatInt(running.ID, 10)+`/end"`, "End trip is still there")
+	assert.NotContains(t, body, "connection refused")
 }

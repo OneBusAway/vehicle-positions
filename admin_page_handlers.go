@@ -1644,11 +1644,11 @@ func (ui *adminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	ix := ui.reports.index()
 	loc := pageLocation(ix)
 	now := time.Now()
+	// The list is worth more than its lateness lines: End trip is on it. When
+	// they cannot be read there are none, and the page is shown without them.
 	lateness, err := ui.tripsLateness(ctx, trips, ix, now)
 	if err != nil {
 		slog.Error("trips: work out lateness", "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
 	}
 	rows := make([]tripRow, 0, len(trips))
 	for _, t := range trips {
