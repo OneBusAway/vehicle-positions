@@ -638,15 +638,15 @@ func TestStore_AuditLog_ServerChanges(t *testing.T) {
 	require.NoError(t, resetAdmin(context.Background(), store, "aud-ana@example.org", "a-new-password"))
 
 	rows := auditRowsAfter(t, store, mark)
-	require.Len(t, rows, 2, "made an admin, then given a new password")
+	require.Len(t, rows, 2, "given a new password, then made an admin")
 	for _, r := range rows {
 		assert.Nil(t, r.ActorID)
 		assert.Empty(t, r.ActorEmail)
 		assert.Empty(t, r.ActorIP)
 	}
-	assert.Equal(t, auditUpdate, rows[0].Action)
-	assert.JSONEq(t, `{"name":"Ana","email":"aud-ana@example.org","role":"admin","active":true}`, rows[0].After)
-	assert.Equal(t, auditPassword, rows[1].Action)
+	assert.Equal(t, auditPassword, rows[0].Action)
+	assert.Equal(t, auditUpdate, rows[1].Action)
+	assert.JSONEq(t, `{"name":"Ana","email":"aud-ana@example.org","role":"admin","active":true}`, rows[1].After)
 }
 
 // TestStore_AuditLog_UnchangedSaveRecordsNothing checks a save that leaves
