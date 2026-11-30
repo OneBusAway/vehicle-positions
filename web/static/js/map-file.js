@@ -17,8 +17,8 @@
      deleted. A host whose ETag the page cannot read (it sends none, sends a weak one, or does not name it in
      Access-Control-Expose-Headers), and a page over plain http, where there is no cache storage, get the
      browser's own cache and nothing more. */
-  // A range's key is the file's address with the range in its query. A cache matches addresses without their
-  // fragment, so the fragment goes: written after one, the range would be no part of the key.
+  // A range's key is the file's address with the range added to its query. A cache matches addresses without
+  // their fragment, so the fragment goes: written after one, the range would be no part of the key.
   var address = new URL(url, location.href);
   address.hash = "";
   function Kept() { this.source = new pmtiles.FetchSource(url); }
@@ -53,7 +53,7 @@
     }
     if (!etag || !window.caches) return self.read(offset, length, signal, etag);
     var range = new URL(address);
-    range.searchParams.set("bytes", offset + "-" + length);
+    range.searchParams.append("bytes", offset + "-" + length);
     var key = range.href;
     return caches.open(KEPT + etag).then(function (kept) {
       return kept.match(key).then(function (hit) {
