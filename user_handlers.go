@@ -58,7 +58,7 @@ func handleListUsers(store UserPager) http.HandlerFunc {
 		}
 		role := query.Get("role")
 		if !validUserRoleFilter(role) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", or "admin"`})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", "admin" or "viewer"`})
 			return
 		}
 
@@ -139,8 +139,8 @@ func handleCreateUser(store UserCreator) http.HandlerFunc {
 			return
 		}
 
-		if req.Name == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		if err := validateUserName(req.Name); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if req.Email == "" {
@@ -160,7 +160,7 @@ func handleCreateUser(store UserCreator) http.HandlerFunc {
 			return
 		}
 		if !validUserRole(req.Role) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver' or 'admin'"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
 			return
 		}
 
@@ -210,8 +210,8 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 			return
 		}
 
-		if req.Name == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		if err := validateUserName(req.Name); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if req.Email == "" {
@@ -223,7 +223,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 			return
 		}
 		if !validUserRole(req.Role) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver' or 'admin'"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
 			return
 		}
 		if req.Password != "" {
@@ -295,6 +295,10 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "email already exists"})
 				return
 			}
+			if errors.Is(err, ErrViewerWithTrip) {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": ErrViewerWithTrip.Error()})
+				return
+			}
 			slog.Error("failed to update user", "id", id, "error", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
@@ -361,10 +365,20 @@ func handleDeleteUser(store UserDeleter) http.HandlerFunc {
 	}
 }
 
+// validateUserName checks a user's name, for the API, the forms and the CSV
+// import alike.
+func validateUserName(name string) error {
+	if name == "" {
+		return errors.New("name is required")
+	}
+	return validateStorable("name", name)
+}
+
 // validEmail reports whether email is a bare address that net/mail parses
 // back unchanged. ParseAddress also accepts "Name <a@example.com>", a
 // "(comment)" or surrounding spaces and returns only the address inside, so
-// comparing the two refuses anything but the address itself.
+// comparing the two refuses anything but the address itself. It takes none that
+// Postgres can't hold: a NUL or a byte that isn't UTF-8 does not parse.
 func validEmail(email string) bool {
 	addr, err := mail.ParseAddress(email)
 	return err == nil && addr.Address == email

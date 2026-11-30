@@ -69,11 +69,13 @@ type alertRecorder struct {
 	started  time.Time
 	settle   time.Duration
 
-	// open is each alert raised and not cleared. settled is set once the rows
-	// the last run left open are dealt with. Only the checking goroutine uses
-	// either.
-	open    map[alertKey]openAlert
-	settled bool
+	// open is each alert raised and not cleared. failedRaises is each alert
+	// whose raise failed and has not gone through since: it may have opened
+	// its row all the same. settled is set once the rows the last run left
+	// open are dealt with. Only the checking goroutine uses them.
+	open         map[alertKey]openAlert
+	failedRaises map[alertKey]failedRaise
+	settled      bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -88,6 +90,16 @@ type openAlert struct {
 	// committed all the same, so the alert listed again is raised again: that
 	// gives back the row if it is still open, and opens a new one if not.
 	clearFailed bool
+	// goneAt is the check that first found the alert gone, which the row is
+	// cleared at, however many checks later a clear goes through.
+	goneAt time.Time
+}
+
+// failedRaise is an alert whose raise failed, and once it is no longer
+// listed, the check that first found it gone.
+type failedRaise struct {
+	alert  alertEntry
+	goneAt time.Time
 }
 
 // startAlertJobs starts what follows the alerts the watcher works out: the
@@ -121,14 +133,15 @@ func newAlertRecorder(store AlertHistoryStore, source alertSource, started time.
 	// A background job outlives any request, so it owns its context.
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &alertRecorder{
-		store:    store,
-		source:   source,
-		interval: interval,
-		started:  started,
-		settle:   settle,
-		open:     make(map[alertKey]openAlert),
-		ctx:      ctx,
-		cancel:   cancel,
+		store:        store,
+		source:       source,
+		interval:     interval,
+		started:      started,
+		settle:       settle,
+		open:         make(map[alertKey]openAlert),
+		failedRaises: make(map[alertKey]failedRaise),
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 	r.wg.Go(r.checkEvery)
 	return r
@@ -155,9 +168,10 @@ func (r *alertRecorder) checkEvery() {
 	}
 }
 
-// check works the alerts out at now, records as cleared at now each alert
-// open that is not listed, and raises each listed that is not open. A write
-// that fails is tried again at the next check.
+// check works the alerts out at now, records as cleared each alert open that
+// is not listed, at the check that first found it gone, and raises each
+// listed that is not open. A write that fails is tried again at the next
+// check, a raise even when its alert has gone by then.
 func (r *alertRecorder) check(now time.Time) {
 	ctx, cancel := context.WithTimeout(r.ctx, r.interval)
 	defer cancel()
@@ -173,11 +187,33 @@ func (r *alertRecorder) check(now time.Time) {
 	for _, a := range alerts {
 		current[keyOf(a)] = struct{}{}
 	}
+	// An alert whose raise failed and that has gone since is raised now, for
+	// the clears below to record when it went. The raise gives back the row
+	// the failed one opened, or opens one if it opened none.
+	for key, f := range r.failedRaises {
+		if _, ok := current[key]; ok {
+			continue
+		}
+		if f.goneAt.IsZero() {
+			f.goneAt = now
+			r.failedRaises[key] = f
+		}
+		id, err := r.store.RaiseAlert(ctx, f.alert)
+		if err != nil {
+			slog.Error("alert history: raise alert", "kind", f.alert.Kind, "trip_id", f.alert.Trip.ID, "error", err)
+			continue
+		}
+		delete(r.failedRaises, key)
+		r.open[key] = openAlert{id: id, goneAt: f.goneAt}
+	}
 	for key, open := range r.open {
 		if _, ok := current[key]; ok {
 			continue
 		}
-		if err := r.store.ClearAlert(ctx, open.id, now); err != nil {
+		if open.goneAt.IsZero() {
+			open.goneAt = now
+		}
+		if err := r.store.ClearAlert(ctx, open.id, open.goneAt); err != nil {
 			slog.Error("alert history: clear alert", "kind", key.kind, "trip_id", key.tripID, "error", err)
 			open.clearFailed = true
 			r.open[key] = open
@@ -185,7 +221,6 @@ func (r *alertRecorder) check(now time.Time) {
 		}
 		delete(r.open, key)
 	}
-	raiseFailed := false
 	for _, a := range alerts {
 		key := keyOf(a)
 		if open, ok := r.open[key]; ok && !open.clearFailed {
@@ -194,15 +229,16 @@ func (r *alertRecorder) check(now time.Time) {
 		id, err := r.store.RaiseAlert(ctx, a)
 		if err != nil {
 			slog.Error("alert history: raise alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
-			raiseFailed = true
+			r.failedRaises[key] = failedRaise{alert: a}
 			continue
 		}
+		delete(r.failedRaises, key)
 		r.open[key] = openAlert{id: id}
 	}
 
 	// A raise that failed may have opened its row all the same, so the rows
-	// left open wait for a check whose raises all went through.
-	if r.settled || raiseFailed || now.Before(r.started.Add(r.settle)) {
+	// left open wait until every failed raise has gone through.
+	if r.settled || len(r.failedRaises) > 0 || now.Before(r.started.Add(r.settle)) {
 		return
 	}
 	// Not nil: an empty keep has to clear every row left open.

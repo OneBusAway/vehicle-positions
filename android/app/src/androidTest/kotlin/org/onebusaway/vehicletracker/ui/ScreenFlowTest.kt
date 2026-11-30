@@ -87,8 +87,6 @@ import org.onebusaway.vehicletracker.engine.GeoPoint
 import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.engine.TripStop
 import org.onebusaway.vehicletracker.service.LocationFix
-import org.onebusaway.vehicletracker.ui.account.AccountMenuContent
-import org.onebusaway.vehicletracker.ui.account.AccountUiState
 import org.onebusaway.vehicletracker.ui.components.SPINNER_DELAY_MS
 import org.onebusaway.vehicletracker.ui.login.LoginError
 import org.onebusaway.vehicletracker.ui.login.LoginField
@@ -197,10 +195,11 @@ class ScreenFlowTest {
             .assertIsDisplayed()
 
         state = LoginUiState(error = LoginError.InvalidAddress)
-        loginField(R.string.login_server_url_label).assert(hasError(getString(R.string.login_error_invalid_address)))
+        loginField(R.string.login_server_url_label)
+            .assert(hasError(getString(R.string.login_error_invalid_address, getString(R.string.login_server_placeholder))))
 
         state = LoginUiState(error = LoginError.HttpsRequired)
-        loginField(R.string.login_server_url_label).assert(hasError(getString(R.string.login_error_https_required)))
+        loginField(R.string.login_server_url_label).assert(hasError(getString(R.string.login_error_https_required, "https://")))
 
         state = LoginUiState(error = LoginError.NotATrackerServer("https://example.com/"))
         loginField(R.string.login_server_url_label).assert(hasError(getString(R.string.login_error_check_address)))
@@ -215,6 +214,12 @@ class ScreenFlowTest {
 
         state = LoginUiState(error = LoginError.ServerError)
         compose.onNodeWithText(getString(R.string.login_error_server)).assertIsDisplayed()
+        for (field in listOf(R.string.login_server_url_label, R.string.login_email_label, R.string.login_password_label)) {
+            loginField(field).assert(hasError(null))
+        }
+
+        state = LoginUiState(error = LoginError.ViewerAccount)
+        compose.onNode(hasText(getString(R.string.login_error_viewer)) and announcedPolitely).assertIsDisplayed()
         for (field in listOf(R.string.login_server_url_label, R.string.login_email_label, R.string.login_password_label)) {
             loginField(field).assert(hasError(null))
         }
@@ -1200,8 +1205,12 @@ class ScreenFlowTest {
         onToggleFavorite: (String) -> Unit = {},
         onRetry: () -> Unit = {},
         onSessionEnded: () -> Unit = {},
+        onSignIn: () -> Unit = {},
+        account: @Composable () -> Unit = {},
     ) {
-        compose.setContent { VehicleScreenContent(state, onVehicleClick, onQueryChange = {}, onToggleFavorite, onRetry, onSessionEnded, account = {}) }
+        compose.setContent {
+            VehicleScreenContent(state, onVehicleClick, onQueryChange = {}, onToggleFavorite, onRetry, onSessionEnded, onSignIn, account)
+        }
     }
 
     private fun top(node: SemanticsNodeInteraction) = node.getBoundsInRoot().top
@@ -1283,6 +1292,23 @@ class ScreenFlowTest {
         assertEquals(1, ended)
         compose.onNodeWithText(getString(R.string.vehicles_error_message)).assertDoesNotExist()
         compose.onNodeWithText(getString(R.string.vehicles_retry_button)).assertDoesNotExist()
+    }
+
+    @Test
+    fun busScreen_tellsAViewerItCantDriveAndOffersSignIn() {
+        var ended = 0
+        var signIns = 0
+        val slot = "account slot"
+        showBuses(VehiclesUiState.ViewerAccount, onSessionEnded = { ended++ }, onSignIn = { signIns++ }, account = { Text(slot) })
+
+        compose.onNode(hasText(getString(R.string.vehicles_viewer_title)) and heading).assertIsDisplayed()
+        compose.onNodeWithText(getString(R.string.vehicles_viewer_detail)).assertIsDisplayed()
+        compose.onNodeWithText(getString(R.string.vehicles_retry_button)).assertDoesNotExist()
+        // No one is signed in any more, so there is no account button, as on iOS.
+        compose.onNodeWithText(slot).assertDoesNotExist()
+        assertEquals("the message stays until the driver taps", 0, ended)
+        compose.onNodeWithText(getString(R.string.login_button)).performClick()
+        assertEquals(1, signIns)
     }
 
     @Test
@@ -1646,132 +1672,16 @@ class ScreenFlowTest {
         compose.onNode(hasText("4317")).assertIsDisplayed().assert(hasClickAction().not())
     }
 
-    // --- The account menu on the picker steps ---
-
-    private val account = AccountUiState(email = "d@example.com", server = "tracker.example.com")
-    private val accountButton get() = compose.onNodeWithContentDescription(getString(R.string.account_menu))
-
-    private class AccountCalls {
-        var signOuts = 0
-        var signedOut = 0
-    }
-
-    private fun showAccount(state: () -> AccountUiState, enabled: Boolean = true): AccountCalls {
-        val calls = AccountCalls()
-        compose.setContent {
-            AccountMenuContent(state(), "0.1.0 (1)", enabled, onSignOut = { calls.signOuts++ }, onSignedOut = { calls.signedOut++ })
-        }
-        return calls
-    }
-
-    /** Opens the menu and asks to sign out, which puts the question up. */
-    private fun askToSignOut() {
-        accountButton.performClick()
-        compose.onNodeWithText(getString(R.string.account_sign_out)).performClick()
-    }
+    // --- The account button on the picker steps ---
 
     @Test
-    fun accountMenu_saysWhoIsSignedInWhereAndWhichBuild() {
-        showAccount({ account })
-
-        accountButton.performClick()
-
-        compose.onNodeWithText("d@example.com").assertIsDisplayed()
-        compose.onNodeWithText("tracker.example.com").assertIsDisplayed()
-        compose.onNodeWithText(getString(R.string.account_version, "0.1.0 (1)")).assertIsDisplayed()
-        compose.onNodeWithText(getString(R.string.account_sign_out)).assertIsDisplayed()
-    }
-
-    @Test
-    fun accountMenu_leavesOutAnEmailItDoesNotHave() {
-        showAccount({ account.copy(email = null) })
-
-        accountButton.performClick()
-
-        compose.onNodeWithText("tracker.example.com").assertIsDisplayed()
-        compose.onNodeWithText("d@example.com").assertDoesNotExist()
-    }
-
-    @Test
-    fun accountMenu_asksFirstAndCancelSignsNobodyOut() {
-        val calls = showAccount({ account })
-
-        askToSignOut()
-        compose.onNodeWithText(getString(R.string.account_sign_out_title)).assertIsDisplayed()
-        compose.onNodeWithText(getString(R.string.account_sign_out_message)).assertIsDisplayed()
-        inDialog(getString(R.string.account_sign_out_cancel)).performClick()
-
-        compose.onNodeWithText(getString(R.string.account_sign_out_title)).assertDoesNotExist()
-        assertEquals(0, calls.signOuts)
-    }
-
-    @Test
-    fun accountMenu_signsOutOnceConfirmed() {
-        val calls = showAccount({ account })
-
-        askToSignOut()
-        inDialog(getString(R.string.account_sign_out)).performClick()
-
-        assertEquals(1, calls.signOuts)
-    }
-
-    @Test
-    fun accountMenu_holdsTheQuestionUpWhileSigningOut() {
-        var state by mutableStateOf(account)
-        showAccount({ state })
-        askToSignOut()
-
-        state = state.copy(signingOut = true)
-        compose.waitForIdle()
-
-        val spinner = SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate)
-        compose.onNode(spinner and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertExists()
-        inDialog(getString(R.string.account_sign_out)).assertIsNotEnabled()
-        inDialog(getString(R.string.account_sign_out_cancel)).assertIsNotEnabled()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        compose.waitForIdle()
-        compose.onNodeWithText(getString(R.string.account_sign_out_title)).assertIsDisplayed()
-    }
-
-    @Test
-    fun accountMenu_keepsTheQuestionThroughARotation() {
-        val restoration = StateRestorationTester(compose)
-        restoration.setContent { AccountMenuContent(account, "0.1.0 (1)", enabled = true, onSignOut = {}, onSignedOut = {}) }
-        askToSignOut()
-
-        restoration.emulateSavedInstanceStateRestore()
-
-        compose.onNodeWithText(getString(R.string.account_sign_out_title)).assertIsDisplayed()
-    }
-
-    @Test
-    fun accountMenu_waitsWhileATripStarts() {
-        showAccount({ account }, enabled = false)
-
-        accountButton.assertIsNotEnabled()
-    }
-
-    @Test
-    fun accountMenu_reportsTheSignOutOnce() {
-        var state by mutableStateOf(account.copy(signingOut = true))
-        val calls = showAccount({ state })
-
-        state = state.copy(signedOut = true)
-        compose.waitForIdle()
-        state = state.copy(email = null)
-        compose.waitForIdle()
-
-        assertEquals(1, calls.signedOut)
-    }
-
-    @Test
-    fun setupSteps_eachDrawsTheAccountMenuAndTheBusTitleStaysLevel() {
+    fun setupSteps_eachDrawsTheAccountButtonAndTheBusTitleStaysLevel() {
         val slot = "account slot"
         var step by mutableStateOf("vehicles")
         compose.setContent {
             val account = @Composable { Text(slot) }
             when (step) {
-                "vehicles" -> VehicleScreenContent(VehiclesUiState.Loaded(buses, "", busGroups), {}, {}, {}, {}, {}, account)
+                "vehicles" -> VehicleScreenContent(VehiclesUiState.Loaded(buses, "", busGroups), {}, {}, {}, {}, {}, {}, account)
                 "routes" -> RoutesScreenContent(RoutesUiState.Loaded(namedRoutes, namedRoutes, emptyList(), "", grid = false), "4317", {}, {}, {}, {}, {}, {}, account)
                 else -> RunsScreenContent(board(), badge7, "4317", {}, {}, {}, {}, {}, {}, {}, {}, {}, account)
             }
@@ -1800,7 +1710,7 @@ class ScreenFlowTest {
                 composable("vehicles") { entry ->
                     // Wired as AppNav wires the bus step.
                     val open = remember(entry) { entry.ifResumed<String> { id -> navController.navigate("trip/$id") } }
-                    VehicleScreenContent(VehiclesUiState.Loaded(buses, "", busGroups), open, {}, {}, {}, onSessionEnded = {}, account = {})
+                    VehicleScreenContent(VehiclesUiState.Loaded(buses, "", busGroups), open, {}, {}, {}, onSessionEnded = {}, onSignIn = {}, account = {})
                 }
                 composable("trip/{vehicleId}") {}
             }

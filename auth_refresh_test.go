@@ -45,8 +45,18 @@ type fakeRefreshTokens struct {
 	// concurrent refresh won the compare-and-set.
 	rotateLoses bool
 
+	// rotatedAt is when rotations say they were done, now when it is zero.
+	rotatedAt time.Time
+
 	createCalls  int
 	deletedUsers []int64
+	// signIns are the accounts CreateRefreshToken was told to record signing
+	// in, as the store would.
+	signIns []auditActor
+	// checked are the accounts it was told signed in, as their sign-in checked
+	// them, and signedInAt is when it says they did, now when it is zero.
+	checked    []*User
+	signedInAt time.Time
 
 	// seen records each last_seen_at stamp; seenErr makes the stamp fail.
 	seen    []int64
@@ -57,22 +67,30 @@ func newFakeRefreshTokens() *fakeRefreshTokens {
 	return &fakeRefreshTokens{byHash: make(map[string]*RefreshToken), nextID: 1}
 }
 
-func (f *fakeRefreshTokens) CreateRefreshToken(_ context.Context, tokenHash string, userID int64, expiresAt time.Time) error {
+func (f *fakeRefreshTokens) CreateRefreshToken(ctx context.Context, tokenHash string, user *User, expiresAt time.Time) (time.Time, error) {
 	if f.createErr != nil {
-		return f.createErr
+		return time.Time{}, f.createErr
+	}
+	if actor, ok := sessionActor(ctx); ok {
+		f.signIns = append(f.signIns, actor)
 	}
 	if _, exists := f.byHash[tokenHash]; exists {
-		return errors.New("duplicate token hash")
+		return time.Time{}, errors.New("duplicate token hash")
 	}
 	f.createCalls++
+	f.checked = append(f.checked, user)
+	now := time.Now()
+	if !f.signedInAt.IsZero() {
+		now = f.signedInAt
+	}
 	f.byHash[tokenHash] = &RefreshToken{
 		ID:        f.nextID,
-		UserID:    userID,
+		UserID:    user.ID,
 		ExpiresAt: expiresAt,
-		CreatedAt: time.Now(),
+		CreatedAt: now,
 	}
 	f.nextID++
-	return nil
+	return now, nil
 }
 
 func (f *fakeRefreshTokens) UpdateUserLastSeen(_ context.Context, id int64) error {
@@ -92,21 +110,24 @@ func (f *fakeRefreshTokens) GetRefreshToken(_ context.Context, tokenHash string)
 	return &copied, nil
 }
 
-func (f *fakeRefreshTokens) RotateRefreshToken(_ context.Context, usedID int64, newHash string, userID int64, expiresAt time.Time) (bool, error) {
+func (f *fakeRefreshTokens) RotateRefreshToken(_ context.Context, usedID int64, newHash string, userID int64, expiresAt time.Time) (time.Time, bool, error) {
 	if f.rotateErr != nil {
-		return false, f.rotateErr
+		return time.Time{}, false, f.rotateErr
 	}
 	if f.rotateLoses {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 	for _, token := range f.byHash {
 		if token.ID != usedID {
 			continue
 		}
 		if token.UsedAt != nil {
-			return false, nil
+			return time.Time{}, false, nil
 		}
 		now := time.Now()
+		if !f.rotatedAt.IsZero() {
+			now = f.rotatedAt
+		}
 		token.UsedAt = &now
 		f.byHash[newHash] = &RefreshToken{
 			ID:        f.nextID,
@@ -115,9 +136,9 @@ func (f *fakeRefreshTokens) RotateRefreshToken(_ context.Context, usedID int64, 
 			CreatedAt: now,
 		}
 		f.nextID++
-		return true, nil
+		return now, true, nil
 	}
-	return false, nil
+	return time.Time{}, false, nil
 }
 
 func (f *fakeRefreshTokens) DeleteRefreshTokensForUser(_ context.Context, userID int64) error {
@@ -153,7 +174,8 @@ func storeRefreshToken(t *testing.T, f *fakeRefreshTokens, userID int64, expires
 	t.Helper()
 	token, err := newRefreshTokenValue()
 	require.NoError(t, err)
-	require.NoError(t, f.CreateRefreshToken(context.Background(), hashRefreshToken(token), userID, expiresAt))
+	_, err = f.CreateRefreshToken(context.Background(), hashRefreshToken(token), &User{ID: userID}, expiresAt)
+	require.NoError(t, err)
 	return token
 }
 
@@ -200,6 +222,20 @@ func TestHandleRefresh_Success(t *testing.T) {
 	assert.Equal(t, "driver@test.com", claims["email"])
 	assert.Equal(t, "driver", claims["role"])
 	assert.NotEmpty(t, claims["jti"], "a refreshed token must be revocable too")
+}
+
+// TestHandleRefresh_TokenCountsAsIssuedAtTheRotation: the access token counts as
+// issued when the refresh was done, under the user lock, not when it was made.
+func TestHandleRefresh_TokenCountsAsIssuedAtTheRotation(t *testing.T) {
+	f, token := refreshStoreWithUser(t)
+	f.rotatedAt = time.Now().Add(-3 * time.Minute).Truncate(time.Microsecond)
+
+	resp := decodeTokens(t, postRefresh(handleRefreshToken(f, testSecret, testTTLs, nil, false), token))
+	claims, err := parseSessionToken(resp.AccessToken, testSecret)
+	require.NoError(t, err)
+	issuedAt, ok := tokenIssuedAt(claims)
+	require.True(t, ok)
+	assert.True(t, f.rotatedAt.Equal(issuedAt), "%s, not %s", f.rotatedAt, issuedAt)
 }
 
 // TestHandleRefresh_ReturnsBothTokenAndAccessToken pins the deprecated alias
@@ -716,7 +752,7 @@ func TestLoginRefreshLogoutFlow(t *testing.T) {
 	refreshTokens.user = &UserResponse{ID: 11, Email: "driver@test.com", Role: "driver", Active: true}
 	revocations := newFakeRevocations()
 
-	login := handleLogin(users, refreshTokens, testSecret, testTTLs, nil, false)
+	login := handleLogin(users, refreshTokens, &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(login, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
 	issued := decodeTokens(t, w)
@@ -732,7 +768,7 @@ func TestLoginRefreshLogoutFlow(t *testing.T) {
 	logoutReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 	logoutReq.Header.Set("Authorization", "Bearer "+renewed.AccessToken)
 	logoutRec := httptest.NewRecorder()
-	authed(handleLogout(revocations, refreshTokens)).ServeHTTP(logoutRec, logoutReq)
+	authed(handleLogout(revocations, refreshTokens, false)).ServeHTTP(logoutRec, logoutReq)
 	require.Equal(t, http.StatusNoContent, logoutRec.Code)
 
 	after := postRefresh(refresh, renewed.RefreshToken)

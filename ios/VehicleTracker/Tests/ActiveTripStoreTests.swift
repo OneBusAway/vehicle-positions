@@ -105,6 +105,20 @@ import Testing
         #expect(try store.loadPendingEnds().isEmpty)
     }
 
+    @Test func aPendingEndKeepsWhenItWasEnded_andOneFromBeforeLoadsWithout() throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ended = PendingTripEnd(serverTripID: 7, driverEmail: "a@test.com", serverURL: "https://positions.example.org",
+                                   endedAt: TripFixtures.at(18, 55))
+        try FileActiveTripStore(directory: directory).savePendingEnds([ended])
+        #expect(try FileActiveTripStore(directory: directory).loadPendingEnds() == [ended])
+
+        // As a build from before wrote it.
+        try Data(#"[{"serverTripID":7,"driverEmail":"a@test.com","serverURL":"https://positions.example.org"}]"#.utf8)
+            .write(to: directory.appending(path: "pending-trip-ends.json"))
+        #expect(try FileActiveTripStore(directory: directory).loadPendingEnds().map(\.endedAt) == [nil])
+    }
+
     @Test func fileStoreKeepsPendingEndsApartFromTheActiveTrip() throws {
         let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

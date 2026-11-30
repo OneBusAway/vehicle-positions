@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/db"
@@ -49,7 +50,7 @@ type RefreshToken struct {
 // RefreshTokenCreator stores a freshly minted refresh token. The login
 // handler needs only this.
 type RefreshTokenCreator interface {
-	CreateRefreshToken(ctx context.Context, tokenHash string, userID int64, expiresAt time.Time) error
+	CreateRefreshToken(ctx context.Context, tokenHash string, user *User, expiresAt time.Time) (signedInAt time.Time, err error)
 }
 
 // RefreshTokenGetter looks up a stored token by hash.
@@ -59,7 +60,7 @@ type RefreshTokenGetter interface {
 
 // RefreshTokenRotator consumes a token and stores its replacement.
 type RefreshTokenRotator interface {
-	RotateRefreshToken(ctx context.Context, usedID int64, newHash string, userID int64, expiresAt time.Time) (bool, error)
+	RotateRefreshToken(ctx context.Context, usedID int64, newHash string, userID int64, expiresAt time.Time) (rotatedAt time.Time, rotated bool, err error)
 }
 
 // RefreshTokenDeleter removes every refresh token belonging to one user.
@@ -75,17 +76,23 @@ type RefreshTokenPruneStore interface {
 	PruneExpiredRefreshTokens(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
-// CreateRefreshToken persists the hash of a new refresh token.
-func (s *Store) CreateRefreshToken(ctx context.Context, tokenHash string, userID int64, expiresAt time.Time) error {
-	err := s.queries.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{
-		TokenHash: tokenHash,
-		UserID:    userID,
-		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+// CreateRefreshToken persists the hash of a new refresh token, the one user's
+// sign-in hands out, and returns when that counts as done: see signIn. The
+// sign-in of an account that may use the admin UI is recorded in the audit log
+// in the same transaction. A renewal's token is RotateRefreshToken's, which
+// records nothing.
+func (s *Store) CreateRefreshToken(ctx context.Context, tokenHash string, user *User, expiresAt time.Time) (signedInAt time.Time, err error) {
+	return s.signIn(ctx, user, func(q *db.Queries) error {
+		err := q.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{
+			TokenHash: tokenHash,
+			UserID:    user.ID,
+			ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("create refresh token: %w", err)
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("create refresh token: %w", err)
-	}
-	return nil
 }
 
 // GetRefreshToken returns the stored token with this hash, or
@@ -124,10 +131,15 @@ func (s *Store) GetRefreshToken(ctx context.Context, tokenHash string) (*Refresh
 //
 // It also reports false when the user no longer exists: deleting a user
 // cascades to their tokens, so there is nothing left to rotate.
-func (s *Store) RotateRefreshToken(ctx context.Context, usedID int64, newHash string, userID int64, expiresAt time.Time) (bool, error) {
+//
+// rotatedAt is when it was done, under the user lock, which the access token
+// that goes with it counts as issued at. A password change reads its own time
+// under the same lock, so one that comes after ends that token, whenever it is
+// made, and one that came before does not.
+func (s *Store) RotateRefreshToken(ctx context.Context, usedID int64, newHash string, userID int64, expiresAt time.Time) (rotatedAt time.Time, rotated bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("begin tx: %w", err)
+		return time.Time{}, false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
@@ -142,17 +154,18 @@ func (s *Store) RotateRefreshToken(ctx context.Context, usedID int64, newHash st
 	// the users row the revoker holds.
 	if _, err := qtx.LockUser(ctx, userID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+			return time.Time{}, false, nil
 		}
-		return false, fmt.Errorf("lock user: %w", err)
+		return time.Time{}, false, fmt.Errorf("lock user: %w", err)
 	}
+	rotatedAt = s.now()
 
 	rows, err := qtx.MarkRefreshTokenUsed(ctx, usedID)
 	if err != nil {
-		return false, fmt.Errorf("mark refresh token used: %w", err)
+		return time.Time{}, false, fmt.Errorf("mark refresh token used: %w", err)
 	}
 	if rows == 0 {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 
 	err = qtx.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{
@@ -161,13 +174,13 @@ func (s *Store) RotateRefreshToken(ctx context.Context, usedID int64, newHash st
 		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
 	})
 	if err != nil {
-		return false, fmt.Errorf("create rotated refresh token: %w", err)
+		return time.Time{}, false, fmt.Errorf("create rotated refresh token: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("commit refresh token rotation: %w", err)
+		return time.Time{}, false, fmt.Errorf("commit refresh token rotation: %w", err)
 	}
-	return true, nil
+	return rotatedAt, true, nil
 }
 
 // DeleteRefreshTokensForUser removes all of a user's refresh tokens, under the
@@ -245,6 +258,12 @@ func (s *Store) SetUserPasswordAndRevokeSessions(ctx context.Context, id int64, 
 		return fmt.Errorf("delete refresh tokens for user: %w", err)
 	}
 
+	// No fields before or after: the log says a new password was set, never
+	// what it was.
+	if err := recordAudit(ctx, qtx, auditChange{ObjectType: auditUser, ObjectID: strconv.FormatInt(id, 10), Action: auditPassword}); err != nil {
+		return err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit password change: %w", err)
 	}
@@ -266,16 +285,22 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 
 	qtx := s.queries.WithTx(tx)
 
-	// Locked first for the same reason as SetUserPasswordAndRevokeSessions.
-	if _, err := qtx.LockUser(ctx, id); err != nil {
+	// Locked first for the same reason as SetUserPasswordAndRevokeSessions,
+	// reading what the audit log records as before.
+	old, err := qtx.GetUserForUpdate(ctx, id)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrUserNotFound
 		}
 		return fmt.Errorf("lock user: %w", err)
 	}
 
-	// The lock holds the row, so the update cannot miss it.
-	if _, err := qtx.SetUserActive(ctx, db.SetUserActiveParams{ID: id, Active: active}); err != nil {
+	// The lock holds the row, so the update cannot miss it. The time is read
+	// under the lock too: a sign-in or a refresh it waited for counts as before
+	// it, by the same clock.
+	if _, err := qtx.SetUserActive(ctx, db.SetUserActiveParams{
+		ID: id, Active: active, EndedAt: pgtype.Timestamptz{Time: s.now(), Valid: true},
+	}); err != nil {
 		return fmt.Errorf("set user active: %w", err)
 	}
 
@@ -287,6 +312,16 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 		if err := qtx.DeleteRefreshTokensForUser(ctx, id); err != nil {
 			return fmt.Errorf("delete refresh tokens for user: %w", err)
 		}
+	}
+
+	after := userAudit(old)
+	after.Active = active
+	err = recordAudit(ctx, qtx, auditChange{
+		ObjectType: auditUser, ObjectID: strconv.FormatInt(id, 10), Action: activeAction(active),
+		Before: userAudit(old), After: after,
+	})
+	if err != nil {
+		return err
 	}
 
 	if err := tx.Commit(ctx); err != nil {

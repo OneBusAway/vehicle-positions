@@ -49,7 +49,11 @@ actor TokenRefresher {
 
     private let tokens: any TokenStoring
     private let now: @Sendable () -> Date
-    /// The trade running now, and the sign-in it was started for.
+    /// The trade running now, and the sign-in it was started for. A task of
+    /// its own, so a caller that is cancelled (a drain iOS stops) doesn't cut
+    /// it off: the server may already have spent the refresh token, and a
+    /// pair it issued that the phone never saved would leave only the spent
+    /// one, whose next use revokes every refresh token the driver holds.
     private var inFlight: (signInID: UUID?, task: Task<Outcome, Never>)?
     /// How long an early trade that was refused or failed holds back the next
     /// early one. Drivers at a depot share one address, and with it the
@@ -139,6 +143,24 @@ actor TokenRefresher {
         }
         if case .retry(let renewed) = await task.value { return renewed }
         return observedToken
+    }
+
+    /// The refresh token to send in a request that names it, the password
+    /// change, read once no trade is out: one out may be spending it. Nil when
+    /// there is none, or another driver has signed in since.
+    func settledRefreshToken(signInID: UUID?) async -> String? {
+        while let inFlight {
+            _ = await inFlight.task.value
+        }
+        guard let stored = try? tokens.load(), stored.signInID == signInID else { return nil }
+        return stored.refreshToken
+    }
+
+    /// Trades the stored refresh token now, as after a 401: for a request the
+    /// server turned away because the refresh token it named had been spent.
+    func refreshNow(signInID: UUID?, refresh: @escaping Refresh) async -> Outcome {
+        guard let stored = try? tokens.load() else { return .unreachable("the stored sign-in could not be read") }
+        return await afterUnauthorized(failedToken: stored.token, signInID: signInID, refresh: refresh)
     }
 
     private func earlyTradesAreHeld(for signInID: UUID?) -> Bool {

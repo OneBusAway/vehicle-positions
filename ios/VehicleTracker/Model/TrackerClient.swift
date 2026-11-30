@@ -46,6 +46,12 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         try decode([Vehicle].self, try await send("GET", "api/v1/vehicles"))
     }
 
+    func myTrips(limit: Int, offset: Int) async throws -> MyTripsPage {
+        let url = baseURL.appending(path: "api/v1/trips")
+            .appending(queryItems: [URLQueryItem(name: "limit", value: String(limit)), URLQueryItem(name: "offset", value: String(offset))])
+        return try decode(MyTripsPage.self, try await send("GET", url))
+    }
+
     func routes() async throws -> [RouteInfo] {
         try decode(RoutesResponse.self, try await send("GET", "api/v1/gtfs/routes")).routes
     }
@@ -63,12 +69,58 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         return try decode(StartTripResponse.self, try await send("POST", "api/v1/trips/start", body: body)).id
     }
 
-    func endTrip(id: Int64) async throws {
-        _ = try await send("POST", "api/v1/trips/end", body: try encode(EndTripRequest(tripID: id)))
+    /// A server from before `end_time` refuses it with a 400 that names it:
+    /// the end then goes again without it, and the trip ends when the server
+    /// hears, as it did before.
+    func endTrip(id: Int64, endedAt: Date?) async throws {
+        do {
+            _ = try await send("POST", "api/v1/trips/end", body: try encode(EndTripRequest(tripID: id, endTime: endedAt)))
+        } catch APIError.status(400, let message) where endedAt != nil && message.contains("end_time") {
+            _ = try await send("POST", "api/v1/trips/end", body: try encode(EndTripRequest(tripID: id)))
+        }
     }
 
     func postLocation(_ report: LocationReport) async throws {
         _ = try await send("POST", "api/v1/locations", body: try encode(report))
+    }
+
+    func postLocationHistory(_ request: LocationHistoryRequest) async throws {
+        _ = try await send("POST", "api/v1/locations/history", body: try encode(request))
+    }
+
+    func agency() async throws -> AgencyInfo {
+        try decode(AgencyInfo.self, try await send("GET", "api/v1/agency"))
+    }
+
+    /// `POST /api/v1/auth/password`, with this phone's refresh token, which
+    /// the server keeps good while it ends every other sign-in. The token is
+    /// read once no refresh is out, as one out may be spending it. A 409 says
+    /// it was spent on the way all the same, by a refresh for another request:
+    /// then a refresh, and the change once more with the new token.
+    func changePassword(current: String, new: String) async throws {
+        for attempt in 1...2 {
+            // With no refresh token this sign-in can't outlive the change, so
+            // it ends here as a 401's would.
+            guard let stored = try? tokens.load(),
+                  let refreshToken = await refreshTokenToSend(stored) else { throw APIError.status(401, message: "") }
+            let body = try encode(ChangePasswordRequest(currentPassword: current, newPassword: new, refreshToken: refreshToken))
+            do {
+                _ = try await send("POST", "api/v1/auth/password", body: body)
+                return
+            } catch APIError.status(409, let message) {
+                guard attempt == 1, let refresher else { throw APIError.status(409, message: message) }
+                switch await refresher.refreshNow(signInID: stored.signInID, refresh: { [self] in await refresh($0) }) {
+                case .retry: continue
+                case .refused: throw APIError.status(401, message: "")
+                case .unreachable(let reason): throw APIError.transport(reason)
+                }
+            }
+        }
+    }
+
+    private func refreshTokenToSend(_ stored: StoredToken) async -> String? {
+        guard let refresher else { return stored.refreshToken }
+        return await refresher.settledRefreshToken(signInID: stored.signInID)
     }
 
     /// `path` with `id` after it as one segment. A GTFS id can hold a "/",

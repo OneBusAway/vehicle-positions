@@ -7,6 +7,11 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
+import java.time.Duration
+import java.time.ZoneId
+import javax.inject.Qualifier
+import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,53 +19,66 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import org.onebusaway.vehicletracker.R
 import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.DataStoreDriverFlagsStore
+import org.onebusaway.vehicletracker.data.DataStoreLocationNoticeStore
+import org.onebusaway.vehicletracker.data.DataStoreTripSettingsStore
 import org.onebusaway.vehicletracker.data.DataStoreTripStateStore
 import org.onebusaway.vehicletracker.data.DataStoreVehiclePrefsStore
 import org.onebusaway.vehicletracker.data.DriverFlagsStore
 import org.onebusaway.vehicletracker.data.EncryptedSessionStore
 import org.onebusaway.vehicletracker.data.FileOfflineFixQueue
-import org.onebusaway.vehicletracker.data.OfflineFixQueue
 import org.onebusaway.vehicletracker.data.FileTripGeometryStore
-import org.onebusaway.vehicletracker.data.isDebuggable
-import org.onebusaway.vehicletracker.data.presetServerOf
+import org.onebusaway.vehicletracker.data.KeptTripEnds
 import org.onebusaway.vehicletracker.data.KeystoreCryptor
+import org.onebusaway.vehicletracker.data.LocationNoticeStore
 import org.onebusaway.vehicletracker.data.ManagedServerSource
+import org.onebusaway.vehicletracker.data.MyTripsRepository
+import org.onebusaway.vehicletracker.data.MyTripsSource
+import org.onebusaway.vehicletracker.data.OfflineFixQueue
+import org.onebusaway.vehicletracker.data.PasswordChanger
+import org.onebusaway.vehicletracker.data.PasswordRepository
+import org.onebusaway.vehicletracker.data.PrivacyPolicySource
 import org.onebusaway.vehicletracker.data.RestrictionsManagedServerSource
 import org.onebusaway.vehicletracker.data.SessionStore
+import org.onebusaway.vehicletracker.data.TrackerPrivacyPolicy
 import org.onebusaway.vehicletracker.data.TripGeometryStore
+import org.onebusaway.vehicletracker.data.TripRepository
+import org.onebusaway.vehicletracker.data.TripSettingsStore
 import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.VehiclePrefsStore
-import org.onebusaway.vehicletracker.data.driverFlagsDataStore
-import org.onebusaway.vehicletracker.data.sessionDataStore
-import org.onebusaway.vehicletracker.data.tripStateDataStore
-import org.onebusaway.vehicletracker.data.vehiclePrefsDataStore
 import org.onebusaway.vehicletracker.data.api.ApiFactory
 import org.onebusaway.vehicletracker.data.api.BoundApi
+import org.onebusaway.vehicletracker.data.api.RefreshTokens
 import org.onebusaway.vehicletracker.data.api.TokenRefresher
 import org.onebusaway.vehicletracker.data.api.TrackerApi
 import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
+import org.onebusaway.vehicletracker.data.driverFlagsDataStore
+import org.onebusaway.vehicletracker.data.isDebuggable
+import org.onebusaway.vehicletracker.data.locationNoticeDataStore
 import org.onebusaway.vehicletracker.data.map.MapFileDownloader
 import org.onebusaway.vehicletracker.data.map.MapFileFetcher
 import org.onebusaway.vehicletracker.data.map.MapFileSource
 import org.onebusaway.vehicletracker.data.map.MapFileStore
 import org.onebusaway.vehicletracker.data.map.MapRepository
 import org.onebusaway.vehicletracker.data.map.MapServer
+import org.onebusaway.vehicletracker.data.map.OfflineMapSource
 import org.onebusaway.vehicletracker.data.map.TrackerMapServer
+import org.onebusaway.vehicletracker.data.presetServerOf
+import org.onebusaway.vehicletracker.data.sessionDataStore
+import org.onebusaway.vehicletracker.data.tripSettingsDataStore
+import org.onebusaway.vehicletracker.data.tripStateDataStore
+import org.onebusaway.vehicletracker.data.vehiclePrefsDataStore
 import org.onebusaway.vehicletracker.service.RestartTracking
 import org.onebusaway.vehicletracker.service.ResumeNotifier
 import org.onebusaway.vehicletracker.service.ServiceController
-import org.onebusaway.vehicletracker.R
 import org.onebusaway.vehicletracker.service.ServiceControllerImpl
 import org.onebusaway.vehicletracker.service.TrackingNotification
 import org.onebusaway.vehicletracker.service.appInFront
 import org.onebusaway.vehicletracker.service.canReportInBackground
-import java.io.File
-import java.time.Duration
-import java.time.ZoneId
-import javax.inject.Qualifier
-import javax.inject.Singleton
+import org.onebusaway.vehicletracker.ui.theme.ThemeController
+import org.onebusaway.vehicletracker.ui.theme.themeController
 
 /** Qualifies the injected `() -> Long` clock lambda (epoch seconds) so the binding is unambiguous. */
 @Qualifier
@@ -121,6 +139,9 @@ class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, c
     }
 
     val apiFactory: ApiFactory = ApiFactory(refresher) { token ?: storedToken() }
+
+    /** For a request that names the refresh token in its body, as the password change does. */
+    val refreshTokens: RefreshTokens get() = refresher
 
     init {
         sessionStore.session
@@ -206,8 +227,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideTripStateStore(@ApplicationContext context: Context, zone: ZoneId): TripStateStore =
-        DataStoreTripStateStore(context.tripStateDataStore, zone)
+    fun provideTripStateStore(@ApplicationContext context: Context, zone: ZoneId, @EpochSecondsClock clock: () -> Long): TripStateStore =
+        DataStoreTripStateStore(context.tripStateDataStore, zone, clock)
 
     @Provides
     @Singleton
@@ -223,6 +244,16 @@ object AppModule {
     @Singleton
     fun provideVehiclePrefsStore(@ApplicationContext context: Context): VehiclePrefsStore =
         DataStoreVehiclePrefsStore(context.vehiclePrefsDataStore)
+
+    @Provides
+    @Singleton
+    fun provideTripSettingsStore(@ApplicationContext context: Context): TripSettingsStore =
+        DataStoreTripSettingsStore(context.tripSettingsDataStore)
+
+    @Provides
+    @Singleton
+    fun provideLocationNoticeStore(@ApplicationContext context: Context): LocationNoticeStore =
+        DataStoreLocationNoticeStore(context.locationNoticeDataStore)
 
     @Provides
     @Singleton
@@ -260,6 +291,18 @@ object AppModule {
     @Singleton
     fun provideApiFactory(holder: ApiHolder): ApiFactory = holder.apiFactory
 
+    @Provides
+    fun provideRefreshTokens(holder: ApiHolder): RefreshTokens = holder.refreshTokens
+
+    @Provides
+    fun providePasswordChanger(repository: PasswordRepository): PasswordChanger = repository
+
+    @Provides
+    fun provideMyTripsSource(repository: MyTripsRepository): MyTripsSource = repository
+
+    @Provides
+    fun provideKeptTripEnds(trips: TripRepository): KeptTripEnds = KeptTripEnds(trips::sendUnconfirmedEnds)
+
     /**
      * A lazy accessor for repositories (`VehicleRepository`, `TripRepository`) that must not
      * eagerly resolve [TrackerApi] at Hilt-graph-construction time — [ApiHolder.api] can throw
@@ -285,7 +328,13 @@ object AppModule {
     fun provideMapServer(holder: ApiHolder): MapServer = TrackerMapServer(holder::boundApi)
 
     @Provides
+    fun providePrivacyPolicySource(holder: ApiHolder): PrivacyPolicySource = TrackerPrivacyPolicy(holder::boundApi)
+
+    @Provides
     fun provideMapFileSource(repository: MapRepository): MapFileSource = repository
+
+    @Provides
+    fun provideOfflineMapSource(repository: MapRepository): OfflineMapSource = repository
 
     @Provides
     @EpochSecondsClock
@@ -316,6 +365,9 @@ object AppModule {
             cancelTripNotifications = { TrackingNotification(context).cancel() },
             postResume = { TrackingNotification(context).postResumeIfPermitted() },
         )
+
+    @Provides
+    fun provideThemeController(@ApplicationContext context: Context): ThemeController = themeController(context)
 
     @Provides
     fun provideRestartTracking(

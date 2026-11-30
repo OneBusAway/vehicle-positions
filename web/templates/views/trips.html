@@ -29,12 +29,12 @@
           <td class="nowrap"><a class="row-link" href="/admin/trips/{{.ID}}"><span class="hide-phone">Trip {{.ID}}</span><span class="only-phone">{{.VehicleLabel}}</span></a><span class="sub">{{.GtfsTripID}}</span></td>
           <td class="hide-phone nowrap">{{.VehicleLabel}}</td>
           <td class="hide-md nowrap" data-label="Driver">{{.DriverName}}</td>
-          <td class="nowrap"><span class="route-to">{{template "route-badge" .Route}}{{with .Headsign}}<span>to {{.}}</span>{{end}}</span></td>
+          <td class="nowrap"><span class="route-to">{{if .Route.Name}}<span data-travel="mark">{{template "route-badge" .Route}}</span>{{end}}{{with .Headsign}}<span>to {{.}}</span>{{end}}</span></td>
           <td class="nowrap" data-label="Started">{{.StartClock}}<span class="sub hide-phone">{{.StartDay}}</span><span class="only-phone">, {{.StartDay}}, {{if .EndClock}}ended {{.EndClock}}{{else}}{{.Duration}}{{end}}</span></td>
           <td class="hide-phone hide-md nowrap">{{if .EndClock}}{{.EndClock}}<span class="sub">{{.Duration}}</span>{{else}}<span class="muted">{{.Duration}}</span>{{end}}</td>
           <td class="c-side nowrap">{{if .Active}}<span class="pill pill-ok">Running</span>{{with index $.Lateness .ID}}<span class="sub">{{if eq .Tone "on-time"}}On time {{.Signed}}{{else}}<span class="tone-{{.Tone}}">{{.Text}}</span>{{end}}</span>{{end}}{{else if eq .Status "completed"}}<span class="muted">Completed</span>{{else}}<span class="muted">{{.Status}}</span>{{end}}</td>
           <td class="c-actions"><div class="actions">
-            {{if .Active}}<form method="post" action="/admin/trips/{{.ID}}/end" data-confirm="End this trip?" data-confirm-text="Do this only when the driver's phone cannot end it. The driver can then start a new trip." data-confirm-ok="End trip"><button class="btn btn-sm btn-plain" type="submit">End trip</button></form>{{end}}
+            {{if and .Active (not $.Shell.ReadOnly)}}<form method="post" action="/admin/trips/{{.ID}}/end" data-confirm="End this trip?" data-confirm-text="Do this only when the driver's phone cannot end it. The driver can then start a new trip." data-confirm-ok="End trip"><button class="btn btn-sm btn-plain" type="submit">End trip</button></form>{{end}}
             <a class="icon-btn" href="/admin/trips/{{.ID}}" aria-label="Open trip {{.ID}}">{{template "icon" "chevron_right"}}</a>
           </div></td>
         </tr>

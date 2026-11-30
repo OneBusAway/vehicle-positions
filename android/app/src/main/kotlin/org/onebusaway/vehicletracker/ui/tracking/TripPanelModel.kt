@@ -59,7 +59,8 @@ internal enum class Reporting {
 internal fun reporting(problem: TrackingProblem): Reporting = when (problem) {
     TrackingProblem.NONE -> Reporting.REPORTING
     // The server refuses the reports of a phone whose clock is wrong, so they reach no rider either.
-    TrackingProblem.NO_NETWORK, TrackingProblem.CLOCK_SKEW, TrackingProblem.REPORTS_REFUSED -> Reporting.NOT_REPORTING
+    // A server error keeps them out of the feed too.
+    TrackingProblem.NO_NETWORK, TrackingProblem.CLOCK_SKEW, TrackingProblem.REPORTS_REFUSED, TrackingProblem.SERVER_ERROR -> Reporting.NOT_REPORTING
     TrackingProblem.NO_GPS -> Reporting.NO_GPS
     TrackingProblem.AUTH_EXPIRED -> Reporting.STOPPED
 }
@@ -73,9 +74,12 @@ internal sealed interface StreetMap {
     data object Unusable : StreetMap
 }
 
-/** Null hides the row: with no street map, the agency has none or the server has not been asked yet. */
+/**
+ * Null hides the row: with no street map, the agency has none, the server has not been asked yet, or the driver deleted
+ * it in Settings.
+ */
 internal fun streetMap(state: MapFileState): StreetMap? = when (state) {
-    MapFileState.None -> null
+    MapFileState.None, MapFileState.Deleted -> null
     is MapFileState.Downloading -> StreetMap.Downloading(downloadPercent(state.bytes, state.total))
     is MapFileState.Ready -> StreetMap.Ready
     is MapFileState.Failed -> when (state.reason) {

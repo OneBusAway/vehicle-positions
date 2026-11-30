@@ -88,8 +88,9 @@ class RepositoriesTest {
     }
 
     // A backlog job that ran while nobody was signed in to the queue's account gave up, and nothing else would bring it
-    // back until another fix was queued.
-    @Test fun `signing in schedules the backlog upload when the queue holds that driver's fixes`() = runTest {
+    // back until another fix was queued. One the server kept refusing once the session was over waits longer each time,
+    // in the end for hours, and is put back to no wait.
+    @Test fun `signing in uploads that driver's queued fixes at once, whatever a waiting job's wait`() = runTest {
         val server = MockWebServer().apply { start() }
         repeat(3) { server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}""")) }
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid email or password"}"""))
@@ -99,19 +100,19 @@ class RepositoriesTest {
         val url = server.url("/").toString()
 
         repo.login(url, "a@example.com", "pw")
-        assertEquals("nothing queued", 0, scheduler.scheduled)
+        assertEquals("nothing queued", 0, scheduler.scheduledAfresh)
 
         queue.add(queuedFix("bus-1"))
         repo.login(url, " A@example.com", "pw")
-        assertEquals("the same driver, with fixes queued", 1, scheduler.scheduled)
-        assertEquals("a waiting or running job is left as it is", 0, scheduler.scheduledAfresh)
+        assertEquals("the same driver, with fixes queued", 1, scheduler.scheduledAfresh)
 
         repo.login(url, "b@example.com", "pw")
-        assertEquals("another driver: the fixes were dropped", 1, scheduler.scheduled)
+        assertEquals("another driver: the fixes were dropped", 1, scheduler.scheduledAfresh)
 
         queue.add(queuedFix("bus-1"))
         assertTrue(repo.login(url, "b@example.com", "bad").isFailure)
-        assertEquals("a sign-in that failed", 1, scheduler.scheduled)
+        assertEquals("a sign-in that failed", 1, scheduler.scheduledAfresh)
+        assertEquals("never leaving a wait in place", 0, scheduler.scheduled)
         server.shutdown()
     }
 
@@ -129,7 +130,7 @@ class RepositoriesTest {
 
         assertTrue(result.isSuccess)
         assertEquals("jwt", sessions.session.first().token)
-        assertEquals(0, scheduler.scheduled)
+        assertEquals(0, scheduler.scheduled + scheduler.scheduledAfresh)
         server.shutdown()
     }
 
@@ -228,6 +229,48 @@ class RepositoriesTest {
         val result = repo.login(server.url("/").toString(), "d@example.com", "bad")
 
         assertTrue(result.exceptionOrNull() is ApiError.Unauthorized)
+        server.shutdown()
+    }
+
+    // The server signs a viewer in, for its admin site, and refuses it every driver call after.
+    @Test fun `a viewer's sign-in is refused, and nothing on the phone changes`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"${jwtFor("9", role = "viewer")}","refresh_token":"r9","expires_in":900}"""))
+        val url = server.url("/").toString()
+        // The last driver's session, ended, with their trip still open on another server and their fixes queued.
+        val before = Session("https://old.example.org/", null, null, email = "d@example.com")
+        val sessions = FakeSessionStore().apply { state.value = before }
+        val trip = ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, "driver-a", "https://old.example.org/", OccupancyStatus.FULL)
+        val trips = FakeTripStateStore().apply { tripState.value = trip }
+        val queue = FakeOfflineFixQueue().apply {
+            claimFor(offlineQueueAccount("https://old.example.org/", "d@example.com"))
+            add(queuedFix("bus-1"))
+        }
+        val scheduler = FakeBacklogUploadScheduler()
+        val repo = AuthRepository(sessions, trips, ApiFactory { null }, noLogout, queue, scheduler, clock = { 0L })
+
+        val result = repo.login(url, "viewer@example.com", "pw")
+
+        assertTrue("expected ViewerAccount, got ${result.exceptionOrNull()}", result.exceptionOrNull() is ApiError.ViewerAccount)
+        assertEquals(before, sessions.session.first())
+        assertEquals(trip, trips.activeTrip.first())
+        assertEquals(1, queue.queued.size)
+        assertEquals(0, scheduler.scheduled)
+        server.shutdown()
+    }
+
+    @Test fun `a driver's and an admin's sign-in are kept`() = runTest {
+        val server = MockWebServer().apply { start() }
+        val url = server.url("/").toString()
+        val sessions = FakeSessionStore()
+        val repo = AuthRepository(sessions, FakeTripStateStore(), ApiFactory { null }, noLogout, FakeOfflineFixQueue(), FakeBacklogUploadScheduler(), clock = { 0L })
+
+        for (role in listOf("driver", "admin")) {
+            val token = jwtFor("1", role)
+            server.enqueue(MockResponse().setBody("""{"access_token":"$token","refresh_token":"r","expires_in":900}"""))
+            assertTrue(role, repo.login(url, "$role@example.com", "pw").isSuccess)
+            assertEquals(role, token, sessions.session.first().token)
+        }
         server.shutdown()
     }
 
@@ -342,6 +385,81 @@ class RepositoriesTest {
 
         assertTrue(repo.end(7L).isFailure)
         assertEquals(7L, store.activeTrip.first()?.tripDbId)
+        server.shutdown()
+    }
+
+    /** What [server]'s next request sent as `end_time`, or null when it sent none. */
+    private fun sentEndTime(server: MockWebServer): String? =
+        Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject["end_time"]?.jsonPrimitive?.content
+
+    @Test fun `trip end with a connection sends no end time, as the server's now is right`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore()
+        store.saveActiveTrip(ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L))
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), FakeSessionStore(), clock = { 0L })
+
+        assertTrue(repo.end(7L).isSuccess)
+
+        assertEquals(1, server.requestCount)
+        assertNull(sentEndTime(server))
+        server.shutdown()
+    }
+
+    @Test fun `a trip ended on this phone is sent with when the driver ended it`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(1, server.requestCount)
+        assertEquals("2026-09-21T14:13:20Z", sentEndTime(server))
+        assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
+        server.shutdown()
+    }
+
+    @Test fun `an end kept before its time was kept goes without one`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2")) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(1, server.requestCount)
+        assertNull(sentEndTime(server))
+        server.shutdown()
+    }
+
+    // A server from before end_time (#719) refuses the field it doesn't know.
+    @Test fun `a server that can't take the end time gets the end again without it`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"invalid JSON: json: unknown field \"end_time\""}"""))
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(2, server.requestCount)
+        assertEquals("2026-09-21T14:13:20Z", sentEndTime(server))
+        assertNull("sent again without it", sentEndTime(server))
+        assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
+        server.shutdown()
+    }
+
+    @Test fun `a 400 about something else is not sent again, and the end is kept`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"trip_id is required and must be positive"}"""))
+        val store = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)) }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertEquals(ApiError.PreviousTripNotEnded, repo.sendUnconfirmedEnds().exceptionOrNull())
+
+        assertEquals(1, server.requestCount)
+        assertEquals(listOf(UnconfirmedEnd(7L, "2", 1_790_000_000L)), store.unconfirmedEnds.first())
         server.shutdown()
     }
 
@@ -765,12 +883,32 @@ class RepositoriesTest {
 
     @Test fun `vehicle repository returns failure instead of throwing when session has no server url`() = runTest {
         val holder = ApiHolder(FakeSessionStore(), CoroutineScope(Job().apply { cancel() }), clock = { 0L })
-        val repo = VehicleRepository(TrackerApiProvider(holder::api))
+        val repo = VehicleRepository(TrackerApiProvider(holder::api), FakeSessionStore())
 
         val result = repo.myVehicles()
 
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is ApiError.Other)
+    }
+
+    // A viewer's session stored before Sign in refused them, or a driver's account made a viewer since: the driver API
+    // refuses it with the 403 a rider token gets.
+    @Test fun `the vehicle list's 403 is a viewer's only when the token says so`() = runTest {
+        val server = MockWebServer().apply { start() }
+        val url = server.url("/").toString()
+        suspend fun vehiclesAs(token: String): Throwable? {
+            val sessions = FakeSessionStore().apply { state.value = Session(url, token, 0L) }
+            return VehicleRepository(TrackerApiProvider { ApiFactory { token }.create(url) }, sessions).myVehicles().exceptionOrNull()
+        }
+
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"forbidden"}"""))
+        assertEquals(ApiError.ViewerAccount, vehiclesAs(jwtFor("9", role = "viewer")))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"forbidden"}"""))
+        assertEquals("a driver's 403 reads as it did", ApiError.NotAssigned, vehiclesAs(jwtFor("2")))
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertTrue("a viewer's other failure is not about the account", vehiclesAs(jwtFor("9", role = "viewer")) is ApiError.Other)
+        assertEquals(3, server.requestCount)
+        server.shutdown()
     }
 
     @Test fun `trip repository returns failure instead of throwing when session has no server url`() = runTest {

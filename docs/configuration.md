@@ -55,11 +55,11 @@ be a URL the container can download.
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `PORT` | `8080` | Optional | TCP port to listen on. The server binds `:$PORT`. |
-| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable` | Recommended in production | PostgreSQL connection string, used for both the connection pool and the migrations run at startup. A database that cannot be reached, or a migration that fails, **refuses to start**. |
+| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable` | Recommended in production | PostgreSQL connection URL, used for both the connection pool and the migrations run at startup. It starts with `postgres://` or `postgresql://`, with any special character in the user name and password percent-encoded, and any `@` after the host (`%40`). Any other value, a database that cannot be reached, or a migration that fails, **refuses to start**. |
 | `JWT_SECRET` | — | **Required** | HMAC-SHA256 signing key for driver, admin and rider tokens. The server **refuses to start** when it is unset or shorter than 32 bytes. |
 | `ACCESS_TOKEN_TTL` | `15m` | Optional | How long an API access token stays valid. Clients renew with `POST /api/v1/auth/refresh` before it elapses; the value is returned as `expires_in` on login and refresh. Both driver apps refresh, and so does the simulator. App builds from before [#205](https://github.com/OneBusAway/vehicle-positions/pull/205) (Android) and [#210](https://github.com/OneBusAway/vehicle-positions/pull/210) (iOS) cannot: they stop reporting 15 minutes after the driver signs in, until the driver signs in again. Update the apps first, or set it to `24h` until they are. Unparseable: warn and default. **A non-positive value refuses to start** — it would issue tokens that are already expired. Does not affect the admin UI's browser session, which is fixed at 24 hours. |
 | `REFRESH_TOKEN_TTL` | `168h` | Optional | How long a refresh token stays valid (7 days). Each refresh consumes the token presented and issues a replacement with a fresh window. Unparseable: warn and default. **A value not longer than `ACCESS_TOKEN_TTL` refuses to start** — a refresh token that expires first has nothing to renew. |
-| `REFRESH_TOKEN_PRUNE_INTERVAL` | `1h` | Optional | How often expired rows are deleted from `refresh_tokens`; the first pass runs one interval after startup. Unlike `LOCATION_RETENTION_PERIOD` this is on by default: a token past its `expires_at` is already rejected by `POST /api/v1/auth/refresh`, so deleting it removes nothing a client or operator can use. Consumed tokens are kept until they expire, so a replayed one is still logged as reuse. There is no separate retention setting — `REFRESH_TOKEN_TTL` already decides when each row expires. Unparseable: warn and default. A value that parses to zero or a negative duration logs an `ERROR` and leaves pruning **off**; the server still starts. |
+| `REFRESH_TOKEN_PRUNE_INTERVAL` | `1h` | Optional | How often expired rows are deleted from `refresh_tokens` and `revoked_tokens`; the first pass runs one interval after startup. Unlike `LOCATION_RETENTION_PERIOD` this is on by default: a token past its `expires_at` is already rejected by `POST /api/v1/auth/refresh`, so deleting it removes nothing a client or operator can use. Consumed tokens are kept until they expire, so a replayed one is still logged as reuse. A logout's row in `revoked_tokens` is deleted an hour after its token expired: from then the token is refused whether or not it was revoked. There is no separate retention setting — each token's lifetime already decides when its row expires. Unparseable: warn and default. A value that parses to zero or a negative duration logs an `ERROR` and leaves pruning **off**; the server still starts. |
 | `STALENESS_THRESHOLD` | `5m` | Optional | How long a vehicle stays in the GTFS-RT feed after its last report. Also the window used to seed the tracker from the database at startup, and what the admin UI calls a stale vehicle. Unparseable: warn and default. **A value that parses to zero or a negative duration panics** — the tracker rejects a non-positive window rather than dropping every vehicle. |
 | `READ_TIMEOUT` | `15s` | Optional | `http.Server.ReadTimeout` — the deadline for reading an entire request, headers and body. Warn and default. |
 | `WRITE_TIMEOUT` | `15s` | Optional | `http.Server.WriteTimeout` — the deadline for writing the response. Warn and default. |
@@ -90,6 +90,14 @@ hosting one. Unset, the app draws the route on a plain background.
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `MAP_PMTILES_URL` | unset | Optional | `http` or `https` URL of the PMTiles map file, handed as is to drivers at `GET /api/v1/map`. When it is unset, empty or only whitespace, `pmtiles_url` is `null`. A value that is not an `http` or `https` URL with a host, or that carries a username or password (the URL goes to every driver's phone), **refuses to start**; the check runs before the database is opened. Plain `http` starts with a `WARN`: Android blocks cleartext downloads in release builds, so use `https` in production. |
+
+## Driver app privacy policy
+
+Optional. A link in the driver apps' Settings to the agency's own privacy policy.
+
+| Variable | Default | Status | Purpose |
+|---|---|---|---|
+| `PRIVACY_POLICY_URL` | unset | Optional | `https` URL of the agency's privacy policy, handed as is to drivers at `GET /api/v1/agency` for the app to open in the phone's browser. When it is unset, empty or only whitespace, `privacy_policy_url` is `null` and the app shows no link. A value that is not an `https` URL with a host, or that carries a username or password (the URL goes to every driver's phone), **refuses to start**; the check runs before the database is opened. |
 
 ## Admin UI and first-admin bootstrap
 
@@ -207,7 +215,7 @@ its own accuracy is left out of reports too.
 
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
-| `TRUST_PROXY_HEADERS` | `false` | Required behind a reverse proxy | Trust `X-Forwarded-For` and `X-Forwarded-Proto`. Controls which address the per-IP rate limiters bucket on, whether the admin session cookie is marked `Secure`, and the client IP recorded for rider requests. Unparseable: warn and default. |
+| `TRUST_PROXY_HEADERS` | `false` | Required behind a reverse proxy | Trust `X-Forwarded-For` and `X-Forwarded-Proto`. Controls which address the per-IP rate limiters bucket on, whether the admin session cookie is marked `Secure`, the client IP recorded for rider requests, and the address the audit log records for each admin change, sign-in, failed sign-in and sign-out. Unparseable: warn and default. |
 | `FEED_AUTH_ENABLED` | `false` | Optional | Require an `X-API-Key` header on `GET /gtfs-rt/vehicle-positions` and `GET /gtfs-rt/trip-updates`. Unlike every other boolean here, an unparseable value **refuses to start** rather than warning and defaulting: `strconv.ParseBool` rejects `yes` and `on`, and falling back to `false` would leave the feed public while the operator believes it is locked. Checked before the database is opened, so a typo fails immediately. |
 
 ## Prometheus metrics
@@ -238,6 +246,22 @@ are under *Data Retention & Privacy* in the [README](../README.md).
 An interval longer than the retention period is allowed — points then outlive
 the period by up to one interval, and the server logs a `WARN` saying so.
 
+## Audit log retention
+
+Off by default, as location retention is: every row of the admin's **Audit
+log** is kept until an agency sets a period. The rows name the admins who made
+changes and the admins and viewers who signed in or out, with the addresses
+they did it from, and the addresses that failed to sign in to their accounts.
+A script that signs in as an admin or a viewer adds a row each time, so one
+that runs often should renew its token with `POST /api/v1/auth/refresh`
+instead. Someone guessing at an account's password adds at most two rows every
+ten minutes for each address they guess from on the admin site, and the same
+again through the API.
+
+| Variable | Default | Status | Purpose |
+|---|---|---|---|
+| `AUDIT_LOG_RETENTION_PERIOD` | `0` | Optional | How long to keep rows in `audit_log`, which the **Audit log** page and `GET /api/v1/admin/audit` read, measured from when each row was written. **`0` means keep forever**, not "keep nothing". A positive duration deletes older rows every hour, the first time an hour after startup; that interval is not configurable. Unparseable: warn and keep everything. A negative duration logs an `ERROR` and keeps everything; the server still starts. |
+
 ## Rider mode
 
 Off by default. The narrative introduction — what rider mode does, the API, and
@@ -249,7 +273,7 @@ verified against the schedule configured under [GTFS schedule](#gtfs-schedule).
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `RIDER_MODE_ENABLED` | `false` | Optional | Register the rider routes, start the engine, and merge rider positions into the feed. When off, rider routes are not registered at all. Unparseable: warn and default. |
-| `TRUSTED_GTFS_RT_URLS` | empty | Optional | Comma-separated external GTFS-RT VehiclePositions feeds used to corroborate rider reports. Surrounding spaces and empty entries are dropped, so a trailing comma is not a feed. URLs are not validated at startup: an unreachable one fails per poll, is recorded in the feed health, and leaves that feed's last-known entities in place. The server's own driver-reported positions are always trusted; with no external feed, a trip no driver reports has corroboration `unavailable`. |
+| `TRUSTED_GTFS_RT_URLS` | empty | Optional | Comma-separated external GTFS-RT VehiclePositions feeds used to corroborate rider reports. Surrounding spaces and empty entries are dropped, so a trailing comma is not a feed. URLs are not validated at startup: an unreachable one fails per poll, is recorded in the feed health, and leaves that feed's last-known entities in place. The server's own driver-reported positions are always trusted; with no external feed, a trip no driver reports has corroboration `unavailable`. The Rider mode page, `GET /api/v1/admin/rider/status` and the server's log show each feed's URL, and `GTFS_STATIC_URL`, without its user name, password, query string and fragment, so a key there stays out of all three; one in the path does not. |
 | `TRUSTED_FEED_POLL` | `30s` | Optional | How often each trusted feed is polled. Must be positive; zero, negative or unparseable warns and defaults. |
 | `TRUSTED_FEED_MAX_AGE` | `5m` | Optional | Trusted entities older than this are dropped from the snapshot. Must be positive; zero, negative or unparseable warns and defaults. |
 | `RIDER_JWT_TTL` | `8760h` | Optional | Rider token lifetime (one year by default). Must be positive; zero, negative or unparseable warns and defaults. |

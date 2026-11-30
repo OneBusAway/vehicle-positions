@@ -104,8 +104,9 @@ func (f *TrustedFeed) pollOne(ctx context.Context, feed *feedState) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err != nil {
+		err = withoutURL(err)
 		feed.lastError = err.Error()
-		slog.Warn("rider: trusted feed poll failed, keeping the previous vehicles", "url", feed.url, "error", err)
+		slog.Warn("rider: trusted feed poll failed, keeping the previous vehicles", "url", ShownFeedURL(feed.url), "error", err)
 		return
 	}
 	feed.lastError = ""

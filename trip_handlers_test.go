@@ -32,13 +32,17 @@ func (m *mockTripStarter) StartTrip(ctx context.Context, userID int64, vehicleID
 	return m.trip, nil
 }
 
-// mockTripEnder implements TripEnder for tests.
+// mockTripEnder implements TripEnder for tests, keeping the end time it was given.
 type mockTripEnder struct {
 	vehicleID string
 	err       error
+	calls     int
+	endTime   *time.Time
 }
 
-func (m *mockTripEnder) EndTrip(ctx context.Context, tripID, userID int64) (string, error) {
+func (m *mockTripEnder) EndTrip(ctx context.Context, tripID, userID int64, endTime *time.Time) (string, error) {
+	m.calls++
+	m.endTime = endTime
 	return m.vehicleID, m.err
 }
 
@@ -211,6 +215,64 @@ func TestHandleEndTrip_Validation(t *testing.T) {
 	}
 }
 
+// The phone sends the time the driver ended the trip, so an end sent later
+// still says when the trip ended.
+func TestHandleEndTrip_PassesTheEndTimeToTheStore(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want *time.Time
+	}{
+		{"a time with an offset", `{"trip_id":1,"end_time":"2026-11-28T21:30:00+03:00"}`, ptrTo(time.Date(2026, 11, 28, 18, 30, 0, 0, time.UTC))},
+		{"a time with fractional seconds", `{"trip_id":1,"end_time":"2026-11-28T18:30:00.25Z"}`, ptrTo(time.Date(2026, 11, 28, 18, 30, 0, 250_000_000, time.UTC))},
+		{"no end_time", `{"trip_id":1}`, nil},
+		{"a null end_time", `{"trip_id":1,"end_time":null}`, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &mockTripEnder{}
+			handler := handleEndTrip(store, NewTracker(5*time.Minute))
+
+			w := tripRawRequest(t, handler, "42", []byte(tc.body))
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Equal(t, 1, store.calls)
+			if tc.want == nil {
+				assert.Nil(t, store.endTime)
+				return
+			}
+			require.NotNil(t, store.endTime)
+			assert.True(t, tc.want.Equal(*store.endTime), "got %s, want %s", store.endTime, tc.want)
+		})
+	}
+}
+
+func TestHandleEndTrip_RejectsAnEndTimeItCannotRead(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		errContains string
+	}{
+		{"words", `{"trip_id":1,"end_time":"yesterday"}`, "end_time must be an RFC 3339 time"},
+		{"a space for the T", `{"trip_id":1,"end_time":"2026-11-28 18:30:00Z"}`, "end_time must be an RFC 3339 time"},
+		{"no offset", `{"trip_id":1,"end_time":"2026-11-28T18:30:00"}`, "end_time must be an RFC 3339 time"},
+		{"empty", `{"trip_id":1,"end_time":""}`, "end_time must be an RFC 3339 time"},
+		{"unix seconds", `{"trip_id":1,"end_time":1764354600}`, `field "end_time" has invalid type`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &mockTripEnder{}
+			handler := handleEndTrip(store, NewTracker(5*time.Minute))
+
+			w := tripRawRequest(t, handler, "42", []byte(tc.body))
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, decodeError(t, w), tc.errContains)
+			assert.Zero(t, store.calls, "a trip is not ended with a time that could not be read")
+		})
+	}
+}
+
 func TestHandleEndTrip_MissingClaims(t *testing.T) {
 	store := &mockTripEnder{}
 	handler := handleEndTrip(store, NewTracker(5*time.Minute))
@@ -337,7 +399,7 @@ func TestHandleStartTrip_RequestBodyTooLarge(t *testing.T) {
 	store := &mockTripStarter{}
 	handler := handleStartTrip(store, nil, newTestTracker(t))
 
-	largeBody := `{"vehicle_id":"` + strings.Repeat("a", 2048) + `"}`
+	largeBody := `{"vehicle_id":"` + strings.Repeat("a", 4<<10) + `"}`
 	w := tripRawRequest(t, handler, "42", []byte(largeBody))
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
@@ -402,6 +464,39 @@ func TestHandleStartTrip_GtfsTripIDTooLong(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, decodeError(t, w), "gtfs_trip_id must be at most 100 characters")
+}
+
+// TestHandleStartTrip_IDLengthIsCharacters: both ids are held to 100
+// characters, however many bytes each takes, and the longest fit in the body
+// even in the longest form JSON has for a character.
+func TestHandleStartTrip_IDLengthIsCharacters(t *testing.T) {
+	const escaped = `\ud83d\ude8c`
+	tests := []struct {
+		name  string
+		route string
+		trip  string
+		want  string
+	}{
+		{"ids as long as they may be in Devanagari", strings.Repeat("ब", 100), strings.Repeat("ब", 100), ""},
+		{"ids as long as they may be, escaped", strings.Repeat(escaped, 100), strings.Repeat(escaped, 100), ""},
+		{"a route id too long in Devanagari", strings.Repeat("ब", 101), "t1", "route_id must be at most 100 characters"},
+		{"a trip id too long in Devanagari", "r1", strings.Repeat("ब", 101), "gtfs_trip_id must be at most 100 characters"},
+		{"a trip id too long, escaped", "r1", strings.Repeat(escaped, 101), "gtfs_trip_id must be at most 100 characters"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := handleStartTrip(&mockTripStarter{trip: &TripResponse{ID: 1}}, nil, newTestTracker(t))
+			body := `{"vehicle_id":"` + strings.Repeat("v", maxVehicleIDLength) + `","route_id":"` + tt.route + `","gtfs_trip_id":"` + tt.trip + `"}`
+			w := tripRawRequest(t, handler, "42", []byte(body))
+
+			if tt.want != "" {
+				assert.Equal(t, http.StatusBadRequest, w.Code)
+				assert.Equal(t, tt.want, decodeError(t, w))
+				return
+			}
+			assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		})
+	}
 }
 
 func TestHandleStartTrip_InternalServerError(t *testing.T) {

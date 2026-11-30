@@ -77,7 +77,10 @@ type apiKeyPageStore interface {
 // adminUI owns the parsed templates and dependencies for all admin pages.
 type adminUI struct {
 	tmpl           *embeddedTemplates
+	static         *staticAssets
 	users          UserFetcher
+	signIns        SignInRecorder
+	failedSignIns  FailedSignInNoter
 	tracker        *Tracker
 	alerts         *alertWatcher
 	clearedAlerts  ClearedAlertLister
@@ -99,6 +102,7 @@ type adminUI struct {
 	assignments    assignmentManager
 	importer       CSVImporter
 	apiKeys        apiKeyPageStore
+	auditLog       AuditLogLister
 	rider          riderPageSource
 	rides          RideLister
 	rideDays       RideDayCounter
@@ -115,13 +119,20 @@ type adminUI struct {
 // trips, and vehicle dependencies (it implements appStore, a superset of all
 // of them).
 func newAdminUI(store appStore, tracker *Tracker, alerts *alertWatcher, reports *serviceReporter, health *feedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
-	tmpl, err := loadTemplates()
+	static, err := embeddedStatic()
+	if err != nil {
+		return nil, err
+	}
+	tmpl, err := loadTemplates(static)
 	if err != nil {
 		return nil, err
 	}
 	return &adminUI{
 		tmpl:           tmpl,
+		static:         static,
 		users:          store,
+		signIns:        store,
+		failedSignIns:  store,
 		tracker:        tracker,
 		alerts:         alerts,
 		clearedAlerts:  store,
@@ -142,6 +153,7 @@ func newAdminUI(store appStore, tracker *Tracker, alerts *alertWatcher, reports 
 		assignments:    store,
 		importer:       store,
 		apiKeys:        store,
+		auditLog:       store,
 		rider:          riderOff{},
 		rides:          store,
 		rideDays:       store,
@@ -157,9 +169,10 @@ func newAdminUI(store appStore, tracker *Tracker, alerts *alertWatcher, reports 
 // static assets — that's the caller's responsibility (main's handler
 // construction), keeping this function focused on admin routes only.
 func registerAdminUI(mux *http.ServeMux, ui *adminUI) {
-	// Every page behind the guard answers a bare error with the error page.
-	guard := requireAdminPage(ui.jwtSecret, ui.tokenChecker)
-	protect := func(next http.Handler) http.Handler { return guard(ui.errorPages(next)) }
+	// Every page behind the guard answers a bare error with the error page,
+	// and so does the guard when it refuses a viewer's form post.
+	guard := requireAdminPage(ui.jwtSecret, ui.tokenChecker, ui.cfg.trustProxy)
+	protect := func(next http.Handler) http.Handler { return ui.errorPages(guard(next)) }
 
 	mux.HandleFunc("GET /admin/login", ui.loginPage)
 	mux.HandleFunc("POST /admin/login", ui.loginSubmit)
@@ -200,6 +213,7 @@ func registerAdminUI(mux *http.ServeMux, ui *adminUI) {
 	mux.Handle("GET /admin/api-keys", protect(http.HandlerFunc(ui.apiKeysPage)))
 	mux.Handle("POST /admin/api-keys", protect(http.HandlerFunc(ui.apiKeyCreate)))
 	mux.Handle("POST /admin/api-keys/{id}/deactivate", protect(http.HandlerFunc(ui.apiKeyDeactivate)))
+	mux.Handle("GET /admin/audit", protect(http.HandlerFunc(ui.auditPage)))
 	// An address under /admin/ that is no page: signed in, the error page
 	// says so; signed out, the guard sends the visitor to sign in like any
 	// other, which tells them nothing about which pages exist.
@@ -252,7 +266,8 @@ func (ui *adminUI) loginPage(w http.ResponseWriter, r *http.Request) {
 // password, an unknown email, and a deactivated user, and the bcrypt compare
 // against dummyHash on unknown email keeps the timing side-channel closed —
 // this mirrors the JSON login handler in auth.go exactly, including checking
-// Active only after the password compare succeeds.
+// Active only after the password compare succeeds. A failure is noted for the
+// audit log without waiting for its row, to keep it closed too.
 func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		ui.renderLogin(w, http.StatusBadRequest, "Invalid form submission.", "", "")
@@ -281,21 +296,38 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+			ui.failedSignIns.NoteFailedSignIn(user, clientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+		}
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}
 	if !user.Active {
+		ui.failedSignIns.NoteFailedSignIn(user, clientIP(r, ui.cfg.trustProxy), auditViaAdmin)
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}
 	// Successful authentication: legitimate logins aren't counted toward the
 	// brute-force budget (mirrors handleLogin in auth.go).
 	ui.loginLimiter.RecordSuccess(clientIP(r, ui.cfg.trustProxy), email)
-	if user.Role != roleAdmin {
+	if !adminUIRole(user.Role) {
 		ui.renderLogin(w, http.StatusForbidden, "Admin access required.", email, next)
 		return
 	}
-	token, err := generateJWT(user, ui.jwtSecret, sessionLifetime)
+	// Before the cookie, so a session is never handed out without its row in
+	// the audit log, nor to an account that changed since it was read.
+	signedInAt, err := ui.signIns.RecordSignIn(withSessionActor(r, user, auditViaAdmin, ui.cfg.trustProxy), user)
+	if errors.Is(err, ErrAccountChangedMeanwhile) {
+		ui.failedSignIns.NoteFailedSignIn(user, clientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
+		return
+	}
+	if err != nil {
+		slog.Error("admin login: failed to record the sign-in in the audit log", "sub", user.ID, "error", err)
+		ui.renderLogin(w, http.StatusInternalServerError, "Something went wrong. Try again.", email, next)
+		return
+	}
+	token, err := generateJWTIssuedAt(user, ui.jwtSecret, sessionLifetime, signedInAt)
 	if err != nil {
 		slog.Error("admin login: token generation failed", "error", err)
 		ui.renderLogin(w, http.StatusInternalServerError, "Something went wrong. Try again.", email, next)
@@ -325,7 +357,7 @@ func (ui *adminUI) renderLogin(w http.ResponseWriter, status int, errMsg, email,
 // clearing it would only hide a session that someone holding a copy of the
 // cookie could still use.
 func (ui *adminUI) logout(w http.ResponseWriter, r *http.Request) {
-	if err := revokeSessionCookie(r, ui.jwtSecret, ui.tokenRevoker); err != nil {
+	if err := revokeSessionCookie(r, ui.jwtSecret, ui.tokenRevoker, ui.cfg.trustProxy); err != nil {
 		slog.Error("admin logout: kept the session, revocation failed", "error", err)
 		setFlash(w, "logout_failed")
 		http.Redirect(w, r, "/admin/dashboard", http.StatusSeeOther)
@@ -641,8 +673,8 @@ type vehicleFormData struct {
 	ErrorField string
 	// Active is whether the vehicle being edited is active, which decides
 	// the Deactivate or Activate button. It is nil when that was not read (a
-	// new vehicle, or a submission that could not be parsed), and the button
-	// is then left off.
+	// new vehicle, or a submission that was refused), and the button is then
+	// left off.
 	Active *bool
 }
 
@@ -654,7 +686,10 @@ func (d vehicleFormData) IsActive() bool { return d.Active != nil && *d.Active }
 
 func (ui *adminUI) renderVehicleForm(w http.ResponseWriter, r *http.Request, status int, data vehicleFormData) {
 	title := "New vehicle"
-	if data.IsEdit {
+	switch {
+	case data.IsEdit && isViewer(r):
+		title = "Vehicle"
+	case data.IsEdit:
 		title = "Edit vehicle"
 	}
 	ui.renderAdmin(w, r, status, "vehicle_form.html", map[string]interface{}{
@@ -671,8 +706,8 @@ func (ui *adminUI) vehicleNewPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // vehicleCreate validates and saves a new vehicle. It reuses
-// validateVehicleID — the same helper the JSON API uses — so form and API
-// validation stay in lockstep, and reports the exact same error text on
+// validateNewVehicleID and validateVehicleText, the JSON API's own checks, so form
+// and API validation stay in lockstep, and reports the exact same error text on
 // failure. A 422 re-renders the form with the submitted values so the admin
 // doesn't have to retype everything.
 //
@@ -690,8 +725,12 @@ func (ui *adminUI) vehicleCreate(w http.ResponseWriter, r *http.Request) {
 	label := r.PostFormValue("label")
 	agencyTag := r.PostFormValue("agency_tag")
 
-	if err := validateVehicleID(id); err != nil {
+	if err := validateNewVehicleID(id); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error(), ErrorField: "id"})
+		return
+	}
+	if err := validateVehicleText(label, agencyTag); err != nil {
+		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error()})
 		return
 	}
 
@@ -739,6 +778,11 @@ func (ui *adminUI) vehicleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	label := r.PostFormValue("label")
 	agencyTag := r.PostFormValue("agency_tag")
+
+	if err := validateVehicleText(label, agencyTag); err != nil {
+		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{IsEdit: true, ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error()})
+		return
+	}
 
 	if err := ui.vehicleEditor.UpdateVehicleInfo(r.Context(), id, label, agencyTag); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -831,12 +875,16 @@ type roleLink struct {
 }
 
 // usersHeadline is the Drivers and users page's headline, from the counts of
-// active accounts.
-func usersHeadline(drivers, admins int) string {
+// active accounts. Viewers are named only when there are some, since most
+// servers have none.
+func usersHeadline(drivers, admins, viewers int) string {
 	if drivers == 0 {
 		return "No drivers yet"
 	}
-	return countOf(drivers, "driver", "drivers") + " and " + countOf(admins, "admin", "admins")
+	if viewers == 0 {
+		return countOf(drivers, "driver", "drivers") + " and " + countOf(admins, "admin", "admins")
+	}
+	return countOf(drivers, "driver", "drivers") + ", " + countOf(admins, "admin", "admins") + " and " + countOf(viewers, "viewer", "viewers")
 }
 
 // usersPageURL builds an /admin/users link preserving the current filter
@@ -876,7 +924,7 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	role := query.Get("role")
 	if !validUserRoleFilter(role) {
-		http.Error(w, "role must be driver or admin", http.StatusBadRequest)
+		http.Error(w, "role must be driver, admin or viewer", http.StatusBadRequest)
 		return
 	}
 	page := adminPageNumber(query)
@@ -904,6 +952,12 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	admins, err := ui.stats.CountActiveUsersByRole(ctx, roleAdmin)
 	if err != nil {
 		slog.Error("users: count active admins", "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	viewers, err := ui.stats.CountActiveUsersByRole(ctx, roleViewer)
+	if err != nil {
+		slog.Error("users: count active viewers", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -938,8 +992,8 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 
 	// Each choice of role flips only the role, so a search in progress
 	// survives it, and starts over at page 1.
-	roles := make([]roleLink, 0, 3)
-	for _, choice := range []struct{ role, label string }{{"", "Everyone"}, {roleDriver, "Drivers"}, {roleAdmin, "Admins"}} {
+	roles := make([]roleLink, 0, 4)
+	for _, choice := range []struct{ role, label string }{{"", "Everyone"}, {roleDriver, "Drivers"}, {roleAdmin, "Admins"}, {roleViewer, "Viewers"}} {
 		f := filter
 		f.Role = choice.role
 		roles = append(roles, roleLink{Label: choice.label, URL: usersPageURL(f, 1), Current: filter.Role == choice.role})
@@ -953,7 +1007,7 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	ui.renderAdmin(w, r, http.StatusOK, "users.html", map[string]interface{}{
 		"Title":           "Drivers and users",
 		"Page":            "users",
-		"Headline":        usersHeadline(drivers, admins),
+		"Headline":        usersHeadline(drivers, admins, viewers),
 		"Users":           rows,
 		"Role":            filter.Role,
 		"Roles":           roles,
@@ -1009,7 +1063,10 @@ func (d userFormData) IsActive() bool { return d.Active != nil && *d.Active }
 
 func (ui *adminUI) renderUserForm(w http.ResponseWriter, r *http.Request, status int, data userFormData) {
 	title := "New user"
-	if data.IsEdit {
+	switch {
+	case data.IsEdit && isViewer(r):
+		title = "Account"
+	case data.IsEdit:
 		title = "Edit user"
 	}
 	ui.renderAdmin(w, r, status, "user_form.html", map[string]interface{}{
@@ -1047,8 +1104,8 @@ func (ui *adminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 	// The form marks name/email required client-side, but form submissions
 	// aren't trustworthy — enforce it server-side with the same error text as
 	// the JSON API (handleCreateUser).
-	if name == "" {
-		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "name is required", ErrorField: "name"})
+	if err := validateUserName(name); err != nil {
+		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "name"})
 		return
 	}
 	if email == "" {
@@ -1064,7 +1121,7 @@ func (ui *adminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validUserRole(role) {
-		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "role must be driver or admin", ErrorField: "role"})
+		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "role must be driver, admin or viewer", ErrorField: "role"})
 		return
 	}
 
@@ -1192,8 +1249,8 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// Server-side required checks mirroring the JSON API (handleUpdateUser);
 	// the form's client-side `required` attributes aren't trustworthy.
-	if name == "" {
-		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "name", "name is required")
+	if err := validateUserName(name); err != nil {
+		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "name", err.Error())
 		return
 	}
 	if email == "" {
@@ -1205,7 +1262,7 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validUserRole(role) {
-		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "role", "role must be driver or admin")
+		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "role", "role must be driver, admin or viewer")
 		return
 	}
 	if password != "" {
@@ -1249,6 +1306,10 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, ErrDuplicateEmail) {
 			ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email already exists")
+			return
+		}
+		if errors.Is(err, ErrViewerWithTrip) {
+			ui.renderUserEditError(w, r, http.StatusConflict, id, name, email, role, "role", ErrViewerWithTrip.Error())
 			return
 		}
 		slog.Error("user update: update user", "user_id", id, "error", err)
@@ -1341,9 +1402,10 @@ func (ui *adminUI) setUserActive(w http.ResponseWriter, r *http.Request, active 
 // does in handleCreateAssignment (assignment_handlers.go): ErrAssignmentExists
 // (a double-submit or a race with another admin) is treated as success — the
 // end state is what the admin wanted, so it just redirects without a flash —
-// ErrVehicleNotFoundFK 404s rather than surfacing a raw 500, and
-// ErrVehicleInactive (the form only offers active vehicles, so a vehicle
-// deactivated since the page loaded) is a 409.
+// ErrVehicleNotFoundFK and ErrUserNotFoundFK (an account deleted since the page
+// loaded) 404 rather than surfacing a raw 500, as does an id no vehicle can
+// have, and ErrVehicleInactive (the form only offers active vehicles, so a
+// vehicle deactivated since the page loaded) is a 409.
 func (ui *adminUI) userAssignVehicle(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -1357,13 +1419,21 @@ func (ui *adminUI) userAssignVehicle(w http.ResponseWriter, r *http.Request) {
 	}
 	vehicleID := r.PostFormValue("vehicle_id")
 	if vehicleID != "" {
+		if err := validateVehicleID(vehicleID); err != nil {
+			http.NotFound(w, r)
+			return
+		}
 		if _, err := ui.assignments.CreateAssignment(r.Context(), id, vehicleID); err != nil {
-			if errors.Is(err, ErrVehicleNotFoundFK) {
+			if errors.Is(err, ErrVehicleNotFoundFK) || errors.Is(err, ErrUserNotFoundFK) {
 				http.NotFound(w, r)
 				return
 			}
 			if errors.Is(err, ErrVehicleInactive) {
 				http.Error(w, "vehicle is inactive", http.StatusConflict)
+				return
+			}
+			if errors.Is(err, ErrAssignToViewer) {
+				http.Error(w, ErrAssignToViewer.Error(), http.StatusConflict)
 				return
 			}
 			if !errors.Is(err, ErrAssignmentExists) {

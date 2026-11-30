@@ -67,9 +67,10 @@ Rules that apply to the whole table:
 - An unset or empty variable takes the default. A value that cannot be parsed
   is **ignored**, logged as a warning, and the default is used instead — so
   check the logs after a change rather than assuming it took effect.
-  `FEED_AUTH_ENABLED` (see [Feed access](#feed-access)) and `MAP_PMTILES_URL`
-  (see [Driver app map](#driver-app-map)) are stricter on purpose: a value
-  they cannot use stops the server at startup. So does a `DATABASE_URL` or
+  `FEED_AUTH_ENABLED` (see [Feed access](#feed-access)), `MAP_PMTILES_URL`
+  (see [Driver app map](#driver-app-map)) and `PRIVACY_POLICY_URL` (see
+  [Driver app privacy policy](#driver-app-privacy-policy)) are stricter on
+  purpose: a value they cannot use stops the server at startup. So does a `DATABASE_URL` or
   `PORT` the server cannot use.
 - Booleans accept anything Go's `strconv.ParseBool` accepts: `true`, `false`,
   `1`, `0`, `t`, `f`, `TRUE`, `FALSE`.
@@ -98,6 +99,12 @@ Rules that apply to the whole table:
 | Variable | Default | Purpose |
 |---|---|---|
 | `MAP_PMTILES_URL` | unset | The street map the driver app shows under the route: an `https` URL of a PMTiles file covering your service area, hosted wherever you like. Section [12.6](#126-offline-street-map) says how to make and host one. The server never fetches the file; it hands the URL to drivers at `GET /api/v1/map`. Unset, the app draws the route on a plain background. A value that is not an `http(s)` URL with a host, or that contains a username or password, stops the server at startup. Plain `http` is accepted with a warning, but Android release builds refuse to download over it. |
+
+### Driver app privacy policy
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PRIVACY_POLICY_URL` | unset | The agency's privacy policy, an `https` URL the driver apps open in the phone's browser. The server hands it to drivers at `GET /api/v1/agency`. Unset, the apps show no link. A value that is not an `https` URL with a host, or that contains a username or password, stops the server at startup. |
 
 ### Admin UI and proxying
 
@@ -146,6 +153,12 @@ walkthrough.
 Deletion is permanent — there is no archive step. The README's
 [retention notes](../README.md#31-server-go) cover the privacy reasoning and
 the operator caveats in full.
+
+### Audit log retention
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AUDIT_LOG_RETENTION_PERIOD` | `0` | How long to keep rows in `audit_log`: who changed which vehicle, account, trip or API key, in the admin or its API, when admins and viewers signed in and out, which of their accounts someone failed to sign in to, and from which address. `0` (the default) keeps them forever. A positive duration deletes older rows every hour, the first time an hour after startup. A negative one logs an error and keeps everything. |
 
 ### Rider mode (crowdsourced positions)
 
@@ -473,9 +486,11 @@ sudo -u postgres createuser --pwprompt vehicle_positions
 sudo -u postgres createdb --owner vehicle_positions vehicle_positions
 ```
 
-Put the password you chose into `DATABASE_URL`. Use `sslmode=disable` only for
-a database on the same host reached over loopback; for a database on another
-machine use `sslmode=require`, or `sslmode=verify-full` with a CA you trust.
+Put the password you chose into `DATABASE_URL`, percent-encoding any special
+character in it (`%2F` for `/`, `%40` for `@`, `%25` for `%`). Use
+`sslmode=disable` only for a database on the same host reached over loopback;
+for a database on another machine use `sslmode=require`, or
+`sslmode=verify-full` with a CA you trust.
 
 ### 6.2 Migrations
 
@@ -513,7 +528,7 @@ docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions \
   | sudo tee /var/backups/vehicle-positions/vehicle_positions-$(date +%F).dump >/dev/null
 ```
 
-Automate it with a systemd timer. Two files:
+Automate it with a systemd timer. Two files, the service for option B first:
 
 ```ini
 # /etc/systemd/system/vehicle-positions-backup.service
@@ -527,6 +542,27 @@ User=postgres
 ExecStart=/bin/sh -c 'pg_dump -Fc vehicle_positions -f /var/backups/vehicle-positions/vehicle_positions-$(date +%%F).dump'
 ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positions-*.dump" -mtime +30 -delete
 ```
+
+For the Docker Compose deployment, use this service in its place. It runs as
+root, which can reach Docker, from the directory that holds `compose.yaml`. The
+dump goes to a `.part` file first, so a dump that fails never leaves an empty
+file under the day's name:
+
+```ini
+# /etc/systemd/system/vehicle-positions-backup.service (option A)
+[Unit]
+Description=Back up the vehicle-positions database
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/vehicle-positions
+ExecStart=/bin/sh -c 'f=/var/backups/vehicle-positions/vehicle_positions-$(date +%%F).dump; docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions > "$$f.part" && mv "$$f.part" "$$f"'
+ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positions-*.dump*" -mtime +30 -delete
+```
+
+The timer is the same for both:
 
 ```ini
 # /etc/systemd/system/vehicle-positions-backup.timer
@@ -542,13 +578,14 @@ WantedBy=timers.target
 ```
 
 ```bash
-# The unit runs as postgres, into the directory you chowned above.
+# Option B's unit runs as postgres, into the directory you chowned above.
 sudo systemctl daemon-reload
 sudo systemctl enable --now vehicle-positions-backup.timer
 sudo systemctl start vehicle-positions-backup.service   # prove it works now
 ```
 
-`%%F` is doubled because systemd itself uses `%` for specifiers. Copy the dumps
+`%%F` is doubled because systemd itself uses `%` for specifiers, and `$$f` for
+the same reason: systemd reads `$` too, and passes `$$` on as `$`. Copy the dumps
 off the host — a backup on the same disk as the database is not a backup.
 
 ### 6.4 Restore
@@ -556,10 +593,21 @@ off the host — a backup on the same disk as the database is not a backup.
 Stop the server first so nothing writes while the schema is being replaced.
 
 ```bash
-sudo systemctl stop vehicle-positions          # or: docker compose stop server
+sudo systemctl stop vehicle-positions
 sudo -u postgres pg_restore --clean --if-exists \
   -d vehicle_positions /var/backups/vehicle-positions/vehicle_positions-2026-09-01.dump
-sudo systemctl start vehicle-positions         # or: docker compose start server
+sudo systemctl start vehicle-positions
+```
+
+For the Docker Compose deployment, feed the dump to `pg_restore` inside the
+database container, from the directory that holds `compose.yaml`:
+
+```bash
+cd /srv/vehicle-positions
+docker compose stop server
+sudo cat /var/backups/vehicle-positions/vehicle_positions-2026-09-01.dump \
+  | docker compose exec -T db pg_restore -U vehicle_positions --clean --if-exists -d vehicle_positions
+docker compose start server
 ```
 
 ### 6.5 Retention
@@ -696,12 +744,17 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
+The site needs no `gzip` or caching settings for the admin website. The server
+compresses its own pages and files for a browser that asks, and tells the
+browser which files it may keep; nginx passes both through as they are.
+
 ### 7.3 Then, and only then, set `TRUST_PROXY_HEADERS=true`
 
 With the proxy in place, set `TRUST_PROXY_HEADERS=true` and restart the server.
-It changes two things: the admin login rate limiter buckets by the real client
-IP instead of nginx's, and the admin session cookie is marked `Secure` because
-the server can now tell the request arrived over HTTPS.
+It changes three things: the admin login rate limiter buckets by the real client
+IP instead of nginx's, the admin's **Audit log** records each change, sign-in,
+failed sign-in and sign-out with that IP too, and the admin session cookie is
+marked `Secure` because the server can now tell the request arrived over HTTPS.
 
 Leave it `false` whenever the server can be reached directly. A client can send
 any `X-Forwarded-For` it likes, so trusting the header without a proxy in front
@@ -1162,7 +1215,8 @@ The **Android release** workflow (`.github/workflows/android-release.yml`)
 builds the APK signed with your key, versioned `1.2.0` with its `versionCode`
 derived from the tag (`major * 10000 + minor * 100 + patch`, e.g. `10200`),
 checks the signature, and attaches `vehicle-tracker-1.2.0.apk` to a GitHub
-Release named after the tag. Release tags must be `android-v0.1.0` or higher
+Release named after the tag, with `vehicle-tracker-1.2.0.aab` beside it for
+Google Play. Release tags must be `android-v0.1.0` or higher
 (`versionCode >= 100`) so release builds strictly outrank CI test artifacts
 (`versionCode = 1`). To build your server's address into it
 (section 13.2), add a repository variable (the **Variables** tab beside the
@@ -1170,6 +1224,21 @@ secrets) named `DEFAULT_SERVER_URL`, such as `https://tracker.example.org`.
 Without it, Sign in starts empty.
 Prerelease tags (e.g. `1.2.0-rc1`) strip the suffix and share the same code;
 bump the patch for each prerelease you hand out.
+
+**For Google Play.** Play takes an app bundle instead of an APK.
+`./gradlew :app:bundleRelease`, with the same variables and version flags as
+above, writes a signed `app/build/outputs/bundle/release/app-release.aab`. A
+bundle can't be installed on a phone, so hand drivers the APK. Every phone gets
+all of the app's languages, not only the phone's own, so that the app's language
+list works.
+
+Play App Signing signs what Play installs with a key Google makes, unless you
+give Play your own before a release reaches open testing or production. Android
+installs an update only over a copy signed with the same key, so a phone with
+your APK can't update to the Play build, or the other way round: the driver has
+to uninstall first. If some drivers already have the APK, give Play your key. If
+none do, you can let Google make it and hand out the universal APK the Play
+Console signs with it.
 
 ### 12.5 Get it onto driver phones
 
@@ -1247,6 +1316,12 @@ learn it is gone, the Tracking screen goes back to the plain background the next
 time it opens, and the file is deleted the next time the app starts. A Tracking
 screen that is open at the time keeps what it shows until then.
 
+In the app's Settings, **Offline map** shows where the file stands on that
+phone: its size, the day it was fetched and when the app last asked about it.
+A driver can get it again from there, or delete it to make room; a deleted map
+stays off that phone, through the daily checks, until the driver gets it
+again.
+
 Street names are drawn in Latin letters only: the English name where
 OpenStreetMap has one, or else the local name when it is written in Latin
 letters. A place named only in another script, such as Devanagari, has no label
@@ -1287,8 +1362,8 @@ scheme gets `https://` added, but one from these three sources doesn't.
 A new address applies at the **next sign-in**. A phone that is signed in keeps
 reporting to the server it signed in to, because its sign-in and its trip belong
 to that server. To move a signed-in phone, the driver ends any trip, signs out
-(**Sign out** in the account menu at the top right of the vehicle, route and run
-steps) and signs in again.
+(**Sign out**, behind the account button at the top right of the vehicle, route and
+run steps) and signs in again.
 
 ### 13.1 Device management (MDM)
 
@@ -1511,5 +1586,60 @@ Whichever you use, tell drivers to answer the location prompt, shown when
 their first trip starts, with **Allow While Using App** and to leave **Precise
 Location** on. That is all the app needs to keep reporting with the screen off:
 it holds a background location session for the length of the trip. Without
-precise location every fix is too coarse to report.
+precise location every fix is too coarse to report. Leave **Background App
+Refresh** on for the app too (Settings → General → Background App Refresh; Low
+Power Mode pauses it). Reports a phone keeps while it has no connection are
+sent once the connection is back: with the next report that gets through, as
+the trip ends, or when the app is next opened. With Background App Refresh on,
+iOS may also start the app in the background to send them, at a time iOS picks
+that can be hours later. A driver who needs them sent sooner should open the
+app once back in coverage.
 
+## 15. Languages on drivers' phones
+
+Both driver apps are in English and in every language listed in
+[`translations/status.csv`](translations/status.csv). Each language but English
+is a `draft` there until someone fluent has read all of it; then it is
+`reviewed`, with the reviewer's name and the date. Drivers act on this text
+while driving, so have a draft checked before your drivers use it.
+
+**Which language a phone shows.** Each app shows the first of the phone's
+languages that it has, and English when it has none of them. A phone set to
+Spanish therefore shows the Spanish draft without anyone choosing it. A driver
+can set the app alone to another language:
+
+- **Android:** the **Language** row on the first welcome screen, which a driver
+  sees once after their first sign-in on the phone, and at the top of **Help**.
+  On Android 13 and newer it lists the app's languages and sets the app to the
+  one picked. On Android 8 to 12 the app can only follow the phone, so the row
+  opens the phone's language settings.
+- **iPhone:** the **Language** row on the first welcome screen and at the top
+  of **Help** opens the app's page in the Settings app, under **Apps**, whose
+  **Language** row sets the app to another language.
+
+**Checking a draft.** For each language your drivers' phones are set to, have
+fluent staff check the draft before those drivers use the app. Until then, set
+the app to English on those phones; on Android 8 to 12 that means the whole
+phone. The [translators' guide](translations/README.md#translating-in-a-spreadsheet)
+has the details:
+
+1. Write the language's sheet: one CSV file with each string's English, a note
+   on where it shows, and the draft in the `current` column. On a Mac with
+   Xcode, export the iOS strings first (step 1 there), then from the
+   repository's root run:
+
+   ```bash
+   go run ./cmd/l10n export -xliff /tmp/l10n/es.xcloc es
+   ```
+
+   Without `-xliff`, `es.csv` has the Android strings alone. That covers an
+   Android fleet, but the language can be marked `reviewed` only once both
+   apps' strings have been read.
+2. The reviewer reads the sheet with a test phone set to the language beside
+   them, since the sheet has no screenshots yet. A string that is right is
+   copied from `current` into `translation`, which marks it read; one that is
+   wrong gets the correction there.
+3. Import the sheet and run the check (step 4 there), and build your apps from
+   the result (sections 12 and 14) to give your drivers the corrections. Mark
+   the language `reviewed` in `status.csv` and send it all as a pull request,
+   so every agency gets the checked language.

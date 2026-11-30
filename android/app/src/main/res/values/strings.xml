@@ -21,10 +21,10 @@
     <string name="login_error_missing_email">Enter your email</string>
     <string name="login_error_missing_password">Enter your password</string>
     <string name="login_error_invalid_credentials">Wrong email or password. Try again.</string>
-    <!-- Under the server field when what was typed can't be an address. The example shows only while the field is empty, so this repeats it. -->
-    <string name="login_error_invalid_address">Enter an address like https://tracker.example.org</string>
-    <!-- Under the server field for a plain http:// address, which the phone won't send. -->
-    <string name="login_error_https_required">Use an https:// address</string>
+    <!-- Under the server field when what was typed can't be an address. The example shows only while the field is empty, so this repeats it. The example address, https://tracker.example.org, put in as a value so it keeps its order in a right-to-left sentence. -->
+    <string name="login_error_invalid_address">Enter an address like %1$s</string>
+    <!-- Under the server field for a plain http:// address, which the phone won't send. The value is https://, put in as a value so its colon and slashes stay with it in a right-to-left sentence. -->
+    <string name="login_error_https_required">Use an %1$s address</string>
     <!-- Under the server field when nothing answered at that address, or what answered isn't a tracker server, beside the banner below. -->
     <string name="login_error_check_address">Check the address</string>
     <!-- The server's address as typed, e.g. "tracker.example.org". -->
@@ -35,6 +35,8 @@
     <string name="login_error_too_many_tries">Too many tries. Wait a minute, then try again.</string>
     <!-- The server answered, but not with a sign-in, such as a server error. -->
     <string name="login_error_server">Couldn\'t sign in. Try again.</string>
+    <!-- Above the button when the email and password were right, but the account is a viewer's: it can look at the agency's admin website but not drive, so the app doesn't sign it in. -->
+    <string name="login_error_viewer">This account can only view the admin site. Ask your agency\'s admin for a driver account.</string>
     <!-- Signing in again after the session ended during a trip. The email the driver signed in with last. -->
     <string name="login_again_title">Sign in again</string>
     <!-- Under it: the email the driver signed in with last, e.g. "As driver@example.org". -->
@@ -63,6 +65,7 @@
 
     <!-- The app's managed configuration, as an agency's device management console shows it. -->
     <string name="restriction_server_url_title">Server address</string>
+    <!-- In a right-to-left language, write https:// between \u2068 and \u2069, so its colon and slashes stay with it: the console shows this text as it is, so the app can't put the address in as a value. -->
     <string name="restriction_server_url_description">The agency\'s tracker server, an https:// address. Drivers sign in to it and can\'t change it.</string>
 
     <!-- The welcome: three short screens a driver sees once, after the first sign-in on this phone and before choosing a vehicle. -->
@@ -120,16 +123,16 @@
     <string name="first_trip_done_text">Riders could see your vehicle.</string>
     <string name="first_trip_done_ok">OK</string>
 
-    <!-- The Language row, on the first welcome screen and at the top of Help. The language the app is shown in, named in that language, e.g. "Language: English". A tap opens the list below, or before Android 13 the phone's language settings. -->
+    <!-- The Language row on the first welcome screen. The language the app is shown in, named in that language, e.g. "Language: English". A tap opens the list below, or before Android 13 the phone's language settings. -->
     <string name="language_row">Language: %1$s</string>
     <!-- Under the Language row before Android 13, where the app can only follow the phone: the tap opens the phone's settings, and a language chosen there is the whole phone's. -->
     <string name="language_row_phone_note">Set for the whole phone, in its settings</string>
-    <!-- Over the list of the app's languages, each named in its own language with its English name under it. A tap on one shows the app in it. -->
+    <!-- The Language row in Settings, over the language's own name, and the title over the list of the app's languages, each named in its own language with its English name under it. A tap on one shows the app in it. -->
     <string name="language_list_title">Language</string>
     <!-- Closes the list without changing the language. -->
     <string name="language_list_cancel">Cancel</string>
 
-    <!-- Help: a page opened from the account menu, its item named the same. Each row below is the app's own words, then one plain line. -->
+    <!-- Help: a page opened from Settings, its row named the same. Each row below is the app's own words, then one plain line. -->
     <string name="help_title">Help</string>
     <!-- Opens the three welcome screens again. -->
     <string name="help_welcome_again">See the welcome again</string>
@@ -152,11 +155,233 @@
     <string name="help_problem_no_gps">Riders see your last position until it comes back.</string>
     <string name="help_problem_clock_skew">Turn on automatic time in the phone\'s settings.</string>
     <string name="help_problem_reports_refused">The server is not taking this vehicle\'s reports. Ask your dispatcher.</string>
+    <string name="help_problem_server_error">The server is failing or turning your reports down. Nothing you can fix. Keep driving.</string>
     <string name="help_problem_signed_out">Reports have stopped. Sign in to go on. Your trip is still open.</string>
     <string name="help_problem_reports_paused">A notification. Open the app to keep reporting.</string>
-    <!-- The app's version, e.g. "0.1.0 (1)", and the server's address, each beside its label. -->
+
+    <!-- The title of Settings, and read out for the account button at the end of each setup screen's header, which opens it. -->
+    <string name="settings_title">Settings</string>
+    <!-- Large, at the top of Settings: whether this phone can report a trip. -->
+    <string name="settings_ready">Ready to report</string>
+    <string name="settings_not_ready">Not ready to report</string>
+    <!-- Under Ready to report, when nothing is missing. -->
+    <string name="settings_ready_body">Start a trip and riders see your vehicle.</string>
+    <!-- Under Not ready to report: the app has no location, or the phone's own location switch is off. -->
+    <string name="settings_location_refused">Location is not allowed for this app.</string>
+    <string name="settings_location_off">Location is off for the whole phone.</string>
+    <!-- Buttons under Not ready to report: Android asks about the app's location, or turns location on for the phone. -->
+    <string name="settings_allow_location">Allow location</string>
+    <string name="settings_turn_on_location">Turn on location</string>
+    <!-- Under Ready to report, when a trip can start but something it would be better with is missing: how many, then their names as on Before you start, e.g. "2 things to fix: Notifications, Battery". -->
+    <plurals name="settings_fix">
+        <item quantity="one">%1$d thing to fix: %2$s</item>
+        <item quantity="other">%1$d things to fix: %2$s</item>
+    </plurals>
+    <!-- The same with no names, when there are more than two, and in the bar once Settings is scrolled: how many. -->
+    <plurals name="settings_fix_many">
+        <item quantity="one">%1$d thing to fix</item>
+        <item quantity="other">%1$d things to fix</item>
+    </plurals>
+    <!-- Over the rows about this phone, such as Permission check. -->
+    <string name="settings_group_phone">This phone</string>
+    <!-- Under Permission check in Settings, in a few words: what the phone allows the app. -->
+    <string name="settings_permissions_all">All allowed</string>
+    <string name="settings_permissions_refused">Location is not allowed</string>
+    <string name="settings_permissions_off">Location is off</string>
+    <!-- Under During a trip in Settings: when the display stays on. -->
+    <string name="settings_screen_charging">Screen on while charging</string>
+    <string name="settings_screen_always">Screen always on</string>
+    <!-- Under Offline map in Settings, in a few words: where the agency's street map stands on this phone, e.g. "Ready, 48 MB". -->
+    <string name="settings_map_ready">Ready, %1$s</string>
+    <string name="settings_map_needs_attention">Needs attention</string>
+    <!-- Settings, About: the page on what the app sends and keeps, and the list of the libraries and fonts in the app with their licenses. Each names its page too. -->
+    <string name="privacy_title">Privacy</string>
+    <string name="licenses_title">Licenses</string>
+    <!-- Privacy: the headings over its groups. -->
+    <string name="privacy_group_sent">What is sent</string>
+    <string name="privacy_group_who">Who gets it</string>
+    <string name="privacy_group_kept">What stays on this phone</string>
+    <string name="privacy_group_more">More</string>
+    <!-- Privacy, What is sent: each over what it means. The app takes positions only while a trip runs. -->
+    <string name="privacy_trip">Only during a trip</string>
+    <string name="privacy_trip_detail">Positions from Start trip until End trip. Nothing from before or after.</string>
+    <string name="privacy_position">Where the vehicle is</string>
+    <string name="privacy_position_detail">Position, how accurate it is, speed, direction and time, with the vehicle and the run.</string>
+    <string name="privacy_occupancy">How full it is</string>
+    <string name="privacy_occupancy_detail">Only if you say so on Tracking.</string>
+    <!-- Privacy, Who gets it. -->
+    <string name="privacy_agency">Your agency</string>
+    <!-- Under Your agency: the server's address, e.g. "The server you signed in to, metro.example." -->
+    <string name="privacy_agency_detail">The server you signed in to, %1$s.</string>
+    <string name="privacy_agency_detail_no_server">The server you signed in to.</string>
+    <string name="privacy_riders">Riders</string>
+    <string name="privacy_riders_detail">They see the vehicle, not you.</string>
+    <!-- Privacy, What stays on this phone. Reports with no connection: the ones the app keeps until it can send them. -->
+    <string name="privacy_account">Your email and the server</string>
+    <string name="privacy_account_detail">The email goes when you sign out. The server stays.</string>
+    <string name="privacy_kept">Reports with no connection</string>
+    <string name="privacy_kept_detail">Sent when there is a connection again, while you\'re signed in. Any still here after a day are dropped.</string>
+    <!-- Privacy, More: a link to the agency's own privacy policy, which opens in the phone's browser. -->
+    <string name="privacy_policy">Your agency\'s privacy policy</string>
+    <string name="privacy_policy_detail">Opens in the browser</string>
+    <!-- Over the rows about the app itself, such as its language. -->
+    <string name="settings_group_app">App</string>
+    <!-- The row that names the app's theme, and the title over the list of themes a tap on it opens. -->
+    <string name="settings_theme">Theme</string>
+    <!-- The themes, in that list and under Theme in the row. -->
+    <string name="theme_system">System</string>
+    <!-- Under System: the app is light or dark as the phone is. -->
+    <string name="theme_system_detail">Same as the phone</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <!-- Closes the list of themes without changing the theme. -->
+    <string name="theme_list_cancel">Cancel</string>
+    <!-- The location notice: a full page before Android first asks for location, which Google Play requires. It must say that the app collects location data, what for, and that it does so even when the app is closed or not in use. -->
+    <string name="location_notice_title">Your location during a trip</string>
+    <!-- The notice's main sentence. The app's name, e.g. "Vehicle Tracker collects location data to show your vehicle to riders during a trip, even when the app is closed or not in use." Keep "even when the app is closed or not in use": Google Play requires those words. -->
+    <string name="location_notice_text">%1$s collects location data to show your vehicle to riders during a trip, even when the app is closed or not in use.</string>
+    <!-- The notice's three facts, each a line with a smaller line under it: when, what, and to whom. -->
+    <string name="location_notice_when">Only during a trip</string>
+    <string name="location_notice_when_detail">From Start trip until End trip</string>
+    <string name="location_notice_what">Position, speed and direction</string>
+    <string name="location_notice_what_detail">With how accurate it is, the time, the vehicle and the run</string>
+    <!-- The server the driver signed in to, as they know it, e.g. "Sent to metro.example". -->
+    <string name="location_notice_to">Sent to %1$s</string>
+    <!-- In place of "Sent to metro.example" when the phone can't tell the server. -->
+    <string name="location_notice_to_agency">Sent to your agency</string>
+    <string name="location_notice_to_detail">Your agency\'s server</string>
+    <!-- The notice's buttons. Agree is the only way to agree; Not now asks for nothing, and the notice shows again next time. -->
+    <string name="location_notice_agree">Agree</string>
+    <string name="location_notice_not_now">Not now</string>
+    <!-- Settings: the heading over the rows about the driver's account, such as Change password. -->
+    <string name="settings_group_account">Account</string>
+    <!-- My trips, opened from Settings, Account: the row, and the title of its page, which lists the trips the driver has made. -->
+    <string name="my_trips_title">My trips</string>
+    <!-- My trips: the titles over the trips that started today, and yesterday. Older days show their date. -->
+    <string name="my_trips_today">Today</string>
+    <string name="my_trips_yesterday">Yesterday</string>
+    <!-- My trips: under where a trip went, when it started and ended, then the fleet number of its vehicle, e.g. "7:13 AM to 8:02 AM · Vehicle 4317". -->
+    <string name="my_trips_times">%1$s to %2$s · Vehicle %3$s</string>
+    <!-- My trips, when the driver has ended no trip yet: the title, then the line under it. -->
+    <string name="my_trips_empty_title">No trips yet</string>
+    <string name="my_trips_empty_detail">A trip shows here after you end it.</string>
+    <!-- My trips, when the list could not be loaded: the title (also the banner when a refresh or the next page failed), the line under it, and the button. -->
+    <string name="my_trips_error_title">Couldn\'t load your trips</string>
+    <string name="my_trips_error_detail">Check your connection and try again.</string>
+    <string name="my_trips_retry">Try again</string>
+    <!-- My trips, under "Couldn't load your trips", when the agency's server is a version from before it could list a driver's trips. There is no Try again: it can't work until the agency updates its server. As Change password's line for such a server. -->
+    <string name="my_trips_older_server">Your agency\'s server can\'t list your trips yet.</string>
+    <!-- Change password, opened from Settings, Account. The row, the title of its page and the button at its foot, which changes the driver's password. -->
+    <string name="change_password_title">Change password</string>
+    <!-- Change password's three fields: the password the driver signs in with now, then the new one, typed twice to catch a slip. -->
+    <string name="change_password_current">Current password</string>
+    <string name="change_password_new">New password</string>
+    <string name="change_password_again">New password again</string>
+    <!-- Change password: under New password, what a password needs. -->
+    <string name="change_password_rule">At least 8 characters</string>
+    <!-- Change password: under the fields, what a change does to the driver's other sign-ins. -->
+    <string name="change_password_others">Other phones signed in as you are signed out. This one stays signed in.</string>
+    <!-- Change password: what is wrong, under the field it is about. The new password must be 8 characters at least, and at most 72 bytes, which the server takes. -->
+    <string name="change_password_wrong_current">That\'s not your current password.</string>
+    <string name="change_password_too_short">Use at least 8 characters.</string>
+    <string name="change_password_too_long">Use a shorter password.</string>
+    <string name="change_password_no_match">The two new passwords don\'t match.</string>
+    <!-- Change password: the button while the change is with the server, beside a spinner. -->
+    <string name="change_password_changing">Changing password</string>
+    <!-- Change password: banner when nothing answered. The server's address as the driver knows it, e.g. "Can't reach tracker.example.org. Check your connection." -->
+    <string name="change_password_unreachable">Can\'t reach %1$s. Check your connection.</string>
+    <!-- Change password: the same banner, when the phone can't tell which server it is. -->
+    <string name="change_password_unreachable_server">Can\'t reach the server. Check your connection.</string>
+    <!-- Change password: banners when the server is a version from before drivers could change their password, and when it answered with an error the driver can do nothing about but try again. -->
+    <string name="change_password_older_server">Your agency\'s server can\'t change passwords yet.</string>
+    <string name="change_password_failed">Couldn\'t change your password. Try again.</string>
+    <!-- Settings: a message along the bottom once the driver's password was changed: the other phones signed in as them were signed out. -->
+    <string name="change_password_changed">Password changed. Other phones were signed out.</string>
+    <!-- Permission check, opened from Settings: a page with each thing the app needs, as on Before you start, and what fixes one that is missing. The same words name its row in Settings, and what a tap on the top of Settings does for TalkBack. -->
+    <string name="permission_check_title">Permission check</string>
+    <string name="permission_check_intro">What the app needs to report your vehicle.</string>
+    <!-- The last row, after all the things the app needs: whether riders can see the vehicle. -->
+    <string name="permission_check_riders">Riders</string>
+    <string name="permission_check_riders_ready">They see your vehicle during a trip.</string>
+    <string name="permission_check_riders_not_ready">They can\'t see you yet.</string>
+    <!-- Buttons on a row that is missing: Android asks about it, or turns location on for the phone. -->
+    <string name="permission_check_allow">Allow</string>
+    <string name="permission_check_turn_on">Turn on</string>
+    <!-- Offline map, opened from Settings: the agency's street map on this phone, which Tracking draws under the trip. The same words name its row in Settings. -->
+    <string name="offline_map_title">Offline map</string>
+    <!-- Under Ready, what the map gives the driver. -->
+    <string name="offline_map_ready_detail">Tracking has streets with no connection</string>
+    <!-- How much of the map has downloaded, as a percentage, e.g. "Downloading, 42%". Also at the end of its row in Settings. -->
+    <string name="offline_map_downloading">Downloading, %1$d%%</string>
+    <!-- How much of the map has downloaded, and how big it is, e.g. "20 MB of 48 MB". -->
+    <string name="offline_map_downloaded_of">%1$s of %2$s</string>
+    <!-- Under Not enough space: the free space the map needs, its file and 50 MB to spare, e.g. "The map needs 98 MB". -->
+    <string name="offline_map_needs">The map needs %1$s</string>
+    <!-- Under Not downloaded yet. -->
+    <string name="offline_map_tries_by_itself">The app tries again by itself</string>
+    <string name="offline_map_tries_when_opened">The app tries again when it is next opened</string>
+    <!-- The map link from the agency gives something that is not a map, or is plain http, which the phone refuses. Over "Tell your agency". -->
+    <string name="offline_map_unusable">Map file is not usable</string>
+    <string name="offline_map_needs_https">Map link must use https</string>
+    <string name="offline_map_tell_agency">Tell your agency</string>
+    <!-- The driver deleted the map from this phone. Also at the end of its row in Settings. -->
+    <string name="offline_map_deleted">Not on this phone</string>
+    <string name="offline_map_deleted_detail">You deleted it</string>
+    <!-- Under Ready, when the new copy the driver asked for with Get it again did not come: the map already here stays. The first is a heading over one of the others, which say why. -->
+    <string name="offline_map_again_failed">Couldn\'t get it again</string>
+    <!-- The free space the map needs, its file and 50 MB to spare, e.g. "Not enough space: it needs 98 MB. Free some space, then try again." -->
+    <string name="offline_map_again_no_space">Not enough space: it needs %1$s. Free some space, then try again.</string>
+    <string name="offline_map_again_no_space_unknown">Not enough space. Free some space, then try again.</string>
+    <string name="offline_map_again_no_connection">No connection. The app tries again by itself.</string>
+    <string name="offline_map_again_unusable">The new file is not usable. Tell your agency.</string>
+    <string name="offline_map_again_needs_https">The map link must use https. Tell your agency.</string>
+    <string name="offline_map_again_unexpected">Something went wrong on the phone. Try again.</string>
+    <!-- Under Ready, when the driver deleted the map and it could not be done: the map is still here, and Delete is still there. A heading, then why. -->
+    <string name="offline_map_delete_failed">Couldn\'t delete it</string>
+    <string name="offline_map_delete_failed_detail">Something went wrong on the phone. Try again.</string>
+    <!-- The map's facts, each beside its value: its size, e.g. "48 MB", the day it was downloaded, and when the app last asked whether there is a newer one. -->
+    <string name="offline_map_size">Size</string>
+    <string name="offline_map_fetched">Fetched</string>
+    <string name="offline_map_last_checked">Last checked</string>
+    <!-- When the app last asked about the map, if that was today, e.g. "Today, 6:40 AM". -->
+    <string name="offline_map_today">Today, %1$s</string>
+    <!-- Buttons. Get it again downloads the map anew; Get the map brings back one the driver deleted. -->
+    <string name="offline_map_get_again">Get it again</string>
+    <string name="offline_map_delete">Delete from this phone</string>
+    <string name="offline_map_try_again">Try again</string>
+    <string name="offline_map_try_again_now">Try again now</string>
+    <string name="offline_map_get">Get the map</string>
+    <!-- One line at the bottom of the page, by the map's state. -->
+    <string name="offline_map_line_ready">The app checks for a newer map once a day.</string>
+    <string name="offline_map_line_downloading">It goes on if you leave this screen. If the connection goes, it starts again by itself.</string>
+    <string name="offline_map_line_no_space">Free some space on the phone, then try again. Trips work without the map.</string>
+    <string name="offline_map_line_not_downloaded">Trips work without the map.</string>
+    <string name="offline_map_line_unusable">Trips work without the map. The app checks again once a day.</string>
+    <string name="offline_map_line_deleted">It stays off this phone until you get it again. Trips work without it.</string>
+    <!-- Asked before the map is deleted. -->
+    <string name="offline_map_delete_title">Delete the map?</string>
+    <string name="offline_map_delete_message">Tracking then shows the route and its stops without streets, until you get the map again.</string>
+    <string name="offline_map_delete_cancel">Cancel</string>
+    <string name="offline_map_delete_confirm">Delete</string>
+    <!-- During a trip, opened from Settings: a page of choices for the Tracking screen. The same words name its row in Settings. -->
+    <string name="trip_settings_title">During a trip</string>
+    <!-- Over two choices: when the phone's display stays on, each over what it means. -->
+    <string name="trip_screen">Screen</string>
+    <string name="trip_screen_charging">On while charging</string>
+    <string name="trip_screen_charging_detail">On battery it goes dark as usual</string>
+    <string name="trip_screen_always">Always on</string>
+    <string name="trip_screen_always_detail">Uses more battery</string>
+    <!-- Over two choices with a picture each: what is at the top of the map. -->
+    <string name="trip_map">Map</string>
+    <string name="trip_map_heading">The way you drive</string>
+    <string name="trip_map_north">North up</string>
+    <!-- A switch, over the problems it is for. -->
+    <string name="trip_vibrate">Vibrate when reporting has a problem</string>
+    <string name="trip_vibrate_detail">No connection, no GPS, or signed out</string>
+    <!-- Over the last rows of Settings: Help, Share diagnostics and the app's version, e.g. "0.1.0 (1)", under its label. -->
     <string name="help_section_about">About</string>
     <string name="help_version">Version</string>
+    <!-- Read out before the server's address, beside the driver's email. -->
     <string name="help_server">Server</string>
     <!-- Opens the phone's share sheet with a short text about the app, the phone and its permissions, for whoever looks after the app. -->
     <string name="help_share">Share diagnostics</string>
@@ -176,10 +401,6 @@
     <!-- In a setup screen's search field, once something is typed. -->
     <string name="setup_clear_search">Clear search</string>
 
-    <!-- The account menu at the end of each setup screen's header: the driver's email, the server, then this. -->
-    <string name="account_menu">Account</string>
-    <!-- The app's version, then its build number in brackets, e.g. "Version 0.1.0 (1)". -->
-    <string name="account_version">Version %1$s</string>
     <string name="account_sign_out">Sign out</string>
     <!-- Asked before signing out, since the phone is usually going to the next driver. -->
     <string name="account_sign_out_title">Sign out?</string>
@@ -194,6 +415,10 @@
     <string name="vehicles_error_message">Couldn\'t load your vehicles</string>
     <string name="vehicles_error_detail">Check your connection and try again.</string>
     <string name="vehicles_retry_button">Try again</string>
+    <!-- In place of the list when the account signed in turns out to be a viewer's, which can look at the agency's admin website but not drive. The phone has signed it out. -->
+    <string name="vehicles_viewer_title">Not a driver account</string>
+    <!-- Under it, over a Sign in button. -->
+    <string name="vehicles_viewer_detail">This account can only view the admin site. Ask your agency\'s admin for a driver account, then sign in with it.</string>
     <string name="vehicles_search_label">Vehicle number</string>
     <!-- What the driver typed, e.g. "No vehicle matches 999". -->
     <string name="vehicles_search_no_matches">No vehicle matches %1$s</string>
@@ -361,6 +586,8 @@
     <string name="tracking_problem_clock_skew_detail">Set automatic time</string>
     <string name="tracking_problem_reports_refused">Reports refused</string>
     <string name="tracking_problem_reports_refused_detail">Ask your dispatcher</string>
+    <string name="tracking_problem_server_error">Server error</string>
+    <string name="tracking_problem_server_error_detail">Riders can\'t see you</string>
     <!-- The status card's last line, and the notification's, while reports saved with no connection wait on the phone. It takes the place of the next stop's time and distance, in one line on a narrow phone. The count is grouped, e.g. "1,244", as the phone keeps up to 8,640. -->
     <plurals name="tracking_waiting">
         <item quantity="one">%1$,d report to send when online</item>
@@ -462,6 +689,7 @@
     <string name="tracking_notification_signed_out">Signed out. Open the app to sign in.</string>
     <!-- The status card's problem line, "Reports refused" over "Ask your dispatcher", as one line. -->
     <string name="tracking_notification_reports_refused">Reports refused. Ask your dispatcher.</string>
+    <string name="tracking_notification_server_error">Server error. Riders can\'t see you.</string>
     <string name="tracking_notification_resume_title">Reports paused</string>
     <string name="tracking_notification_resume_text">Open the app to keep reporting.</string>
     <!-- The channel of the notification above, which makes a sound: Android lists it in the app's notification settings. -->

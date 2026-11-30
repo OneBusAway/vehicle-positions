@@ -6,6 +6,8 @@ import org.onebusaway.vehicletracker.R
 import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.data.WaitingOutlook
 import org.onebusaway.vehicletracker.engine.AdherenceStatus
+import org.onebusaway.vehicletracker.ui.components.GroupPlace
+import org.onebusaway.vehicletracker.ui.components.groupPlace
 import org.onebusaway.vehicletracker.ui.theme.StatusTone
 import org.onebusaway.vehicletracker.ui.tracking.StatusCardModel
 
@@ -75,6 +77,7 @@ internal enum class ProblemHelp(@StringRes val title: Int, @StringRes val meanin
     NO_GPS(R.string.tracking_problem_no_gps, R.string.help_problem_no_gps, R.drawable.ic_location_disabled),
     CLOCK_WRONG(R.string.tracking_problem_clock_skew, R.string.help_problem_clock_skew, R.drawable.ic_schedule),
     REPORTS_REFUSED(R.string.tracking_problem_reports_refused, R.string.help_problem_reports_refused, R.drawable.ic_no_transfer),
+    SERVER_ERROR(R.string.tracking_problem_server_error, R.string.help_problem_server_error, R.drawable.ic_sync_problem),
     SIGNED_OUT(R.string.tracking_signed_out_title, R.string.help_problem_signed_out, R.drawable.ic_lock),
 
     /** The notification posted when reports stop until the app is opened. It has no line under the card. */
@@ -105,6 +108,7 @@ internal fun problemHelp(problem: TrackingProblem): ProblemHelp? = when (problem
     TrackingProblem.NO_GPS -> ProblemHelp.NO_GPS
     TrackingProblem.CLOCK_SKEW -> ProblemHelp.CLOCK_WRONG
     TrackingProblem.REPORTS_REFUSED -> ProblemHelp.REPORTS_REFUSED
+    TrackingProblem.SERVER_ERROR -> ProblemHelp.SERVER_ERROR
     TrackingProblem.AUTH_EXPIRED -> ProblemHelp.SIGNED_OUT
 }
 
@@ -114,25 +118,9 @@ internal fun waitingHelp(outlook: WaitingOutlook): CardStatusHelp = when (outloo
     WaitingOutlook.NEVER -> CardStatusHelp.REPORTS_WONT_SEND
 }
 
-/** Where a row sits in its group, which decides its corners: round on the group's outside, tight between rows. */
-internal enum class GroupPlace { FIRST, MIDDLE, LAST }
-
-private fun groupPlace(index: Int, size: Int): GroupPlace = when (index) {
-    0 -> GroupPlace.FIRST
-    size - 1 -> GroupPlace.LAST
-    else -> GroupPlace.MIDDLE
-}
-
 internal enum class HelpSection(@StringRes val title: Int) {
     STATUS(R.string.help_section_status),
     PROBLEMS(R.string.help_section_problems),
-    ABOUT(R.string.help_section_about),
-}
-
-/** Which fact an About row shows. The values are read when the page is drawn: the server's can arrive a little late. */
-internal enum class AboutFact(@StringRes val label: Int, @DrawableRes val icon: Int) {
-    VERSION(R.string.help_version, R.drawable.ic_info),
-    SERVER(R.string.help_server, R.drawable.ic_dns),
 }
 
 /**
@@ -146,12 +134,6 @@ internal sealed interface HelpItem {
     data object WelcomeAgain : HelpItem {
         override val key = "welcome"
         override val contentType = "welcome"
-    }
-
-    /** The app's language, under the welcome row, where a driver who cannot read the page's language finds it. */
-    data object Language : HelpItem {
-        override val key = "language"
-        override val contentType = "language"
     }
 
     data class Section(val section: HelpSection) : HelpItem {
@@ -168,27 +150,13 @@ internal sealed interface HelpItem {
         override val key = "problem-${help.name}"
         override val contentType = "problem"
     }
-
-    data class About(val fact: AboutFact, val place: GroupPlace) : HelpItem {
-        override val key = "about-${fact.name}"
-        override val contentType = "about"
-    }
-
-    data object Share : HelpItem {
-        override val key = "share"
-        override val contentType = "share"
-    }
 }
 
 /** The whole page, top to bottom, built once. */
 internal val helpPage: List<HelpItem> = buildList {
     add(HelpItem.WelcomeAgain)
-    add(HelpItem.Language)
     add(HelpItem.Section(HelpSection.STATUS))
     CardStatusHelp.entries.forEachIndexed { i, help -> add(HelpItem.Status(help, groupPlace(i, CardStatusHelp.entries.size))) }
     add(HelpItem.Section(HelpSection.PROBLEMS))
     ProblemHelp.entries.forEachIndexed { i, help -> add(HelpItem.Problem(help, groupPlace(i, ProblemHelp.entries.size))) }
-    add(HelpItem.Section(HelpSection.ABOUT))
-    AboutFact.entries.forEachIndexed { i, fact -> add(HelpItem.About(fact, groupPlace(i, AboutFact.entries.size))) }
-    add(HelpItem.Share)
 }

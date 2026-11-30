@@ -56,10 +56,11 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, trus
 
 // revokeSessionCookie revokes the JWT carried by the session cookie, so
 // signing out of the admin UI ends the token itself and not just the browser's
-// copy of it. It returns an error only when the revocation write fails, the
-// one case where the token is still live and the session must be kept. A
-// missing cookie, or one that no longer validates, has nothing to revoke.
-func revokeSessionCookie(r *http.Request, secret []byte, revoker TokenRevoker) error {
+// copy of it, and names its account as the one the audit log records signing
+// out. It returns an error only when the revocation write fails, the one case
+// where the token is still live and the session must be kept. A missing
+// cookie, or one that no longer validates, has nothing to revoke.
+func revokeSessionCookie(r *http.Request, secret []byte, revoker TokenRevoker, trustProxy bool) error {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || c.Value == "" {
 		return nil
@@ -93,7 +94,8 @@ func revokeSessionCookie(r *http.Request, secret []byte, revoker TokenRevoker) e
 		slog.Warn("admin logout: unreadable exp claim", "sub", sub, "error", err)
 		return nil
 	}
-	if err := revoker.RevokeToken(r.Context(), jti, userID, expiresAt.Time); err != nil {
+	ctx := withSessionActor(r, sessionUser(userID, claims), auditViaAdmin, trustProxy)
+	if err := revoker.RevokeToken(ctx, jti, userID, expiresAt.Time); err != nil {
 		return fmt.Errorf("revoke session token for sub %s: %w", sub, err)
 	}
 	slog.Info("admin session token revoked", "sub", sub)
@@ -113,7 +115,7 @@ func clearSessionCookie(w http.ResponseWriter) {
 
 // adminClaimsFromCookie validates the session cookie's JWT via the shared
 // parseSessionToken path, rejects a revoked token via the shared checkRevoked
-// path, and additionally requires the admin role.
+// path, and additionally requires a role that may use the admin UI.
 //
 // This is the browser half of the revocation enforcement in requireAuth: both
 // carry the same JWT, so a token revoked through POST /api/v1/auth/logout must
@@ -137,15 +139,24 @@ func adminClaimsFromCookie(r *http.Request, secret []byte, checker TokenChecker)
 		slog.Warn("admin session: rejected revoked token", "sub", claims["sub"], "path", r.URL.Path)
 		return nil, false
 	}
-	if role, _ := claims["role"].(string); role != roleAdmin {
+	if role, _ := claims["role"].(string); !adminUIRole(role) {
 		return nil, false
 	}
 	return claims, true
 }
 
+// adminUIRole reports whether role may sign in to the admin UI: an admin, or
+// a viewer, who may read every page the admin may (adminGateAllows).
+func adminUIRole(role string) bool { return adminGateAllows(role, http.MethodGet) }
+
 // requireAdminPage guards HTML admin pages: unauthenticated or non-admin
-// visitors are redirected to the login page (303) rather than given JSON.
-func requireAdminPage(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
+// visitors are redirected to the login page (303) rather than given JSON. A
+// viewer sees every page and is refused every form post, with the same rule
+// requireAdmin applies to the JSON API (adminGateAllows); the refusal is a
+// bare 403, which errorPages turns into the page that says why.
+// Like requireAdmin, it names the admin as the actor of any change the
+// request makes, for the audit log.
+func requireAdminPage(secret []byte, checker TokenChecker, trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claims, ok := adminClaimsFromCookie(r, secret, checker)
@@ -153,8 +164,21 @@ func requireAdminPage(secret []byte, checker TokenChecker) func(http.Handler) ht
 				http.Redirect(w, r, loginURL(r), http.StatusSeeOther)
 				return
 			}
-			ctx := contextWithClaims(r.Context(), claims)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			if role, _ := claims["role"].(string); !adminGateAllows(role, r.Method) {
+				slog.Warn("admin session: refused a change from a viewer",
+					"sub", claims["sub"], "method", r.Method, "path", r.URL.Path)
+				http.Error(w, "a viewer account cannot change anything", http.StatusForbidden)
+				return
+			}
+			// checkRevoked has already refused a token whose subject is not
+			// a user id, so this cannot fail for a session it let through.
+			withActor, err := withAuditActor(r.WithContext(contextWithClaims(r.Context(), claims)), claims, trustProxy)
+			if err != nil {
+				slog.Warn("admin session: no actor for the audit log", "error", err, "path", r.URL.Path)
+				http.Redirect(w, r, loginURL(r), http.StatusSeeOther)
+				return
+			}
+			next.ServeHTTP(w, withActor)
 		})
 	}
 }
@@ -195,10 +219,12 @@ func setFlash(w http.ResponseWriter, code string) {
 }
 
 // takeFlash reads, clears, and resolves the flash cookie to its message. It
-// returns the zero flash when there is none to show.
+// returns the zero flash when there is none to show, and leaves the cookie
+// alone for a page fetched ahead of a click (fetchedAhead): that page may
+// never be shown, and the message would be spent on it.
 func takeFlash(w http.ResponseWriter, r *http.Request) flash {
 	c, err := r.Cookie(flashCookieName)
-	if err != nil || c.Value == "" {
+	if err != nil || c.Value == "" || fetchedAhead(r) {
 		return flash{}
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -211,4 +237,13 @@ func takeFlash(w http.ResponseWriter, r *http.Request) flash {
 		return flash{}
 	}
 	return msg
+}
+
+// fetchedAhead reports whether the browser is fetching the page before the
+// admin has asked for it. The shell's script has Chrome fetch a page while the
+// pointer rests on its link (web/static/js/app.js), and Chrome marks such a
+// request Sec-Purpose: prefetch. The page is shown only if the link is then
+// followed, so rendering it must not use up anything meant to be seen once.
+func fetchedAhead(r *http.Request) bool {
+	return strings.HasPrefix(r.Header.Get("Sec-Purpose"), "prefetch")
 }

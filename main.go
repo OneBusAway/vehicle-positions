@@ -5,7 +5,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,6 +16,8 @@ import (
 	// Every GTFS feed names its agency's timezone, and the runtime image
 	// ships no zoneinfo, so the database is compiled in.
 	_ "time/tzdata"
+
+	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
 //go:embed web/templates web/static
@@ -34,6 +35,7 @@ type appStore interface {
 	UserDeleter
 	UserActivator
 	UserPasswordUpdater
+	OwnPasswordChanger
 	UserRoleCounter
 	VehicleManager
 	VehiclePager
@@ -80,22 +82,38 @@ type appStore interface {
 	AlertHistoryStore
 	ClearedAlertLister
 	AlertsRaisedLister
+	AuditLogLister
+	SignInRecorder
+	FailedSignInNoter
+}
+
+// serverStore is what the server runs on: the database, with the failed
+// sign-ins noted for the recorder that writes them to it in the background.
+type serverStore struct {
+	*Store
+	FailedSignInNoter
 }
 
 // newMux wires all application routes and returns the configured ServeMux.
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, mapPMTilesURL *string, alerts *alertWatcher, reports *serviceReporter, health *feedHealth) *http.ServeMux {
+func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedHealth) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	authMiddleware := requireAuth(jwtSecret, store)
-	adminMiddleware := requireAdmin()
+	driverMiddleware := requireDriverAPI(jwtSecret, store)
+	reportMiddleware := requireDriverReports(jwtSecret, store)
+	adminMiddleware := requireAdmin(trustProxy)
+	if appConfig == nil {
+		appConfig = &driverAppConfig{}
+	}
 	riderEstimates, riderStatus := riderOrOff(riderSvc)
 
-	mux.Handle("POST /api/v1/auth/login", handleLogin(store, store, jwtSecret, ttls, loginLimiter, trustProxy))
+	mux.Handle("POST /api/v1/auth/login", handleLogin(store, store, store, jwtSecret, ttls, loginLimiter, trustProxy))
 	mux.Handle("POST /api/v1/auth/refresh", handleRefreshToken(store, jwtSecret, ttls, refreshLimiter, trustProxy))
-	mux.Handle("POST /api/v1/auth/logout", authMiddleware(handleLogout(store, store)))
+	mux.Handle("POST /api/v1/auth/logout", authMiddleware(handleLogout(store, store, trustProxy)))
+	mux.Handle("POST /api/v1/auth/password", driverMiddleware(handleChangePassword(store, loginLimiter, trustProxy)))
 	// Outermost, so a request the auth middleware refuses is counted too.
 	countReports := health.count(healthReports)
 	countFeed := health.count(healthFeed)
@@ -125,6 +143,7 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 	mux.Handle("GET /api/v1/admin/alerts", authMiddleware(adminMiddleware(handleListAlerts(alerts))))
 	mux.Handle("GET /api/v1/admin/reports/service", authMiddleware(adminMiddleware(handleServiceReport(reports))))
 	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(handleFeedHealth(health))))
+	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(handleListAuditEntries(store))))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -133,17 +152,23 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 		mux.Handle("GET /metrics", requireMetricsToken(metricsToken, trustProxy)(handleMetrics(catalog, alerts, health)))
 	}
 
-	mux.Handle("POST /api/v1/locations", countReports(authMiddleware(handlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
+	// The driver app's own routes. A viewer may read the admin but not drive,
+	// so these refuse one; everything else a viewer signs in for is behind
+	// adminMiddleware, which lets it read and refuses its writes.
+	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(handlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
 	// Built here rather than passed in like the others: it lives as long as the mux, and nothing
 	// else needs to reach it.
 	historyLimiter := NewKeyedRateLimiter(historyUploadInterval, historyUploadBurst, false)
-	mux.Handle("POST /api/v1/locations/history", countReports(authMiddleware(handlePostLocationHistory(store, historyLimiter))))
-	mux.Handle("POST /api/v1/trips/start", authMiddleware(handleStartTrip(store, catalog, tracker)))
-	mux.Handle("POST /api/v1/trips/end", authMiddleware(handleEndTrip(store, tracker)))
-	mux.Handle("GET /api/v1/vehicles", authMiddleware(handleListMyVehicles(store)))
-	// Registered whether or not a map file is configured: an unconfigured server
-	// answers with a null URL, so a 404 only ever means one older than this route.
-	mux.Handle("GET /api/v1/map", authMiddleware(handleMapConfig(mapPMTilesURL)))
+	mux.Handle("POST /api/v1/locations/history", countReports(reportMiddleware(handlePostLocationHistory(store, historyLimiter))))
+	mux.Handle("POST /api/v1/trips/start", driverMiddleware(handleStartTrip(store, catalog, tracker)))
+	mux.Handle("POST /api/v1/trips/end", driverMiddleware(handleEndTrip(store, tracker)))
+	mux.Handle("GET /api/v1/trips", driverMiddleware(handleListMyTrips(store, catalog)))
+	mux.Handle("GET /api/v1/vehicles", driverMiddleware(handleListMyVehicles(store)))
+	// Both are registered whether or not they are configured: an unconfigured
+	// server answers with a null URL, so a 404 only ever means one older than the
+	// route.
+	mux.Handle("GET /api/v1/map", driverMiddleware(handleMapConfig(appConfig.mapPMTilesURL)))
+	mux.Handle("GET /api/v1/agency", driverMiddleware(handleAgency(appConfig.privacyPolicyURL)))
 
 	// Admin user management
 	mux.Handle("GET /api/v1/admin/users", authMiddleware(adminMiddleware(handleListUsers(store))))
@@ -175,6 +200,7 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 	// The GTFS catalog is served whether or not rider mode is on. newMux
 	// registers its routes only when given one (404 otherwise); main always
 	// passes one, because the server refuses to start without a schedule.
+	// The admin's map and search read it too, so it takes any staff role.
 	if catalog != nil {
 		registerGTFSRoutes(mux, authMiddleware, catalog)
 	}
@@ -188,9 +214,9 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 // and cross-cutting middleware come together.
 func newHandler(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter,
 	loginLimiter, adminLoginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time,
-	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, mapPMTilesURL *string, alerts *alertWatcher, reports *serviceReporter, health *feedHealth) (http.Handler, error) {
+	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedHealth) (http.Handler, error) {
 
-	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.trustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, mapPMTilesURL, alerts, reports, health)
+	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.trustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 
 	if cfg.enabled {
 		ui, err := newAdminUI(store, tracker, alerts, reports, health, jwtSecret, adminLoginLimiter, cfg)
@@ -202,18 +228,14 @@ func newHandler(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimite
 		if riderSvc != nil {
 			ui.rider = riderSvc
 		}
-		staticFiles, err := fs.Sub(files, "web/static")
-		if err != nil {
-			return nil, fmt.Errorf("prepare static files: %w", err)
-		}
-		mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFiles))))
+		mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 		registerAdminUI(mux, ui)
 	}
 
 	// CSRF: rejects browser cross-origin non-safe requests; clients without
 	// Sec-Fetch-Site/Origin headers (Retrofit, curl) are unaffected (spec §4.3).
 	csrf := http.NewCrossOriginProtection()
-	return csrf.Handler(mux), nil
+	return csrf.Handler(refuseUnstorableURL(compressAdminSite(mux))), nil
 }
 
 // defaultDatabaseURL is the database the server and its subcommands use when
@@ -274,6 +296,12 @@ func main() {
 		os.Exit(1)
 	}
 	logMapPMTilesURL(mapPMTilesURL)
+	privacyPolicyURL, err := parsePrivacyPolicyURL(os.Getenv("PRIVACY_POLICY_URL"))
+	if err != nil {
+		slog.Error("refusing to start: invalid privacy policy URL", "error", err)
+		os.Exit(1)
+	}
+	appConfig := &driverAppConfig{mapPMTilesURL: mapPMTilesURL, privacyPolicyURL: privacyPolicyURL}
 
 	// Checked before the database is touched too. The webhook is off when
 	// ALERT_WEBHOOK_URL is unset.
@@ -320,6 +348,11 @@ func main() {
 	}
 	warnIfNoActiveAdmin(ctx, store)
 
+	// Deferred after the store's Close, so it runs first: the failed sign-ins
+	// still to be written need the database.
+	failedSignIns := newFailedSignInRecorder(store, time.Now, time.Tick(failedSignInSweep))
+	defer failedSignIns.Stop()
+
 	tracker := NewTracker(maxAge)
 	defer tracker.Stop()
 
@@ -337,18 +370,18 @@ func main() {
 	refreshLimiter := NewRefreshRateLimiter()
 	defer refreshLimiter.Stop()
 
-	// Expired refresh tokens are unusable by every path that reads them, so
-	// pruning them is garbage collection rather than a retention policy — it
-	// runs by default and has no "keep forever" setting. A bad interval only
-	// turns the job off: an optional cleanup is not worth refusing to serve
-	// vehicles over.
-	refreshPruneInterval := envDurationOrDefault("REFRESH_TOKEN_PRUNE_INTERVAL", time.Hour)
-	refreshPruner, err := NewRefreshTokenPruner(store, refreshPruneInterval)
+	// Expired refresh tokens are unusable by every path that reads them, and an
+	// expired access token is refused whether or not it was revoked, so pruning
+	// their rows is garbage collection rather than a retention policy — it runs
+	// by default and has no "keep forever" setting. A bad interval only turns the
+	// job off: an optional cleanup is not worth refusing to serve vehicles over.
+	tokenPruneInterval := envDurationOrDefault("REFRESH_TOKEN_PRUNE_INTERVAL", time.Hour)
+	tokenPruner, err := NewTokenPruner(store, tokenPruneInterval)
 	if err != nil {
-		slog.Error("refresh token pruning disabled: invalid configuration", "error", err)
+		slog.Error("token pruning disabled: invalid configuration", "error", err)
 	} else {
-		defer refreshPruner.Stop()
-		slog.Info("refresh token pruning enabled", "interval", refreshPruneInterval.String())
+		defer tokenPruner.Stop()
+		slog.Info("token pruning enabled", "interval", tokenPruneInterval.String())
 	}
 
 	// Retention is opt-in: a zero period means keep location history forever,
@@ -382,12 +415,17 @@ func main() {
 		}
 	}
 
+	// The audit log is kept whole by default too; see startAuditLogRetention.
+	if auditPruner := startAuditLogRetention(store); auditPruner != nil {
+		defer auditPruner.Stop()
+	}
+
 	riderCfg := riderConfigFromEnv()
 	// The driver catalog serves the schedule, and rider mode verifies against
 	// it when enabled. An empty source was already refused above.
 	schedule, err := newGTFSRuntime(ctx, gtfsSource, riderCfg.GTFSRefresh, store)
 	if err != nil {
-		slog.Error("failed to load GTFS", "source", gtfsSource, "error", err)
+		slog.Error("failed to load GTFS", "source", rider.ShownGTFSSource(gtfsSource), "error", err)
 		os.Exit(1)
 	}
 	defer schedule.Stop()
@@ -454,8 +492,8 @@ func main() {
 	healthHours := startHealthHours(ctx, health, store, time.Minute)
 	defer healthHours.Stop()
 
-	handler, err := newHandler(store, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		adminUIConfig{enabled: adminUIEnabled(), trustProxy: trustProxyHeaders(), stalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, mapPMTilesURL, alerts, reports, health)
+	handler, err := newHandler(serverStore{store, failedSignIns}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
+		adminUIConfig{enabled: adminUIEnabled(), trustProxy: trustProxyHeaders(), stalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)

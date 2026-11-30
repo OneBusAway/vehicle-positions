@@ -51,8 +51,17 @@ func newStoredRefreshToken(t *testing.T, store *Store, userID int64, expiresAt t
 	token, err := newRefreshTokenValue()
 	require.NoError(t, err)
 	hash := hashRefreshToken(token)
-	require.NoError(t, store.CreateRefreshToken(context.Background(), hash, userID, expiresAt))
+	_, err = store.CreateRefreshToken(context.Background(), hash, checkedUser(t, store, userID), expiresAt)
+	require.NoError(t, err)
 	return token, hash
+}
+
+// checkedUser is userID's account as a sign-in with its password checks it now.
+func checkedUser(t *testing.T, store *Store, userID int64) *User {
+	t.Helper()
+	_, hash, err := store.GetUserCredentials(context.Background(), userID)
+	require.NoError(t, err)
+	return &User{ID: userID, PasswordHash: hash, Role: roleDriver, Active: true}
 }
 
 func TestStore_CreateAndGetRefreshToken(t *testing.T) {
@@ -100,7 +109,7 @@ func TestStore_RotateRefreshToken(t *testing.T) {
 	newHash := hashRefreshToken(newToken)
 	newExpiry := time.Now().Add(time.Hour)
 
-	rotated, err := store.RotateRefreshToken(ctx, old.ID, newHash, userID, newExpiry)
+	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, newHash, userID, newExpiry)
 	require.NoError(t, err)
 	assert.True(t, rotated)
 
@@ -129,13 +138,13 @@ func TestStore_RotateRefreshToken_AlreadyUsed(t *testing.T) {
 
 	first, err := newRefreshTokenValue()
 	require.NoError(t, err)
-	rotated, err := store.RotateRefreshToken(ctx, old.ID, hashRefreshToken(first), userID, time.Now().Add(time.Hour))
+	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, hashRefreshToken(first), userID, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	require.True(t, rotated)
 
 	second, err := newRefreshTokenValue()
 	require.NoError(t, err)
-	rotated, err = store.RotateRefreshToken(ctx, old.ID, hashRefreshToken(second), userID, time.Now().Add(time.Hour))
+	_, rotated, err = store.RotateRefreshToken(ctx, old.ID, hashRefreshToken(second), userID, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	assert.False(t, rotated, "a consumed token must not rotate twice")
 
@@ -157,7 +166,7 @@ func TestStore_RotateRefreshToken_RollsBackOnDuplicate(t *testing.T) {
 	require.NoError(t, err)
 
 	// Reusing a hash that is already stored violates the UNIQUE constraint.
-	rotated, err := store.RotateRefreshToken(ctx, old.ID, existingHash, userID, time.Now().Add(time.Hour))
+	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, existingHash, userID, time.Now().Add(time.Hour))
 	require.Error(t, err, "a duplicate token_hash must fail the UNIQUE constraint")
 	assert.False(t, rotated)
 
@@ -184,7 +193,7 @@ func TestStore_RotateRefreshToken_DeletedUser(t *testing.T) {
 
 	newToken, err := newRefreshTokenValue()
 	require.NoError(t, err)
-	rotated, err := store.RotateRefreshToken(ctx, old.ID, hashRefreshToken(newToken), userID, time.Now().Add(time.Hour))
+	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, hashRefreshToken(newToken), userID, time.Now().Add(time.Hour))
 
 	require.NoError(t, err)
 	assert.False(t, rotated)
@@ -198,7 +207,7 @@ func TestStore_CreateRefreshToken_DuplicateHashRejected(t *testing.T) {
 
 	_, hash := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
 
-	err := store.CreateRefreshToken(ctx, hash, userID, time.Now().Add(time.Hour))
+	_, err := store.CreateRefreshToken(ctx, hash, checkedUser(t, store, userID), time.Now().Add(time.Hour))
 	require.Error(t, err, "the UNIQUE constraint must reject a repeated token_hash")
 	assert.Equal(t, 1, countRefreshRows(t, store, hash), "the failed insert must leave no second row")
 }
@@ -207,11 +216,11 @@ func TestStore_CreateRefreshToken_EmptyHashRejected(t *testing.T) {
 	store := newTestStore(t)
 	userID := insertRefreshTestUser(t, store)
 
-	err := store.CreateRefreshToken(context.Background(), "", userID, time.Now().Add(time.Hour))
+	_, err := store.CreateRefreshToken(context.Background(), "", checkedUser(t, store, userID), time.Now().Add(time.Hour))
 	assert.Error(t, err, "the CHECK (token_hash != '') constraint must reject an empty hash")
 }
 
-func TestStore_CreateRefreshToken_UnknownUserFK(t *testing.T) {
+func TestStore_CreateRefreshToken_UnknownUser(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
@@ -220,9 +229,9 @@ func TestStore_CreateRefreshToken_UnknownUserFK(t *testing.T) {
 	hash := hashRefreshToken(token)
 
 	// -1 can never be a users.id (the column is a positive-only sequence).
-	err = store.CreateRefreshToken(ctx, hash, -1, time.Now().Add(time.Hour))
-	require.Error(t, err, "a token for a non-existent user must fail the foreign key")
-	assert.Equal(t, 0, countRefreshRows(t, store, hash), "the failed insert must leave no row behind")
+	_, err = store.CreateRefreshToken(ctx, hash, &User{ID: -1}, time.Now().Add(time.Hour))
+	require.ErrorIs(t, err, ErrAccountChangedMeanwhile, "an account deleted while it signed in")
+	assert.Equal(t, 0, countRefreshRows(t, store, hash), "the refused sign-in must leave no row behind")
 }
 
 func TestStore_DeleteRefreshTokensForUser(t *testing.T) {
@@ -310,7 +319,7 @@ func TestStore_RotateRefreshToken_ConcurrentRotationsIssueOneToken(t *testing.T)
 		token, err := newRefreshTokenValue()
 		require.NoError(t, err)
 		go func(hash string) {
-			rotated, err := store.RotateRefreshToken(ctx, old.ID, hash, userID, time.Now().Add(time.Hour))
+			_, rotated, err := store.RotateRefreshToken(ctx, old.ID, hash, userID, time.Now().Add(time.Hour))
 			errs <- err
 			results <- rotated
 		}(hashRefreshToken(token))
@@ -400,7 +409,7 @@ func revokeDuringRotation(t *testing.T, store *Store, userID int64, revoke func(
 	}
 	rotated := make(chan rotation, 1)
 	go func() {
-		ok, err := store.RotateRefreshToken(ctx, old.ID, newHash, userID, time.Now().Add(time.Hour))
+		_, ok, err := store.RotateRefreshToken(ctx, old.ID, newHash, userID, time.Now().Add(time.Hour))
 		rotated <- rotation{ok, err}
 	}()
 	require.Eventually(t, waitingOnBlocker(1), 5*time.Second, 10*time.Millisecond,
@@ -622,9 +631,9 @@ func TestStore_SetUserActiveAndRevokeSessions_Reactivate(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	userID := insertRefreshTestUser(t, store)
+	_, token := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
 	_, err := store.pool.Exec(ctx, "UPDATE users SET active = false WHERE id = $1", userID)
 	require.NoError(t, err)
-	_, token := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
 
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, userID, true))
 
@@ -834,4 +843,24 @@ func TestHashRefreshToken(t *testing.T) {
 	assert.NotEqual(t, token, hash, "the stored value must not be the token itself")
 	assert.NotContains(t, hash, token)
 	assert.NotEqual(t, hash, hashRefreshToken(other))
+}
+
+// TestStore_RotateRefreshToken_ByTheStoresClock: a refresh counts as done at the
+// time the store's clock gives, the one every change that ends sign-ins stamps.
+func TestStore_RotateRefreshToken_ByTheStoresClock(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	userID := insertRefreshTestUser(t, store)
+	_, hash := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
+	token, err := store.GetRefreshToken(ctx, hash)
+	require.NoError(t, err)
+	at := time.Now().Add(-37 * time.Minute)
+	store.clock = func() time.Time { return at }
+
+	_, next := newRefreshHash(t)
+	rotatedAt, rotated, err := store.RotateRefreshToken(ctx, token.ID, next, userID, time.Now().Add(time.Hour))
+
+	require.NoError(t, err)
+	require.True(t, rotated)
+	assert.True(t, rotatedAt.Equal(at), "rotated at %s, not %s", rotatedAt, at)
 }

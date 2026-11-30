@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationRequest
@@ -60,6 +62,23 @@ class PermissionFlowController internal constructor(
         private set
 
     internal val checklist: List<ChecklistRow> get() = flow.checklist(grants)
+
+    /**
+     * Android's next prompt is for location or background location, and this phone has not [agreed] to the location
+     * notice, so the ask waits for it. Unread, it waits too. Precise location already granted is answered with no
+     * prompt, as when a run starts with nothing missing, so that ask does not wait.
+     */
+    internal fun waitsOnNotice(agreed: Boolean?): Boolean = agreed != true && when (flow.step) {
+        PermissionStep.REQUEST_LOCATION -> !grants.fine
+        PermissionStep.REQUEST_BACKGROUND -> true
+        else -> false
+    }
+
+    /** The location notice is up in place of Android's prompt ([waitsOnNotice]), once the phone's answer is read. */
+    fun showsNotice(agreed: Boolean?): Boolean = agreed == false && waitsOnNotice(agreed)
+
+    /** Not now, or Back, on the notice. */
+    fun declineNotice() = dispatch(PermissionEvent.NoticeDeclined)
     internal val canContinue: Boolean get() = flow.continueEvent != null
 
     internal fun dispatch(event: PermissionEvent) {
@@ -128,7 +147,7 @@ private fun Context.granted(permission: String): Boolean =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
 /** What the phone has granted right now. A permission Android does not have yet reads as not granted. */
-private fun grantsOf(context: Context): Grants = Grants(
+internal fun grantsOf(context: Context): Grants = Grants(
     sdk = Build.VERSION.SDK_INT,
     fine = context.granted(Manifest.permission.ACCESS_FINE_LOCATION),
     coarse = context.granted(Manifest.permission.ACCESS_COARSE_LOCATION),
@@ -137,29 +156,39 @@ private fun grantsOf(context: Context): Grants = Grants(
     batteryExempt = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true,
 )
 
+/** Whether location is on for the whole phone. Cheap, unlike Play services' check on the way to a trip. */
+internal fun locationServicesOn(context: Context): Boolean =
+    context.getSystemService(LocationManager::class.java)?.let(LocationManagerCompat::isLocationEnabled) == true
+
 /**
  * Runs the sequence in [next] that must pass before a trip can start, launching Android's prompts as the steps reach
  * them while the checklist stays on screen beneath. [onReady] fires once every step has been granted, or declined where
- * declining is allowed.
+ * declining is allowed. Location and background location wait for the location notice until this phone has
+ * [noticeAgreed] to it ([PermissionFlowController.showsNotice]).
  */
 @Composable
-fun rememberPermissionFlow(onReady: () -> Unit): PermissionFlowController {
+fun rememberPermissionFlow(onReady: () -> Unit, noticeAgreed: Boolean?): PermissionFlowController {
     val activity = LocalActivity.current
-    return rememberPermissionFlow(onReady, showsLocationRationale = { activity.showsLocationRationale() })
+    return rememberPermissionFlow(onReady, noticeAgreed, showsLocationRationale = { activity.showsLocationRationale() })
 }
 
-/** [showsLocationRationale] is Android's rationale for location, which a test cannot set by refusing a real prompt. */
+/**
+ * [showsLocationRationale] is Android's rationale for location, and [readGrants] what the phone has granted, which a
+ * test cannot set by answering a real prompt.
+ */
 @Composable
-internal fun rememberPermissionFlow(onReady: () -> Unit, showsLocationRationale: () -> Boolean): PermissionFlowController {
+internal fun rememberPermissionFlow(
+    onReady: () -> Unit,
+    noticeAgreed: Boolean?,
+    showsLocationRationale: () -> Boolean,
+    readGrants: (Context) -> Grants = ::grantsOf,
+): PermissionFlowController {
     val context = LocalContext.current
-    val controller = rememberSaveable(saver = permissionFlowSaver { grantsOf(context) }) {
-        PermissionFlowController { grantsOf(context) }
+    val controller = rememberSaveable(saver = permissionFlowSaver { readGrants(context) }) {
+        PermissionFlowController { readGrants(context) }
     }
     val latestOnReady by rememberUpdatedState(onReady)
 
-    val locationRequest = remember {
-        LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_INTERVAL_MS).build()
-    }
     val settingsClient = remember { LocationServices.getSettingsClient(context) }
 
     // Read as each ask goes out: with the one read after the answer, it tells a refusal for good from a dismissed prompt.
@@ -203,9 +232,12 @@ internal fun rememberPermissionFlow(onReady: () -> Unit, showsLocationRationale:
         onPauseOrDispose {}
     }
 
-    LaunchedEffect(controller.flow.step) {
+    // Again once the step stops waiting on the notice: agreed to, or precise location granted meanwhile in Android's
+    // settings, which needs no prompt.
+    LaunchedEffect(controller.flow.step, controller.waitsOnNotice(noticeAgreed)) {
         // Restored with Android still asking: its answer comes back to the launchers here, so it is not asked twice.
         if (controller.asking) return@LaunchedEffect
+        if (controller.waitsOnNotice(noticeAgreed)) return@LaunchedEffect
         when (controller.flow.step) {
             PermissionStep.REQUEST_LOCATION -> {
                 rationaleBeforeAsk = showsLocationRationale()
@@ -216,8 +248,7 @@ internal fun rememberPermissionFlow(onReady: () -> Unit, showsLocationRationale:
             PermissionStep.REQUEST_NOTIFICATIONS -> controller.ask(notificationsLauncher, Manifest.permission.POST_NOTIFICATIONS)
             PermissionStep.REQUEST_BATTERY -> controller.ask(batteryLauncher, batteryOptimizationIntent(context))
             PermissionStep.CHECK_LOCATION_SETTINGS -> {
-                val request = LocationSettingsRequest.Builder().addLocationRequest(locationRequest).build()
-                settingsClient.checkLocationSettings(request)
+                settingsClient.checkLocationSettings(locationSettingsRequest())
                     .addOnSuccessListener { controller.dispatch(PermissionEvent.LocationServicesChecked(on = true)) }
                     .addOnFailureListener { exception ->
                         if (exception is ResolvableApiException) {
@@ -242,16 +273,23 @@ internal fun rememberPermissionFlow(onReady: () -> Unit, showsLocationRationale:
     return controller
 }
 
+/** What a trip asks of the phone's location services. */
+internal fun locationSettingsRequest(): LocationSettingsRequest =
+    LocationSettingsRequest.Builder()
+        .addLocationRequest(LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_INTERVAL_MS).build())
+        .build()
+
 // Fine and coarse are asked together, as Android 12 and later require.
-private val LOCATION_PERMISSIONS = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+internal val LOCATION_PERMISSIONS = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
 private fun Activity?.showsLocationRationale(): Boolean =
     this != null && LOCATION_PERMISSIONS.any { ActivityCompat.shouldShowRequestPermissionRationale(this, it) }
 
-private fun appDetailsIntent(context: Context) =
+/** The app's own page in the phone's settings. */
+internal fun appDetailsIntent(context: Context) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
 
-private fun batteryOptimizationIntent(context: Context) =
+internal fun batteryOptimizationIntent(context: Context) =
     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
         data = Uri.parse("package:${context.packageName}")
     }

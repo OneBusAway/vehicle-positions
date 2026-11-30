@@ -196,7 +196,10 @@ fun LoginScreenContent(
                     state = server,
                     label = stringResource(R.string.login_server_url_label),
                     placeholder = stringResource(R.string.login_server_placeholder),
-                    error = fieldErrorRes(error, LoginField.SERVER)?.let { stringResource(it) },
+                    error = fieldErrorRes(error, LoginField.SERVER)?.let { res ->
+                        val address = fieldErrorAddress(res, example = stringResource(R.string.login_server_placeholder))
+                        if (address == null) stringResource(res) else stringResource(res, isolated(address))
+                    },
                     note = if (state.managedServerInvalid) stringResource(R.string.login_server_managed_invalid) else null,
                     enabled = enabled,
                     keyboardOptions = KeyboardOptions(
@@ -427,11 +430,11 @@ private fun PasswordField(
  * TalkBack reads a field's error as its own, in place of the "Invalid input" the field says by itself; the line
  * under the field is then left out, so the error is not read twice.
  */
-private fun Modifier.fieldError(message: String?): Modifier =
+internal fun Modifier.fieldError(message: String?): Modifier =
     if (message == null) this else semantics { error(message) }
 
 @Composable
-private fun FieldError(message: String) {
+internal fun FieldError(message: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_error), contentDescription = null, modifier = Modifier.size(18.dp))
         Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.clearAndSetSemantics {})
@@ -485,6 +488,17 @@ internal fun fieldErrorRes(error: LoginError?, field: LoginField): Int? = when {
     else -> null
 }
 
+/**
+ * The address a field's error puts in its sentence as its one value, or null when it names none: the [example] for an
+ * address that can't be read, and the scheme for a plain http:// one. Passed in, not written in the sentence, so
+ * [isolated] can keep its colon and slashes with it in a right-to-left language.
+ */
+internal fun fieldErrorAddress(@StringRes error: Int, example: String): String? = when (error) {
+    R.string.login_error_invalid_address -> example
+    R.string.login_error_https_required -> "https://"
+    else -> null
+}
+
 /** An error that is about no one field, shown above the button. [text] may name the server, as its one argument. */
 internal data class LoginBanner(@DrawableRes val icon: Int, @StringRes val text: Int)
 
@@ -493,5 +507,6 @@ internal fun bannerOf(error: LoginError?): LoginBanner? = when (error) {
     is LoginError.NotATrackerServer -> LoginBanner(R.drawable.ic_dns, R.string.login_error_not_tracker)
     LoginError.TooManyAttempts -> LoginBanner(R.drawable.ic_error, R.string.login_error_too_many_tries)
     LoginError.ServerError -> LoginBanner(R.drawable.ic_error, R.string.login_error_server)
+    LoginError.ViewerAccount -> LoginBanner(R.drawable.ic_account_circle, R.string.login_error_viewer)
     else -> null
 }

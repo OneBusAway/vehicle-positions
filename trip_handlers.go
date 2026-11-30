@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -41,6 +42,10 @@ type StartTripRequest struct {
 // EndTripRequest is the JSON payload for POST /api/v1/trips/end.
 type EndTripRequest struct {
 	TripID int64 `json:"trip_id"`
+	// EndTime is when the driver ended the trip, as an RFC 3339 time by the
+	// phone's clock. A phone that ended the trip offline sends the end later,
+	// and without it the trip would end when the server heard. Absent means now.
+	EndTime *string `json:"end_time,omitempty"`
 }
 
 // handleStartTrip also marks the trip's vehicle as starting a trip, so the
@@ -61,7 +66,9 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) 
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+		// 4 KB holds the longest ids with every character escaped, up to 12
+		// bytes each.
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 
 		var req StartTripRequest
 		decoder := json.NewDecoder(r.Body)
@@ -95,12 +102,12 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) 
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores"})
 			return
 		}
-		if len(req.RouteID) > 100 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "route_id must be at most 100 characters"})
+		if err := validateTripField("route_id", req.RouteID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if len(req.GtfsTripID) > 100 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "gtfs_trip_id must be at most 100 characters"})
+		if err := validateTripField("gtfs_trip_id", req.GtfsTripID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if err := catalog.checkScheduleIDs("gtfs_trip_id", req.GtfsTripID, req.RouteID); err != nil {
@@ -181,8 +188,17 @@ func handleEndTrip(store TripEnder, tracker *Tracker) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "trip_id is required and must be positive"})
 			return
 		}
+		var endTime *time.Time
+		if req.EndTime != nil {
+			at, err := time.Parse(time.RFC3339, *req.EndTime)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "end_time must be an RFC 3339 time, such as 2026-11-28T18:30:00Z"})
+				return
+			}
+			endTime = &at
+		}
 
-		vehicleID, err := store.EndTrip(r.Context(), req.TripID, userID)
+		vehicleID, err := store.EndTrip(r.Context(), req.TripID, userID, endTime)
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
 				slog.Warn("end trip: no matching active trip", "trip_id", req.TripID, "user_id", userID)

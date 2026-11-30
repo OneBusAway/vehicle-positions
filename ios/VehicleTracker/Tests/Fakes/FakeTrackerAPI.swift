@@ -11,13 +11,14 @@ import Foundation
     nonisolated(unsafe) var geometry = TripFixtures.t1
     nonisolated(unsafe) var startedID: Int64 = 42
     nonisolated(unsafe) var loginError: (any Error)?
+    nonisolated(unsafe) var vehiclesError: (any Error)?
     nonisolated(unsafe) var startError: (any Error)?
     nonisolated(unsafe) var endError: (any Error)?
     nonisolated(unsafe) var postError: (any Error)?
     /// Awaited, before recording the call, so tests can exercise a request
     /// that is still in flight.
     nonisolated(unsafe) var endDelay: Duration?
-    /// Awaited inside `endTrip(id:)`, before recording the call, so a test
+    /// Awaited inside `endTrip(id:endedAt:)`, before recording the call, so a test
     /// can act while an end is out, or hold it until it is cancelled: what it
     /// throws then is the end's error, as a cancelled request's is.
     nonisolated(unsafe) var whileEnding: (() async throws -> Void)?
@@ -26,12 +27,30 @@ import Foundation
     /// on it, while the request is out. What it throws is the logout's error.
     nonisolated(unsafe) var whileLoggingOut: (() async throws -> Void)?
     nonisolated(unsafe) var postDelay: Duration?
+    nonisolated(unsafe) var historyError: (any Error)?
+    /// Awaited inside `postLocationHistory(_:)`, before recording the call, so
+    /// a test can act while an upload is out. What it throws is the upload's
+    /// error.
+    nonisolated(unsafe) var whileUploadingHistory: (() async throws -> Void)?
+    nonisolated(unsafe) var agencyInfo = AgencyInfo(privacyPolicyURL: nil)
+    nonisolated(unsafe) var agencyError: (any Error)?
+    nonisolated(unsafe) var passwordError: (any Error)?
+    /// What each `myTrips` call answers, in order; once only one is left it
+    /// answers every call after.
+    nonisolated(unsafe) var myTripsAnswers: [Result<MyTripsPage, any Error>] = [.success(MyTripsPage(hasMore: false, trips: []))]
+    /// The limit and offset of each `myTrips` call.
+    private(set) nonisolated(unsafe) var myTripsRequests: [(limit: Int, offset: Int)] = []
+    /// The current and new password of each change asked for.
+    private(set) nonisolated(unsafe) var passwordChanges: [(String, String)] = []
 
     private(set) nonisolated(unsafe) var logins: [(String, String)] = []
     private(set) nonisolated(unsafe) var tripRequests: [String] = []
     private(set) nonisolated(unsafe) var starts: [(String, String, String)] = []
     private(set) nonisolated(unsafe) var ends: [Int64] = []
+    /// When each end in `ends` said the trip ended: nil for now.
+    private(set) nonisolated(unsafe) var endTimes: [Date?] = []
     private(set) nonisolated(unsafe) var posted: [LocationReport] = []
+    private(set) nonisolated(unsafe) var historyUploads: [LocationHistoryRequest] = []
     /// The trip, start, end and logout calls in the order they were made, for
     /// tests where the order is the point.
     private(set) nonisolated(unsafe) var calls: [String] = []
@@ -44,7 +63,16 @@ import Foundation
         if let loginError { throw loginError }
         return tokens
     }
-    func myVehicles() async throws -> [Vehicle] { vehicles }
+    func myVehicles() async throws -> [Vehicle] {
+        if let vehiclesError { throw vehiclesError }
+        return vehicles
+    }
+    func myTrips(limit: Int, offset: Int) async throws -> MyTripsPage {
+        myTripsRequests.append((limit, offset))
+        calls.append("trips \(offset)")
+        let answer = myTripsAnswers.count > 1 ? myTripsAnswers.removeFirst() : myTripsAnswers[0]
+        return try answer.get()
+    }
     func routes() async throws -> [RouteInfo] { routeList }
     func trips(routeID: String) async throws -> RouteTripsPage { page }
     func trip(id: String) async throws -> TripGeometry {
@@ -58,10 +86,11 @@ import Foundation
         if let startError { throw startError }
         return startedID
     }
-    func endTrip(id: Int64) async throws {
+    func endTrip(id: Int64, endedAt: Date?) async throws {
         if let endDelay { try? await Task.sleep(for: endDelay) }
         try await whileEnding?()
         ends.append(id)
+        endTimes.append(endedAt)
         calls.append("end \(id)")
         if let endError { throw endError }
     }
@@ -69,6 +98,20 @@ import Foundation
         if let postDelay { try? await Task.sleep(for: postDelay) }
         posted.append(report)
         if let postError { throw postError }
+    }
+    func agency() async throws -> AgencyInfo {
+        if let agencyError { throw agencyError }
+        return agencyInfo
+    }
+    func changePassword(current: String, new: String) async throws {
+        passwordChanges.append((current, new))
+        if let passwordError { throw passwordError }
+    }
+
+    func postLocationHistory(_ request: LocationHistoryRequest) async throws {
+        try await whileUploadingHistory?()
+        historyUploads.append(request)
+        if let historyError { throw historyError }
     }
     func logout() async throws {
         try await whileLoggingOut?()

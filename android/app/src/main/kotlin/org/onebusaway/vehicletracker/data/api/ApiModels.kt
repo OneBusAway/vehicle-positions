@@ -19,6 +19,13 @@ import org.onebusaway.vehicletracker.data.OccupancyStatus
 
 @Serializable data class RefreshRequest(@SerialName("refresh_token") val refreshToken: String)
 
+/** `POST /api/v1/auth/password`. The refresh token is this phone's: the server keeps it good while it ends every other sign-in. */
+@Serializable data class ChangePasswordRequest(
+    @SerialName("current_password") val currentPassword: String,
+    @SerialName("new_password") val newPassword: String,
+    @SerialName("refresh_token") val refreshToken: String,
+)
+
 @Serializable data class VehicleDto(val id: String, val label: String)
 
 @Serializable data class StartTripRequest(
@@ -34,10 +41,46 @@ import org.onebusaway.vehicletracker.data.OccupancyStatus
     @SerialName("gtfs_trip_id") val gtfsTripId: String,
 )
 
-@Serializable data class EndTripRequest(@SerialName("trip_id") val tripId: Long)
+/**
+ * [endTime] is when the driver ended a trip ended on this phone only, as an RFC 3339 time, so the server ends it then
+ * rather than when it hears. Left out of the JSON when null, as a server from before it refuses the field.
+ */
+@Serializable data class EndTripRequest(@SerialName("trip_id") val tripId: Long, @SerialName("end_time") val endTime: String? = null)
+
+/** A page of the driver's own trips (`GET /api/v1/trips`), newest first, the running one included. */
+@Serializable data class MyTripsPageDto(
+    @SerialName("has_more") val hasMore: Boolean,
+    val trips: List<MyTripDto>,
+)
+
+/** One of the driver's own trips. [route] and [headsign] are the schedule's as it is now. */
+@Serializable data class MyTripDto(
+    val id: Long,
+    @SerialName("vehicle_id") val vehicleId: String,
+    /** Empty for a trip started with its GTFS trip alone. */
+    @SerialName("route_id") val routeId: String,
+    /** Null when the schedule no longer has the trip's route. */
+    val route: MyTripRouteDto? = null,
+    /** Empty when the schedule gives none. */
+    val headsign: String = "",
+    /** RFC 3339 with an offset, as Go writes it: with as many fractional digits as it has. */
+    @SerialName("start_time") val startTime: String,
+    /** Left out while the trip runs. */
+    @SerialName("end_time") val endTime: String? = null,
+)
+
+@Serializable data class MyTripRouteDto(
+    @SerialName("short_name") val shortName: String,
+    @SerialName("long_name") val longName: String,
+    val color: String,
+    @SerialName("text_color") val textColor: String,
+)
 
 /** Where the agency's offline street map is; [pmtilesUrl] is null when the agency has none. */
 @Serializable data class MapConfigDto(@SerialName("pmtiles_url") val pmtilesUrl: String? = null)
+
+/** What the agency sets for its drivers. [privacyPolicyUrl] is null when it has no privacy policy link. */
+@Serializable data class AgencyDto(@SerialName("privacy_policy_url") val privacyPolicyUrl: String? = null)
 
 @Serializable data class LocationReportDto(
     @SerialName("vehicle_id") val vehicleId: String,

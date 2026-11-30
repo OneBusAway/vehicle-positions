@@ -32,6 +32,10 @@ nonisolated struct PendingTripEnd: Sendable, Codable, Equatable {
     /// End Trip would have sent it. Trip ids are numbered per server, so the
     /// end is sent there and nowhere else.
     var serverURL: String
+    /// When the driver ended the trip, by the phone's clock. It goes with the
+    /// end so the trip doesn't end when the server first hears (#706). Nil
+    /// for an end kept before it was.
+    var endedAt: Date?
 
     /// Whether `address` names the server this end is owed to. Case, a
     /// trailing slash or a written-out default port don't make it another
@@ -48,7 +52,9 @@ nonisolated func isSameServer(_ a: String, _ b: String) -> Bool {
     serverKey(a) == serverKey(b)
 }
 
-private nonisolated func serverKey(_ address: String) -> String {
+/// The server `address` names, as `isSameServer` compares it: host and port,
+/// and the path without the slashes round it.
+nonisolated func serverKey(_ address: String) -> String {
     guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
           let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return address }
     let port = url.port ?? (scheme == "http" ? 80 : 443)

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
 	"github.com/OneBusAway/vehicle-positions/rider"
@@ -57,9 +58,20 @@ type LocationReport struct {
 
 const maxVehicleIDLength = 50
 
-// maxTripFieldLength matches the trips endpoint's cap on route_id and
-// gtfs_trip_id (trip_handlers.go).
+// maxTripFieldLength caps the trip and route ids in a location report and in
+// a trip start, in characters.
 const maxTripFieldLength = 100
+
+// validateTripField checks id, the request's field called name.
+func validateTripField(name, id string) error {
+	if err := validateStorable(name, id); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(id) > maxTripFieldLength {
+		return fmt.Errorf("%s must be at most %d characters", name, maxTripFieldLength)
+	}
+	return nil
+}
 
 var vehicleIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
@@ -135,11 +147,11 @@ func (r *LocationReport) validateWithin(maxAge time.Duration) error {
 	if r.Speed != nil && *r.Speed < 0 {
 		return fmt.Errorf("speed must be non-negative")
 	}
-	if len(r.TripID) > maxTripFieldLength {
-		return fmt.Errorf("trip_id must be at most %d characters", maxTripFieldLength)
+	if err := validateTripField("trip_id", r.TripID); err != nil {
+		return err
 	}
-	if len(r.RouteID) > maxTripFieldLength {
-		return fmt.Errorf("route_id must be at most %d characters", maxTripFieldLength)
+	if err := validateTripField("route_id", r.RouteID); err != nil {
+		return err
 	}
 	if r.StartDate != "" {
 		if !serviceDatePattern.MatchString(r.StartDate) {
@@ -253,14 +265,14 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "trip_id or route_id does not match the driver's active trip"})
 			default:
 				slog.Error("failed to authorize location", "vehicle_id", loc.VehicleID, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to authorize location"})
+				writeReportFailure(w, err, "failed to authorize location")
 			}
 			return
 		}
 
 		if err := store.SaveLocation(r.Context(), &loc); err != nil {
 			slog.Error("failed to save location", "vehicle_id", loc.VehicleID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save location"})
+			writeReportFailure(w, err, "failed to save location")
 			return
 		}
 
@@ -653,7 +665,7 @@ func parseListPageParams(w http.ResponseWriter, r *http.Request) (limit, offset 
 // do expensive substring work on an admin endpoint, so q is capped at the
 // same maxFieldLength the write paths already enforce.
 func validateListQuery(q string) error {
-	if len(q) > maxFieldLength {
+	if utf8.RuneCountInString(q) > maxFieldLength {
 		return fmt.Errorf("q must be at most %d characters", maxFieldLength)
 	}
 	return nil

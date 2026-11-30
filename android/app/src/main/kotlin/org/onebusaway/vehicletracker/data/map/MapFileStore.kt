@@ -25,6 +25,8 @@ data class MapRecord(
     val pending: PendingDownload? = null,
     /** A version the host served that was not a usable map, so it is not fetched again. */
     val rejected: RejectedMap? = null,
+    /** The servers whose map the driver deleted from this phone: it stays off until they get it again. */
+    val deleted: Set<String> = emptySet(),
 )
 
 /**
@@ -63,15 +65,20 @@ class MapFileStore(
     private val metadata = File(directory, METADATA)
     private val temp = File(directory, "$METADATA.tmp")
 
-    /** What `map.json` says, or an empty record when there is none or it cannot be read. */
+    /**
+     * What `map.json` says, or an empty record when there is none. A read that fails throws, so
+     * nothing is downloaded or saved over a record nobody could see, such as which servers' maps
+     * the driver deleted.
+     */
     suspend fun load(): MapRecord = withContext(io) {
         if (!metadata.exists()) return@withContext MapRecord()
+        val text = metadata.readText()
         try {
-            json.decodeFromString(MapRecord.serializer(), metadata.readText())
-        } catch (e: Exception) {
-            // Unreadable is as good as empty: the map is downloaded again, and the files the
-            // record named go at the next start.
-            AppLog.w(TAG, "Could not read the map record", e)
+            json.decodeFromString(MapRecord.serializer(), text)
+        } catch (e: IllegalArgumentException) {
+            // Read, but not a record this build understands, and it never will be: as good as
+            // empty, so the map is downloaded again and the files it named go at the next start.
+            AppLog.w(TAG, "Could not make sense of the map record", e)
             MapRecord()
         }
     }
@@ -90,6 +97,12 @@ class MapFileStore(
 
     fun file(name: String): File = File(directory, name)
 
+    /** How long the file [name] is and when it was last written, or null when it is not here. */
+    suspend fun stat(name: String): Pair<Long, Long>? = withContext(io) {
+        val file = file(name)
+        if (file.isFile) file.length() to file.lastModified() else null
+    }
+
     fun partFile(name: String): File = File(directory, name + PART_SUFFIX)
 
     /** A name no file in the directory has had. */
@@ -97,18 +110,20 @@ class MapFileStore(
 
     /**
      * Deletes every file [record] does not name: maps replaced by a newer one or dropped by the
-     * agency, and downloads given up on. Only safe while no map has a file open, which is why the
-     * app does it at start, before any map opens, and never later.
+     * agency, and downloads given up on. Only while no map is up, as [OpenMaps] has it: the app
+     * does it at start, before any map opens, and after the driver deletes the map. Returns false,
+     * having deleted nothing, while a map is up; the files then wait for the next start.
      */
-    suspend fun deleteUnlisted(record: MapRecord) = withContext(io) {
-        val keep = setOfNotNull(
-            METADATA,
-            record.current?.fileName,
-            record.pending?.fileName?.let { it + PART_SUFFIX },
-        )
-        directory.listFiles()?.filter { it.name !in keep }?.forEach { stray ->
-            if (!stray.deleteRecursively()) AppLog.w(TAG, "Could not delete ${stray.name}")
+    suspend fun deleteUnlisted(record: MapRecord): Boolean = withContext(io) {
+        OpenMaps.whileNoneOpen {
+            val keep = setOfNotNull(
+                METADATA,
+                record.current?.fileName,
+                record.pending?.fileName?.let { it + PART_SUFFIX },
+            )
+            directory.listFiles()?.filter { it.name !in keep }?.forEach { stray ->
+                if (!stray.deleteRecursively()) AppLog.w(TAG, "Could not delete ${stray.name}")
+            }
         }
-        Unit
     }
 }

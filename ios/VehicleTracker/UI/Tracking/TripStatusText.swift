@@ -82,6 +82,10 @@ enum TripStatusText {
         String(localized: "\(time) run · \(vehicle)", comment: "Status card line 2 while waiting for GPS: the run's start time in the agency's zone, then the vehicle, e.g. '6:58 AM run · 4317'.")
     }
 
+    static func reportsWaiting(_ count: Int) -> String {
+        String(localized: "\(count) reports to send when online", comment: "Status card line 2 while reports saved with no connection wait on the iPhone, in place of the next stop's time and distance, Help's example of it, and Settings, under 'Ready to report'. The count is grouped, e.g. '1,244 reports to send when online', as the iPhone keeps up to 8,640.")
+    }
+
     // MARK: The card for VoiceOver
 
     /// The card in one sentence: "On time. Next stop 3rd Ave and Seneca St,
@@ -187,7 +191,7 @@ enum TripStatusText {
     }
 
     static var opensSettings: String {
-        String(localized: "Opens Settings", comment: "VoiceOver hint on a problem line that opens the app's page in Settings.")
+        String(localized: "Opens Settings", comment: "VoiceOver hint on a problem line, or on the Language row, that opens the app's page in Settings.")
     }
 
     // MARK: Signed out

@@ -17,6 +17,9 @@ nonisolated enum SignInFailure: Error, Equatable {
     case unreachable(String)
     /// A 429: the server's one-minute sign-in window is used up.
     case tooManyTries
+    /// The email and password are right, but the account can only view the
+    /// admin site, so it can't drive.
+    case viewerAccount
     /// Plain http to a host other than this phone or the local network
     /// (`ServerURLPolicy`).
     case insecure
@@ -51,6 +54,10 @@ nonisolated struct SignInForm: Equatable {
     /// The driver asked to change the saved server, or a failure is about
     /// it. Once open it stays open.
     private(set) var changingServer = false
+    /// How many sign-ins have failed, checked here or answered by the
+    /// server. The screen says what went wrong each time this goes up, so the
+    /// same failure on a second tap is heard as the first was.
+    private(set) var failures = 0
 
     init(isAgain: Bool = false) {
         self.isAgain = isAgain
@@ -119,6 +126,7 @@ nonisolated struct SignInForm: Equatable {
         case APIError.status(429, _): fail(.tooManyTries)
         case APIError.transport: fail(.unreachable(Self.serverLabel(server)))
         case APIError.insecureURL: fail(.insecure)
+        case TripSessionError.viewerAccount: fail(.viewerAccount)
         default: fail(.serverError)
         }
     }
@@ -142,6 +150,7 @@ nonisolated struct SignInForm: Equatable {
     // server, so the banner alone names it.
     private mutating func fail(_ failure: SignInFailure) {
         self.failure = failure
+        failures += 1
         if !isAgain && fieldError(for: .server) != nil {
             changingServer = true
         }
@@ -167,8 +176,15 @@ nonisolated struct SignInForm: Equatable {
         case .unreachable(let server): SignInBanner(symbol: "icloud.slash.fill", text: SignInText.cannotReach(server))
         case .serverError: SignInBanner(symbol: "exclamationmark.circle.fill", text: SignInText.couldNotSignIn)
         case .tooManyTries: SignInBanner(symbol: "exclamationmark.circle.fill", text: SignInText.tooManyTries)
+        case .viewerAccount: SignInBanner(symbol: "person.crop.circle.fill.badge.xmark", text: SignInText.viewerAccount)
         case .missing, .invalidCredentials, .insecure, nil: nil
         }
+    }
+
+    /// What VoiceOver says once a sign-in fails: the banner, or the first
+    /// line under a field.
+    var said: String? {
+        banner?.text ?? SignInField.allCases.lazy.compactMap(fieldError(for:)).first
     }
 
     /// The field that takes focus after a failure: only an empty one, as on

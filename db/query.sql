@@ -1,7 +1,13 @@
--- name: UpsertVehicle :exec
+-- name: CreateVehicleIfMissing :exec
+-- Creates the row of a vehicle reporting for the first time. A vehicle that
+-- has one is only read: NOT EXISTS sees the committed row, so no insert is
+-- tried, and the report neither rewrites the row nor waits for an admin's
+-- uncommitted update of it, as ON CONFLICT DO NOTHING alone would. The
+-- ON CONFLICT is for two first reports at once.
 INSERT INTO vehicles (id)
-VALUES ($1)
-ON CONFLICT (id) DO UPDATE SET updated_at = NOW();
+SELECT sqlc.arg(id)::text
+WHERE NOT EXISTS (SELECT 1 FROM vehicles WHERE id = sqlc.arg(id))
+ON CONFLICT (id) DO NOTHING;
 
 -- name: InsertLocationPoint :execrows
 -- A fix already stored (the same vehicle, driver and timestamp) is not stored
@@ -64,13 +70,15 @@ RETURNING id, name, email, role, active, created_at, updated_at;
 
 -- name: UpdateUser :one
 -- updated_at is maintained by the set_users_updated_at trigger. A role change
--- ends every token issued before it (sessions_valid_after), so giving the old
--- role back later cannot revive them. The role read in the CASE is the row's
--- value before this update. The email is stored lower-case, as CreateUser
--- stores it.
+-- ends every token issued up to ended_at (sessions_valid_after), unless one
+-- already ended later, so giving the old role back later cannot revive them.
+-- ended_at is read under GetUserForUpdate's lock from the clock tokens are
+-- issued by (Store.now), so a sign-in or refresh it waited for is before it.
+-- The role read in the CASE is the row's value before this update. The email
+-- is stored lower-case, as CreateUser stores it.
 UPDATE users
 SET name = sqlc.arg(name), email = lower(sqlc.arg(email)), role = sqlc.arg(role),
-    sessions_valid_after = CASE WHEN role <> sqlc.arg(role) THEN NOW() ELSE sessions_valid_after END
+    sessions_valid_after = CASE WHEN role <> sqlc.arg(role) THEN GREATEST(sessions_valid_after, sqlc.arg(ended_at)) ELSE sessions_valid_after END
 WHERE id = sqlc.arg(id)
 RETURNING id, name, email, role, active, created_at, updated_at, last_seen_at;
 
@@ -78,15 +86,37 @@ RETURNING id, name, email, role, active, created_at, updated_at, last_seen_at;
 DELETE FROM users WHERE id = $1;
 
 -- name: SetUserActive :execrows
--- Deactivation ends every token issued before it (sessions_valid_after), so
--- reactivating the user cannot revive them.
+-- Deactivation ends every token issued up to ended_at (sessions_valid_after),
+-- unless one already ended later, so reactivating the user cannot revive them.
+-- ended_at as UpdateUser has it.
 UPDATE users
-SET active = $2,
-    sessions_valid_after = CASE WHEN $2 THEN sessions_valid_after ELSE NOW() END
-WHERE id = $1;
+SET active = sqlc.arg(active),
+    sessions_valid_after = CASE WHEN sqlc.arg(active) THEN sessions_valid_after
+        ELSE GREATEST(sessions_valid_after, sqlc.arg(ended_at)) END
+WHERE id = sqlc.arg(id);
 
 -- name: UpdateUserPassword :execrows
 UPDATE users SET password_hash = $2 WHERE id = $1;
+
+-- name: GetUserCredentials :one
+SELECT email, password_hash FROM users WHERE id = $1;
+
+-- name: GetUserPasswordForUpdate :one
+-- LockUser's lock, reading the password the change that follows replaces.
+SELECT password_hash FROM users WHERE id = $1 FOR UPDATE;
+
+-- name: GetSignInForUpdate :one
+-- What a sign-in checked, read under GetUserForUpdate's lock, which waits for
+-- every change that ends the account's sign-ins and holds each of them up.
+SELECT password_hash, active FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: ChangeOwnPassword :exec
+-- Ends every token issued up to ended_at (sessions_valid_after), unless one
+-- already ended later.
+UPDATE users
+SET password_hash = sqlc.arg(password_hash),
+    sessions_valid_after = GREATEST(sessions_valid_after, sqlc.arg(ended_at))
+WHERE id = sqlc.arg(id);
 
 -- name: UpdateUserLastSeen :exec
 -- Stamped on every successful sign-in and token refresh. The
@@ -100,8 +130,8 @@ UPDATE users SET last_seen_at = NOW() WHERE id = $1 AND last_seen_at IS DISTINCT
 -- Serializes rotation and revocation of one user's refresh tokens. Both take
 -- this before reading or writing refresh_tokens, so a revocation cannot run
 -- while a rotation is mid-transaction. The users row is the mutex because the
--- row a revoker has to see, the rotation's replacement, does not exist yet.
--- Login does not take it.
+-- row a revoker has to see, the rotation's replacement, does not exist yet. A
+-- sign-in takes GetSignInForUpdate's, which waits for this one.
 SELECT id FROM users WHERE id = $1 FOR UPDATE;
 
 -- name: LockUserForKeyShare :one
@@ -146,6 +176,13 @@ RETURNING id, label, agency_tag, active, created_at, updated_at;
 SELECT user_id, vehicle_id
 FROM user_vehicles
 WHERE user_id = $1 AND vehicle_id = $2;
+
+-- name: ListTripSpans :many
+-- When a driver ran trips on a vehicle that had not ended before a time.
+SELECT start_time, end_time
+FROM trips
+WHERE user_id = sqlc.arg(user_id) AND vehicle_id = sqlc.arg(vehicle_id)
+  AND (end_time IS NULL OR end_time >= sqlc.arg(ended_since));
 
 -- name: CheckUserVehicleAssignmentForShare :one
 -- FOR SHARE makes an unassign wait until the caller's transaction commits, so
@@ -198,9 +235,13 @@ VALUES ($1, $2, $3, $4)
 RETURNING id, user_id, vehicle_id, route_id, gtfs_trip_id, start_time, end_time, status, created_at, updated_at;
 
 -- name: EndTrip :one
+-- end_time is when the phone says the driver ended the trip, or NULL for now.
+-- It is kept between the trip's start and now: the start is the server's clock
+-- and the end the phone's, so a short trip on a phone running behind could
+-- otherwise end before it began.
 UPDATE trips
-SET status = 'completed', end_time = NOW()
-WHERE id = $1 AND user_id = $2 AND status = 'active'
+SET status = 'completed', end_time = GREATEST(start_time, LEAST(sqlc.narg(end_time)::timestamptz, NOW()))
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND status = 'active'
 RETURNING vehicle_id;
 
 -- name: EndTripByID :execrows
@@ -217,6 +258,17 @@ RETURNING user_id, vehicle_id, created_at;
 DELETE FROM user_vehicles
 WHERE user_id = $1 AND vehicle_id = $2;
 
+-- name: UnassignAllUserVehicles :many
+-- A change to viewer's unassign. No LIMIT: every vehicle goes, and each one
+-- it returns gets its own row in the audit log.
+WITH dropped AS (
+    DELETE FROM user_vehicles
+    WHERE user_id = $1
+    RETURNING vehicle_id, created_at
+)
+SELECT vehicle_id FROM dropped
+ORDER BY created_at DESC, vehicle_id;
+
 -- name: ListVehiclesByUser :many
 -- safety bound; not pagination
 SELECT user_id, vehicle_id, created_at
@@ -224,6 +276,12 @@ FROM user_vehicles
 WHERE user_id = $1
 ORDER BY created_at DESC
 LIMIT 1000;
+
+-- name: ListUserVehicleIDsAmong :many
+-- Which of these vehicles the user is assigned. No LIMIT: the list bounds it.
+SELECT vehicle_id
+FROM user_vehicles
+WHERE user_id = @user_id AND vehicle_id = ANY(@vehicle_ids::TEXT[]);
 
 -- name: ListUsersByVehicle :many
 -- safety bound; not pagination
@@ -474,14 +532,20 @@ WHERE id = $1;
 -- name: CountActiveAPIKeys :one
 SELECT COUNT(*) FROM api_keys WHERE active = true;
 
--- name: RevokeToken :exec
--- Idempotent: logging out twice must not error.
+-- name: RevokeToken :execrows
+-- Idempotent: logging out twice must not error, and the second adds no row,
+-- which is how the audit log records one sign-out.
 INSERT INTO revoked_tokens (jti, user_id, expires_at)
 VALUES ($1, $2, $3)
 ON CONFLICT (jti) DO NOTHING;
 
 -- name: IsTokenRevoked :one
 SELECT EXISTS(SELECT 1 FROM revoked_tokens WHERE jti = $1);
+
+-- name: DeleteExpiredRevocations :execrows
+-- idx_revoked_tokens_expires_at serves it. The caller's cutoff is a while after
+-- the tokens expired (revocationGrace).
+DELETE FROM revoked_tokens WHERE expires_at < sqlc.arg(cutoff);
 
 -- name: CreateRefreshToken :exec
 INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
@@ -502,6 +566,9 @@ WHERE id = $1 AND used_at IS NULL;
 
 -- name: DeleteRefreshTokensForUser :exec
 DELETE FROM refresh_tokens WHERE user_id = $1;
+
+-- name: DeleteOtherRefreshTokensForUser :exec
+DELETE FROM refresh_tokens WHERE user_id = $1 AND token_hash <> $2;
 
 -- name: DeleteExpiredRefreshTokens :execrows
 -- Garbage collection, not retention policy: the refresh handler rejects a
@@ -526,8 +593,9 @@ SET source = EXCLUDED.source, body = EXCLUDED.body, sha256 = EXCLUDED.sha256, fe
 -- name: IsUserActiveInRole :one
 -- A token's role claim is fixed when it is issued, so a user whose role has
 -- changed since no longer holds the role the token claims. A token issued
--- before sessions_valid_after was ended by a deactivation or a role change and
--- stays ended, whatever the user's active flag and role are now.
+-- before sessions_valid_after was ended by a deactivation, a role change or the
+-- user's own password change, and stays ended, whatever the user's active flag
+-- and role are now.
 SELECT EXISTS (
     SELECT 1 FROM users
     WHERE id = sqlc.arg(id) AND active AND role = sqlc.arg(role)
@@ -628,3 +696,53 @@ SET reports_accepted = EXCLUDED.reports_accepted, reports_invalid = EXCLUDED.rep
 
 -- name: DeleteFeedHealthHoursBefore :execrows
 DELETE FROM feed_health_hours WHERE hour < sqlc.arg(cutoff);
+
+-- name: GetVehicleForUpdate :one
+-- Locks the vehicle for the rest of the transaction, so the fields read here
+-- are the ones the change that follows replaces. NO KEY UPDATE holds off any
+-- other change to the row as FOR UPDATE would, but lets through the KEY SHARE
+-- lock a foreign key check takes, so inserting a row that points at the
+-- vehicle does not wait for the admin's change to commit. None of the changes
+-- that follow rewrites the id.
+SELECT label, agency_tag, active FROM vehicles WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: GetUserForUpdate :one
+-- Locks the user for the rest of the transaction, against LockUser too, and
+-- reads the fields the change that follows replaces. NO KEY UPDATE for the
+-- reason GetVehicleForUpdate gives: a trip or assignment for the user does not
+-- wait. DeleteUser's DELETE takes the full lock when it runs.
+SELECT name, email, role, active FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: GetAPIKeyForUpdate :one
+SELECT name, active FROM api_keys WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: InsertAuditEntry :exec
+-- actor_email is the admin's email when the change is made. The one the
+-- session carries is the one they signed in with, which an email change does
+-- not end, so it stands in only for an account that is gone.
+INSERT INTO audit_log (actor_id, actor_email, actor_ip, object_type, object_id, action, before, after)
+VALUES (sqlc.narg(actor_id),
+    COALESCE((SELECT email FROM users WHERE id = sqlc.narg(actor_id)), sqlc.arg(actor_email)::TEXT),
+    sqlc.arg(actor_ip), sqlc.arg(object_type),
+    sqlc.arg(object_id), sqlc.arg(action), sqlc.narg(before), sqlc.narg(after));
+
+-- name: ListAuditEntries :many
+-- One page of the audit log, newest first, narrowed to one kind of object, one
+-- object of that kind, or what one account did, by whichever are given.
+-- account_name is the name the account a row is about, or the session it
+-- records, has now: '' for a row about something else, or about an account
+-- since deleted.
+SELECT a.id, a.at, a.actor_id, a.actor_email, a.actor_ip, a.object_type, a.object_id, a.action,
+       a.before, a.after, COALESCE(u.name, '')::TEXT AS account_name
+FROM audit_log a
+LEFT JOIN users u ON a.object_type IN ('user', 'session') AND u.id::TEXT = a.object_id
+WHERE (sqlc.narg(object_type)::TEXT IS NULL OR a.object_type = sqlc.narg(object_type))
+  AND (sqlc.narg(object_id)::TEXT IS NULL OR a.object_id = sqlc.narg(object_id))
+  AND (sqlc.narg(actor_id)::BIGINT IS NULL OR a.actor_id = sqlc.narg(actor_id))
+ORDER BY a.id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: DeleteAuditEntriesBefore :execrows
+-- AUDIT_LOG_RETENTION_PERIOD's sweep. The table's trigger refuses UPDATE
+-- only, so a row is never rewritten but can be deleted once it is old enough.
+DELETE FROM audit_log WHERE at < sqlc.arg(cutoff);

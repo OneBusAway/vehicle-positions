@@ -53,7 +53,7 @@ struct TrackingView: View {
         }
         .coordinateSpace(.named("tracking"))
         .animation(.smooth(duration: 0.2), value: following.isFollowing)
-        .keepsScreenAwakeWhileCharging()
+        .keepsScreenAwake(session.settings.screenOn)
         .onDisappear { following.stop() }
         .onChange(of: wantedExpanded, initial: true) { _, wanted in
             if detent == .height(peek) { expanded = wanted }
@@ -82,7 +82,8 @@ struct TrackingView: View {
     }
 
     private var framing: FollowFraming {
-        FollowFraming(mapHeight: map.height, coveredTop: map.safeTop + cardBottom, coveredBottom: peek + map.safeBottom)
+        FollowFraming(mapHeight: map.height, coveredTop: map.safeTop + cardBottom, coveredBottom: peek + map.safeBottom,
+                      up: session.settings.mapUp)
     }
 }
 
@@ -101,7 +102,8 @@ private struct TrackingMap: View {
 }
 
 /// The status card with a problem line under it, or the Signed out card in
-/// their place. Reads the session itself, so each fix redraws only this.
+/// their place, and the reports waiting on the phone in the card's last
+/// line. Reads the session itself, so each fix redraws only this.
 private struct StatusArea: View {
     @Environment(TripSession.self) private var session
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -109,7 +111,10 @@ private struct StatusArea: View {
     @Binding var cardBottom: CGFloat
 
     var body: some View {
-        if let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting) {
+        let waiting = session.reportsWaiting
+        let vibrates = session.settings.vibratesOnProblem
+        if let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting,
+                                   reportsWaiting: waiting.count) {
             VStack(spacing: 8) {
                 if status.isSignedOut {
                     SignedOutCard { showingSignInAgain = true }
@@ -126,14 +131,19 @@ private struct StatusArea: View {
                 }
             }
             .animation(.smooth(duration: 0.25), value: status.category)
-            // A problem appearing, or giving way to another, taps the wrist;
-            // one clearing does not (DESIGN-iOS §2.7).
-            .sensoryFeedback(.warning, trigger: status.problem?.kind) { old, new in new != nil && old != new }
-            .sensoryFeedback(.warning, trigger: status.isSignedOut) { _, signedOut in signedOut }
+            .sensoryFeedback(.warning, trigger: status.category) { old, new in new.vibrates(after: old, on: vibrates) }
             // A change of kind is read out, as the problem that appeared or
             // the card; the minutes moving inside one kind are not.
             .onChange(of: status.category) { old, _ in
                 AccessibilityNotification.Announcement(status.announcement(after: old)).post()
+            }
+            // Only as `ReportsWaiting.isAnnounced` says, and after whatever
+            // is being read, as Android's polite line is.
+            .onChange(of: waiting) { old, new in
+                guard new.isAnnounced(after: old) else { return }
+                var words = AttributedString(TripStatusText.reportsWaiting(new.count))
+                words.accessibilitySpeechAnnouncementPriority = .low
+                AccessibilityNotification.Announcement(words).post()
             }
         }
     }

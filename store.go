@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +18,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -26,11 +30,29 @@ var migrationsFS embed.FS
 type Store struct {
 	pool    *pgxpool.Pool
 	queries *db.Queries
+	// clock is what every time compared with a token's issue time is read from,
+	// under the user lock: a sign-in's, a refresh's, and the time each change
+	// that ends sign-ins stamps. One clock, so that skew between this server and
+	// the database can't put them out of order. Nil is time.Now; a test sets it
+	// off the database's clock.
+	clock func() time.Time
+}
+
+// now reads the store's clock.
+func (s *Store) now() time.Time {
+	if s.clock == nil {
+		return time.Now()
+	}
+	return s.clock()
 }
 
 // NewStore connects to PostgreSQL.
 func NewStore(ctx context.Context, databaseURL string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	config, err := parseDatabaseURL(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect to database: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
@@ -40,6 +62,42 @@ func NewStore(ctx context.Context, databaseURL string) (*Store, error) {
 	}
 
 	return &Store{pool: pool, queries: db.New(pool)}, nil
+}
+
+// errDatabaseURL repeats none of DATABASE_URL, as a URL that can't be read has
+// no part that is known not to be the password.
+var errDatabaseURL = errors.New("DATABASE_URL is not a valid URL; special characters in its user name and password must be percent-encoded, such as %2F for / and %40 for @")
+
+// parseDatabaseURL is pgxpool.ParseConfig for DATABASE_URL, with errors that
+// never show a password, as the server logs them. The key=value form is refused
+// because Migrate takes only a URL, and names whatever is before its first
+// colon, such as the start of a password, as a driver it does not know.
+func parseDatabaseURL(databaseURL string) (*pgxpool.Config, error) {
+	if !strings.HasPrefix(databaseURL, "postgres://") && !strings.HasPrefix(databaseURL, "postgresql://") {
+		return nil, errors.New("DATABASE_URL must start with postgres:// or postgresql://")
+	}
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		return nil, errDatabaseURL
+	}
+	// A / ? or # in the user name or password ends the host early, and what was
+	// before it can still read as a host and port: u:123/secret@host is the
+	// database secret@host on the host u. The @ is then left after the host.
+	_, rest, _ := strings.Cut(databaseURL, "://")
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 && strings.Contains(rest[end:], "@") {
+		return nil, errDatabaseURL
+	}
+	config, err := pgxpool.ParseConfig(databaseURL)
+	// pgx's error repeats the whole URL, and hides only the password before the
+	// host. Its reason names the setting that is wrong, so the query, where a
+	// password can be too, isn't needed. An unescaped # or & in that password
+	// puts the rest of it in the fragment or under a name of its own.
+	var parseErr *pgconn.ParseConfigError
+	if errors.As(err, &parseErr) {
+		u.RawQuery, u.Fragment = "", ""
+		parseErr.ConnString = u.String()
+	}
+	return config, err
 }
 
 // Migrate runs the database schema migrations.
@@ -124,7 +182,9 @@ func (s *Store) AuthorizeLocation(ctx context.Context, loc *LocationReport) erro
 	return nil
 }
 
-// SaveLocation upserts the vehicle and inserts a location point in a single transaction.
+// SaveLocation inserts a location point, and the vehicle's row first if it has
+// none, in a single transaction. A vehicle that has a row is only read, not
+// rewritten by every report.
 func (s *Store) SaveLocation(ctx context.Context, loc *LocationReport) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -134,8 +194,8 @@ func (s *Store) SaveLocation(ctx context.Context, loc *LocationReport) error {
 
 	qtx := s.queries.WithTx(tx)
 
-	if err := qtx.UpsertVehicle(ctx, loc.VehicleID); err != nil {
-		return fmt.Errorf("upsert vehicle: %w", err)
+	if err := qtx.CreateVehicleIfMissing(ctx, loc.VehicleID); err != nil {
+		return fmt.Errorf("create vehicle: %w", err)
 	}
 
 	if _, err := qtx.InsertLocationPoint(ctx, db.InsertLocationPointParams{
@@ -162,10 +222,11 @@ func (s *Store) SaveLocation(ctx context.Context, loc *LocationReport) error {
 }
 
 // SaveLocationHistory stores a batch of fixes a phone recorded offline, in one
-// transaction, once it has checked the driver is assigned to the vehicle, and
+// transaction, once it has checked the driver is assigned to the vehicle, or
+// else leaving out those taken outside the trips the driver ran on it, and
 // returns how many it stored: a fix already stored, from an upload retried
-// after its reply was lost, is not stored twice. The assignment's foreign key
-// guarantees the vehicle exists, so none is created.
+// after its reply was lost, is not stored twice. The foreign key of the
+// assignment, or of the trip, guarantees the vehicle exists, so none is created.
 func (s *Store) SaveLocationHistory(ctx context.Context, userID int64, vehicleID string, points []*LocationReport) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -174,10 +235,16 @@ func (s *Store) SaveLocationHistory(ctx context.Context, userID int64, vehicleID
 	defer rollbackTx(tx)
 	qtx := s.queries.WithTx(tx)
 
-	if _, err := qtx.CheckUserVehicleAssignment(ctx, db.CheckUserVehicleAssignmentParams{UserID: userID, VehicleID: vehicleID}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	_, err = qtx.CheckUserVehicleAssignment(ctx, db.CheckUserVehicleAssignmentParams{UserID: userID, VehicleID: vehicleID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		points, err = ownTripPoints(ctx, qtx, userID, vehicleID, points)
+		if err != nil {
+			return 0, err
+		}
+		if len(points) == 0 {
 			return 0, ErrNotAssigned
 		}
+	} else if err != nil {
 		return 0, fmt.Errorf("check assignment: %w", err)
 	}
 	saved := 0
@@ -205,6 +272,35 @@ func (s *Store) SaveLocationHistory(ctx context.Context, userID int64, vehicleID
 		return 0, fmt.Errorf("commit tx: %w", err)
 	}
 	return saved, nil
+}
+
+// ownTripPoints is the points taken while the driver ran a trip on the vehicle,
+// give or take maxTimestampSkew, as the phone's clock may differ from this one,
+// which times the trips. They are the driver's to save whoever the vehicle has
+// been assigned to since.
+func ownTripPoints(ctx context.Context, q *db.Queries, userID int64, vehicleID string, points []*LocationReport) ([]*LocationReport, error) {
+	if len(points) == 0 {
+		return nil, nil
+	}
+	first := slices.MinFunc(points, func(a, b *LocationReport) int { return cmp.Compare(a.Timestamp, b.Timestamp) })
+	spans, err := q.ListTripSpans(ctx, db.ListTripSpansParams{
+		UserID: userID, VehicleID: vehicleID,
+		EndedSince: pgtype.Timestamptz{Time: time.Unix(first.Timestamp, 0).Add(-maxTimestampSkew), Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list trip spans: %w", err)
+	}
+	own := make([]*LocationReport, 0, len(points))
+	for _, p := range points {
+		at := time.Unix(p.Timestamp, 0)
+		if slices.ContainsFunc(spans, func(s db.ListTripSpansRow) bool {
+			return !at.Before(s.StartTime.Time.Add(-maxTimestampSkew)) &&
+				(!s.EndTime.Valid || !at.After(s.EndTime.Time.Add(maxTimestampSkew)))
+		}) {
+			own = append(own, p)
+		}
+	}
+	return own, nil
 }
 
 // GetRecentLocations retrieves the latest position for each vehicle since the
@@ -291,6 +387,24 @@ func rollbackTx(tx pgx.Tx) {
 	if err := tx.Rollback(context.Background()); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
 		slog.Error("failed to rollback transaction", "error", err)
 	}
+}
+
+// inTx runs fn in a transaction, committing it when fn returns nil and
+// rolling it back otherwise. An admin change that needs no other setup runs
+// through it, so the change and its audit row land together or not at all.
+func (s *Store) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer rollbackTx(tx)
+	if err := fn(s.queries.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
 }
 
 // Ping checks database connectivity.

@@ -28,6 +28,10 @@ nonisolated enum TripSessionError: Error, Equatable, LocalizedError {
     case locationServicesOff
     /// Precise Location is off, so every fix would be dropped as too coarse.
     case preciseLocationOff
+    /// The account is a viewer's, which the server signs in for its admin
+    /// site and refuses every driver call. A sign-in keeps nothing of it, and
+    /// the vehicle list ends a viewer's session it finds on the phone.
+    case viewerAccount
 
     var errorDescription: String? {
         switch self {
@@ -47,6 +51,8 @@ nonisolated enum TripSessionError: Error, Equatable, LocalizedError {
             String(localized: "Location Services are off on this iPhone. Turn them on in Settings > Privacy & Security > Location Services.", comment: "Refusal when Location Services are off for the whole phone.")
         case .preciseLocationOff:
             String(localized: "Precise Location is off. Turn it on in Settings so the vehicle shows on the right street.", comment: "Refusal when the app has only approximate location.")
+        case .viewerAccount:
+            SignInText.viewerAccount
         }
     }
 
@@ -57,7 +63,7 @@ nonisolated enum TripSessionError: Error, Equatable, LocalizedError {
     var opensSettings: Bool {
         switch self {
         case .locationDenied, .locationServicesOff, .preciseLocationOff: true
-        case .notSignedIn, .unusableTrip, .busy, .previousTripNotEnded, .locationNotAsked: false
+        case .notSignedIn, .unusableTrip, .busy, .previousTripNotEnded, .locationNotAsked, .viewerAccount: false
         }
     }
 }
@@ -146,6 +152,10 @@ final class TripSession {
     /// may start or resume meanwhile: the logout is revoking the token it
     /// would report with.
     var isSigningOut: Bool { signingOutGeneration == sessionGeneration }
+    /// The vehicle list found the session to be a viewer's and ended it on
+    /// this phone. The pickers stay up to say why (`RootScreen.next`) until
+    /// the driver goes on to Sign in (`showSignIn()`).
+    private(set) var viewerSignedOut = false
     let settings: AppSettings
 
     private let tokens: any TokenStoring
@@ -154,6 +164,10 @@ final class TripSession {
     /// Read by Before you start, which asks through it before a run starts:
     /// one object, so the sheet and `start()`'s own check see the same answers.
     let locationAccess: any LocationAccess
+    /// Handed to each trip's reporter, to keep what it can't send for want of
+    /// a connection and upload it once a report gets through; with no trip
+    /// running, `sendKeptReports()` uploads it.
+    private let history: HistoryUploader?
     private let makeAPI: (URL, any TokenStoring) throws -> any TrackerAPI
     private let now: () -> Date
     private let sleep: (Duration) async throws -> Void
@@ -182,6 +196,7 @@ final class TripSession {
         store: any ActiveTripStoring,
         locations: any LocationSource,
         access: any LocationAccess,
+        history: HistoryUploader? = nil,
         makeAPI: @escaping (URL, any TokenStoring) throws -> any TrackerAPI,
         now: @escaping () -> Date = Date.init,
         sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -191,6 +206,7 @@ final class TripSession {
         self.store = store
         self.locations = locations
         self.locationAccess = access
+        self.history = history
         self.makeAPI = makeAPI
         self.now = now
         self.sleep = sleep
@@ -260,9 +276,13 @@ final class TripSession {
 
     private func logIn(serverURL: URL, email: String, password: String) async throws {
         let api = try makeAPI(serverURL, tokens)
-        let issued = try await api.login(email: email, password: password)
+        let issued = StoredToken(try await api.login(email: email, password: password), receivedAt: now())
+        // Refused before anything on the phone changes. The viewer is not
+        // logged out either: the server would end its other sessions too.
+        // The tokens go unused and expire.
+        if issued.isViewer { throw TripSessionError.viewerAccount }
         try dropTripFromAnotherServer(than: serverURL)
-        try tokens.save(StoredToken(issued, receivedAt: now()))
+        try tokens.save(issued)
         sessionGeneration += 1
         settings.serverURLString = serverURL.absoluteString
         settings.email = email
@@ -271,6 +291,9 @@ final class TripSession {
             phase = .idle
             adoptStoredTrip()
         }
+        await history?.dropReportsKeptForOthers()
+        await history?.countWaiting()
+        sendKeptReports()
     }
 
     /// A trip stored for another server stays open there, and would otherwise
@@ -344,6 +367,7 @@ final class TripSession {
             }
             endSessionLocally()
             settings.email = ""
+            await history?.countWaiting()
         default:
             return
         }
@@ -386,16 +410,32 @@ final class TripSession {
         }
     }
 
+    /// Sign in, from the vehicle screen that told a viewer it can't drive.
+    func showSignIn() {
+        viewerSignedOut = false
+    }
+
     // MARK: Catalog
 
     // The pickers show a fixed sentence when a load fails, so each failure
     // is logged here, once, with its cause.
 
+    /// The driver API refuses a viewer with a 403, this list first. A viewer's
+    /// session can be on the phone although Sign in keeps none: one signed in
+    /// before this build, or a driver's account made a viewer since, whose
+    /// next refreshed token says so. The token tells it from any other 403,
+    /// which reads as before. Its session ends here as a 401's does, with no
+    /// logout, and ``TripSessionError/viewerAccount`` is thrown.
     func loadVehicles() async throws {
         do {
             vehicles = try await requireAPI().myVehicles()
         } catch {
             log.error("could not load the vehicles: \(String(describing: error), privacy: .public)")
+            if case APIError.status(403, _) = error, (try? tokens.load())?.isViewer == true {
+                endSessionLocally()
+                viewerSignedOut = true
+                throw TripSessionError.viewerAccount
+            }
             throw error
         }
     }
@@ -414,6 +454,28 @@ final class TripSession {
             return try await requireAPI().trips(routeID: routeID)
         } catch {
             log.error("could not load the runs of route \(routeID): \(String(describing: error), privacy: .public)")
+            throw error
+        }
+    }
+
+    /// A page of the driver's own trips, for My trips. A 401 is the caller's,
+    /// as for the pickers' loads (`handleIfUnauthorized`). A load cancelled
+    /// because the driver left the page didn't fail, so it isn't logged.
+    ///
+    /// The first page goes after the ends of the trips this driver ended on
+    /// this phone alone: the server still has each open until it hears, and
+    /// lists a trip only once it has ended (#706). One that can't be sent
+    /// waits for the next start or sign-out, as before, and the page is asked
+    /// for either way.
+    func myTrips(limit: Int, offset: Int) async throws -> MyTripsPage {
+        do {
+            let api = try requireAPI()
+            if offset == 0 { await sendKeptEnds(api) }
+            return try await api.myTrips(limit: limit, offset: offset)
+        } catch {
+            if !Task.isCancelled {
+                log.error("could not load the driver's trips from \(offset): \(String(describing: error), privacy: .public)")
+            }
             throw error
         }
     }
@@ -477,7 +539,7 @@ final class TripSession {
         for pendingEnd in pending where pendingEnd.isOwed(to: settings.serverURLString)
             && pendingEnd.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame {
             do {
-                try await api.endTrip(id: pendingEnd.serverTripID)
+                try await api.endTrip(id: pendingEnd.serverTripID, endedAt: pendingEnd.endedAt)
                 log.notice("sent the end of trip \(pendingEnd.serverTripID), which was ended on this phone only")
             } catch APIError.status(404, _) {
                 log.notice("the server had no open trip \(pendingEnd.serverTripID) to end; forgetting its pending end")
@@ -491,6 +553,16 @@ final class TripSession {
             }
             pending.removeAll { $0 == pendingEnd }
             try store.savePendingEnds(pending)
+        }
+    }
+
+    /// `sendPendingEnds` for My trips, where a failure goes no further than
+    /// the log: the ends wait for the next start or sign-out.
+    private func sendKeptEnds(_ api: any TrackerAPI) async {
+        do {
+            try await sendPendingEnds(api)
+        } catch {
+            log.notice("could not send the trips ended on this phone before listing the driver's trips; they wait for this driver's next start: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -609,12 +681,33 @@ final class TripSession {
             let server = settings.serverURLString
             if !pending.contains(where: { $0.serverTripID == active.serverTripID && $0.isOwed(to: server) }) {
                 pending.append(PendingTripEnd(serverTripID: active.serverTripID, driverEmail: active.driverEmail,
-                                              serverURL: server))
+                                              serverURL: server, endedAt: now()))
                 try store.savePendingEnds(pending)
             }
             log.notice("remembered the end of trip \(active.serverTripID) for the next start")
         } catch {
             log.error("could not remember the end of trip \(active.serverTripID); it stays open on the server: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    // MARK: Kept reports
+
+    /// The reports kept for want of a connection, waiting on the phone for
+    /// the driver signed in, for the trip card.
+    var reportsWaiting: ReportsWaiting {
+        history?.waiting ?? ReportsWaiting()
+    }
+
+    /// Sends the reports kept for want of a connection while no trip is
+    /// running, as the server takes them with no trip open: when a trip
+    /// ends, after a sign-in, each time the app comes to the front, and when
+    /// iOS runs the background task. During a trip each report that gets
+    /// through takes a batch with it, so the drain stops once one starts.
+    @discardableResult
+    func sendKeptReports() -> Task<Void, Never>? {
+        history?.drain { [weak self] in
+            guard let self, reporter == nil else { return nil }
+            return api
         }
     }
 
@@ -624,7 +717,8 @@ final class TripSession {
         guard let api else { throw TripSessionError.notSignedIn }
         self.evaluator = evaluator
         // A fresh trip has no count kept, so it starts at 0.
-        reporter = LocationReporter(api: api, now: now, sent: store.loadSent(for: active.serverTripID)) { [weak self] in
+        reporter = LocationReporter(api: api, now: now, sent: store.loadSent(for: active.serverTripID),
+                                    history: history) { [weak self] in
             // A send finishes long after the fix that started it was handed
             // over, so its outcome has to be published when it lands.
             self?.refreshReporting()
@@ -678,6 +772,7 @@ final class TripSession {
         }
         phase = .idle
         refreshReporting()
+        sendKeptReports()
     }
 
     private func handle(_ sample: LocationSample, active: ActiveTrip) {
@@ -773,6 +868,35 @@ final class TripSession {
         case .clockSkew: .clockSkew
         case .refused: .refused
         case .serverError: .serverError
+        }
+    }
+
+    /// The agency's privacy policy link, from the server signed in. Nil when it
+    /// gives none, when it is older than the link and answers 404, when it
+    /// can't be reached, and when the link is not https: it opens in the
+    /// browser as it is.
+    func privacyPolicyLink() async -> URL? {
+        guard let api else { return nil }
+        do {
+            return try await api.agency().privacyPolicyURL.flatMap(PrivacyPolicy.httpsLink)
+        } catch APIError.status(404, _) {
+            return nil
+        } catch {
+            log.notice("no privacy policy link: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Changes the driver's password. The server signs out every other phone
+    /// signed in as them, and this one stays signed in: its next request
+    /// refreshes the access token the change ended. A 401 is the caller's,
+    /// as for the pickers' loads (`handleIfUnauthorized`).
+    func changePassword(current: String, new: String) async throws {
+        do {
+            try await requireAPI().changePassword(current: current, new: new)
+        } catch {
+            log.error("could not change the password: \(String(describing: error), privacy: .public)")
+            throw error
         }
     }
 

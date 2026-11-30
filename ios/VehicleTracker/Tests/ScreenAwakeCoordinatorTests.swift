@@ -44,6 +44,17 @@ import Testing
         #expect(!idleTimer.isDisabled)
     }
 
+    /// During a trip reads it to say the screen may lock on the charger.
+    @Test func itSaysWhetherLowPowerModeIsOn_asItChanges() {
+        power.setLowPowerMode(true)
+        let awake = coordinator()
+        #expect(awake.isLowPowerModeOn)
+        power.setLowPowerMode(false)
+        #expect(!awake.isLowPowerModeOn)
+        power.setLowPowerMode(true)
+        #expect(awake.isLowPowerModeOn)
+    }
+
     @Test func lowPowerModeLetsTheScreenSleep() {
         power.batteryState = .charging
         let awake = coordinator()
@@ -53,6 +64,40 @@ import Testing
         #expect(!idleTimer.isDisabled)
         power.setLowPowerMode(false)
         #expect(idleTimer.isDisabled)
+    }
+
+    // MARK: Always on
+
+    @Test func alwaysOnHoldsOnBatteryToo() {
+        let awake = coordinator()
+        awake.screenOn = .always
+        #expect(!idleTimer.isDisabled, "no screen wants it yet")
+        awake.acquire(owner: ObjectIdentifier(tracking))
+        #expect(idleTimer.isDisabled)
+        power.plug()
+        power.unplug()
+        #expect(idleTimer.isDisabled)
+        awake.release(owner: ObjectIdentifier(tracking))
+        #expect(!idleTimer.isDisabled)
+    }
+
+    /// The driver chose it.
+    @Test func alwaysOnHoldsInLowPowerModeToo() {
+        let awake = coordinator()
+        awake.screenOn = .always
+        awake.acquire(owner: ObjectIdentifier(tracking))
+        power.setLowPowerMode(true)
+        #expect(idleTimer.isDisabled)
+    }
+
+    @Test func aChangeOfChoiceIsFollowedAtOnce() {
+        let awake = coordinator()
+        awake.acquire(owner: ObjectIdentifier(tracking))
+        #expect(!idleTimer.isDisabled)
+        awake.screenOn = .always
+        #expect(idleTimer.isDisabled)
+        awake.screenOn = .charging
+        #expect(!idleTimer.isDisabled)
     }
 
     @Test func theLastReleaseRestoresWhatTheTimerWas() {

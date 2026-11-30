@@ -10,6 +10,10 @@
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
   };
+  /* The icon sheet sits beside this script's folder, so its address carries the same version as this
+     script's and the browser answers from the copy it kept. */
+  var icons = new URL("../icons.svg", document.currentScript.src).pathname;
+  VT.icon = function (name) { return icons + "#" + name; };
   VT.getJSON = function (url) {
     return fetch(url, { headers: { Accept: "application/json" } }).then(function (r) {
       if (!r.ok) { var e = new Error("HTTP " + r.status); e.status = r.status; throw e; }
@@ -32,13 +36,24 @@
     });
   });
 
-  /* Light or dark: the system setting until someone picks one here. */
+  /* Light or dark: the system setting until someone picks one here. Where the browser can, and motion is
+     wanted, the window cross-fades from one to the other as a single picture. */
+  var fade;
   $$("[data-theme-toggle]").forEach(function (b) {
     b.addEventListener("click", function () {
       var root = document.documentElement;
-      var dark = root.dataset.theme ? root.dataset.theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-      root.dataset.theme = dark ? "light" : "dark";
-      store.set("theme", root.dataset.theme);
+      var flip = function () {
+        var dark = root.dataset.theme ? root.dataset.theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        root.dataset.theme = dark ? "light" : "dark";
+        store.set("theme", root.dataset.theme);
+      };
+      if (reduce || !document.startViewTransition) { flip(); return; }
+      // A second click starts a new fade, which ends the one still playing. The window stays one picture until
+      // the newest is over.
+      root.classList.add("theming");
+      var mine = (fade = document.startViewTransition(flip));
+      var done = function () { if (fade === mine) root.classList.remove("theming"); };
+      mine.finished.then(done, done);
     });
   });
 
@@ -48,11 +63,15 @@
     $$('[popovertarget="account"]').forEach(function (b) { b.addEventListener("click", function () { location.href = "/admin/more"; }); });
   }
 
-  /* Numbers count to their value once, and from their old value when they change. */
+  /* Numbers count to their value once, and from their old value when they change. The values a page showed
+     are kept for the tab, each under its tile's key, so a page that is opened again, or refreshes itself,
+     counts from what it showed, whichever tiles have a number this time. */
   var fmt = new Intl.NumberFormat("en");
   VT.setCount = function (el, to) {
-    var from = Number(el.dataset.shown || 0);
+    var from = Number(el.dataset.shown || 0), changed = Number(el.dataset.count) !== to;
     el.dataset.count = to;
+    // A number the page changes while it is open is the one to count from next time.
+    if (changed) keep();
     if (reduce || from === to) { el.textContent = fmt.format(to); el.dataset.shown = to; return; }
     var t0 = performance.now();
     cancelAnimationFrame(el._raf);
@@ -62,7 +81,41 @@
       if (p < 1) el._raf = requestAnimationFrame(step); else el.dataset.shown = to;
     })(t0);
   };
-  $$(".count-up[data-count]").forEach(function (el) { VT.setCount(el, Number(el.dataset.count)); });
+  var here = location.pathname + location.search, counts = $$(".count-up[data-count]");
+  var keyOf = function (el) { var tile = el.closest("[data-count-key]"); return tile && tile.dataset.countKey; };
+  var stored = function () { try { return JSON.parse(sessionStorage.getItem("seen")) || {}; } catch (e) { return {}; } };
+  var was = stored()[here] || {};
+  counts.forEach(function (el) { var n = was[keyOf(el)]; if (typeof n === "number") el.dataset.shown = n; });
+  /* early.js reads this list before a page is drawn: one that is on it arrives without its entrances. The
+     thirty pages shown last are kept. */
+  function keep() {
+    var seen = stored(), mine = {};
+    $$(".count-up[data-count]").forEach(function (el) { var key = keyOf(el); if (key) mine[key] = Number(el.dataset.count); });
+    delete seen[here];
+    seen[here] = mine;
+    if (Object.keys(seen).length > 30) delete seen[Object.keys(seen)[0]];
+    try { sessionStorage.setItem("seen", JSON.stringify(seen)); } catch (e) {}
+  }
+  keep();
+
+  /* A number counts, and a chart draws, when it is on the screen: one below the fold is held at its start
+     until it scrolls into view. */
+  var held = function (el) { return el.getAnimations ? el.getAnimations({ subtree: true }) : []; };
+  var inView = !reduce && window.IntersectionObserver && new IntersectionObserver(function (found) {
+    found.forEach(function (f) {
+      if (!f.isIntersecting) return;
+      inView.unobserve(f.target);
+      if (f.target.dataset.count) VT.setCount(f.target, Number(f.target.dataset.count));
+      else held(f.target).forEach(function (a) { a.play(); });
+    });
+  }, { threshold: 0.25 });
+  counts.concat($$(".chart, .grow-x")).forEach(function (el) {
+    var counted = !!el.dataset.count;
+    if (!inView || el.getBoundingClientRect().top < window.innerHeight) { if (counted) VT.setCount(el, Number(el.dataset.count)); return; }
+    if (counted) el.textContent = fmt.format(Number(el.dataset.shown || 0));
+    else held(el).forEach(function (a) { a.pause(); a.currentTime = 0; });
+    inView.observe(el);
+  });
 
   /* A chart's value under the pointer. The same numbers are in the page as text. */
   var tip = $("#tip");
@@ -142,7 +195,7 @@
 
   /* A message that confirms something leaves by itself. One that says something failed stays until closed. */
   $$("[data-toast]").forEach(function (t) {
-    var close = function () { t.remove(); };
+    var close = function () { t.hidden = true; };
     $("[data-toast-close]", t).addEventListener("click", close);
     if (!t.hasAttribute("data-toast-stay")) setTimeout(close, 6000);
   });
@@ -188,7 +241,7 @@
     $("p", dlg).textContent = f.dataset.confirmText || "";
     var yes = $("[data-yes]", dlg);
     yes.textContent = f.dataset.confirmOk || "OK";
-    yes.onclick = function () { dlg.close(); f.submit(); };
+    yes.onclick = function () { dlg.close(); VT.going(); f.submit(); };
     dlg.showModal();
   });
 
@@ -217,6 +270,53 @@
     });
   });
 
+  /* A page is fetched while the pointer rests on its link, so the click finds it there (Chrome and Edge;
+     other browsers load it at the click, as before). Chrome would keep that copy for five minutes, and a page
+     here shows what was true when it was fetched, so every ten seconds the rule comes out, which drops a copy
+     not yet used, and goes back in a moment later: put back at once, Chrome never sees it gone and keeps the
+     copy. The CSV template is a download, not a page. */
+  if (HTMLScriptElement.supports && HTMLScriptElement.supports("speculationrules")) {
+    var ahead = null;
+    var fetchAhead = function () {
+      ahead = document.createElement("script");
+      ahead.type = "speculationrules";
+      ahead.textContent = '{"prefetch":[{"where":{"and":[{"href_matches":"/admin/*"},{"not":{"href_matches":"/admin/*.csv"}}]},"eagerness":"moderate"}]}';
+      document.head.appendChild(ahead);
+    };
+    fetchAhead();
+    setInterval(function () { ahead.remove(); setTimeout(fetchAhead, 100); }, 10000);
+  }
+
+  /* A click on a link or a form's button is answered at once: it looks pressed, and a line runs along the top
+     if the next page has not come within 150 ms (the stylesheet holds the line back that long). The next page
+     replaces all of it; it is taken off here for a page brought back by Back, and after ten seconds when no
+     page came: a download, or a navigation that was stopped. */
+  var pressed = null, waited = 0;
+  function arrived() {
+    clearTimeout(waited);
+    if (pressed) pressed.classList.remove("going");
+    pressed = null;
+    document.documentElement.classList.remove("waiting");
+  }
+  VT.going = function (el) {
+    arrived();
+    pressed = el || null;
+    if (pressed) pressed.classList.add("going");
+    document.documentElement.classList.add("waiting");
+    waited = setTimeout(arrived, 10000);
+  };
+  document.addEventListener("click", function (ev) {
+    var a = ev.target.closest("a[href]");
+    /* Not a click that opens a new tab or window, and only a page of the admin: not a download, not a place
+       on this page. */
+    if (!a || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    if (a.origin !== location.origin || !/^\/admin(\/|$)/.test(a.pathname) || /\.csv$/.test(a.pathname)) return;
+    if (a.hash && a.pathname === location.pathname && a.search === location.search) return;
+    VT.going(a);
+  });
+  document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) VT.going(ev.submitter); });
+  window.addEventListener("pageshow", arrived);
+
   /* Search: jump to a page, route, vehicle, driver or trip. "/" or Ctrl K opens it. Pages come from the
      menu, routes from the schedule (asked for once), the rest from the list endpoints as the term is typed. */
   var pal = $("#palette"), q = $("#palette-q"), list = $("#palette-list"), shown = [], found = [], sel = 0, routes = null, asked = 0, timer = 0;
@@ -239,7 +339,7 @@
       a.className = "palette-item"; a.href = it.h; a.id = "palette-" + i;
       a.setAttribute("role", "option"); a.setAttribute("aria-selected", String(i === sel));
       a.innerHTML = '<svg class="icon" aria-hidden="true"><use></use></svg>';
-      $("use", a).setAttribute("href", "/static/icons.svg#" + it.i);
+      $("use", a).setAttribute("href", VT.icon(it.i));
       text.style.cssText = "min-width:0;flex:1"; text.textContent = it.t;
       sub.className = "sub"; sub.style.display = "block"; sub.textContent = it.s || "";
       text.appendChild(sub); a.appendChild(text); list.appendChild(a);
@@ -296,7 +396,7 @@
         q.setAttribute("aria-activedescendant", "palette-" + sel);
         $("#palette-" + sel).scrollIntoView({ block: "nearest" });
       }
-      if (ev.key === "Enter" && shown[sel]) location.href = shown[sel].h;
+      if (ev.key === "Enter" && shown[sel]) { VT.going($("#palette-" + sel)); location.href = shown[sel].h; }
     });
     pal.addEventListener("click", function (ev) { if (ev.target === pal) pal.close(); });
   }

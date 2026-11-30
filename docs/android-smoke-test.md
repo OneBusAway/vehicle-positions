@@ -81,9 +81,9 @@ itself is covered by `HighlightedRunTest` and `ViewModelsTest`.
 ### 2. The admin user
 
 `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` from step 1 create the
-admin on the first boot of an empty database — every admin endpoint requires an
-admin-role JWT (`requireAdmin` in `auth.go`, wired in `main.go`), and account
-creation is itself admin-only, so that is the bootstrap. Log in and keep the
+admin on the first boot of an empty database — every admin endpoint that
+changes something requires an admin-role JWT (`requireAdmin` in `auth.go`,
+wired in `main.go`), account creation among them, so that is the bootstrap. Log in and keep the
 token:
 
 ```bash
@@ -203,7 +203,7 @@ a route or set points interactively.)
 Run checks 1-5 in order against a single trip; check 5 ends it. Check 1b runs
 at Check 1's run step and leaves the same driver signed in. Check 1c starts on
 a fresh install, before Check 1 signs in, and finishes at Check 1 and Check 4b.
-Check 6 tries
+Check 5b needs Check 2d's map and runs after Check 5. Check 6 tries
 to restart the server without a schedule and needs no trip at all. Check 2b
 needs a run scheduled around now, so it has its own setup and its own trips: run
 it on its own, before or after the rest.
@@ -226,12 +226,18 @@ it on its own, before or after the rest.
    `8:00 AM` over `North` reads the same on a phone set to any timezone. Tap it:
    **Start the 8:00 AM run?** asks first, over the route, `North` and the
    vehicle. Tap **Start trip**.
-5. On a fresh install **Start trip** opens **Before you start**, a checklist of what
-   the app needs. Tap **Continue** and answer Android's prompts as they come:
-   location (precise, while using the app), the location settings page for
-   "Allow all the time", notifications (allow), the battery exemption (allow or
-   deny, either is fine). Each row turns **Allowed** or **Skipped** as its
-   answer comes in.
+5. On a fresh install **Start trip** opens **Before you start**, a checklist of
+   what the app needs. Tap **Continue**: before Android asks anything, **Your
+   location during a trip** covers the checklist, saying the app collects
+   location data during a trip "even when the app is closed or not in use", with
+   **Sent to 10.0.2.2:8081** among its facts. Tap **Not now** (or Back): the
+   checklist is back, and nothing was asked. Tap **Continue** again, then
+   **Agree**, and answer Android's prompts as they come: location (precise, while
+   using the app), the location settings page for "Allow all the time",
+   notifications (allow), the battery exemption (allow or deny, either is fine).
+   Each row turns **Allowed** or **Skipped** as its answer comes in. The notice
+   does not show again on this phone, not for the next trip, nor from
+   **Permission check**.
 
 **Expected outcome:** after the checklist completes and device
 location services are confirmed on, the app navigates to the Tracking screen
@@ -242,6 +248,15 @@ foreground-service notification is in the status bar.
 
 There is no route-id or trip-id text box anywhere in this flow any more. The
 ids now come from the catalog, which is the point of Check 2.
+
+Check 1b left **Always on** and **North up** chosen. Unplug the phone (on an
+emulator, `adb shell dumpsys battery unplug`) and feed it a fix on the route
+(`adb emu geo fix -122.33 47.6045`): the screen stays on past its timeout, and
+the map has north at the top with the vehicle in the middle of what the status
+card and the trip bar leave uncovered. Then plug it in again (`adb shell dumpsys
+battery reset`), tap **End trip** and confirm. Under **During a trip** put **On
+while charging** and **The way you drive** back, and start the run again for the
+checks that follow.
 
 ### Check 1b: Sign out from any step
 
@@ -261,14 +276,24 @@ OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["refresh_token"])')
 ```
 
-1. On **Choose a run**, tap **Account** (the person at the top right).
+1. On **Choose a run**, tap the account button (the person at the top right).
 
-   **Expected outcome:** the menu shows `driver@example.com`, then the server
-   (`10.0.2.2:8081` on an emulator) and `Version 0.1.0 (1)` in grey, then
-   **Sign out**. Tap **Sign out**: "Sign out?" with "The next driver can sign
-   in on this phone." Tap **Sign out** again: **Sign in** opens with the server
-   as one line and the email empty. Back closes the app. The server log has
-   the logout:
+   **Expected outcome:** **Settings** says whether the phone can report a trip
+   (**Ready to report** once Check 1 has granted location), then
+   `driver@example.com` and the server (`10.0.2.2:8081` on an emulator) beside
+   **Sign out**. At the end is **Version** `0.1.0 (1)`. Tap the top of the
+   page, or **Permission check**: each thing the app needs is there with
+   **Allowed** or a button that fixes it, and no trip starts. Go back. Under
+   **During a trip** choose **Always on** and **North up**, and leave them for
+   Check 1, which puts them back. Go back. Tap **Privacy**: what is sent, who
+   gets it (the server `10.0.2.2:8081`) and what stays on this phone, and no
+   link to a privacy policy, as `PRIVACY_POLICY_URL` is unset. Go back. Tap
+   **Licenses**, then **MapLibre Native**: its license in full. Go back twice.
+   Tap **Theme**, then **Dark**: the app is dark at once, with **Settings**
+   still open. Put it back to **System**. Tap **Sign out**: "Sign out?" with
+   "The next driver can sign in on this phone." Tap **Sign out** again: **Sign
+   in** opens with the server as one line and the email empty. Back closes the
+   app. The server log has the logout:
 
    ```bash
    grep '"path":"/api/v1/auth/logout"' /tmp/vt-server.log
@@ -279,7 +304,7 @@ OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
 
    **Expected outcome:** **Choose your vehicle** says **No vehicles are
    assigned to you** and **Ask your dispatcher to assign one, then check
-   again.** with a **Check again** button, and the account menu at the top
+   again.** with a **Check again** button, and the account button at the top
    right. The logout deleted every refresh token the first driver had, so the
    other phone's is refused:
 
@@ -289,16 +314,17 @@ OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
    # 401
    ```
 
-   Sign out from the account menu on **Choose your vehicle**.
+   Tap the account button on **Choose your vehicle**, then **Sign out** in
+   **Settings**.
 
 3. Sign in as `driver@example.com` again. That driver has one vehicle.
 
    **Expected outcome:** the app goes straight to **Choose a route**, with the
-   `bus-1` chip and no Back, and the account menu is there too, so a driver
+   `bus-1` chip and no Back, and the account button is there too, so a driver
    with one vehicle can always sign out. Tap **1 Straight** and carry on with
    Check 1 from step 4.
 
-Tracking and **Resume your trip?** have no account menu: a driver ends the
+Tracking and **Resume your trip?** have no account button: a driver ends the
 trip first, then signs out.
 
 ### Check 1c: A setup link fills in the server
@@ -920,6 +946,127 @@ curl -s '$BASE/gtfs-rt/vehicle-positions?format=json'
 
 The vehicle's entity should disappear from `entity[]` once its last report
 ages past the threshold (around 5 minutes with the default configuration).
+
+### Check 5b: The offline map in Settings
+
+Run this after Check 5, with the map from Check 2d on the phone, its file still
+served, and airplane mode off.
+
+1. Tap the account button, then **Offline map** under **This phone**.
+
+   **Expected outcome:** the row said **Ready** and the file's size. The page
+   shows the map's picture over **Ready**, "Tracking has streets with no
+   connection", then **Size**, **Fetched** (today) and **Last checked**
+   (**Today** and a time), **Get it again** and **Delete from this phone**.
+
+2. Tap **Get it again**.
+
+   **Expected outcome:** **Downloading** and a percentage, how much of the file
+   has come, and a bar, then **Ready** again. The `http.server` from Check 2d
+   logs a `GET /smoke.pmtiles` answered `200`.
+
+3. Tap **Delete from this phone**: "Delete the map?" with "Tracking then shows
+   the route and its stops without streets, until you get the map again." Tap
+   **Delete**.
+
+   **Expected outcome:** **Not on this phone**, "You deleted it", and **Get the
+   map**. The map's directory holds only its record:
+
+   ```bash
+   adb shell run-as org.onebusaway.vehicletracker ls no_backup/map
+   # map.json
+   ```
+
+   Force-stop the app and open it again: Settings still says **Not on this
+   phone**, and `http.server` logs no new request for the file.
+
+4. Tap **Get the map**.
+
+   **Expected outcome:** it downloads as in step 2, and the page says **Ready**.
+
+### Check 5c: Change password
+
+Changing the password signs out every other phone signed in as the driver,
+and this one stays signed in. Sign in once more with curl, as the other phone:
+
+```bash
+OTHER_REFRESH=$(curl -s -X POST $BASE/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"driver@example.com","password":"driverpass123"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["refresh_token"])')
+```
+
+1. Tap the account button, then **Change password** under **Account**.
+
+   **Expected outcome:** three password fields, each with an eye, "At least 8
+   characters" under the second, and "Other phones signed in as you are signed
+   out. This one stays signed in." under them. **Change password** at the foot
+   is grey until all three hold something.
+
+2. Type `wrong-pass` as the current password, `newpass123` twice, and tap
+   **Change password**.
+
+   **Expected outcome:** "That's not your current password." under the first
+   field. Type `driverpass123` there instead, `short` and `shorter` in the
+   other two, and tap again: "Use at least 8 characters." and "The two new
+   passwords don't match." under them, and nothing is sent.
+
+3. Type `newpass123` in both new fields and tap **Change password**.
+
+   **Expected outcome:** **Changing password** with a spinner while it is out,
+   and Back does nothing. Then the page goes back to **Settings**, which says
+   "Password changed. Other phones were signed out." at its foot. The other
+   phone is signed out, and this one is not: tap **Privacy**, and the server
+   log shows a `401` on `/api/v1/agency`, then a refresh and the same request
+   again with `200`.
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST $BASE/api/v1/auth/refresh \
+     -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$OTHER_REFRESH\"}"
+   # 401
+   ```
+
+4. Put the password back for the other checks: change it again from
+   `newpass123` to `driverpass123`.
+
+### Check 5d: My trips
+
+Run this after Check 5, so the driver has ended a trip or two.
+
+1. Tap the account button, then **My trips** under **Account**.
+
+   **Expected outcome:** the trips ended in the checks before, newest first
+   under **Today**. Each row has the route's badge, the headsign, and when it
+   started and ended in the phone's time zone with the vehicle, as "8:00 AM to
+   8:10 AM · Vehicle bus-1". A tap on a row opens nothing, and a trip still
+   running is not listed.
+
+2. Give the driver more than a page of trips, each started and ended at once,
+   then pull the list down:
+
+   ```bash
+   DRIVER_TOKEN=$(curl -s -X POST $BASE/api/v1/auth/login \
+     -H 'Content-Type: application/json' \
+     -d '{"email":"driver@example.com","password":"driverpass123"}' \
+     | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+   for i in $(seq 60); do
+     ID=$(curl -s -X POST $BASE/api/v1/trips/start -H "Authorization: Bearer $DRIVER_TOKEN" \
+       -H 'Content-Type: application/json' -d '{"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1"}' \
+       | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+     curl -s -o /dev/null -X POST $BASE/api/v1/trips/end -H "Authorization: Bearer $DRIVER_TOKEN" \
+       -H 'Content-Type: application/json' -d "{\"trip_id\":$ID}"
+   done
+   ```
+
+   **Expected outcome:** the 60 new trips on top. Scroll to the end: a spinner,
+   then the rest, with no trip twice. The server log shows two
+   `GET /api/v1/trips`, the second as the list reached its end.
+
+3. Turn networking off as in Check 3 and pull the list down.
+
+   **Expected outcome:** "Couldn't load your trips" with **Try again** over
+   the list, which stays. Turn networking back on and tap **Try again**: the
+   banner goes.
 
 ### Check 6 — The server refuses to start without a schedule
 

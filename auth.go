@@ -23,11 +23,12 @@ type contextKey string
 const claimsKey contextKey = "claims"
 
 // The role vocabulary. A JWT's "role" claim, a stored user's role column and
-// every role check in the server all draw on these three names, so a role
+// every role check in the server all draw on these four names, so a role
 // cannot be spelled one way in one place and another elsewhere.
 const (
 	roleDriver = "driver"
 	roleAdmin  = "admin"
+	roleViewer = "viewer"
 	roleRider  = "rider"
 )
 
@@ -35,7 +36,27 @@ const (
 // offers, and the ones the staff API admits. A rider is deliberately not one
 // of them — a rider token is signed with the same secret and would otherwise
 // validate on staff routes.
-var staffRoles = []string{roleDriver, roleAdmin}
+var staffRoles = []string{roleDriver, roleAdmin, roleViewer}
+
+// driverAPIRoles are the staff roles the driver API admits: the drivers it is
+// for, and admins, as it always has. A viewer can sign in to the admin but
+// must not start a trip or report a position, so it is refused at the door.
+var driverAPIRoles = []string{roleDriver, roleAdmin}
+
+// adminGateAllows is the one rule requireAdmin and requireAdminPage share: an
+// admin may do anything, and a viewer may only read. GET and HEAD are the
+// only methods an admin route serves without changing anything, so a viewer
+// is refused every other method on every admin route, including one added
+// later, without the route having to say so.
+func adminGateAllows(role, method string) bool {
+	switch role {
+	case roleAdmin:
+		return true
+	case roleViewer:
+		return method == http.MethodGet || method == http.MethodHead
+	}
+	return false
+}
 
 // contextWithClaims stores validated JWT claims on the context. Shared by
 // requireAuth and requireAdminPage so both middlewares wire claims the same
@@ -116,9 +137,12 @@ func recordLastSeen(ctx context.Context, recorder UserSeenRecorder, userID int64
 
 // handleLogin returns the JSON API login handler. limiter may be nil (e.g. in
 // tests that don't exercise rate limiting); trustProxy controls which IP
-// clientIP() reports to the limiter. When present, the rate-limit check runs
-// before the store is touched.
-func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, secret []byte, ttls tokenTTLs, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
+// clientIP() reports to the limiter and to the audit log, which records the
+// logins of accounts that may use the admin UI. failures notes the failed
+// ones for it without waiting for a write, so a wrong password for such an
+// account answers as fast as one for an unknown email. When present, the
+// rate-limit check runs before the store is touched.
+func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failures FailedSignInNoter, secret []byte, ttls tokenTTLs, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 
@@ -153,6 +177,7 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, secret 
 		err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password))
 		if err != nil {
 			if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+				failures.NoteFailedSignIn(user, clientIP(r, trustProxy), auditViaAPI)
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 				return
 			}
@@ -162,6 +187,7 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, secret 
 		}
 
 		if !user.Active {
+			failures.NoteFailedSignIn(user, clientIP(r, trustProxy), auditViaAPI)
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 			return
 		}
@@ -172,20 +198,29 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, secret 
 			limiter.RecordSuccess(clientIP(r, trustProxy), req.Email)
 		}
 
-		accessToken, err := generateJWT(user, secret, ttls.access)
+		// A login that returned an access token but no refresh token would
+		// leave the client with a credential it cannot renew, and it would
+		// find that out only once the access token expired. Fail the login
+		// instead. An admin's or a viewer's login that cannot be recorded in
+		// the audit log fails here too: the two are one transaction.
+		ctx := withSessionActor(r, user, auditViaAPI, trustProxy)
+		refreshToken, signedInAt, err := issueRefreshToken(ctx, refreshTokens, user, ttls.refresh)
+		if errors.Is(err, ErrAccountChangedMeanwhile) {
+			// The password is no longer the account's, or the account is gone or
+			// deactivated: the answer to a login that came a moment later.
+			failures.NoteFailedSignIn(user, clientIP(r, trustProxy), auditViaAPI)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
+			return
+		}
 		if err != nil {
-			slog.Error("token generation failed", "error", err)
+			slog.Error("login: failed to issue refresh token", "sub", user.ID, "error", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
-		// A login that returned an access token but no refresh token would
-		// leave the client with a credential it cannot renew, and it would
-		// find that out only once the access token expired. Fail the login
-		// instead.
-		refreshToken, err := issueRefreshToken(r.Context(), refreshTokens, user.ID, ttls.refresh)
+		accessToken, err := generateJWTIssuedAt(user, secret, ttls.access, signedInAt)
 		if err != nil {
-			slog.Error("login: failed to issue refresh token", "sub", user.ID, "error", err)
+			slog.Error("token generation failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
@@ -242,15 +277,17 @@ func newJTI() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// generateJWT creates a signed JWT valid for ttl. It is the only path that
-// issues session tokens — the JSON API login, the refresh endpoint, and the
-// admin UI's form login all call it — so every token carries a jti and can be
-// revoked. The TTL is a parameter because those callers no longer agree on
-// one: API access tokens are short and renewable, the admin UI's cookie
-// session is not (see sessionLifetime).
-func generateJWT(user *User, secret []byte, ttl time.Duration) (string, error) {
-	now := time.Now()
-
+// generateJWTIssuedAt creates a signed JWT valid for ttl that counts as issued
+// at now, when the sign-in or the refresh it is for was done under the user
+// lock. It is the only path that issues session tokens — the JSON API login,
+// the refresh endpoint, and the admin UI's form login all call it — so every
+// token carries a jti and can be revoked. The TTL is a parameter because those
+// callers no longer agree on one: API access tokens are short and renewable,
+// the admin UI's cookie session is not (see sessionLifetime).
+//
+// iat is whole seconds, as JWT readers expect it; issuedAtClaim is the same
+// instant to the microsecond, as Postgres keeps the one it is compared with.
+func generateJWTIssuedAt(user *User, secret []byte, ttl time.Duration, now time.Time) (string, error) {
 	jti, err := newJTI()
 	if err != nil {
 		return "", err
@@ -264,14 +301,37 @@ func generateJWT(user *User, secret []byte, ttl time.Duration) (string, error) {
 		"exp":   now.Add(ttl).Unix(),
 		"iat":   now.Unix(),
 		"iss":   "vehicle-positions-api",
+
+		issuedAtClaim: now.UnixMicro(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(secret)
 }
 
-// requireAdmin is middleware that restricts access to admin-role users.
+// issuedAtClaim is when a token was issued, in microseconds since 1970: well
+// within the whole numbers JSON holds exactly.
+const issuedAtClaim = "iat_us"
+
+// tokenIssuedAt is when the token behind claims was issued, and false when it
+// does not say. A token issued before issuedAtClaim was added has only iat,
+// which is at or before the instant it was issued.
+func tokenIssuedAt(claims jwt.MapClaims) (time.Time, bool) {
+	if micros, ok := claims[issuedAtClaim].(float64); ok {
+		return time.UnixMicro(int64(micros)), true
+	}
+	issuedAt, _ := claims.GetIssuedAt()
+	if issuedAt == nil {
+		return time.Time{}, false
+	}
+	return issuedAt.Time, true
+}
+
+// requireAdmin is middleware that restricts access to admin-role users, and
+// lets a viewer read (adminGateAllows).
 // It must be chained after requireAuth, which sets JWT claims on the context.
-func requireAdmin() func(http.Handler) http.Handler {
+// It names the admin as the actor of any change the request makes, for the
+// audit log, with the address read through trustProxy as clientIP reads it.
+func requireAdmin(trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
@@ -281,18 +341,27 @@ func requireAdmin() func(http.Handler) http.Handler {
 				return
 			}
 
-			role, ok := claims["role"].(string)
-			if !ok || role != roleAdmin {
+			role, _ := claims["role"].(string)
+			if !adminGateAllows(role, r.Method) {
 				slog.Warn("requireAdmin: access denied",
 					"sub", claims["sub"],
 					"role", claims["role"],
+					"method", r.Method,
 					"path", r.URL.Path,
 				)
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin access required"})
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			withActor, err := withAuditActor(r, claims, trustProxy)
+			if err != nil {
+				// requireAuth refuses a staff token whose subject is not a
+				// user id, so this is a token that bypassed it.
+				slog.Warn("requireAdmin: no actor for the audit log", "error", err, "path", r.URL.Path)
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
+			next.ServeHTTP(w, withActor)
 		})
 	}
 }
@@ -307,8 +376,8 @@ func requireAdmin() func(http.Handler) http.Handler {
 // through JWT parsing.
 //
 // WithExpirationRequired rejects a signed token that carries no exp claim.
-// generateJWT always sets one, and a revocation row needs the expiry to record
-// expires_at, so a token without exp is not one this server issued.
+// generateJWTIssuedAt always sets one, and a revocation row needs the expiry to
+// record expires_at, so a token without exp is not one this server issued.
 func parseSessionToken(tokenString string, secret []byte) (jwt.MapClaims, error) {
 	token, err := jwt.Parse(tokenString, func(t *jwt.Token) (interface{}, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -337,11 +406,11 @@ func parseSessionToken(tokenString string, secret []byte) (jwt.MapClaims, error)
 // otherwise keep its old powers until it expires: a demoted admin's token
 // would still pass requireAdmin. A client turned away for a role change
 // refreshes and gets a token for the role the user holds now.
-// A deactivation or role change ends the tokens issued before it for good, so
-// reactivating the user or giving the old role back does not revive them.
-// That is decided by the token's iat, which is whole seconds: a token issued
-// in the same second as the change is ended too. Every token generateJWT
-// issues has an iat, so a staff token without one is refused.
+// A deactivation, a role change or the user's own password change ends the
+// tokens issued before it for good, so reactivating the user or giving the old
+// role back does not revive them. That is decided by tokenIssuedAt. Every token
+// generateJWTIssuedAt issues says when, so a staff token that doesn't is
+// refused.
 // It is the second half of validation, kept out of parseSessionToken so that
 // function stays pure; both token paths (the API's Authorization header and
 // the admin UI's vp_session cookie) must call it, and
@@ -361,12 +430,12 @@ func checkRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChecke
 	if err != nil {
 		return true, nil
 	}
-	issuedAt, _ := claims.GetIssuedAt()
-	if issuedAt == nil {
+	issuedAt, ok := tokenIssuedAt(claims)
+	if !ok {
 		slog.Warn("rejected staff token without iat", "sub", sub)
 		return true, nil
 	}
-	active, err := checker.IsUserActiveInRole(ctx, userID, role, issuedAt.Time)
+	active, err := checker.IsUserActiveInRole(ctx, userID, role, issuedAt)
 	if err != nil {
 		return false, err
 	}
@@ -398,7 +467,21 @@ func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChe
 // checker is consulted for every validated token so a logged-out one is
 // rejected for the rest of its lifetime.
 func requireAuth(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, true, staffRoles...)
+	return requireRoles(secret, checker, true, false, staffRoles...)
+}
+
+// requireDriverAPI is requireAuth for the driver app's own routes, which a
+// viewer is refused with the 403 a rider token gets.
+func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
+	return requireRoles(secret, checker, true, false, driverAPIRoles...)
+}
+
+// requireDriverReports is requireDriverAPI for the routes a driver's reports
+// come in by. While the database is away it answers them as their handlers do,
+// so that the apps keep them (writeReportFailure). Any other route's 503 would
+// mean something else to the apps: the schedule's says the server has none.
+func requireDriverReports(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
+	return requireRoles(secret, checker, true, true, driverAPIRoles...)
 }
 
 // requireRoles returns middleware that validates the Bearer JWT and admits
@@ -406,8 +489,9 @@ func requireAuth(secret []byte, checker TokenChecker) func(http.Handler) http.Ha
 // allowCookie is set, a request with no Authorization header at all falls back
 // to the admin UI's browser session cookie (spec §4.2); a present-but-bad
 // header never falls back, and a client that has no browser session — the
-// rider API — never accepts a cookie at all.
-func requireRoles(secret []byte, checker TokenChecker, allowCookie bool, roles ...string) func(http.Handler) http.Handler {
+// rider API — never accepts a cookie at all. reports is set for the routes
+// reports come in by (requireDriverReports).
+func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool, roles ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
@@ -451,7 +535,11 @@ func requireRoles(secret []byte, checker TokenChecker, allowCookie bool, roles .
 				// not, because the cost of being wrong is an accepted
 				// logged-out token.
 				slog.Error("revocation check failed", "error", err, "path", r.URL.Path)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				if reports {
+					writeReportFailure(w, err, "internal server error")
+				} else {
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				}
 				return
 			}
 			if revoked {
@@ -493,7 +581,10 @@ func validUserRoleFilter(role string) bool { return role == "" || validUserRole(
 // refresh on all of them. That is the safe direction — the alternative is a
 // logout the client can undo by refreshing — and per-device sessions would
 // need a device identifier on refresh_tokens, which is a follow-up.
-func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter) http.HandlerFunc {
+//
+// An admin's or a viewer's logout is recorded in the audit log with the
+// revocation, against the address trustProxy says it came from.
+func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
 		if !ok {
@@ -503,7 +594,7 @@ func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter) http.
 		}
 
 		// sub is a string, not a number (JSON number precision, see
-		// generateJWT), so parse it rather than asserting a float64.
+		// generateJWTIssuedAt), so parse it rather than asserting a float64.
 		sub, err := claims.GetSubject()
 		if err != nil {
 			slog.Warn("logout: unreadable sub claim", "error", err)
@@ -539,7 +630,8 @@ func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter) http.
 			return
 		}
 
-		if err := revoker.RevokeToken(r.Context(), jti, userID, expiresAt.Time); err != nil {
+		ctx := withSessionActor(r, sessionUser(userID, claims), auditViaAPI, trustProxy)
+		if err := revoker.RevokeToken(ctx, jti, userID, expiresAt.Time); err != nil {
 			slog.Error("logout: failed to revoke token", "sub", sub, "error", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return

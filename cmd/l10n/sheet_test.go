@@ -282,6 +282,10 @@ func TestImport_RefusesASheetThatBreaksTheCheck(t *testing.T) {
 		{"plural forms the language needs left empty", "pl",
 			map[string]string{"%1$d report sent": "%1$d raport wysłany"},
 			[]string{"[plurals] reports_sent (pl): plural forms few, many, other missing"}},
+		{"an escape the apps would show as typed", "hi",
+			map[string]string{"Sign in": "साइन इन\\u00a0करें"},
+			[]string{"[escapes] login_title (hi): the app shows \\u00a0 as typed, backslash and all",
+				"[escapes] Sign in (hi): the app shows \\u00a0 as typed, backslash and all"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -530,15 +534,168 @@ func TestStringsXML_ReadsBackAsWritten(t *testing.T) {
 }
 
 func TestValuesDirFor(t *testing.T) {
-	for _, lang := range []string{"hi", "sw", "pt-BR", "zh-Hans", "zh-Hant", "fil", "es-419"} {
+	for _, lang := range []string{"hi", "sw", "pt-BR", "zh-Hans", "zh-Hant", "fil", "fil-PH", "es-419"} {
 		dir := valuesDirFor(lang)
 		require.NotEmpty(t, dir, lang)
 		assert.Equal(t, lang, valuesDirLanguage(dir), "%s goes in %s and reads back", lang, dir)
 	}
 	assert.Equal(t, "values-pt-rBR", valuesDirFor("pt-BR"))
 	assert.Equal(t, "values-b+zh+Hans", valuesDirFor("zh-Hans"))
-	assert.Equal(t, "values-b+fil", valuesDirFor("fil"), "the older qualifier takes a two-letter language")
+	assert.Equal(t, "values-fil", valuesDirFor("fil"), "the older qualifier takes a three-letter language too, as aapt2 reads it")
 	assert.Empty(t, valuesDirFor("../hi"), "not a language")
+}
+
+// TestValuesDirFor_NamesTheAppsOwnFolders: each language the app has is
+// written to the folder it is read from, so an import never starts a second
+// folder beside it, such as values-b+fil beside values-fil.
+func TestValuesDirFor_NamesTheAppsOwnFolders(t *testing.T) {
+	dirs, err := os.ReadDir(filepath.Join("../..", androidRes))
+	require.NoError(t, err)
+	langs := 0
+	for _, d := range dirs {
+		if lang := valuesDirLanguage(d.Name()); lang != "" {
+			langs++
+			assert.Equal(t, d.Name(), valuesDirFor(lang), lang)
+		}
+	}
+	assert.Greater(t, langs, 1)
+}
+
+// TestExportAndImport_TheAppsLanguagesReadBackUnchanged: each of the app's
+// languages exports a sheet with its strings in, and that sheet imported
+// with no edits leaves its strings.xml as it is, comments and all.
+func TestExportAndImport_TheAppsLanguagesReadBackUnchanged(t *testing.T) {
+	p := sheetProject{root: t.TempDir(), dir: t.TempDir()}
+	files, err := filepath.Glob(filepath.Join("../..", androidRes, "values*", "strings.xml"))
+	require.NoError(t, err)
+	for _, file := range append(files, filepath.Join("../..", glossaryPath)) {
+		body, err := os.ReadFile(file)
+		require.NoError(t, err)
+		rel, err := filepath.Rel("../..", file)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Join(p.root, filepath.Dir(rel)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(p.root, rel), body, 0o644))
+	}
+	langs := 0
+	for _, file := range files {
+		lang := valuesDirLanguage(filepath.Base(filepath.Dir(file)))
+		if lang == "" {
+			continue
+		}
+		langs++
+		sheet := p.export(t, lang)
+		shown := 0
+		for _, row := range readRows(t, sheet) {
+			if cell(row, "current") != "" {
+				shown++
+			}
+		}
+		assert.NotZero(t, shown, "%s's sheet shows its strings", lang)
+
+		code, out := p.importSheet(t, lang, sheet)
+
+		require.Equal(t, 0, code, out)
+		assert.Equal(t, "nothing to change\n", out, lang)
+	}
+	assert.Greater(t, langs, 1)
+}
+
+// TestImport_KeepsWhatItDoesNotChange: an import writes the strings a sheet
+// changes or adds, each new one after the one before it in English, and
+// leaves the rest of the file as it was: its comments, blank lines and
+// attributes, how each other string is written, and the forms of a plural it
+// doesn't change.
+func TestImport_KeepsWhatItDoesNotChange(t *testing.T) {
+	nbsp := string(rune(0xa0)) // a no-break space, which aapt keeps
+	p := newSheetProject(t)
+	require.NoError(t, os.WriteFile(filepath.Join(p.root, androidHindi), []byte(`<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Hindi: notes for the next translator.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Sign-in -->
+    <string name="login_title">साइन`+nbsp+`इन करें</string>
+    <string name="login_error_unreachable">%1$s तक नहीं पहुँच सके। अपना कनेक्शन जाँचें।</string>
+
+    <!-- Help -->
+    <string name="help_link">"24 घंटे में https://onebusaway.org पर और पढ़ें।"</string>
+    <string name="tracking_gps">GPS बंद है</string>
+    <plurals name="reports_sent" tools:ignore="ImpliedQuantity">
+        <item quantity="one">%1$d`+nbsp+`रिपोर्ट भेजी गई</item>
+        <item quantity="other">%1$d रिपोर्ट भेजी गईं</item>
+    </plurals>
+</resources>
+`), 0o644))
+	sheet := p.export(t, "hi")
+	translate(t, sheet, map[string]string{
+		"GPS is off":                             "GPS बंद",
+		"Vehicle on route %1$s, heading to %2$s": "गाड़ी रूट %1$s पर, %2$s की ओर",
+		"%1$d reports sent":                      "%1$d रिपोर्टें भेजी गईं",
+		"Started %1$d min ago":                   "%1$d मिनट पहले शुरू",
+	})
+
+	code, out := p.importSheet(t, "hi", sheet)
+
+	require.Equal(t, 0, code, out)
+	assert.Equal(t, `<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Hindi: notes for the next translator.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Sign-in -->
+    <string name="login_title">साइन`+nbsp+`इन करें</string>
+    <string name="login_error_unreachable">%1$s तक नहीं पहुँच सके। अपना कनेक्शन जाँचें।</string>
+
+    <!-- Help -->
+    <string name="help_link">"24 घंटे में https://onebusaway.org पर और पढ़ें।"</string>
+    <string name="tracking_gps">GPS बंद</string>
+    <string name="vehicle_route_stop">गाड़ी रूट %1$s पर, %2$s की ओर</string>
+    <plurals name="reports_sent" tools:ignore="ImpliedQuantity">
+        <item quantity="one">%1$d`+nbsp+`रिपोर्ट भेजी गई</item>
+        <item quantity="other">%1$d रिपोर्टें भेजी गईं</item>
+    </plurals>
+    <string name="started_ago">%1$d मिनट पहले शुरू</string>
+</resources>
+`, p.read(t, androidHindi))
+}
+
+// TestEditStringsXML_TagsThatCloseThemselves: an entry written as a tag that
+// closes itself is written out to hold its text, and one of the other kind
+// than its English is written again whole. A <resources/> has no room for a
+// string, so it is an error rather than a broken file, as is a file with no
+// <resources> at all.
+func TestEditStringsXML_TagsThatCloseThemselves(t *testing.T) {
+	english := []androidString{
+		{key: "a", version: &version{forms: map[string]form{"": {}}}},
+		{key: "b", version: &version{forms: map[string]form{"plural.one": {}, "plural.other": {}}}},
+		{key: "c", version: &version{forms: map[string]form{"": {}}}},
+	}
+	trans := map[string]map[string]string{"a": {"": "A"}, "b": {"plural.one": "B1", "plural.other": "B2"}, "c": {"": "C"}}
+	old := `<resources>
+    <string name="a"/>
+    <plurals name="b" />
+    <plurals name="c">
+        <item quantity="other">C</item>
+    </plurals>
+</resources>
+`
+
+	got, err := editStringsXML([]byte(old), english, map[string]*version{}, trans, "hi")
+
+	require.NoError(t, err)
+	assert.Equal(t, `<resources>
+    <string name="a">A</string>
+    <plurals name="b">
+        <item quantity="one">B1</item>
+        <item quantity="other">B2</item>
+    </plurals>
+    <string name="c">C</string>
+</resources>
+`, string(got))
+	_, err = editStringsXML([]byte("<resources/>\n"), english, map[string]*version{}, trans, "hi")
+	assert.ErrorContains(t, err, "<resources/>")
+	_, err = editStringsXML([]byte("<!-- empty -->\n"), english, map[string]*version{}, trans, "hi")
+	assert.ErrorContains(t, err, "no <resources>")
 }
 
 func TestExport_StartsWithAByteOrderMark(t *testing.T) {
@@ -667,6 +824,97 @@ func TestImport_RefusesTwoRowsForTheSameStringAndForm(t *testing.T) {
 			assert.Equal(t, xliff0, p.xliffText(t))
 		})
 	}
+}
+
+// TestImport_RefusesTextTheFilesCannotHold: a row whose text has bytes that
+// are not UTF-8, or a character XML can't hold, is refused with its line, and
+// nothing is written. Written, the first came out as U+FFFD in strings.xml and
+// left the XLIFF no longer UTF-8, and the second made files that neither aapt
+// nor the tool itself can read back.
+func TestImport_RefusesTextTheFilesCannotHold(t *testing.T) {
+	tests := []struct{ name, rows, want string }{
+		{"bytes that are not UTF-8", "tracking_gps,,,,GPS d\xe9sactiv\xe9\n",
+			"hi.csv:2: the text is not UTF-8: save the sheet as CSV UTF-8"},
+		{"not UTF-8 in the current cell a row falls back to", "login_title,,,,साइन इन\ntracking_gps,,,GPS d\xe9sactiv\xe9,\n",
+			"hi.csv:3: the text is not UTF-8: save the sheet as CSV UTF-8"},
+		{"a vertical tab, as text copied from Word can carry", "tracking_gps,,,,GPS\vबंद है\n",
+			"hi.csv:2: the text has U+000B, which strings.xml and the XLIFF can't hold"},
+		{"a control character in an iOS string", ",CFBundleDisplayName,,,OBA\x01\n",
+			"hi.csv:2: the text has U+0001, which strings.xml and the XLIFF can't hold"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newSheetProject(t)
+			strings0, xliff0 := p.read(t, androidHindi), p.xliffText(t)
+			sheet := filepath.Join(p.dir, "hi.csv")
+			require.NoError(t, os.WriteFile(sheet, []byte("android,ios,form,current,translation\n"+tc.rows), 0o644))
+
+			code, out := p.importSheet(t, "hi", sheet, "-xliff", p.xliff)
+
+			assert.Equal(t, 2, code, out)
+			assert.Contains(t, out, tc.want)
+			assert.Equal(t, strings0, p.read(t, androidHindi))
+			assert.Equal(t, xliff0, p.xliffText(t))
+		})
+	}
+}
+
+// TestImport_RefusesASheetSavedInAnotherEncoding: a French sheet saved as
+// Excel's plain CSV, in Windows-1252, is refused. Imported, every é in it came
+// out as U+FFFD in values-fr.
+func TestImport_RefusesASheetSavedInAnotherEncoding(t *testing.T) {
+	p := newSheetProject(t)
+	sheet := p.export(t, "fr")
+	translate(t, sheet, map[string]string{"GPS is off": "GPS désactivé"})
+	body, err := os.ReadFile(sheet)
+	require.NoError(t, err)
+	var latin1 []byte
+	for _, r := range strings.TrimPrefix(string(body), byteOrderMark) {
+		require.LessOrEqual(t, r, rune(0xff), "the sheet fits in Windows-1252")
+		latin1 = append(latin1, byte(r))
+	}
+	require.NoError(t, os.WriteFile(sheet, latin1, 0o644))
+
+	code, out := p.importSheet(t, "fr", sheet)
+
+	assert.Equal(t, 2, code, out)
+	assert.Contains(t, out, "the text is not UTF-8: save the sheet as CSV UTF-8")
+	assert.NoFileExists(t, filepath.Join(p.root, "android/app/src/main/res/values-fr/strings.xml"))
+}
+
+// TestImport_ReadsADirectionControlTypedAsAnEscape: the note on
+// restriction_server_url_description asks a right-to-left translation for
+// U+2068 and U+2069 around https://, written as \u escapes, since neither can
+// be seen or typed. Typed so in a sheet, each reaches both apps as the
+// character. Before, strings.xml got the backslash escaped, and the app showed
+// the six characters.
+func TestImport_ReadsADirectionControlTypedAsAnEscape(t *testing.T) {
+	t.Run("in an Android row", func(t *testing.T) {
+		p := newSheetProject(t)
+		sheet := p.export(t, "ar")
+		translate(t, sheet, map[string]string{
+			"Read more at https://onebusaway.org within 24 hours.": "اقرأ المزيد على \\u2068https://onebusaway.org\\u2069 خلال 24 ساعة.",
+		})
+
+		code, out := p.importSheet(t, "ar", sheet)
+
+		require.Equal(t, 0, code, out)
+		read, err := readStringsXML(p.root, filepath.Join(p.root, "android/app/src/main/res/values-ar/strings.xml"))
+		require.NoError(t, err)
+		require.Len(t, read, 1)
+		assert.Equal(t, "اقرأ المزيد على \U00002068https://onebusaway.org\U00002069 خلال 24 ساعة.", read[0].version.forms[""].value)
+	})
+	t.Run("in a row both apps share, in capitals", func(t *testing.T) {
+		p := newSheetProject(t)
+		sheet := p.export(t, "hi", "-xliff", p.xliff)
+		translate(t, sheet, map[string]string{"Sign in": "\\u200Fसाइन इन करें"})
+
+		code, out := p.importSheet(t, "hi", sheet, "-xliff", p.xliff)
+
+		require.Equal(t, 0, code, out)
+		assert.Contains(t, p.read(t, androidHindi), "<string name=\"login_title\">\\u200fसाइन इन करें</string>")
+		assert.Contains(t, p.xliffText(t), "<target state=\"translated\">\U0000200Fसाइन इन करें</target>")
+	})
 }
 
 func TestImport_RefusesAnotherAppsSpecifiers(t *testing.T) {

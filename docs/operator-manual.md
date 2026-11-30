@@ -38,8 +38,9 @@ Two things are worth knowing up front:
 - A vehicle appears in the feed only while a phone is reporting for it. When
   reports stop, the vehicle drops out of the feed after the **staleness
   threshold** (5 minutes unless your IT contact changed it).
-- Positions are not stored on the phone when the network is down. Fixes taken
-  during an outage are lost, not sent later.
+- When the network is down, the phone keeps the positions it takes and sends
+  them once it can, for the trip's trail and history. Riders never see them:
+  the feed shows only where vehicles are now.
 
 ---
 
@@ -75,7 +76,8 @@ Signing in opens **Live map**, or the welcome on **Overview** while the server
 has no vehicle or no driver yet. The menu down the left side has three groups:
 **Live map**, **Alerts** and **Trips**; **Overview**, **Analytics**, **Rider
 mode** and **Feed health**; and **Vehicles**, **Drivers and users**, **Driver
-setup** and **API keys**. **Fold menu** at its foot shrinks it to icons. On a
+setup**, **API keys** and **Audit log**. **Fold menu** at its foot shrinks it
+to icons. On a
 phone the menu is a bar along the bottom, with the rest of the pages under
 **More**.
 
@@ -93,7 +95,8 @@ The bar across the top is on every page:
 - The circle with your initials opens a small menu with **Light or dark**,
   which switches the pages' colours, and **Sign out**. On a phone both are on
   **More**. In a browser too old for that menu, the circle opens **More**
-  instead.
+  instead. If you are signed in as a viewer, **Viewer** sits beside the circle
+  ([Read-only accounts](#read-only-accounts)).
 
 ---
 
@@ -209,17 +212,19 @@ contact; it is a database query, not a button.
 ## 5. Drivers and admins
 
 **Drivers and users** lists every account under a headline that counts them,
-such as **11 drivers and 1 admin**. Its columns are **Name** (with the email
+such as **11 drivers and 1 admin**, or **11 drivers, 1 admin and 2 viewers**
+once there are viewers. Its columns are **Name** (with the email
 under it), **Role**, **Status**, **May drive** (how many vehicles are
 assigned) and **Actions**. Search by name or email, or show one role, with the
 controls above the list.
 
-There are exactly two roles:
+There are three roles:
 
 | Role | Can do |
 |---|---|
 | **Driver** | Sign in to the Android app, see their assigned vehicles, start and end trips, report locations. Cannot open `/admin` at all. |
 | **Admin** | Everything in the admin web UI: vehicles, users, assignments, map, trips, CSV export. |
+| **Viewer** | Open every page of the admin web UI and change nothing. Cannot drive. See [Read-only accounts](#read-only-accounts). |
 
 ### Create an account
 
@@ -227,8 +232,8 @@ There are exactly two roles:
 2. Fill in **Name**, **Email** and **Password**. The password must be at least
    8 characters, or you get **password must be at least 8 characters**. The
    maximum is 72 bytes (**password must be at most 72 bytes**).
-3. Choose **Role** — **Driver** or **Admin**. New accounts default to
-   **Driver**.
+3. Choose **Role** — **Driver**, **Admin** or **Viewer**. New accounts
+   default to **Driver**.
 4. Click **Create user**. A duplicate address gives **email already exists**.
 
 Give the driver their email address and password in person or by whatever
@@ -252,13 +257,50 @@ them back.
 as blocking new sign-ins. A phone or browser that signed in earlier is refused
 on its next request, so this is the right response when a phone was stolen or
 a driver was dismissed. Changing someone's **Role** takes effect at once too:
-an admin changed to a driver loses the admin UI straight away.
+an admin changed to a driver loses the admin UI straight away, and one changed
+to a viewer can no longer change anything.
 
 Changing someone's password is different: it only applies from the next
 sign-in. A session that is already open keeps working until it expires, which
 is 15 minutes for the app unless your IT contact has changed it, and can be up
 to 24 hours for the admin UI in a browser. To lock someone out right now,
 deactivate the account; a new password alone does not do it.
+
+### Read-only accounts
+
+A **Viewer** signs in at `/admin` as an admin does and sees every page: the map,
+alerts, trips, Analytics, the vehicles and accounts, API keys and the Audit
+log. It cannot change anything. The pages leave out every button that would,
+such as **New vehicle**, **Deactivate**, **End trip**, **Import drivers** and
+**Create key**; **Edit** reads **View**, and a vehicle's or an account's page
+shows its fields greyed out with no **Save changes**. **Viewer** sits beside
+the initials in the top bar. A change sent anyway, from a tab left open since
+the account was an admin's or from a script, is refused with **Your account
+can look but not change** and nothing is saved. Through the admin API a
+viewer's token reads what an admin's does and gets
+`403 admin access required` for any change.
+
+Make one for anyone who only needs to watch: a supervisor, a planner, someone
+from the city. Three things to know:
+
+- A viewer cannot drive. Neither app signs it in: both say the account can
+  only view the admin site. A phone still signed in from before the account
+  became a viewer is signed out once the server refuses its vehicle list, and
+  **Choose your vehicle** says **Not a driver account**.
+- A viewer sees what an admin sees of where drivers have been: the trip trails
+  and each vehicle's **Reports** download (see
+  [section 11](#11-data-retention-and-privacy)). Hand the role out as carefully
+  as an admin's.
+- On the **Audit log** a viewer sees who made each change but not the address
+  it came from.
+
+A viewer can't be given a vehicle: its page has no **Vehicles this driver may
+pick**, and the admin API refuses with **a viewer can't drive, so no vehicles
+can be assigned to one**. Making an account a viewer takes away the vehicles
+it had in the same change, and is refused with **end this account's running
+trip before making it a viewer** while it is on a trip: end the trip on
+**Trips** first. The role change and each vehicle taken away are recorded on
+the Audit log, as is changing the account back.
 
 ### The last-admin protection
 
@@ -267,8 +309,8 @@ active admin account is left:
 
 - Deactivating it is refused with **cannot deactivate the last active admin**
   (shown as a plain error page — use your browser's Back button).
-- Changing its **Role** from **Admin** to **Driver** is refused with **cannot
-  demote the last active admin**, shown on the form.
+- Changing its **Role** from **Admin** to **Driver** or **Viewer** is refused
+  with **cannot demote the last active admin**, shown on the form.
 
 Create the second admin first, then make the change. Keeping at least two admin
 accounts is good practice anyway.
@@ -300,12 +342,72 @@ the reset is because someone else had the account and they must be out right
 now, also have your IT contact rotate the token-signing key and restart the
 server, which signs everyone out.
 
+### Who changed what: the Audit log
+
+**Audit log** lists every change made to a vehicle, an account, a trip or an
+API key, and every sign-in and sign-out by an admin or a viewer, newest first,
+whether it was made on these pages or through the API. Each row says what was
+done and to what, for example **Edited vehicle** and the vehicle's label; when;
+who did it, with the address their browser or script connected from; and what
+the change did to each field, such as a label from its old value to its new one
+or an account from **Active** to **Deactivated**.
+
+- The chips above the list show one kind of row: **Vehicles**, **Accounts**,
+  **Trips**, **API keys** or **Sign-ins**.
+- Click the object in a row to see its whole history, or an email to see
+  everything that account did.
+- **Sign-in by** and **Sign-out by** name the account; click the name to see
+  only its sign-ins, failed sign-ins and sign-outs. **Through** says which way:
+  **Admin site** for these pages, **API** for a script or a driver app. A
+  session that runs out by itself adds no row, and neither does an app or a
+  script renewing its sign-in.
+- **Failed sign-in as** names an admin's or a viewer's account that someone
+  gave a wrong password for, or the right one while it is deactivated. Anyone
+  can type an email, so who it was is **Unknown**, with the address they were
+  at. The first is listed at once. More the same way from the same address are
+  counted, and the count gets a row ten minutes after the first, such as **37
+  failed sign-ins as** Ana Diaz. A driver's account, an email no account has
+  and an attempt past the sign-in limit add no row, and the email and password
+  typed are never kept.
+- **Server** in place of an email is a change the server made itself: the first
+  admin, created from `ADMIN_BOOTSTRAP_EMAIL`, or an account restored with
+  `reset-admin` (see [Locked out](#locked-out-no-admin-can-sign-in)).
+- A new password shows as **Set a new password for** and the account, never the
+  password itself.
+- A CSV import adds a row for each vehicle or account it writes and each
+  vehicle it assigns. A save that changed nothing adds no row.
+- A viewer sees this page too, without the addresses.
+
+Each row is saved together with the change it records. If the row cannot be
+saved, the change is not made either and you see an error, so a change that
+went through always has its row. Signing in and out are the same: without its
+row a sign-in is refused with **Something went wrong. Try again.**, and a
+sign-out leaves you signed in with **Couldn't sign out. Try again.** Failed
+sign-ins are the exception. The answer does not wait for their rows, so a wrong
+password for a real account takes no longer to refuse than an email no account
+has, and a row can be lost if the server crashes or its database stops
+answering. Rows cannot be edited afterwards. They are kept forever unless your
+IT contact sets how long to keep them (`AUDIT_LOG_RETENTION_PERIOD`); then,
+once an hour, the rows older than that are deleted for good.
+
+Your IT contact can read the same list as JSON from `GET /api/v1/admin/audit`,
+with the same filters. A viewer's copy leaves out the addresses there too.
+
+It does not record drivers signing in and out, what anyone looked at, or what
+drivers do in the app, such as starting and ending their own trips. The
+server's log has those.
+
+Behind a reverse proxy the address is right only when your IT contact has set
+`TRUST_PROXY_HEADERS`, the same setting the sign-in limit relies on; without
+it, every row shows the proxy's address.
+
 ---
 
 ## 6. Assigning vehicles to drivers
 
 A driver can only start a trip on a vehicle assigned to them. Assignments live
-on the user's edit page.
+on the user's edit page. A viewer's page has none, since a viewer can't drive
+([Read-only accounts](#read-only-accounts)).
 
 1. **Drivers and users** → **Edit** on the driver's row.
 2. Scroll to **Vehicles this driver may pick**. It shows what they have now,
@@ -356,7 +458,7 @@ the page shows which of the three steps you are on.
 An existing vehicle takes the file's label and agency tag. An existing driver
 gets only the new name and the listed vehicles added: an import never changes a
 password or a role, never removes an assignment, never activates or deactivates
-anything, and refuses a line whose email belongs to an admin.
+anything, and refuses a line whose email belongs to an admin or a viewer.
 
 ---
 
@@ -373,6 +475,10 @@ takes about ten minutes. Before you start, make sure the driver has an account
    [`deployment.md` §12](deployment.md#12-distributing-the-android-app).
 2. Have the driver's email address and password ready, and know which route
    and run they will be driving.
+3. If the driver's phone is not in English, ask your IT contact whether its
+   language has been checked: the app follows the phone, and each language but
+   English is a draft until a fluent speaker has read it
+   ([`deployment.md` §15](deployment.md#15-languages-on-drivers-phones)).
 
 **On the driver's phone:**
 
@@ -390,6 +496,9 @@ takes about ten minutes. Before you start, make sure the driver has an account
      means the phone cannot reach the server: check the network and the server
      address.
    - **Couldn't sign in. Try again.** means the server answered with an error.
+   - **This account can only view the admin site.** above the button means
+     the account is a viewer, which can't drive: give the driver a driver
+     account.
 4. Next is **Choose your vehicle**, showing exactly the vehicles you assigned
    as tiles, with the ones the driver starred under **Favorites** and the ones
    they drove last under **Recent**. If there is only one, the app skips this
@@ -420,7 +529,7 @@ takes about ten minutes. Before you start, make sure the driver has an account
 
    The route and trip the app reports both come from the schedule, so as long
    as OneBusAway uses the same GTFS feed (your IT contact sets this up), it can
-   place the bus on the exact scheduled trip.
+   place the vehicle on the exact scheduled trip.
 6. If the phone has not yet allowed everything the app needs, **Start trip**
    opens **Before you start**: six rows, each saying why the app needs it. Work
    through it with the driver; this is the step drivers get wrong on their
@@ -453,17 +562,38 @@ takes about ten minutes. Before you start, make sure the driver has an account
 
 **What the status card means.** The card at the top says how the trip is
 keeping to its schedule, judged against the next stop: green **On time**, blue
-**N min late**, red **N min early**, and grey while the bus is off the route, has
+**N min late**, red **N min early**, and grey while the vehicle is off the route, has
 no position yet, or has no timetable on the phone. **Off schedule · Is this the
-right run?** under the answer means the bus is so far from this run's timetable
+right run?** under the answer means the vehicle is so far from this run's timetable
 that the driver has probably picked the wrong run. When reports are not getting
 through, a dark line with an amber icon joins the bottom of the card:
 
 | Line under the card | What is happening | What the driver should do |
 |---|---|---|
-| **No connection** · Riders can't see you | The phone cannot reach the server. Positions taken now are dropped, not queued. | Keep driving; the line goes away by itself when signal returns. |
+| **No connection** · Riders can't see you | The phone cannot reach the server. Positions taken now are kept on the phone and sent for the trip's history once it can; riders never see them. | Keep driving; the line goes away by itself when signal returns. |
 | **No GPS signal** · Position paused | The phone is not producing location fixes. | Check that location services are still on and the phone has a view of the sky. |
 | **Phone clock is wrong** · Set automatic time | The server has rejected several reports because the phone's clock is wrong. | Turn on automatic date and time in Android settings. |
+| **Reports refused** · Ask your dispatcher | The server is turning the reports down, usually because the vehicle was deactivated during the trip or the trip was ended on **Trips**. Positions taken meanwhile are not kept, not even for the trip's history. | The driver will contact you. Find the trip on **Trips**. If it is still **Running** and **Vehicles**, with **Show deactivated**, marks its vehicle **Deactivated**, click **Activate** on that row: the line goes away with the next report. If the trip has ended, the driver ends it in the app too (see [Trips and trails](#trips-and-trails)) and starts the run again. |
+| **Server error** · Riders can't see you | The phone is online, but the server is failing, or turning the reports down for a reason none of the lines above covers, so the vehicle is missing from the feed. When the server is down or too slow to answer, positions are kept on the phone and sent for the trip's history once it is back, as with no connection; after any other error they are not kept. | Keep driving; the line goes away with the first report the server takes. On your side, open **Feed health** (see [Feed health](#feed-health)) to see which rejection is climbing and since when, and tell your IT contact the minute it started: the server's logs and its `/ready` check say whether the database is reachable. If the admin pages don't load either, the server itself is down. |
+
+While positions kept with no connection are waiting on the phone, the card's
+last line says so in place of the next stop: **12 reports to send when
+online**. The phone keeps up to 8,640, a day at one every 10 seconds, and
+sends them in batches once reports get through again, so the gap in the trip's
+trail fills in. A position more than 23 hours 50 minutes old is dropped
+instead of sent, and is no longer counted: the server takes none older than a
+day, and the 10 minutes spare allow for the phone's clock and the upload. **12
+reports won't send** means they were kept under another driver's sign-in or
+another server: they are never sent as this driver's. The next sign-in drops
+them, unless it is that same driver on that same server: then they are sent.
+
+The iPhone app shows the same **12 reports to send when online** line, keeps
+the same 8,640 at most (twelve hours at its one report every 5 seconds) and
+drops them at the same age. It keeps each driver's and server's reports apart
+and counts only those of the driver signed in, so it has no **won't send**
+line, and each sign-in drops the ones kept for any other driver or server.
+With no trip running, it sends them when a trip ends, after a sign-in and each
+time the app comes to the front.
 
 The phone renews its sign-in by itself while the app is in use. When it can't,
 a **Signed out** card takes the status card's place: "Reports have stopped. Your
@@ -480,9 +610,9 @@ notification disappears, and the vehicle drops out of the feed once its last
 report ages past the staleness threshold. If the server cannot be reached at
 that moment the app offers **Trip not ended yet** with **Try again** and **End
 on this phone**. **End on this phone** stops the phone at once, but the trip stays
-**Running** on your **Trips** page until the driver starts their next trip: the
-app sends the end just before that start, so the trip's end time shows when the
-next one began, not when the run finished.
+**Running** on your **Trips** page until the app can send the end: when the
+driver next opens **My trips**, starts a trip or signs out. The end says when
+the driver ended the trip, so that is the end time the trip shows.
 
 Teach every driver the same three habits: start the trip before pulling out,
 check there is no dark line under the status card, and end the trip when the
@@ -826,7 +956,8 @@ vehicles](#gaps-between-vehicles)). A run whose phone sent nothing near the
 first stop left at a time **not known**, and one that ended before leaving it
 **did not leave**. When gaps are measured at none of the stops of a trip run
 from the GTFS frequencies, as when its only timepoint is its last stop, its
-runs are listed by when they started, each left at a time **not known**.
+runs are listed by when they started, each left at a time **not known**, or
+**did not leave** when it ended before leaving the trip's first stop.
 A trip run from the GTFS frequencies has no timetable, so
 it is listed only here: the card says how often it runs and how many of its
 runs ran, such as **every 10 min, 06:00 to 22:00: 41 of 96 runs**. A
@@ -891,6 +1022,12 @@ frequencies is measured only here.
   patterns every 10 minutes through one stop make every 5 minutes at it, and
   so does a timetable every 10 minutes beside trips run from GTFS frequencies
   every 10 minutes.
+- One trip taking over from another does not add to it. Where a feed gives
+  each part of the day its own trip, the next trip's headway applies from its
+  first vehicle at the stop, even where a quicker schedule has that vehicle
+  due before the earlier trip's service there ends, as long as it is less
+  than a headway before. A trip that starts sooner than that shares the stop
+  and adds up.
 - A gap is **bunched** under 25% of the scheduled gap and a **long gap** over
   150%: on a route every 10 minutes, under 2.5 minutes and over 15.
 - **Extra wait** is how much longer than the schedule promises a rider who
@@ -995,18 +1132,28 @@ it a new key.
 ### Feed health
 
 **Feed health** shows what became of every position report the driver phones
-sent and every fetch of the feed, minute by minute for the last hour, plus
-totals. Its headline says in a sentence whether anything is wrong. Five tiles
-give how many vehicles reported in the last full minute and the last hour's
-counts, and three charts draw the vehicles reporting, the reports and the
-fetches a minute. A vehicle counts once in each minute the server accepted a
-live report from it; a phone uploading positions it saved offline does not
-count. The counts are kept in memory:
-a server restart starts them again, and the page says when counting began. It
-reloads every minute. Your IT contact can read the report and fetch counts,
-and the vehicles reporting each minute, from `GET /api/v1/admin/health`.
+sent and every fetch of the feed, minute by minute for the last hour, hour by
+hour for the last 24 hours or 7 days, plus totals. Its headline says in a
+sentence whether anything is wrong. Five tiles give how many vehicles reported
+in the last full minute and the last hour's counts, and three charts draw the
+vehicles reporting, the reports and the fetches a minute. A vehicle counts once
+in each minute the server accepted a live report from it; a phone uploading
+positions it saved offline does not count. It reloads every minute.
 
-The **Outcomes** table:
+Below them, **Last 24 hours** draws the same three charts an hour at a time,
+and **7 days** beside it switches to the last week. **Show the last 24 hours
+hour by hour** opens a row for each hour, newest first. Each hour is saved in
+the database once it closes, and the hour in progress when the server stops,
+so a restart keeps them; a crash loses what the hour in progress had counted,
+and an hour the server was not running in shows zeros. The minutes and the
+**Since the server started** column are kept in memory only: a restart starts
+them again, and the page says when counting began. When your IT contact sets
+`LOCATION_RETENTION_PERIOD`, the saved hours older than it are deleted with the
+location history. Your IT contact can read the same counts, by the minute and
+by the hour, from `GET /api/v1/admin/health` (`?days=7` for the week).
+
+The **Outcomes** table counts each outcome over the last hour, the last 24
+hours or 7 days, and since the server started:
 
 | Row | What it means |
 |---|---|
@@ -1147,15 +1294,22 @@ time the phone recorded it, the time the server received it, and the trip it
 belonged to. For every trip: the driver, the vehicle, the route id, the
 optional GTFS trip id, and the start and end times. For every account: name,
 email address, role and a scrambled form of the password — never the password
-itself.
+itself. For every change made in the admin or its API, and every sign-in and
+sign-out by an admin or a viewer, the
+[Audit log](#who-changed-what-the-audit-log) keeps who it was, by account and
+email, the address they connected from, and the fields a change changed. So it
+keeps an admin's and a viewer's address each time they sign in, even if they
+change nothing. For a failed sign-in to one of their accounts it keeps the
+account and the address, not what was typed. A driver's sign-ins are not kept
+there.
 
 Taken together this is a **per-driver movement history**, and it should be
-treated like one. Anyone with an admin account can see any vehicle's positions:
-the **Live map**, the trip trails, and the **CSV** export on the vehicle list.
-Drivers can see none of it — the app has no history screen, and driver accounts
-cannot open `/admin`. So the real access control here is how many admin
-accounts you hand out. Keep the number small, and deactivate accounts when
-people change jobs.
+treated like one. Anyone with an admin or viewer account can see any vehicle's
+positions: the **Live map**, the trip trails, and the **CSV** export on the
+vehicle list. Drivers can see none of it — the app has no history screen, and
+driver accounts cannot open `/admin`. So the real access control here is how
+many admin and viewer accounts you hand out. Keep the number small, and
+deactivate accounts when people change jobs.
 
 **How long it is kept.** Location history is kept **forever** unless your agency
 turns on retention. Turning it on is a server setting
@@ -1170,8 +1324,12 @@ README's retention notes. Three things to know before you ask for it:
 - Pick a period consistent with local law and your own driver-privacy policy.
   Ninety days is a common starting point.
 
-Trip records and accounts are not deleted by retention; only the location
-points are.
+Trip records, accounts and the Audit log are not deleted by this setting.
+Along with the location points, it deletes the alerts that cleared, the kept
+**Analytics** days and the saved **Feed health** hours once they are older
+than the same period. The Audit log has a setting of its own,
+`AUDIT_LOG_RETENTION_PERIOD`, and is kept forever until it is set (see
+[Who changed what](#who-changed-what-the-audit-log)).
 
 ---
 
@@ -1185,7 +1343,7 @@ points are.
 | One vehicle missing from the feed and the map, others fine | That phone has stopped reporting for longer than the staleness threshold: no signal, app closed, trip never started, phone battery dead, or Android killed the app in the background. | Ask the driver what the line under the status card says. **No connection** is a coverage problem and clears itself. If the app is not on the tracking screen at all, the trip was never started or was ended. If it keeps dying when the screen locks, the background-location permission is not **"Allow all the time"**: redo step 6 of section 7. After the phone restarts or the app updates, reporting starts again by itself once the driver unlocks the phone, but only with **"Allow all the time"** and for a trip started less than 12 hours ago; otherwise a **Reports paused** notification asks the driver to open the app and tap **Resume trip**. A phone that was force-stopped, by the driver or by an aggressive battery saver (some Xiaomi, Samsung and Huawei phones), reports nothing until the driver opens the app, which also shows **Resume trip**: see the battery note in the [README's section 3.2](../README.md#32-android-driver-app-kotlin) and [dontkillmyapp.com](https://dontkillmyapp.com) for that phone's settings. |
 | Feed completely empty during service hours | Nothing is reporting, or the server lost its database. | Check **Overview**: if the top bar says **0 reporting** and **On a trip now** is 0, it is the phones, so start with two or three drivers. If **On a trip now** is healthy but nothing is in the feed, contact IT: see the monitoring checks in [`deployment.md` §9](deployment.md#9-monitoring). |
 | Driver phone shows **Signed out** | The sign-in could not be renewed: the account was deactivated or deleted, or its password changed, the phone went a week without using the app, or the driver signed out on another phone. | Have the driver tap **Sign in** on that card and sign in again. If you have since deactivated the account, sign-in is refused, which is the intended outcome. |
-| A driver or admin cannot sign in and insists the password is right | The account is deactivated. Deactivation is deliberately indistinguishable from a wrong password on the sign-in screen. | **Drivers and users** → **Show deactivated** → find the row → if **Status** reads **Deactivated**, click **Activate**. |
+| A driver, admin or viewer cannot sign in and insists the password is right | The account is deactivated. Deactivation is deliberately indistinguishable from a wrong password on the sign-in screen. | **Drivers and users** → **Show deactivated** → find the row → if **Status** reads **Deactivated**, click **Activate**. |
 | Someone you deactivated is still reporting, or their phone still works | Deactivating cuts off open sessions at once, so either the account is not deactivated or the phone is signed in with another account. | Confirm the row shows **Deactivated** on **Drivers and users**. Then find the vehicle's trip on **Trips** and read its **Driver** column to see which account is reporting. |
 | Driver phone shows **Phone clock is wrong** | The phone's clock is wrong, so the server is rejecting its reports. | On the phone, turn on automatic date and time in Android settings, then restart the app. The line under the status card goes away once reports are accepted again. |
 | Vehicles show on your **Live map** but not in OneBusAway | The server and OneBusAway are using different GTFS schedules. Drivers pick their route and run from the server's schedule, so the ids they send are that schedule's, and OBA can only match ids from its own. | Ask your IT contact to check that the server's `GTFS_STATIC_URL` and OneBusAway use the same GTFS static feed, and that OBA is pointed at the feed address. |

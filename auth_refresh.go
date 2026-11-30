@@ -23,18 +23,19 @@ type RefreshRequest struct {
 // they hold turns a guess into information.
 const invalidRefreshTokenMessage = "invalid or expired refresh token"
 
-// issueRefreshToken mints a refresh token and stores its hash, returning the
-// plaintext — the only moment the server holds a value it could not
-// reconstruct.
-func issueRefreshToken(ctx context.Context, creator RefreshTokenCreator, userID int64, ttl time.Duration) (string, error) {
-	token, err := newRefreshTokenValue()
+// issueRefreshToken mints a refresh token for user's sign-in and stores its
+// hash, returning the plaintext — the only moment the server holds a value it
+// could not reconstruct — and when the sign-in counts as done.
+func issueRefreshToken(ctx context.Context, creator RefreshTokenCreator, user *User, ttl time.Duration) (token string, signedInAt time.Time, err error) {
+	token, err = newRefreshTokenValue()
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	if err := creator.CreateRefreshToken(ctx, hashRefreshToken(token), userID, time.Now().Add(ttl)); err != nil {
-		return "", err
+	signedInAt, err = creator.CreateRefreshToken(ctx, hashRefreshToken(token), user, time.Now().Add(ttl))
+	if err != nil {
+		return "", time.Time{}, err
 	}
-	return token, nil
+	return token, signedInAt, nil
 }
 
 // newLoginResponse builds the token payload shared by login and refresh. It
@@ -185,7 +186,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			return
 		}
 
-		rotated, err := store.RotateRefreshToken(r.Context(), stored.ID, hashRefreshToken(newRefresh),
+		rotatedAt, rotated, err := store.RotateRefreshToken(r.Context(), stored.ID, hashRefreshToken(newRefresh),
 			stored.UserID, time.Now().Add(ttls.refresh))
 		if err != nil {
 			slog.Error("refresh: rotation failed", "sub", stored.UserID, "error", err)
@@ -212,7 +213,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			return
 		}
 
-		accessToken, err := generateJWT(&User{ID: user.ID, Email: user.Email, Role: user.Role}, secret, ttls.access)
+		accessToken, err := generateJWTIssuedAt(&User{ID: user.ID, Email: user.Email, Role: user.Role}, secret, ttls.access, rotatedAt)
 		if err != nil {
 			// The old token is already spent, so this costs the client a
 			// re-login. Nothing to roll back to: reinstating it would undo

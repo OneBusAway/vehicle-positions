@@ -43,7 +43,12 @@ tags:
   - name: health
     description: Liveness and readiness probes.
   - name: admin
-    description: Administrative management endpoints.
+    description: |
+      Administrative management endpoints. A read takes an `admin` or a
+      `viewer` token; anything that changes something takes an `admin` token,
+      and a viewer gets `403` with `admin access required`. A viewer is
+      refused on the driver-facing routes too, which take a driver or admin
+      token.
   - name: trips
     description: Driver trip lifecycle.
   - name: vehicles
@@ -52,6 +57,8 @@ tags:
     description: Read-only access to the loaded GTFS schedule.
   - name: map
     description: Where the driver app gets its offline street map.
+  - name: agency
+    description: What the driver app shows about the agency.
   - name: rider
     description: |
       Crowd-sourced positioning from rider devices. These five routes are
@@ -245,6 +252,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseAway'
 
   /api/v1/locations/history:
     post:
@@ -259,9 +268,12 @@ paths:
         counted in `invalid` rather than refusing the batch. A fix already
         stored (the same vehicle, driver and timestamp), as when an upload is
         retried after its reply was lost, is not stored again and is counted in
-        neither. The driver must be assigned to `vehicle_id`. Uploads are
-        rate-limited per driver (a burst of 3, then one per 5 seconds). Request
-        bodies are capped at 1 MiB.
+        neither. The driver must be assigned to `vehicle_id`, or have been
+        running a trip on it when the fix was taken, give or take 5 minutes. A
+        fix that neither allows is skipped and counted in neither, and a batch of
+        such fixes alone is refused with `403`. Uploads are rate-limited per
+        driver (a burst of 3, then one per 5 seconds). Request bodies are capped
+        at 1 MiB.
       requestBody:
         required: true
         content:
@@ -292,7 +304,9 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Caller lacks the driver role, or is not assigned to this vehicle.
+          description: |
+            Caller lacks the driver role, or is not assigned to this vehicle and
+            ran no trip on it when these fixes were taken.
           content:
             application/json:
               schema:
@@ -307,6 +321,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/DatabaseAway'
 
   /api/v1/auth/logout:
     post:
@@ -327,6 +343,63 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/auth/password:
+    post:
+      tags: [auth]
+      summary: Change the caller's own password
+      description: |
+        Sets a new password, given the current one, and ends every other sign-in
+        of the account at once: every access token issued before the change,
+        and every refresh token but the one sent. That one stays good, so the
+        caller refreshes with it and goes on. Requires a driver or admin bearer
+        token; a `viewer` token is refused with `403`. Request bodies are capped
+        at 1 KiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password changed.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: |
+            `refresh_token` is not a current one of the account's, such as one
+            already exchanged. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: |
+            `current_password` is wrong. Not a `401`, which says the sign-in is
+            over.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: |
+            Too many wrong passwords. They count with the account's failed
+            logins.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/vehicles:
     get:
       tags: [vehicles]
@@ -334,9 +407,9 @@ paths:
       description: |
         Returns the active vehicles the calling driver is assigned to. The
         driver identity comes from the JWT `sub` claim, so there is no path
-        or query parameter. Requires a valid bearer token but not the
-        `admin` role — this is the driver-facing counterpart to
-        `GET /api/v1/admin/vehicles`.
+        or query parameter. Requires a driver or admin bearer token; a
+        `viewer` token is refused with `403`. This is the driver-facing
+        counterpart to `GET /api/v1/admin/vehicles`.
       responses:
         '200':
           description: |
@@ -373,6 +446,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MapConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/agency:
+    get:
+      tags: [agency]
+      summary: What the driver app says about the agency
+      description: |
+        Requires a driver or admin bearer token. `privacy_policy_url` is the
+        agency's privacy policy, set with `PRIVACY_POLICY_URL`, or null when it
+        has not set one. A server older than this route answers 404, which a
+        client should read the same as null.
+      responses:
+        '200':
+          description: The agency's links.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agency'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -841,8 +937,8 @@ paths:
       summary: List feed API keys
       description: |
         Returns one page of keys newest-first, deactivated ones included.
-        Requires the `admin` role. The raw keys are never returned: only their
-        hashes are stored.
+        Requires the `admin` or `viewer` role. The raw keys are never
+        returned: only their hashes are stored.
 
         Paging is offset-based. The handler reads one row past `limit` to set
         `has_more`, so a truncated page is distinguishable from an exact fit.
@@ -919,14 +1015,92 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/admin/audit:
+    get:
+      tags: [admin]
+      summary: List the audit log
+      description: |
+        Returns one page of the audit log newest-first: each change made to a
+        vehicle, an account, a trip or an API key through the admin UI or this
+        API, the changes the server made itself, and each sign-in and sign-out
+        of an `admin` or `viewer` account, through the admin UI or this API,
+        with the sign-ins to one that failed. A driver's sign-ins are not
+        recorded, and neither is a token renewed with
+        `POST /api/v1/auth/refresh`, a session that runs out, a failed sign-in
+        to an email no account has or a `429`. The filters are the Audit log
+        page's. Requires the `admin` or `viewer` role. A viewer's entries leave
+        out `actor_ip`, as a viewer's Audit log page leaves out the address.
+
+        A failed sign-in is answered without waiting for its entry, so a wrong
+        password for an admin's account takes no longer to refuse than one for
+        an unknown email. Unlike the others, such an entry can be lost if the
+        server crashes or its database stops answering.
+
+        Paging is offset-based. The handler reads one row past `limit` to set
+        `has_more`, so a truncated page is distinguishable from an exact fit.
+        With `AUDIT_LOG_RETENTION_PERIOD` set to a period, entries older than
+        it are deleted hourly; by default every entry is kept.
+      parameters:
+        - in: query
+          name: type
+          required: false
+          schema:
+            type: string
+            enum: [vehicle, user, trip, api_key, session]
+          description: |
+            Only entries about this kind of object. `session` is the sign-ins,
+            failed sign-ins and sign-outs. Omit for every kind.
+        - in: query
+          name: id
+          required: false
+          schema:
+            type: string
+          description: |
+            Only entries about this one object: a vehicle's id, or an
+            account's, trip's or API key's number; for a `session`, its
+            account's number. Needs `type`; an `id` without it is a `400`.
+        - in: query
+          name: actor
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          description: |
+            Only what the account with this user id did: the changes it made,
+            and its sign-ins and sign-outs. Failed sign-ins to it are left out,
+            since who was at them is unknown.
+        - $ref: '#/components/parameters/ListLimitQuery'
+        - $ref: '#/components/parameters/ListOffsetQuery'
+      responses:
+        '200':
+          description: One page of the audit log.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLog'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/gtfs/routes:
     get:
       tags: [gtfs]
       summary: List routes in the loaded schedule
       description: |
-        Requires a driver or admin bearer token. Registered only when a GTFS
-        schedule is configured; without one the route does not exist and the
-        server answers 404.
+        Requires a driver, admin or viewer bearer token (the admin's map and
+        search read it too). Registered only when a GTFS schedule is
+        configured; without one the route does not exist and the server
+        answers 404.
+
+        The three schedule routes send an `ETag` with a 200. A client that
+        sends it back in `If-None-Match` gets a 304 with no body while the
+        answer would be the same.
       responses:
         '200':
           description: Routes.
@@ -934,6 +1108,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CatalogRoutes'
+        '304':
+          $ref: '#/components/responses/NotModified'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -949,7 +1125,7 @@ paths:
     get:
       tags: [gtfs]
       summary: List a route's trips on a service date
-      description: Requires a driver or admin bearer token.
+      description: Requires a driver, admin or viewer bearer token.
       parameters:
         - $ref: '#/components/parameters/ServiceDateQuery'
       responses:
@@ -959,6 +1135,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CatalogRouteTrips'
+        '304':
+          $ref: '#/components/responses/NotModified'
         '400':
           description: '`date` was not `YYYYMMDD`.'
           content:
@@ -989,8 +1167,8 @@ paths:
       description: |
         Returns everything a client needs to follow a trip: its shape, its
         stops with scheduled times, and the thresholds the server uses when
-        judging whether a vehicle is on route and on time. Requires a driver
-        or admin bearer token.
+        judging whether a vehicle is on route and on time. Requires a driver,
+        admin or viewer bearer token.
       parameters:
         - $ref: '#/components/parameters/ServiceDateQuery'
       responses:
@@ -1000,6 +1178,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CatalogTrip'
+        '304':
+          $ref: '#/components/responses/NotModified'
         '400':
           description: '`date` was not `YYYYMMDD`.'
           content:
@@ -1034,7 +1214,7 @@ paths:
       description: |
         Reports the rider engine's state: the schedule snapshot it is matching
         against, the trusted feeds it corroborates with, and current rider and
-        ride counts. Requires the `admin` role.
+        ride counts. Requires the `admin` or `viewer` role.
 
         Rider mode being off is a fact about the server, not an error — a
         disabled server answers `200` with `enabled: false` and omits the
@@ -1058,9 +1238,9 @@ paths:
       tags: [admin]
       summary: List rider rides
       description: |
-        Lists rides newest-first, filtered by status. Requires the `admin`
-        role. Like the other admin lists, one row beyond `limit` is read to
-        set `has_more`.
+        Lists rides newest-first, filtered by status. Requires the `admin` or
+        `viewer` role. Like the other admin lists, one row beyond `limit` is
+        read to set `has_more`.
       parameters:
         - in: query
           name: status
@@ -1080,9 +1260,7 @@ paths:
           name: offset
           required: false
           schema:
-            type: integer
-            minimum: 0
-            default: 0
+            $ref: '#/components/schemas/ListOffset'
           description: Number of rides to skip.
       responses:
         '200':
@@ -1104,7 +1282,7 @@ paths:
     get:
       tags: [admin]
       summary: System status and vehicle counts
-      description: Requires the `admin` role.
+      description: Requires the `admin` or `viewer` role.
       responses:
         '200':
           description: Current status.
@@ -1125,7 +1303,7 @@ paths:
       summary: List vehicles
       description: |
         Returns one page of vehicles newest-first, deactivated ones included.
-        Requires the `admin` role.
+        Requires the `admin` or `viewer` role.
 
         Paging is offset-based. The handler reads one row past `limit` to set
         `has_more`, so a truncated page is distinguishable from an exact fit.
@@ -1152,7 +1330,7 @@ paths:
       summary: Create or update a vehicle
       description: |
         Upserts by `id`. Requires the `admin` role. Request bodies are capped
-        at 1 KiB.
+        at 8 KiB.
       requestBody:
         required: true
         content:
@@ -1187,7 +1365,7 @@ paths:
         Returns every vehicle the tracker considers active — those that have
         reported within `STALENESS_THRESHOLD` — joined with the vehicle's
         label and, where a trip is running, that trip's route and driver.
-        Ordered by `vehicle_id`. Requires the `admin` role.
+        Ordered by `vehicle_id`. Requires the `admin` or `viewer` role.
 
         This reads the in-memory tracker rather than the locations table, so
         it reflects live state, not history. Use
@@ -1213,7 +1391,7 @@ paths:
     get:
       tags: [admin]
       summary: Get a vehicle by id
-      description: Requires the `admin` role.
+      description: Requires the `admin` or `viewer` role.
       responses:
         '200':
           description: Vehicle.
@@ -1259,7 +1437,7 @@ paths:
       summary: Export a vehicle's location history
       description: |
         Returns the GPS fixes recorded for a vehicle within a time window,
-        as JSON or as a CSV download. Requires the `admin` role.
+        as JSON or as a CSV download. Requires the `admin` or `viewer` role.
 
         The window defaults to the 24 hours ending at `to` rather than to
         all of history, so an unbounded request cannot trigger a full-table
@@ -1351,7 +1529,7 @@ paths:
       summary: List trips
       description: |
         Returns trips newest-first with the vehicle label and driver name
-        resolved. Requires the `admin` role.
+        resolved. Requires the `admin` or `viewer` role.
 
         Paging is offset-based. The handler reads one row past `limit` to set
         `has_more`, so a truncated page is distinguishable from an exact fit.
@@ -1398,9 +1576,7 @@ paths:
           name: offset
           required: false
           schema:
-            type: integer
-            minimum: 0
-            default: 0
+            $ref: '#/components/schemas/ListOffset'
           description: Number of trips to skip.
       responses:
         '200':
@@ -1426,7 +1602,7 @@ paths:
       summary: Get a trip by id
       description: |
         Returns one trip with its vehicle label and driver name resolved.
-        Requires the `admin` role.
+        Requires the `admin` or `viewer` role.
 
         As with the trail endpoint, a non-numeric `id` returns `404` rather
         than `400` — an unparseable id is treated as a trip that does not
@@ -1459,7 +1635,7 @@ paths:
       summary: Get a trip with its recorded trail
       description: |
         Returns the trip summary together with every location fix recorded
-        against it, oldest first. Requires the `admin` role.
+        against it, oldest first. Requires the `admin` or `viewer` role.
 
         A non-numeric `id` returns `404` rather than `400` — the handler
         treats an unparseable id as a trip that does not exist.
@@ -1540,7 +1716,7 @@ paths:
         The same list the admin UI's Alerts page shows, worked out on request
         from the active trips, the trips started in the last day, the reports
         the server has accepted since it started, and where the latest of them
-        put each vehicle on its trip. Requires the `admin` role.
+        put each vehicle on its trip. Requires the `admin` or `viewer` role.
 
         - `quiet`: the vehicle has sent no report for longer than
           `ALERT_QUIET_AFTER` (3m by default). Before its first report on the
@@ -1611,7 +1787,7 @@ paths:
         service that day, the trips the GTFS calendar and calendar_dates
         schedule, how many a driver ran, and how close to schedule they ran.
         It is worked out on request from the stored trips and location points
-        and the loaded schedule. Requires the `admin` role.
+        and the loaded schedule. Requires the `admin` or `viewer` role.
 
         A driver's trip counts as a run of its GTFS trip on the service day
         whose scheduled run is nearest to when the driver started it, within
@@ -1653,7 +1829,13 @@ paths:
         passing, so a vehicle on time is judged against the gap riders
         waiting for it were promised, not the one after it. The rates add,
         so two trips every 10 minutes make it every 5 minutes, rounded to
-        the second. A gap is judged only between two passings in one
+        the second. A trip, or the timetable, that began at the stop less
+        than a headway before another's service there ended, or after,
+        takes over from its first run, and the other adds nothing more, so
+        one trip handing over to the next does not halve the gap. Service
+        runs on across rows, or frequent spacings, that follow one another
+        without a break, and into a trip beginning just as it ends, which
+        then takes over. A gap is judged only between two passings in one
         stretch of service, the rows' windows and the timetable's frequent
         spacings at the stop each held a headway or spacing past its end,
         so the first passing of a stretch has no gap. A timetabled trip
@@ -1738,7 +1920,7 @@ paths:
         from `since`. Each hour is saved to the database when it closes, and
         the hour in progress when the server stops, so `hours` is kept
         through a restart; `LOCATION_RETENTION_PERIOD` deletes the hours older
-        than it. Requires the `admin` role.
+        than it. Requires the `admin` or `viewer` role.
 
         A report is `accepted` (2xx), `invalid` (400, 409 for a report that
         does not match the driver's running trip, 415 and any other 4xx),
@@ -1781,7 +1963,7 @@ paths:
       summary: List users
       description: |
         Returns one page of users newest-first, deactivated ones included.
-        Requires the `admin` role.
+        Requires the `admin` or `viewer` role.
 
         Paging is offset-based. The handler reads one row past `limit` to set
         `has_more`, so a truncated page is distinguishable from an exact fit.
@@ -1851,7 +2033,7 @@ paths:
     get:
       tags: [admin]
       summary: Get a user by id
-      description: Requires the `admin` role.
+      description: Requires the `admin` or `viewer` role.
       responses:
         '200':
           description: User.
@@ -1874,7 +2056,9 @@ paths:
       summary: Update a user
       description: |
         Updates name, email, role and, optionally, password or active status. Requires the `admin` role. Request
-        bodies are capped at 1 KiB.
+        bodies are capped at 1 KiB. Making an account a `viewer` unassigns
+        every vehicle assigned to it in the same change, since a viewer can't
+        drive.
       requestBody:
         required: true
         content:
@@ -1904,7 +2088,10 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Email already exists.
+          description: |
+            Email already exists, or the change makes the account a viewer while
+            it has a trip running (`end this account's running trip before making
+            it a viewer`).
           content:
             application/json:
               schema:
@@ -1984,7 +2171,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: This driver is already assigned to this vehicle, or the vehicle is inactive.
+          description: |
+            This driver is already assigned to this vehicle, the vehicle is
+            inactive, or the account is a viewer (`a viewer can't drive, so no
+            vehicles can be assigned to one`).
           content:
             application/json:
               schema:
@@ -2003,9 +2193,9 @@ paths:
       tags: [admin]
       summary: List the vehicles assigned to a driver
       description: |
-        Requires the `admin` role. The handler validates the id but does not
-        check that the user exists, so an unknown id returns `200` with an
-        empty array rather than `404`.
+        Requires the `admin` or `viewer` role. The handler validates the id
+        but does not check that the user exists, so an unknown id returns
+        `200` with an empty array rather than `404`.
       responses:
         '200':
           description: Assignments held by this driver.
@@ -2074,9 +2264,9 @@ paths:
       tags: [admin]
       summary: List the drivers assigned to a vehicle
       description: |
-        Requires the `admin` role. The handler validates the id but does not
-        check that the vehicle exists, so an unknown id returns `200` with an
-        empty array rather than `404`.
+        Requires the `admin` or `viewer` role. The handler validates the id
+        but does not check that the vehicle exists, so an unknown id returns
+        `200` with an empty array rather than `404`.
       responses:
         '200':
           description: |
@@ -2098,6 +2288,45 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/trips:
+    get:
+      tags: [trips]
+      summary: List the authenticated driver's own trips
+      description: |
+        Returns the calling driver's trips, newest first, the running one
+        included. The driver identity comes from the JWT `sub` claim, so no
+        parameter can ask for anyone else's. Requires a driver or admin bearer
+        token; a `viewer` token is refused with `403`. This is the
+        driver-facing counterpart to `GET /api/v1/admin/trips`.
+      parameters:
+        - in: query
+          name: limit
+          required: false
+          schema:
+            $ref: '#/components/schemas/TripListLimit'
+          description: Maximum number of trips to return.
+        - in: query
+          name: offset
+          required: false
+          schema:
+            $ref: '#/components/schemas/ListOffset'
+          description: Number of trips to skip.
+      responses:
+        '200':
+          description: The driver's trips.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyTripList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/trips/start:
     post:
       tags: [trips]
@@ -2107,7 +2336,7 @@ paths:
         must be assigned to the vehicle and must not already have an active
         trip. A non-empty `route_id` or `gtfs_trip_id` must be in the loaded
         GTFS schedule, and the trip must run on the route; otherwise 400.
-        Request bodies are capped at 1 KiB.
+        Request bodies are capped at 4 KiB.
       requestBody:
         required: true
         content:
@@ -2153,6 +2382,8 @@ paths:
       description: |
         Ends the trip and removes its vehicle from the GTFS-RT feed at once;
         later reports for the vehicle are refused until a new trip starts.
+        With `end_time`, the trip ends at that time instead of now. A server
+        from before `end_time` answers 400 for the unknown field.
         Request bodies are capped at 1 KiB.
       requestBody:
         required: true
@@ -2332,7 +2563,10 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Forbidden:
-      description: Caller lacks the required role.
+      description: |
+        Caller lacks the required role: a driver or rider token on an admin
+        route, a viewer token on an admin route that changes something or on a
+        driver-facing route, or a staff token on a rider route.
       content:
         application/json:
           schema:
@@ -2343,6 +2577,10 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    NotModified:
+      description: |
+        The answer is the one the client holds: `If-None-Match` named the
+        `ETag` it would be sent with. No body.
     PayloadTooLarge:
       description: Request body exceeded the handler's size limit.
       content:
@@ -2358,6 +2596,20 @@ components:
     ScheduleUnavailable:
       description: |
         No GTFS schedule is loaded, so the rider engine cannot match trips.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    DatabaseAway:
+      description: |
+        The database can't answer for now, such as while it restarts. Whether
+        anything was saved is not known; send it again later, as a report is
+        stored once. Only the routes reports come in by answer a database that
+        can't be reached so: the other routes answer it with a `500`, and
+        `GET /ready` with its own `503`. A `503` from the schedule's routes, from
+        starting a rider's ride, from a trip's rider status or from
+        `GET /api/v1/admin/reports/service` means something else: no schedule
+        is loaded.
       content:
         application/json:
           schema:
@@ -2453,6 +2705,22 @@ components:
           description: |
             The `refresh_token` from the most recent login or refresh response.
             Each one works once.
+
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password, refresh_token]
+      properties:
+        current_password:
+          type: string
+          format: password
+        new_password:
+          $ref: '#/components/schemas/Password'
+        refresh_token:
+          type: string
+          description: |
+            The caller's own `refresh_token`, from its most recent login or
+            refresh response: the sign-in that goes on.
 
     LocationHistoryRequest:
       type: object
@@ -2585,6 +2853,8 @@ components:
 
     UpsertVehicleRequest:
       type: object
+      description: |
+        An `id` of `.` or `..` is refused, as a path can't hold it.
       additionalProperties: false
       required: [id]
       properties:
@@ -2631,6 +2901,9 @@ components:
         updated_at:
           type: string
           format: date-time
+          description: |
+            When the vehicle was added or an admin last changed it. A location
+            report does not move it.
 
     CreateUserRequest:
       type: object
@@ -2648,7 +2921,7 @@ components:
           $ref: '#/components/schemas/Password'
         role:
           type: string
-          enum: [driver, admin]
+          enum: [driver, admin, viewer]
 
     UpdateUserRequest:
       type: object
@@ -2664,7 +2937,7 @@ components:
           description: Stored lower-case. An email another account has in any case is a duplicate (409).
         role:
           type: string
-          enum: [driver, admin]
+          enum: [driver, admin, viewer]
         password:
           anyOf:
             - $ref: '#/components/schemas/Password'
@@ -2723,7 +2996,7 @@ components:
           description: Lower-case. Sign-in matches it in any case.
         role:
           type: string
-          enum: [driver, admin]
+          enum: [driver, admin, viewer]
         active:
           type: boolean
           description: |
@@ -2938,6 +3211,96 @@ components:
           minLength: 1
           maxLength: 255
 
+    AuditLog:
+      type: object
+      required: [count, has_more, entries]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: Number of entries in `entries`, after the `limit` cap is applied.
+        has_more:
+          type: boolean
+          description: True when more entries match than this page returned.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+
+    AuditEntry:
+      type: object
+      description: |
+        One change to one object, one sign-in or sign-out, or failed sign-ins
+        to one account from one address. `before` and
+        `after` hold the object's small fields, never a password, a key or a
+        token: a vehicle's `label`, `agency_tag` and `active`; an account's
+        `name`, `email`, `role` and `active`; an API key's `name` and `active`;
+        a trip's `status`. An account's `assign_vehicle` and `unassign_vehicle`
+        hold the `vehicle_id`. A session's `sign_in` and `sign_out` hold `via`
+        in `after`: `admin` for the admin UI, or `api` for
+        `POST /api/v1/auth/login` and `POST /api/v1/auth/logout`, which the
+        driver apps use too. A `sign_in_failed`, a wrong password or the right
+        one for a deactivated account, also holds `attempts`: 1 for the first,
+        recorded at once, and for further ones through the same way in over the
+        ten minutes after it, how many there were, recorded together when the
+        ten minutes are over. Never the email or the password typed.
+      required: [id, at, actor_id, actor_email, object_type, object_id, action, before, after]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Grows with each entry, so it orders them.
+        at:
+          type: string
+          format: date-time
+          description: |
+            When the change, sign-in or sign-out was made, in UTC. For a
+            `sign_in_failed`, when it was recorded.
+        actor_id:
+          type: [integer, 'null']
+          format: int64
+          description: |
+            The user id of the admin who made the change, or of the account
+            that signed in or out. Null for a change the server made itself:
+            the first admin, created from `ADMIN_BOOTSTRAP_EMAIL`, or an
+            account restored with `reset-admin`. Null too for a
+            `sign_in_failed`, since who was at it is unknown. It is kept after
+            the account is deleted.
+        actor_email:
+          type: string
+          description: |
+            That account's email, kept with the entry so it still names them
+            after the account changes or is deleted. Empty for the server and
+            for a `sign_in_failed`.
+        actor_ip:
+          type: string
+          description: |
+            The address the request came from, read as the sign-in rate limiter
+            reads it, so behind a proxy it is right only with
+            `TRUST_PROXY_HEADERS` set. Empty for the server. Left out of a
+            viewer's entries.
+        object_type:
+          type: string
+          enum: [vehicle, user, trip, api_key, session]
+        object_id:
+          type: string
+          description: |
+            The vehicle's id, or the account's, trip's or API key's number. A
+            session's is its account's number: for a `sign_in_failed`, the
+            account that could not be signed in to.
+        action:
+          type: string
+          enum: [create, update, activate, deactivate, delete, set_password, assign_vehicle, unassign_vehicle, end, sign_in, sign_out, sign_in_failed]
+        before:
+          type: [object, 'null']
+          description: |
+            The fields before the change. Null for a create, an
+            `assign_vehicle`, a `set_password`, a `sign_in`, a `sign_out` and a
+            `sign_in_failed`.
+        after:
+          type: [object, 'null']
+          description: The fields after the change. Null for a delete, an `unassign_vehicle` and a `set_password`.
+
     CatalogRoutes:
       type: object
       required: [routes]
@@ -3151,6 +3514,17 @@ components:
           description: |
             An http or https URL of a PMTiles map file covering the agency's
             service area, or null when the agency has not configured one.
+
+    Agency:
+      type: object
+      required: [privacy_policy_url]
+      properties:
+        privacy_policy_url:
+          type: [string, 'null']
+          format: uri
+          description: |
+            An https URL of the agency's privacy policy, for the app to open in
+            the phone's browser, or null when the agency has not set one.
 
     RiderRegisterRequest:
       type: object
@@ -3581,6 +3955,74 @@ components:
           items:
             $ref: '#/components/schemas/TripSummary'
 
+    MyTripList:
+      type: object
+      required: [count, has_more, trips]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: Number of trips in `trips`, after the `limit` cap is applied.
+        has_more:
+          type: boolean
+          description: True when more trips exist past this page.
+        trips:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrip'
+
+    MyTrip:
+      type: object
+      description: |
+        One of the calling driver's own trips. `route` and `headsign` come from
+        the schedule as it is now, so a trip keeps them only as long as the
+        schedule has its route and its trip.
+      required:
+        - id
+        - vehicle_id
+        - vehicle_label
+        - route_id
+        - route
+        - gtfs_trip_id
+        - headsign
+        - start_time
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        vehicle_id:
+          $ref: '#/components/schemas/VehicleID'
+        vehicle_label:
+          type: string
+        route_id:
+          type: string
+          description: The route the trip was started with; empty when it was started without one.
+        route:
+          description: |
+            The trip's route, from `route_id` or else from its GTFS trip. Null
+            when it has neither, or the schedule no longer has the route.
+          oneOf:
+            - $ref: '#/components/schemas/CatalogTripRoute'
+            - type: 'null'
+        gtfs_trip_id:
+          type: string
+        headsign:
+          type: string
+          description: The GTFS trip's headsign; empty when there is none.
+        start_time:
+          type: string
+          format: date-time
+        end_time:
+          type: string
+          format: date-time
+          description: |
+            Present only on completed trips. The server omits this field while
+            the trip is active (Go `*time.Time` with `omitempty`).
+        status:
+          type: string
+          enum: [active, completed]
+
     TripSummary:
       type: object
       description: |
@@ -3983,7 +4425,7 @@ components:
           format: int64
           description: The trip's id, as in `GET /api/v1/admin/trips/{id}`.
         vehicle_id:
-          type: string
+          $ref: '#/components/schemas/VehicleID'
         vehicle_label:
           type: string
         driver_name:
@@ -4300,6 +4742,13 @@ components:
           type: integer
           format: int64
           minimum: 1
+        end_time:
+          type: string
+          format: date-time
+          description: |
+            When the driver ended the trip, by the phone's clock. A phone that
+            ended the trip offline sends it with the end it sends later. It is
+            kept between the trip's start and now; absent means now.
 
     Trip:
       type: object

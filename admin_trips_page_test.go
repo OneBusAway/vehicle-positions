@@ -114,7 +114,7 @@ func TestTripsPage_WithSchedule(t *testing.T) {
 
 	assert.Contains(t, body, `<h2 class="h1">1 trip is running</h2>`)
 	assert.Contains(t, body, "Times are America/Los_Angeles time.")
-	assert.Contains(t, body, `<span class="route-to"><span class="route" style="background-color: #0077C0; color: #FFFFFF" title="Straight">1</span><span>to North</span></span>`)
+	assert.Contains(t, body, `<span class="route-to"><span data-travel="mark"><span class="route" style="background-color: #0077C0; color: #FFFFFF" title="Straight">1</span></span><span>to North</span></span>`)
 	assert.Contains(t, body, `data-label="Started">07:57<span class="sub hide-phone">2 Sep`)
 	assert.Contains(t, body, `08:28<span class="sub">31 min</span>`)
 	assert.Contains(t, body, `>Running <span class="muted">1</span></a>`, "the status control counts the running trips")
@@ -183,5 +183,6 @@ func TestTripDetailPage_WorksWithoutTheScript(t *testing.T) {
 		assert.Contains(t, body, `id="`+id+`"`, "the script replaces this section from a fresh copy of the page")
 	}
 	assert.Contains(t, body, `<input type="range" id="trip-slider" min="0" max="0" step="1" value="0" disabled aria-label="Report shown on the map">`)
-	assert.Contains(t, body, `<script src="/static/vendor/leaflet/leaflet.js" defer></script>`)
+	assert.Contains(t, body, `<script src="`+assetURL(t, "vendor/leaflet/leaflet.js")+`" defer></script>`)
+	assert.Contains(t, body, `<link rel="preconnect" href="https://tile.openstreetmap.org">`, "the replay's map has its tile server connected early, as the live map does")
 }

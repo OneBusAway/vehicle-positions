@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,7 +94,9 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import org.onebusaway.vehicletracker.R
 import org.onebusaway.vehicletracker.data.map.MapFailure
+import org.onebusaway.vehicletracker.data.MapUp
 import org.onebusaway.vehicletracker.data.map.MapFileState
+import org.onebusaway.vehicletracker.data.map.OpenMaps
 import org.onebusaway.vehicletracker.data.map.downloadPercent
 import org.onebusaway.vehicletracker.engine.Adherence
 import org.onebusaway.vehicletracker.engine.ShapeGeometry
@@ -159,11 +162,13 @@ fun Context.glEsVersion(): Int = getSystemService(ActivityManager::class.java).d
  * The trip on a map: the shape in the route colour over a casing, the stops with the next one
  * enlarged and named, and the vehicle pointed along its course and ringed in [vehicleRing], ARGB,
  * the status colour of how it is keeping to the schedule. Off the route, a dotted line joins it to
- * where it was matched. The camera follows heading-up with the vehicle a third of the way up the
- * part of the map that [contentPadding], the screen's own cards and bars over it, leaves
- * uncovered. Under it is the agency's street map once the file is on the phone, and a plain
- * background until then, with a note while the first copy downloads. The note and Re-center sit
- * at the bottom left, inside [controlsPadding].
+ * where it was matched. The camera follows with [up] at the top: heading-up the vehicle is a third
+ * of the way up the part of the map that [contentPadding], the screen's own cards and bars over it,
+ * leaves uncovered, and north-up in the middle of it. Until [up] is known the whole route shows and
+ * the vehicle waits for it, so the camera never starts one way up and turns to the other. Under the
+ * trip is the agency's street map once the file is on the phone, and a plain background until then,
+ * with a note while the first copy downloads. The note and Re-center sit at the bottom left, inside
+ * [controlsPadding].
  */
 @Composable
 fun RouteMap(
@@ -171,16 +176,34 @@ fun RouteMap(
     adherence: Adherence?,
     mapFile: MapFileState,
     vehicleRing: Int,
+    up: MapUp?,
     contentPadding: PaddingValues,
     controlsPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
+    // A map draws its colours once, so a change of theme is another map.
     val dark = isSystemInDarkTheme()
+    key(dark) {
+        ThemedRouteMap(dark, geometry, adherence, mapFile, vehicleRing, up, contentPadding, controlsPadding, modifier)
+    }
+}
+
+/** One map for as long as it is up, and the theme [dark] with it, so the colours read here hold for the map's whole life. */
+@Composable
+private fun ThemedRouteMap(
+    dark: Boolean,
+    geometry: TripGeometry,
+    adherence: Adherence?,
+    mapFile: MapFileState,
+    vehicleRing: Int,
+    up: MapUp?,
+    contentPadding: PaddingValues,
+    controlsPadding: PaddingValues,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
     val labelColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val haloColor = MaterialTheme.colorScheme.surface.toArgb()
-    // One map for as long as the screen is up. A theme change recreates the activity, so the
-    // colours read here hold for the map's whole life.
     val controller = remember { RouteMapController(context, dark, labelColor, haloColor) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -191,6 +214,7 @@ fun RouteMap(
     }
     LaunchedEffect(geometry, adherence) { controller.show(geometry, adherence) }
     LaunchedEffect(vehicleRing) { controller.ringVehicle(vehicleRing) }
+    LaunchedEffect(up) { controller.orient(up) }
     val density = LocalDensity.current
     val coveredTop = with(density) { contentPadding.calculateTopPadding().roundToPx() }
     val coveredBottom = with(density) { contentPadding.calculateBottomPadding().roundToPx() }
@@ -246,7 +270,10 @@ private fun RecenterChip(onClick: () -> Unit) {
     }
 }
 
-/** A note over the map while it has no streets to show yet. Nothing once it has, or when the agency has no map. */
+/**
+ * A note over the map while it has no streets to show yet. Nothing once it has, when the agency has no map, or when the
+ * driver deleted it.
+ */
 @Composable
 private fun MapFileNote(state: MapFileState) {
     val icon: Int
@@ -260,7 +287,7 @@ private fun MapFileNote(state: MapFileState) {
             icon = if (state.reason == MapFailure.NO_SPACE) R.drawable.ic_sd_card_alert else R.drawable.ic_sync_problem
             text = stringResource(mapFailureNote(state.reason))
         }
-        MapFileState.None, is MapFileState.Ready -> return
+        MapFileState.None, is MapFileState.Ready, MapFileState.Deleted -> return
     }
     Surface(shape = NoteShape, color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 1.dp) {
         Column(
@@ -326,6 +353,9 @@ private class RouteMapController(
     private val density = context.resources.displayMetrics.density
     private var map: MapLibreMap? = null
 
+    /** Null until the driver's choice is read. */
+    private var up: MapUp? = null
+
     /** Pixels at the map's top and bottom edges that the screen draws over, so the trip is kept out of them. */
     private var coveredTop = 0
     private var coveredBottom = 0
@@ -364,6 +394,7 @@ private class RouteMapController(
     init {
         MapLibre.getInstance(context)
         mapView = MapView(context)
+        OpenMaps.opened()
         // No saved state: the camera follows the vehicle, so there is nothing of its own to restore.
         mapView.onCreate(null)
         context.registerComponentCallbacks(lowMemory)
@@ -392,9 +423,13 @@ private class RouteMapController(
         }
     }
 
-    /** Puts the streets in [file] under the trip, unless the map already has a file. */
+    /**
+     * Puts the streets in [file] under the trip, unless the map already has a file. A file deleted before this map came
+     * up is left out, as the screen may still be showing the state from before the delete. Once the map is up, no file
+     * is deleted under it ([OpenMaps]).
+     */
     fun useStreets(file: File?) {
-        if (file == null || streetFile != null || destroyed) return
+        if (file == null || streetFile != null || destroyed || !file.isFile) return
         streetFile = file
         map?.let(::loadStyle)
     }
@@ -463,18 +498,30 @@ private class RouteMapController(
     }
 
     /**
-     * Moves the camera to the vehicle and keeps it there, heading-up. The padding is what puts
+     * Turns the map to have [up] at the top. The first [up] draws the fix that waited for it, which then starts the
+     * camera following that way up.
+     */
+    fun orient(up: MapUp?) {
+        if (up == null || up == this.up) return
+        val waited = this.up == null
+        this.up = up
+        if (waited) render() else if (following) follow()
+    }
+
+    /**
+     * Moves the camera to the vehicle and keeps it there, [up] at the top. The padding is what puts
      * the vehicle a third of the way up the uncovered map (spec §6.3), with the road ahead above
-     * it. It is set once the camera has arrived, because MapLibre ignores it while the camera is
-     * on its way.
+     * it, or north-up in the middle. It is set once the camera has arrived, because MapLibre ignores
+     * it while the camera is on its way.
      */
     private fun startFollowing(map: MapLibreMap, zoom: Double?) {
+        val up = up ?: return
         val component = map.locationComponent
         component.setCameraMode(
-            CameraMode.TRACKING_GPS,
+            if (up == MapUp.NORTH) CameraMode.TRACKING_GPS_NORTH else CameraMode.TRACKING_GPS,
             FOLLOW_ANIMATION_MS,
             zoom,
-            null,
+            if (up == MapUp.NORTH) 0.0 else null,
             0.0,
             object : OnLocationCameraTransitionListener {
                 override fun onLocationCameraTransitionFinished(cameraMode: Int) = applyFollowPadding()
@@ -487,8 +534,9 @@ private class RouteMapController(
 
     private fun applyFollowPadding(animationMs: Long = FOLLOW_ANIMATION_MS) {
         val map = map ?: return
+        val up = up ?: return
         if (destroyed) return
-        map.locationComponent.paddingWhileTracking(followPadding(mapView.height, coveredTop, coveredBottom), animationMs)
+        map.locationComponent.paddingWhileTracking(followPadding(mapView.height, coveredTop, coveredBottom, up), animationMs)
     }
 
     private fun uncoveredHeight(): Int = (mapView.height - coveredTop - coveredBottom).coerceAtLeast(0)
@@ -512,6 +560,7 @@ private class RouteMapController(
         if (resumed) mapView.onPause()
         if (started) mapView.onStop()
         mapView.onDestroy()
+        OpenMaps.closed()
     }
 
     private fun render() {
@@ -524,10 +573,12 @@ private class RouteMapController(
         // fix moves anything.
         val adherence = latestAdherence ?: return
         if (adherence == drawnAdherence) return
+        // The fix waits for the driver's choice, which decides how the camera follows it.
+        val up = up ?: return
         drawnAdherence = adherence
         val shape = shape ?: return
         val next = routeMapState(geometry, shape, adherence, heading)
-        drawFix(map, style, geometry, previous = state, next = next)
+        drawFix(map, style, geometry, up, previous = state, next = next)
         state = next
     }
 
@@ -702,7 +753,14 @@ private class RouteMapController(
         map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, fit, coveredTop + fit, fit, coveredBottom + fit))
     }
 
-    private fun drawFix(map: MapLibreMap, style: Style, geometry: TripGeometry, previous: RouteMapState?, next: RouteMapState) {
+    private fun drawFix(
+        map: MapLibreMap,
+        style: Style,
+        geometry: TripGeometry,
+        up: MapUp,
+        previous: RouteMapState?,
+        next: RouteMapState,
+    ) {
         val component = map.locationComponent
         component.forceLocationUpdate(
             Location(LOCATION_PROVIDER).apply {
@@ -722,7 +780,7 @@ private class RouteMapController(
 
         if (previous == null) {
             // The first fix: leave the whole-route view for the vehicle.
-            val aheadDp = uncoveredHeight() / density * 2 / 3
+            val aheadDp = uncoveredHeight() / density * shareAhead(up)
             startFollowing(map, followZoom(next.vehicle.lat, aheadDp.toDouble()))
         }
     }

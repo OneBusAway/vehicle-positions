@@ -121,6 +121,56 @@ nonisolated struct LocationReport: Sendable, Codable, Equatable {
     }
 }
 
+/// `POST /api/v1/locations/history`: reports the phone kept while it could
+/// not reach the server, stored for location history only.
+nonisolated struct LocationHistoryRequest: Sendable, Encodable, Equatable {
+    var vehicleID: String
+    var points: [HistoryPoint]
+
+    private enum CodingKeys: String, CodingKey {
+        case points
+        case vehicleID = "vehicle_id"
+    }
+}
+
+extension LocationHistoryRequest {
+    /// `reports`, every one of them for `vehicleID`, as one upload.
+    nonisolated init(vehicleID: String, reports: [LocationReport]) {
+        self.init(vehicleID: vehicleID, points: reports.map(HistoryPoint.init))
+    }
+}
+
+/// One report in a history upload: a `LocationReport` without the vehicle,
+/// which the upload names once, and without the occupancy, which the
+/// endpoint does not take. It refuses a field it does not know with a 400,
+/// and the whole batch would be dropped.
+nonisolated struct HistoryPoint: Sendable, Encodable, Equatable {
+    var tripID: String
+    var routeID: String?
+    var startDate: String?
+    var latitude: Double
+    var longitude: Double
+    var bearing: Double?
+    var speed: Double?
+    var accuracy: Double?
+    var timestamp: Int64
+
+    private enum CodingKeys: String, CodingKey {
+        case latitude, longitude, bearing, speed, accuracy, timestamp
+        case tripID = "trip_id"
+        case routeID = "route_id"
+        case startDate = "start_date"
+    }
+}
+
+extension HistoryPoint {
+    nonisolated init(_ report: LocationReport) {
+        self.init(tripID: report.tripID, routeID: report.routeID, startDate: report.startDate,
+                  latitude: report.latitude, longitude: report.longitude, bearing: report.bearing,
+                  speed: report.speed, accuracy: report.accuracy, timestamp: report.timestamp)
+    }
+}
+
 nonisolated struct LoginRequest: Sendable, Encodable {
     var email: String
     var password: String
@@ -138,6 +188,20 @@ nonisolated struct AuthTokens: Sendable, Decodable, Equatable {
         case accessToken = "access_token"
         case refreshToken = "refresh_token"
         case expiresIn = "expires_in"
+    }
+}
+
+/// `POST /api/v1/auth/password`. The refresh token is this phone's own: the
+/// server keeps it good while it ends every other sign-in of the driver.
+nonisolated struct ChangePasswordRequest: Sendable, Encodable {
+    var currentPassword: String
+    var newPassword: String
+    var refreshToken: String
+
+    private enum CodingKeys: String, CodingKey {
+        case currentPassword = "current_password"
+        case newPassword = "new_password"
+        case refreshToken = "refresh_token"
     }
 }
 
@@ -167,9 +231,14 @@ nonisolated struct StartTripResponse: Sendable, Decodable {
 
 nonisolated struct EndTripRequest: Sendable, Encodable {
     var tripID: Int64
+    /// When the driver ended a trip ended on this phone alone, so the server
+    /// ends it then rather than when it hears. Left out when nil: a server
+    /// from before it refuses the field.
+    var endTime: Date?
 
     private enum CodingKeys: String, CodingKey {
         case tripID = "trip_id"
+        case endTime = "end_time"
     }
 }
 
@@ -179,6 +248,65 @@ nonisolated struct RoutesResponse: Sendable, Decodable {
 
 nonisolated struct ErrorBody: Sendable, Decodable {
     var error: String
+}
+
+/// What the agency sets for its drivers (`GET /api/v1/agency`). The privacy
+/// policy link is nil when it has none.
+nonisolated struct AgencyInfo: Sendable, Decodable, Equatable {
+    var privacyPolicyURL: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case privacyPolicyURL = "privacy_policy_url"
+    }
+}
+
+/// A page of the driver's own trips (`GET /api/v1/trips`), newest first.
+nonisolated struct MyTripsPage: Sendable, Decodable, Equatable {
+    var hasMore: Bool
+    var trips: [MyTrip]
+
+    private enum CodingKeys: String, CodingKey {
+        case trips
+        case hasMore = "has_more"
+    }
+}
+
+/// One of the driver's own trips, as much of it as My trips shows. `route`
+/// and `headsign` are the schedule's as it is now, so a trip keeps them only
+/// while the schedule still has its route and its trip.
+nonisolated struct MyTrip: Sendable, Decodable, Equatable, Identifiable {
+    var id: Int64
+    var vehicleID: String
+    /// Empty for a trip started with its GTFS trip alone.
+    var routeID: String
+    var route: Route?
+    /// Empty when the schedule gives none.
+    var headsign: String
+    var startTime: Date
+    /// Nil while the trip runs.
+    var endTime: Date?
+
+    nonisolated struct Route: Sendable, Decodable, Equatable {
+        var shortName: String
+        var longName: String
+        var color: String
+        var textColor: String
+
+        private enum CodingKeys: String, CodingKey {
+            case color
+            case shortName = "short_name"
+            case longName = "long_name"
+            case textColor = "text_color"
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, route, headsign
+        case vehicleID = "vehicle_id"
+        case routeID = "route_id"
+        case startTime = "start_time"
+        case endTime = "end_time"
+    }
 }
 
 /// Why a request failed. The screens say each failure in their own sentence

@@ -53,10 +53,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.onebusaway.vehicletracker.R
 import org.onebusaway.vehicletracker.data.OccupancyStatus
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripSettings
 import org.onebusaway.vehicletracker.ui.components.InkButton
 import org.onebusaway.vehicletracker.ui.components.QuietButton
 import org.onebusaway.vehicletracker.ui.isolated
@@ -76,14 +78,17 @@ private val CardMargin = 12.dp
 private val RowsFadeDistance = 48.dp
 
 /**
- * [sentCountTip] is the tip on the sent count, for a driver's first trip. Null where the screen is shown without the
- * app's own dependencies, as in a test of the rest of it.
+ * [tripSettings] is what the driver chose for it, or null until it is read: the map then holds the vehicle back and a
+ * problem doesn't vibrate. Every caller says which, so a test of the rest of the screen passes the choices it reads.
+ * [sentCountTip] is the tip on the sent count, for a driver's first trip, null where the screen is shown without the
+ * app's own dependencies, as in a test.
  */
 @Composable
 fun TrackingScreen(
     onTripEnded: () -> Unit,
     onReauthRequired: () -> Unit,
     viewModel: TrackingViewModel = hiltViewModel(),
+    tripSettings: TripSettings?,
     sentCountTip: SentCountTipViewModel? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -99,8 +104,12 @@ fun TrackingScreen(
             viewModel.onNavigated()
         }
     }
-    KeepScreenOnWhileCharging()
+    val chosen = tripSettings ?: TripSettings()
+    KeepScreenOn(chosen.screenOn)
     val context = LocalContext.current
+    val vibrate = remember(context) { problemVibration(context) }
+    val problems = remember(viewModel) { viewModel.uiState.map { it.tracking.problem } }
+    VibrateOnProblem(problems, vibrationOn(tripSettings), vibrate)
     val mapSupported = remember { supportsMap(context.glEsVersion()) }
     // Its state is kept here, and only the tip reads it, so neither the map nor the panel is recomposed for it.
     val sentTip = rememberScreenTip()
@@ -118,7 +127,7 @@ fun TrackingScreen(
                 val geometry = state.tracking.geometry
                 if (mapSupported && geometry != null) {
                     val ring = AppTheme.statusColors[vehicleTone(state.tracking.adherence, state.tracking.problem)].text
-                    RouteMap(geometry, state.tracking.adherence, state.mapFile, ring.toArgb(), contentPadding, controlsPadding, modifier)
+                    RouteMap(geometry, state.tracking.adherence, state.mapFile, ring.toArgb(), tripSettings?.mapUp, contentPadding, controlsPadding, modifier)
                 } else {
                     Spacer(modifier)
                 }

@@ -69,7 +69,8 @@ struct SignInView: View {
                             .disabled(isAgain)
                     }
                     LabeledField(label: SignInText.password, error: form.fieldError(for: .password)) {
-                        PasswordField(text: $password, focus: $focus, error: form.fieldError(for: .password), onSubmit: signIn)
+                        PasswordField(name: SignInText.password, text: $password, focus: $focus, field: .password,
+                                      error: form.fieldError(for: .password), onSubmit: signIn)
                     }
                 }
                 .disabled(form.isSigningIn)
@@ -106,10 +107,8 @@ struct SignInView: View {
                 if form.failure != nil { animated { form.edited() } }
             }
         }
-        .onChange(of: form.failure) { _, failure in
-            if failure != nil, let said = form.banner?.text ?? SignInField.allCases.lazy.compactMap(form.fieldError).first {
-                AccessibilityNotification.Announcement(said).post()
-            }
+        .onChange(of: form.failures) {
+            if let said = form.said { AccessibilityNotification.Announcement(said).post() }
         }
         .onChange(of: savedServer, initial: true) { _, url in
             server = url?.absoluteString ?? ""

@@ -41,6 +41,7 @@ type riderStatusResponse struct {
 // riderGTFSStatus describes the schedule snapshot the rider engine is matching
 // against.
 type riderGTFSStatus struct {
+	// Source is GTFS_STATIC_URL as rider.ShownGTFSSource shows it.
 	Source   string `json:"source"`
 	LoadedAt string `json:"loaded_at"` // RFC3339 UTC
 	Trips    int    `json:"trips"`
@@ -50,6 +51,7 @@ type riderGTFSStatus struct {
 
 // riderFeedStatus is one configured trusted feed's health.
 type riderFeedStatus struct {
+	// URL is the feed's address as rider.ShownFeedURL shows it.
 	URL         string `json:"url"`
 	LastSuccess string `json:"last_success"` // RFC3339 UTC, "" if never
 	LastError   string `json:"last_error"`
@@ -193,7 +195,7 @@ func riderFeedStatuses(health []rider.FeedHealth) []riderFeedStatus {
 	out := make([]riderFeedStatus, 0, len(health))
 	for _, h := range health {
 		out = append(out, riderFeedStatus{
-			URL:         h.URL,
+			URL:         rider.ShownFeedURL(h.URL),
 			LastSuccess: adminRiderTime(h.LastSuccess),
 			LastError:   h.LastError,
 			Entities:    h.Entities,

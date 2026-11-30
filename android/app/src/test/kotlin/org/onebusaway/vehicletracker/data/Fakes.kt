@@ -1,13 +1,23 @@
 package org.onebusaway.vehicletracker.data
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
 import org.onebusaway.vehicletracker.data.map.MapFileSource
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.service.ServiceController
 import java.security.GeneralSecurityException
 import java.util.Base64
+
+/** Stands in for storage that cannot be read or written at all, so the failure paths are reachable. */
+class FailingDataStore(private val failure: Throwable) : DataStore<Preferences> {
+    override val data: Flow<Preferences> = flow { throw failure }
+    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw failure
+}
 
 /**
  * Stands in for [KeystoreCryptor] so session and migration logic runs on the JVM, where CI
@@ -82,7 +92,10 @@ class FakeSessionStore : SessionStore {
             accessExpiresAtEpochSec = tokens.accessExpiresAtEpochSec,
         )
     }
-    override suspend fun dropRefreshToken() { state.value = state.value.copy(refreshToken = null) }
+    /** Removes only [spent], as [EncryptedSessionStore] does. */
+    override suspend fun dropRefreshToken(spent: String) {
+        if (state.value.refreshToken == spent) state.value = state.value.copy(refreshToken = null)
+    }
     override suspend fun clearToken() {
         clearFailure?.let { throw it }
         state.value = state.value.copy(token = null, issuedAtEpochSec = null, refreshToken = null, accessExpiresAtEpochSec = null)
@@ -93,11 +106,11 @@ class FakeSessionStore : SessionStore {
     }
 }
 
-/** A token shaped like the server's JWT, carrying [sub]; the phone never checks its signature. */
-fun jwtFor(sub: String): String {
+/** A token shaped like the server's JWT, carrying [sub] and [role]; the phone never checks its signature. */
+fun jwtFor(sub: String, role: String = "driver"): String {
     val encoder = Base64.getUrlEncoder().withoutPadding()
     fun part(json: String) = encoder.encodeToString(json.toByteArray())
-    return part("""{"alg":"HS256","typ":"JWT"}""") + "." + part("""{"sub":"$sub","exp":4102444800}""") + ".signature"
+    return part("""{"alg":"HS256","typ":"JWT"}""") + "." + part("""{"sub":"$sub","role":"$role","exp":4102444800}""") + ".signature"
 }
 
 fun signedInAs(sub: String) = FakeSessionStore().apply { state.value = Session("http://localhost/", jwtFor(sub), 0L) }

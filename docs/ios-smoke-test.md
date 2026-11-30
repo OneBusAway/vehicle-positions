@@ -244,10 +244,12 @@ Run these in order against a single trip; check 5 ends it.
    filled. Tap the tile, then route **1 Straight**. **Choose a run** shows
    the day's runs as a board under **Vehicle bus-1 · Route 1**, with the
    service day in words, big start times, a green line at now and a **Now**
-   or **Next** tag; the board opens at the run just gone. Tap the **8:00 AM**
-   run (T1): a popover asks **Start the 8:00 AM run?** with "Route 1 to North
-   on vehicle bus-1." Tap **Start trip**: the row shows a spinner, the other
-   rows dim, and Back is hidden until the server answers.
+   or **Next** tag; the board opens at the run just gone. Here, before you tap
+   a run, run Check 1c below, which carries on with Check 1 and leaves **Always
+   on** and **North up** chosen. Tap the **8:00 AM** run (T1): a popover asks
+   **Start the 8:00 AM run?** with "Route 1 to North on vehicle bus-1." Tap
+   **Start trip**: the row shows a spinner, the other rows dim, and Back is
+   hidden until the server answers.
 
 **Expected outcome:** the Tracking screen appears. The map fills the screen
 and shows the R1 shape drawn in the route colour (`0077C0`) with its three
@@ -255,6 +257,22 @@ stops. Before the first fix a grey status card at the top reads **Waiting for
 GPS**, **From Stop ST1**, and the run's start time with `Bus 1`. The trip
 sheet at the bottom shows the route badge `1`, the headsign "North", the
 running time with **0 sent**, and **End trip**.
+
+Check 1c, from the run screen, left **Always on** and **North up** chosen. Drive
+the route backwards, which turns the map round unless north is up:
+
+```bash
+xcrun simctl location "$UDID" start --speed=8 --interval=1 \
+  47.6090,-122.3300 47.6000,-122.3300
+```
+
+The map keeps north at the top, with `Stop ST3` above the vehicle, the vehicle
+in the middle of what the status card and the trip sheet leave uncovered, and
+its arrow pointing down. On an iPhone that isn't charging, the screen stays on
+past its Auto-Lock time. Then stop the route (`xcrun simctl location "$UDID"
+clear`), tap **End trip** and confirm, and tap **OK** on the sheet after a
+driver's first trip. Under **During a trip** put **On while charging** and
+**The way you drive** back, and start the run again for the checks that follow.
 
 ### Check 1b: A setup link fills in the server
 
@@ -339,14 +357,29 @@ OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["refresh_token"])')
 ```
 
-1. On the run screen, tap the account menu (the person at the top right).
+1. On the run screen, tap the account button (the person at the top right).
 
-   **Expected outcome:** the menu shows `driver@example.com`, then
-   `localhost` and the app's version greyed out, then **Sign out** in red.
-   Tap **Sign out**: "Sign out?" with "The next driver can sign in on this
-   phone." Tap **Sign out** again: the sign-in screen appears with the server
-   as one line, **Server localhost:8081 Change**, the email empty, and the
-   server log has the logout:
+   **Expected outcome:** **Settings** says **Not ready to report** and "The app
+   asks for location when you start a trip." If location is allowed already,
+   it says **Ready to report** with **Precise Location** on, and **Not ready to
+   report** with it off ("Precise location is off for this app."). Then come
+   `driver@example.com` and `localhost` beside **Sign out**. At the end is
+   **Version** with the app's version. Tap the top of the page, or **Permission
+   check**: each thing the app needs is there in order, and no trip starts.
+   Each one allowed says **Allowed**, the one that stops a trip has a button
+   that fixes it, and those after it, not reached yet, show neither. With
+   Location Services off, the button there and at the top of **Settings** is
+   **Try again**, as on **Before you start**. Go back. Under **During a trip**
+   choose **Always on** and **North up**, and leave them for Check 1, which
+   puts them back. Go back. Tap **Privacy**: what is sent, who gets it
+   (`localhost`, and Apple Maps) and what stays on this phone, and no link to a
+   privacy policy, as `PRIVACY_POLICY_URL` is unset. Go back. Tap **Licenses**,
+   then **OneBusAway for iOS**: its license in full. Go back twice. Tap
+   **Theme**, then **Dark**: the app is dark at once, with **Settings** still
+   open. Put it back to **System**. Tap **Sign out**: "Sign out?" with "The
+   next driver can sign in on this phone." Tap **Sign out** again: the sign-in
+   screen appears with the server as one line, **Server localhost:8081
+   Change**, the email empty, and the server log has the logout:
 
    ```bash
    grep '"path":"/api/v1/auth/logout"' /tmp/vt-server.log
@@ -379,13 +412,14 @@ OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
    # 401
    ```
 
-   Sign out from the account menu on **Choose your vehicle**.
+   Tap the account button on **Choose your vehicle**, then **Sign out** in
+   **Settings**.
 
 4. Sign in as `driver@example.com` again. That driver has one vehicle.
 
    **Expected outcome:** the app goes straight to **Choose a route**, with
    **Vehicle bus-1** under the title. Tap
-   Back: **Choose your vehicle** shows the `bus-1` tile and the account menu,
+   Back: **Choose your vehicle** shows the `bus-1` tile and the account button,
    and it stays there. Pull down to refresh: it still stays. Tap the tile and carry on with
    Check 1.
 
@@ -430,11 +464,17 @@ In the feed, exactly one entity, with `vehicle.id` `bus-1`, `trip.trip_id`
 
 **Expected outcome:** an ink line **No connection · Riders can't see you**
 appears under the status card within about a reporting interval, and goes
-away once the server is back. The card itself keeps its last schedule answer.
+away once the server is back. The card itself keeps its last schedule answer,
+and its last line counts the reports kept on the phone in place of the next
+stop's time and distance: **1 report to send when online**, then one more about
+every 5 s. It goes back to the time and distance once they have been sent.
 The trip bar keeps showing the "n sent" count throughout, with the cloud
-symbol beside it in amber while the line shows. Fixes captured while offline
-are dropped, not queued (v1 behaviour), so the count resumes climbing from
-where it left off rather than catching up.
+symbol beside it in amber while the line shows. The count resumes climbing
+from where it left off rather than catching up: fixes captured while offline
+never reach the realtime feed. They are kept on the phone and uploaded for
+location history once reports go through again, so the trip's trail in the
+admin UI (Trips → the trip) has no gap for the outage. The server log shows a
+`POST /api/v1/locations/history` right after the first report that succeeds.
 
 ### Check 3b — The sign-in renews itself during a trip
 
@@ -625,7 +665,7 @@ signs out. This check starts trips of its own.
 
 4. Start run **T1** again, stop the server as in step 1, tap **End trip**,
    confirm, and tap **End on this phone**. Start the server again as in step
-   2, then tap **Sign out** in the account menu.
+   2, then tap the account button and **Sign out** in **Settings**.
 
    **Expected outcome:** the sign-in screen appears. The server log has the
    trip's end before the logout, and the server has no active trip:
@@ -740,6 +780,89 @@ loaded, so **Change vehicle** loads them again. Back does not.
 
    **Expected outcome:** with its one vehicle back, the app goes straight on
    to **Choose a route**, as a fresh sign-in does.
+
+### Check 6c: Change password
+
+Changing the password signs out every other phone signed in as the driver,
+and this one stays signed in. Sign in once more with curl, as the other phone:
+
+```bash
+OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"driver@example.com","password":"driverpass123"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["refresh_token"])')
+```
+
+1. Open **Settings** from the account button and tap **Change password**,
+   under **Account**.
+
+   **Expected outcome:** three password fields, each with an eye, under
+   "At least 8 characters" and "Other phones signed in as you are signed
+   out. This one stays signed in." **Change password** at the foot is grey
+   until all three hold something.
+
+2. Type `wrong-pass` as the current password, `newpass123` twice, and tap
+   **Change password**.
+
+   **Expected outcome:** "That's not your current password." under the first
+   field. Type `driverpass123` there instead, `short` and `shorter` in the
+   other two, and tap again: "Use at least 8 characters." and "The two new
+   passwords don't match." under them, and nothing is sent.
+
+3. Type `newpass123` in both new fields and tap **Change password**.
+
+   **Expected outcome:** **Changing password** with a spinner while it is
+   out, and no Back. Then the page goes back to **Settings**, with an alert:
+   **Password changed**, "Other phones were signed out." The other phone is
+   signed out, and this one is not: open **Privacy**, and the server log
+   shows a `401` on `/api/v1/agency`, then a refresh and the same request
+   again with `200`.
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE/api/v1/auth/refresh" \
+     -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$OTHER_REFRESH\"}"
+   # 401
+   ```
+
+4. Put the password back for the other checks: change it again from
+   `newpass123` to `driverpass123`.
+
+### Check 6d: My trips
+
+Run this after Check 5, so the driver has ended a trip or two.
+
+1. Open **Settings** from the account button and tap **My trips**, under
+   **Account**.
+
+   **Expected outcome:** the trips ended in the checks before, newest first
+   under **Today**. Each row has the route's badge, the headsign, and when it
+   started and ended in the phone's time zone with the vehicle, as "8:00 AM to
+   8:10 AM · Vehicle bus-1". A tap on a row opens nothing, and a trip still
+   running is not listed.
+
+2. Give the driver more than a page of trips, each started and ended at once,
+   with `login` from Check 5b, then pull the list down:
+
+   ```bash
+   DRIVER_TOKEN=$(login driver@example.com driverpass123)
+   for i in $(seq 60); do
+     ID=$(curl -s -X POST "$BASE/api/v1/trips/start" -H "Authorization: Bearer $DRIVER_TOKEN" \
+       -H 'Content-Type: application/json' -d '{"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1"}' \
+       | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+     curl -s -o /dev/null -X POST "$BASE/api/v1/trips/end" -H "Authorization: Bearer $DRIVER_TOKEN" \
+       -H 'Content-Type: application/json' -d "{\"trip_id\":$ID}"
+   done
+   ```
+
+   **Expected outcome:** the 60 new trips on top. Scroll to the end: a spinner,
+   then the rest, with no trip twice. The server log shows two
+   `GET /api/v1/trips`, the second as the list reached its end.
+
+3. Stop the server as in Check 3 and pull the list down.
+
+   **Expected outcome:** "Couldn't load your trips" with **Try again** over
+   the list, which stays. Start the server again and tap **Try again**: the
+   banner goes.
 
 ### Check 7: The Live Activity on the Lock Screen and in the Dynamic Island
 

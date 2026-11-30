@@ -1307,7 +1307,7 @@ func newReportTripRow(rep *serviceReport, trip tripReport, day time.Time) report
 	}
 	for _, run := range trip.Runs {
 		row.Runs = append(row.Runs, reportRunRow{
-			Vehicle:  run.VehicleLabel,
+			Vehicle:  cmp.Or(run.VehicleLabel, run.VehicleID),
 			Driver:   run.DriverName,
 			TrailURL: "/admin/trips/" + strconv.FormatInt(run.ID, 10),
 		})
@@ -1438,7 +1438,7 @@ func newReportRunGapRow(rep *serviceReport, r runGaps, runs map[int64]routeRun, 
 	run := runs[r.id]
 	row := reportRunGapRow{
 		GtfsTripID: run.gtfsTripID,
-		Vehicle:    run.VehicleLabel,
+		Vehicle:    cmp.Or(run.VehicleLabel, run.VehicleID),
 		Driver:     run.DriverName,
 		TrailURL:   "/admin/trips/" + strconv.FormatInt(r.id, 10),
 	}
@@ -1468,8 +1468,9 @@ func newReportRunGap(g *stopGap, runs map[int64]routeRun) reportRunGap {
 	case g.unknown:
 		return reportRunGap{Text: "unknown"}
 	}
+	ahead := runs[g.ahead]
 	gap := reportRunGap{
-		Text:  formatGap(g.gap) + " after " + runs[g.ahead].VehicleLabel,
+		Text:  formatGap(g.gap) + " after " + cmp.Or(ahead.VehicleLabel, ahead.VehicleID),
 		Every: "every " + formatGap(g.scheduled),
 	}
 	switch {
@@ -1497,7 +1498,8 @@ func formatGap(d time.Duration) string {
 
 // frequencyWords says how often a trip in frequencies.txt runs and when,
 // "every 10 min, 06:00 to 22:00", a window at a time joined by "then", and
-// how many of its runs ran, "41 of 48 runs".
+// how many of its runs ran, "41 of 48 runs". The headway is in formatGap's
+// words, as each run's scheduled gap in the same card is.
 func frequencyWords(f *tripFrequencies, loc *time.Location, day time.Time) (scheduled, runs string) {
 	windows := make([]string, 0, len(f.Windows))
 	for _, w := range f.Windows {
@@ -1507,7 +1509,7 @@ func frequencyWords(f *tripFrequencies, loc *time.Location, day time.Time) (sche
 			continue
 		}
 		windows = append(windows, fmt.Sprintf("every %s, %s to %s",
-			humanizeDuration(time.Duration(w.HeadwayS)*time.Second), from, formatScheduledTime(w.End, loc, day)))
+			formatGap(time.Duration(w.HeadwayS)*time.Second), from, formatScheduledTime(w.End, loc, day)))
 	}
 	return strings.Join(windows, ", then "), fmt.Sprintf("%d of %s", f.RunsRun, countOf(f.RunsScheduled, "run", "runs"))
 }

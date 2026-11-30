@@ -73,6 +73,26 @@ func (q *Queries) AssignUserVehicle(ctx context.Context, arg AssignUserVehiclePa
 	return i, err
 }
 
+const changeOwnPassword = `-- name: ChangeOwnPassword :exec
+UPDATE users
+SET password_hash = $1,
+    sessions_valid_after = GREATEST(sessions_valid_after, $2)
+WHERE id = $3
+`
+
+type ChangeOwnPasswordParams struct {
+	PasswordHash string
+	EndedAt      pgtype.Timestamptz
+	ID           int64
+}
+
+// Ends every token issued up to ended_at (sessions_valid_after), unless one
+// already ended later.
+func (q *Queries) ChangeOwnPassword(ctx context.Context, arg ChangeOwnPasswordParams) error {
+	_, err := q.db.Exec(ctx, changeOwnPassword, arg.PasswordHash, arg.EndedAt, arg.ID)
+	return err
+}
+
 const checkUserVehicleAssignment = `-- name: CheckUserVehicleAssignment :one
 SELECT user_id, vehicle_id
 FROM user_vehicles
@@ -412,6 +432,23 @@ func (q *Queries) CreateVehicle(ctx context.Context, arg CreateVehicleParams) (i
 	return result.RowsAffected(), nil
 }
 
+const createVehicleIfMissing = `-- name: CreateVehicleIfMissing :exec
+INSERT INTO vehicles (id)
+SELECT $1::text
+WHERE NOT EXISTS (SELECT 1 FROM vehicles WHERE id = $1)
+ON CONFLICT (id) DO NOTHING
+`
+
+// Creates the row of a vehicle reporting for the first time. A vehicle that
+// has one is only read: NOT EXISTS sees the committed row, so no insert is
+// tried, and the report neither rewrites the row nor waits for an admin's
+// uncommitted update of it, as ON CONFLICT DO NOTHING alone would. The
+// ON CONFLICT is for two first reports at once.
+func (q *Queries) CreateVehicleIfMissing(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, createVehicleIfMissing, id)
+	return err
+}
+
 const deactivateAPIKey = `-- name: DeactivateAPIKey :execrows
 UPDATE api_keys
 SET active = false, updated_at = NOW()
@@ -420,6 +457,20 @@ WHERE id = $1
 
 func (q *Queries) DeactivateAPIKey(ctx context.Context, id int64) (int64, error) {
 	result, err := q.db.Exec(ctx, deactivateAPIKey, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAuditEntriesBefore = `-- name: DeleteAuditEntriesBefore :execrows
+DELETE FROM audit_log WHERE at < $1
+`
+
+// AUDIT_LOG_RETENTION_PERIOD's sweep. The table's trigger refuses UPDATE
+// only, so a row is never rewritten but can be deleted once it is old enough.
+func (q *Queries) DeleteAuditEntriesBefore(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAuditEntriesBefore, cutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -450,6 +501,20 @@ DELETE FROM refresh_tokens WHERE expires_at < $1
 // as unknown, and this predicate already keeps it until expires_at.
 func (q *Queries) DeleteExpiredRefreshTokens(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredRefreshTokens, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredRevocations = `-- name: DeleteExpiredRevocations :execrows
+DELETE FROM revoked_tokens WHERE expires_at < $1
+`
+
+// idx_revoked_tokens_expires_at serves it. The caller's cutoff is a while after
+// the tokens expired (revocationGrace).
+func (q *Queries) DeleteExpiredRevocations(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredRevocations, cutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -500,6 +565,20 @@ func (q *Queries) DeleteLocationPointsBefore(ctx context.Context, arg DeleteLoca
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteOtherRefreshTokensForUser = `-- name: DeleteOtherRefreshTokensForUser :exec
+DELETE FROM refresh_tokens WHERE user_id = $1 AND token_hash <> $2
+`
+
+type DeleteOtherRefreshTokensForUserParams struct {
+	UserID    int64
+	TokenHash string
+}
+
+func (q *Queries) DeleteOtherRefreshTokensForUser(ctx context.Context, arg DeleteOtherRefreshTokensForUserParams) error {
+	_, err := q.db.Exec(ctx, deleteOtherRefreshTokensForUser, arg.UserID, arg.TokenHash)
+	return err
 }
 
 const deleteRefreshTokensForUser = `-- name: DeleteRefreshTokensForUser :exec
@@ -598,18 +677,23 @@ func (q *Queries) EndRide(ctx context.Context, arg EndRideParams) (string, error
 
 const endTrip = `-- name: EndTrip :one
 UPDATE trips
-SET status = 'completed', end_time = NOW()
-WHERE id = $1 AND user_id = $2 AND status = 'active'
+SET status = 'completed', end_time = GREATEST(start_time, LEAST($1::timestamptz, NOW()))
+WHERE id = $2 AND user_id = $3 AND status = 'active'
 RETURNING vehicle_id
 `
 
 type EndTripParams struct {
-	ID     int64
-	UserID int64
+	EndTime pgtype.Timestamptz
+	ID      int64
+	UserID  int64
 }
 
+// end_time is when the phone says the driver ended the trip, or NULL for now.
+// It is kept between the trip's start and now: the start is the server's clock
+// and the end the phone's, so a short trip on a phone running behind could
+// otherwise end before it began.
 func (q *Queries) EndTrip(ctx context.Context, arg EndTripParams) (string, error) {
-	row := q.db.QueryRow(ctx, endTrip, arg.ID, arg.UserID)
+	row := q.db.QueryRow(ctx, endTrip, arg.EndTime, arg.ID, arg.UserID)
 	var vehicle_id string
 	err := row.Scan(&vehicle_id)
 	return vehicle_id, err
@@ -649,6 +733,22 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash string) (ApiKey, 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getAPIKeyForUpdate = `-- name: GetAPIKeyForUpdate :one
+SELECT name, active FROM api_keys WHERE id = $1 FOR NO KEY UPDATE
+`
+
+type GetAPIKeyForUpdateRow struct {
+	Name   string
+	Active bool
+}
+
+func (q *Queries) GetAPIKeyForUpdate(ctx context.Context, id int64) (GetAPIKeyForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getAPIKeyForUpdate, id)
+	var i GetAPIKeyForUpdateRow
+	err := row.Scan(&i.Name, &i.Active)
 	return i, err
 }
 
@@ -992,6 +1092,24 @@ func (q *Queries) GetRider(ctx context.Context, id string) (Rider, error) {
 	return i, err
 }
 
+const getSignInForUpdate = `-- name: GetSignInForUpdate :one
+SELECT password_hash, active FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+type GetSignInForUpdateRow struct {
+	PasswordHash string
+	Active       bool
+}
+
+// What a sign-in checked, read under GetUserForUpdate's lock, which waits for
+// every change that ends the account's sign-ins and holds each of them up.
+func (q *Queries) GetSignInForUpdate(ctx context.Context, id int64) (GetSignInForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getSignInForUpdate, id)
+	var i GetSignInForUpdateRow
+	err := row.Scan(&i.PasswordHash, &i.Active)
+	return i, err
+}
+
 const getTripSummary = `-- name: GetTripSummary :one
 SELECT t.id, t.vehicle_id, v.label AS vehicle_label, t.user_id, u.name AS driver_name,
        t.route_id, t.gtfs_trip_id, t.start_time, t.end_time, t.status
@@ -1100,6 +1218,61 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, er
 	return i, err
 }
 
+const getUserCredentials = `-- name: GetUserCredentials :one
+SELECT email, password_hash FROM users WHERE id = $1
+`
+
+type GetUserCredentialsRow struct {
+	Email        string
+	PasswordHash string
+}
+
+func (q *Queries) GetUserCredentials(ctx context.Context, id int64) (GetUserCredentialsRow, error) {
+	row := q.db.QueryRow(ctx, getUserCredentials, id)
+	var i GetUserCredentialsRow
+	err := row.Scan(&i.Email, &i.PasswordHash)
+	return i, err
+}
+
+const getUserForUpdate = `-- name: GetUserForUpdate :one
+SELECT name, email, role, active FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+type GetUserForUpdateRow struct {
+	Name   string
+	Email  string
+	Role   string
+	Active bool
+}
+
+// Locks the user for the rest of the transaction, against LockUser too, and
+// reads the fields the change that follows replaces. NO KEY UPDATE for the
+// reason GetVehicleForUpdate gives: a trip or assignment for the user does not
+// wait. DeleteUser's DELETE takes the full lock when it runs.
+func (q *Queries) GetUserForUpdate(ctx context.Context, id int64) (GetUserForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getUserForUpdate, id)
+	var i GetUserForUpdateRow
+	err := row.Scan(
+		&i.Name,
+		&i.Email,
+		&i.Role,
+		&i.Active,
+	)
+	return i, err
+}
+
+const getUserPasswordForUpdate = `-- name: GetUserPasswordForUpdate :one
+SELECT password_hash FROM users WHERE id = $1 FOR UPDATE
+`
+
+// LockUser's lock, reading the password the change that follows replaces.
+func (q *Queries) GetUserPasswordForUpdate(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRow(ctx, getUserPasswordForUpdate, id)
+	var password_hash string
+	err := row.Scan(&password_hash)
+	return password_hash, err
+}
+
 const getVehicleActiveForShare = `-- name: GetVehicleActiveForShare :one
 SELECT active FROM vehicles WHERE id = $1 FOR SHARE
 `
@@ -1141,6 +1314,65 @@ func (q *Queries) GetVehicleByID(ctx context.Context, id string) (GetVehicleByID
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getVehicleForUpdate = `-- name: GetVehicleForUpdate :one
+SELECT label, agency_tag, active FROM vehicles WHERE id = $1 FOR NO KEY UPDATE
+`
+
+type GetVehicleForUpdateRow struct {
+	Label     string
+	AgencyTag string
+	Active    bool
+}
+
+// Locks the vehicle for the rest of the transaction, so the fields read here
+// are the ones the change that follows replaces. NO KEY UPDATE holds off any
+// other change to the row as FOR UPDATE would, but lets through the KEY SHARE
+// lock a foreign key check takes, so inserting a row that points at the
+// vehicle does not wait for the admin's change to commit. None of the changes
+// that follow rewrites the id.
+func (q *Queries) GetVehicleForUpdate(ctx context.Context, id string) (GetVehicleForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getVehicleForUpdate, id)
+	var i GetVehicleForUpdateRow
+	err := row.Scan(&i.Label, &i.AgencyTag, &i.Active)
+	return i, err
+}
+
+const insertAuditEntry = `-- name: InsertAuditEntry :exec
+INSERT INTO audit_log (actor_id, actor_email, actor_ip, object_type, object_id, action, before, after)
+VALUES ($1,
+    COALESCE((SELECT email FROM users WHERE id = $1), $2::TEXT),
+    $3, $4,
+    $5, $6, $7, $8)
+`
+
+type InsertAuditEntryParams struct {
+	ActorID    pgtype.Int8
+	ActorEmail string
+	ActorIp    string
+	ObjectType string
+	ObjectID   string
+	Action     string
+	Before     []byte
+	After      []byte
+}
+
+// actor_email is the admin's email when the change is made. The one the
+// session carries is the one they signed in with, which an email change does
+// not end, so it stands in only for an account that is gone.
+func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryParams) error {
+	_, err := q.db.Exec(ctx, insertAuditEntry,
+		arg.ActorID,
+		arg.ActorEmail,
+		arg.ActorIp,
+		arg.ObjectType,
+		arg.ObjectID,
+		arg.Action,
+		arg.Before,
+		arg.After,
+	)
+	return err
 }
 
 const insertLocationPoint = `-- name: InsertLocationPoint :execrows
@@ -1267,8 +1499,9 @@ type IsUserActiveInRoleParams struct {
 
 // A token's role claim is fixed when it is issued, so a user whose role has
 // changed since no longer holds the role the token claims. A token issued
-// before sessions_valid_after was ended by a deactivation or a role change and
-// stays ended, whatever the user's active flag and role are now.
+// before sessions_valid_after was ended by a deactivation, a role change or the
+// user's own password change, and stays ended, whatever the user's active flag
+// and role are now.
 func (q *Queries) IsUserActiveInRole(ctx context.Context, arg IsUserActiveInRoleParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isUserActiveInRole, arg.ID, arg.Role, arg.IssuedAt)
 	var exists bool
@@ -1401,6 +1634,83 @@ func (q *Queries) ListActiveVehiclesByUser(ctx context.Context, userID int64) ([
 			&i.Active,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAuditEntries = `-- name: ListAuditEntries :many
+SELECT a.id, a.at, a.actor_id, a.actor_email, a.actor_ip, a.object_type, a.object_id, a.action,
+       a.before, a.after, COALESCE(u.name, '')::TEXT AS account_name
+FROM audit_log a
+LEFT JOIN users u ON a.object_type IN ('user', 'session') AND u.id::TEXT = a.object_id
+WHERE ($1::TEXT IS NULL OR a.object_type = $1)
+  AND ($2::TEXT IS NULL OR a.object_id = $2)
+  AND ($3::BIGINT IS NULL OR a.actor_id = $3)
+ORDER BY a.id DESC
+LIMIT $5 OFFSET $4
+`
+
+type ListAuditEntriesParams struct {
+	ObjectType pgtype.Text
+	ObjectID   pgtype.Text
+	ActorID    pgtype.Int8
+	RowOffset  int32
+	RowLimit   int32
+}
+
+type ListAuditEntriesRow struct {
+	ID          int64
+	At          pgtype.Timestamptz
+	ActorID     pgtype.Int8
+	ActorEmail  string
+	ActorIp     string
+	ObjectType  string
+	ObjectID    string
+	Action      string
+	Before      []byte
+	After       []byte
+	AccountName string
+}
+
+// One page of the audit log, newest first, narrowed to one kind of object, one
+// object of that kind, or what one account did, by whichever are given.
+// account_name is the name the account a row is about, or the session it
+// records, has now: ” for a row about something else, or about an account
+// since deleted.
+func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesParams) ([]ListAuditEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listAuditEntries,
+		arg.ObjectType,
+		arg.ObjectID,
+		arg.ActorID,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAuditEntriesRow
+	for rows.Next() {
+		var i ListAuditEntriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorID,
+			&i.ActorEmail,
+			&i.ActorIp,
+			&i.ObjectType,
+			&i.ObjectID,
+			&i.Action,
+			&i.Before,
+			&i.After,
+			&i.AccountName,
 		); err != nil {
 			return nil, err
 		}
@@ -1812,6 +2122,77 @@ func (q *Queries) ListTrails(ctx context.Context, tripIds []int64) ([]ListTrails
 	return items, nil
 }
 
+const listTripSpans = `-- name: ListTripSpans :many
+SELECT start_time, end_time
+FROM trips
+WHERE user_id = $1 AND vehicle_id = $2
+  AND (end_time IS NULL OR end_time >= $3)
+`
+
+type ListTripSpansParams struct {
+	UserID     int64
+	VehicleID  string
+	EndedSince pgtype.Timestamptz
+}
+
+type ListTripSpansRow struct {
+	StartTime pgtype.Timestamptz
+	EndTime   pgtype.Timestamptz
+}
+
+// When a driver ran trips on a vehicle that had not ended before a time.
+func (q *Queries) ListTripSpans(ctx context.Context, arg ListTripSpansParams) ([]ListTripSpansRow, error) {
+	rows, err := q.db.Query(ctx, listTripSpans, arg.UserID, arg.VehicleID, arg.EndedSince)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripSpansRow
+	for rows.Next() {
+		var i ListTripSpansRow
+		if err := rows.Scan(&i.StartTime, &i.EndTime); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserVehicleIDsAmong = `-- name: ListUserVehicleIDsAmong :many
+SELECT vehicle_id
+FROM user_vehicles
+WHERE user_id = $1 AND vehicle_id = ANY($2::TEXT[])
+`
+
+type ListUserVehicleIDsAmongParams struct {
+	UserID     int64
+	VehicleIds []string
+}
+
+// Which of these vehicles the user is assigned. No LIMIT: the list bounds it.
+func (q *Queries) ListUserVehicleIDsAmong(ctx context.Context, arg ListUserVehicleIDsAmongParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUserVehicleIDsAmong, arg.UserID, arg.VehicleIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var vehicle_id string
+		if err := rows.Scan(&vehicle_id); err != nil {
+			return nil, err
+		}
+		items = append(items, vehicle_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
 SELECT id, name, email, role, active, created_at, updated_at, last_seen_at
 FROM users
@@ -1973,8 +2354,8 @@ SELECT id FROM users WHERE id = $1 FOR UPDATE
 // Serializes rotation and revocation of one user's refresh tokens. Both take
 // this before reading or writing refresh_tokens, so a revocation cannot run
 // while a rotation is mid-transaction. The users row is the mutex because the
-// row a revoker has to see, the rotation's replacement, does not exist yet.
-// Login does not take it.
+// row a revoker has to see, the rotation's replacement, does not exist yet. A
+// sign-in takes GetSignInForUpdate's, which waits for this one.
 func (q *Queries) LockUser(ctx context.Context, id int64) (int64, error) {
 	row := q.db.QueryRow(ctx, lockUser, id)
 	var id_2 int64
@@ -2069,7 +2450,7 @@ func (q *Queries) RecordImportConfirmation(ctx context.Context, arg RecordImport
 	return result.RowsAffected(), nil
 }
 
-const revokeToken = `-- name: RevokeToken :exec
+const revokeToken = `-- name: RevokeToken :execrows
 INSERT INTO revoked_tokens (jti, user_id, expires_at)
 VALUES ($1, $2, $3)
 ON CONFLICT (jti) DO NOTHING
@@ -2081,10 +2462,14 @@ type RevokeTokenParams struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
-// Idempotent: logging out twice must not error.
-func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) error {
-	_, err := q.db.Exec(ctx, revokeToken, arg.Jti, arg.UserID, arg.ExpiresAt)
-	return err
+// Idempotent: logging out twice must not error, and the second adds no row,
+// which is how the audit log records one sign-out.
+func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeToken, arg.Jti, arg.UserID, arg.ExpiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveFeedHealthHour = `-- name: SaveFeedHealthHour :exec
@@ -2177,20 +2562,23 @@ func (q *Queries) SetRiderTier(ctx context.Context, arg SetRiderTierParams) erro
 
 const setUserActive = `-- name: SetUserActive :execrows
 UPDATE users
-SET active = $2,
-    sessions_valid_after = CASE WHEN $2 THEN sessions_valid_after ELSE NOW() END
-WHERE id = $1
+SET active = $1,
+    sessions_valid_after = CASE WHEN $1 THEN sessions_valid_after
+        ELSE GREATEST(sessions_valid_after, $2) END
+WHERE id = $3
 `
 
 type SetUserActiveParams struct {
-	ID     int64
-	Active bool
+	Active  bool
+	EndedAt pgtype.Timestamptz
+	ID      int64
 }
 
-// Deactivation ends every token issued before it (sessions_valid_after), so
-// reactivating the user cannot revive them.
+// Deactivation ends every token issued up to ended_at (sessions_valid_after),
+// unless one already ended later, so reactivating the user cannot revive them.
+// ended_at as UpdateUser has it.
 func (q *Queries) SetUserActive(ctx context.Context, arg SetUserActiveParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setUserActive, arg.ID, arg.Active)
+	result, err := q.db.Exec(ctx, setUserActive, arg.Active, arg.EndedAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -2257,6 +2645,38 @@ UPDATE riders SET last_seen_at = NOW() WHERE id = $1
 func (q *Queries) TouchRider(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, touchRider, id)
 	return err
+}
+
+const unassignAllUserVehicles = `-- name: UnassignAllUserVehicles :many
+WITH dropped AS (
+    DELETE FROM user_vehicles
+    WHERE user_id = $1
+    RETURNING vehicle_id, created_at
+)
+SELECT vehicle_id FROM dropped
+ORDER BY created_at DESC, vehicle_id
+`
+
+// A change to viewer's unassign. No LIMIT: every vehicle goes, and each one
+// it returns gets its own row in the audit log.
+func (q *Queries) UnassignAllUserVehicles(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := q.db.Query(ctx, unassignAllUserVehicles, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var vehicle_id string
+		if err := rows.Scan(&vehicle_id); err != nil {
+			return nil, err
+		}
+		items = append(items, vehicle_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unassignUserVehicle = `-- name: UnassignUserVehicle :execrows
@@ -2326,16 +2746,17 @@ func (q *Queries) UpdateRideProgress(ctx context.Context, arg UpdateRideProgress
 const updateUser = `-- name: UpdateUser :one
 UPDATE users
 SET name = $1, email = lower($2), role = $3,
-    sessions_valid_after = CASE WHEN role <> $3 THEN NOW() ELSE sessions_valid_after END
-WHERE id = $4
+    sessions_valid_after = CASE WHEN role <> $3 THEN GREATEST(sessions_valid_after, $4) ELSE sessions_valid_after END
+WHERE id = $5
 RETURNING id, name, email, role, active, created_at, updated_at, last_seen_at
 `
 
 type UpdateUserParams struct {
-	Name  string
-	Email string
-	Role  string
-	ID    int64
+	Name    string
+	Email   string
+	Role    string
+	EndedAt pgtype.Timestamptz
+	ID      int64
 }
 
 type UpdateUserRow struct {
@@ -2350,15 +2771,18 @@ type UpdateUserRow struct {
 }
 
 // updated_at is maintained by the set_users_updated_at trigger. A role change
-// ends every token issued before it (sessions_valid_after), so giving the old
-// role back later cannot revive them. The role read in the CASE is the row's
-// value before this update. The email is stored lower-case, as CreateUser
-// stores it.
+// ends every token issued up to ended_at (sessions_valid_after), unless one
+// already ended later, so giving the old role back later cannot revive them.
+// ended_at is read under GetUserForUpdate's lock from the clock tokens are
+// issued by (Store.now), so a sign-in or refresh it waited for is before it.
+// The role read in the CASE is the row's value before this update. The email
+// is stored lower-case, as CreateUser stores it.
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (UpdateUserRow, error) {
 	row := q.db.QueryRow(ctx, updateUser,
 		arg.Name,
 		arg.Email,
 		arg.Role,
+		arg.EndedAt,
 		arg.ID,
 	)
 	var i UpdateUserRow
@@ -2525,17 +2949,6 @@ func (q *Queries) UpsertRider(ctx context.Context, arg UpsertRiderParams) (Upser
 		&i.Created,
 	)
 	return i, err
-}
-
-const upsertVehicle = `-- name: UpsertVehicle :exec
-INSERT INTO vehicles (id)
-VALUES ($1)
-ON CONFLICT (id) DO UPDATE SET updated_at = NOW()
-`
-
-func (q *Queries) UpsertVehicle(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, upsertVehicle, id)
-	return err
 }
 
 const vehicleExists = `-- name: VehicleExists :one

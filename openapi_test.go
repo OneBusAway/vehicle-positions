@@ -64,6 +64,7 @@ var htmlUIRoutes = map[string]struct{}{
 	"GET /admin/api-keys":                                {},
 	"POST /admin/api-keys":                               {},
 	"POST /admin/api-keys/{id}/deactivate":               {},
+	"GET /admin/audit":                                   {},
 	"GET /admin/vehicles":                                {},
 	"GET /admin/vehicles/new":                            {},
 	"POST /admin/vehicles":                               {},
@@ -110,6 +111,8 @@ var schemaStructs = map[string]string{
 	"VehicleList":          "vehicleListResponse",
 	"Trip":                 "TripResponse",
 	"TripSummary":          "TripSummary",
+	"MyTrip":               "myTrip",
+	"MyTripList":           "myTripListResponse",
 	"Assignment":           "AssignmentResponse",
 	"LiveVehicles":         "liveVehiclesResponse",
 	"LiveVehicleEntry":     "liveVehicleEntry",
@@ -173,7 +176,12 @@ var schemaStructs = map[string]string{
 	"LoginResponse": "LoginResponse",
 
 	// Where the driver app downloads its offline street map.
+	"Agency":    "agencyResponse",
 	"MapConfig": "mapConfigResponse",
+
+	// The audit log.
+	"AuditLog":   "auditListResponse",
+	"AuditEntry": "auditEntryResponse",
 }
 
 // requestSchemaStructs pairs a request schema with the Go struct the handler
@@ -203,6 +211,7 @@ var requestSchemaStructs = map[string]string{
 	"UpdateUserRequest":       "UpdateUserRequest",
 	"LoginRequest":            "LoginRequest",
 	"RefreshRequest":          "RefreshRequest",
+	"ChangePasswordRequest":   "ChangePasswordRequest",
 }
 
 // operationMethods are the path-item fields that describe an operation. Every
@@ -270,11 +279,14 @@ func (s *openAPISpec) mappings() map[string]map[string]any {
 }
 
 // registeredRoute is one mux registration found in the server's Go source,
-// together with the middleware wrapping its handler.
+// together with the middleware wrapping its handler. auth is set for both
+// staff doors, requireAuth and requireDriverAPI, and driverAPI for the second,
+// which requireDriverReports is too.
 type registeredRoute struct {
 	method, path string
 	source       string
 	auth         bool
+	driverAPI    bool
 	admin        bool
 	rider        bool
 	apiKey       bool
@@ -354,14 +366,16 @@ func extractRegisteredRoutes(t *testing.T) []registeredRoute {
 			method, path, ok := strings.Cut(pattern, " ")
 			require.Truef(t, ok, "%s: route pattern %q has no HTTP method prefix", source, pattern)
 
+			driverAPI := wrappedBy(call.Args[1], scope, "requireDriverAPI") || wrappedBy(call.Args[1], scope, "requireDriverReports")
 			routes = append(routes, registeredRoute{
-				method: method,
-				path:   path,
-				source: source,
-				auth:   wrappedBy(call.Args[1], scope, "requireAuth"),
-				admin:  wrappedBy(call.Args[1], scope, "requireAdmin"),
-				rider:  wrappedBy(call.Args[1], scope, "requireRider"),
-				apiKey: wrappedBy(call.Args[1], scope, "requireAPIKey"),
+				method:    method,
+				path:      path,
+				source:    source,
+				auth:      driverAPI || wrappedBy(call.Args[1], scope, "requireAuth"),
+				driverAPI: driverAPI,
+				admin:     wrappedBy(call.Args[1], scope, "requireAdmin"),
+				rider:     wrappedBy(call.Args[1], scope, "requireRider"),
+				apiKey:    wrappedBy(call.Args[1], scope, "requireAPIKey"),
 			})
 			return true
 		})
@@ -417,6 +431,7 @@ func apiRoutes(t *testing.T) []registeredRoute {
 			continue
 		}
 		existing.auth = existing.auth || route.auth
+		existing.driverAPI = existing.driverAPI || route.driverAPI
 		existing.admin = existing.admin || route.admin
 		existing.rider = existing.rider || route.rider
 		existing.apiKey = existing.apiKey || route.apiKey
@@ -448,7 +463,7 @@ func stringLiteral(expr ast.Expr) (string, bool) {
 // route is classified by which of these produced the wrapper around its
 // handler, not by what the local variable happens to be called.
 var middlewareConstructors = map[string]struct{}{
-	"requireAuth": {}, "requireAdmin": {}, "requireRider": {}, "requireAPIKey": {},
+	"requireAuth": {}, "requireDriverAPI": {}, "requireDriverReports": {}, "requireAdmin": {}, "requireRider": {}, "requireAPIKey": {},
 }
 
 // middlewareScope maps the identifiers naming an auth middleware inside one
@@ -723,7 +738,8 @@ func TestOpenAPI_AuthRequirementsMatchCode(t *testing.T) {
 				"%s wraps %s in requireAuth, so the spec must document a 401 response", route.source, route)
 			// requireAuth admits only the staff roles, so a valid token with
 			// any other role — a rider token, handed out anonymously — is a
-			// 403 rather than a 401.
+			// 403 rather than a 401. requireDriverAPI refuses a viewer's the
+			// same way.
 			assert.Containsf(t, operation["responses"], "403",
 				"%s wraps %s in requireAuth, which rejects a non-staff role, so the spec must document a 403 response",
 				route.source, route)
@@ -804,6 +820,9 @@ func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
 		{vehicleIDSchemaRef, "maxLength", maxVehicleIDLength, "maxVehicleIDLength"},
 		{upsertVehicle + "/label", "maxLength", maxFieldLength, "maxFieldLength"},
 		{upsertVehicle + "/agency_tag", "maxLength", maxFieldLength, "maxFieldLength"},
+		{"#/components/schemas/CreateAPIKeyRequest/properties/name", "maxLength", maxFieldLength, "maxFieldLength"},
+		{"#/components/schemas/StartTripRequest/properties/route_id", "maxLength", maxTripFieldLength, "maxTripFieldLength"},
+		{"#/components/schemas/StartTripRequest/properties/gtfs_trip_id", "maxLength", maxTripFieldLength, "maxTripFieldLength"},
 		{historyLimit, "maximum", maxHistoryLimit, "maxHistoryLimit"},
 		{historyLimit, "default", defaultHistoryLimit, "defaultHistoryLimit"},
 		{tripListLimit, "maximum", maxTripListLimit, "maxTripListLimit"},
@@ -826,6 +845,48 @@ func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
 				"%s %s must match %s in Go", constraint.location, constraint.keyword, constraint.constant)
 		})
 	}
+}
+
+// TestOpenAPI_AuditEnumsMatchCode pins the audit log's kinds of object and
+// actions in the spec to the Go they come from: auditObjectTypes, the kinds
+// parseAuditFilter accepts for ?type=, and auditActions, which gives each
+// action the log records its words on the Audit log page. A kind or an action
+// added there fails here until the spec lists it too.
+func TestOpenAPI_AuditEnumsMatchCode(t *testing.T) {
+	t.Parallel()
+	spec := loadOpenAPISpec(t)
+	mappings := spec.mappings()
+
+	kinds := make([]any, 0, len(auditObjectTypes))
+	for _, k := range auditObjectTypes {
+		kinds = append(kinds, k.kind)
+	}
+	seen := make(map[string]struct{})
+	actions := make([]any, 0)
+	for _, byAction := range auditActions {
+		for action := range byAction {
+			if _, ok := seen[action]; !ok {
+				seen[action] = struct{}{}
+				actions = append(actions, action)
+			}
+		}
+	}
+
+	operation, ok := spec.operation("/api/v1/admin/audit", "GET")
+	require.True(t, ok, "GET /api/v1/admin/audit must be in the spec")
+	var typeSchema map[string]any
+	params, _ := operation["parameters"].([]any)
+	for _, p := range params {
+		if param, ok := p.(map[string]any); ok && param["name"] == "type" {
+			typeSchema, _ = param["schema"].(map[string]any)
+		}
+	}
+	require.NotNil(t, typeSchema, "GET /api/v1/admin/audit must document ?type=")
+
+	entry := "#/components/schemas/AuditEntry/properties/"
+	assert.ElementsMatch(t, kinds, typeSchema["enum"], "?type= must list the kinds parseAuditFilter accepts")
+	assert.ElementsMatch(t, kinds, mappings[entry+"object_type"]["enum"], "object_type must list auditObjectTypes")
+	assert.ElementsMatch(t, actions, mappings[entry+"action"]["enum"], "action must list the actions in auditActions")
 }
 
 // TestOpenAPI_VehicleIDSchemaIsSingleSource fails if any node other than the

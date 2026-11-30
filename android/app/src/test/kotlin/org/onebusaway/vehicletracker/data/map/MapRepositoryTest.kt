@@ -1,6 +1,7 @@
 package org.onebusaway.vehicletracker.data.map
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -23,6 +24,7 @@ import org.junit.rules.TemporaryFolder
 import org.onebusaway.vehicletracker.data.FakeSessionStore
 import org.onebusaway.vehicletracker.data.Session
 import java.io.File
+import kotlin.coroutines.CoroutineContext
 
 /**
  * [MapRepository]'s decisions, on virtual time, with the server and the file's host faked and the
@@ -243,6 +245,7 @@ class MapRepositoryTest {
 
         assertTrue(server.askedAt.isEmpty())
         assertTrue(fetcher.requests.isEmpty())
+        assertEquals(0, repository.checks.value)
     }
 
     @Test fun `after a day the host is asked whether the map changed`() = runTest {
@@ -259,6 +262,7 @@ class MapRepositoryTest {
         assertNull(request.partVersion)
         assertEquals(clock, store.load().current!!.checkedAtEpochSec)
         assertEquals(MapFileState.Ready(map), repository.state.value)
+        assertEquals("the state is the same, so Settings is told to read when it was checked", 1, repository.checks.value)
     }
 
     @Test fun `a clock set back makes the check due`() = runTest {
@@ -273,14 +277,16 @@ class MapRepositoryTest {
         assertEquals(1, fetcher.requests.size)
     }
 
-    @Test fun `a newer version downloads under a new name, and the old file waits for the next start`() = runTest {
+    @Test fun `a newer version downloads under a new name, and with a map open the old file waits for the next start`() = runTest {
         setUp()
         val old = mapHere(checkedAt = clock - day)
         fetcher.steps += fetcher.complete(v2)
         val repository = started()
 
-        repository.refresh()
-        settle()
+        whileAMapIsOpen {
+            repository.refresh()
+            settle()
+        }
 
         val new = fetcher.requests.single().target
         assertNotEquals(old, new)
@@ -292,19 +298,6 @@ class MapRepositoryTest {
 
         assertFalse(old.exists())
         assertTrue(new.exists())
-    }
-
-    @Test fun `an update downloads without the progress note`() = runTest {
-        setUp()
-        mapHere(checkedAt = clock - day)
-        fetcher.steps += fetcher.complete(v2, progress = listOf(10L to 100L, 90L to 100L))
-        val repository = started()
-        val states = statesOf(repository)
-
-        repository.refresh()
-        settle()
-
-        assertTrue("states were $states", states.all { it is MapFileState.Ready })
     }
 
     @Test fun `a new URL from the server downloads a new map`() = runTest {
@@ -330,8 +323,10 @@ class MapRepositoryTest {
         val repository = started()
         val states = statesOf(repository)
 
-        repository.refresh()
-        settle()
+        whileAMapIsOpen {
+            repository.refresh()
+            settle()
+        }
 
         val new = fetcher.requests.single().target
         assertNull("another file says nothing about this one", fetcher.requests.single().knownVersion)
@@ -645,9 +640,9 @@ class MapRepositoryTest {
         assertEquals(MapFileState.None, repository.state.value)
     }
 
-    // A refresh stopped while it waits for the last one to stop no longer waits for it, so the one after can start
-    // while the first is still stopping.
-    @Test fun `a check still stopping leaves the next check's progress showing`() = runTest {
+    // A refresh stopped while it waits for the last one to stop still waits for it, so the one after never starts while
+    // the first is still stopping.
+    @Test fun `the next check waits for the last one to stop, even past a refresh stopped while it waited`() = runTest {
         setUp()
         fetcher.steps += FakeFetcher.Step { _, _, onProgress ->
             onProgress(10, 100)
@@ -671,10 +666,52 @@ class MapRepositoryTest {
         sessions.state.value = signedIn.copy(email = "e@example.com")
         repository.refresh()
         runCurrent()
-        assertEquals(MapFileState.Downloading(20, 100), repository.state.value)
+        assertEquals("not while the first still stops", 1, fetcher.requests.size)
         settle()
 
+        assertEquals(2, fetcher.requests.size)
         assertEquals(MapFileState.Downloading(20, 100), repository.state.value)
+    }
+
+    @Test fun `a check after a delete still saving waits for it, even past a refresh stopped while it waited`() = runTest {
+        setUp()
+        val io = HeldDispatcher(StandardTestDispatcher(testScheduler))
+        store = MapFileStore(dir, io)
+        mapHere(checkedAt = clock - day)
+        val repository = started()
+
+        io.holding = true
+        repository.delete()
+        runCurrent()
+        sessions.state.value = signedIn.copy(serverUrl = "$serverB/")
+        repository.refresh()
+        runCurrent()
+        sessions.state.value = signedIn
+        repository.refresh()
+        runCurrent()
+        io.release()
+        settle()
+
+        assertEquals(MapFileState.Deleted, repository.state.value)
+        assertTrue("nothing fetched", fetcher.requests.isEmpty())
+        assertEquals(MapRecord(deleted = setOf(serverA)), store.load())
+    }
+
+    @Test fun `a download that comes keeps the deleted marks as they are then, not as its check began`() = runTest {
+        setUp()
+        fetcher.steps += FakeFetcher.Step { request, onVersion, _ ->
+            onVersion(v1)
+            store.save(store.load().copy(deleted = setOf(serverB)))
+            request.target.writeText("map")
+            FetchResult.Complete(v1, 3)
+        }
+        val repository = started()
+
+        repository.refresh()
+        settle()
+
+        assertTrue(repository.state.value is MapFileState.Ready)
+        assertEquals(setOf(serverB), store.load().deleted)
     }
 
     @Test fun `with a map here, a failed check waits for the next refresh`() = runTest {
@@ -839,6 +876,564 @@ class MapRepositoryTest {
             assertEquals(MapFileState.None, repository.state.value)
         } finally {
             dir.setWritable(true)
+        }
+    }
+
+    /** Puts a directory where `map.json` is, which fails to read as a file. [restore] puts the record back. */
+    private fun unreadableRecord(): () -> Unit {
+        val record = File(dir, "map.json")
+        val aside = File(dir.parentFile, "map-aside.json")
+        assertTrue(record.renameTo(aside))
+        assertTrue(record.mkdir())
+        return {
+            assertTrue(record.delete())
+            assertTrue(aside.renameTo(record))
+        }
+    }
+
+    @Test fun `a record that can't be read at start deletes no file`() = runTest {
+        setUp()
+        val map = mapHere()
+        val restore = unreadableRecord()
+
+        val repository = started()
+
+        assertEquals(MapFileState.None, repository.state.value)
+        assertTrue(map.exists())
+        restore()
+        assertEquals(map.name, store.load().current?.fileName)
+    }
+
+    @Test fun `a record that can't be read gets nothing, and once it can, a deleted map is still deleted`() = runTest {
+        setUp()
+        val (repository, _) = readyRepository()
+        repository.delete()
+        settle()
+        val restore = unreadableRecord()
+
+        clock += day
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Failed(MapFailure.UNEXPECTED), repository.state.value)
+        assertTrue("nothing fetched", fetcher.requests.isEmpty())
+
+        restore()
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Deleted, repository.state.value)
+        assertEquals(setOf(serverA), store.load().deleted)
+        assertTrue(fetcher.requests.isEmpty())
+    }
+
+    // --- Deleted by the driver, and got again ---
+
+    /** A map that is here and current, as when the driver opens Offline map. */
+    /** Runs [block] with a map up, as the tracking screen's, which may be reading the file on screen. */
+    private inline fun whileAMapIsOpen(block: () -> Unit) {
+        OpenMaps.opened()
+        try {
+            block()
+        } finally {
+            OpenMaps.closed()
+        }
+    }
+
+    private suspend fun TestScope.readyRepository(): Pair<MapRepository, File> {
+        val map = mapHere()
+        val repository = started()
+        repository.refresh()
+        settle()
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+        return repository to map
+    }
+
+    @Test fun `deleting takes the map off the phone at once when no map is open`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+
+        repository.delete()
+        settle()
+
+        assertEquals(MapFileState.Deleted, repository.state.value)
+        assertEquals(MapRecord(deleted = setOf(serverA)), store.load())
+        assertFalse(map.exists())
+    }
+
+    @Test fun `a delete that can't be saved leaves the map, says so, and can be tried again`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        val before = store.load()
+        val blocker = File(dir, "map.json.tmp").apply { mkdir() }
+
+        repository.delete()
+        settle()
+
+        assertEquals(MapFileState.Ready(map, deleteFailed = true), repository.state.value)
+        assertTrue(map.exists())
+        assertEquals(before, store.load())
+
+        blocker.delete()
+        repository.delete()
+        settle()
+
+        assertEquals(MapFileState.Deleted, repository.state.value)
+        assertFalse(map.exists())
+    }
+
+    /** A map that is here and current, whose delete could not be saved. */
+    private suspend fun TestScope.deleteThatFailed(checkedAt: Long = clock): Pair<MapRepository, File> {
+        val map = mapHere(checkedAt = checkedAt)
+        val repository = started()
+        val blocker = File(dir, "map.json.tmp").apply { mkdir() }
+        repository.delete()
+        settle()
+        assertEquals(MapFileState.Ready(map, deleteFailed = true), repository.state.value)
+        blocker.delete()
+        return repository to map
+    }
+
+    // Checked within the day, it asks nobody, and used to leave the line.
+    @Test fun `a delete that could not be saved stops saying so once a later check has run`() = runTest {
+        setUp()
+        val (repository, map) = deleteThatFailed()
+
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+        assertTrue("nobody asked", fetcher.requests.isEmpty())
+    }
+
+    @Test fun `nor does a check that fails quietly keep it`() = runTest {
+        setUp()
+        val (repository, map) = deleteThatFailed(checkedAt = clock - day)
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+        assertEquals(1, fetcher.requests.size)
+    }
+
+    @Test fun `with a map open, its file stays until the next start`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        OpenMaps.opened()
+        try {
+            repository.delete()
+            settle()
+        } finally {
+            OpenMaps.closed()
+        }
+
+        assertEquals(MapFileState.Deleted, repository.state.value)
+        assertTrue("a map may be reading it", map.exists())
+
+        started()
+
+        assertFalse(map.exists())
+    }
+
+    @Test fun `a deleted map stays deleted, and no refresh asks for it, not after a day nor a new start`() = runTest {
+        setUp()
+        val (repository, _) = readyRepository()
+        val asked = server.askedAt.size
+        repository.delete()
+        settle()
+
+        clock += 2 * day
+        repository.refresh()
+        settle()
+        val next = started()
+        assertEquals("nothing on the phone to show", MapFileState.None, next.state.value)
+        next.refresh()
+        settle()
+
+        assertEquals(MapFileState.Deleted, next.state.value)
+        assertEquals("nobody asked", asked, server.askedAt.size)
+        assertTrue(fetcher.requests.isEmpty())
+    }
+
+    @Test fun `deleting stops a download under way, which then can't bring the map back`() = runTest {
+        setUp()
+        val map = mapHere(checkedAt = clock - day)
+        fetcher.steps += FakeFetcher.Step { request, onVersion, onProgress ->
+            onVersion(v2)
+            request.part.writeText("partial")
+            onProgress(10, 100)
+            awaitCancellation()
+        }
+        val repository = started()
+        repository.refresh()
+        settle()
+        assertEquals(MapFileState.Ready(map, update = MapFileState.Downloading(10, 100)), repository.state.value)
+
+        repository.delete()
+        settle()
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Deleted, repository.state.value)
+        assertEquals(MapRecord(deleted = setOf(serverA)), store.load())
+        assertEquals("the part file goes too", setOf("map.json"), dir.list()!!.toSet())
+    }
+
+    @Test fun `deleting is per server, so another server's map still comes, and this one stays deleted`() = runTest {
+        setUp()
+        val (repository, _) = readyRepository()
+        repository.delete()
+        settle()
+
+        sessions.state.value = signedIn.copy(serverUrl = "$serverB/")
+        fetcher.steps += fetcher.complete(v1)
+        repository.refresh()
+        settle()
+        assertTrue(repository.state.value is MapFileState.Ready)
+        assertEquals("the mark is kept through the next server's map", setOf(serverA), store.load().deleted)
+
+        sessions.state.value = signedIn
+        repository.refresh()
+        settle()
+        assertEquals(MapFileState.Deleted, repository.state.value)
+        assertEquals(serverB, store.load().current!!.server)
+    }
+
+    @Test fun `deleting this server's map leaves another server's`() = runTest {
+        setUp()
+        val other = mapHere(from = "https://b-maps.example.org/b.pmtiles", server = serverB)
+        val repository = started()
+
+        repository.delete()
+        settle()
+
+        assertEquals(serverB, store.load().current!!.server)
+        assertEquals(setOf(serverA), store.load().deleted)
+        assertTrue(other.exists())
+    }
+
+    @Test fun `no map from the server keeps the servers whose map was deleted`() = runTest {
+        setUp()
+        server.default = MapServerAnswer.NoMap
+        mapHere()
+        store.save(store.load().copy(deleted = setOf(serverB)))
+        val repository = started()
+
+        clock += day
+        repository.refresh()
+        settle()
+
+        assertEquals(MapRecord(deleted = setOf(serverB)), store.load())
+    }
+
+    @Test fun `getting a deleted map clears the mark and downloads it as a first copy`() = runTest {
+        setUp()
+        val (repository, _) = readyRepository()
+        repository.delete()
+        settle()
+        val states = statesOf(repository)
+        fetcher.steps += fetcher.complete(v1, progress = listOf(50L to 100L))
+
+        repository.getAgain()
+        settle()
+
+        val target = fetcher.requests.single().target
+        assertEquals(
+            listOf(MapFileState.Deleted, MapFileState.Downloading(0, -1), MapFileState.Downloading(50, 100), MapFileState.Ready(target)),
+            states,
+        )
+        assertEquals(StoredMap(url, target.name, v1, clock, serverA), store.load().current)
+        assertEquals(emptySet<String>(), store.load().deleted)
+    }
+
+    @Test fun `getting it again downloads a new copy under a new name, even when the one here is current`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        val states = statesOf(repository)
+        fetcher.steps += fetcher.complete(v1, progress = listOf(40L to 100L))
+
+        whileAMapIsOpen {
+            repository.getAgain()
+            settle()
+        }
+
+        val request = fetcher.requests.single()
+        assertNull("whatever version it is", request.knownVersion)
+        assertNotEquals(map, request.target)
+        assertEquals(
+            "the map here stays on screen until the new one is here",
+            listOf(
+                MapFileState.Ready(map),
+                MapFileState.Ready(map, update = MapFileState.Downloading(0, -1)),
+                MapFileState.Ready(map, update = MapFileState.Downloading(40, 100)),
+                MapFileState.Ready(request.target),
+            ),
+            states,
+        )
+        assertTrue("an open map may be reading it", map.exists())
+    }
+
+    @Test fun `with no map open, the copy a new one replaces goes at once`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += fetcher.complete(v1)
+        fetcher.steps += fetcher.complete(v1)
+
+        repository.getAgain()
+        settle()
+        val first = fetcher.requests.last().target
+        assertFalse(map.exists())
+        repository.getAgain()
+        settle()
+
+        val second = fetcher.requests.last().target
+        assertEquals(MapFileState.Ready(second), repository.state.value)
+        assertEquals("one copy on the phone, however often it is got again", setOf("map.json", second.name), dir.list()!!.toSet())
+        assertNotEquals(first, second)
+    }
+
+    @Test fun `a new copy asked for is tried again after a broken connection, with the map here kept`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        fetcher.steps += fetcher.complete(v1)
+
+        repository.getAgain()
+        settle()
+        assertEquals("says it waits to try again", MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.NETWORK)), repository.state.value)
+
+        advanceTimeBy(FIRST_RETRY_MS)
+        settle()
+
+        assertEquals(2, fetcher.requests.size)
+        assertEquals(MapFileState.Ready(fetcher.requests.last().target), repository.state.value)
+    }
+
+    @Test fun `a new copy tried again says why the last try failed until the file comes`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        val states = statesOf(repository)
+        val failed = MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.NETWORK))
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        fetcher.steps += fetcher.complete(v1, progress = listOf(40L to 100L))
+
+        repository.getAgain()
+        settle()
+        advanceTimeBy(FIRST_RETRY_MS)
+        settle()
+        advanceTimeBy(2 * FIRST_RETRY_MS)
+        settle()
+
+        assertEquals(3, fetcher.requests.size)
+        assertEquals(
+            "no Downloading, 0% between the tries",
+            listOf(
+                MapFileState.Ready(map),
+                MapFileState.Ready(map, update = MapFileState.Downloading(0, -1)),
+                failed,
+                MapFileState.Ready(map, update = MapFileState.Downloading(40, 100)),
+                MapFileState.Ready(fetcher.requests.last().target),
+            ),
+            states,
+        )
+    }
+
+    @Test fun `signed out while a new copy waits to be tried again, the page stops saying it tries, also once back`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        repository.getAgain()
+        settle()
+        assertEquals(MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.NETWORK)), repository.state.value)
+
+        sessions.state.value = signedIn.copy(token = null)
+        advanceTimeBy(FIRST_RETRY_MS)
+        runCurrent()
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+
+        sessions.state.value = signedIn
+        repository.refresh()
+        settle()
+        assertEquals("checked within the day, so nobody is asked", MapFileState.Ready(map), repository.state.value)
+        assertEquals(1, fetcher.requests.size)
+    }
+
+    @Test fun `another driver signing in while a new copy waits to be tried again stops the page saying it tries`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        repository.getAgain()
+        settle()
+
+        sessions.state.value = signedIn.copy(email = "e@example.com")
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+        assertEquals(1, fetcher.requests.size)
+    }
+
+    // A new copy downloads beside the map here, so it needs room for both.
+    @Test fun `a new copy asked for with no room for it says so beside the map here, with what it needs`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += FakeFetcher.Step { _, _, _ -> FetchResult.Failed(MapFailure.NO_SPACE, v1, size = 48_000_000) }
+
+        repository.getAgain()
+        settle()
+
+        assertEquals(MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.NO_SPACE, 48_000_000)), repository.state.value)
+        advanceTimeBy(FIRST_RETRY_MS)
+        runCurrent()
+        assertEquals("not tried again on a timer", 1, fetcher.requests.size)
+    }
+
+    /** Asks for a new copy of the map here, which fails for [reason]. */
+    private suspend fun TestScope.getAgainFailing(reason: MapFailure): Pair<MapRepository, File> {
+        setUp()
+        val ready = readyRepository()
+        fetcher.steps += fetcher.fail(reason)
+        ready.first.getAgain()
+        settle()
+        return ready
+    }
+
+    @Test fun `a new copy asked for that is not a map says so beside the map here`() = runTest {
+        val (repository, map) = getAgainFailing(MapFailure.INVALID_FILE)
+        assertEquals(MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.INVALID_FILE)), repository.state.value)
+    }
+
+    @Test fun `a new copy asked for over plain http says so beside the map here`() = runTest {
+        val (repository, map) = getAgainFailing(MapFailure.CLEARTEXT_BLOCKED)
+        assertEquals(MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.CLEARTEXT_BLOCKED)), repository.state.value)
+    }
+
+    @Test fun `a new copy asked for that fails on the phone says so beside the map here`() = runTest {
+        val (repository, map) = getAgainFailing(MapFailure.UNEXPECTED)
+        assertEquals(MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.UNEXPECTED)), repository.state.value)
+    }
+
+    @Test fun `asked for again, a file turned down today is fetched and checked again`() = runTest {
+        setUp()
+        val map = mapHere(checkedAt = clock - day)
+        fetcher.steps += fetcher.fail(MapFailure.INVALID_FILE, version = v2)
+        val repository = started()
+        repository.refresh()
+        settle()
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+        assertEquals(RejectedMap(url, v2, clock), store.load().rejected)
+        fetcher.steps += fetcher.complete(v2)
+
+        repository.getAgain()
+        settle()
+
+        assertEquals("the agency may have put it right", 2, fetcher.requests.size)
+        assertNull(fetcher.requests.last().knownVersion)
+        assertEquals(MapFileState.Ready(fetcher.requests.last().target), repository.state.value)
+    }
+
+    @Test fun `a check the app makes by itself stays quiet when it fails`() = runTest {
+        setUp()
+        val map = mapHere(checkedAt = clock - day)
+        fetcher.steps += FakeFetcher.Step { _, _, onProgress ->
+            onProgress(10, 100)
+            FetchResult.Failed(MapFailure.NO_SPACE, v2, size = 48_000_000)
+        }
+        val repository = started()
+
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+    }
+
+    @Test fun `asking again clears what the last try said`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += fetcher.fail(MapFailure.UNEXPECTED)
+        repository.getAgain()
+        settle()
+        fetcher.steps += fetcher.complete(v1)
+
+        repository.getAgain()
+        settle()
+
+        assertEquals(MapFileState.Ready(fetcher.requests.last().target), repository.state.value)
+        assertNotEquals(map, fetcher.requests.last().target)
+    }
+
+    @Test fun `a new copy asked for and answered signed out leaves no progress showing`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        server.answers += MapServerAnswer.SignedOut
+
+        repository.getAgain()
+        settle()
+
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+    }
+
+    @Test fun `an update keeps the map on screen and shows its progress beside it`() = runTest {
+        setUp()
+        val map = mapHere(checkedAt = clock - day)
+        fetcher.steps += fetcher.complete(v2, progress = listOf(10L to 100L, 90L to 100L))
+        val repository = started()
+        val states = statesOf(repository)
+
+        repository.refresh()
+        settle()
+
+        assertEquals(
+            listOf(
+                MapFileState.Ready(map),
+                MapFileState.Ready(map, update = MapFileState.Downloading(10, 100)),
+                MapFileState.Ready(map, update = MapFileState.Downloading(90, 100)),
+                MapFileState.Ready(fetcher.requests.single().target),
+            ),
+            states,
+        )
+    }
+
+    @Test fun `too little space says how much the map needs`() = runTest {
+        setUp()
+        fetcher.steps += FakeFetcher.Step { _, _, _ -> FetchResult.Failed(MapFailure.NO_SPACE, v1, size = 48_000_000) }
+        val repository = started()
+
+        repository.refresh()
+        settle()
+
+        assertEquals(MapFileState.Failed(MapFailure.NO_SPACE, size = 48_000_000), repository.state.value)
+    }
+
+    @Test fun `the details are this server's map's`() = runTest {
+        setUp()
+        val map = mapHere(checkedAt = clock - 60)
+        map.setLastModified(1_789_000_000_000L)
+        val repository = started()
+
+        assertEquals(MapDetails(3, 1_789_000_000_000L, clock - 60), repository.details())
+
+        sessions.state.value = signedIn.copy(serverUrl = "$serverB/")
+        assertNull("not another server's", repository.details())
+        sessions.state.value = signedIn.copy(token = null)
+        assertNull("nor with nobody signed in", repository.details())
+    }
+
+    /** Hands on what it is given only while not [holding], so a test can catch the store half way through. */
+    private class HeldDispatcher(private val next: CoroutineDispatcher) : CoroutineDispatcher() {
+        var holding = false
+        private val held = ArrayDeque<Pair<CoroutineContext, Runnable>>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (holding) held += context to block else next.dispatch(context, block)
+        }
+
+        fun release() {
+            holding = false
+            while (held.isNotEmpty()) held.removeFirst().let { (context, block) -> next.dispatch(context, block) }
         }
     }
 

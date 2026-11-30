@@ -96,16 +96,39 @@ func TestShell_LeafletOnlyWhereThereIsAMap(t *testing.T) {
 
 	plain := getAdminPage(t, mux, "/admin/vehicles")
 	assert.NotContains(t, plain, "leaflet")
-	assert.Contains(t, plain, `<script src="/static/js/app.js" defer></script>`)
+	assert.Contains(t, plain, `<script src="`+assetURL(t, "js/app.js")+`" defer></script>`)
 
 	withMap := getAdminPage(t, mux, "/admin/map")
-	leaflet := strings.Index(withMap, `href="/static/vendor/leaflet/leaflet.css"`)
-	admin := strings.Index(withMap, `href="/static/css/admin.css"`)
+	leaflet := strings.Index(withMap, `href="`+assetURL(t, "vendor/leaflet/leaflet.css")+`"`)
+	admin := strings.Index(withMap, `href="`+assetURL(t, "css/admin.css")+`"`)
 	require.NotEqual(t, -1, leaflet)
 	require.NotEqual(t, -1, admin)
 	assert.Less(t, leaflet, admin, "admin.css must load after leaflet.css")
-	assert.Contains(t, withMap, `<script src="/static/vendor/leaflet/leaflet.js" defer></script>`)
-	assert.Contains(t, withMap, `<script src="/static/js/map.js" defer></script>`)
+	assert.Contains(t, withMap, `<script src="`+assetURL(t, "vendor/leaflet/leaflet.js")+`" defer></script>`)
+	assert.Contains(t, withMap, `<script src="`+assetURL(t, "js/map.js")+`" defer></script>`)
+}
+
+// TestShell_MapPagesConnectToTheTileServerEarly: the map's tiles come from
+// another server, which the browser learns of only when the map script runs.
+// The live map names it in the page's head, so the connection is open by
+// then, and it must be the server the maps take their tiles from. Both maps
+// are set up by maps.js, the one script that names a tile server.
+func TestShell_MapPagesConnectToTheTileServerEarly(t *testing.T) {
+	_, mux := newShellMux(t)
+	shared, err := fs.ReadFile(files, "web/static/js/maps.js")
+	require.NoError(t, err)
+	server := regexp.MustCompile(`"(https://[^/"]+)/\{z\}/\{x\}/\{y\}\.png"`).FindSubmatch(shared)
+	require.NotNil(t, server, "maps.js names the tile server")
+
+	assert.Contains(t, getAdminPage(t, mux, "/admin/map"), `<link rel="preconnect" href="`+string(server[1])+`">`)
+	assert.NotContains(t, getAdminPage(t, mux, "/admin/vehicles"), "preconnect")
+
+	for _, name := range []string{"web/static/js/map.js", "web/static/js/trip_detail.js"} {
+		script, err := fs.ReadFile(files, name)
+		require.NoError(t, err)
+		assert.NotContains(t, string(script), "{z}", "%s takes its tiles from the shared setup", name)
+		assert.Contains(t, string(script), "VT.newMap(", name)
+	}
 }
 
 // TestShell_GlideOnlyOnTheLiveMap: the live map glides each vehicle's marker
@@ -265,7 +288,7 @@ func TestShell_FlashIsAToast(t *testing.T) {
 
 	failed := get("unassign_on_trip")
 	assert.Contains(t, failed, `<div class="toast" role="status" data-toast data-toast-stay>`, "a message that something did not go through stays until it is closed")
-	assert.Contains(t, failed, "/static/icons.svg#warning")
+	assert.Contains(t, failed, assetURL(t, "icons.svg")+"#warning")
 
 	assert.NotContains(t, get("no-such-code"), "data-toast")
 }

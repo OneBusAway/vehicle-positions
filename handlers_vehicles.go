@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -29,6 +30,19 @@ func validateVehicleID(id string) error {
 	return nil
 }
 
+// validateNewVehicleID is validateVehicleID for a vehicle being added. An id of
+// "." or ".." is refused too: a browser takes either out of a path, and so does
+// this server, so the vehicle's pages and API paths could not be reached.
+func validateNewVehicleID(id string) error {
+	if err := validateVehicleID(id); err != nil {
+		return err
+	}
+	if id == "." || id == ".." {
+		return errors.New("vehicle id must not be only dots")
+	}
+	return nil
+}
+
 type upsertVehicleRequest struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
@@ -36,13 +50,25 @@ type upsertVehicleRequest struct {
 }
 
 func (r *upsertVehicleRequest) validate() error {
-	if err := validateVehicleID(r.ID); err != nil {
+	if err := validateNewVehicleID(r.ID); err != nil {
 		return err
 	}
-	if len(r.Label) > maxFieldLength {
+	return validateVehicleText(r.Label, r.AgencyTag)
+}
+
+// validateVehicleText checks the text an admin gives a vehicle, for the API,
+// the vehicle form and the CSV import alike.
+func validateVehicleText(label, agencyTag string) error {
+	if err := validateStorable("label", label); err != nil {
+		return err
+	}
+	if err := validateStorable("agency_tag", agencyTag); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(label) > maxFieldLength {
 		return fmt.Errorf("label must be at most %d characters", maxFieldLength)
 	}
-	if len(r.AgencyTag) > maxFieldLength {
+	if utf8.RuneCountInString(agencyTag) > maxFieldLength {
 		return fmt.Errorf("agency_tag must be at most %d characters", maxFieldLength)
 	}
 	return nil
@@ -134,7 +160,9 @@ func handleUpsertVehicle(store VehicleManager) http.HandlerFunc {
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<10) // 1KB
+		// 8 KB holds the longest label and agency tag with every character
+		// escaped, up to 12 bytes each.
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
 		var req upsertVehicleRequest
 		decoder := json.NewDecoder(r.Body)

@@ -202,32 +202,15 @@ private struct RidersMap: View {
                 Self.disc(&layer, at: stop, radius: 4, .mapNextStop)
             }
         }
+        // A Canvas draws from the left whatever the layout direction, while
+        // the vehicle, the riders and the badge above it are placed from the
+        // leading edge. Right to left, the map turns with them, as the route
+        // line over the welcome does; it has no words to come out backwards.
+        .flipsForRightToLeftLayoutDirection(true)
     }
 
     private static func disc(_ context: inout GraphicsContext, at centre: CGPoint, radius: CGFloat, _ color: Color) {
         context.fill(Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius)), with: .color(color))
-    }
-}
-
-/// The picture's map, taken from the Tracking design. These are the only
-/// colours in the welcome that are not the app's own.
-private nonisolated struct MapColors {
-    let land: Color
-    let road: Color
-    let block: Color
-    let warmBlock: Color
-    let phoneBody: Color
-
-    init(dark: Bool) {
-        land = Self.hex(dark ? 0x3B4D63 : 0xF4F3EF)
-        road = Self.hex(dark ? 0x2F3D50 : 0xC3CBCF)
-        block = Self.hex(dark ? 0x4E6888 : 0xE6E6E4)
-        warmBlock = Self.hex(dark ? 0x566E8C : 0xF2ECDD)
-        phoneBody = Self.hex(dark ? 0x2C2C2E : 0xFFFFFF)
-    }
-
-    private static func hex(_ value: UInt32) -> Color {
-        Color(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
     }
 }
 

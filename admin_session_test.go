@@ -35,7 +35,7 @@ func TestSetSessionCookieAttributes(t *testing.T) {
 
 func TestRequireAdminPage(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	h := requireAdminPage(testSecret, newFakeRevocations())(next)
+	h := requireAdminPage(testSecret, newFakeRevocations(), false)(next)
 
 	cases := []struct {
 		name   string
@@ -111,7 +111,7 @@ func TestAdminCookiePath_RejectsRevokedToken(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/admin/dashboard", nil)
 	req.AddCookie(cookie)
 	w := httptest.NewRecorder()
-	requireAdminPage(testSecret, revocations)(next).ServeHTTP(w, req)
+	requireAdminPage(testSecret, revocations, false)(next).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusSeeOther, w.Code, "a revoked session cookie must not reach an admin page")
 	assert.Equal(t, loginLocation(http.MethodGet, "/admin/dashboard"), w.Header().Get("Location"))
@@ -131,7 +131,7 @@ func TestAdminCookiePath_CheckerErrorFailsClosed(t *testing.T) {
 	w := httptest.NewRecorder()
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	requireAdminPage(testSecret, revocations)(next).ServeHTTP(w, req)
+	requireAdminPage(testSecret, revocations, false)(next).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, loginLocation(http.MethodGet, "/admin/dashboard"), w.Header().Get("Location"))
@@ -145,7 +145,7 @@ func TestRevokeSessionCookie(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/admin/logout", nil)
 		req.AddCookie(cookie)
 
-		require.NoError(t, revokeSessionCookie(req, testSecret, revocations))
+		require.NoError(t, revokeSessionCookie(req, testSecret, revocations, false))
 
 		assert.Contains(t, revocations.revoked, jtiOf(t, cookie.Value))
 		assert.Equal(t, int64(9), revocations.lastUserID, "cookieFor issues tokens for user 9")
@@ -155,7 +155,7 @@ func TestRevokeSessionCookie(t *testing.T) {
 		revocations := newFakeRevocations()
 		req := httptest.NewRequest(http.MethodPost, "/admin/logout", nil)
 
-		assert.NoError(t, revokeSessionCookie(req, testSecret, revocations))
+		assert.NoError(t, revokeSessionCookie(req, testSecret, revocations, false))
 		assert.Zero(t, revocations.revokeCalls)
 	})
 
@@ -164,7 +164,7 @@ func TestRevokeSessionCookie(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/admin/logout", nil)
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "garbage"})
 
-		assert.NoError(t, revokeSessionCookie(req, testSecret, revocations),
+		assert.NoError(t, revokeSessionCookie(req, testSecret, revocations, false),
 			"a cookie that no longer validates is dead already, so the caller may clear it")
 		assert.Zero(t, revocations.revokeCalls, "a cookie that no longer validates has no jti to revoke")
 	})
@@ -176,7 +176,7 @@ func TestRevokeSessionCookie(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/admin/logout", nil)
 		req.AddCookie(cookie)
 
-		err := revokeSessionCookie(req, testSecret, revocations)
+		err := revokeSessionCookie(req, testSecret, revocations, false)
 
 		assert.ErrorIs(t, err, storeErr, "the token is still live, so the caller must keep the session")
 	})
@@ -196,7 +196,7 @@ func TestRevokeSessionCookie(t *testing.T) {
 			nil,
 		)
 		req.AddCookie(cookie)
-		err = revokeSessionCookie(req, testSecret, revocations)
+		err = revokeSessionCookie(req, testSecret, revocations, false)
 		require.NoError(t, err)
 		assert.Zero(t, revocations.revokeCalls)
 	})
@@ -213,7 +213,7 @@ func TestAdminCookiePath_RejectsDeactivatedAdmin(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/admin/dashboard", nil)
 	req.AddCookie(cookieFor(t, "admin"))
 	w := httptest.NewRecorder()
-	requireAdminPage(testSecret, revocations)(next).ServeHTTP(w, req)
+	requireAdminPage(testSecret, revocations, false)(next).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, loginLocation(http.MethodGet, "/admin/dashboard"), w.Header().Get("Location"))

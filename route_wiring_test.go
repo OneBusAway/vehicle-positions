@@ -97,7 +97,7 @@ func (n *noopStore) ListAssignmentsByVehicle(_ context.Context, _ string) ([]Ass
 func (n *noopStore) StartTrip(_ context.Context, _ int64, _, _, _ string) (*TripResponse, error) {
 	return nil, nil
 }
-func (n *noopStore) EndTrip(_ context.Context, _, _ int64) (string, error) {
+func (n *noopStore) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string, error) {
 	return "", nil
 }
 
@@ -127,6 +127,10 @@ func (n *noopStore) SetUserActiveAndRevokeSessions(_ context.Context, _ int64, _
 func (n *noopStore) SetUserPasswordAndRevokeSessions(_ context.Context, _ int64, _ string) error {
 	return nil
 }
+func (n *noopStore) GetUserCredentials(_ context.Context, _ int64) (string, string, error) {
+	return "", "", nil
+}
+func (n *noopStore) ChangeOwnPassword(_ context.Context, _ passwordChange) error { return nil }
 func (n *noopStore) CountUsersByRole(_ context.Context, _ string) (int, error) {
 	return 0, nil
 }
@@ -172,6 +176,13 @@ func (n *noopStore) ListAPIKeysPage(_ context.Context, _, _ int) ([]APIKey, erro
 func (n *noopStore) CountActiveAPIKeys(_ context.Context) (int, error) {
 	return 0, nil
 }
+func (n *noopStore) ListAuditEntries(_ context.Context, _ auditFilter) ([]auditEntry, error) {
+	return make([]auditEntry, 0), nil
+}
+func (n *noopStore) RecordSignIn(_ context.Context, _ *User) (time.Time, error) {
+	return time.Now(), nil
+}
+func (n *noopStore) NoteFailedSignIn(_ *User, _, _ string) {}
 func (n *noopStore) DeactivateAPIKey(_ context.Context, _ int64) error {
 	return nil
 }
@@ -184,8 +195,8 @@ func (n *noopStore) IsTokenRevoked(_ context.Context, _ string) (bool, error) {
 func (n *noopStore) IsUserActiveInRole(_ context.Context, _ int64, _ string, _ time.Time) (bool, error) {
 	return true, nil
 }
-func (n *noopStore) CreateRefreshToken(_ context.Context, _ string, _ int64, _ time.Time) error {
-	return nil
+func (n *noopStore) CreateRefreshToken(_ context.Context, _ string, _ *User, _ time.Time) (time.Time, error) {
+	return time.Now(), nil
 }
 
 // GetRefreshToken reports every token as unknown. That is the safe stub for
@@ -194,8 +205,8 @@ func (n *noopStore) CreateRefreshToken(_ context.Context, _ string, _ int64, _ t
 func (n *noopStore) GetRefreshToken(_ context.Context, _ string) (*RefreshToken, error) {
 	return nil, ErrRefreshTokenNotFound
 }
-func (n *noopStore) RotateRefreshToken(_ context.Context, _ int64, _ string, _ int64, _ time.Time) (bool, error) {
-	return false, nil
+func (n *noopStore) RotateRefreshToken(_ context.Context, _ int64, _ string, _ int64, _ time.Time) (time.Time, bool, error) {
+	return time.Time{}, false, nil
 }
 func (n *noopStore) DeleteRefreshTokensForUser(_ context.Context, _ int64) error {
 	return nil
@@ -270,6 +281,7 @@ var adminRoutes = []struct {
 	{"GET", "/api/v1/admin/api-keys"},
 	{"POST", "/api/v1/admin/api-keys"},
 	{"DELETE", "/api/v1/admin/api-keys/1"},
+	{"GET", "/api/v1/admin/audit"},
 }
 
 // TestAdminRoutes_DriverTokenRejected verifies that every /api/v1/admin/* route
@@ -475,6 +487,7 @@ func TestAdminPageRoutes_Wiring(t *testing.T) {
 		{"GET", "/admin/api-keys"},
 		{"POST", "/admin/api-keys"},
 		{"POST", "/admin/api-keys/1/deactivate"},
+		{"GET", "/admin/audit"},
 	}
 
 	for _, tc := range tests {

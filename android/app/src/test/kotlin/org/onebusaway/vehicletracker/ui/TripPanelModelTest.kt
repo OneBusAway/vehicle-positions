@@ -130,12 +130,16 @@ class TripPanelModelTest {
         assertEquals(Reporting.STOPPED, reporting(TrackingProblem.AUTH_EXPIRED))
         // Refused reports reach no rider either, until dispatch fixes the vehicle or the trip.
         assertEquals(Reporting.NOT_REPORTING, reporting(TrackingProblem.REPORTS_REFUSED))
+        // And so do the reports the server fails on.
+        assertEquals(Reporting.NOT_REPORTING, reporting(TrackingProblem.SERVER_ERROR))
         assertFalse(Reporting.REPORTING.isProblem)
         assertTrue(Reporting.entries.filter { it != Reporting.REPORTING }.all { it.isProblem })
     }
 
     @Test fun `the street map row says where the file stands, and is hidden with no map`() {
         assertNull(streetMap(MapFileState.None))
+        assertNull("the driver deleted it", streetMap(MapFileState.Deleted))
+        assertEquals("an update on its way", StreetMap.Ready, streetMap(MapFileState.Ready(File("map.pmtiles"), update = MapFileState.Downloading(1, 100))))
         assertEquals(StreetMap.Ready, streetMap(MapFileState.Ready(File("map.pmtiles"))))
         assertEquals(StreetMap.Downloading(42), streetMap(MapFileState.Downloading(bytes = 42, total = 100)))
         assertEquals(StreetMap.NotDownloaded, streetMap(MapFileState.Failed(MapFailure.NETWORK)))

@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.onebusaway.vehicletracker.R
-import org.onebusaway.vehicletracker.ui.account.AccountMenu
+import org.onebusaway.vehicletracker.ui.account.AccountButton
 import org.onebusaway.vehicletracker.ui.components.DelayedSpinner
 import org.onebusaway.vehicletracker.ui.components.EmptyState
 import org.onebusaway.vehicletracker.ui.components.FirstStepHeader
@@ -55,14 +55,14 @@ private val TileGap = 12.dp
 /**
  * [onVehicleSelected] is a tap on a tile. [onOnlyVehicle] is the vehicle of a driver with one assignment, once the
  * assignments load; the caller decides whether to skip ahead with it. [onSessionEnded] is the server having ended the
- * session, and [onSignedOut] the driver having signed out.
+ * session, and [onSignIn] a tap on Sign in once the phone has ended a viewer's.
  */
 @Composable
 fun VehicleScreen(
     onVehicleSelected: (String) -> Unit,
     onOnlyVehicle: (String) -> Unit,
     onSessionEnded: () -> Unit,
-    onSignedOut: () -> Unit,
+    onSignIn: () -> Unit,
     viewModel: VehicleViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -82,7 +82,8 @@ fun VehicleScreen(
         onToggleFavorite = viewModel::onToggleFavorite,
         onRetry = viewModel::retry,
         onSessionEnded = onSessionEnded,
-        account = { AccountMenu(onSignedOut) },
+        onSignIn = onSignIn,
+        account = { AccountButton() },
     )
 }
 
@@ -99,6 +100,7 @@ fun VehicleScreenContent(
     onToggleFavorite: (String) -> Unit,
     onRetry: () -> Unit,
     onSessionEnded: () -> Unit,
+    onSignIn: () -> Unit,
     account: @Composable () -> Unit,
 ) {
     val sessionEnded = state is VehiclesUiState.SessionEnded
@@ -106,9 +108,10 @@ fun VehicleScreenContent(
 
     val gridState = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
-        FirstStepHeader(account)
+        // A viewer's session has ended: no one is signed in to show or sign out.
+        FirstStepHeader { if (state !is VehiclesUiState.ViewerAccount) account() }
         ScrolledUnderDivider({ gridState.canScrollBackward })
-        BusGrid(state, gridState, onVehicleClick, onQueryChange, onToggleFavorite, onRetry)
+        BusGrid(state, gridState, onVehicleClick, onQueryChange, onToggleFavorite, onRetry, onSignIn)
     }
 }
 
@@ -120,6 +123,7 @@ private fun BusGrid(
     onQueryChange: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onRetry: () -> Unit,
+    onSignIn: () -> Unit,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -145,6 +149,15 @@ private fun BusGrid(
                     body = stringResource(R.string.vehicles_error_detail),
                     action = stringResource(R.string.vehicles_retry_button),
                     onAction = onRetry,
+                )
+            }
+            is VehiclesUiState.ViewerAccount -> fullWidth("empty") {
+                EmptyState(
+                    icon = R.drawable.ic_account_circle,
+                    title = stringResource(R.string.vehicles_viewer_title),
+                    body = stringResource(R.string.vehicles_viewer_detail),
+                    action = stringResource(R.string.login_button),
+                    onAction = onSignIn,
                 )
             }
         }

@@ -63,14 +63,17 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.onebusaway.vehicletracker.R
-import org.onebusaway.vehicletracker.ui.account.AccountMenu
+import org.onebusaway.vehicletracker.ui.account.AccountButton
 import org.onebusaway.vehicletracker.ui.components.AttentionBanner
 import org.onebusaway.vehicletracker.ui.components.DelayedSpinner
 import org.onebusaway.vehicletracker.ui.components.EmptyState
 import org.onebusaway.vehicletracker.ui.components.ScrolledUnderDivider
 import org.onebusaway.vehicletracker.ui.components.SetupHeader
 import org.onebusaway.vehicletracker.ui.isolated
+import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeHost
+import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeViewModel
 import org.onebusaway.vehicletracker.ui.permissions.PreflightContent
+import org.onebusaway.vehicletracker.ui.permissions.rememberLocationNotice
 import org.onebusaway.vehicletracker.ui.permissions.rememberPermissionFlow
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
 import org.onebusaway.vehicletracker.ui.theme.AppMotion
@@ -86,12 +89,12 @@ import java.time.format.DateTimeFormatter
 
 private val TagShape = RoundedCornerShape(8.dp)
 
-/** Sign out waits while a start is in flight, which it would leave started for nobody, as iOS's menu does. */
+/** Sign out, and so Settings, waits while a start is in flight, which it would leave started for nobody, as on iOS. */
 internal fun canSignOut(state: RunsUiState): Boolean = state !is RunsUiState.Loaded || !state.starting
 
 /**
  * [onBusClick] is null when the bus step was skipped: there is no bus step to go back to. [onSessionEnded] is the server
- * having ended the session, and [onSignedOut] the driver having signed out.
+ * having ended the session.
  */
 @Composable
 fun RunsScreen(
@@ -102,9 +105,9 @@ fun RunsScreen(
     onChangeBus: () -> Unit,
     onChooseAnotherRoute: () -> Unit,
     onSessionEnded: () -> Unit,
-    onSignedOut: () -> Unit,
     viewModel: RunsViewModel = hiltViewModel(),
     tipViewModel: RunBoardTipViewModel = hiltViewModel(),
+    noticeViewModel: LocationNoticeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalLocale.current.platformLocale
@@ -128,8 +131,10 @@ fun RunsScreen(
     // The permission sequence has no argument to carry the confirmed run through, so the run waits
     // here until it comes back ready. Try again on a refused start reuses it without asking again.
     var pendingRunId by rememberSaveable { mutableStateOf<String?>(null) }
+    val notice = rememberLocationNotice(noticeViewModel)
     val permissionFlow = rememberPermissionFlow(
         onReady = { pendingRunId?.let(viewModel::onStartRun) },
+        noticeAgreed = notice.agreed,
     )
     BackHandler(enabled = permissionFlow.visible) { permissionFlow.cancel() }
     // Its state is kept here, and only the tip reads it, so the board under it is never recomposed for it.
@@ -159,7 +164,7 @@ fun RunsScreen(
                 onChangeBus = onChangeBus,
                 onChooseAnotherRoute = onChooseAnotherRoute,
                 onSessionEnded = onSessionEnded,
-                account = { AccountMenu(onSignedOut, enabled = canSignOut(state)) },
+                account = { AccountButton(enabled = canSignOut(state)) },
                 tip = runTip,
             )
         }
@@ -177,14 +182,22 @@ fun RunsScreen(
             )
         }
         AnimatedVisibility(visible = permissionFlow.visible, enter = fadeThroughIn(), exit = fadeThroughOut()) {
-            PreflightContent(
-                vehicleId = viewModel.vehicleId,
-                rows = permissionFlow.checklist,
-                canContinue = permissionFlow.canContinue,
-                onBack = permissionFlow::cancel,
-                onContinue = permissionFlow::onContinue,
-                onRowAction = permissionFlow::onRowAction,
-            )
+            // Over the checklist, before Android asks for location.
+            LocationNoticeHost(
+                visible = permissionFlow.showsNotice(notice.agreed),
+                server = notice.server,
+                onAgree = notice.agree,
+                onNotNow = permissionFlow::declineNotice,
+            ) {
+                PreflightContent(
+                    vehicleId = viewModel.vehicleId,
+                    rows = permissionFlow.checklist,
+                    canContinue = permissionFlow.canContinue,
+                    onBack = permissionFlow::cancel,
+                    onContinue = permissionFlow::onContinue,
+                    onRowAction = permissionFlow::onRowAction,
+                )
+            }
         }
         TipHost(
             tip = runTip,

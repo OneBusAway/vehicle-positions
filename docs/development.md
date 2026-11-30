@@ -147,6 +147,70 @@ pinned version, so if you bump `TAILWIND_VERSION` in the `Makefile`, also
 bump the version CI downloads in `.github/workflows/ci.yml` and re-run `make
 css` to regenerate the checked-in output.
 
+A template names a file under `web/static` as `{{asset "js/app.js"}}`, not by
+its `/static/...` address. `asset` gives an address with a hash of all the
+static files in it, which a browser keeps without asking again; the hash
+changes when any file does, so nobody is left with an old copy. The plain
+`/static/...` address still works, but the browser checks it with the server
+on every page. In a script, `VT.icon(name)` gives an icon's address.
+`TestStaticAssets_NothingNamesAFileByABareAddress` fails on a bare address in
+a template or script, and a new file under `web/static` needs a line in
+`TestStaticAssets_FileBudgets`.
+
+Chrome and Edge fetch an admin page while the pointer rests on its link, from
+a rule the shell's script puts in the page, so a `GET` under `/admin/` can
+arrive before anyone has asked for the page, marked `Sec-Purpose: prefetch`.
+A page must be safe to fetch that way: it changes nothing, and anything
+meant to be seen once, like the message after a form, is left for the visit
+that is shown (`fetchedAhead` in `admin_session.go`). A download under
+`/admin/` is not a page, and the rule has to leave it out:
+`TestShell_FetchesPagesAheadButNotDownloads` fails on a new one until it does.
+
+Motion in the admin takes its time and its curve from a short scale at the
+top of `web/styles/input.css`: `--t-hover` for a hover or a press,
+`--t-state` for a chip or a toggle, `--t-enter` and `--t-exit` for something
+coming in or going out, `--t-page` for a page change and `--t-move` for
+something that turns or lands, with `--ease-enter`, `--ease-exit` and
+`--spring` for the curves. Use these, not a time written out, and animate
+only `transform`, `opacity` or a colour:
+`TestMotion_EveryTransitionIsOnTheScale` and
+`TestMotion_NothingElseAnimatesLayout` fail otherwise. An entrance or an exit
+goes inside the `prefers-reduced-motion: no-preference` block, so someone who
+asked their computer for less motion sees the change without the travel. To
+have something fade out, hide it with the `hidden` attribute and give it the
+exit transition, as `.toast` has; taking it out of the page leaves nothing to
+fade. Bring it in with a transition from `@starting-style` too, not with
+keyframes: Chrome starts no transition on a property that a keyframe
+animation has been holding, so it would vanish when closed
+(`TestMotion_NothingThatLeavesIsHeldByKeyframes`).
+
+A row in a list can travel to the heading of the page it opens, and back on
+Back. Mark what travels with `data-travel="subject"`, inside the same `<tr>`
+as the row's `a.row-link`, and mark the same thing on the page it opens with
+`data-landing="subject"`. `mark` is a second name, used for a trip's route.
+`web/static/js/early.js` gives the row the name for the page change, and
+`TestTravel_ARowAndItsPageMarkTheSameThing` renders both pages and fails when
+they disagree. `early.js` is the one script in the head, because it has to
+run before a page is first drawn. Keep it small, and put anything that can
+wait in `app.js`.
+
+A page a tab has shown before arrives without its entrances: `early.js` marks
+it (`html[data-seen]`) from the list `app.js` keeps in `sessionStorage`. An
+entrance added to the stylesheet belongs in that rule too, unless it marks
+something that just happened, and `TestTravel_APageShownBeforeHasNoEntrances`
+fails until it is one or the other.
+
+The live map and a trip's map are both made by `VT.newMap` in
+`web/static/js/maps.js`, which sets up their tiles and how the wheel zooms
+them, and a map moves to a new view with `VT.fly`. A flight asks the tile
+server only for the view it lands on. Leaflet cannot be told to do that, so
+`VT.fly` works the tile layer's internals, for the Leaflet in
+`web/static/vendor/`. After changing that Leaflet, open the live map with the
+browser's network panel showing, pick a vehicle from a wide view, and check
+that every tile asked for is of the level the map lands on. With a Leaflet
+that lacks those internals the flight is Leaflet's own, which asks for every
+level it crosses.
+
 Running behind a reverse proxy locally (rare, but if you're testing that
 path)? Set `TRUST_PROXY_HEADERS=true` so client-IP-based rate limiting and
 the session cookie's `Secure` flag look at `X-Forwarded-For` /
@@ -163,7 +227,8 @@ make test
 Notes:
 
 - most tests are unit tests and run without external services
-- DB integration tests in `store_test.go` require `DATABASE_URL` and are skipped when it is not set
+- DB integration tests, in `store_test.go` and many other `_test.go` files, require `DATABASE_URL` and are skipped when it is not set; on CI (`CI=true`) they fail instead, so they cannot pass without running
+- the `TestMigration_*UpAndDown` tests each create and drop a database of their own, so the `DATABASE_URL` login needs the `CREATEDB` privilege (the docker compose `postgres` user is a superuser, so it has it); without it they fail with `permission denied to create database` rather than skip
 
 ## Validating the Feed with gtfs-realtime-validator
 

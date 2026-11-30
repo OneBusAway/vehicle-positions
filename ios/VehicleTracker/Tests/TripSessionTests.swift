@@ -161,6 +161,32 @@ import VehiclePositionsKit
         #expect(s.settings.recentVehicleIDs == ["bus-1"])
     }
 
+    /// So does the theme.
+    @Test func signOutKeepsTheTheme() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        s.settings.theme = .dark
+
+        await s.signOut()
+        #expect(s.phase == .signedOut)
+        #expect(s.settings.theme == .dark)
+    }
+
+    /// And what Tracking does during a trip.
+    @Test func signOutKeepsTheTripSettings() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        s.settings.screenOn = .always
+        s.settings.mapUp = .north
+        s.settings.vibratesOnProblem = false
+
+        await s.signOut()
+        #expect(s.phase == .signedOut)
+        #expect(s.settings.screenOn == .always)
+        #expect(s.settings.mapUp == .north)
+        #expect(!s.settings.vibratesOnProblem)
+    }
+
     @Test func startFailureReturnsToIdle() async throws {
         api.startError = APIError.status(409, message: "driver already has an active trip")
         let s = session()
@@ -666,7 +692,8 @@ import VehiclePositionsKit
         s.settings.email = "b@test.com"
 
         s.endLocally()
-        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 42, driverEmail: "a@test.com", serverURL: server.absoluteString)])
+        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 42, driverEmail: "a@test.com", serverURL: server.absoluteString,
+                                                               endedAt: clock.now)])
         #expect(try store.load() == nil)
         #expect(s.phase == .idle)
         #expect(api.ends.isEmpty, "ending locally does not call the server")
@@ -762,6 +789,40 @@ import VehiclePositionsKit
         #expect(s.activeTrip?.serverTripID == 42)
     }
 
+    /// The server lists a trip ended on this phone alone only once it hears
+    /// the end, so My trips' first page sends it first (#706). The next page
+    /// doesn't: a pull to refresh or Try again asks for the first again.
+    @Test func myTripsSendsTheEndsKeptOnThisPhoneBeforeItsFirstPage() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+        s.endLocally()
+
+        _ = try await s.myTrips(limit: 50, offset: 0)
+        #expect(Array(api.calls.suffix(2)) == ["end 42", "trips 0"])
+        #expect(try store.loadPendingEnds().isEmpty)
+
+        try store.savePendingEnds([PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)])
+        _ = try await s.myTrips(limit: 50, offset: 50)
+        #expect(api.calls.last == "trips 50")
+        #expect(api.ends == [42], "the next page sends nothing")
+    }
+
+    /// An end that can't be sent waits for the next start or sign-out, as
+    /// before, and the list loads anyway.
+    @Test func aKeptEndThatCannotBeSentStillLetsMyTripsLoad() async throws {
+        let owed = PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        try store.savePendingEnds([owed])
+        api.endError = APIError.transport("offline")
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+
+        let page = try await s.myTrips(limit: 50, offset: 0)
+        #expect(page.trips.isEmpty)
+        #expect(api.ends == [7])
+        #expect(try store.loadPendingEnds() == [owed], "kept for the next start")
+    }
+
     /// A trip ended locally twice (its record outlived the first time, as it
     /// does if clearing it fails) is still one pending end.
     @Test func endingTheSameTripLocallyTwiceRemembersItOnce() throws {
@@ -772,7 +833,8 @@ import VehiclePositionsKit
         #expect(second.phase == .paused(active))
 
         second.endLocally()
-        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)])
+        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString,
+                                                               endedAt: clock.now)])
     }
 
     /// The driver asked to stop; a disk that cannot hold the pending end does
@@ -814,7 +876,7 @@ import VehiclePositionsKit
 
         s.endLocally()
         #expect(try store.loadPendingEnds() == [
-            elsewhere, PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString),
+            elsewhere, PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString, endedAt: clock.now),
         ])
     }
 
@@ -1473,6 +1535,122 @@ import VehiclePositionsKit
         form.failed(try #require(error), server: server.absoluteString)
         #expect(form.failure == .serverError)
     }
+
+    // MARK: A viewer's account
+
+    /// The server signs a viewer in for its admin site but refuses it every
+    /// driver call, so the phone keeps nothing of the sign-in: no token, no
+    /// settings, and the trip stored for another server stays. No logout
+    /// either, which would end the viewer's other sessions.
+    @Test func aViewersSignInIsRefusedAndNothingOnThePhoneChanges() async throws {
+        try store.save(trip(on: tripServer))
+        defaults.set(tripServer.absoluteString, forKey: "serverURL")
+        defaults.set("d@test.com", forKey: "email")
+        api.tokens = AuthTokens(accessToken: fakeJWT(role: "viewer"), refreshToken: "refresh-1", expiresIn: 900)
+        let s = session()
+
+        let error = await #expect(throws: TripSessionError.self) {
+            try await s.signIn(serverURL: server, email: "v@test.com", password: "pw")
+        }
+        #expect(error == .viewerAccount)
+        #expect(api.logins.count == 1)
+        #expect(try tokens.load() == nil, "no token is saved")
+        #expect(try store.load() == trip(on: tripServer), "the trip stored for another server stays")
+        #expect(s.settings.serverURLString == tripServer.absoluteString)
+        #expect(s.settings.email == "d@test.com")
+        #expect(s.phase == .signedOut)
+        #expect(api.logouts == 0)
+
+        var form = SignInForm()
+        form.failed(try #require(error), server: server.absoluteString)
+        #expect(form.failure == .viewerAccount)
+    }
+
+    @Test(arguments: ["driver", "admin"])
+    func aDriversOrAnAdminsSignInIsKept(role: String) async throws {
+        api.tokens = AuthTokens(accessToken: fakeJWT(role: role), refreshToken: "refresh-1", expiresIn: 900)
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        #expect(s.phase == .idle)
+        #expect(try tokens.load()?.token == fakeJWT(role: role))
+    }
+
+    /// A viewer's session already on the phone: signed in before this build,
+    /// or a driver's account made a viewer since. The vehicle list's 403
+    /// ends it on the phone with no logout, keeping the server and the email,
+    /// and the pickers stay up to say why until the driver goes on to Sign in.
+    @Test func aViewersVehicleListEndsTheSessionAndThePickersSayWhy() async throws {
+        try tokens.save(StoredToken(token: fakeJWT(role: "viewer"), issuedAt: clock.now.addingTimeInterval(-60)))
+        defaults.set(server.absoluteString, forKey: "serverURL")
+        defaults.set("d@test.com", forKey: "email")
+        let s = session()
+        try #require(s.phase == .idle)
+        api.vehiclesError = APIError.status(403, message: "forbidden")
+
+        let error = await #expect(throws: TripSessionError.self) { try await s.loadVehicles() }
+        #expect(error == .viewerAccount)
+        #expect(try tokens.load() == nil)
+        #expect(s.phase == .signedOut)
+        #expect(s.viewerSignedOut)
+        #expect(s.settings.signInServerURL == server)
+        #expect(s.settings.email == "d@test.com")
+        #expect(RootScreen.next(phase: s.phase, showing: .pickers, welcomeSeen: true, viewerSignedOut: s.viewerSignedOut) == .pickers)
+        #expect(s.handleIfUnauthorized(try #require(error)), "the screens show no failure of their own")
+        await Task.yield()
+        #expect(api.logouts == 0)
+
+        s.showSignIn()
+        #expect(!s.viewerSignedOut)
+        #expect(RootScreen.next(phase: s.phase, showing: .pickers, welcomeSeen: true, viewerSignedOut: s.viewerSignedOut) == .signIn)
+    }
+
+    /// Only the token tells a viewer's 403 from any other. A driver's 403, a
+    /// token with no role, or a viewer's 500 reads as before, and the
+    /// session stays.
+    @Test(arguments: [(fakeJWT(role: "driver"), 403), ("jwt", 403), (fakeJWT(role: "viewer"), 500)])
+    func onlyAViewersTokenMakesTheVehicleListsRefusalAViewers(token: String, code: Int) async throws {
+        try tokens.save(StoredToken(token: token, issuedAt: clock.now.addingTimeInterval(-60)))
+        defaults.set(server.absoluteString, forKey: "serverURL")
+        let s = session()
+        api.vehiclesError = APIError.status(code, message: "")
+
+        await #expect(throws: APIError.status(code, message: "")) { try await s.loadVehicles() }
+        #expect(s.phase == .idle)
+        #expect(!s.viewerSignedOut)
+        #expect(try tokens.load()?.token == token)
+    }
+
+    /// Leaving My trips mid-load cancels the load, and the request then
+    /// fails: only a load that failed on its own is logged as an error.
+    @Test func aMyTripsLoadCancelledByLeavingThePageIsNotLoggedAsAnError() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        let cancelled = UUID().uuidString
+        let failed = UUID().uuidString
+        api.myTripsAnswers = [.failure(Described(cancelled)), .failure(Described(failed))]
+
+        let left = Task { try await s.myTrips(limit: 50, offset: 0) }
+        left.cancel()
+        _ = await left.result
+        await #expect(throws: Described(failed)) { try await s.myTrips(limit: 50, offset: 0) }
+
+        // The log hands a line back a moment after it is written, and the
+        // cancelled load's would come before the failed one's.
+        var lines: [LoggedError] = []
+        for _ in 0..<30 {
+            lines = try #require(DiagnosticsFile.recentErrors(limit: .max))
+            if lines.contains(where: { $0.pieces.contains(.shown(failed)) }) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(lines.contains { $0.pieces.contains(.shown(failed)) })
+        #expect(!lines.contains { $0.pieces.contains(.shown(cancelled)) })
+    }
+}
+
+/// An error that describes itself in the log as just its words.
+nonisolated struct Described: Error, Equatable, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
 }
 
 /// Keeps the token in memory and notes, at each save, the trip stored then.
@@ -1548,6 +1726,7 @@ nonisolated final class UnclearableTripStore: ActiveTripStoring, @unchecked Send
         #expect(!TripSessionError.busy.opensSettings)
         #expect(!TripSessionError.previousTripNotEnded.opensSettings)
         #expect(!TripSessionError.locationNotAsked.opensSettings, "nothing in Settings is off")
+        #expect(!TripSessionError.viewerAccount.opensSettings)
     }
 
     @Test func eachLocationRefusalSaysWhatToChange() {

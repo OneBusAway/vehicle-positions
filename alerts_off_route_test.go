@@ -579,7 +579,7 @@ func TestAlerts_OffRouteFromStore(t *testing.T) {
 	assert.Equal(t, trip.ID, got[0].Trip.ID)
 	assert.Equal(t, firstOff.UTC(), got[0].Since)
 
-	_, err = store.EndTrip(ctx, trip.ID, userID)
+	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
 	got, err = w.list(ctx, lastOff)
 	require.NoError(t, err)

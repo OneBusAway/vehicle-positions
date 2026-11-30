@@ -11,9 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -99,9 +97,22 @@ class SessionStoreTest {
         val store = EncryptedSessionStore(newDataStore(), FakeCryptor())
         store.saveLogin(SERVER, EMAIL, TOKENS)
 
-        store.dropRefreshToken()
+        store.dropRefreshToken(spent = REFRESH_TOKEN)
 
         assertEquals(SIGNED_IN.copy(refreshToken = null), store.session.first())
+    }
+
+    // A refused refresh drops the token it spent. A sign-in saved since is another session, with its own.
+    @Test fun `a new sign-in's refresh token survives dropping the old one`() = runTest {
+        val store = EncryptedSessionStore(newDataStore(), FakeCryptor())
+        store.saveLogin(SERVER, EMAIL, TOKENS)
+        val next = IssuedTokens("b1", "rb1", ISSUED_AT + 2000, ISSUED_AT + 1100)
+        store.saveLogin(SERVER, "next@example.com", next)
+
+        store.dropRefreshToken(spent = REFRESH_TOKEN)
+
+        assertEquals("rb1", store.session.first().refreshToken)
+        assertEquals("b1", store.session.first().token)
     }
 
     @Test fun `clearing the token removes both tokens and their times, and keeps the server url and the email`() = runTest {
@@ -402,13 +413,6 @@ class SessionStoreTest {
         assertNull(Session(SERVER, TOKEN, ISSUED_AT).refreshDueAtEpochSec)
     }
 
-    /** Stands in for storage that cannot be read at all, so the failure paths are reachable. */
-    private class FailingDataStore(private val failure: Throwable) : DataStore<Preferences> {
-        override val data: Flow<Preferences> = flow { throw failure }
-        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
-            throw failure
-    }
-
     private companion object {
         const val SERVER = "https://transit.example.org/"
         const val EMAIL = "maria@metro.example"
@@ -446,5 +450,23 @@ class SessionStoreTest {
         assertNull(jwtSubject("e30.!!!.sig"))
         assertNull(jwtSubject("e30.WzFd.sig")) // [1]: JSON, but not an object
         assertNull(jwtSubject(noSub))
+    }
+
+    @Test fun `a viewer is told by the role in the server's token`() {
+        assertTrue(isViewerToken(jwtFor("3", role = "viewer")))
+        assertFalse(isViewerToken(jwtFor("2", role = "driver")))
+        assertFalse("the driver API admits an admin", isViewerToken(jwtFor("1", role = "admin")))
+        assertTrue(Session("http://localhost/", jwtFor("3", role = "viewer"), 0L).isViewer)
+        assertFalse(Session("http://localhost/", jwtFor("2"), 0L).isViewer)
+        assertFalse(Session("http://localhost/", null, null).isViewer)
+    }
+
+    @Test fun `a token with no readable role is not a viewer's`() {
+        val noRole = "e30." + Base64.getUrlEncoder().withoutPadding().encodeToString("""{"sub":"1"}""".toByteArray()) + ".sig"
+        val roleNotText = "e30." + Base64.getUrlEncoder().withoutPadding().encodeToString("""{"role":["viewer"]}""".toByteArray()) + ".sig"
+        assertFalse(isViewerToken("jwt"))
+        assertFalse(isViewerToken("e30.!!!.sig"))
+        assertFalse(isViewerToken(noRole))
+        assertFalse(isViewerToken(roleNotText))
     }
 }

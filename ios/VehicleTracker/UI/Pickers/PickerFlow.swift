@@ -1,24 +1,37 @@
 import SwiftUI
 
 /// Vehicle → route → trip. One navigation stack whose path the vehicle
-/// screen can push onto when there is only one vehicle to choose. Help goes
-/// on top of whichever step the account menu opened it from.
+/// screen can push onto when there is only one vehicle to choose. Settings
+/// goes on top of whichever step the account button opened it from, and
+/// Permission check, During a trip, My trips, Change password, Help, Privacy
+/// and Licenses on top of Settings, and a license on top of Licenses.
 enum PickerRoute: Hashable {
     case routes(Vehicle)
     case trips(Vehicle, RouteInfo)
+    case settings
+    case permissionCheck
+    case tripSettings
     case help
+    case privacy
+    case licenses
+    case license(License)
+    case myTrips
+    case changePassword
 }
 
 struct PickerFlow: View {
+    @Environment(TripSession.self) private var session
     @State private var path: [PickerRoute] = []
     /// Bumped by Change vehicle on a refused start, so the vehicle screen
     /// loads again as the path empties onto it: a 403 means the driver's
     /// vehicles changed after that screen loaded. Back leaves it as it was.
     @State private var vehicleReload = 0
+    /// Change password went through, and back on Settings an alert says so.
+    @State private var passwordChanged = false
 
-    /// The account menu's Help, on whichever step it is opened from.
-    private var openHelp: OpenHelpAction {
-        OpenHelpAction { path.append(.help) }
+    /// The account button's Settings, on whichever step it is opened from.
+    private var showSettings: ShowSettingsAction {
+        ShowSettingsAction { path.append(.settings) }
     }
 
     var body: some View {
@@ -31,14 +44,38 @@ struct PickerFlow: View {
                             RoutesView(vehicle: vehicle)
                         case .trips(let vehicle, let route):
                             TripsView(vehicle: vehicle, route: route, path: $path, vehicleReload: $vehicleReload)
+                        case .settings:
+                            SettingsView(access: session.locationAccess) { path.append(.permissionCheck) }
+                        case .permissionCheck:
+                            PermissionCheckView(access: session.locationAccess)
+                        case .tripSettings:
+                            TripSettingsView()
                         case .help:
                             HelpView()
+                        case .privacy:
+                            PrivacyView()
+                        case .licenses:
+                            LicensesView()
+                        case .license(let license):
+                            LicenseView(license: license)
+                        case .myTrips:
+                            MyTripsView()
+                        case .changePassword:
+                            ChangePasswordView {
+                                path.removeLast()
+                                passwordChanged = true
+                            }
                         }
                     }
                     // A pushed step is not inside the first one: each needs it.
-                    .environment(\.openHelp, openHelp)
+                    .environment(\.showSettings, showSettings)
                 }
-                .environment(\.openHelp, openHelp)
+                .environment(\.showSettings, showSettings)
+        }
+        // With no button of its own, the alert has iOS's OK.
+        .alert(ChangePasswordText.changed, isPresented: $passwordChanged) {
+        } message: {
+            Text(ChangePasswordText.changedDetail)
         }
         .modifier(PickersTipHost())
     }

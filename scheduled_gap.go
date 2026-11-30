@@ -21,12 +21,15 @@ const frequentSpacing = 12 * time.Minute
 // that trip's runs reach the stop, and its timetable where it runs every
 // frequentSpacing or more often.
 type stopSchedule struct {
-	trips [][]stopWindow
+	trips []windowSet
 	// timetable is a window for each two departures in a row of the
 	// timetable no more than frequentSpacing apart, and timetabled those
 	// departures, both in time order.
 	timetable  []stopWindow
 	timetabled []time.Time
+	// timetableRuns are the runs of the timetable's windows, as runsOf lays
+	// them out.
+	timetableRuns []stopRun
 }
 
 // stopWindow is a frequencies.txt row as it reaches a stop, or a frequent
@@ -35,6 +38,67 @@ type stopSchedule struct {
 type stopWindow struct {
 	from, to time.Time
 	headway  time.Duration
+}
+
+// stopRun is the run of windows one of a set's windows is part of: it and
+// those before and after it in an unbroken chain, each ending as the next
+// begins, as a trip's rows and the timetable's spacings can. began is when
+// the run's first window begins, and last is the index of its last window in
+// the set.
+type stopRun struct {
+	began time.Time
+	last  int
+}
+
+// windowSet is a set of windows whose rates add at the stop, a trip's or the
+// timetable's, with the run of each: runs[k] is the run of windows[k].
+type windowSet struct {
+	windows []stopWindow
+	runs    []stopRun
+}
+
+// runsOf lays out the run of each of a set's windows once, so takenOver can
+// look them up for every passing it judges. Where two windows end, or begin,
+// at the same time, the first of them in the set is the link. A window that
+// ends as it begins is no link, or a run could chain to itself.
+func runsOf(windows []stopWindow) []stopRun {
+	ending := make(map[int64]int, len(windows))
+	starting := make(map[int64]int, len(windows))
+	for k, w := range windows {
+		if !w.from.Before(w.to) {
+			continue
+		}
+		if _, ok := ending[w.to.UnixNano()]; !ok {
+			ending[w.to.UnixNano()] = k
+		}
+		if _, ok := starting[w.from.UnixNano()]; !ok {
+			starting[w.from.UnixNano()] = k
+		}
+	}
+	runs := make([]stopRun, len(windows))
+	order := make([]int, len(windows))
+	for k := range order {
+		order[k] = k
+	}
+	// The window before one begins before it, so in order of start each
+	// run's start is laid out before the windows that carry it on.
+	slices.SortFunc(order, func(a, b int) int { return windows[a].from.Compare(windows[b].from) })
+	for _, k := range order {
+		runs[k].began = windows[k].from
+		if before, ok := ending[windows[k].from.UnixNano()]; ok {
+			runs[k].began = runs[before].began
+		}
+	}
+	// The window after one ends after it, so from the latest end each run's
+	// last window is laid out before the windows that lead to it.
+	slices.SortFunc(order, func(a, b int) int { return windows[b].to.Compare(windows[a].to) })
+	for _, k := range order {
+		runs[k].last = k
+		if after, ok := starting[windows[k].to.UnixNano()]; ok {
+			runs[k].last = runs[after].last
+		}
+	}
+	return runs
 }
 
 // timeSpan is from up to but not including to.
@@ -82,7 +146,7 @@ func (s *stopSchedule) addTrip(rows []rider.Frequency, dayStart time.Time, offse
 		}
 		windows = append(windows, stopWindow{from: dayStart.Add(row.StartTime + offset), to: dayStart.Add(row.EndTime + offset), headway: row.Headway})
 	}
-	s.trips = append(s.trips, windows)
+	s.trips = append(s.trips, windowSet{windows, runsOf(windows)})
 }
 
 // setTimetable sets the stop's timetable: when the direction's timetabled
@@ -123,6 +187,7 @@ func (s *stopSchedule) setTimetable(departures []time.Time) {
 		}
 		s.timetable = append(s.timetable, w)
 	}
+	s.timetableRuns = runsOf(s.timetable)
 }
 
 // timetabledAt reports whether a timetabled trip due to leave the stop at at
@@ -135,8 +200,8 @@ func (s *stopSchedule) timetabledAt(at time.Time) bool {
 
 // due are the sets of windows whose rates add at the stop: each trip's, and
 // the timetable's.
-func (s *stopSchedule) due() [][]stopWindow {
-	return append(slices.Clip(s.trips), s.timetable)
+func (s *stopSchedule) due() []windowSet {
+	return append(slices.Clip(s.trips), windowSet{s.timetable, s.timetableRuns})
 }
 
 // stretches are the spans of scheduled service at the stop, in time order:
@@ -146,8 +211,8 @@ func (s *stopSchedule) due() [][]stopWindow {
 // morning's last.
 func (s *stopSchedule) stretches() []timeSpan {
 	var spans []timeSpan
-	for _, windows := range s.due() {
-		for _, w := range windows {
+	for _, set := range s.due() {
+		for _, w := range set.windows {
 			spans = append(spans, timeSpan{w.from, w.to.Add(w.headway)})
 		}
 	}
@@ -178,14 +243,20 @@ func stretchAt(stretches []timeSpan, t time.Time) int {
 // rate is one run a headway in the window that holds t or, failing that, in
 // the window that ended less than a headway before it, so a late last run is
 // held to the gap it was due at. The timetable's is one run a spacing, the
-// spacing up to its departure nearest t, as setTimetable lays them out. It
-// is zero when nothing is due, which no stretch holds, and a second at the
-// least.
+// spacing up to its departure nearest t, as setTimetable lays them out.
+// Either counts only until another trip or the timetable takes over from
+// that window (takenOver). It is zero when nothing is due, which no stretch
+// holds, and a second at the least.
 func (s *stopSchedule) gapAt(t time.Time) time.Duration {
+	due := s.due()
+	found := make([]int, len(due))
+	for i, set := range due {
+		found[i] = windowAt(set.windows, t)
+	}
 	rate := 0.0
-	for _, windows := range s.due() {
-		if w, ok := windowAt(windows, t); ok {
-			rate += 1 / w.headway.Seconds()
+	for i, k := range found {
+		if k >= 0 && !takenOver(due, found, i) {
+			rate += 1 / due[i].windows[k].headway.Seconds()
 		}
 	}
 	if rate == 0 {
@@ -194,23 +265,106 @@ func (s *stopSchedule) gapAt(t time.Time) time.Duration {
 	return max(time.Second, time.Duration(math.Round(1/rate))*time.Second)
 }
 
-// windowAt is the one of a set's windows that holds t, or else the latest to
-// end of those whose last headway does. A set's windows never overlap:
-// frequencies.txt allows none between a trip's, and a timetable's follow one
-// another. So at most one holds t, but a short window can end inside the
-// last headway of the one before it.
-func windowAt(windows []stopWindow, t time.Time) (stopWindow, bool) {
-	for _, w := range windows {
-		if !t.Before(w.from) && t.Before(w.to) {
-			return w, true
+// takenOver reports whether another set of due has taken over from w, the
+// window of due[i] that windowAt found (found has each set's index, or -1):
+// one due then whose run began after the last headway of w's run did, so
+// that at most one of w's runs is due after it began, or, once w has ended,
+// began just as w ended, carrying on from it as a trip's own next row would.
+// w's run is followed to its end, and on into any other trip's or the
+// timetable's that begins just as it ends (until), so a trip written as
+// back-to-back rows or as one trip a row, and a frequent timetable, laid out
+// a window a spacing, are measured to the end of their service, not of the
+// window that holds the time. A trip's window that ends as another trip's
+// begins is then held no longer, just as a trip's own next row comes before
+// the row that has just ended, so the same service gets the same gap whether
+// a feed writes it as rows of one trip or as one trip a row. Each trip's
+// windows are shifted by its own time to the stop, so where the next trip is
+// quicker to it, its first run is due there before w ends, and w counts no
+// more from that run on, through the next trip's last headway too. A set
+// already running as the last headway of w's run began, two patterns sharing
+// the stop, does not take over. Nor does one that began no later than w's
+// run did, when that run is shorter than a headway. So a set only takes over
+// from one whose run began before its own, carrying it on or not, and the
+// set due whose run began last always counts.
+func takenOver(due []windowSet, found []int, i int) bool {
+	w, began := due[i].windows[found[i]], due[i].runs[found[i]].began
+	for j, k := range found {
+		if j == i || k < 0 {
+			continue
+		}
+		v, start := due[j].windows[k], due[j].runs[k].began
+		if !start.After(began) {
+			continue
+		}
+		if start.Equal(w.to) && v.to.After(w.to) {
+			return true
+		}
+		if end := until(due, j, i, found[i]); start.After(end.to.Add(-end.headway)) {
+			return true
 		}
 	}
-	var last stopWindow
-	found := false
-	for _, w := range windows {
-		if !t.Before(w.to) && t.Before(w.to.Add(w.headway)) && (!found || w.to.After(last.to)) {
-			last, found = w, true
+	return false
+}
+
+// until is the last window of the run of due[i].windows[k], followed on from
+// its end into any run of another set but due[skip] that begins just as it
+// ends, and so on: of those, the latest to end, or of two that end together,
+// the one whose last headway began later. A window partway through another
+// set's run carries nothing on, as that run began before. due[skip] is the
+// set asking whether it takes over, and its own window beginning as the run
+// ends is the handover, not more of the run. Where two sets carry on from the
+// same end, as two patterns each written one trip a row do, each end is
+// followed once. Where a run begins just as both this run and the asking
+// set's end, the feed doesn't say which it carries on, and as rows of one
+// trip it could be either's: it carries this one on, so the asking set
+// doesn't take over.
+func until(due []windowSet, skip, i, k int) stopWindow {
+	end := due[i].windows[due[i].runs[k].last]
+	ends := []time.Time{end.to}
+	for n := 0; n < len(ends); n++ {
+		at := ends[n]
+		for j, set := range due {
+			if j == skip {
+				continue
+			}
+			for x, v := range set.windows {
+				if !v.from.Equal(at) || !v.to.After(at) || !set.runs[x].began.Equal(at) {
+					continue
+				}
+				last := set.windows[set.runs[x].last]
+				if !slices.ContainsFunc(ends, last.to.Equal) {
+					ends = append(ends, last.to)
+				}
+				if last.to.After(end.to) || last.to.Equal(end.to) && last.to.Add(-last.headway).After(end.to.Add(-end.headway)) {
+					end = last
+				}
+			}
 		}
 	}
-	return last, found
+	return end
+}
+
+// holding is the index of the one of windows that holds t, or -1.
+func holding(windows []stopWindow, t time.Time) int {
+	return slices.IndexFunc(windows, func(w stopWindow) bool {
+		return !t.Before(w.from) && t.Before(w.to)
+	})
+}
+
+// windowAt is the index of the one of a set's windows that holds t, or else
+// of the latest to end of those whose last headway does, or -1. A set's
+// windows never overlap: frequencies.txt allows none between a trip's, and a
+// timetable's follow one another. So at most one holds t, but a short window
+// can end inside the last headway of the one before it.
+func windowAt(windows []stopWindow, t time.Time) int {
+	if k := holding(windows, t); k >= 0 {
+		return k
+	}
+	found := -1
+	for k, w := range windows {
+		if !t.Before(w.to) && t.Before(w.to.Add(w.headway)) && (found < 0 || w.to.After(windows[found].to)) {
+			found = k
+		}
+	}
+	return found
 }

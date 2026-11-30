@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/rider"
 	"github.com/google/uuid"
@@ -27,8 +28,8 @@ const (
 	// riderMaxBodyBytes caps a rider request body. The largest of them is a
 	// batch of riderMaxBatchSize positions, which is comfortably under this.
 	riderMaxBodyBytes = 1 << 16
-	// riderMaxFieldLen bounds the free-text identifiers a client may send, so
-	// nothing absurd reaches the database.
+	// riderMaxFieldLen bounds the free-text identifiers a client may send, in
+	// characters, so nothing absurd reaches the database.
 	riderMaxFieldLen = 100
 	// riderBatchInterval and riderBatchBurst rate-limit position reports per
 	// rider: one report every riderReportIntervalSeconds, with enough slack for
@@ -318,6 +319,9 @@ func (req *riderRegisterRequest) validate() (string, bool) {
 	if !riderPlatforms[req.Platform] {
 		return "platform must be one of ios, android, other", false
 	}
+	if !storableText(req.AppID) || !storableText(req.AppVersion) {
+		return "app_id and app_version have a character that can't be saved", false
+	}
 	if tooLong(req.AppID) || tooLong(req.AppVersion) {
 		return "app_id and app_version must be at most 100 characters", false
 	}
@@ -348,11 +352,17 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 		if !decodeRiderJSON(w, r, &req) {
 			return
 		}
-		if req.TripID == "" || tooLong(req.TripID) {
+		if req.TripID == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "trip_id is required"})
 			return
 		}
-		if tooLong(req.RouteID) || tooLong(req.BoardingStopID) || tooLong(req.DestinationStopID) {
+		for _, id := range []string{req.TripID, req.RouteID, req.BoardingStopID, req.DestinationStopID} {
+			if !storableText(id) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "identifiers have a character that can't be saved"})
+				return
+			}
+		}
+		if tooLong(req.TripID) || tooLong(req.RouteID) || tooLong(req.BoardingStopID) || tooLong(req.DestinationStopID) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "identifiers must be at most 100 characters"})
 			return
 		}
@@ -758,7 +768,7 @@ func (s *riderService) RiderStatus(ctx context.Context) (riderStatusResponse, er
 	if index := s.index(); index != nil {
 		stats := index.Stats()
 		status.GTFS = &riderGTFSStatus{
-			Source:   stats.Source,
+			Source:   rider.ShownGTFSSource(stats.Source),
 			LoadedAt: adminRiderTime(stats.LoadedAt),
 			Trips:    stats.Trips,
 			Shapes:   stats.Shapes,
@@ -984,9 +994,9 @@ func boardedRunStart(trip *rider.TripInfo, stopID string, boardedAt time.Time) t
 	return boardedAt
 }
 
-// tooLong reports whether a client-supplied identifier exceeds what is worth
-// storing.
-func tooLong(v string) bool { return len(v) > riderMaxFieldLen }
+// tooLong reports whether a client-supplied identifier has more characters
+// than is worth storing.
+func tooLong(v string) bool { return utf8.RuneCountInString(v) > riderMaxFieldLen }
 
 // registerRiderRoutes mounts the rider API. Registration is the only route
 // open to an unauthenticated caller.

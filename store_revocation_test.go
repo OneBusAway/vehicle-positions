@@ -211,7 +211,7 @@ func TestDemotedAdmin_LosesAdminAccessAtOnce(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		requireAuth(testSecret, store)(requireAdmin()(next)).ServeHTTP(w, req)
+		requireAuth(testSecret, store)(requireAdmin(false)(next)).ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
 		assert.Equal(t, "invalid token", errorBody(t, w))
@@ -224,7 +224,7 @@ func TestDemotedAdmin_LosesAdminAccessAtOnce(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
 		w := httptest.NewRecorder()
-		requireAdminPage(testSecret, store)(next).ServeHTTP(w, req)
+		requireAdminPage(testSecret, store, false)(next).ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusSeeOther, w.Code)
 		assert.Equal(t, loginLocation(http.MethodGet, "/admin/users"), w.Header().Get("Location"))
@@ -240,7 +240,7 @@ func adminPageReached(t *testing.T, store *Store, token string) bool {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })
 	req := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
-	requireAdminPage(testSecret, store)(next).ServeHTTP(httptest.NewRecorder(), req)
+	requireAdminPage(testSecret, store, false)(next).ServeHTTP(httptest.NewRecorder(), req)
 	return reached
 }
 
@@ -369,4 +369,117 @@ func TestStore_SessionsValidAfter(t *testing.T) {
 	promotedAt := sessionsValidAfter(t, store, user.ID)
 	require.NotNil(t, promotedAt)
 	assert.True(t, promotedAt.After(*deactivatedAt), "a role change ends the tokens issued before it")
+}
+
+// TestStore_PruneExpiredRevocations: only the revocations whose token expired
+// before the cutoff go, whoever signed out, and whether or not the account is
+// still there.
+func TestStore_PruneExpiredRevocations(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	_, err := store.pool.Exec(ctx, "DELETE FROM revoked_tokens")
+	require.NoError(t, err)
+	userID, deletedID := insertRevocationTestUser(t, store), insertRevocationTestUser(t, store)
+
+	// Postgres keeps microseconds, so a cutoff with more would fall after the row
+	// that is meant to be at it.
+	cutoff := time.Now().Truncate(time.Microsecond)
+	revoke := func(id int64, expiresAt time.Time) string {
+		t.Helper()
+		jti := uniqueJTI(t)
+		require.NoError(t, store.RevokeToken(ctx, jti, id, expiresAt))
+		return jti
+	}
+	longPast, before := revoke(userID, cutoff.Add(-30*24*time.Hour)), revoke(userID, cutoff.Add(-time.Microsecond))
+	at, after := revoke(userID, cutoff), revoke(userID, cutoff.Add(time.Microsecond))
+	orphan, liveOrphan := revoke(deletedID, cutoff.Add(-time.Hour)), revoke(deletedID, cutoff.Add(time.Hour))
+	_, err = store.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", deletedID)
+	require.NoError(t, err)
+
+	deleted, err := store.PruneExpiredRevocations(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), deleted)
+	for _, jti := range []string{longPast, before, orphan} {
+		assert.Zero(t, countRevocationRows(t, store, jti))
+	}
+	for _, jti := range []string{at, after, liveOrphan} {
+		revoked, err := store.IsTokenRevoked(ctx, jti)
+		require.NoError(t, err)
+		assert.True(t, revoked, "a revocation that may still be needed")
+	}
+
+	deleted, err = store.PruneExpiredRevocations(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Zero(t, deleted, "nothing left to delete is not an error")
+}
+
+// TestTokenPruner_AgainstTheDatabase runs a pass as the server does: it deletes
+// the refresh tokens that expired, and the revocations of tokens that expired a
+// good while ago, not of one that just did.
+func TestTokenPruner_AgainstTheDatabase(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	clearRefreshTokens(t, store)
+	userID := insertRevocationTestUser(t, store)
+	now := time.Now()
+	refresh := func(expiresAt time.Time) string {
+		t.Helper()
+		_, hash := newStoredRefreshToken(t, store, userID, expiresAt)
+		return hash
+	}
+	revoke := func(expiresAt time.Time) string {
+		t.Helper()
+		jti := uniqueJTI(t)
+		require.NoError(t, store.RevokeToken(ctx, jti, userID, expiresAt))
+		return jti
+	}
+	expiredRefresh, liveRefresh := refresh(now.Add(-time.Minute)), refresh(now.Add(time.Hour))
+	longExpired, justExpired, live := revoke(now.Add(-2*time.Hour)), revoke(now.Add(-30*time.Minute)), revoke(now.Add(time.Minute))
+
+	pruner := newUnstartedTokenPruner(store, time.Hour)
+	pruner.prune(pruner.ctx)
+
+	assert.Zero(t, countRefreshRows(t, store, expiredRefresh))
+	assert.Equal(t, 1, countRefreshRows(t, store, liveRefresh))
+	assert.Zero(t, countRevocationRows(t, store, longExpired))
+	assert.Equal(t, 1, countRevocationRows(t, store, justExpired))
+	assert.Equal(t, 1, countRevocationRows(t, store, live))
+}
+
+// TestStore_SessionsEndByTheStoresClock: a deactivation and a role change end
+// the account's sign-ins at the time the store's clock gives, the one tokens are
+// issued by, not the database's. They never move that end earlier.
+func TestStore_SessionsEndByTheStoresClock(t *testing.T) {
+	store := newTestStore(t)
+	ctx := asTestAdmin()
+	email := uniqueEmail(t)
+	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
+	user, err := store.CreateUser(ctx, "Store Clock", email, "password123", roleDriver)
+	require.NoError(t, err)
+	// Far off the database's clock, and in microseconds, as Postgres keeps it.
+	at := time.Now().Add(37 * time.Minute).Truncate(time.Microsecond)
+	store.clock = func() time.Time { return at }
+	t.Cleanup(func() { store.clock = nil })
+	ended := func() time.Time {
+		t.Helper()
+		got := sessionsValidAfter(t, store, user.ID)
+		require.NotNil(t, got)
+		return *got
+	}
+
+	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, user.ID, false))
+	assert.True(t, ended().Equal(at), "deactivated at %s, not %s", ended(), at)
+	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, user.ID, true))
+
+	at = at.Add(time.Second)
+	_, err = store.UpdateUser(ctx, user.ID, "Store Clock", email, roleAdmin)
+	require.NoError(t, err)
+	assert.True(t, ended().Equal(at), "role changed at %s, not %s", ended(), at)
+
+	latest := at
+	at = at.Add(-time.Hour)
+	_, err = store.UpdateUser(ctx, user.ID, "Store Clock", email, roleDriver)
+	require.NoError(t, err)
+	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, user.ID, false))
+	assert.True(t, ended().Equal(latest), "a clock set back must not end sign-ins earlier: %s", ended())
 }

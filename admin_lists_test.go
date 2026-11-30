@@ -57,14 +57,17 @@ func TestVehiclesHeadline(t *testing.T) {
 
 func TestUsersHeadline(t *testing.T) {
 	for _, tc := range []struct {
-		drivers, admins int
-		want            string
+		drivers, admins, viewers int
+		want                     string
 	}{
-		{0, 1, "No drivers yet"},
-		{1, 1, "1 driver and 1 admin"},
-		{11, 2, "11 drivers and 2 admins"},
+		{0, 1, 0, "No drivers yet"},
+		{0, 1, 2, "No drivers yet"},
+		{1, 1, 0, "1 driver and 1 admin"},
+		{11, 2, 0, "11 drivers and 2 admins"},
+		{11, 1, 1, "11 drivers, 1 admin and 1 viewer"},
+		{11, 2, 3, "11 drivers, 2 admins and 3 viewers"},
 	} {
-		assert.Equal(t, tc.want, usersHeadline(tc.drivers, tc.admins))
+		assert.Equal(t, tc.want, usersHeadline(tc.drivers, tc.admins, tc.viewers))
 	}
 }
 
@@ -167,7 +170,7 @@ func TestVehicleForm_MarksTheFieldThatFailed(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	body := w.Body.String()
 	assert.Contains(t, body, `value="bad id!" required aria-invalid="true" aria-describedby="id-err id-help"`)
-	assert.Regexp(t, `<div class="field-error" id="id-err"><svg[^>]*><use href="/static/icons.svg#error"/></svg>vehicle id must contain only`, body)
+	assert.Regexp(t, `<div class="field-error" id="id-err"><svg[^>]*><use href="`+assetURL(t, "icons.svg")+`#error"/></svg>vehicle id must contain only`, body)
 	assert.Contains(t, body, `role="alert"`)
 	assert.Contains(t, body, "The vehicle was not saved.</b> Fix the vehicle ID below.")
 }
@@ -183,14 +186,14 @@ func TestVehicleEditPage_Actions(t *testing.T) {
 
 	active := getAdminPage(t, mux, "/admin/vehicles/bus-1/edit")
 	assert.Contains(t, active, `<h1 class="topbar-title">Edit vehicle</h1>`)
-	assert.Contains(t, active, `<h2 class="h1">Bus One</h2>`)
+	assert.Contains(t, active, `<h2 class="h1"><span data-landing="subject">Bus One</span></h2>`)
 	assert.Contains(t, active, `value="bus-1" readonly`)
 	assert.Contains(t, active, `<form method="post" action="/admin/vehicles/bus-1/deactivate" data-confirm="Deactivate this vehicle?" data-confirm-text="Bus One leaves the map at once`)
 	assert.Contains(t, active, `href="/api/v1/admin/vehicles/bus-1/locations?format=csv&amp;limit=1000"`)
 	assert.NotContains(t, active, "/activate")
 
 	inactive := getAdminPage(t, mux, "/admin/vehicles/bus-2/edit")
-	assert.Contains(t, inactive, `<h2 class="h1">bus-2</h2>`, "a vehicle with no label goes by its id")
+	assert.Contains(t, inactive, `<h2 class="h1"><span data-landing="subject">bus-2</span></h2>`, "a vehicle with no label goes by its id")
 	assert.Contains(t, inactive, `<form method="post" action="/admin/vehicles/bus-2/activate">`)
 	assert.NotContains(t, inactive, "/deactivate")
 }
@@ -262,7 +265,7 @@ func TestUserForm_MarksTheFieldThatFailed(t *testing.T) {
 		{"create, bad email", "/admin/users", with("email", "newguy@"), "email", "email is not valid"},
 		{"create, taken email", "/admin/users", with("email", "ada@test.com"), "email", "email already exists"},
 		{"create, short password", "/admin/users", with("password", "short"), "password", "password must be at least 8 characters"},
-		{"create, bad role", "/admin/users", with("role", "boss"), "role", "role must be driver or admin"},
+		{"create, bad role", "/admin/users", with("role", "boss"), "role", "role must be driver, admin or viewer"},
 		{"edit, no email", "/admin/users/1", with("email", ""), "email", "email is required"},
 		{"edit, short password", "/admin/users/1", with("password", "short"), "password", "password must be at least 8 characters"},
 		{"edit, last admin demoted", "/admin/users/1", with("email", "ada@test.com"), "role", "cannot demote the last active admin"},
@@ -293,7 +296,7 @@ func TestUserEditPage_Actions(t *testing.T) {
 
 	driver := getAdminPage(t, mux, "/admin/users/2/edit")
 	assert.Contains(t, driver, `<h1 class="topbar-title">Edit user</h1>`)
-	assert.Contains(t, driver, `<h2 class="h1">Dana Driver</h2>`)
+	assert.Contains(t, driver, `<h2 class="h1"><span data-landing="subject">Dana Driver</span></h2>`)
 	assert.Contains(t, driver, `<a class="btn btn-tonal" href="/admin/driver-setup?user=2">`)
 	assert.Contains(t, driver, `action="/admin/users/2/deactivate" data-confirm="Deactivate this account?"`)
 	assert.Contains(t, driver, "No vehicles assigned.")

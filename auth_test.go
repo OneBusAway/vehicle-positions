@@ -42,6 +42,11 @@ func (m *mockUserStore) UpdateUserLastSeen(_ context.Context, id int64) error {
 	return m.seenErr
 }
 
+// generateJWT is the token of a sign-in done now.
+func generateJWT(user *User, secret []byte, ttl time.Duration) (string, error) {
+	return generateJWTIssuedAt(user, secret, ttl, time.Now())
+}
+
 func postLogin(handler http.HandlerFunc, email, password string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(LoginRequest{Email: email, Password: password})
 	req := httptest.NewRequest("POST", "/api/v1/auth/login", bytes.NewReader(body))
@@ -60,7 +65,7 @@ func TestHandleLogin_Success(t *testing.T) {
 		Active:       true,
 	}}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "password")
 
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -86,7 +91,7 @@ func loginTestUser() *mockUserStore {
 // PR that departs from #62: the response gained access_token but kept token.
 // If these two ever stop agreeing, clients reading either field are broken.
 func TestHandleLogin_ReturnsBothTokenAndAccessToken(t *testing.T) {
-	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "password")
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -106,7 +111,7 @@ func TestHandleLogin_ReturnsBothTokenAndAccessToken(t *testing.T) {
 // because the struct is exactly what a refactor dropping the field would
 // change.
 func TestLoginResponse_BackwardCompatibleJSON(t *testing.T) {
-	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -124,7 +129,7 @@ func TestLoginResponse_BackwardCompatibleJSON(t *testing.T) {
 
 func TestHandleLogin_ReturnsRefreshToken(t *testing.T) {
 	refreshTokens := newFakeRefreshTokens()
-	handler := handleLogin(loginTestUser(), refreshTokens, testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), refreshTokens, &noopStore{}, testSecret, testTTLs, nil, false)
 
 	w := postLogin(handler, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
@@ -150,7 +155,7 @@ func TestHandleLogin_ReturnsRefreshToken(t *testing.T) {
 func TestHandleLogin_RefreshTokenStoreError(t *testing.T) {
 	refreshTokens := newFakeRefreshTokens()
 	refreshTokens.createErr = errors.New("database unavailable")
-	handler := handleLogin(loginTestUser(), refreshTokens, testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), refreshTokens, &noopStore{}, testSecret, testTTLs, nil, false)
 
 	w := postLogin(handler, "driver@test.com", "password")
 
@@ -167,7 +172,7 @@ func TestHandleLogin_WrongPassword(t *testing.T) {
 		Active:       true,
 	}}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "wrongpassword")
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
@@ -189,7 +194,7 @@ func TestHandleLogin_DeactivatedUser(t *testing.T) {
 		Active:       false,
 	}}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "gone@test.com", "password123")
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
@@ -203,7 +208,7 @@ func TestHandleLogin_DeactivatedUser(t *testing.T) {
 func TestHandleLogin_UserNotFound(t *testing.T) {
 	store := &mockUserStore{err: ErrUserNotFound}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "nobody@test.com", "password")
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
@@ -211,7 +216,7 @@ func TestHandleLogin_UserNotFound(t *testing.T) {
 
 func TestHandleLogin_MissingFields(t *testing.T) {
 	store := &mockUserStore{}
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 
 	tests := []struct {
 		name     string
@@ -245,7 +250,7 @@ func TestHandleLogin_RateLimited(t *testing.T) {
 	limiter := NewLoginRateLimiter()
 	defer limiter.Stop()
 
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, limiter, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, limiter, false)
 
 	for range loginEmailLimit {
 		w := postLogin(handler, "driver@test.com", "wrongpassword")
@@ -263,7 +268,7 @@ func TestHandleLogin_RateLimited(t *testing.T) {
 
 func TestHandleLogin_InvalidJSON(t *testing.T) {
 	store := &mockUserStore{}
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 
 	req := httptest.NewRequest("POST", "/api/v1/auth/login", bytes.NewReader([]byte("{bad json")))
 	req.Header.Set("Content-Type", "application/json")
@@ -475,7 +480,7 @@ func TestRequireAdmin_AdminAllowed(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	requireAuth(testSecret, newFakeRevocations())(requireAdmin()(handler)).ServeHTTP(w, req)
+	requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(handler)).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "admin", receivedRole)
@@ -489,7 +494,7 @@ func TestRequireAdmin_DriverDenied(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 
-	requireAuth(testSecret, newFakeRevocations())(requireAdmin()(dummyHandler())).ServeHTTP(w, req)
+	requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(dummyHandler())).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 
@@ -503,7 +508,7 @@ func TestRequireAdmin_MissingClaims(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/v1/admin/status", nil)
 	w := httptest.NewRecorder()
 
-	requireAdmin()(dummyHandler()).ServeHTTP(w, req)
+	requireAdmin(false)(dummyHandler()).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 
@@ -521,9 +526,9 @@ func TestRequireAdmin_EmptyRole(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 
-	// Over the real chain requireAuth now rejects any role outside
-	// driver/admin at the door, so the token never reaches requireAdmin.
-	requireAuth(testSecret, newFakeRevocations())(requireAdmin()(dummyHandler())).ServeHTTP(w, req)
+	// Over the real chain requireAuth now rejects any role outside the
+	// staff roles at the door, so the token never reaches requireAdmin.
+	requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(dummyHandler())).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Equal(t, "forbidden", decodeError(t, w))
@@ -531,7 +536,7 @@ func TestRequireAdmin_EmptyRole(t *testing.T) {
 	// requireAdmin itself still denies an empty role when reached directly.
 	w = httptest.NewRecorder()
 	req = req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "3", "role": ""}))
-	requireAdmin()(dummyHandler()).ServeHTTP(w, req)
+	requireAdmin(false)(dummyHandler()).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Equal(t, "admin access required", decodeError(t, w))
@@ -558,7 +563,7 @@ func TestRequireAdmin_InvalidRoleType(t *testing.T) {
 
 	// A non-string role reads as "" to requireAuth's role check, so the
 	// request is denied at the door before requireAdmin runs.
-	requireAuth(testSecret, newFakeRevocations())(requireAdmin()(dummyHandler())).ServeHTTP(w, req)
+	requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(dummyHandler())).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Equal(t, "forbidden", decodeError(t, w))
@@ -566,7 +571,7 @@ func TestRequireAdmin_InvalidRoleType(t *testing.T) {
 	// requireAdmin itself still denies a non-string role when reached directly.
 	w = httptest.NewRecorder()
 	req = req.WithContext(contextWithClaims(req.Context(), claims))
-	requireAdmin()(dummyHandler()).ServeHTTP(w, req)
+	requireAdmin(false)(dummyHandler()).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Equal(t, "admin access required", decodeError(t, w))
@@ -576,7 +581,7 @@ func TestRequireAdmin_NoAuthHeader(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/v1/admin/status", nil)
 	w := httptest.NewRecorder()
 
-	requireAuth(testSecret, newFakeRevocations())(requireAdmin()(dummyHandler())).ServeHTTP(w, req)
+	requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(dummyHandler())).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
@@ -606,6 +611,9 @@ type fakeRevocations struct {
 	inactive      map[int64]bool
 	userErr       error // fails only IsUserActiveInRole
 	revokeErr     error // fails only RevokeToken
+	// signOuts are the accounts RevokeToken was told to record signing out,
+	// as the store would for a jti not revoked before.
+	signOuts []auditActor
 }
 
 func newFakeRevocations() *fakeRevocations {
@@ -632,12 +640,15 @@ func (f *fakeRevocations) IsUserActiveInRole(_ context.Context, userID int64, _ 
 	return !f.inactive[userID], nil
 }
 
-func (f *fakeRevocations) RevokeToken(_ context.Context, jti string, userID int64, expiresAt time.Time) error {
+func (f *fakeRevocations) RevokeToken(ctx context.Context, jti string, userID int64, expiresAt time.Time) error {
 	if f.err != nil {
 		return f.err
 	}
 	if f.revokeErr != nil {
 		return f.revokeErr
+	}
+	if actor, ok := sessionActor(ctx); ok {
+		f.signOuts = append(f.signOuts, actor)
 	}
 	f.revokeCalls++
 	f.lastUserID = userID
@@ -905,7 +916,7 @@ func TestHandleLogout_Returns204(t *testing.T) {
 	require.NoError(t, err)
 
 	w := httptest.NewRecorder()
-	handleLogout(newFakeRevocations(), newFakeRefreshTokens())(w, logoutRequest(t, token))
+	handleLogout(newFakeRevocations(), newFakeRefreshTokens(), false)(w, logoutRequest(t, token))
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	assert.Empty(t, w.Body.String(), "204 means no body")
@@ -917,7 +928,7 @@ func TestHandleLogout_RevokesCallerToken(t *testing.T) {
 
 	revocations := newFakeRevocations()
 	w := httptest.NewRecorder()
-	handleLogout(revocations, newFakeRefreshTokens())(w, logoutRequest(t, token))
+	handleLogout(revocations, newFakeRefreshTokens(), false)(w, logoutRequest(t, token))
 
 	require.Equal(t, http.StatusNoContent, w.Code)
 	assert.Contains(t, revocations.revoked, jtiOf(t, token), "the caller's own jti must be revoked")
@@ -937,7 +948,7 @@ func TestHandleLogout_Idempotent(t *testing.T) {
 	revocations := newFakeRevocations()
 	for i := 0; i < 2; i++ {
 		w := httptest.NewRecorder()
-		handleLogout(revocations, newFakeRefreshTokens())(w, logoutRequest(t, token))
+		handleLogout(revocations, newFakeRefreshTokens(), false)(w, logoutRequest(t, token))
 		assert.Equal(t, http.StatusNoContent, w.Code, "a repeat logout must not error")
 	}
 	assert.Equal(t, 2, revocations.revokeCalls, "both calls reach the store; the store deduplicates")
@@ -955,7 +966,7 @@ func TestHandleLogout_DeletesRefreshTokens(t *testing.T) {
 	revoked := storeRefreshToken(t, refreshTokens, 5, time.Now().Add(defaultRefreshTokenTTL))
 
 	w := httptest.NewRecorder()
-	handleLogout(newFakeRevocations(), refreshTokens)(w, logoutRequest(t, token))
+	handleLogout(newFakeRevocations(), refreshTokens, false)(w, logoutRequest(t, token))
 
 	require.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, []int64{5}, refreshTokens.deletedUsers, "only the caller's tokens may be deleted")
@@ -982,7 +993,7 @@ func TestHandleLogout_RefreshTokenDeleteError(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(original) })
 
 	w := httptest.NewRecorder()
-	handleLogout(revocations, refreshTokens)(w, logoutRequest(t, token))
+	handleLogout(revocations, refreshTokens, false)(w, logoutRequest(t, token))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Equal(t, "internal server error", errorBody(t, w))
@@ -994,7 +1005,7 @@ func TestHandleLogout_RefreshTokenDeleteError(t *testing.T) {
 func TestHandleLogout_MissingClaims(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 	w := httptest.NewRecorder()
-	handleLogout(newFakeRevocations(), newFakeRefreshTokens())(w, req)
+	handleLogout(newFakeRevocations(), newFakeRefreshTokens(), false)(w, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.Equal(t, "unauthorized", errorBody(t, w))
@@ -1014,7 +1025,7 @@ func TestHandleLogout_StoreError(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(original) })
 
 	w := httptest.NewRecorder()
-	handleLogout(revocations, newFakeRefreshTokens())(w, logoutRequest(t, token))
+	handleLogout(revocations, newFakeRefreshTokens(), false)(w, logoutRequest(t, token))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Equal(t, "internal server error", errorBody(t, w))
@@ -1036,7 +1047,7 @@ func TestLoginLogoutRevokeFlow(t *testing.T) {
 	}}
 	revocations := newFakeRevocations()
 
-	login := handleLogin(users, newFakeRefreshTokens(), testSecret, testTTLs, nil, false)
+	login := handleLogin(users, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(login, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
 	var loginResp LoginResponse
@@ -1059,7 +1070,7 @@ func TestLoginLogoutRevokeFlow(t *testing.T) {
 	logoutReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 	logoutReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
 	logoutRec := httptest.NewRecorder()
-	authed(handleLogout(revocations, newFakeRefreshTokens())).ServeHTTP(logoutRec, logoutReq)
+	authed(handleLogout(revocations, newFakeRefreshTokens(), false)).ServeHTTP(logoutRec, logoutReq)
 	require.Equal(t, http.StatusNoContent, logoutRec.Code)
 
 	after := call()
@@ -1080,7 +1091,7 @@ func TestHandleLogin_SuccessesDoNotUseIPBudget(t *testing.T) {
 	}}
 	limiter := NewLoginRateLimiter()
 	defer limiter.Stop()
-	handler := handleLogin(store, newFakeRefreshTokens(), testSecret, testTTLs, limiter, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, limiter, false)
 
 	for i := range 30 {
 		w := postLogin(handler, "driver@test.com", "password")
@@ -1178,4 +1189,29 @@ func TestRequireAuth_RejectsStaffTokenWithoutIat(t *testing.T) {
 		require.True(t, cookieAccepted(withIat), "the same cookie with an iat is accepted")
 		assert.False(t, cookieAccepted(withoutIat), "the admin UI must refuse the same token")
 	})
+}
+
+// TestTokenIssuedAt: a token says to the microsecond when it was issued, and one
+// from a server that did not yet say so counts as issued as its second began.
+func TestTokenIssuedAt(t *testing.T) {
+	at := time.Date(2026, 11, 25, 12, 30, 15, 123_456_789, time.UTC)
+	token, err := generateJWTIssuedAt(&User{ID: 1, Email: "a@test.com", Role: roleDriver}, testSecret, time.Hour, time.Now().Truncate(time.Second).Add(123_456_789*time.Nanosecond))
+	require.NoError(t, err)
+	claims, err := parseSessionToken(token, testSecret)
+	require.NoError(t, err)
+	issued, ok := tokenIssuedAt(claims)
+	require.True(t, ok)
+	assert.Equal(t, 123_456*time.Microsecond, issued.Sub(issued.Truncate(time.Second)))
+	iat, err := claims.GetIssuedAt()
+	require.NoError(t, err)
+	assert.True(t, iat.Time.Equal(issued.Truncate(time.Second)), "iat stays whole seconds")
+
+	issued, ok = tokenIssuedAt(jwt.MapClaims{"iat": float64(at.Unix())})
+	require.True(t, ok)
+	assert.True(t, issued.Equal(at.Truncate(time.Second)))
+	_, ok = tokenIssuedAt(jwt.MapClaims{})
+	assert.False(t, ok)
+	issued, ok = tokenIssuedAt(jwt.MapClaims{"iat": float64(at.Unix()), issuedAtClaim: "soon"})
+	require.True(t, ok)
+	assert.True(t, issued.Equal(at.Truncate(time.Second)), "a claim that isn't a number is not read")
 }

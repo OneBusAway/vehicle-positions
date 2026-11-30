@@ -49,6 +49,7 @@ import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.engine.TripFixtures
 import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.R
+import org.onebusaway.vehicletracker.service.BacklogUploadScheduler
 import org.onebusaway.vehicletracker.service.FakeBacklogUploadScheduler
 import org.onebusaway.vehicletracker.ui.account.AccountUiState
 import org.onebusaway.vehicletracker.ui.account.AccountViewModel
@@ -60,6 +61,7 @@ import org.onebusaway.vehicletracker.ui.login.LoginField
 import org.onebusaway.vehicletracker.ui.login.LoginUiState
 import org.onebusaway.vehicletracker.ui.login.LoginViewModel
 import org.onebusaway.vehicletracker.ui.login.bannerOf
+import org.onebusaway.vehicletracker.ui.login.fieldErrorAddress
 import org.onebusaway.vehicletracker.ui.login.fieldErrorRes
 import org.onebusaway.vehicletracker.ui.login.serverAddressOf
 import org.onebusaway.vehicletracker.ui.login.serverLabel
@@ -329,6 +331,26 @@ class ViewModelsTest {
             assertEquals("for $status", LoginError.ServerError, state.error)
             assertFalse("for $status", state.changingServer)
         }
+    }
+
+    // The server signs a viewer in, for its admin site, and refuses it every driver call after.
+    @Test fun `a viewer's sign-in says the account can only view, and keeps nothing`() = runTest(dispatcher) {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"${jwtFor("9", role = "viewer")}","refresh_token":"r9","expires_in":900}"""))
+        val sessions = FakeSessionStore()
+        val vm = loginViewModel(sessions)
+        dispatcher.scheduler.advanceUntilIdle()
+        vm.fill(server.url("/").toString(), "viewer@example.com", "pw")
+
+        vm.onSignIn()
+        awaitCondition(description = "sign-in failure surfaced") { vm.uiState.value.error != null }
+
+        assertEquals(LoginError.ViewerAccount, vm.uiState.value.error)
+        assertFalse(vm.uiState.value.signedIn)
+        assertFalse(vm.uiState.value.loading)
+        assertFalse("nothing is wrong with the server", vm.uiState.value.changingServer)
+        assertEquals(Session(serverUrl = null, token = null, issuedAtEpochSec = null), sessions.state.value)
+        server.shutdown()
     }
 
     @Test fun `a 400 is not blamed on the address`() = runTest(dispatcher) {
@@ -930,6 +952,7 @@ class ViewModelsTest {
             assertNull(fieldErrorRes(null, field))
             assertNull(fieldErrorRes(LoginError.ServerError, field))
             assertNull(fieldErrorRes(LoginError.TooManyAttempts, field))
+            assertNull(fieldErrorRes(LoginError.ViewerAccount, field))
         }
         assertEquals(R.string.login_error_missing_server, fieldErrorRes(LoginError.MissingField(LoginField.SERVER), LoginField.SERVER))
         assertEquals(R.string.login_error_missing_email, fieldErrorRes(LoginError.MissingField(LoginField.EMAIL), LoginField.EMAIL))
@@ -950,11 +973,20 @@ class ViewModelsTest {
         assertEquals(R.string.login_error_server, bannerOf(LoginError.ServerError)?.text)
         assertEquals(LoginBanner(R.drawable.ic_dns, R.string.login_error_not_tracker), bannerOf(LoginError.NotATrackerServer("x")))
         assertEquals(LoginBanner(R.drawable.ic_error, R.string.login_error_too_many_tries), bannerOf(LoginError.TooManyAttempts))
+        assertEquals(LoginBanner(R.drawable.ic_account_circle, R.string.login_error_viewer), bannerOf(LoginError.ViewerAccount))
         assertNull(bannerOf(LoginError.HttpsRequired))
         assertNull(bannerOf(LoginError.InvalidCredentials))
         assertNull(bannerOf(LoginError.InvalidAddress))
         assertNull(bannerOf(LoginError.MissingField(LoginField.EMAIL)))
         assertNull(bannerOf(null))
+    }
+
+    @Test fun `a server field error that names an address gets it as its value`() {
+        val example = "https://tracker.example.org"
+        assertEquals(example, fieldErrorAddress(R.string.login_error_invalid_address, example))
+        assertEquals("https://", fieldErrorAddress(R.string.login_error_https_required, example))
+        assertNull(fieldErrorAddress(R.string.login_error_missing_server, example))
+        assertNull(fieldErrorAddress(R.string.login_error_check_address, example))
     }
 
     // --- Launch: where the app lands, and whether a stored trip is still being reported ---
@@ -971,11 +1003,13 @@ class ViewModelsTest {
         tracking: TrackingRepository = TrackingRepository(),
         sessionStore: SessionStore = FakeSessionStore().apply { state.value = session },
         queue: OfflineFixQueue = FakeOfflineFixQueue(),
+        backlogScheduler: BacklogUploadScheduler = FakeBacklogUploadScheduler(),
     ) = AppNavViewModel(
         sessionStore,
         FakeTripStateStore().apply { tripState.value = trip },
         tracking,
         queue,
+        backlogScheduler,
         clock = { launchNow },
         serviceAnnounceGrace = serviceAnnounceGrace,
         driverFlags = FakeDriverFlagsStore(),
@@ -1113,6 +1147,57 @@ class ViewModelsTest {
         assertEquals(listOf(queuedFix), queue.queued.toList())
     }
 
+    // --- Launch: fixes left in the queue by an app that was force-stopped, which cancels the job for them ---
+
+    @Test fun `launch schedules the upload of the fixes left queued`() = runTest(dispatcher) {
+        val scheduler = FakeBacklogUploadScheduler()
+        appNavViewModel(queue = unownedQueue(), backlogScheduler = scheduler)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(1, scheduler.scheduled)
+        assertEquals("a waiting or running job is left as it is", 0, scheduler.scheduledAfresh)
+    }
+
+    @Test fun `launch with nothing queued schedules no upload`() = runTest(dispatcher) {
+        val scheduler = FakeBacklogUploadScheduler()
+        appNavViewModel(backlogScheduler = scheduler)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(0, scheduler.scheduled)
+    }
+
+    @Test fun `the first screen does not wait for the queue to be read`() = runTest(dispatcher) {
+        val read = CompletableDeferred<Unit>()
+        val slow = object : OfflineFixQueue by unownedQueue() {
+            override suspend fun oldest(max: Int): List<LocationReportDto> {
+                read.await()
+                return listOf(queuedFix)
+            }
+        }
+        val scheduler = FakeBacklogUploadScheduler()
+        val vm = appNavViewModel(queue = slow, backlogScheduler = scheduler)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("vehicles", vm.startDestination.value)
+        assertEquals(0, scheduler.scheduled)
+
+        read.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(1, scheduler.scheduled)
+    }
+
+    @Test fun `a queue that can't be read at launch doesn't stop the app opening`() = runTest(dispatcher) {
+        val unreadable = object : OfflineFixQueue by unownedQueue() {
+            override suspend fun oldest(max: Int): List<LocationReportDto> = throw IOException("I/O error")
+        }
+        val scheduler = FakeBacklogUploadScheduler()
+        val vm = appNavViewModel(queue = unreadable, backlogScheduler = scheduler)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("vehicles", vm.startDestination.value)
+        assertEquals(0, scheduler.scheduled)
+    }
+
     // --- Vehicle picker: search, favorites and recents (#36) ---
 
     /** Deliberately not in display order, so the ordering assertions below mean something. */
@@ -1131,10 +1216,12 @@ class ViewModelsTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setBody(body))
         try {
+            val sessions = FakeSessionStore()
             val repo = VehicleRepository(
                 TrackerApiProvider { ApiFactory { "jwt" }.create(server.url("/").toString()) },
+                sessions,
             )
-            val vm = VehicleViewModel(repo, prefs, authOver(FakeSessionStore()))
+            val vm = VehicleViewModel(repo, prefs, authOver(sessions))
             awaitCondition(description = "vehicles loaded") { vm.uiState.value is VehiclesUiState.Loaded }
             block(vm, prefs)
         } finally {
@@ -1815,7 +1902,7 @@ class ViewModelsTest {
     }
 
     // A sign-out under a start would leave the trip started with nobody signed in to end it.
-    @Test fun `the account menu waits while a start is in flight`() = runTest(dispatcher) {
+    @Test fun `the account button waits while a start is in flight`() = runTest(dispatcher) {
         // Holds the run's geometry back, which the start waits on before it posts.
         val held = CountDownLatch(1)
         withRunsViewModel(geometry = { held.await(5, TimeUnit.SECONDS); MockResponse().setBody(t1GeometryJson) }) { vm, _, _, _ ->
@@ -1970,7 +2057,7 @@ class ViewModelsTest {
     )
 
     private fun busStep(provider: TrackerApiProvider, store: SessionStore): Picker {
-        val vm = VehicleViewModel(VehicleRepository(provider), FakeVehiclePrefsStore(), authOver(store))
+        val vm = VehicleViewModel(VehicleRepository(provider, store), FakeVehiclePrefsStore(), authOver(store))
         return Picker(
             "bus step", threeVehiclesJson, vm.uiState, VehiclesUiState.Loading, VehiclesUiState.Error, VehiclesUiState.SessionEnded,
             { vm.uiState.value is VehiclesUiState.Loaded }, vm::retry,
@@ -2095,7 +2182,26 @@ class ViewModelsTest {
         }
     }
 
-    // --- Sign out, from the account menu on the pickers ---
+    // A viewer's session stored before Sign in refused viewers, or a driver's account made a viewer since.
+    @Test fun `the bus step tells a viewer it can't drive, and its tokens go`() = runTest(dispatcher) {
+        val viewer = signedIn.copy(token = jwtFor("9", role = "viewer"))
+        val store = FakeSessionStore().apply { state.value = viewer }
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"forbidden"}"""))
+        try {
+            val provider = TrackerApiProvider { ApiFactory { viewer.token }.create(server.url("/").toString()) }
+            val vm = VehicleViewModel(VehicleRepository(provider, store), FakeVehiclePrefsStore(), authOver(store))
+            awaitCondition(description = "bus step settled") { vm.uiState.value != VehiclesUiState.Loading }
+
+            assertEquals(VehiclesUiState.ViewerAccount, vm.uiState.value)
+            assertEquals("the server and the email stay for Sign in", Session(viewer.serverUrl, null, null, email = viewer.email), store.state.value)
+            assertEquals(1, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    // --- Sign out, in Settings ---
 
     private val driver2 = jwtFor("2")
 
@@ -2116,7 +2222,7 @@ class ViewModelsTest {
         if (!condition()) fail("Timed out after 5000ms waiting for: $description")
     }
 
-    /** The account menu's view model, signed in as driver 2, over a [MockWebServer] that answers in the order enqueued. */
+    /** Its view model, signed in as driver 2, over a [MockWebServer] that answers in the order enqueued. */
     private inner class SignOut(
         val trips: FakeTripStateStore = FakeTripStateStore(),
         val prefs: FakeVehiclePrefsStore = FakeVehiclePrefsStore(),

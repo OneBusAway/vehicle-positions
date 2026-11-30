@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -157,6 +158,10 @@ func wasValue(v string) string {
 // transaction. Every row was validated before the call, and a vehicle row has
 // no reason to fail that only the database knows, so a row error here means
 // another admin changed the same vehicle meanwhile, and nothing is written.
+//
+// The vehicles are written in id order, not the file's, so two imports of the
+// same vehicles queue behind each other instead of deadlocking. A driver import
+// locks its vehicles in that order too (vehicleProblems).
 func (s *Store) ImportVehicles(ctx context.Context, preview importPreview, rows []vehicleImportRow) ([]importOutcome, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -172,27 +177,33 @@ func (s *Store) ImportVehicles(ctx context.Context, preview importPreview, rows 
 	if err != nil {
 		return nil, err
 	}
-	for i, row := range rows {
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(rows[a].ID, rows[b].ID) })
+	for _, i := range order {
+		row := rows[i]
 		switch outcomes[i].Status {
 		case importNew:
-			// CreateVehicle and UpdateVehicleInfo are the vehicle forms'
-			// writes; neither touches the active flag.
-			n, err := q.CreateVehicle(ctx, db.CreateVehicleParams{ID: row.ID, Label: row.Label, AgencyTag: row.AgencyTag})
+			// createVehicle and updateVehicleInfo are the vehicle forms'
+			// writes, audit row and all; neither touches the active flag.
+			created, err := createVehicle(ctx, q, row.ID, row.Label, row.AgencyTag)
 			if err != nil {
 				return nil, fmt.Errorf("create vehicle %q: %w", row.ID, err)
 			}
-			if n == 0 {
+			if !created {
 				outcomes[i] = importOutcome{Status: importError, Reason: "vehicle id already exists"}
 				return outcomes, nil
 			}
 		case importUpdate:
-			n, err := q.UpdateVehicleInfo(ctx, db.UpdateVehicleInfoParams{ID: row.ID, Label: row.Label, AgencyTag: row.AgencyTag})
-			if err != nil {
-				return nil, fmt.Errorf("update vehicle %q: %w", row.ID, err)
-			}
-			if n == 0 {
+			err := updateVehicleInfo(ctx, q, row.ID, row.Label, row.AgencyTag)
+			if errors.Is(err, pgx.ErrNoRows) {
 				outcomes[i] = importOutcome{Status: importError, Reason: "vehicle not found"}
 				return outcomes, nil
+			}
+			if err != nil {
+				return nil, fmt.Errorf("update vehicle %q: %w", row.ID, err)
 			}
 		}
 	}
@@ -206,8 +217,6 @@ func (s *Store) ImportVehicles(ctx context.Context, preview importPreview, rows 
 // account (userID 0 for a new one), and the vehicles to assign.
 type driverPlan struct {
 	userID int64
-	email  string // as stored, which UpdateUser keeps
-	role   string
 	rename bool
 	assign []string
 }
@@ -222,7 +231,7 @@ func (s *Store) PlanDriverImport(ctx context.Context, rows []driverImportRow) ([
 // no account is new. A driver's account is an update when the name differs or
 // a listed vehicle isn't assigned yet: an import only adds assignments, and
 // never changes an email, a password, a role or the active flag. An admin's
-// account is an error, so the import can't touch one.
+// or a viewer's account is an error, so the import can't touch one.
 func planDrivers(ctx context.Context, q *db.Queries, rows []driverImportRow) ([]importOutcome, []driverPlan, error) {
 	outcomes := make([]importOutcome, len(rows))
 	plans := make([]driverPlan, len(rows))
@@ -234,17 +243,20 @@ func planDrivers(ctx context.Context, q *db.Queries, rows []driverImportRow) ([]
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return nil, nil, fmt.Errorf("find account for line %d: %w", row.Line, err)
+		case u.Role == roleViewer:
+			outcomes[i] = importOutcome{Status: importError, Reason: "this email belongs to a viewer account"}
+			continue
 		case u.Role != roleDriver:
 			outcomes[i] = importOutcome{Status: importError, Reason: "this email belongs to an admin account"}
 			continue
 		default:
-			assigned, err := q.ListVehiclesByUser(ctx, u.ID)
+			assigned, err := q.ListUserVehicleIDsAmong(ctx, db.ListUserVehicleIDsAmongParams{UserID: u.ID, VehicleIds: row.VehicleIDs})
 			if err != nil {
 				return nil, nil, fmt.Errorf("list assignments of user %d: %w", u.ID, err)
 			}
-			p = driverPlan{userID: u.ID, email: u.Email, role: u.Role, rename: u.Name != row.Name}
+			p = driverPlan{userID: u.ID, rename: u.Name != row.Name}
 			for _, id := range row.VehicleIDs {
-				if !slices.ContainsFunc(assigned, func(a db.UserVehicle) bool { return a.VehicleID == id }) {
+				if !slices.Contains(assigned, id) {
 					p.assign = append(p.assign, id)
 				}
 			}
@@ -263,23 +275,52 @@ func planDrivers(ctx context.Context, q *db.Queries, rows []driverImportRow) ([]
 			}
 		}
 
-		var problems []string
-		for _, id := range p.assign {
-			if err := checkAssignableVehicle(ctx, q, id); err != nil {
-				reason, ok := assignmentProblem(id, err)
-				if !ok {
-					return nil, nil, err
-				}
-				problems = append(problems, reason)
-			}
-		}
-		if len(problems) > 0 {
-			o = importOutcome{Status: importError, Reason: strings.Join(problems, "; ")}
-		}
 		outcomes[i] = o
 		plans[i] = p
 	}
+
+	problems, err := vehicleProblems(ctx, q, plans)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, p := range plans {
+		var reasons []string
+		for _, id := range p.assign {
+			if reason, ok := problems[id]; ok {
+				reasons = append(reasons, reason)
+			}
+		}
+		if len(reasons) > 0 {
+			outcomes[i] = importOutcome{Status: importError, Reason: strings.Join(reasons, "; ")}
+		}
+	}
 	return outcomes, plans, nil
+}
+
+// vehicleProblems is why the vehicles plans assign can't be assigned, by id,
+// with nothing for one that can. Drivers who share a pool of vehicles list the
+// same ones on every row, so it asks about each vehicle once, not once a row.
+// In the import's transaction checkAssignableVehicle's lock keeps each one
+// active until the import commits.
+func vehicleProblems(ctx context.Context, q *db.Queries, plans []driverPlan) (map[string]string, error) {
+	var ids []string
+	for _, p := range plans {
+		ids = append(ids, p.assign...)
+	}
+	slices.Sort(ids)
+	problems := make(map[string]string)
+	for _, id := range slices.Compact(ids) {
+		err := checkAssignableVehicle(ctx, q, id)
+		if err == nil {
+			continue
+		}
+		reason, ok := assignmentProblem(id, err)
+		if !ok {
+			return nil, err
+		}
+		problems[id] = reason
+	}
+	return problems, nil
 }
 
 // assignmentProblem words a refused assignment for the row that asked for it.
@@ -342,40 +383,59 @@ func (s *Store) ImportDrivers(ctx context.Context, preview importPreview, rows [
 	if importFailed(outcomes) {
 		return outcomes, nil
 	}
+	locked, err := lockUpdatedAccounts(ctx, q, outcomes, plans)
+	if err != nil {
+		return nil, err
+	}
+	if importFailed(outcomes) {
+		return outcomes, nil
+	}
+	// The accounts are created in email order, not the file's, so two imports
+	// that create the same drivers queue behind each other instead of
+	// deadlocking on their emails.
+	creates := make([]int, 0, len(passwords))
+	for i, o := range outcomes {
+		if o.Status == importNew {
+			creates = append(creates, i)
+		}
+	}
+	slices.SortFunc(creates, func(a, b int) int { return cmp.Compare(rows[a].Email, rows[b].Email) })
+	for _, i := range creates {
+		o, row := &outcomes[i], rows[i]
+		hash, ok := hashes[i]
+		if !ok {
+			*o = importOutcome{Status: importError, Reason: "an account with this email was removed meanwhile; preview the file again"}
+			return outcomes, nil
+		}
+		u, err := createUser(ctx, q, db.CreateUserParams{Name: row.Name, Email: row.Email, PasswordHash: string(hash), Role: roleDriver})
+		if err != nil {
+			if isDuplicateEmail(err) {
+				*o = importOutcome{Status: importError, Reason: "email already exists"}
+				return outcomes, nil
+			}
+			return nil, fmt.Errorf("create user for line %d: %w", row.Line, err)
+		}
+		o.UserID, o.Password = u.ID, passwords[i]
+	}
 	for i, row := range rows {
 		o, p := &outcomes[i], plans[i]
 		switch o.Status {
 		case importUnchanged:
 			o.UserID = p.userID
 			continue
-		case importNew:
-			hash, ok := hashes[i]
-			if !ok {
-				*o = importOutcome{Status: importError, Reason: "an account with this email was removed meanwhile; preview the file again"}
-				return outcomes, nil
-			}
-			u, err := q.CreateUser(ctx, db.CreateUserParams{Name: row.Name, Email: row.Email, PasswordHash: string(hash), Role: roleDriver})
-			if err != nil {
-				if isDuplicateEmail(err) {
-					*o = importOutcome{Status: importError, Reason: "email already exists"}
-					return outcomes, nil
-				}
-				return nil, fmt.Errorf("create user for line %d: %w", row.Line, err)
-			}
-			o.UserID, o.Password = u.ID, passwords[i]
 		case importUpdate:
 			if p.rename {
-				// The stored email and role go back unchanged, so UpdateUser
-				// changes only the name.
-				_, err := q.UpdateUser(ctx, db.UpdateUserParams{Name: row.Name, Email: p.email, Role: p.role, ID: p.userID})
-				if err != nil {
+				cur := locked[i]
+				if _, err := updateUser(ctx, q, s.now, p.userID, row.Name, cur.Email, cur.Role); err != nil {
 					return nil, fmt.Errorf("update user %d: %w", p.userID, err)
 				}
 			}
 			o.UserID = p.userID
 		}
 		for _, id := range p.assign {
-			if _, err := assignVehicle(ctx, q, o.UserID, id); err != nil {
+			// Not assignVehicle: the plan above checked the vehicle, and the
+			// account is a driver's, new in this transaction or locked by it.
+			if _, err := insertAssignment(ctx, q, o.UserID, id); err != nil {
 				reason, ok := assignmentProblem(id, err)
 				if !ok {
 					return nil, fmt.Errorf("assign vehicle %q to user %d: %w", id, o.UserID, err)
@@ -389,6 +449,49 @@ func (s *Store) ImportDrivers(ctx context.Context, preview importPreview, rows [
 		return nil, fmt.Errorf("commit tx: %w", err)
 	}
 	return outcomes, nil
+}
+
+// lockUpdatedAccounts reads again, under the lock updateUser takes anyway, the
+// account of every row that updates one, before anything is written, and
+// returns them indexed by row. The plans read the accounts without a lock, so
+// another admin may have changed one since. updateUser writes back the email
+// and role it is given, so a rename passes on the ones read here and changes
+// only the name. An account that is no longer a driver's, or is gone, is left
+// alone, as the plan leaves one: its row's outcome becomes the error, and
+// nothing more is read.
+//
+// The accounts are locked in id order, not the file's, so two imports that
+// update the same drivers queue behind each other instead of deadlocking.
+func lockUpdatedAccounts(ctx context.Context, q *db.Queries, outcomes []importOutcome, plans []driverPlan) ([]db.GetUserForUpdateRow, error) {
+	updates := make([]int, 0, len(outcomes))
+	for i, o := range outcomes {
+		if o.Status == importUpdate {
+			updates = append(updates, i)
+		}
+	}
+	slices.SortFunc(updates, func(a, b int) int { return cmp.Compare(plans[a].userID, plans[b].userID) })
+
+	locked := make([]db.GetUserForUpdateRow, len(outcomes))
+	for _, i := range updates {
+		cur, err := q.GetUserForUpdate(ctx, plans[i].userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			outcomes[i] = importOutcome{Status: importError, Reason: "an account with this email was removed meanwhile; preview the file again"}
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lock user %d: %w", plans[i].userID, err)
+		}
+		if cur.Role != roleDriver {
+			reason := "this account was made an admin meanwhile; preview the file again"
+			if cur.Role == roleViewer {
+				reason = "this account was made a viewer meanwhile; preview the file again"
+			}
+			outcomes[i] = importOutcome{Status: importError, Reason: reason}
+			return nil, nil
+		}
+		locked[i] = cur
+	}
+	return locked, nil
 }
 
 // hashPasswords bcrypt-hashes each password at the cost every other password

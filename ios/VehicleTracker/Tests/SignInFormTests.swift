@@ -103,6 +103,7 @@ import Testing
             == .unreachable("tracker.example.org:8443"))
         #expect(failed(APIError.insecureURL).failure == .insecure)
         #expect(failed(CocoaError(.fileWriteUnknown)).failure == .serverError)
+        #expect(failed(TripSessionError.viewerAccount).failure == .viewerAccount)
     }
 
     @Test func aFailedSignInCanBeTriedAgain() {
@@ -116,6 +117,7 @@ import Testing
         #expect(failed(APIError.transport("offline")).changingServer)
         #expect(!failed(APIError.transport("offline"), isAgain: true).changingServer)
         #expect(!failed(APIError.status(401, message: "")).changingServer)
+        #expect(!failed(TripSessionError.viewerAccount).changingServer)
     }
 
     @Test func anEditClearsTheErrorButLeavesTheServerFieldOpen() {
@@ -147,6 +149,7 @@ import Testing
         case .tooManyTries: form = failed(APIError.status(429, message: ""))
         case .insecure: form = failed(APIError.insecureURL)
         case .serverError: form = failed(APIError.status(500, message: ""))
+        case .viewerAccount: form = failed(TripSessionError.viewerAccount)
         }
         #expect(form.failure == failure)
         let fields = SignInField.allCases.map { form.fieldError(for: $0) ?? "-" }.joined(separator: " | ")
@@ -166,6 +169,36 @@ import Testing
         #expect(placement(.insecure)
             == "Use https://. Plain http:// is allowed only for localhost, 127.0.0.1 or a .local host. | - | - || -")
         #expect(placement(.serverError) == "- | - | - || exclamationmark.circle.fill Couldn't sign in. Try again.")
+        #expect(placement(.viewerAccount) == "- | - | - || person.crop.circle.fill.badge.xmark "
+            + "This account can only view the admin site. Ask your agency's admin for a driver account.")
+    }
+
+    @Test func voiceOverHearsTheBannerFirst_elseTheFirstLine() {
+        #expect(SignInForm().said == nil)
+        #expect(failed(APIError.transport("offline")).said == "Can't reach tracker.example.org. Check your connection, or the server address.")
+        #expect(failed(APIError.status(401, message: "")).said == "Wrong email or password. Try again.")
+        var form = SignInForm()
+        _ = form.begin(server: server, email: "", password: "")
+        #expect(form.said == "Enter your email")
+    }
+
+    /// The screen speaks each time `failures` goes up, so the same failure
+    /// on a second tap must still count.
+    @Test func aSecondTapThatFailsTheSameWayCountsAgain() {
+        var form = SignInForm()
+        _ = form.begin(server: server, email: email, password: "")
+        #expect(form.failures == 1)
+        _ = form.begin(server: server, email: email, password: "")
+        #expect(form.failures == 2, "the same check failing again")
+        #expect(form.said == "Enter your password")
+
+        form.edited()
+        #expect(form.failures == 2, "an edit takes the line back and says nothing")
+        #expect(form.begin(server: server, email: email, password: "pw") != nil)
+        form.failed(APIError.status(401, message: ""), server: server)
+        #expect(form.begin(server: server, email: email, password: "pw") != nil)
+        form.failed(APIError.status(401, message: ""), server: server)
+        #expect(form.failures == 4, "the server failing the same way again")
     }
 
     @Test func onlyAnEmptyFieldTakesTheFocus() {

@@ -9,8 +9,8 @@ import org.onebusaway.vehicletracker.data.api.LoginRequest
 import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
 import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import org.onebusaway.vehicletracker.service.BacklogUploadScheduler
+import org.onebusaway.vehicletracker.service.scheduleIfQueued
 import retrofit2.HttpException
-import java.io.IOException
 import java.net.UnknownServiceException
 import javax.inject.Inject
 
@@ -25,31 +25,30 @@ class AuthRepository @Inject constructor(
     private val backlogScheduler: BacklogUploadScheduler,
     @param:EpochSecondsClock private val clock: () -> Long,
 ) {
+    /**
+     * Signs in, unless the account is a viewer's: the server signs one in for its admin site, but refuses it every driver
+     * call. Then nothing is saved and nothing on the phone changes, and the sign-in fails with [ApiError.ViewerAccount].
+     */
     suspend fun login(serverUrl: String, email: String, password: String): Result<Unit> = try {
         val resp = apiFactory.create(serverUrl).login(LoginRequest(email, password))
-        dropTripFromAnotherServer(serverUrl)
-        dropOccupancyForAnotherDriver(jwtSubject(resp.accessToken))
-        sessionStore.saveLogin(serverUrl, email, resp.issuedAt(clock()))
-        offlineQueue.claimFor(offlineQueueAccount(serverUrl, email))
-        scheduleBacklogUpload()
-        Result.success(Unit)
+        if (isViewerToken(resp.accessToken)) {
+            Result.failure(ApiError.ViewerAccount)
+        } else {
+            dropTripFromAnotherServer(serverUrl)
+            dropOccupancyForAnotherDriver(jwtSubject(resp.accessToken))
+            sessionStore.saveLogin(serverUrl, email, resp.issuedAt(clock()))
+            offlineQueue.claimFor(offlineQueueAccount(serverUrl, email))
+            // The fixes left in the queue now are this driver's. A backlog job that ran while nobody was signed in to
+            // them gave up and won't run again until another fix is queued, which may be the next trip's. One that the
+            // server refused while the session was over may be hours into its wait, and none can be getting through:
+            // until now no session was good.
+            backlogScheduler.scheduleIfQueued(offlineQueue, afresh = true)
+            Result.success(Unit)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Result.failure(mapLoginError(e))
-    }
-
-    /**
-     * The fixes left in the queue now are this driver's. A backlog job that ran while nobody was signed in to them
-     * gave up and won't run again until another fix is queued, which may be the next trip's.
-     */
-    private suspend fun scheduleBacklogUpload() {
-        try {
-            if (offlineQueue.oldest(1).isNotEmpty()) backlogScheduler.schedule()
-        } catch (e: IOException) {
-            // The sign-in has worked. The next live report still uploads a batch.
-            AppLog.w(TAG, "Could not read the offline queue", e)
-        }
     }
 
     /**
