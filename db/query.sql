@@ -25,12 +25,11 @@ ON CONFLICT (vehicle_id, driver_id, timestamp) DO NOTHING;
 -- the latest report's occupancy_status is the feed's occupancy_status. A
 -- deactivated vehicle, or one with no active trip, is left out, so a restart
 -- cannot put it back in the feed: the tracker's record of a just-ended trip is
--- in memory only,
--- and seeding would otherwise republish its last report for a full staleness
--- threshold. The latest
--- is by the fix's own timestamp: a backlog a phone uploads after a dead zone
--- (POST /api/v1/locations/history) is received after the live reports, and
--- must not pass for the vehicle's latest position.
+-- in memory only, and seeding would otherwise republish its last report for a
+-- full staleness threshold. The latest is by the fix's own timestamp: a
+-- backlog a phone uploads after a dead zone (POST /api/v1/locations/history)
+-- is received after the live reports, and must not pass for the vehicle's
+-- latest position.
 SELECT DISTINCT ON (lp.vehicle_id)
     lp.vehicle_id, lp.trip_id, lp.route_id, lp.start_date, lp.latitude, lp.longitude,
     lp.bearing, lp.speed, lp.accuracy, lp.timestamp, lp.driver_id, lp.occupancy_status,
