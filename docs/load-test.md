@@ -8,7 +8,7 @@ described here.
 ## Setup
 
 - **When and what:** 2026-11-13, `main` at commit `592972f`.
-- **Server:** built with the Dockerfile's build command,
+- **Server:** built with the Dockerfile's flags, for Linux:
   `CGO_ENABLED=0 GOOS=linux go build` (Go 1.26.1), and run in an `alpine:3.21`
   container with `--cpus 1 --memory 1g`. Settings were at their defaults apart
   from the database address, `JWT_SECRET`, the bootstrap admin account and the
