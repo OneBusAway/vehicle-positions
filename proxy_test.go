@@ -51,6 +51,7 @@ func TestClientIP_HopWithPort(t *testing.T) {
 		{"IPv4 with port after other hops", "198.51.100.1, 192.0.2.7:51234", "192.0.2.7"},
 		{"IPv6 with port", "[2001:db8::7]:51234", "2001:db8::7"},
 		{"bare IPv6", "2001:db8::7", "2001:db8::7"},
+		{"bracketed IPv6 with no port", "[2001:db8::7]", "2001:db8::7"},
 		{"bare IPv4", "192.0.2.7", "192.0.2.7"},
 	}
 	for _, tt := range tests {
