@@ -963,6 +963,7 @@ func TestAlertWebhook_StatusAfterAFailure(t *testing.T) {
 	}{
 		{http.StatusNotFound, "Answered 404 Not Found"},
 		{http.StatusInternalServerError, "Answered 500 Internal Server Error"},
+		{599, "Answered 599"},
 		{http.StatusMovedPermanently, "Answered 301, a redirect, which is not followed. Set ALERT_WEBHOOK_URL to where it leads."},
 	} {
 		t.Run(tc.problem, func(t *testing.T) {
