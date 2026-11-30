@@ -222,6 +222,17 @@ Stop it again with `xcrun simctl location "$UDID" clear`. When the route runs
 out of waypoints the simulator stops delivering fixes and the line **No GPS
 signal · Position paused** correctly appears under the status card.
 
+On the Xcode 27.0 release candidate this playback stopped after a few fixes;
+on 27.1 it runs the whole route. If it stops early, set the points yourself,
+one a second, which takes a little longer than the playback:
+
+```bash
+for i in $(seq 0 125); do
+  xcrun simctl location "$UDID" set "$(awk -v i=$i 'BEGIN { printf "%.6f", 47.6 + i * 0.000072 }'),-122.3300"
+  sleep 1
+done
+```
+
 For a run from Xcode instead, `ios/VehicleTracker/gpx/fixture-t1.gpx` holds the
 same three waypoints for **Debug → Simulate Location → Add GPX File to
 Project…**. It lives outside `Resources/`, which XcodeGen treats as a resource
@@ -393,12 +404,14 @@ OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
    **Expected outcome:** "Wrong email or password. Try again." under the
    password, which keeps what was typed. Typing in any field clears it.
 
-   Tap **Change**, type `localhost:8081` with no `http://`, and tap **Sign in**.
+   Tap **Change**, type `ftp://localhost:8081`, and tap **Sign in**.
 
    **Expected outcome:** "Check the address" under the server field, and a
-   banner above the button: "Can't reach localhost:8081. Check your
+   banner above the button: "Can't reach ftp://localhost:8081. Check your
    connection, or the server address." Nothing reached the server: the log
    has no new `/api/v1/auth/login` line. Type `$BASE` back in.
+   (`localhost:8081` with no scheme isn't refused any more: the app tries it
+   over `https://`, which this plain-http server can't answer.)
 
 3. Sign in as `driver2@example.com` with `driverpass123`.
 
@@ -867,17 +880,20 @@ Run this after Check 5, so the driver has ended a trip or two.
 
 ## CarPlay
 
-**Not yet run on this machine.** The steps and expected results below are
-written from
+**Not yet run.** The steps and expected results below are written from
 [`docs/superpowers/plans/2026-09-14-carplay.md`](superpowers/plans/2026-09-14-carplay.md)
-(Task 1 Step 5, Task 2 Step 5, Task 3 Step 4) — this session's Mac screen was
-locked while writing this doc, so Simulator attached no external display and
-the CarPlay window never opened. Every check in this section is **to
-verify**, not confirmed behaviour.
+(Task 1 Step 5, Task 2 Step 5, Task 3 Step 4). Every check in this section is
+**to verify**, not confirmed behaviour.
 
-Before trying, confirm the Simulator.app that is actually running belongs to
-the same Xcode as `$DEVELOPER_DIR` — a previous run on this machine had
-Xcode 26's Simulator open while `DEVELOPER_DIR` pointed at Xcode 27. A
+Xcode 27.1 can't run them as written: it has no Simulator app. Device Hub
+(`Contents/Applications/DeviceHub.app` inside Xcode) shows the simulators
+instead, and it has no **I/O > External Displays > CarPlay** menu. Its CarPlay
+Simulator plays the car for an iPhone; it has not been tried with a simulated
+one.
+
+With an earlier Xcode, confirm the Simulator.app that is actually running
+belongs to the same Xcode as `$DEVELOPER_DIR` — a previous run on this machine
+had Xcode 26's Simulator open while `DEVELOPER_DIR` pointed at Xcode 27. A
 mismatch there is a plausible reason the CarPlay window fails to appear, so
 rule it out before suspecting the app.
 
