@@ -539,7 +539,7 @@ final class TripSession {
         for pendingEnd in pending where pendingEnd.isOwed(to: settings.serverURLString)
             && pendingEnd.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame {
             do {
-                try await api.endTrip(id: pendingEnd.serverTripID)
+                try await api.endTrip(id: pendingEnd.serverTripID, endedAt: pendingEnd.endedAt)
                 log.notice("sent the end of trip \(pendingEnd.serverTripID), which was ended on this phone only")
             } catch APIError.status(404, _) {
                 log.notice("the server had no open trip \(pendingEnd.serverTripID) to end; forgetting its pending end")
@@ -681,7 +681,7 @@ final class TripSession {
             let server = settings.serverURLString
             if !pending.contains(where: { $0.serverTripID == active.serverTripID && $0.isOwed(to: server) }) {
                 pending.append(PendingTripEnd(serverTripID: active.serverTripID, driverEmail: active.driverEmail,
-                                              serverURL: server))
+                                              serverURL: server, endedAt: now()))
                 try store.savePendingEnds(pending)
             }
             log.notice("remembered the end of trip \(active.serverTripID) for the next start")

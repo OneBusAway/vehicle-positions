@@ -692,7 +692,8 @@ import VehiclePositionsKit
         s.settings.email = "b@test.com"
 
         s.endLocally()
-        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 42, driverEmail: "a@test.com", serverURL: server.absoluteString)])
+        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 42, driverEmail: "a@test.com", serverURL: server.absoluteString,
+                                                               endedAt: clock.now)])
         #expect(try store.load() == nil)
         #expect(s.phase == .idle)
         #expect(api.ends.isEmpty, "ending locally does not call the server")
@@ -832,7 +833,8 @@ import VehiclePositionsKit
         #expect(second.phase == .paused(active))
 
         second.endLocally()
-        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)])
+        #expect(try store.loadPendingEnds() == [PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString,
+                                                               endedAt: clock.now)])
     }
 
     /// The driver asked to stop; a disk that cannot hold the pending end does
@@ -874,7 +876,7 @@ import VehiclePositionsKit
 
         s.endLocally()
         #expect(try store.loadPendingEnds() == [
-            elsewhere, PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString),
+            elsewhere, PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString, endedAt: clock.now),
         ])
     }
 

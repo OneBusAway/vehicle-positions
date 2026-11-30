@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -143,21 +144,20 @@ internal fun rememberPermissionFixes(
         latestOnAnswer()
     }
     val locationServicesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { latestOnAnswer() }
+    // Play services can answer after the page has gone, as after Back or a rotation, when its launcher is unregistered.
+    val shown = remember { PageShown() }
+    DisposableEffect(Unit) { onDispose { shown.isShown = false } }
 
     fun turnOnLocation() {
         settingsClient.checkLocationSettings(locationSettingsRequest())
             .addOnSuccessListener { latestOnAnswer() }
             .addOnFailureListener { exception ->
-                try {
-                    val resolution = (exception as? ResolvableApiException)?.resolution
-                    if (resolution == null) {
-                        context.open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                    } else {
-                        locationServicesLauncher.launch(IntentSenderRequest.Builder(resolution).build())
-                    }
-                } catch (e: IntentSender.SendIntentException) {
-                    context.open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                }
+                answerLocationOff(
+                    exception,
+                    pageShown = shown.isShown,
+                    ask = { locationServicesLauncher.launch(it) },
+                    openSettings = { context.open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) },
+                )
             }
     }
 
@@ -189,6 +189,26 @@ internal fun rememberPermissionFixes(
                 else -> ask(row)
             }
         }
+    }
+}
+
+/** Whether the page that asked Play services is still up. Read and written on the main thread only. */
+private class PageShown {
+    var isShown = true
+}
+
+/**
+ * What a page does once Play services says location is off: [ask] the driver to turn it on with Google's own prompt, or
+ * [openSettings] where the phone has none. Nothing once the page has gone: launching its unregistered launcher throws,
+ * which would crash the app, and the answer was for the page the driver left.
+ */
+internal fun answerLocationOff(exception: Exception, pageShown: Boolean, ask: (IntentSenderRequest) -> Unit, openSettings: () -> Unit) {
+    if (!pageShown) return
+    try {
+        val resolution = (exception as? ResolvableApiException)?.resolution
+        if (resolution == null) openSettings() else ask(IntentSenderRequest.Builder(resolution).build())
+    } catch (e: IntentSender.SendIntentException) {
+        openSettings()
     }
 }
 
