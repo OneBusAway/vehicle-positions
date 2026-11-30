@@ -96,9 +96,12 @@ The server needs the agency's GTFS static schedule and **refuses to start
 without it**: set `GTFS_STATIC_URL` to a GTFS static zip, as an `http(s)://`
 URL or a local file path. Drivers pick their route and run from this schedule,
 so a server without one could not serve a driver at all. The server exits `1`
-before touching the database when the variable is unset, and also exits `1`
-when a schedule is set but cannot be loaded at startup, so an operator
-upgrading with a stale or unreachable `GTFS_STATIC_URL` must fix it.
+before touching the database when the variable is unset. It also exits `1`
+when a schedule is set but cannot be loaded at startup and the database holds
+no copy of it from an earlier start, so an operator upgrading with a stale
+`GTFS_STATIC_URL` must fix it. With a copy of that same schedule, the server
+starts on it and logs a warning, so a schedule host that is down for a while
+does not keep a restart from coming up.
 
 The schedule is served as the **driver GTFS catalog**: three read-only
 endpoints the driver apps use to pick a trip and draw its route. They take a
