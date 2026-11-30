@@ -634,8 +634,10 @@ want to keep before you turn it on.
 ### 6.6 If the retention index build was interrupted
 
 Migration 000011 builds the index the pruner relies on,
-`idx_location_points_received_at`, with `CREATE INDEX CONCURRENTLY` so drivers
-can keep reporting while it runs. If that build is interrupted (the server is
+`idx_location_points_received_at`, with `CREATE INDEX CONCURRENTLY`, which
+does not lock the table against writes. Migrations run before the server
+listens, though, so drivers keep reporting during the build only where another
+instance is still serving. If that build is interrupted (the server is
 killed mid-upgrade, the database restarts, a timeout cancels it), Postgres
 keeps the half-built index and marks it invalid. Queries never use an invalid
 index, and the migration's `IF NOT EXISTS` sees the name and skips the build,
