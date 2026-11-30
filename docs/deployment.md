@@ -1635,6 +1635,11 @@ has the details:
    go run ./cmd/l10n export -xliff /tmp/l10n/es.xcloc es
    ```
 
+   `es` is Spanish. Use your own language's tag in both places, and the same
+   tag for `-exportLanguage` in the Xcode export, which the guide shows for
+   Hindi (`hi`): Xcode names the folder after it, so a different tag there
+   means a path that isn't found here.
+
    Without `-xliff`, `es.csv` has the Android strings alone. That covers an
    Android fleet, but the language can be marked `reviewed` only once both
    apps' strings have been read.
