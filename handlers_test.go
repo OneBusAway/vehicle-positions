@@ -1054,9 +1054,11 @@ func TestPostLocation_VehicleLabelReachesFeed(t *testing.T) {
 	assert.Nil(t, feedLabel(), "a cleared label leaves vehicle.label unset, not empty")
 }
 
-// TestHandlePostLocation_RateLimitBlocksSecondRequest uses postLocationWithClaims
-// because the rate limiter is now keyed on driver_id from JWT sub, not vehicle_id.
-func TestHandlePostLocation_RateLimitBlocksSecondRequest(t *testing.T) {
+// TestHandlePostLocation_RateLimitBlocksARequestBeyondTheBurst uses
+// postLocationWithClaims because the rate limiter is keyed on driver_id from
+// JWT sub, not vehicle_id. The burst lets one early report through, so the
+// third request is the one refused.
+func TestHandlePostLocation_RateLimitBlocksARequestBeyondTheBurst(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
