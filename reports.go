@@ -514,9 +514,13 @@ func (r *serviceReporter) compute(ctx context.Context, ix *rider.Index, day time
 		}
 	}
 
-	runTrails, err := r.store.ListTrails(ctx, runIDs)
-	if err != nil {
-		return nil, err
+	// A day with no runs has no trails to read.
+	var runTrails map[int64][]LocationPoint
+	if len(runIDs) > 0 {
+		runTrails, err = r.store.ListTrails(ctx, runIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 	trails := make(map[string][][]LocationPoint, len(runs))
 	for tripID, tripRuns := range runs {
