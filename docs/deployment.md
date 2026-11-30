@@ -91,7 +91,7 @@ Rules that apply to the whole table:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup. |
+| `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup and the database holds no copy of it from an earlier start. With a copy, it starts on that and logs a warning. |
 | `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
 
 ### Driver app map
