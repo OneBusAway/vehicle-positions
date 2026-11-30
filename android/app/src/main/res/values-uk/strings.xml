@@ -126,7 +126,7 @@
     <string name="help_problem_no_gps">Пасажири бачать ваше останнє місцезнаходження, доки сигнал GPS не повернеться.</string>
     <string name="help_problem_clock_skew">Увімкніть автоматичний час у налаштуваннях телефона.</string>
     <string name="help_problem_reports_refused">Сервер не приймає звіти цього транспортного засобу. Зверніться до диспетчера.</string>
-    <string name="help_problem_server_error">Сервер не працює або відхиляє ваші звіти. Ви нічого не можете з цим зробити. Продовжуйте рух.</string>
+    <string name="help_problem_server_error">Сервер не працює або відхиляє ваші звіти. Ви нічого не можете з цим зробити. Їдьте далі.</string>
     <string name="help_problem_signed_out">Звіти зупинилися. Увійдіть, щоб продовжити. Ваша поїздка ще не завершена.</string>
     <string name="help_problem_reports_paused">Сповіщення. Відкрийте застосунок, щоб далі надсилати звіти.</string>
     <string name="settings_title">Налаштування</string>
