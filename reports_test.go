@@ -229,6 +229,27 @@ func TestServiceReporter_KeepsPastDays(t *testing.T) {
 	assert.Equal(t, 1, store.reads)
 }
 
+// TestServiceReporter_APanicWorkingOutADayIsAnError: a day is worked out on a
+// goroutine of its own, where a panic would end the server and the live feed
+// with it. It comes back as an error to whoever waits, the slot is given back,
+// and the next request for the day reads it again.
+func TestServiceReporter_APanicWorkingOutADayIsAnError(t *testing.T) {
+	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	logs := captureLogs(t)
+	store.mu.Lock()
+	store.onRead = func() { panic("boom") }
+	store.mu.Unlock()
+
+	_, err := r.report(context.Background(), "2026-09-02")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "boom")
+	assert.Contains(t, logs.String(), "panic working out a day")
+
+	rep, err := r.report(context.Background(), "2026-09-02")
+	require.NoError(t, err, "the slot was given back, and the day is read again")
+	assert.NotNil(t, rep)
+}
+
 // TestServiceReporter_ReadsTheTrailsInOneRead: the trails of the day's seven
 // runs come from one read, and the three trips that are not the day's are not
 // read at all.

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -333,13 +335,28 @@ func (r *serviceReporter) leave(date string, read *dayRead) {
 	}
 }
 
+// computeRecovered is compute with a panic turned into an error. read runs on
+// a goroutine of its own, where a panic would end the process, and the live
+// feed with it; on a request's own goroutine net/http would have recovered it.
+// The requests waiting get the error, and the next one for the day reads again.
+func (r *serviceReporter) computeRecovered(ctx context.Context, ix *rider.Index, day time.Time) (rep *serviceReport, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("service report: panic working out a day",
+				"date", day.Format(gtfsDateLayout), "panic", p, "stack", string(debug.Stack()))
+			rep, err = nil, fmt.Errorf("service report: panic working out %s: %v", day.Format(gtfsDateLayout), p)
+		}
+	}()
+	return r.compute(ctx, ix, day)
+}
+
 // read works out the report for day once a slot is free, keeps it if the day
 // is settled, and then lets the requests waiting for it have it.
 func (r *serviceReporter) read(ctx context.Context, read *dayRead, ix *rider.Index, date string, day time.Time) {
 	var rep *serviceReport
 	err := r.slots.Acquire(ctx, 1)
 	if err == nil {
-		rep, err = r.compute(ctx, ix, day)
+		rep, err = r.computeRecovered(ctx, ix, day)
 		r.slots.Release(1)
 	}
 
