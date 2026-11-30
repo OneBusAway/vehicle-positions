@@ -21,7 +21,9 @@ const auditLogPruneInterval = time.Hour
 // 0 keeps everything. A value that is not a duration is warned about and
 // ignored, as every duration setting's is, and a negative one logs an ERROR;
 // either way nothing is deleted, the safe direction for a record of changes.
-// The server still starts, as it does on a bad LOCATION_RETENTION_PERIOD.
+// The server still starts, as it does on a bad LOCATION_RETENTION_PERIOD. A
+// period shorter than the hourly pass is warned about, as that setting's is:
+// rows outlive it by up to one pass.
 func startAuditLogRetention(store AuditLogPruneStore) *AuditLogPruner {
 	retention := envDurationOrDefault("AUDIT_LOG_RETENTION_PERIOD", 0)
 	if retention == 0 {
@@ -31,6 +33,10 @@ func startAuditLogRetention(store AuditLogPruneStore) *AuditLogPruner {
 	if err != nil {
 		slog.Error("audit log retention disabled: invalid configuration", "error", err)
 		return nil
+	}
+	if auditLogPruneInterval > retention {
+		slog.Warn("audit log prune interval is longer than the retention period, so rows outlive it by up to one interval",
+			"interval", auditLogPruneInterval.String(), "retention", retention.String())
 	}
 	slog.Info("audit log retention enabled",
 		"retention", retention.String(), "interval", auditLogPruneInterval.String())

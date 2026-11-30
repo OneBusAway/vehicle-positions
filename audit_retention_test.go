@@ -127,6 +127,24 @@ func TestStartAuditLogRetention(t *testing.T) {
 	}
 }
 
+// TestStartAuditLogRetention_WarnsWhenShorterThanThePass: a period shorter
+// than the hourly pass still turns pruning on, with a WARN that rows outlive
+// it, as LOCATION_RETENTION_PERIOD gets. The 720h case above logs no WARN.
+func TestStartAuditLogRetention_WarnsWhenShorterThanThePass(t *testing.T) {
+	t.Setenv("AUDIT_LOG_RETENTION_PERIOD", "10m")
+	logs := captureLogs(t)
+
+	pruner := startAuditLogRetention(&fakeAuditPruneStore{})
+
+	require.NotNil(t, pruner)
+	t.Cleanup(pruner.Stop)
+	assert.Equal(t, 10*time.Minute, pruner.retention)
+	out := logs.String()
+	assert.Equal(t, 2, strings.Count(out, "\n"), out)
+	assert.Contains(t, out, `level=WARN msg="audit log prune interval is longer than the retention period, so rows outlive it by up to one interval" interval=1h0m0s retention=10m0s`)
+	assert.Contains(t, out, `msg="audit log retention enabled"`)
+}
+
 func TestNewAuditLogPruner_RejectsInvalidConfig(t *testing.T) {
 	tests := []struct {
 		name      string
