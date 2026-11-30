@@ -150,11 +150,13 @@ func main() {
 	}
 
 	bootstrap := &http.Client{Timeout: 10 * time.Second, CheckRedirect: sameOriginOnly(*baseURL)}
-	admin, err := login(ctx, bootstrap, *baseURL, *email, *password)
+	tokens, err := login(ctx, bootstrap, *baseURL, *email, *password)
 	if err != nil {
 		log.Fatalf("login failed: %v", err)
 	}
-	adminToken := admin.AccessToken
+	// The admin's sign-in is a session like each driver's, so provisioning a
+	// run of many vehicles can take longer than ACCESS_TOKEN_TTL.
+	admin := newSession("admin", *baseURL, bootstrap, tokens, time.Now)
 
 	runID, err := randomSecret()
 	if err != nil {
@@ -162,6 +164,10 @@ func main() {
 	}
 	runID = runID[:8]
 
+	adminToken, err := admin.accessToken(ctx)
+	if err != nil {
+		log.Fatalf("the admin's session: %v", err)
+	}
 	scheduleRoutes, err := fetchRouteIDs(ctx, bootstrap, *baseURL, adminToken)
 	if err != nil {
 		log.Fatalf("listing GTFS routes: %v", err)
@@ -171,7 +177,7 @@ func main() {
 	}
 
 	log.Printf("provisioning %d driver accounts", *numVehicles)
-	sessions, err := provisionDrivers(ctx, bootstrap, *baseURL, adminToken, runID, *numVehicles)
+	sessions, err := provisionDrivers(ctx, bootstrap, *baseURL, admin, runID, *numVehicles)
 	if err != nil {
 		log.Fatalf("provisioning drivers: %v", err)
 	}
@@ -265,12 +271,14 @@ func (t sessionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return bearerTransport{token: token, base: t.base}.RoundTrip(req)
 }
 
-// session is one driver's sign-in. Like the driver apps, it refreshes the
-// access token refreshMargin before the token expires, so the vehicle keeps
-// reporting for as long as the run lasts.
+// session is one sign-in: a vehicle's driver, or the admin while the run is
+// provisioned. Like the driver apps, it refreshes the access token
+// refreshMargin before the token expires, so a vehicle keeps reporting for as
+// long as the run lasts and provisioning can take as long as it needs.
 type session struct {
-	vehicleID string
-	baseURL   string
+	// name says whose session a log line is about: the vehicle's id, or "admin".
+	name    string
+	baseURL string
 	// client sends the refresh. It must not be a client whose transport is
 	// this session's sessionTransport, or the refresh would wait on itself.
 	client *http.Client
@@ -288,8 +296,8 @@ type session struct {
 	refused error
 }
 
-func newSession(vehicleID, baseURL string, client *http.Client, tokens tokenResponse, now func() time.Time) *session {
-	s := &session{vehicleID: vehicleID, baseURL: baseURL, client: client, now: now}
+func newSession(name, baseURL string, client *http.Client, tokens tokenResponse, now func() time.Time) *session {
+	s := &session{name: name, baseURL: baseURL, client: client, now: now}
 	s.store(tokens, now())
 	return s
 }
@@ -325,11 +333,11 @@ func (s *session) accessToken(ctx context.Context) (string, error) {
 	}
 	var status *statusError
 	if errors.As(err, &status) && status.code == http.StatusUnauthorized {
-		s.refused = fmt.Errorf("the driver is signed out: %w", err)
+		s.refused = fmt.Errorf("signed out: %w", err)
 		return "", s.refused
 	}
 	if now.Before(s.expiresAt) {
-		log.Printf("%s: refreshing the access token failed, will try again on the next request: %v", s.vehicleID, err)
+		log.Printf("%s: refreshing the access token failed, will try again on the next request: %v", s.name, err)
 		return s.access, nil
 	}
 	return "", fmt.Errorf("refreshing the expired access token: %w", err)
@@ -361,9 +369,15 @@ func simVehicleID(runID string, i int) string {
 //
 // runID keeps the accounts of concurrent or repeated runs from colliding.
 //
+// admin is the simulator's own sign-in. Its token is asked for again for each
+// vehicle, not once for the run: creating the accounts of a big run takes
+// longer than one access token lasts. Once a vehicle rather than once a
+// request, because a token shorter than refreshMargin is refreshed every time
+// it is asked for, and the server limits how often one address may refresh.
+//
 // It returns each driver's session, in vehicle order. The sessions refresh
 // through client, so it must not carry a driver's token itself.
-func provisionDrivers(ctx context.Context, client *http.Client, baseURL, adminToken, runID string, n int) ([]*session, error) {
+func provisionDrivers(ctx context.Context, client *http.Client, baseURL string, admin *session, runID string, n int) ([]*session, error) {
 	sessions := make([]*session, 0, n)
 	for i := 0; i < n; i++ {
 		vehicleID := simVehicleID(runID, i)
@@ -371,6 +385,10 @@ func provisionDrivers(ctx context.Context, client *http.Client, baseURL, adminTo
 		password, err := randomSecret()
 		if err != nil {
 			return nil, err
+		}
+		adminToken, err := admin.accessToken(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("the admin's session: %w", err)
 		}
 		if err := postJSON(ctx, client, baseURL+"/api/v1/admin/vehicles", adminToken,
 			map[string]string{"id": vehicleID, "label": fmt.Sprintf("Simulated Vehicle %03d", i+1)}, nil); err != nil {
