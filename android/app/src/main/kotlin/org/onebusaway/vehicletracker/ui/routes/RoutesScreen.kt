@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.ui.routes
 
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,9 @@ fun RoutesScreen(
     viewModel: RoutesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // For startup timing, when the vehicle step skipped straight here: the screen is complete once the routes are
+    // listed, or why they aren't is.
+    ReportDrawnWhen { state !is RoutesUiState.Loading }
 
     RoutesScreenContent(
         state = state,

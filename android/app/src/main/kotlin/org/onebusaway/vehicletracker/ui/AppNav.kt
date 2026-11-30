@@ -654,6 +654,9 @@ private fun NavGraphBuilder.vehicleStep(route: String, navController: NavControl
                 // Not a tap: it fires when the reply lands, and a guard would drop it.
                 onSessionEnded = { navController.navigate(ROUTE_LOGIN, toSignIn) },
                 onSignIn = dropUnlessResumed { navController.navigate(ROUTE_LOGIN, toSignIn) },
+                // Whether this step skips a lone vehicle at all, rather than whether it can right now: on its way out
+                // the step is no longer on top, and the route step has to be the one that reports it drawn.
+                skipsOnlyVehicle = route == ROUTE_VEHICLES,
             )
         }
     }
