@@ -403,6 +403,32 @@ func TestStore_StartTrip_Success(t *testing.T) {
 	assert.Nil(t, trip.EndTime)
 }
 
+// TestStore_ListActiveTripsByVehicle_StartTime: a vehicle's active trip comes
+// with when the driver started it, and an ended trip is not listed.
+func TestStore_ListActiveTripsByVehicle_StartTime(t *testing.T) {
+	store := newTestStore(t)
+	userID := setupTripTestData(t, store)
+	ctx := context.Background()
+
+	trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "route_5_0830")
+	require.NoError(t, err)
+
+	active, err := store.ListActiveTripsByVehicle(ctx)
+	require.NoError(t, err)
+	got, ok := active["bus-trip-1"]
+	require.True(t, ok, "the running trip is listed under its vehicle")
+	assert.Equal(t, trip.ID, got.TripID)
+	assert.Equal(t, "route_5_0830", got.GtfsTripID)
+	assert.False(t, got.StartTime.IsZero())
+	assert.WithinDuration(t, trip.StartTime, got.StartTime, time.Microsecond)
+
+	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
+	require.NoError(t, err)
+	active, err = store.ListActiveTripsByVehicle(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, active, "bus-trip-1")
+}
+
 func TestStore_StartTrip_NotAssigned(t *testing.T) {
 	store := newTestStore(t)
 	userID := setupTripTestData(t, store)

@@ -388,7 +388,7 @@ ORDER BY t.id, p.timestamp, p.received_at;
 -- idx_trips_one_active_per_vehicle allows one active trip per vehicle; the
 -- DISTINCT ON keeps the answer to one row per vehicle regardless.
 SELECT DISTINCT ON (t.vehicle_id)
-       t.vehicle_id, t.id, t.route_id, t.gtfs_trip_id, t.user_id, u.name AS driver_name
+       t.vehicle_id, t.id, t.route_id, t.gtfs_trip_id, t.user_id, t.start_time, u.name AS driver_name
 FROM trips t
 JOIN users u ON u.id = t.user_id
 WHERE t.status = 'active'

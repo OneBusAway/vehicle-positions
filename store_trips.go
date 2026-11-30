@@ -71,6 +71,9 @@ type ActiveTripInfo struct {
 	GtfsTripID string
 	UserID     int64
 	DriverName string
+	// StartTime is when the driver started the trip. With the schedule it
+	// says which service date's run of GtfsTripID this is.
+	StartTime time.Time
 }
 
 // TripStarter is the store interface for starting trips.
@@ -428,6 +431,7 @@ func (s *Store) ListActiveTripsByVehicle(ctx context.Context) (map[string]Active
 			GtfsTripID: row.GtfsTripID,
 			UserID:     row.UserID,
 			DriverName: row.DriverName,
+			StartTime:  row.StartTime.Time,
 		}
 	}
 	return result, nil

@@ -350,36 +350,71 @@ func TestRiderPage_DefaultsToEveryRide(t *testing.T) {
 	assert.Equal(t, []string{fmt.Sprintf(" limit=%d offset=0", adminPageSize+1)}, store.calls, "the store lists every ride for no status")
 }
 
+// TestRiderPage_DriverTripLink: a ride in progress links to the one driver
+// trip on its run, which is its scheduled trip on its service date. The
+// fixture's T1 leaves at 08:00 and T4 at 10:00, Pacific time; T3 is its
+// overnight loop, at 25:00, which is 01:00 the next morning.
 func TestRiderPage_DriverTripLink(t *testing.T) {
+	ix := loadFixtureIndex(t)
+	pacific := ix.Timezone()
 	now := time.Now()
 	store := &recordingRideLister{rides: []Ride{
 		{ID: "a", TripID: "T1", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
-		{ID: "b", TripID: "T3", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
-		{ID: "c", TripID: "T4", StartDate: "20260902", Status: "active", State: "pending", StartedAt: now},
+		{ID: "b", TripID: "T4", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
+		{ID: "c", TripID: "T2", StartDate: "20260905", Status: "active", State: "pending", StartedAt: now},
 		{ID: "d", TripID: "T1", StartDate: "20260901", Status: "ended", State: "verified", StartedAt: now, EndedAt: &now},
+		// Last night's run of the overnight loop, not yet ended, and tonight's.
+		{ID: "e", TripID: "T3", StartDate: "20260901", Status: "active", State: "verified", StartedAt: now},
+		{ID: "f", TripID: "T3", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 	}}
-	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, store, nil)
+	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, store, ix)
 	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{
-		"veh-1": {TripID: 42, GtfsTripID: "T1"},
-		"veh-2": {TripID: 43, GtfsTripID: "T3"},
-		"veh-3": {TripID: 44, GtfsTripID: "T3"},
+		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 7, 58, 0, 0, pacific)},
+		"veh-2": {TripID: 43, GtfsTripID: "T4", StartTime: time.Date(2026, 9, 2, 9, 57, 0, 0, pacific)},
+		"veh-3": {TripID: 44, GtfsTripID: "T4", StartTime: time.Date(2026, 9, 2, 9, 59, 0, 0, pacific)},
+		// Tonight's run of T3, the service day of 2 September: it leaves at 01:00 on the 3rd.
+		"veh-4": {TripID: 45, GtfsTripID: "T3", StartTime: time.Date(2026, 9, 3, 0, 57, 0, 0, pacific)},
+		"veh-5": {TripID: 46, RouteID: "R1", StartTime: time.Date(2026, 9, 2, 7, 58, 0, 0, pacific)},
+		"veh-6": {TripID: 47, GtfsTripID: "gone-from-the-schedule", StartTime: time.Date(2026, 9, 2, 7, 58, 0, 0, pacific)},
 	}}
+	row := func(rows []string, trip, day string) string {
+		return findRideRow(t, rows, ">"+trip+`</span><span class="sub">`+day+"<")
+	}
 
 	rows := riderRideRows(t, getAdminPage(t, mux, "/admin/rider?status=active"))
-	require.Len(t, rows, 3)
-	assert.Contains(t, findRideRow(t, rows, ">T1</span>"), `href="/admin/trips/42">Driver trip 42</a>`, "one driver runs T1")
-	assert.NotContains(t, findRideRow(t, rows, ">T3</span>"), "/admin/trips/", "two drivers run T3, so the rider could be on either")
-	assert.NotContains(t, findRideRow(t, rows, ">T4</span>"), "/admin/trips/", "no driver runs T4")
+	require.Len(t, rows, 5)
+	assert.Contains(t, row(rows, "T1", "2 Sep 2026"), `href="/admin/trips/42">Driver trip 42</a>`, "one driver runs T1 that day")
+	assert.NotContains(t, row(rows, "T4", "2 Sep 2026"), "/admin/trips/", "two drivers run T4, so the rider could be on either")
+	assert.NotContains(t, row(rows, "T2", "5 Sep 2026"), "/admin/trips/", "no driver runs T2")
+	assert.NotContains(t, row(rows, "T3", "1 Sep 2026"), "/admin/trips/", "the driver on T3 is on tonight's run, not last night's")
+	assert.Contains(t, row(rows, "T3", "2 Sep 2026"), `href="/admin/trips/45">Driver trip 45</a>`, "tonight's run of T3")
 
 	ended := riderRideRows(t, getAdminPage(t, mux, "/admin/rider?status=ended"))
 	require.Len(t, ended, 1)
 	assert.NotContains(t, ended[0], "/admin/trips/", "an ended ride's run is not the one on the road now")
 
-	// With every ride listed, only the one in progress on T1 has the link.
+	// With every ride listed, the ended ride on T1 still has no link.
 	all := riderRideRows(t, getAdminPage(t, mux, "/admin/rider"))
-	require.Len(t, all, 4)
-	assert.Contains(t, findRideRow(t, all, "2 Sep 2026</span><a"), `href="/admin/trips/42"`)
-	assert.NotContains(t, findRideRow(t, all, "1 Sep 2026"), "/admin/trips/")
+	require.Len(t, all, 6)
+	assert.Contains(t, row(all, "T1", "2 Sep 2026"), `href="/admin/trips/42"`)
+	assert.NotContains(t, row(all, "T1", "1 Sep 2026"), "/admin/trips/")
+}
+
+// TestRiderPage_DriverTripLinkWithoutASchedule: with no schedule loaded a
+// driver trip's run cannot be dated, so no ride is linked to one.
+func TestRiderPage_DriverTripLinkWithoutASchedule(t *testing.T) {
+	now := time.Now()
+	store := &recordingRideLister{rides: []Ride{
+		{ID: "a", TripID: "T1", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
+	}}
+	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, store, nil)
+	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{
+		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 14, 58, 0, 0, time.UTC)},
+	}}
+
+	rows := riderRideRows(t, getAdminPage(t, mux, "/admin/rider?status=active"))
+	require.Len(t, rows, 1)
+	assert.NotContains(t, rows[0], "/admin/trips/")
 }
 
 func TestRiderPage_EscapesRiderText(t *testing.T) {
