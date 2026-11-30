@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.os.LocaleList
 import dagger.hilt.android.HiltAndroidApp
 import org.onebusaway.vehicletracker.service.renameTripChannels
+import org.onebusaway.vehicletracker.service.sayTripNotificationsAgain
 import org.onebusaway.vehicletracker.ui.theme.themeController
 
 @HiltAndroidApp
@@ -25,6 +26,6 @@ class TrackerApp : Application() {
         super.onConfigurationChanged(newConfig)
         if (newConfig.locales == locales) return
         locales = newConfig.locales
-        renameTripChannels(this)
+        sayTripNotificationsAgain(this)
     }
 }
