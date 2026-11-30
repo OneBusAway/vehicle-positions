@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.service
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -133,6 +134,53 @@ class BacklogDrainTest {
 
         job.cancelAndJoin()
         assertFalse(uploader.jobRunning)
+    }
+
+    // JobScheduler stops a job and starts it again on a thread of its own, so the job it stopped can finish stopping
+    // after the new one has begun.
+    @Test fun `a stopped job that finishes after its replacement has begun leaves that one running`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val uploader = uploaderFor(api, queueOf("van-1", "van-2", "van-3", "van-4"))
+
+        val stopped = launch { drainWith(uploader).run() }
+        runCurrent()
+        val replacement = launch { drainWith(uploader).run() }
+        runCurrent()
+        stopped.cancelAndJoin()
+        assertTrue(uploader.jobRunning)
+
+        replacement.cancelAndJoin()
+        assertFalse(uploader.jobRunning)
+    }
+
+    /** A queue whose reads of one fix, the reporter's look at what is left, wait for [readsHeld]. */
+    private class QueueReadHeldBack(val inner: OfflineFixQueue) : OfflineFixQueue by inner {
+        val readsHeld = CompletableDeferred<Unit>()
+
+        override suspend fun oldest(max: Int): List<LocationReportDto> {
+            if (max == 1) readsHeld.await()
+            return inner.oldest(max)
+        }
+    }
+
+    @Test fun `a job that starts while the reporter reads the queue is not scheduled over`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val queue = QueueReadHeldBack(queueOf("van-1", "van-2", "van-3"))
+        val uploader = uploaderFor(api, queue)
+        val scheduler = FakeBacklogUploadScheduler()
+        val reporter = reporterSharing(api, queue, uploader, scheduler)
+
+        val report = launch { reporter.report(trip, fix(ts = 1020L)) }
+        runCurrent()
+        assertEquals("the reporter's batch went, and it is reading what is left", listOf("van-1"), api.uploads)
+        val job = launch { drainWith(uploader).run() }
+        runCurrent()
+        assertEquals("the job is between batches", listOf("van-1", "van-2"), api.uploads)
+
+        queue.readsHeld.complete(Unit)
+        report.join()
+        assertEquals(0, scheduler.scheduledAfresh)
+        job.cancelAndJoin()
     }
 
     @Test fun `the job sends the whole backlog, a batch every five seconds`() = runTest {

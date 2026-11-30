@@ -129,8 +129,9 @@ class TripReporter @Inject constructor(
         try {
             val upload = historyUploader.uploadIfIdle(nowEpochSec = fix.timeEpochSec)
             // The server has just answered an upload, so a job put off after earlier failures, by hours
-            // in the end, has nothing left to wait for. A running one would be stopped, so it is left alone.
-            if (upload == HistoryUpload.BATCH_SENT && !historyUploader.jobRunning && offlineQueue.oldest(1).isNotEmpty()) {
+            // in the end, has nothing left to wait for. A running one would be stopped, so it is left alone:
+            // asked after the queue is read, as one can start while it is.
+            if (upload == HistoryUpload.BATCH_SENT && offlineQueue.oldest(1).isNotEmpty() && !historyUploader.jobRunning) {
                 backlogScheduler.scheduleAfresh()
             }
         } catch (e: IOException) {
