@@ -595,7 +595,7 @@ func writable(text string) error {
 	}
 	for _, r := range text {
 		if !isXMLChar(r) {
-			return fmt.Errorf("the text has %U, which strings.xml and the XLIFF can't hold", r)
+			return fmt.Errorf("the text has %U, which the XLIFF can't hold", r)
 		}
 	}
 	return nil

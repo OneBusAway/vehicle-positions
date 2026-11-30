@@ -838,9 +838,9 @@ func TestImport_RefusesTextTheFilesCannotHold(t *testing.T) {
 		{"not UTF-8 in the current cell a row falls back to", "login_title,,,,साइन इन\ntracking_gps,,,GPS d\xe9sactiv\xe9,\n",
 			"hi.csv:3: the text is not UTF-8: save the sheet as CSV UTF-8"},
 		{"a vertical tab, as text copied from Word can carry", "tracking_gps,,,,GPS\vबंद है\n",
-			"hi.csv:2: the text has U+000B, which strings.xml and the XLIFF can't hold"},
+			"hi.csv:2: the text has U+000B, which the XLIFF can't hold"},
 		{"a control character in an iOS string", ",CFBundleDisplayName,,,OBA\x01\n",
-			"hi.csv:2: the text has U+0001, which strings.xml and the XLIFF can't hold"},
+			"hi.csv:2: the text has U+0001, which the XLIFF can't hold"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
