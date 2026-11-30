@@ -53,7 +53,8 @@
   {{end}}
 </section>
 </div>
-{{with .Sheets}}<div class="sheets">{{range .}}<div style="break-after:page">{{template "setup-sheet" .}}</div>{{end}}</div>{{end}}
+{{/* A new page before every sheet but the first: a break after each would leave a blank page after the last. */}}
+{{with .Sheets}}<div class="sheets">{{range $i, $sheet := .}}<div{{if $i}} style="break-before:page"{{end}}>{{template "setup-sheet" $sheet}}</div>{{end}}</div>{{end}}
 {{else if .Rows}}
 <div class="page-head">
   <div class="page-head-main">

@@ -213,7 +213,12 @@ func TestImportConfirm_PrintAllSheets(t *testing.T) {
 	assert.Greater(t, start, strings.Index(body, `</table>`), "the sheets are outside the result")
 	sheets := regexp.MustCompile(`(?s)<article class="sheet".*?</article>`).FindAllString(body[start:], -1)
 	require.Len(t, sheets, 3, "one sheet per imported driver, not the unchanged one")
-	assert.Equal(t, 3, strings.Count(body[start:], `<div style="break-after:page">`), "one sheet per page")
+	// One sheet per page: a new page starts before every sheet but the first,
+	// and none after the last, which would print a blank page.
+	wrappers := regexp.MustCompile(`<div(?: style="([^"]*)")?>\s*<article class="sheet"`).FindAllStringSubmatch(body[start:], -1)
+	require.Len(t, wrappers, 3, "each sheet in a wrapper of its own")
+	assert.Equal(t, []string{"", "break-before:page", "break-before:page"}, []string{wrappers[0][1], wrappers[1][1], wrappers[2][1]})
+	assert.NotContains(t, body[start:], "break-after")
 	for i, want := range []struct{ name, email, password string }{
 		{"Ana", "ana@example.org", passwords[0]},
 		{"Bo", "bo@example.org", ""},
