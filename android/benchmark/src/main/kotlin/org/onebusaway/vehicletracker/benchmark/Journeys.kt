@@ -213,7 +213,9 @@ fun MacrobenchmarkScope.startTripOnNowRun() {
 
 /** The first trip on a device downloads the street map; the note above the trip bar goes when it is ready. */
 fun MacrobenchmarkScope.waitForStreetMap() {
-    device.wait(Until.gone(By.textStartsWith("Downloading map")), 60_000)
+    check(device.wait(Until.gone(By.textStartsWith("Downloading map")), 60_000) == true) {
+        "The street map was still downloading after a minute"
+    }
 }
 
 fun MacrobenchmarkScope.watchTracking(seconds: Long) {
