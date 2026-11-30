@@ -36,7 +36,7 @@ help:
 	@echo "  make up        - Start local Postgres + server with docker compose"
 	@echo "  make down      - Stop local docker compose stack"
 	@echo "  make run       - Run server locally (expects DATABASE_URL env var)"
-	@echo "  make smoke     - Post sample location and fetch feed/status (needs ADMIN_BOOTSTRAP_EMAIL/PASSWORD)"
+	@echo "  make smoke     - Check a running server end to end: health, admin sign-in, a simulated location, status, feed (needs ADMIN_BOOTSTRAP_EMAIL/PASSWORD; honours PORT)"
 	@echo "  make simulate  - Run simulator against local server (needs ADMIN_BOOTSTRAP_EMAIL/PASSWORD)"
 	@echo "  make ridersim  - Run rider simulator against local server (rider mode; honours PORT)"
 	@echo "  make demo      - Start the demo: server, sample GTFS and simulated vehicles (docs/demo.md)"
@@ -81,20 +81,38 @@ down:
 run:
 	go run .
 
+# Checks a running server on PORT end to end, printing OK per step. Needs only
+# curl and go (no jq). The location is posted by the simulator, which sets up
+# a driver on a vehicle with an active trip, as `make simulate` does. Set
+# FEED_API_KEY when the server runs with FEED_AUTH_ENABLED=true.
 smoke:
-	@test -n "$$ADMIN_BOOTSTRAP_EMAIL" -a -n "$$ADMIN_BOOTSTRAP_PASSWORD" || { echo "set ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD to the server's admin account"; exit 1; }
-	@echo "Posting a sample location as a provisioned driver on an active trip..."
-	go run ./cmd/simulator -url http://localhost:$(PORT) -vehicles 1 -interval 5s -duration 6s
-	@echo "Fetching admin status..."
-	@TOKEN=$$(curl --silent --show-error --fail -X POST http://localhost:$(PORT)/api/v1/auth/login \
-		-H 'Content-Type: application/json' \
-		-d '{"email":"'"$$ADMIN_BOOTSTRAP_EMAIL"'","password":"'"$$ADMIN_BOOTSTRAP_PASSWORD"'"}' \
-		| sed -E 's/.*"token":"([^"]+)".*/\1/') && \
-	curl --silent --show-error --fail -H "Authorization: Bearer $$TOKEN" http://localhost:$(PORT)/api/v1/admin/status | cat
-	@echo
-	@echo "Fetching GTFS-RT JSON feed..."
-	curl --silent --show-error --fail 'http://localhost:$(PORT)/gtfs-rt/vehicle-positions?format=json' | cat
-	@echo
+	@test -n "$$ADMIN_BOOTSTRAP_EMAIL" -a -n "$$ADMIN_BOOTSTRAP_PASSWORD" || { echo "smoke: set ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD to the server's admin account"; exit 1; }
+	@set -e; base=http://localhost:$(PORT); \
+	fail() { echo FAILED; echo "smoke: $$1" >&2; exit 1; }; \
+	esc() { printf '%s' "$$1" | sed 's/[\\"]/\\&/g'; }; \
+	printf '[1/5] GET /health ... '; \
+	curl -sS -f -o /dev/null "$$base/health" || fail "no server on $$base (start it with make up or make run)"; \
+	echo OK; \
+	printf '[2/5] POST /api/v1/auth/login ... '; \
+	body='{"email":"'"$$(esc "$$ADMIN_BOOTSTRAP_EMAIL")"'","password":"'"$$(esc "$$ADMIN_BOOTSTRAP_PASSWORD")"'"}'; \
+	resp=$$(curl -sS -f -X POST -H 'Content-Type: application/json' -d "$$body" "$$base/api/v1/auth/login") || fail "sign-in refused; check ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD"; \
+	token=$$(printf '%s' "$$resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'); \
+	test -n "$$token" || fail "login response has no access_token"; \
+	echo OK; \
+	echo '[3/5] POST /api/v1/locations via the simulator (1 vehicle, ~6s) ...'; \
+	go run ./cmd/simulator -url "$$base" -vehicles 1 -interval 5s -duration 6s || { printf '[3/5] '; fail "simulator could not post a location"; }; \
+	echo '[3/5] OK'; \
+	printf '[4/5] GET /api/v1/admin/status ... '; \
+	curl -sS -f -o /dev/null -H "Authorization: Bearer $$token" "$$base/api/v1/admin/status" || fail "admin status failed"; \
+	echo OK; \
+	printf '[5/5] GET /gtfs-rt/vehicle-positions?format=json ... '; \
+	if [ -n "$$FEED_API_KEY" ]; then \
+	  curl -sS -f -o /dev/null -H "X-API-Key: $$FEED_API_KEY" "$$base/gtfs-rt/vehicle-positions?format=json" || fail "feed refused the key in FEED_API_KEY"; \
+	else \
+	  curl -sS -f -o /dev/null "$$base/gtfs-rt/vehicle-positions?format=json" || fail "feed failed (with FEED_AUTH_ENABLED=true, set FEED_API_KEY)"; \
+	fi; \
+	echo OK; \
+	echo "smoke: all checks passed against $$base"
 
 simulate:
 	go run ./cmd/simulator -url http://localhost:$(PORT) -vehicles 5 -interval 6s -duration 30s
