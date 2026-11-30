@@ -122,7 +122,7 @@
     <string name="help_problem_no_gps">Hành khách thấy vị trí cuối cùng của bạn cho đến khi có lại tín hiệu.</string>
     <string name="help_problem_clock_skew">Bật đặt giờ tự động trong phần cài đặt của điện thoại.</string>
     <string name="help_problem_reports_refused">Máy chủ không nhận vị trí của xe này. Hãy hỏi điều độ.</string>
-    <string name="help_problem_server_error">Máy chủ đang gặp lỗi hoặc từ chối vị trí của bạn. Bạn không thể tự khắc phục. Hãy tiếp tục lái xe.</string>
+    <string name="help_problem_server_error">Máy chủ đang gặp lỗi hoặc từ chối vị trí của bạn. Bạn không thể tự khắc phục. Cứ tiếp tục lái.</string>
     <string name="help_problem_signed_out">Đã ngừng gửi vị trí. Đăng nhập để tiếp tục. Hành trình của bạn vẫn đang mở.</string>
     <string name="help_problem_reports_paused">Một thông báo. Mở ứng dụng để tiếp tục gửi vị trí.</string>
     <string name="settings_title">Cài đặt</string>

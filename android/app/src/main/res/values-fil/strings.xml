@@ -124,7 +124,7 @@
     <string name="help_problem_no_gps">Ang huling posisyon mo ang nakikita ng mga pasahero hanggang bumalik ito.</string>
     <string name="help_problem_clock_skew">I-on ang awtomatikong oras sa settings ng phone.</string>
     <string name="help_problem_reports_refused">Hindi tinatanggap ng server ang mga report ng sasakyang ito. Magtanong sa dispatcher mo.</string>
-    <string name="help_problem_server_error">May problema ang server o tinatanggihan nito ang mga report mo. Wala kang magagawa rito. Magpatuloy sa pagmamaneho.</string>
+    <string name="help_problem_server_error">May problema ang server o tinatanggihan nito ang mga report mo. Wala kang magagawa rito. Tuloy lang sa pagmamaneho.</string>
     <string name="help_problem_signed_out">Huminto na ang mga report. Mag-sign in para magpatuloy. Bukas pa ang trip mo.</string>
     <string name="help_problem_reports_paused">Isang notification. Buksan ang app para ituloy ang pag-report.</string>
     <string name="settings_title">Settings</string>

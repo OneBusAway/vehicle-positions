@@ -124,7 +124,7 @@
     <string name="help_problem_no_gps">Matkustajat näkevät viimeisimmän sijaintisi, kunnes GPS palaa.</string>
     <string name="help_problem_clock_skew">Ota automaattinen aika käyttöön puhelimen asetuksista.</string>
     <string name="help_problem_reports_refused">Palvelin ei ota vastaan tämän ajoneuvon raportteja. Kysy ajojärjestelijältä.</string>
-    <string name="help_problem_server_error">Palvelimessa on vika tai se hylkää raporttisi. Et voi korjata sitä itse. Jatka ajamista.</string>
+    <string name="help_problem_server_error">Palvelimessa on vika tai se hylkää raporttisi. Et voi korjata sitä itse. Jatka ajoa.</string>
     <string name="help_problem_signed_out">Raportointi on pysähtynyt. Kirjaudu sisään jatkaaksesi. Matkasi on vielä kesken.</string>
     <string name="help_problem_reports_paused">Ilmoitus. Avaa sovellus, niin raportointi jatkuu.</string>
     <string name="settings_title">Asetukset</string>
