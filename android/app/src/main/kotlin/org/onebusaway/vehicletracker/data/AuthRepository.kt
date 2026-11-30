@@ -104,8 +104,9 @@ private const val HTTP_TOO_MANY_REQUESTS = 429
  * A sign-in reads a status its own way, because a 404 or a 429 means something different here
  * than on any other call. A success that isn't our JSON reads the same as a 404. A cleartext
  * refusal has to be caught before [mapHttpError], which takes it for no network. It asks for an
- * https address only when [serverUrl], the address typed, is http: one that was https got there
- * through the server redirecting to http, so the server is at fault, not what was typed.
+ * https address only when [serverUrl], the address typed, is http. On an https address OkHttp
+ * throws the same exception when the phone and the server share no TLS version or cipher, and
+ * asking for https would send the driver to change what is already right.
  */
 internal fun mapLoginError(e: Exception, serverUrl: String): ApiError = when {
     e is HttpException && (e.code() == HTTP_NOT_FOUND || e.code() == HTTP_METHOD_NOT_ALLOWED) ->
@@ -113,6 +114,6 @@ internal fun mapLoginError(e: Exception, serverUrl: String): ApiError = when {
     e is HttpException && e.code() == HTTP_TOO_MANY_REQUESTS -> ApiError.TooManyAttempts
     e is SerializationException -> ApiError.NotATrackerServer
     e is UnknownServiceException && serverUrl.startsWith("http://") -> ApiError.CleartextBlocked
-    e is UnknownServiceException -> ApiError.Other("redirected to http")
+    e is UnknownServiceException -> ApiError.Other("service refused for an https address")
     else -> mapHttpError(e)
 }
