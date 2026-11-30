@@ -1,6 +1,7 @@
 package org.onebusaway.vehicletracker.ui.resume
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -79,6 +80,8 @@ fun ResumeShiftScreen(
     viewModel: ResumeShiftViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // For startup timing: the screen is complete once the trip card has been read off the phone.
+    ReportDrawnWhen { state.card != null }
     // Read off the state, so an end the server confirms after a rotation goes on from the screen showing then. The view
     // model hears only once the screen has gone on: a rotation while the screen after an end is read starts this over.
     LaunchedEffect(state.outcome) {
