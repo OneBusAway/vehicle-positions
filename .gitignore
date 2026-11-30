@@ -9,11 +9,8 @@ vehicle-positions
 
 # Profiling / Coverage
 *.prof
-# Narrowed to specific patterns to avoid being overly broad
 coverage.out
 *.test.out
-*.cpu
-*.mem
 
 # Environment Variables
 .env
