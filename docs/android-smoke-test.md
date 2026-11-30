@@ -409,7 +409,7 @@ A debug build takes a plain `http://` address only for `10.0.2.2`,
 2. Wait up to ~10 seconds (the location-report interval) and query the feed:
 
    ```bash
-   curl -s '$BASE/gtfs-rt/vehicle-positions?format=json'
+   curl -s "$BASE/gtfs-rt/vehicle-positions?format=json"
    ```
 
 **Expected outcome:** the feed's `entity[].vehicle.position.latitude` /
@@ -962,7 +962,7 @@ explicitly) excludes points older than the threshold from the feed. Poll the
 feed every 20-30 seconds after the trip's last report:
 
 ```bash
-curl -s '$BASE/gtfs-rt/vehicle-positions?format=json'
+curl -s "$BASE/gtfs-rt/vehicle-positions?format=json"
 ```
 
 The vehicle's entity should disappear from `entity[]` once its last report
