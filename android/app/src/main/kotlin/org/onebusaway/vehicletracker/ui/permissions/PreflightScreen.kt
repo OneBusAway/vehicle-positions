@@ -203,9 +203,21 @@ internal fun rememberRowTick(allowed: Boolean): RowTick {
     LaunchedEffect(ticks) {
         if (!ticks) return@LaunchedEffect
         shownAllowed = true
-        dip.animateTo(0f, AppMotion.defaultSpatialSpec(), initialVelocity = SETTLE_PUSH)
+        dip.settleAfterTick()
     }
     return RowTick(ticks, dip)
+}
+
+/**
+ * Pushes the row down as it ticks and springs it back. A row that stops being allowed mid-spring cancels this, and is
+ * put back in place rather than left part way down: it never ticks again to finish the spring.
+ */
+internal suspend fun Animatable<Float, AnimationVector1D>.settleAfterTick() {
+    try {
+        animateTo(0f, AppMotion.defaultSpatialSpec(), initialVelocity = SETTLE_PUSH)
+    } finally {
+        snapTo(0f)
+    }
 }
 
 /** How fast the row is pushed down as it ticks: with [AppMotion.defaultSpatialSpec], about 2 dp at most, and back. */
