@@ -26,10 +26,13 @@
   Kept.prototype.getBytes = function (offset, length, signal, etag) {
     var source = this.source;
     if (offset === 0) {
-      // The reader looks at this as it starts the request, so it holds for this one only.
+      // The reader looks at this as it starts the request, so it holds for this one only. It goes back to what
+      // it was, not to false: the reader sets it itself once a range turns out to be of another file, and then
+      // asks past the browser's cache from there on.
+      var was = source.mustReload;
       source.mustReload = true;
       var first = source.getBytes(offset, length, signal, etag);
-      source.mustReload = false;
+      source.mustReload = was;
       return first.then(function (r) {
         forget(r.etag);
         // Easy to miss: the map is drawn all the same.
