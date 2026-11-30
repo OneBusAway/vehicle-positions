@@ -35,9 +35,14 @@ From the repository root:
    ```bash
    export JWT_SECRET=$(openssl rand -hex 32)
    export GTFS_STATIC_URL=https://agency.example.org/gtfs.zip
-   export ADMIN_BOOTSTRAP_EMAIL=admin@example.com ADMIN_BOOTSTRAP_PASSWORD=$(openssl rand -hex 16)
+   export ADMIN_BOOTSTRAP_EMAIL=admin@example.com ADMIN_BOOTSTRAP_PASSWORD=local-dev-admin
    make up
    ```
+
+   The admin is created only on the first boot of an empty database, and
+   `make down` keeps the database volume. Export the same email and password
+   in every new shell, or run `docker compose down -v` to start over with new
+   ones.
 
    No feed to hand? The [local server run](#local-server-run-without-docker-server-container)
    below uses the repo's test feed, `rider/testdata/fixture.zip`, instead.
@@ -56,9 +61,10 @@ From the repository root:
 
    It signs in with `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` (from
    step 1; it exits if either is unset) and prints `OK` for each step:
-   `GET /health`, `POST /api/v1/auth/login`, one location posted by the
+   `GET /health`, `POST /api/v1/auth/login`, a location posted by the
    simulator (which sets up a driver on a vehicle with an active trip, as
-   `make simulate` does), `GET /api/v1/admin/status` with the admin token, and
+   `make simulate` does; the step fails unless the server accepted it),
+   `GET /api/v1/admin/status` with the admin token, and
    `GET /gtfs-rt/vehicle-positions?format=json`. It needs only `curl` and Go,
    not `jq`. It targets `http://localhost:$PORT` (default 8080), so it also
    works against `make run` on another port, e.g. `PORT=9090 make smoke`. If

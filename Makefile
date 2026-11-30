@@ -83,8 +83,12 @@ run:
 
 # Checks a running server on PORT end to end, printing OK per step. Needs only
 # curl and go (no jq). The location is posted by the simulator, which sets up
-# a driver on a vehicle with an active trip, as `make simulate` does. Set
-# FEED_API_KEY when the server runs with FEED_AUTH_ENABLED=true.
+# a driver on a vehicle with an active trip, as `make simulate` does; step 3
+# fails unless it reports at least one accepted post and none refused. Its
+# exit status alone is not enough: it exits 0 when every post is refused.
+# -interval 2s -duration 5s posts at most twice, within the server's per-driver
+# burst of 2 (ratelimit.go), and still posts if starting the trip takes ~3s.
+# Set FEED_API_KEY when the server runs with FEED_AUTH_ENABLED=true.
 smoke:
 	@test -n "$$ADMIN_BOOTSTRAP_EMAIL" -a -n "$$ADMIN_BOOTSTRAP_PASSWORD" || { echo "smoke: set ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD to the server's admin account"; exit 1; }
 	@set -e; base=http://localhost:$(PORT); \
@@ -99,9 +103,10 @@ smoke:
 	token=$$(printf '%s' "$$resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'); \
 	test -n "$$token" || fail "login response has no access_token"; \
 	echo OK; \
-	echo '[3/5] POST /api/v1/locations via the simulator (1 vehicle, ~6s) ...'; \
-	go run ./cmd/simulator -url "$$base" -vehicles 1 -interval 5s -duration 6s || { printf '[3/5] '; fail "simulator could not post a location"; }; \
-	echo '[3/5] OK'; \
+	printf '[3/5] POST /api/v1/locations via the simulator (~5s) ... '; \
+	out=$$(go run ./cmd/simulator -url "$$base" -vehicles 1 -interval 2s -duration 5s 2>&1) || { echo "$$out" >&2; fail "simulator could not post a location"; }; \
+	printf '%s\n' "$$out" | grep -Eq 'simulation complete: .* [1-9][0-9]* ok, 0 failed' || { echo "$$out" >&2; fail "the server accepted no location"; }; \
+	echo OK; \
 	printf '[4/5] GET /api/v1/admin/status ... '; \
 	curl -sS -f -o /dev/null -H "Authorization: Bearer $$token" "$$base/api/v1/admin/status" || fail "admin status failed"; \
 	echo OK; \
