@@ -143,6 +143,8 @@ func TestActiveOn(t *testing.T) {
 	assert.False(t, ix.ActiveOn(t1, "20260907")) // Labor Day removed
 	assert.True(t, ix.ActiveOn(t2, "20260907"))  // added
 	assert.False(t, ix.ActiveOn(t1, "20251231")) // Wednesday before the calendar starts
+	assert.True(t, ix.ActiveOn(t1, "20351231"))  // Monday, the calendar's last day
+	assert.False(t, ix.ActiveOn(t1, "20360102")) // Wednesday after the calendar ends
 	assert.False(t, ix.ActiveOn(t1, "garbage"))
 }
 
