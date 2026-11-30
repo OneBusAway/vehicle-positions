@@ -1554,7 +1554,7 @@ func (q *Queries) ListAPIKeysPage(ctx context.Context, arg ListAPIKeysPageParams
 
 const listActiveTripsByVehicle = `-- name: ListActiveTripsByVehicle :many
 SELECT DISTINCT ON (t.vehicle_id)
-       t.vehicle_id, t.id, t.route_id, t.gtfs_trip_id, t.user_id, u.name AS driver_name
+       t.vehicle_id, t.id, t.route_id, t.gtfs_trip_id, t.user_id, t.start_time, u.name AS driver_name
 FROM trips t
 JOIN users u ON u.id = t.user_id
 WHERE t.status = 'active'
@@ -1567,6 +1567,7 @@ type ListActiveTripsByVehicleRow struct {
 	RouteID    string
 	GtfsTripID string
 	UserID     int64
+	StartTime  pgtype.Timestamptz
 	DriverName string
 }
 
@@ -1587,6 +1588,7 @@ func (q *Queries) ListActiveTripsByVehicle(ctx context.Context) ([]ListActiveTri
 			&i.RouteID,
 			&i.GtfsTripID,
 			&i.UserID,
+			&i.StartTime,
 			&i.DriverName,
 		); err != nil {
 			return nil, err

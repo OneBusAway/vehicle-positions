@@ -51,9 +51,10 @@ type riderRideRow struct {
 	TripID string
 	// StartDay is the service day of the trip, as "2 Sep 2026".
 	StartDay string
-	// DriverTrip is the one driver trip of this server running the same
-	// scheduled trip, for an active ride; 0 when there is none, or more than
-	// one and the page can't tell which vehicle the rider is on.
+	// DriverTrip is the one driver trip of this server on the same run, the
+	// same scheduled trip on the same service date, for an active ride; 0
+	// when there is none, or more than one and the page can't tell which
+	// vehicle the rider is on.
 	DriverTrip   int64
 	Route        tripRoute
 	State        string
@@ -116,7 +117,8 @@ func (ui *adminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 
 	// An ended ride's trip may be a run from days ago, so only rides in
 	// progress are matched with what is on the road now.
-	driverTrips := map[string]int64{}
+	ix := ui.reports.index()
+	driverTrips := map[rider.TripKey]int64{}
 	if slices.ContainsFunc(rides, func(ride Ride) bool { return ride.Status == "active" }) {
 		active, err := ui.activeTrips.ListActiveTripsByVehicle(ctx)
 		if err != nil {
@@ -124,10 +126,9 @@ func (ui *adminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
-		driverTrips = soleDriverTrips(active)
+		driverTrips = soleDriverTrips(active, ix)
 	}
 
-	ix := ui.reports.index()
 	loc := time.UTC
 	if ix != nil {
 		loc = ix.Timezone()
@@ -136,8 +137,9 @@ func (ui *adminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	for _, ride := range rides {
 		row := newRiderRideRow(ride, ix, loc)
 		if row.Live {
-			row.DriverTrip = driverTrips[ride.TripID]
-			row.InFeed, row.Riders = ui.rider.TripNow(rider.TripKey{TripID: ride.TripID, StartDate: ride.StartDate})
+			run := rider.TripKey{TripID: ride.TripID, StartDate: ride.StartDate}
+			row.DriverTrip = driverTrips[run]
+			row.InFeed, row.Riders = ui.rider.TripNow(run)
 		}
 		rows = append(rows, row)
 	}
@@ -286,24 +288,38 @@ func newRiderRideRow(ride Ride, ix *rider.Index, loc *time.Location) riderRideRo
 	return row
 }
 
-// soleDriverTrips maps each scheduled trip a driver of this server is running
-// to that driver trip, leaving out a scheduled trip run by more than one: a
-// trip in frequencies.txt runs again and again, and a rider on it could be on
-// any of its vehicles. A driver trip with only a route lands under "", which
-// no ride has: a ride can't start without a trip in the schedule.
-func soleDriverTrips(active map[string]ActiveTripInfo) map[string]int64 {
-	byTrip := make(map[string]int64, len(active))
-	shared := make(map[string]struct{})
+// soleDriverTrips maps each run a driver of this server is driving, a
+// scheduled trip on a service date, to that driver trip, leaving out a run
+// driven by more than one: a trip in frequencies.txt runs again and again,
+// and a rider on it could be on any of its vehicles. The date is worked out
+// from the driver's start as a ride's is from the rider's
+// (rider.Index.RunServiceDate), so a ride still open on last night's run of
+// a trip is not matched with the driver on tonight's.
+//
+// A driver trip the schedule cannot date has no entry: one with only a
+// route, one whose trip ix does not have, and every one while no schedule is
+// loaded. A ride can't start without its trip in the schedule.
+func soleDriverTrips(active map[string]ActiveTripInfo, ix *rider.Index) map[rider.TripKey]int64 {
+	byRun := make(map[rider.TripKey]int64, len(active))
+	if ix == nil {
+		return byRun
+	}
+	shared := make(map[rider.TripKey]struct{})
 	for _, trip := range active {
-		if _, seen := byTrip[trip.GtfsTripID]; seen {
-			shared[trip.GtfsTripID] = struct{}{}
+		info, ok := ix.Trip(trip.GtfsTripID)
+		if !ok {
+			continue
 		}
-		byTrip[trip.GtfsTripID] = trip.TripID
+		run := rider.TripKey{TripID: trip.GtfsTripID, StartDate: ix.RunServiceDate(info, trip.StartTime)}
+		if _, seen := byRun[run]; seen {
+			shared[run] = struct{}{}
+		}
+		byRun[run] = trip.TripID
 	}
-	for id := range shared {
-		delete(byTrip, id)
+	for run := range shared {
+		delete(byRun, run)
 	}
-	return byTrip
+	return byRun
 }
 
 // riderPageFeeds is the trusted feeds' health as the page shows it.
