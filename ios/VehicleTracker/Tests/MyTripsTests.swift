@@ -199,6 +199,25 @@ import Testing
         #expect(Array(shortDay.prefix(2)).last == santiago.date(from: DateComponents(year: 2026, month: 9, day: 6, hour: 1)))
     }
 
+    /// The phone's time zone changes while the page is open, as on landing
+    /// after a flight: the next midnight is the new zone's.
+    @Test func aNewTimeZoneMovesTheNextMidnight() throws {
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let zone = ZoneNow(Self.calendar)
+        var times = EachMidnight(calendar: { zone.calendar }).entries(from: Self.now, mode: .normal).makeIterator()
+        let first = times.next()
+        #expect(first == Self.now)
+
+        zone.calendar = tokyo
+
+        let after = times.next()
+        let next = try #require(after)
+        // 13:00 in Los Angeles is 6:00 the next day in Tokyo.
+        #expect(next == tokyo.date(from: DateComponents(year: 2026, month: 11, day: 27)), "Tokyo's midnight, not Los Angeles's")
+        #expect(next != Self.date(2026, 11, 26, 0, 0))
+    }
+
     // MARK: Rows
 
     @Test func aRowHasTheRoutesBadge_whereTheTripWent_andWhenAndOnWhichVehicle() {
@@ -229,5 +248,14 @@ import Testing
         let nothing = MyTripRow(Self.trip(4, headsign: "", route: nil, routeID: ""), calendar: Self.calendar, locale: Self.english)
         #expect(nothing.title == nil)
         #expect(!nothing.spoken.hasPrefix("Route"), "no route to read out")
+    }
+}
+
+/// The calendar the phone uses now, for a test to change.
+private nonisolated final class ZoneNow: @unchecked Sendable {
+    var calendar: Calendar
+
+    init(_ calendar: Calendar) {
+        self.calendar = calendar
     }
 }
