@@ -168,6 +168,15 @@ func (r *alertRecorder) checkEvery() {
 	}
 }
 
+// logFailure logs a read or a write of a check that failed, unless the
+// recorder is stopping: Stop cancels a check in flight, and what that cuts
+// short is not an error.
+func (r *alertRecorder) logFailure(msg string, args ...any) {
+	if r.ctx.Err() == nil {
+		slog.Error(msg, args...)
+	}
+}
+
 // check works the alerts out at now, records as cleared each alert open that
 // is not listed, at the check that first found it gone, and raises each
 // listed that is not open. A write that fails is tried again at the next
@@ -177,9 +186,7 @@ func (r *alertRecorder) check(now time.Time) {
 	defer cancel()
 	alerts, err := r.source.list(ctx, now)
 	if err != nil {
-		if r.ctx.Err() == nil {
-			slog.Error("alert history: list alerts", "error", err)
-		}
+		r.logFailure("alert history: list alerts", "error", err)
 		return
 	}
 
@@ -200,7 +207,7 @@ func (r *alertRecorder) check(now time.Time) {
 		}
 		id, err := r.store.RaiseAlert(ctx, f.alert)
 		if err != nil {
-			slog.Error("alert history: raise alert", "kind", f.alert.Kind, "trip_id", f.alert.Trip.ID, "error", err)
+			r.logFailure("alert history: raise alert", "kind", f.alert.Kind, "trip_id", f.alert.Trip.ID, "error", err)
 			continue
 		}
 		delete(r.failedRaises, key)
@@ -214,7 +221,7 @@ func (r *alertRecorder) check(now time.Time) {
 			open.goneAt = now
 		}
 		if err := r.store.ClearAlert(ctx, open.id, open.goneAt); err != nil {
-			slog.Error("alert history: clear alert", "kind", key.kind, "trip_id", key.tripID, "error", err)
+			r.logFailure("alert history: clear alert", "kind", key.kind, "trip_id", key.tripID, "error", err)
 			open.clearFailed = true
 			r.open[key] = open
 			continue
@@ -228,7 +235,7 @@ func (r *alertRecorder) check(now time.Time) {
 		}
 		id, err := r.store.RaiseAlert(ctx, a)
 		if err != nil {
-			slog.Error("alert history: raise alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
+			r.logFailure("alert history: raise alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
 			r.failedRaises[key] = failedRaise{alert: a}
 			continue
 		}
@@ -248,7 +255,7 @@ func (r *alertRecorder) check(now time.Time) {
 	}
 	cleared, err := r.store.ClearAlertsLeftOpen(ctx, keep, r.started)
 	if err != nil {
-		slog.Error("alert history: clear the alerts left open", "error", err)
+		r.logFailure("alert history: clear the alerts left open", "error", err)
 		return
 	}
 	r.settled = true

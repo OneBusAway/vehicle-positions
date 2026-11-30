@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -200,6 +202,39 @@ func TestAlertRecorder_FailedWritesAreTriedAgain(t *testing.T) {
 	store.failClears(nil)
 	r.check(alertT0.Add(9 * time.Minute))
 	assert.Equal(t, []historyClear{{1, alertT0.Add(8 * time.Minute)}}, store.cleared, "a clear that failed is made at the next check, at the time the alert went")
+}
+
+// TestAlertRecorder_WritesCutShortByStopAreNotErrors: Stop cancels a check in
+// flight, and the writes that cuts short are no more worth an ERROR line than
+// the list is. The same failures on a running recorder are.
+func TestAlertRecorder_WritesCutShortByStopAreNotErrors(t *testing.T) {
+	for _, stopped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stopped %v", stopped), func(t *testing.T) {
+			store := &fakeAlertHistory{}
+			source := &scriptedAlerts{}
+			r := startRecorder(t, store, source)
+			source.set(nil, webhookAlert(alertQuiet))
+			r.check(alertT0.Add(6 * time.Minute))
+			require.Len(t, store.raised, 1)
+
+			// The quiet alert has gone and another has come, so the next check
+			// has a clear and a raise to make, and both fail as cancelled.
+			logs := captureLogs(t)
+			if stopped {
+				r.cancel()
+			}
+			store.failRaises(context.Canceled)
+			store.failClears(context.Canceled)
+			source.set(nil, webhookAlert(alertNotMoving))
+			r.check(alertT0.Add(7 * time.Minute))
+
+			if stopped {
+				assert.NotContains(t, logs.String(), "level=ERROR")
+			} else {
+				assert.Equal(t, 2, strings.Count(logs.String(), "level=ERROR"), logs.String())
+			}
+		})
+	}
 }
 
 func TestAlertRecorder_RaisedAgainAfterAClearThatFailed(t *testing.T) {
