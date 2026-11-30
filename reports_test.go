@@ -241,6 +241,17 @@ func TestServiceReporter_ReadsTheTrailsInOneRead(t *testing.T) {
 	assert.ElementsMatch(t, []int64{1, 2, 3, 4, 5, 6, 7}, store.trailIDs)
 }
 
+// TestServiceReporter_ReadsNoTrailsForADayWithoutRuns: a day on which no
+// driver ran a scheduled trip has no trails, so the store is not asked for any.
+func TestServiceReporter_ReadsNoTrailsForADayWithoutRuns(t *testing.T) {
+	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+
+	_, err := r.report(context.Background(), "2026-09-01")
+	require.NoError(t, err)
+	assert.Equal(t, 1, store.reads, "the day's trips are still read")
+	assert.Zero(t, store.trailReads)
+}
+
 func TestServiceReporter_WorksOutTodayEveryTime(t *testing.T) {
 	cases := []struct {
 		name string
