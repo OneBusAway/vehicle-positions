@@ -39,6 +39,13 @@ class PermissionFixesTest {
         assertEquals(Fix.OPEN_SETTINGS, fixOf(PermissionRow.NOTIFICATIONS, onlyInSettingsOn(Build.VERSION_CODES.S_V2, none)))
     }
 
+    // Android's prompt can't turn a blocked trip channel back on, so the row opens the phone's settings (#716's review).
+    @Test
+    fun `a trip channel to turn back on puts notifications in the settings on any Android`() {
+        assertEquals(setOf(PermissionRow.NOTIFICATIONS), onlyInSettingsOn(Build.VERSION_CODES.TIRAMISU, none, channelsToTurnOn = listOf("tracking")))
+        assertEquals(Fix.OPEN_SETTINGS, fixOf(PermissionRow.NOTIFICATIONS, onlyInSettingsOn(Build.VERSION_CODES.BAKLAVA, none, listOf("tracking_attention"))))
+    }
+
     @Test
     fun `a first refusal can be asked about again`() {
         assertEquals(none, none.afterAsking(PermissionRow.LOCATION, allowed = false, rationale = true))

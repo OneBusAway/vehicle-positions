@@ -137,6 +137,23 @@ class ReadinessTest {
         assertEquals(ReadinessState.Ready(emptyList(), null), of(android12).state)
     }
 
+    // The app may notify, but a trip channel turned off in the phone's settings shows nothing (#716's review).
+    @Test fun `a trip channel turned off is one thing to fix, though the app may notify`() {
+        val channelOff = readiness(PhoneAccess(everything, locationServicesOn = true, notificationsOn = true, tripChannelsOff = listOf("tracking_attention")), null)
+
+        assertEquals(ReadinessState.Ready(listOf(PermissionRow.NOTIFICATIONS), null), channelOff.state)
+        assertEquals(MISSING, channelOff.stops[PermissionRow.NOTIFICATIONS.ordinal])
+    }
+
+    @Test fun `only the phone's settings turn a trip channel back on, once the app may notify`() {
+        val off = listOf("tracking")
+
+        assertEquals(off, PhoneAccess(everything, locationServicesOn = true, notificationsOn = true, tripChannelsOff = off).channelsToTurnOn)
+        // Android's prompt, or the app's own switch, comes first.
+        assertEquals(emptyList<String>(), PhoneAccess(everything.copy(notifications = false), locationServicesOn = true, notificationsOn = true, tripChannelsOff = off).channelsToTurnOn)
+        assertEquals(emptyList<String>(), PhoneAccess(everything, locationServicesOn = true, notificationsOn = false, tripChannelsOff = off).channelsToTurnOn)
+    }
+
     // --- Along the line ---
 
     @Test fun `the vehicle rests clear of the rider, and the stops are evenly between`() {

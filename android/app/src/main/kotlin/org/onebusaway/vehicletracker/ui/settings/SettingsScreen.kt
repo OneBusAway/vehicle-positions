@@ -125,7 +125,7 @@ fun SettingsScreen(
 
     val access = rememberPhoneAccess()
     val notice = rememberLocationNotice(noticeViewModel)
-    val fixes = rememberPermissionFixes(onAnswer = access::refresh, notice = notice)
+    val fixes = rememberPermissionFixes(onAnswer = access::refresh, notice = notice, channelsToTurnOn = access.value.channelsToTurnOn)
     val readiness = readiness(access.value, waiting)
 
     // The header's Allow, before Android asks for location.

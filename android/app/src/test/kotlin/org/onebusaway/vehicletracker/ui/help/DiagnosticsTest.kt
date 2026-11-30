@@ -104,6 +104,12 @@ class DiagnosticsTest {
         assertTrue(text, text.contains("\nNotifications: not allowed\n"))
     }
 
+    @Test fun `a trip channel turned off reads as not allowed, naming the channel`() {
+        val text = text(device.copy(tripChannelsOff = listOf("tracking_attention")), signedIn("https://tracker.example.org"))
+
+        assertTrue(text, text.contains("\nNotifications: not allowed (channel off: tracking_attention)\n"))
+    }
+
     @Test fun `of the session only the host gets out, not the email, a token, a password, a path or a query`() {
         // A server address can carry a user and password, a path naming a vehicle and a trip, and a token in its query.
         val session = signedIn("https://maria:hunter2@tracker.example.org:8443/api/v1/vehicles/4317/trips/88123?token=$jwt&lat=47.6097")
