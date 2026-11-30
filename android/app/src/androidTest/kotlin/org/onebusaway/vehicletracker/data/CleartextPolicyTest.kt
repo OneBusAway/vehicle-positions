@@ -25,6 +25,6 @@ class CleartextPolicyTest {
             runBlocking { api.login(LoginRequest("d@example.com", "pw")) }
         }
 
-        assertEquals(ApiError.CleartextBlocked, mapLoginError(refusal))
+        assertEquals(ApiError.CleartextBlocked, mapLoginError(refusal, "http://192.0.2.1:8080/"))
     }
 }

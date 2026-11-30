@@ -25,7 +25,11 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ConnectionSpec
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.TlsVersion
 import okhttp3.internal.platform.Platform
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -35,7 +39,9 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -390,7 +396,30 @@ class ViewModelsTest {
     }
 
     @Test fun `a cleartext refusal maps to its own error, not to no network`() {
-        assertEquals(ApiError.CleartextBlocked, mapLoginError(UnknownServiceException("CLEARTEXT communication to 192.0.2.1 not permitted by network security policy")))
+        assertEquals(ApiError.CleartextBlocked, mapLoginError(UnknownServiceException("CLEARTEXT communication to 192.0.2.1 not permitted by network security policy"), "http://192.0.2.1:8080/"))
+    }
+
+    // OkHttp throws the same exception on an https address when the phone and the server share no TLS version: asking
+    // the driver for https would send them to change what is already right. Thrown here by OkHttp itself, with a TLS
+    // version this JVM no longer offers, against a server that only has to take the connection.
+    @Test fun `a service refusal on an https address does not ask for https`() {
+        val server = MockWebServer().apply { start() }
+        try {
+            val noCommonVersion = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS).tlsVersions(TlsVersion.SSL_3_0).build()
+            val client = OkHttpClient.Builder().connectionSpecs(listOf(noCommonVersion)).build()
+            // An address with one route: localhost's IPv6 one, where nothing listens, would be the error reported.
+            val address = server.url("/").newBuilder().scheme("https").host("127.0.0.1").build()
+            val refusal = assertThrows(UnknownServiceException::class.java) {
+                client.newCall(Request.Builder().url(address).build()).execute()
+            }
+
+            val error = mapLoginError(refusal, address.toString())
+
+            assertNotEquals(ApiError.CleartextBlocked, error)
+            assertNotEquals("not no network either: something answered", ApiError.Other("network"), error)
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test fun `the network policy's refusal says https is required`() = runTest(dispatcher) {
