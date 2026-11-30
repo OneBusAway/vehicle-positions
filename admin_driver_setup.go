@@ -172,7 +172,8 @@ func qrSVG(content string) (template.HTML, error) {
 // from the request. ?user= prints that user's name and email on the sheet;
 // never a password, and the link holds only the server, since that is all the
 // apps accept. A picker of the active drivers sends ?user=, the link a
-// driver's row in Drivers and users has.
+// driver's row in Drivers and users has. A user who cannot sign in to a driver
+// app has no sheet, and ?user= with their id is not found.
 func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 	data := map[string]interface{}{
 		"Title": "Driver setup",
@@ -193,6 +194,12 @@ func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 			}
 			slog.Error("driver setup: get user", "user_id", id, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		// The sheet tells its reader to sign in to the app, which a deactivated
+		// user cannot do, nor a viewer, whom the driver API refuses.
+		if !user.Active || !slices.Contains(driverAPIRoles, user.Role) {
+			http.NotFound(w, r)
 			return
 		}
 		data["User"] = user
