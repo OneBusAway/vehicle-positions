@@ -118,7 +118,10 @@ the server accepts. Each vehicle takes a route in turn and then:
 
 A vehicle that cannot go on, because its route has no trip to drive or the
 server refuses to start one, logs why and stops. The simulator then exits `1`
-when the run ends.
+when the run ends. A start that fails for a reason that may pass, because the
+server could not be reached or answered `429` or a `5xx`, is not a refusal: the
+vehicle waits a second and tries again, and doubles the wait up to 30 seconds
+while the failures go on. One still waiting when the run ends counts as stopped.
 
 ## How it is put together
 
