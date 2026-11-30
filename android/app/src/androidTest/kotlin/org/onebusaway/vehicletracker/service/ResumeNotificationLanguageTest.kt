@@ -20,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.onebusaway.vehicletracker.R
+import org.onebusaway.vehicletracker.sayLanguageAtStart
 
 /** Long enough for Android to have applied a language change's updates of "Reports paused". */
 private const val UPDATES_LAND_MS = 1_000L
@@ -79,6 +80,25 @@ class ResumeNotificationLanguageTest {
         LanguageChangeReceiver().onReceive(inLanguage("en-XA"), Intent(Intent.ACTION_LOCALE_CHANGED))
 
         assertEquals(accented, shownTitleOnceIt(accented))
+    }
+
+    /**
+     * The app's language changed while the app was not running, as a language chosen for it alone in the phone's
+     * Settings does on Android 13 and up, and Android tells no one. The test can't restart its own process, so it does
+     * what TrackerApp does as it starts.
+     */
+    @Test
+    fun aStartSaysReportsPausedInTheLanguageTheAppShowsNow() {
+        val shownNow = titleIn(context)
+        val before = inLanguage("en-XA")
+        assertNotEquals("this debug build has en-XA strings", shownNow, titleIn(before))
+        // Posted by the process before, in the language the app showed then.
+        TrackingNotification(before).postResumeIfPermitted()
+        assertEquals(titleIn(before), shownTitleOnceIt(titleIn(before)))
+
+        sayLanguageAtStart(context)
+
+        assertEquals(shownNow, shownTitleOnceIt(shownNow))
     }
 
     @Test
