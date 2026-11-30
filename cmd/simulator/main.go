@@ -436,7 +436,7 @@ func postJSON(ctx context.Context, client *http.Client, url, token string, body,
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-		return fmt.Errorf("POST %s returned %d: %s", req.URL.Path, resp.StatusCode, bytes.TrimSpace(msg))
+		return &statusError{method: http.MethodPost, path: req.URL.Path, code: resp.StatusCode, body: bytes.TrimSpace(msg)}
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
@@ -543,15 +543,17 @@ type tokenResponse struct {
 	ExpiresIn    int    `json:"expires_in"`
 }
 
-// statusError is an answer other than 200 from the login or refresh endpoint.
+// statusError is an answer from the server with a status other than the one a
+// request succeeds with.
 type statusError struct {
-	path string
-	code int
-	body []byte
+	method string
+	path   string
+	code   int
+	body   []byte
 }
 
 func (e *statusError) Error() string {
-	return fmt.Sprintf("POST %s returned %d: %s", e.path, e.code, e.body)
+	return fmt.Sprintf("%s %s returned %d: %s", e.method, e.path, e.code, e.body)
 }
 
 // postForTokens POSTs body to the login or the refresh endpoint and returns
@@ -578,7 +580,7 @@ func postForTokens(ctx context.Context, client *http.Client, endpoint string, bo
 
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return tokenResponse{}, &statusError{path: req.URL.Path, code: resp.StatusCode, body: bytes.TrimSpace(msg)}
+		return tokenResponse{}, &statusError{method: http.MethodPost, path: req.URL.Path, code: resp.StatusCode, body: bytes.TrimSpace(msg)}
 	}
 
 	var out tokenResponse

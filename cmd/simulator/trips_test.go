@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -277,9 +280,15 @@ type fakeServer struct {
 
 	mu          sync.Mutex
 	startStatus int
-	started     []map[string]string
-	ended       []int64
-	reports     []locationReport
+	// failing is, by path, what the next requests to it get before the
+	// server answers every one as usual: a status, 0 for a dropped connection
+	// with no answer at all, or -1 for the usual answer.
+	failing map[string][]int
+	// asked is when each request for a trip start arrived, answered or not.
+	asked   []time.Time
+	started []map[string]string
+	ended   []int64
+	reports []locationReport
 }
 
 func newFakeServer(t *testing.T, trips []scheduledTrip, details map[string]tripDetail) *fakeServer {
@@ -291,6 +300,24 @@ func newFakeServer(t *testing.T, trips []scheduledTrip, details map[string]tripD
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.URL.Path == "/api/v1/trips/start" {
+			f.asked = append(f.asked, time.Now())
+		}
+		if queue := f.failing[r.URL.Path]; len(queue) > 0 {
+			f.failing[r.URL.Path] = queue[1:]
+			switch {
+			case queue[0] == 0:
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if assert.NoError(t, err) {
+					conn.Close()
+				}
+				return
+			case queue[0] > 0:
+				w.WriteHeader(queue[0])
+				w.Write([]byte(`{"error":"not just now"}`))
+				return
+			}
+		}
 		switch {
 		case r.URL.Path == "/api/v1/gtfs/routes/R1/trips":
 			json.NewEncoder(w).Encode(routeTrips{ServiceDate: "20261113", Trips: f.trips})
@@ -419,18 +446,196 @@ func TestVehicleDrivesOneTripAfterAnother(t *testing.T) {
 	assert.InDelta(t, 180, first.Bearing, 1e-6, "facing back south")
 }
 
+// TestVehicleStopsWhenTheServerRefusesTheTrip: an answer that says no is not
+// asked for twice. The vehicle stops on the first one.
 func TestVehicleStopsWhenTheServerRefusesTheTrip(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			trip := scheduledTrip{ID: "out", StartsAt: time.Now().Add(-time.Second), EndsAt: time.Now().Add(time.Minute), FirstStop: "Centre", LastStop: "Terminal"}
+			f := newFakeServer(t, []scheduledTrip{trip}, map[string]tripDetail{"out": straightTrip(trip.StartsAt)})
+			f.startStatus = status
+			v := f.vehicle(50 * time.Millisecond)
+
+			err := v.drive(t.Context())
+			assert.ErrorContains(t, err, "starting trip out")
+			assert.ErrorContains(t, err, "driver already has an active trip")
+			assert.Len(t, f.asked, 1, "a refused start is not tried again")
+			assert.Empty(t, v.claims.taken, "a trip that could not be started is free for another vehicle")
+			assert.Empty(t, f.ended, "there is no trip to end")
+			assert.Empty(t, f.reports)
+		})
+	}
+}
+
+// recordWaits makes v take note of each wait before another try instead of
+// sitting it out, and returns where the waits are noted.
+func recordWaits(v *vehicle) *[]time.Duration {
+	var mu sync.Mutex
+	waits := &[]time.Duration{}
+	v.wait = func(_ context.Context, d time.Duration) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		*waits = append(*waits, d)
+		return true
+	}
+	return waits
+}
+
+// TestVehicleTriesAgainAfterAStartThatMayPass: one failure that may pass, in
+// starting the trip or in reading the schedule for it, costs the vehicle a
+// wait, not the rest of the run.
+func TestVehicleTriesAgainAfterAStartThatMayPass(t *testing.T) {
+	const startPath, tripsPath = "/api/v1/trips/start", "/api/v1/gtfs/routes/R1/trips"
+	tests := []struct {
+		name      string
+		path      string
+		status    int
+		wantAsked int
+	}{
+		{name: "the start is answered 503", path: startPath, status: http.StatusServiceUnavailable, wantAsked: 2},
+		{name: "the start is answered 429", path: startPath, status: http.StatusTooManyRequests, wantAsked: 2},
+		{name: "the start gets no answer", path: startPath, status: 0, wantAsked: 2},
+		{name: "the route's trips are answered 502", path: tripsPath, status: http.StatusBadGateway, wantAsked: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// "out" is on the road. "back" leaves the stop "out" ends at within
+			// the layover, so it is what a vehicle that had driven "out" takes.
+			now := time.Now()
+			out := scheduledTrip{ID: "out", StartsAt: now.Add(-time.Second), EndsAt: now.Add(time.Minute), FirstStop: "Centre", LastStop: "Terminal"}
+			back := scheduledTrip{ID: "back", StartsAt: now.Add(5 * time.Minute), EndsAt: now.Add(6 * time.Minute), FirstStop: "Terminal", LastStop: "Centre"}
+			f := newFakeServer(t, []scheduledTrip{out, back}, map[string]tripDetail{
+				"out": straightTrip(out.StartsAt), "back": straightTrip(back.StartsAt),
+			})
+			f.failing = map[string][]int{tc.path: {tc.status}}
+			v := f.vehicle(50 * time.Millisecond)
+			waits := recordWaits(v)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- v.drive(ctx) }()
+
+			require.Eventually(t, func() bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return len(f.reports) > 0
+			}, 5*time.Second, 10*time.Millisecond, "the vehicle should start its trip on the second try and report")
+			cancel()
+			require.NoError(t, <-done, "a vehicle that got going again did not stop")
+
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			assert.Equal(t, []map[string]string{{"vehicle_id": "sim-test-001", "route_id": "R1", "gtfs_trip_id": "out"}}, f.started,
+				"the trip that could not be started was not driven, so the vehicle is still where it was")
+			assert.Len(t, f.asked, tc.wantAsked)
+			assert.Equal(t, []time.Duration{startRetryWait}, *waits)
+			assert.Equal(t, []int64{1}, f.ended)
+			assert.Empty(t, v.claims.taken)
+		})
+	}
+}
+
+// TestVehicleWaitsLongerWhileStartsKeepFailing: each failure in a row doubles
+// the wait, and a trip that starts puts it back to the shortest.
+func TestVehicleWaitsLongerWhileStartsKeepFailing(t *testing.T) {
+	// One short trip, driven again and again from its first stop.
+	now := time.Now()
+	trip := scheduledTrip{ID: "out", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(-time.Hour + 200*time.Millisecond), FirstStop: "Centre", LastStop: "Terminal"}
+	detail := straightTrip(trip.StartsAt)
+	detail.Stops = detail.Stops[:2]
+	detail.Stops[1].ArrivalAt, detail.Stops[1].DepartureAt = trip.EndsAt, trip.EndsAt
+	f := newFakeServer(t, []scheduledTrip{trip}, map[string]tripDetail{"out": detail})
+	unavailable := http.StatusServiceUnavailable
+	f.failing = map[string][]int{"/api/v1/trips/start": {unavailable, unavailable, unavailable, -1, unavailable}}
+	v := f.vehicle(50 * time.Millisecond)
+	waits := recordWaits(v)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- v.drive(ctx) }()
+
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.started) == 2
+	}, 5*time.Second, 10*time.Millisecond, "the vehicle should drive the trip, and start it again after one more failure")
+	cancel()
+	require.NoError(t, <-done)
+
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, time.Second}, *waits)
+}
+
+// TestVehicleStillFailingWhenTheRunEnds: a vehicle that was waiting to try
+// again when the run ended never got going, so it counts as stopped.
+func TestVehicleStillFailingWhenTheRunEnds(t *testing.T) {
 	trip := scheduledTrip{ID: "out", StartsAt: time.Now().Add(-time.Second), EndsAt: time.Now().Add(time.Minute), FirstStop: "Centre", LastStop: "Terminal"}
 	f := newFakeServer(t, []scheduledTrip{trip}, map[string]tripDetail{"out": straightTrip(trip.StartsAt)})
-	f.startStatus = http.StatusConflict
+	f.startStatus = http.StatusServiceUnavailable
 	v := f.vehicle(50 * time.Millisecond)
 
-	err := v.drive(t.Context())
-	assert.ErrorContains(t, err, "starting trip out")
-	assert.ErrorContains(t, err, "driver already has an active trip")
-	assert.Empty(t, v.claims.taken, "a trip that could not be started is free for another vehicle")
-	assert.Empty(t, f.ended, "there is no trip to end")
-	assert.Empty(t, f.reports)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- v.drive(ctx) }()
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.asked) == 1
+	}, 5*time.Second, 5*time.Millisecond)
+	cancel()
+
+	err := <-done
+	assert.ErrorContains(t, err, "still could not start a trip when the run ended")
+	assert.ErrorContains(t, err, "POST /api/v1/trips/start returned 503")
+	assert.Empty(t, v.claims.taken)
+	assert.Empty(t, f.started)
+}
+
+func TestMayPass(t *testing.T) {
+	answered := func(code int) error {
+		return fmt.Errorf("starting trip out: %w", &statusError{method: http.MethodPost, path: "/api/v1/trips/start", code: code})
+	}
+	unreached := &url.Error{Op: "Post", URL: "http://localhost:8080/api/v1/trips/start", Err: errors.New("connection refused")}
+	signedOut := &url.Error{Op: "Post", URL: unreached.URL,
+		Err: fmt.Errorf("the driver is signed out: %w", &statusError{method: http.MethodPost, path: "/api/v1/auth/refresh", code: http.StatusUnauthorized})}
+	lateRefresh := &url.Error{Op: "Post", URL: unreached.URL,
+		Err: fmt.Errorf("refreshing the expired access token: %w", &statusError{method: http.MethodPost, path: "/api/v1/auth/refresh", code: http.StatusTooManyRequests})}
+
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"429", answered(http.StatusTooManyRequests), true},
+		{"500", answered(http.StatusInternalServerError), true},
+		{"503", answered(http.StatusServiceUnavailable), true},
+		{"400", answered(http.StatusBadRequest), false},
+		{"401", answered(http.StatusUnauthorized), false},
+		{"403", answered(http.StatusForbidden), false},
+		{"404", answered(http.StatusNotFound), false},
+		{"409", answered(http.StatusConflict), false},
+		{"the server was not reached", fmt.Errorf("starting trip out: %w", unreached), true},
+		{"the request timed out", fmt.Errorf("starting trip out: %w", context.DeadlineExceeded), true},
+		{"the driver is signed out", fmt.Errorf("starting trip out: %w", signedOut), false},
+		{"a refresh that is rate limited", fmt.Errorf("starting trip out: %w", lateRefresh), true},
+		{"a route with no trips", errors.New("route R1 has no trips from 20261113 to 6 days later"), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, mayPass(tc.err))
+		})
+	}
+}
+
+func TestRetryWait(t *testing.T) {
+	for failures, want := range map[int]time.Duration{
+		0: time.Second, 1: 2 * time.Second, 2: 4 * time.Second, 4: 16 * time.Second,
+		5: 30 * time.Second, 6: 30 * time.Second, 500: 30 * time.Second,
+	} {
+		assert.Equal(t, want, retryWait(failures), "after %d failures in a row", failures)
+	}
 }
 
 func TestVehicleStopsWhenItsTripHasNoShape(t *testing.T) {
