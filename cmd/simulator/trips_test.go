@@ -491,8 +491,12 @@ func TestVehicleTriesAgainAfterAStartThatMayPass(t *testing.T) {
 		path      string
 		status    int
 		wantAsked int
+		// sitsOut leaves the vehicle the wait it has outside a test, a real
+		// second, where the other cases only note how long it was told to wait.
+		sitsOut bool
 	}{
 		{name: "the start is answered 503", path: startPath, status: http.StatusServiceUnavailable, wantAsked: 2},
+		{name: "the start is answered 503 and the wait is sat out", path: startPath, status: http.StatusServiceUnavailable, wantAsked: 2, sitsOut: true},
 		{name: "the start is answered 429", path: startPath, status: http.StatusTooManyRequests, wantAsked: 2},
 		{name: "the start gets no answer", path: startPath, status: 0, wantAsked: 2},
 		{name: "the route's trips are answered 502", path: tripsPath, status: http.StatusBadGateway, wantAsked: 1},
@@ -509,7 +513,10 @@ func TestVehicleTriesAgainAfterAStartThatMayPass(t *testing.T) {
 			})
 			f.failing = map[string][]int{tc.path: {tc.status}}
 			v := f.vehicle(50 * time.Millisecond)
-			waits := recordWaits(v)
+			waits := &[]time.Duration{}
+			if !tc.sitsOut {
+				waits = recordWaits(v)
+			}
 
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -528,8 +535,12 @@ func TestVehicleTriesAgainAfterAStartThatMayPass(t *testing.T) {
 			defer f.mu.Unlock()
 			assert.Equal(t, []map[string]string{{"vehicle_id": "sim-test-001", "route_id": "R1", "gtfs_trip_id": "out"}}, f.started,
 				"the trip that could not be started was not driven, so the vehicle is still where it was")
-			assert.Len(t, f.asked, tc.wantAsked)
-			assert.Equal(t, []time.Duration{startRetryWait}, *waits)
+			require.Len(t, f.asked, tc.wantAsked)
+			if tc.sitsOut {
+				assert.GreaterOrEqual(t, f.asked[1].Sub(f.asked[0]), startRetryWait, "the second try comes a wait after the first")
+			} else {
+				assert.Equal(t, []time.Duration{startRetryWait}, *waits)
+			}
 			assert.Equal(t, []int64{1}, f.ended)
 			assert.Empty(t, v.claims.taken)
 		})
@@ -556,11 +567,21 @@ func TestVehicleWaitsLongerWhileStartsKeepFailing(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- v.drive(ctx) }()
 
+	reports := 0
 	require.Eventually(t, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		reports = len(f.reports)
 		return len(f.started) == 2
 	}, 5*time.Second, 10*time.Millisecond, "the vehicle should drive the trip, and start it again after one more failure")
+	// A report after the second start says the vehicle is driving again. The
+	// run ended before that could cut the start short, and a vehicle whose
+	// last start had failed would then count as stopped.
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.reports) > reports
+	}, 5*time.Second, 10*time.Millisecond, "the vehicle should report on the trip it started again")
 	cancel()
 	require.NoError(t, <-done)
 
@@ -574,21 +595,31 @@ func TestVehicleStillFailingWhenTheRunEnds(t *testing.T) {
 	f := newFakeServer(t, []scheduledTrip{trip}, map[string]tripDetail{"out": straightTrip(trip.StartsAt)})
 	f.startStatus = http.StatusServiceUnavailable
 	v := f.vehicle(50 * time.Millisecond)
+	// The run is ended only once the vehicle is waiting to try again. Ended
+	// any sooner, it could cut the request short before the 503 was read,
+	// and that is a clean stop.
+	waiting := make(chan struct{}, 1)
+	v.wait = func(ctx context.Context, _ time.Duration) bool {
+		waiting <- struct{}{}
+		<-ctx.Done()
+		return false
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- v.drive(ctx) }()
-	require.Eventually(t, func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return len(f.asked) == 1
-	}, 5*time.Second, 5*time.Millisecond)
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the vehicle never came to wait for another try")
+	}
 	cancel()
 
 	err := <-done
 	assert.ErrorContains(t, err, "still could not start a trip when the run ended")
 	assert.ErrorContains(t, err, "POST /api/v1/trips/start returned 503")
+	assert.Len(t, f.asked, 1)
 	assert.Empty(t, v.claims.taken)
 	assert.Empty(t, f.started)
 }
