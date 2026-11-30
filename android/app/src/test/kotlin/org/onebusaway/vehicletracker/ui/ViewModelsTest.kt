@@ -35,6 +35,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -390,7 +391,18 @@ class ViewModelsTest {
     }
 
     @Test fun `a cleartext refusal maps to its own error, not to no network`() {
-        assertEquals(ApiError.CleartextBlocked, mapLoginError(UnknownServiceException("CLEARTEXT communication to 192.0.2.1 not permitted by network security policy")))
+        assertEquals(ApiError.CleartextBlocked, mapLoginError(UnknownServiceException("CLEARTEXT communication to 192.0.2.1 not permitted by network security policy"), "http://192.0.2.1:8080/"))
+    }
+
+    // The driver typed https, and the server sent the sign-in on to plain http: asking them for https would send them
+    // to change what was already right. It reads as the server failing.
+    @Test fun `a cleartext refusal after an https address does not ask for https`() {
+        val refusal = UnknownServiceException("CLEARTEXT communication to tracker.example.org not permitted by network security policy")
+
+        val error = mapLoginError(refusal, "https://tracker.example.org/")
+
+        assertNotEquals(ApiError.CleartextBlocked, error)
+        assertNotEquals("not no network either: the server answered", ApiError.Other("network"), error)
     }
 
     @Test fun `the network policy's refusal says https is required`() = runTest(dispatcher) {
