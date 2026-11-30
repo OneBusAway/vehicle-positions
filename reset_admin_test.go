@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -16,6 +17,8 @@ type fakeResetAdminStore struct {
 	created  *UserResponse
 	calls    []string
 	password string
+	// passwordErr fails the password write.
+	passwordErr error
 }
 
 func (f *fakeResetAdminStore) GetUserByEmail(_ context.Context, email string) (*User, error) {
@@ -40,6 +43,9 @@ func (f *fakeResetAdminStore) UpdateUser(_ context.Context, _ int64, _, _, role 
 
 func (f *fakeResetAdminStore) SetUserPasswordAndRevokeSessions(_ context.Context, _ int64, password string) error {
 	f.calls = append(f.calls, "password")
+	if f.passwordErr != nil {
+		return f.passwordErr
+	}
 	f.password = password
 	return nil
 }
@@ -63,13 +69,30 @@ func TestResetAdmin_CreatesMissingAccount(t *testing.T) {
 func TestResetAdmin_RestoresLockedOutAdmin(t *testing.T) {
 	store := &fakeResetAdminStore{user: &User{ID: 3, Name: "Ops", Email: "ops@example.org", Role: roleDriver, Active: false}}
 	require.NoError(t, resetAdmin(context.Background(), store, "ops@example.org", "new-password"))
-	assert.Equal(t, []string{"role:admin", "active", "password"}, store.calls)
+	assert.Equal(t, []string{"password", "role:admin", "active"}, store.calls)
 	assert.True(t, store.user.Active)
 	assert.Equal(t, "new-password", store.password)
 
 	store = &fakeResetAdminStore{user: &User{ID: 3, Email: "ops@example.org", Role: roleAdmin, Active: true}}
 	require.NoError(t, resetAdmin(context.Background(), store, "ops@example.org", "new-password"))
 	assert.Equal(t, []string{"password"}, store.calls, "an active admin only gets the new password")
+}
+
+// TestResetAdmin_ChangesNothingWhenThePasswordFails: a password that could not
+// be set must not leave the account an active admin with its old password.
+func TestResetAdmin_ChangesNothingWhenThePasswordFails(t *testing.T) {
+	failed := errors.New("database is down")
+	store := &fakeResetAdminStore{
+		user:        &User{ID: 3, Name: "Ops", Email: "ops@example.org", Role: roleDriver, Active: false},
+		passwordErr: failed,
+	}
+
+	err := resetAdmin(context.Background(), store, "ops@example.org", "new-password")
+
+	require.ErrorIs(t, err, failed)
+	assert.Equal(t, []string{"password"}, store.calls, "the role and the active flag are not touched")
+	assert.Equal(t, roleDriver, store.user.Role)
+	assert.False(t, store.user.Active)
 }
 
 func TestResetAdmin_RejectsWeakPassword(t *testing.T) {
