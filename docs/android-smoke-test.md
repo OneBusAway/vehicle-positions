@@ -891,8 +891,14 @@ Android's backup keeps the stored trip but leaves the session out
 moved mid-trip knows a trip is open but has nobody signed in. Resume asks for a
 sign-in to the trip's own server before it reports anything.
 
-This uses the emulator's local backup transport. Note the one
-`adb shell bmgr list transports` marks with `*`, and select it again afterwards.
+This uses the emulator's local backup transport. Before you start, note the
+transport `adb shell bmgr list transports` marks with `*`, and whether
+`adb shell bmgr enabled` says backups are on. Afterwards, put both back:
+
+```bash
+adb shell bmgr transport <the one marked *>
+adb shell bmgr enable false   # only if backups were off before
+```
 
 1. With the trip running, back the app up:
 
