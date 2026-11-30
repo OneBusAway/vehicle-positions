@@ -75,7 +75,7 @@ out of central Nairobi and back:
 | Route | Id | Runs along | Outer terminal | Length |
 |---|---|---|---|---|
 | 1 | `R1` | Kenyatta Avenue, Valley Road, Ngong Road | Dagoretti Corner | 7.6 km |
-| 2 | `R2` | Haile Selassie Avenue, Landhies Road, Jogoo Road | Donholm | 7.6 km |
+| 2 | `R2` | Moi Avenue, Landhies Road, Jogoo Road | Donholm | 7.6 km |
 | 3 | `R3` | Murang'a Road, Thika Road | Roysambu | 10.6 km |
 
 A trip leaves each end of each route every 15 minutes, around the clock, every
