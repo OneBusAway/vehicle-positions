@@ -433,7 +433,8 @@ final class TripSession {
             log.error("could not load the vehicles: \(String(describing: error), privacy: .public)")
             if case APIError.status(403, _) = error, (try? tokens.load())?.isViewer == true {
                 endSessionLocally()
-                viewerSignedOut = true
+                // Only from idle or paused: a running trip goes on, signed in.
+                if phase == .signedOut { viewerSignedOut = true }
                 throw TripSessionError.viewerAccount
             }
             throw error

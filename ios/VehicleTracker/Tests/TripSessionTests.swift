@@ -1604,6 +1604,22 @@ import VehiclePositionsKit
         #expect(RootScreen.next(phase: s.phase, showing: .pickers, welcomeSeen: true, viewerSignedOut: s.viewerSignedOut) == .signIn)
     }
 
+    /// The vehicle list is loaded only between trips today, but a running trip
+    /// is never ended here: its session goes on, so the pickers must not say
+    /// the viewer was signed out.
+    @Test func aViewersVehicleListDuringATripLeavesTheSessionSignedIn() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+        try tokens.save(StoredToken(token: fakeJWT(role: "viewer"), issuedAt: clock.now.addingTimeInterval(-60)))
+        api.vehiclesError = APIError.status(403, message: "forbidden")
+
+        await #expect(throws: TripSessionError.viewerAccount) { try await s.loadVehicles() }
+        guard case .active = s.phase else { Issue.record("expected the trip to go on"); return }
+        #expect(!s.viewerSignedOut)
+        #expect(try tokens.load() != nil)
+    }
+
     /// Only the token tells a viewer's 403 from any other. A driver's 403, a
     /// token with no role, or a viewer's 500 reads as before, and the
     /// session stays.
