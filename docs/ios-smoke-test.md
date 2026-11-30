@@ -27,13 +27,20 @@ writing this doc.
 
 Two environment notes for the commands below:
 
-- **Xcode 27 RC:** export the toolchain before any `xcodebuild`/`simctl`, and
+- **Xcode 27:** export the toolchain before any `xcodebuild`/`simctl`, and
   always pass `-collect-test-diagnostics never` to `xcodebuild test` (without
-  it the RC can hang for ten minutes collecting diagnostics at the end of a
-  run).
+  it, when a test fails Xcode 27 first collects diagnostics such as a
+  sysdiagnose, which can hold the command ten minutes or more after the tests
+  finish).
+
+  The Xcode's name differs from Mac to Mac (`Xcode.app`, `Xcode-27.1.0.app`,
+  ...). The first line lists every Xcode on this Mac with its version; put the
+  path of the 27 one in `DEVELOPER_DIR`.
 
   ```bash
-  export DEVELOPER_DIR=/Applications/Xcode-27.0.0-release.candidate.app/Contents/Developer
+  mdfind 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"' | while read -r x; do echo "$(defaults read "$x/Contents/Info" CFBundleShortVersionString)  $x"; done
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # your Xcode 27
+  xcodebuild -version   # Xcode 27.x
   # The newest available iPhone simulator on iOS 26.4 or later — anything
   # older cannot run this app. Picking the first iPhone in the list is not
   # enough: `simctl` also lists devices on older runtimes.
