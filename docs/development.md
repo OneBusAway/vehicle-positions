@@ -654,19 +654,27 @@ The iOS driver app lives in `ios/VehicleTracker` (XcodeGen project; the
 package `ios/VehiclePositionsKit` for Core Location. Requires Xcode 27 and
 `brew install xcodegen`.
 
+The Xcode's name differs from Mac to Mac. The first line lists every Xcode on
+this Mac with its version; put the path of the 27 one in `DEVELOPER_DIR`:
+
 ```bash
-export DEVELOPER_DIR=/Applications/Xcode-27.0.0-release.candidate.app/Contents/Developer  # or your Xcode 27 path
+mdfind 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"' | while read -r x; do echo "$(defaults read "$x/Contents/Info" CFBundleShortVersionString)  $x"; done
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer  # your Xcode 27
 cd ios/VehicleTracker
 xcodegen generate
 open VehicleTracker.xcodeproj
 ```
 
 Tests (Swift Testing, hosted by the app) run on a simulator with iOS 26.4 or
-later; create one on the iOS 27 runtime if none exists:
+later; create one on the iOS 27 runtime if none exists. Keep
+`-collect-test-diagnostics never`: without it, when a test fails Xcode 27 first
+collects diagnostics such as a sysdiagnose, which can hold the command ten
+minutes or more after the tests finish.
 
 ```bash
 UDID=$(xcrun simctl create "VehicleTracker iPhone" "iPhone 17 Pro" com.apple.CoreSimulator.SimRuntime.iOS-27-0)
-xcodebuild test -project VehicleTracker.xcodeproj -scheme VehicleTracker -destination "id=$UDID"
+xcodebuild test -project VehicleTracker.xcodeproj -scheme VehicleTracker -destination "id=$UDID" \
+  -collect-test-diagnostics never
 ```
 
 For the manual end-to-end walkthrough against a local server (login, trip
