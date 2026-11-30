@@ -1271,10 +1271,18 @@ a download cut off part-way carries on where it stopped. Set `MAP_PMTILES_URL`
 to the file's URL and restart the server.
 
 For the admin website the host also has to let a web page on another address
-read the file: it has to answer with an `Access-Control-Allow-Origin` header
-that names the admin website's address, or `*`. Phones do not need this, so a
-host that has served them well can still lack it. On object storage it is the
-bucket's CORS setting; allow `GET` and the `Range` request header there.
+read the file, and read its `ETag`. It has to answer with two more headers:
+`Access-Control-Allow-Origin`, naming the admin website's address or `*`, and
+`Access-Control-Expose-Headers: ETag`. Phones need neither, so a host that has
+served them well can still lack them. On object storage it is the bucket's CORS
+setting: allow `GET` and the `Range` request header there, and expose the
+`ETag` response header.
+
+Without the first header the page cannot read the file, and the map draws
+OpenStreetMap's tiles. Without the second, or when the `ETag` is a weak one
+(it starts with `W/`), the map is drawn from your file but the browser keeps
+none of it between visits: every visit reads the file's pieces again, and the
+browser's console says so.
 
 **What phones do.** Once the driver has signed in, the app downloads the file
 in the background, on any connection, and shows "Downloading map" on the
@@ -1293,11 +1301,11 @@ screen that is open at the time keeps what it shows until then.
 **What the admin website does.** With `MAP_PMTILES_URL` set, the Live map and
 a trip's page read the file straight from your host, a piece at a time as the
 map is moved, and draw it in the light or the dark theme. Nothing is asked of
-openstreetmap.org. When your host sends an `ETag` and the admin website is on
-`https`, the browser keeps the pieces it has read, and a second visit asks your
+openstreetmap.org. When the page can read your host's `ETag` (see "Host it")
+and the admin website is on `https`, the browser keeps the pieces it has read, and a second visit asks your
 host only for the file's first 16 KB, which say whether the file has changed;
 replace the file at the same URL and the next page load reads the new one. If the page cannot read the file (it is not there, the host does not send
-the header above, it is not a PMTiles vector file, or the host has not answered
+`Access-Control-Allow-Origin`, it is not a PMTiles vector file, or the host has not answered
 in four seconds), the map draws OpenStreetMap's tiles as it does with no map
 file, and the browser's console says why. Names are drawn with the browser's
 own fonts: the English name where OpenStreetMap has one, or else the local
