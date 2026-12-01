@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -58,10 +59,10 @@ func pickerOptions(t *testing.T, body string) (options [][2]string, selected str
 
 func pickerUsers() *fakeUserStore {
 	return newFakeUserStore(
-		UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: roleDriver, Active: true},
-		UserResponse{ID: 8, Name: "Old Driver", Email: "old@agency.example", Role: roleDriver, Active: false},
+		UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: model.RoleDriver, Active: true},
+		UserResponse{ID: 8, Name: "Old Driver", Email: "old@agency.example", Role: model.RoleDriver, Active: false},
 		UserResponse{ID: 9, Name: "Ada Admin", Email: "ada@agency.example", Role: "admin", Active: true},
-		UserResponse{ID: 10, Name: "aaron Bello", Email: "aaron@agency.example", Role: roleDriver, Active: true},
+		UserResponse{ID: 10, Name: "aaron Bello", Email: "aaron@agency.example", Role: model.RoleDriver, Active: true},
 	)
 }
 
@@ -117,7 +118,7 @@ func TestDriverSetupPage_PickerKeepsTheDriver(t *testing.T) {
 func TestDriverSetupPage_PickerCapCount(t *testing.T) {
 	users := make([]UserResponse, 0, maxSheetDrivers+2)
 	for i := 1; i <= maxSheetDrivers+1; i++ {
-		users = append(users, UserResponse{ID: int64(i), Name: fmt.Sprintf("Driver %04d", i), Email: fmt.Sprintf("d%d@agency.example", i), Role: roleDriver, Active: true})
+		users = append(users, UserResponse{ID: int64(i), Name: fmt.Sprintf("Driver %04d", i), Email: fmt.Sprintf("d%d@agency.example", i), Role: model.RoleDriver, Active: true})
 	}
 	adminID := int64(maxSheetDrivers + 2)
 	users = append(users, UserResponse{ID: adminID, Name: "Ada Admin", Email: "ada@agency.example", Role: "admin", Active: true})
@@ -164,9 +165,9 @@ func TestDriverSetupPage_PickerFromStore(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	suffix := time.Now().Format("150405.000000000")
-	driver, err := store.CreateUser(ctx, "Picker Driver "+suffix, "picker-driver-"+suffix+"@example.org", "a-long-password-1", roleDriver)
+	driver, err := store.CreateUser(ctx, "Picker Driver "+suffix, "picker-driver-"+suffix+"@example.org", "a-long-password-1", model.RoleDriver)
 	require.NoError(t, err)
-	gone, err := store.CreateUser(ctx, "Picker Gone "+suffix, "picker-gone-"+suffix+"@example.org", "a-long-password-1", roleDriver)
+	gone, err := store.CreateUser(ctx, "Picker Gone "+suffix, "picker-gone-"+suffix+"@example.org", "a-long-password-1", model.RoleDriver)
 	require.NoError(t, err)
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, gone.ID, false))
 	admin, err := store.CreateUser(ctx, "Picker Admin "+suffix, "picker-admin-"+suffix+"@example.org", "a-long-password-1", "admin")
@@ -259,8 +260,8 @@ func TestImportConfirm_NoSheetForADeactivatedDriver(t *testing.T) {
 	}}
 	ui := newImportTestUI(t, imp)
 	users := newFakeUserStore(
-		UserResponse{ID: 7, Name: "Ana", Email: "ana@example.org", Role: roleDriver, Active: true},
-		UserResponse{ID: 8, Name: "Gone Driver", Email: "gone@example.org", Role: roleDriver, Active: false},
+		UserResponse{ID: 7, Name: "Ana", Email: "ana@example.org", Role: model.RoleDriver, Active: true},
+		UserResponse{ID: 8, Name: "Gone Driver", Email: "gone@example.org", Role: model.RoleDriver, Active: false},
 	)
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.userPager = filteringUserStore{users}
@@ -323,7 +324,7 @@ func TestImportConfirm_PasswordOnlyOnTheResult(t *testing.T) {
 	pw := passwords[0]
 	assert.Equal(t, 2, strings.Count(w.Body.String(), pw), "the table and the driver's sheet")
 
-	users := newFakeUserStore(UserResponse{ID: 100, Name: "Ana", Email: "ana@example.org", Role: roleDriver, Active: true})
+	users := newFakeUserStore(UserResponse{ID: 100, Name: "Ana", Email: "ana@example.org", Role: model.RoleDriver, Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.userPager = filteringUserStore{users}
 	for _, target := range []string{"/admin/driver-setup", "/admin/driver-setup?user=100"} {

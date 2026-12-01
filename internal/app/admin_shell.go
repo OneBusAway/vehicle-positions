@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -137,7 +138,7 @@ func (ui *adminUI) shell(r *http.Request, alerts []alertEntry) shellData {
 func isViewer(r *http.Request) bool {
 	claims, _ := r.Context().Value(claimsKey).(jwt.MapClaims)
 	role, _ := claims["role"].(string)
-	return role == roleViewer
+	return role == model.RoleViewer
 }
 
 // account is the signed-in admin for the account menu. The session carries

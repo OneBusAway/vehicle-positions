@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 )
@@ -25,7 +26,7 @@ var ErrAccountChangedMeanwhile = errors.New("account changed meanwhile")
 // what write stored, and ends it. signedInAt, read under the lock, is when the
 // sign-in's token counts as issued, so that a change that comes after ends that
 // token too, whenever it is made.
-func (s *Store) signIn(ctx context.Context, user *User, write func(q *db.Queries) error) (signedInAt time.Time, err error) {
+func (s *Store) signIn(ctx context.Context, user *model.User, write func(q *db.Queries) error) (signedInAt time.Time, err error) {
 	err = s.inTx(ctx, func(q *db.Queries) error {
 		account, err := q.GetSignInForUpdate(ctx, user.ID)
 		if errors.Is(err, pgx.ErrNoRows) {

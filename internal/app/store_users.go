@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -12,8 +13,8 @@ import (
 // reset-admin and the CSV import find an account this way.
 // Returns ErrUserNotFound if no user has the email, as none has one Postgres
 // can't hold.
-func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, error) {
-	if !storableText(email) {
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (*model.User, error) {
+	if !model.StorableText(email) {
 		return nil, ErrUserNotFound
 	}
 	row, err := s.queries.GetUserByEmail(ctx, email)
@@ -23,7 +24,7 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, error)
 		}
 		return nil, fmt.Errorf("get user by email: %w", err)
 	}
-	return &User{
+	return &model.User{
 		ID:           row.ID,
 		Name:         row.Name,
 		Email:        row.Email,

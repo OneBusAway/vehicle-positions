@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -159,7 +160,7 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 // storeReportDay stores trips with their points, each received a second
 // after the phone took it. A trip that has no end time ends a minute after
 // its last point, or an hour after it started when it has none.
-func storeReportDay(t *testing.T, store *Store, trips []TripSummary, trails map[int64][]LocationPoint) {
+func storeReportDay(t *testing.T, store *Store, trips []model.TripSummary, trails map[int64][]model.LocationPoint) {
 	t.Helper()
 	ctx := context.Background()
 	users := make(map[string]int64)

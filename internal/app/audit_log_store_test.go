@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
@@ -56,8 +57,8 @@ type auditFixture struct {
 }
 
 // user is Ana's account as a sign-in with its password checks it.
-func (fx auditFixture) user() *User {
-	return &User{ID: fx.userID, PasswordHash: auditFixtureHash, Role: roleDriver, Active: true}
+func (fx auditFixture) user() *model.User {
+	return &model.User{ID: fx.userID, PasswordHash: auditFixtureHash, Role: model.RoleDriver, Active: true}
 }
 
 const auditFixtureHash = "not-a-real-hash"
@@ -310,7 +311,7 @@ var auditedWrites = []auditedWrite{
 	{
 		name: "create an account",
 		act: func(ctx context.Context, s *Store, _ auditFixture) error {
-			_, err := s.CreateUser(ctx, "Bo", "AUD-Bo@example.org", "a-password", roleAdmin)
+			_, err := s.CreateUser(ctx, "Bo", "AUD-Bo@example.org", "a-password", model.RoleAdmin)
 			return err
 		},
 		want: func(t *testing.T, s *Store, _ auditFixture) wantAuditRow {
@@ -324,7 +325,7 @@ var auditedWrites = []auditedWrite{
 	{
 		name: "edit an account",
 		act: func(ctx context.Context, s *Store, fx auditFixture) error {
-			_, err := s.UpdateUser(ctx, fx.userID, "Ana Maria", "aud-ana@example.org", roleAdmin)
+			_, err := s.UpdateUser(ctx, fx.userID, "Ana Maria", "aud-ana@example.org", model.RoleAdmin)
 			return err
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
@@ -661,7 +662,7 @@ func TestStore_AuditLog_UnchangedSaveRecordsNothing(t *testing.T) {
 	require.NoError(t, store.SetVehicleActive(ctx, "aud-v", true))
 	_, err := store.UpsertVehicle(ctx, "aud-v", "Old", "north")
 	require.NoError(t, err)
-	_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleDriver)
+	_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleDriver)
 	require.NoError(t, err)
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, fx.userID, true))
 
@@ -718,7 +719,7 @@ func TestStore_AuditLog_RefusedChangeRecordsNothing(t *testing.T) {
 				require.NoError(t, err)
 			},
 			act: func(fx auditFixture) error {
-				_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-bo@example.org", roleDriver)
+				_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-bo@example.org", model.RoleDriver)
 				return err
 			},
 			want: ErrDuplicateEmail,
@@ -871,7 +872,7 @@ func TestStore_AuditLog_ReadLetsReferencesThrough(t *testing.T) {
 			name: "an offline upload from the vehicle",
 			lock: lockVehicleForAudit,
 			act: func(ctx context.Context, s *Store, fx auditFixture) error {
-				_, err := s.SaveLocationHistory(ctx, fx.userID, "aud-v", []*LocationReport{{
+				_, err := s.SaveLocationHistory(ctx, fx.userID, "aud-v", []*model.LocationReport{{
 					VehicleID: "aud-v", Latitude: 47.6, Longitude: -122.3, Timestamp: time.Now().Unix(), DriverID: idText(fx.userID),
 				}})
 				return err
@@ -917,7 +918,7 @@ func TestStore_AuditLog_ReadHoldsOffASecondChange(t *testing.T) {
 			name: "an account",
 			lock: lockUserForAudit,
 			act: func(ctx context.Context, s *Store, fx auditFixture) error {
-				_, err := s.UpdateUser(ctx, fx.userID, "Ana B", "aud-ana@example.org", roleDriver)
+				_, err := s.UpdateUser(ctx, fx.userID, "Ana B", "aud-ana@example.org", model.RoleDriver)
 				return err
 			},
 		},
@@ -1007,7 +1008,7 @@ func TestStore_ListAuditEntries(t *testing.T) {
 
 	t.Run("an account's name is now's, until it is deleted", func(t *testing.T) {
 		secondID := second.UserID
-		_, err := store.UpdateUser(context.Background(), fx.userID, "Ana Maria", "aud-ana@example.org", roleDriver)
+		_, err := store.UpdateUser(context.Background(), fx.userID, "Ana Maria", "aud-ana@example.org", model.RoleDriver)
 		require.NoError(t, err)
 		entries := list(auditFilter{ActorID: &secondID})
 		require.Len(t, entries, 1)

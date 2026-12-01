@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,7 +66,7 @@ func TestRequireAdminPage(t *testing.T) {
 
 func cookieFor(t *testing.T, role string) *http.Cookie {
 	t.Helper()
-	tok, err := generateJWT(&User{ID: 9, Email: role + "@test.com", Role: role, Active: true}, testSecret, sessionLifetime)
+	tok, err := generateJWT(&model.User{ID: 9, Email: role + "@test.com", Role: role, Active: true}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 	return &http.Cookie{Name: sessionCookieName, Value: tok}
 }

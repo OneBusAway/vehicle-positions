@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -55,7 +56,7 @@ type fakeRefreshTokens struct {
 	signIns []auditActor
 	// checked are the accounts it was told signed in, as their sign-in checked
 	// them, and signedInAt is when it says they did, now when it is zero.
-	checked    []*User
+	checked    []*model.User
 	signedInAt time.Time
 
 	// seen records each last_seen_at stamp; seenErr makes the stamp fail.
@@ -67,7 +68,7 @@ func newFakeRefreshTokens() *fakeRefreshTokens {
 	return &fakeRefreshTokens{byHash: make(map[string]*RefreshToken), nextID: 1}
 }
 
-func (f *fakeRefreshTokens) CreateRefreshToken(ctx context.Context, tokenHash string, user *User, expiresAt time.Time) (time.Time, error) {
+func (f *fakeRefreshTokens) CreateRefreshToken(ctx context.Context, tokenHash string, user *model.User, expiresAt time.Time) (time.Time, error) {
 	if f.createErr != nil {
 		return time.Time{}, f.createErr
 	}
@@ -174,7 +175,7 @@ func storeRefreshToken(t *testing.T, f *fakeRefreshTokens, userID int64, expires
 	t.Helper()
 	token, err := newRefreshTokenValue()
 	require.NoError(t, err)
-	_, err = f.CreateRefreshToken(context.Background(), hashRefreshToken(token), &User{ID: userID}, expiresAt)
+	_, err = f.CreateRefreshToken(context.Background(), hashRefreshToken(token), &model.User{ID: userID}, expiresAt)
 	require.NoError(t, err)
 	return token
 }
@@ -553,10 +554,10 @@ func TestHandleRefresh_RateLimitedBeforeStore(t *testing.T) {
 // Refresh tokens are all unknown, as noopStore reports them.
 type loginStubStore struct {
 	noopStore
-	user *User
+	user *model.User
 }
 
-func (s *loginStubStore) GetUserByEmail(_ context.Context, email string) (*User, error) {
+func (s *loginStubStore) GetUserByEmail(_ context.Context, email string) (*model.User, error) {
 	if email != s.user.Email {
 		return nil, ErrUserNotFound
 	}
@@ -570,7 +571,7 @@ func (s *loginStubStore) GetUserByEmail(_ context.Context, email string) (*User,
 func TestRefresh_DoesNotSpendLoginBudget(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password"), bcryptCost)
 	require.NoError(t, err)
-	store := &loginStubStore{user: &User{
+	store := &loginStubStore{user: &model.User{
 		ID:           7,
 		Email:        "driver@test.com",
 		PasswordHash: string(hash),
@@ -646,7 +647,7 @@ func TestHandleRefresh_OversizedBody(t *testing.T) {
 // TestAccessTokenTTL_Boundary pins the configured access lifetime end to end:
 // a token is accepted just inside its TTL and rejected just outside it.
 func TestAccessTokenTTL_Boundary(t *testing.T) {
-	user := &User{ID: 1, Email: "driver@test.com", Role: "driver", Active: true}
+	user := &model.User{ID: 1, Email: "driver@test.com", Role: "driver", Active: true}
 
 	tests := []struct {
 		name       string
@@ -678,7 +679,7 @@ func TestAccessTokenTTL_Boundary(t *testing.T) {
 // so the test uses TTLs that differ, which is the property that has to hold
 // when ACCESS_TOKEN_TTL is lowered.
 func TestGenerateJWT_UsesGivenTTL(t *testing.T) {
-	user := &User{ID: 1, Email: "driver@test.com", Role: "driver"}
+	user := &model.User{ID: 1, Email: "driver@test.com", Role: "driver"}
 
 	short, err := generateJWT(user, testSecret, 15*time.Minute)
 	require.NoError(t, err)
@@ -741,7 +742,7 @@ func TestValidateTokenTTLs(t *testing.T) {
 func TestLoginRefreshLogoutFlow(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password"), bcryptCost)
 	require.NoError(t, err)
-	users := &mockUserStore{user: &User{
+	users := &mockUserStore{user: &model.User{
 		ID:           11,
 		Email:        "driver@test.com",
 		PasswordHash: string(hash),

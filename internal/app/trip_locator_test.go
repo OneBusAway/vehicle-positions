@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -86,8 +87,8 @@ func TestTripLocator_Locate(t *testing.T) {
 	require.InDelta(t, t1.Shape.Length, st3.AlongShape, 0.5, "T1 ends at ST3, the end of its shape")
 	loopEnd := t3.Shape.Length
 
-	report := func(tripID string, pos rider.LatLon, accuracy *float64) *LocationReport {
-		return &LocationReport{VehicleID: "bus-1", TripID: tripID, Latitude: pos.Lat, Longitude: pos.Lon, Accuracy: accuracy}
+	report := func(tripID string, pos rider.LatLon, accuracy *float64) *model.LocationReport {
+		return &model.LocationReport{VehicleID: "bus-1", TripID: tripID, Latitude: pos.Lat, Longitude: pos.Lon, Accuracy: accuracy}
 	}
 	east := func(trip *rider.TripInfo, along, metres float64) rider.LatLon {
 		return rider.OffsetMetres(trip.Shape.PointAt(along), 0, metres)
@@ -106,7 +107,7 @@ func TestTripLocator_Locate(t *testing.T) {
 	at := float64ptr
 	cases := []struct {
 		name   string
-		report *LocationReport
+		report *model.LocationReport
 		hint   *float64
 		want   want
 	}{
@@ -199,7 +200,7 @@ func TestTripLocator_NoScheduleLoaded(t *testing.T) {
 
 	pos := t1.Shape.PointAt(250)
 	hint := 120.0
-	got := locator.locate(&LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon}, &hint)
+	got := locator.locate(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon}, &hint)
 	assert.Equal(t, tripPlace{alongShape: &hint}, got, "no stop, and the hint carries forward")
 }
 
@@ -207,7 +208,7 @@ func TestTripLocator_OffRouteDistanceIsConfigured(t *testing.T) {
 	ix := loadFixtureIndex(t)
 	t1 := mustTrip(t, ix, "T1")
 	pos := rider.OffsetMetres(t1.Shape.PointAt(250), 0, 90)
-	loc := &LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon}
+	loc := &model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon}
 
 	assert.Empty(t, newTripLocator(func() *rider.Index { return ix }, 60).locate(loc, nil).stopID)
 	assert.Equal(t, "ST2", newTripLocator(func() *rider.Index { return ix }, 100).locate(loc, nil).stopID,

@@ -14,13 +14,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // listMyTrips asks handler for the trips of the account sub names.
 func listMyTrips(handler http.HandlerFunc, sub, query string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/trips"+query, nil)
-	req = req.WithContext(context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": sub, "role": roleDriver}))
+	req = req.WithContext(context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": sub, "role": model.RoleDriver}))
 	w := httptest.NewRecorder()
 	handler(w, req)
 	return w
@@ -38,15 +39,15 @@ func TestHandleListMyTrips(t *testing.T) {
 	start := time.Date(2026, 9, 2, 8, 0, 0, 0, time.UTC)
 	end := start.Add(time.Hour)
 	straight := &catalogTripRoute{ShortName: "1", LongName: "Straight", Color: "0077C0", TextColor: "FFFFFF"}
-	summary := TripSummary{ID: 7, VehicleID: "bus-1", VehicleLabel: "Bus One", UserID: 42, DriverName: "Asha", StartTime: start, EndTime: &end, Status: "completed"}
-	with := func(routeID, tripID string) TripSummary {
+	summary := model.TripSummary{ID: 7, VehicleID: "bus-1", VehicleLabel: "Bus One", UserID: 42, DriverName: "Asha", StartTime: start, EndTime: &end, Status: "completed"}
+	with := func(routeID, tripID string) model.TripSummary {
 		s := summary
 		s.RouteID, s.GtfsTripID = routeID, tripID
 		return s
 	}
 	tests := []struct {
 		name     string
-		trip     TripSummary
+		trip     model.TripSummary
 		catalog  *gtfsCatalog
 		route    *catalogTripRoute
 		headsign string
@@ -63,10 +64,10 @@ func TestHandleListMyTrips(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := &fakeTripLister{trips: []TripSummary{tt.trip}}
+			store := &fakeTripLister{trips: []model.TripSummary{tt.trip}}
 			got := decodeMyTrips(t, listMyTrips(handleListMyTrips(store, tt.catalog), "42", ""))
 
-			assert.Equal(t, TripFilter{UserID: 42, Limit: defaultTripListLimit + 1}, store.captured, "only the caller's own")
+			assert.Equal(t, model.TripFilter{UserID: 42, Limit: defaultTripListLimit + 1}, store.captured, "only the caller's own")
 			assert.Equal(t, myTripListResponse{Count: 1, Trips: []myTrip{{
 				ID: 7, VehicleID: "bus-1", VehicleLabel: "Bus One", RouteID: tt.trip.RouteID, Route: tt.route,
 				GtfsTripID: tt.trip.GtfsTripID, Headsign: tt.headsign, StartTime: start, EndTime: &end, Status: "completed",
@@ -76,13 +77,13 @@ func TestHandleListMyTrips(t *testing.T) {
 }
 
 func TestHandleListMyTrips_Pages(t *testing.T) {
-	trips := make([]TripSummary, 3)
+	trips := make([]model.TripSummary, 3)
 	for i := range trips {
-		trips[i] = TripSummary{ID: int64(i + 1), Status: "completed"}
+		trips[i] = model.TripSummary{ID: int64(i + 1), Status: "completed"}
 	}
 	store := &fakeTripLister{trips: trips}
 	got := decodeMyTrips(t, listMyTrips(handleListMyTrips(store, nil), "42", "?limit=2&offset=4"))
-	assert.Equal(t, TripFilter{UserID: 42, Limit: 3, Offset: 4}, store.captured)
+	assert.Equal(t, model.TripFilter{UserID: 42, Limit: 3, Offset: 4}, store.captured)
 	assert.Equal(t, 2, got.Count)
 	assert.True(t, got.HasMore)
 	require.Len(t, got.Trips, 2)
@@ -135,7 +136,7 @@ func TestHandleListMyTrips_Refuses(t *testing.T) {
 // the driver API, is refused.
 func TestDriverTripsRoute_Wiring(t *testing.T) {
 	token := func(role string) string {
-		signed, err := generateJWT(&User{ID: 42, Email: "driver@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
+		signed, err := generateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
 		require.NoError(t, err)
 		return "Bearer " + signed
 	}
@@ -147,13 +148,13 @@ func TestDriverTripsRoute_Wiring(t *testing.T) {
 		want int
 	}{
 		{"no token", "", http.StatusUnauthorized},
-		{"a driver", token(roleDriver), http.StatusOK},
-		{"an admin", token(roleAdmin), http.StatusOK},
-		{"a viewer", token(roleViewer), http.StatusForbidden},
+		{"a driver", token(model.RoleDriver), http.StatusOK},
+		{"an admin", token(model.RoleAdmin), http.StatusOK},
+		{"a viewer", token(model.RoleViewer), http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store.captured = TripFilter{}
+			store.captured = model.TripFilter{}
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/trips?user_id=7&vehicle_id=bus-9&q=x", nil)
 			if tt.auth != "" {
 				req.Header.Set("Authorization", tt.auth)
@@ -163,7 +164,7 @@ func TestDriverTripsRoute_Wiring(t *testing.T) {
 
 			assert.Equal(t, tt.want, w.Code, w.Body.String())
 			if tt.want == http.StatusOK {
-				assert.Equal(t, TripFilter{UserID: 42, Limit: defaultTripListLimit + 1}, store.captured)
+				assert.Equal(t, model.TripFilter{UserID: 42, Limit: defaultTripListLimit + 1}, store.captured)
 			} else {
 				assert.Zero(t, store.captured)
 			}
@@ -174,10 +175,10 @@ func TestDriverTripsRoute_Wiring(t *testing.T) {
 // ownTripsStore is a noopStore that records what ListTrips is asked for.
 type ownTripsStore struct {
 	noopStore
-	captured TripFilter
+	captured model.TripFilter
 }
 
-func (s *ownTripsStore) ListTrips(_ context.Context, f TripFilter) ([]TripSummary, error) {
+func (s *ownTripsStore) ListTrips(_ context.Context, f model.TripFilter) ([]model.TripSummary, error) {
 	s.captured = f
 	return nil, nil
 }

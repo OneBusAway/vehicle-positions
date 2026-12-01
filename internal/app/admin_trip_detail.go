@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -177,7 +178,7 @@ func (ui *adminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 // driven, judged against ix as the Reports page judges it with s. ix is nil
 // when no schedule is loaded. A gap is a stretch of more than gapAfter with no
 // report.
-func newTripDetail(trip TripSummary, points []LocationPoint, ix *rider.Index, s reportSettings, gapAfter time.Duration, now time.Time) tripDetail {
+func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rider.Index, s reportSettings, gapAfter time.Duration, now time.Time) tripDetail {
 	loc := time.UTC
 	if ix != nil {
 		loc = ix.Timezone()
@@ -286,10 +287,10 @@ func newTripDetail(trip TripSummary, points []LocationPoint, ix *rider.Index, s 
 	}
 	// Both come from a date the index runs the trip on, so neither can fail.
 	dayStart, _ := rider.ServiceDayStart(date, loc)
-	day, _ := time.Parse(gtfsDateLayout, date)
+	day, _ := time.Parse(model.GtfsDateLayout, date)
 
-	tr := newTripReport(info, dayStart, []TripSummary{trip})
-	tr.setEvaluation(evaluateRuns(info, dayStart, [][]LocationPoint{points}, s))
+	tr := newTripReport(info, dayStart, []model.TripSummary{trip})
+	tr.setEvaluation(evaluateRuns(info, dayStart, [][]model.LocationPoint{points}, s))
 	rep := &serviceReport{
 		OnTimeEarlyS: int(s.onTimeEarly / time.Second),
 		OnTimeLateS:  int(s.onTimeLate / time.Second),
@@ -418,7 +419,7 @@ func formatTripTime(t time.Time, loc *time.Location) string {
 }
 
 // reportClock is when p was recorded, on the page's clock.
-func reportClock(p LocationPoint, loc *time.Location) string {
+func reportClock(p model.LocationPoint, loc *time.Location) string {
 	return time.Unix(p.Timestamp, 0).In(loc).Format("15:04:05")
 }
 
@@ -476,7 +477,7 @@ func readableOn(hex string) string {
 
 // tripGaps returns each stretch of more than after between one report and the
 // next, points being in the order driven.
-func tripGaps(points []LocationPoint, after time.Duration, loc *time.Location) []tripGap {
+func tripGaps(points []model.LocationPoint, after time.Duration, loc *time.Location) []tripGap {
 	gaps := make([]tripGap, 0)
 	for i := 1; i < len(points); i++ {
 		silent := time.Duration(points[i].Timestamp-points[i-1].Timestamp) * time.Second
@@ -501,7 +502,7 @@ func tripGaps(points []LocationPoint, after time.Duration, loc *time.Location) [
 // is whole seconds: a part ends before such a second, or, when the second
 // alone holds more than one download, after it, and that download is short
 // of the second's oldest reports. The export pages by nothing finer.
-func tripCSVParts(vehicleID string, points []LocationPoint, loc *time.Location) []tripCSVPart {
+func tripCSVParts(vehicleID string, points []model.LocationPoint, loc *time.Location) []tripCSVPart {
 	parts := make([]tripCSVPart, 0)
 	for start := 0; start < len(points); {
 		end := min(start+maxHistoryLimit, len(points))

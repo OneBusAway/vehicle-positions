@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -347,7 +348,7 @@ func TestStore_ImportVehicles_QueuesWithADriverImport(t *testing.T) {
 	for _, id := range []string{"imp-v1", "imp-v1-gate", "imp-v2"} {
 		addImportVehicle(t, store, id, "old", true)
 	}
-	ana := addImportUser(t, store, "Ana", "imp-ana@example.org", roleDriver)
+	ana := addImportUser(t, store, "Ana", "imp-ana@example.org", model.RoleDriver)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -418,7 +419,7 @@ func TestStore_ImportDrivers_RoundTrip(t *testing.T) {
 	u := readImportedUser(t, store, got[0].UserID)
 	assert.Equal(t, "Ana", u.Name)
 	assert.Equal(t, "imp-ana@example.org", u.Email)
-	assert.Equal(t, roleDriver, u.Role)
+	assert.Equal(t, model.RoleDriver, u.Role)
 	assert.True(t, u.Active)
 	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte("abcd-efgh-jkmn")))
 	assert.ElementsMatch(t, []string{"imp-v1", "imp-v2"}, assignedVehicles(t, store, got[0].UserID))
@@ -433,10 +434,10 @@ func TestStore_ImportDrivers_ChangesOnlyNameAndAssignments(t *testing.T) {
 	ctx := context.Background()
 	addImportVehicle(t, store, "imp-v1", "V1", true)
 	addImportVehicle(t, store, "imp-v2", "V2", true)
-	bo := addImportUser(t, store, "Bo", "Imp-Bo@Example.org", roleDriver)
+	bo := addImportUser(t, store, "Bo", "Imp-Bo@Example.org", model.RoleDriver)
 	_, err := store.CreateAssignment(ctx, bo, "imp-v1")
 	require.NoError(t, err)
-	cy := addImportUser(t, store, "Cy", "imp-cy@example.org", roleDriver)
+	cy := addImportUser(t, store, "Cy", "imp-cy@example.org", model.RoleDriver)
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, cy, false))
 	beforeBo, beforeCy := readImportedUser(t, store, bo), readImportedUser(t, store, cy)
 
@@ -471,7 +472,7 @@ func TestStore_ImportDrivers_NeverTouchesAnAdmin(t *testing.T) {
 	store := newImportTestStore(t)
 	ctx := context.Background()
 	addImportVehicle(t, store, "imp-v1", "V1", true)
-	admin := addImportUser(t, store, "Admin", "Imp-Admin@example.org", roleAdmin)
+	admin := addImportUser(t, store, "Admin", "Imp-Admin@example.org", model.RoleAdmin)
 	before := readImportedUser(t, store, admin)
 	rows := []driverImportRow{{Line: 2, Email: "imp-admin@example.org", Name: "Renamed", VehicleIDs: []string{"imp-v1"}}}
 
@@ -506,7 +507,7 @@ func TestStore_ImportDrivers_AllOrNothing(t *testing.T) {
 	addImportVehicle(t, store, "imp-v1", "V1", true)
 	addImportVehicle(t, store, "imp-v2", "V2", true)
 	addImportVehicle(t, store, "imp-off", "Off", false)
-	bo := addImportUser(t, store, "Bo", "imp-bo@example.org", roleDriver)
+	bo := addImportUser(t, store, "Bo", "imp-bo@example.org", model.RoleDriver)
 	before := readImportedUser(t, store, bo)
 	rows := func(last driverImportRow) []driverImportRow {
 		return []driverImportRow{
@@ -556,7 +557,7 @@ func TestStore_ImportDrivers_AllOrNothing(t *testing.T) {
 	})
 
 	t.Run("an account was removed between the two plans", func(t *testing.T) {
-		gone := addImportUser(t, store, "Gone", "imp-gone@example.org", roleDriver)
+		gone := addImportUser(t, store, "Gone", "imp-gone@example.org", model.RoleDriver)
 		got, err := store.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-gone@example.org", Name: "Gone"}), func() string {
 			_, err := store.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, gone)
 			require.NoError(t, err)
@@ -627,7 +628,7 @@ func TestAdminImport_DatabaseRoundTrip(t *testing.T) {
 
 	user, err := store.GetUserByEmail(context.Background(), "imp-ana@example.org")
 	require.NoError(t, err)
-	assert.Equal(t, roleDriver, user.Role)
+	assert.Equal(t, model.RoleDriver, user.Role)
 	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(m[1])))
 	assert.Contains(t, w.Body.String(), fmt.Sprintf(`href="/admin/driver-setup?user=%d"`, user.ID))
 	assert.ElementsMatch(t, []string{"imp-101", "imp-102"}, assignedVehicles(t, store, user.ID))
@@ -759,12 +760,12 @@ func TestStore_ImportDrivers_RenameKeepsAChangeMadeMeanwhile(t *testing.T) {
 	}{
 		{name: "made a viewer", change: "role = 'viewer'",
 			reason: "this account was made a viewer meanwhile; preview the file again",
-			role:   roleViewer, email: "aud-ana@example.org"},
+			role:   model.RoleViewer, email: "aud-ana@example.org"},
 		{name: "made an admin", change: "role = 'admin'",
 			reason: "this account was made an admin meanwhile; preview the file again",
-			role:   roleAdmin, email: "aud-ana@example.org"},
+			role:   model.RoleAdmin, email: "aud-ana@example.org"},
 		{name: "given a new email", change: "email = 'aud-ana2@example.org'",
-			role: roleDriver, email: "aud-ana2@example.org"},
+			role: model.RoleDriver, email: "aud-ana2@example.org"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -910,8 +911,8 @@ func TestStore_ImportDrivers_OppositeOrdersQueue(t *testing.T) {
 			store := newImportTestStore(t)
 			addImportVehicle(t, store, "imp-v1", "V1", true)
 			addImportVehicle(t, store, "imp-v2", "V2", true)
-			ana := addImportUser(t, store, "Ana", "imp-ana@example.org", roleDriver)
-			bo := addImportUser(t, store, "Bo", "imp-bo@example.org", roleDriver)
+			ana := addImportUser(t, store, "Ana", "imp-ana@example.org", model.RoleDriver)
+			bo := addImportUser(t, store, "Bo", "imp-bo@example.org", model.RoleDriver)
 			require.Less(t, ana, bo, "Ana's account is the one locked first")
 			first := []driverImportRow{
 				{Line: 2, Email: "imp-bo@example.org", Name: tt.first[1], VehicleIDs: []string{"imp-v1"}},
@@ -1039,7 +1040,7 @@ func TestStore_ImportDrivers_NewAccountsInOppositeOrdersQueue(t *testing.T) {
 func TestStore_ImportDrivers_PastTheListBound(t *testing.T) {
 	store := newImportTestStore(t)
 	ctx := context.Background()
-	ana := addImportUser(t, store, "Ana", "imp-ana@example.org", roleDriver)
+	ana := addImportUser(t, store, "Ana", "imp-ana@example.org", model.RoleDriver)
 	addImportVehicle(t, store, "imp-old", "Old", true)
 	addImportVehicle(t, store, "imp-new", "New", true)
 	_, err := store.CreateAssignment(asTestAdmin(), ana, "imp-old")
@@ -1127,7 +1128,7 @@ func TestStore_ImportDrivers_AsksAboutEachVehicleOnce(t *testing.T) {
 	for _, id := range pool {
 		addImportVehicle(t, store, id, id, true)
 	}
-	bo := addImportUser(t, store, "Bo", "imp-bo@example.org", roleDriver)
+	bo := addImportUser(t, store, "Bo", "imp-bo@example.org", model.RoleDriver)
 	_, err := store.CreateAssignment(ctx, bo, "imp-v1")
 	require.NoError(t, err)
 	rows := []driverImportRow{
@@ -1162,7 +1163,7 @@ func TestStore_ImportDrivers_SharedVehicleProblems(t *testing.T) {
 	ctx := context.Background()
 	addImportVehicle(t, store, "imp-on", "On", true)
 	addImportVehicle(t, store, "imp-off", "Off", true)
-	bo := addImportUser(t, store, "Bo", "imp-bo@example.org", roleDriver)
+	bo := addImportUser(t, store, "Bo", "imp-bo@example.org", model.RoleDriver)
 	_, err := store.CreateAssignment(ctx, bo, "imp-off")
 	require.NoError(t, err)
 	require.NoError(t, store.SetVehicleActive(ctx, "imp-off", false))
@@ -1187,7 +1188,7 @@ func TestStore_ImportDrivers_SharedVehicleProblems(t *testing.T) {
 func TestStore_ImportDrivers_HoldsItsVehiclesActive(t *testing.T) {
 	store := newImportTestStore(t)
 	addImportVehicle(t, store, "imp-v1", "V1", true)
-	ana := addImportUser(t, store, "Ana", "imp-ana@example.org", roleDriver)
+	ana := addImportUser(t, store, "Ana", "imp-ana@example.org", model.RoleDriver)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

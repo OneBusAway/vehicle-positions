@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -69,7 +70,7 @@ func TestTripUpdates_MeasuredDelay(t *testing.T) {
 	late := deviationReport(t6, "late", deviationServiceDate, 750.5, clock(day, 12, 13, 30))
 	late.RouteID, late.VehicleLabel = "R1", "Bus 7"
 	early := deviationReport(t6, "early", deviationServiceDate, 750.5, clock(day, 12, 5, 30))
-	for _, loc := range []*LocationReport{late, early} {
+	for _, loc := range []*model.LocationReport{late, early} {
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 	}
 
@@ -203,9 +204,9 @@ func TestTripUpdates_ExcludedThroughTheTracker(t *testing.T) {
 	tests := []struct {
 		name string
 		ix   *rider.Index
-		loc  *LocationReport
+		loc  *model.LocationReport
 	}{
-		{"a trip in frequencies.txt", headwayIx, &LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: deviationServiceDate,
+		{"a trip in frequencies.txt", headwayIx, &model.LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: deviationServiceDate,
 			Latitude: headwayPos.Lat, Longitude: headwayPos.Lon, Timestamp: clock(day, 12, 13, 30).Unix()}},
 		{"route only", ix, routeOnly},
 		{"not yet left the first stop", ix, deviationReport(t6, "bus-1", deviationServiceDate, 0, clock(day, 12, 2, 0))},
@@ -369,7 +370,7 @@ func TestTripUpdates_ThroughThePostedReport(t *testing.T) {
 			rl := NewVehicleRateLimiter()
 			t.Cleanup(rl.Stop)
 			post := handlePostLocation(&mockStore{}, tracker, rl)
-			w := postLocationWithClaims(post, LocationReport{VehicleID: "bus-1", TripID: "TB", StartDate: tc.startDate,
+			w := postLocationWithClaims(post, model.LocationReport{VehicleID: "bus-1", TripID: "TB", StartDate: tc.startDate,
 				Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: now.Unix()}, jwt.MapClaims{"sub": "driver-1"})
 			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 			require.Contains(t, positionsOf(t, tracker), "bus-1")
@@ -402,7 +403,7 @@ func TestTripUpdates_UntimedStop(t *testing.T) {
 	// The parser puts ST2, 500 m of TB's 1001 from ST1 (12:00) to ST3
 	// (12:10), at 12:04:59.7. Halfway to it, 250 m along, the timetable has
 	// TB at 12:02:29.85.
-	for _, loc := range []*LocationReport{
+	for _, loc := range []*model.LocationReport{
 		deviationReport(tb, "heading", deviationServiceDate, 250, clock(day, 12, 4, 0)),
 		deviationReport(tb, "at", deviationServiceDate, 500, clock(day, 12, 6, 0)),
 	} {

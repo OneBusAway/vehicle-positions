@@ -3,26 +3,14 @@ package app
 import (
 	"context"
 	"fmt"
-	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
-// LocationPoint represents a single persisted location point for history queries.
-type LocationPoint struct {
-	Latitude   float64
-	Longitude  float64
-	Bearing    *float64
-	Speed      *float64
-	Accuracy   *float64
-	Timestamp  int64
-	TripID     string
-	ReceivedAt time.Time
-}
-
 // LocationHistoryLister retrieves historical location points for a vehicle.
 type LocationHistoryLister interface {
-	GetLocationHistory(ctx context.Context, vehicleID string, from, to int64, limit int) ([]LocationPoint, error)
+	GetLocationHistory(ctx context.Context, vehicleID string, from, to int64, limit int) ([]model.LocationPoint, error)
 }
 
 // VehicleChecker checks whether a vehicle exists.
@@ -32,7 +20,7 @@ type VehicleChecker interface {
 
 // GetLocationHistory returns location points for a vehicle within the given
 // timestamp range, ordered by most recent first.
-func (s *Store) GetLocationHistory(ctx context.Context, vehicleID string, from, to int64, limit int) ([]LocationPoint, error) {
+func (s *Store) GetLocationHistory(ctx context.Context, vehicleID string, from, to int64, limit int) ([]model.LocationPoint, error) {
 	rows, err := s.queries.GetLocationHistory(ctx, db.GetLocationHistoryParams{
 		VehicleID:   vehicleID,
 		Timestamp:   from,
@@ -43,9 +31,9 @@ func (s *Store) GetLocationHistory(ctx context.Context, vehicleID string, from, 
 		return nil, fmt.Errorf("query location history: %w", err)
 	}
 
-	points := make([]LocationPoint, 0, len(rows))
+	points := make([]model.LocationPoint, 0, len(rows))
 	for _, row := range rows {
-		p := LocationPoint{
+		p := model.LocationPoint{
 			Latitude:   row.Latitude,
 			Longitude:  row.Longitude,
 			Timestamp:  row.Timestamp,

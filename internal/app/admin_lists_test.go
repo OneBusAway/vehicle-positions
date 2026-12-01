@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,7 +96,7 @@ func TestVehiclesPage_HeadlineAndLastReport(t *testing.T) {
 	}}
 	// The tracker still holds a quiet vehicle until the staleness threshold.
 	for _, id := range []string{"bus-live", "bus-quiet"} {
-		ui.tracker.Update(&LocationReport{VehicleID: id, TripID: "g1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
+		ui.tracker.Update(&model.LocationReport{VehicleID: id, TripID: "g1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
 	}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -164,7 +165,7 @@ func TestVehicleForm_MarksTheFieldThatFailed(t *testing.T) {
 	blank := getAdminPage(t, mux, "/admin/vehicles/new")
 	assert.Contains(t, blank, `<h1 class="topbar-title">New vehicle</h1>`)
 	assert.Contains(t, blank, "up to 50 characters", "the help states the limit validateVehicleID enforces")
-	assert.Equal(t, 50, maxVehicleIDLength)
+	assert.Equal(t, 50, model.MaxVehicleIDLength)
 	assert.NotContains(t, blank, "aria-invalid")
 	assert.NotContains(t, blank, `role="alert"`)
 	assert.NotContains(t, blank, "/deactivate", "a vehicle not yet saved has nothing to deactivate")
@@ -204,8 +205,8 @@ func TestVehicleEditPage_Actions(t *testing.T) {
 func TestUsersPage_HeadlineAndRows(t *testing.T) {
 	ui := newTestAdminUI(t)
 	users := newFakeUserStore(
-		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: roleAdmin, Active: true},
-		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: roleDriver, Active: true},
+		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
+		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
 	)
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.stats = &fakeAdminStats{drivers: 11, admins: 1}
@@ -241,7 +242,7 @@ func TestUsersPage_NothingMatches(t *testing.T) {
 
 func TestUserForm_MarksTheFieldThatFailed(t *testing.T) {
 	ui := newTestAdminUI(t)
-	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: roleAdmin, Active: true}), newFakeAssignmentStore())
+	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 	ui.stats = &fakeAdminStats{admins: 1}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -252,7 +253,7 @@ func TestUserForm_MarksTheFieldThatFailed(t *testing.T) {
 	assert.Equal(t, 8, minPasswordLength)
 	assert.NotContains(t, blank, "aria-invalid")
 
-	valid := url.Values{"name": {"New Guy"}, "email": {"newguy@test.com"}, "password": {"password123"}, "role": {roleDriver}}
+	valid := url.Values{"name": {"New Guy"}, "email": {"newguy@test.com"}, "password": {"password123"}, "role": {model.RoleDriver}}
 	with := func(key, value string) string {
 		form := url.Values{}
 		for k, v := range valid {
@@ -289,9 +290,9 @@ func TestUserForm_MarksTheFieldThatFailed(t *testing.T) {
 func TestUserEditPage_Actions(t *testing.T) {
 	ui := newTestAdminUI(t)
 	wireFakeUserStore(ui, newFakeUserStore(
-		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: roleAdmin, Active: true},
-		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: roleDriver, Active: true},
-		UserResponse{ID: 3, Name: "Gone Driver", Email: "gone@test.com", Role: roleDriver, Active: false},
+		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
+		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
+		UserResponse{ID: 3, Name: "Gone Driver", Email: "gone@test.com", Role: model.RoleDriver, Active: false},
 	), newFakeAssignmentStore())
 	wireFakeVehicleStore(ui, newFakeVehicleStore())
 	mux := http.NewServeMux()
@@ -323,7 +324,7 @@ func TestUserEditPage_Actions(t *testing.T) {
 // does not hold is not called deactivated: its state is not known.
 func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: roleDriver, Active: true})
+	users := newFakeUserStore(UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true})
 	assignments := newFakeAssignmentStore()
 	for _, id := range []string{"bus-6", "bus-7", "bus-8"} {
 		_, err := assignments.CreateAssignment(context.Background(), 2, id)
@@ -336,7 +337,7 @@ func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 	))
 
 	// The fake store gives the assignments in no set order.
-	data, err := ui.buildUserFormData(context.Background(), 2, "Dana Driver", "dana@test.com", roleDriver)
+	data, err := ui.buildUserFormData(context.Background(), 2, "Dana Driver", "dana@test.com", model.RoleDriver)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []assignmentRow{
 		{VehicleID: "bus-6", Label: "Bus Six"},

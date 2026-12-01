@@ -10,13 +10,13 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/google/uuid"
 )
@@ -53,9 +53,6 @@ const (
 // the server can end: the aggregator has let go of it, or the database says it
 // already ended. Either way the client must start a new ride.
 var errRideNotActive = errors.New("ride is not active")
-
-// serviceDatePattern is the only shape a client-supplied start_date may take.
-var serviceDatePattern = regexp.MustCompile(`^[0-9]{8}$`)
 
 // riderPlatforms are the platform values a registration may claim.
 var riderPlatforms = map[string]bool{"ios": true, "android": true, "other": true}
@@ -320,7 +317,7 @@ func (req *riderRegisterRequest) validate() (string, bool) {
 	if !riderPlatforms[req.Platform] {
 		return "platform must be one of ios, android, other", false
 	}
-	if !storableText(req.AppID) || !storableText(req.AppVersion) {
+	if !model.StorableText(req.AppID) || !model.StorableText(req.AppVersion) {
 		return "app_id and app_version have a character that can't be saved", false
 	}
 	if tooLong(req.AppID) || tooLong(req.AppVersion) {
@@ -358,7 +355,7 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 			return
 		}
 		for _, id := range []string{req.TripID, req.RouteID, req.BoardingStopID, req.DestinationStopID} {
-			if !storableText(id) {
+			if !model.StorableText(id) {
 				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "identifiers have a character that can't be saved"})
 				return
 			}
@@ -375,7 +372,7 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 				return
 			}
 		}
-		if req.StartDate != "" && !serviceDatePattern.MatchString(req.StartDate) {
+		if req.StartDate != "" && !model.ServiceDatePattern.MatchString(req.StartDate) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
 			return
 		}
@@ -725,7 +722,7 @@ func (s *riderService) handleTripStatus() http.HandlerFunc {
 		startDate := r.URL.Query().Get("start_date")
 		if startDate == "" {
 			startDate = index.ServiceDate(now)
-		} else if !serviceDatePattern.MatchString(startDate) {
+		} else if !model.ServiceDatePattern.MatchString(startDate) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
 			return
 		}

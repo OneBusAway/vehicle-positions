@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 type CreateUserRequest struct {
@@ -59,7 +60,7 @@ func handleListUsers(store UserPager) http.HandlerFunc {
 			return
 		}
 		role := query.Get("role")
-		if !validUserRoleFilter(role) {
+		if !model.ValidUserRoleFilter(role) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", "admin" or "viewer"`})
 			return
 		}
@@ -161,7 +162,7 @@ func handleCreateUser(store UserCreator) http.HandlerFunc {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if !validUserRole(req.Role) {
+		if !model.ValidUserRole(req.Role) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
 			return
 		}
@@ -224,7 +225,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is not valid"})
 			return
 		}
-		if !validUserRole(req.Role) {
+		if !model.ValidUserRole(req.Role) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
 			return
 		}
@@ -263,10 +264,10 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 			newActive = *req.Active
 		}
 
-		wasActiveAdmin := original.Role == roleAdmin && original.Active
-		willBeActiveAdmin := newRole == roleAdmin && newActive
+		wasActiveAdmin := original.Role == model.RoleAdmin && original.Active
+		willBeActiveAdmin := newRole == model.RoleAdmin && newActive
 		if wasActiveAdmin && !willBeActiveAdmin {
-			admins, err := store.CountActiveUsersByRole(r.Context(), roleAdmin)
+			admins, err := store.CountActiveUsersByRole(r.Context(), model.RoleAdmin)
 			if err != nil {
 				slog.Error("failed to count active admins", "error", err)
 				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -377,7 +378,7 @@ func validateUserName(name string) error {
 	if name == "" {
 		return errors.New("name is required")
 	}
-	return validateStorable("name", name)
+	return model.ValidateStorable("name", name)
 }
 
 // validEmail reports whether email is a bare address that net/mail parses

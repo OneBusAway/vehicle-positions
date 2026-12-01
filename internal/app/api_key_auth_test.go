@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,14 +20,14 @@ import (
 // fakeAPIKeyStore is the read path requireAPIKey depends on. It recognizes at
 // most one key and records the last_used_at writes it receives.
 type fakeAPIKeyStore struct {
-	key           *APIKey
+	key           *model.APIKey
 	getErr        error
 	lastUsedErr   error
 	lastUsedCalls int
 	lastUsedID    int64
 }
 
-func (f *fakeAPIKeyStore) GetAPIKeyByHash(_ context.Context, keyHash string) (*APIKey, error) {
+func (f *fakeAPIKeyStore) GetAPIKeyByHash(_ context.Context, keyHash string) (*model.APIKey, error) {
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
@@ -44,7 +45,7 @@ func (f *fakeAPIKeyStore) UpdateAPIKeyLastUsed(_ context.Context, id int64) erro
 
 // storeWithKey returns a fake holding one key with the given raw value.
 func storeWithKey(rawKey string, active bool) *fakeAPIKeyStore {
-	return &fakeAPIKeyStore{key: &APIKey{ID: 7, Name: "consumer", KeyHash: hashAPIKey(rawKey), Active: active}}
+	return &fakeAPIKeyStore{key: &model.APIKey{ID: 7, Name: "consumer", KeyHash: hashAPIKey(rawKey), Active: active}}
 }
 
 // serveFeedAuth runs a request through requireAPIKey and reports whether the
@@ -221,7 +222,7 @@ func TestRequireAPIKey_StampsLastUsedOncePerMinute(t *testing.T) {
 	require.True(t, serve("key-a"))
 	assert.Equal(t, 2, store.lastUsedCalls, "a request a minute after the last write writes again")
 
-	store.key = &APIKey{ID: 8, Name: "other-consumer", KeyHash: hashAPIKey("key-b"), Active: true}
+	store.key = &model.APIKey{ID: 8, Name: "other-consumer", KeyHash: hashAPIKey("key-b"), Active: true}
 	require.True(t, serve("key-b"))
 	assert.Equal(t, 3, store.lastUsedCalls, "another key is not held back by key-a's minute")
 	assert.Equal(t, int64(8), store.lastUsedID)

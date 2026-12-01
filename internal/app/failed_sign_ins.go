@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 const (
@@ -45,7 +47,7 @@ type failedSignIn struct {
 // FailedSignInNoter notes a failed sign-in for the audit log without waiting
 // for its row to be written.
 type FailedSignInNoter interface {
-	NoteFailedSignIn(user *User, ip, via string)
+	NoteFailedSignIn(user *model.User, ip, via string)
 }
 
 // FailedSignInStore writes the row for attempts failed sign-ins.
@@ -127,8 +129,8 @@ func newFailedSignInRecorder(store FailedSignInStore, now func() time.Time, swee
 // waits: with the queue full, the failure is dropped and counted, and the
 // worker logs the count. A role that may not use the admin UI is not recorded,
 // as its sign-ins are not.
-func (r *failedSignInRecorder) NoteFailedSignIn(user *User, ip, via string) {
-	if !adminUIRole(user.Role) {
+func (r *failedSignInRecorder) NoteFailedSignIn(user *model.User, ip, via string) {
+	if !model.AdminUIRole(user.Role) {
 		return
 	}
 	select {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -67,7 +68,7 @@ func newAnalyticsAlerts(alerts []raisedAlert, ix *rider.Index, days []time.Time)
 	dayAt := make(map[string]int, len(days))
 	perDay := make([][]int, len(days))
 	for i, day := range days {
-		dayAt[day.Format(gtfsDateLayout)] = i
+		dayAt[day.Format(model.GtfsDateLayout)] = i
 		perDay[i] = make([]int, len(alertKinds))
 	}
 	kindAt := make(map[string]int, len(alertKinds))
@@ -186,11 +187,11 @@ func addAnalyticsAlerts(ctx context.Context, store AlertsRaisedLister, ix *rider
 	for i := range days {
 		days[i] = last.AddDate(0, 0, i+1-query.Days)
 	}
-	from, err := ix.ServiceDateBegins(days[0].Format(gtfsDateLayout))
+	from, err := ix.ServiceDateBegins(days[0].Format(model.GtfsDateLayout))
 	if err != nil {
 		return err
 	}
-	to, err := ix.ServiceDateBegins(last.AddDate(0, 0, 1).Format(gtfsDateLayout))
+	to, err := ix.ServiceDateBegins(last.AddDate(0, 0, 1).Format(model.GtfsDateLayout))
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -206,14 +207,14 @@ type riderUseDay struct {
 // the schedule's service day, or with no schedule the UTC calendar day.
 func (ui *adminUI) riderUse(ctx context.Context, ix *rider.Index) (riderUseView, error) {
 	now := ui.reports.now()
-	today := now.UTC().Format(gtfsDateLayout)
+	today := now.UTC().Format(model.GtfsDateLayout)
 	if ix != nil {
 		today = ix.ServiceDate(now)
 	}
 	// Both write the date in the layout it is parsed with here.
-	last, _ := time.Parse(gtfsDateLayout, today)
+	last, _ := time.Parse(model.GtfsDateLayout, today)
 	first := last.AddDate(0, 0, 1-riderUseDays)
-	days, err := ui.rideDays.CountRidesByDay(ctx, first.Format(gtfsDateLayout), today)
+	days, err := ui.rideDays.CountRidesByDay(ctx, first.Format(model.GtfsDateLayout), today)
 	if err != nil {
 		return riderUseView{}, err
 	}
@@ -232,7 +233,7 @@ func newRiderUse(days []RideDay, first time.Time) riderUseView {
 	rows := make([]riderUseDay, 0, riderUseDays)
 	for i := range riderUseDays {
 		day := first.AddDate(0, 0, i)
-		d := byDate[day.Format(gtfsDateLayout)]
+		d := byDate[day.Format(model.GtfsDateLayout)]
 		bar := chartBar{Label: day.Format("2 Jan"), Value: uint64(d.Rides), Tip: "No rides"}
 		if d.Rides > 0 {
 			bar.Tip = fmt.Sprintf("%s on %s, %d of %d points matched",
@@ -279,7 +280,7 @@ func newRiderRideRow(ride Ride, ix *rider.Index, loc *time.Location) riderRideRo
 		EndReason:     strings.ReplaceAll(ride.EndReason, "_", " "),
 	}
 	// A start date the schedule's layout cannot read is shown as it is.
-	if day, err := time.Parse(gtfsDateLayout, ride.StartDate); err == nil {
+	if day, err := time.Parse(model.GtfsDateLayout, ride.StartDate); err == nil {
 		row.StartDay = day.Format("2 Jan 2006")
 	}
 	if ride.EndedAt != nil {

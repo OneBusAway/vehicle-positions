@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,8 +36,8 @@ func newTestWatcher() *alertWatcher {
 	return w
 }
 
-func alertTrip(vehicleID string, start time.Time) TripSummary {
-	return TripSummary{
+func alertTrip(vehicleID string, start time.Time) model.TripSummary {
+	return model.TripSummary{
 		ID:           7,
 		VehicleID:    vehicleID,
 		VehicleLabel: "Bus 7",
@@ -83,7 +84,7 @@ func TestAlerts_GoneQuiet(t *testing.T) {
 			trip := alertTrip("bus-7", alertT0)
 			w.record("bus-7", alertStop, lastReport)
 
-			got := w.alerts([]TripSummary{trip}, lastReport.Add(tc.after))
+			got := w.alerts([]model.TripSummary{trip}, lastReport.Add(tc.after))
 
 			if !tc.want {
 				assert.Empty(t, got)
@@ -123,7 +124,7 @@ func TestAlerts_GoneQuietWithNoReportOnTheTrip(t *testing.T) {
 			if tc.lastTrip {
 				w.record("bus-7", alertStop, alertT0.Add(-time.Minute))
 			}
-			trips := []TripSummary{alertTrip("bus-7", alertT0)}
+			trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 
 			assert.Empty(t, w.alerts(trips, tc.wantSince.Add(quietAfter-time.Second)))
 
@@ -155,7 +156,7 @@ func TestAlerts_NotMoving(t *testing.T) {
 			now := firstReport.Add(tc.after)
 			reportEvery(w, "bus-7", alertStop, firstReport, now, 5*time.Second)
 
-			got := w.alerts([]TripSummary{trip}, now)
+			got := w.alerts([]model.TripSummary{trip}, now)
 
 			if !tc.want {
 				assert.Empty(t, got)
@@ -194,7 +195,7 @@ func TestAlerts_NotMovingRadius(t *testing.T) {
 			reportEvery(w, "bus-7", alertStop, alertT0, moveAt.Add(-5*time.Second), 5*time.Second)
 			reportEvery(w, "bus-7", metresNorth(tc.metres), moveAt, now, 5*time.Second)
 
-			got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, now)
+			got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, now)
 
 			if !tc.want {
 				assert.Empty(t, got)
@@ -215,7 +216,7 @@ func TestAlerts_QuietIsNotAlsoNotMoving(t *testing.T) {
 	lastReport := alertT0.Add(20 * time.Minute)
 	reportEvery(w, "bus-7", alertStop, alertT0, lastReport, 5*time.Second)
 
-	got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, lastReport.Add(testAlertSettings.quietAfter+time.Second))
+	got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, lastReport.Add(testAlertSettings.quietAfter+time.Second))
 
 	require.Len(t, got, 1)
 	assert.Equal(t, alertQuiet, got[0].Kind)
@@ -225,7 +226,7 @@ func TestAlerts_TripEndClearsAlerts(t *testing.T) {
 	w := newTestWatcher()
 	now := alertT0.Add(time.Hour)
 	reportEvery(w, "bus-7", alertStop, alertT0, now, 5*time.Second)
-	require.Len(t, w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, now), 1, "the vehicle has been standing still for an hour")
+	require.Len(t, w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, now), 1, "the vehicle has been standing still for an hour")
 
 	assert.Empty(t, w.alerts(nil, now), "the trip has ended")
 	assert.NotContains(t, w.history, "bus-7", "an ended trip's reports must go with it")
@@ -242,7 +243,7 @@ func TestAlerts_NewTripIgnoresTheLastTripsReports(t *testing.T) {
 	now := secondTrip.Add(2 * time.Minute)
 	reportEvery(w, "bus-7", alertStop, secondTrip, now, 5*time.Second)
 
-	assert.Empty(t, w.alerts([]TripSummary{alertTrip("bus-7", secondTrip)}, now))
+	assert.Empty(t, w.alerts([]model.TripSummary{alertTrip("bus-7", secondTrip)}, now))
 }
 
 // TestAlerts_StopCarriesIntoTheNextTrip covers a vehicle that stays at the
@@ -270,7 +271,7 @@ func TestAlerts_StopCarriesIntoTheNextTrip(t *testing.T) {
 			now := secondTrip.Add(tc.after)
 			reportEvery(w, "bus-7", alertStop, secondTrip, now, 5*time.Second)
 
-			got := w.alerts([]TripSummary{alertTrip("bus-7", secondTrip)}, now)
+			got := w.alerts([]model.TripSummary{alertTrip("bus-7", secondTrip)}, now)
 
 			if !tc.want {
 				assert.Empty(t, got)
@@ -302,7 +303,7 @@ func TestAlerts_HistoryStaysBounded(t *testing.T) {
 		reportEvery(w, "bus-7", alertStop, alertT0, now, 5*time.Second)
 
 		assert.Len(t, w.history["bus-7"], positionHistorySize)
-		got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, now)
+		got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, now)
 		require.Len(t, got, 1)
 		assert.Equal(t, alertNotMoving, got[0].Kind)
 		assert.Equal(t, alertT0, got[0].Since)
@@ -321,7 +322,7 @@ func TestAlerts_StopOutlastsDrift(t *testing.T) {
 	now := alertT0.Add(19 * time.Minute)
 	reportEvery(w, "bus-7", metresNorth(60), alertT0.Add(13*time.Minute), now, every)
 
-	got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, now)
+	got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, now)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, alertNotMoving, got[0].Kind)
@@ -336,7 +337,7 @@ func TestAlerts_LateReportIsDropped(t *testing.T) {
 	w.record("bus-7", alertStop, latest)
 	w.record("bus-7", alertStop, alertT0.Add(10*time.Second))
 
-	got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, latest.Add(testAlertSettings.quietAfter+time.Second))
+	got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, latest.Add(testAlertSettings.quietAfter+time.Second))
 
 	require.Len(t, got, 1)
 	assert.Equal(t, latest, got[0].Since)
@@ -348,7 +349,7 @@ func TestAlerts_LongestRunningFirst(t *testing.T) {
 	w.record("bus-c", alertStop, now.Add(-10*time.Minute))
 	w.record("bus-b", alertStop, now.Add(-20*time.Minute))
 	w.record("bus-a", alertStop, now.Add(-10*time.Minute))
-	trips := []TripSummary{alertTrip("bus-c", alertT0), alertTrip("bus-b", alertT0), alertTrip("bus-a", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-c", alertT0), alertTrip("bus-b", alertT0), alertTrip("bus-a", alertT0)}
 
 	got := w.alerts(trips, now)
 
@@ -359,7 +360,7 @@ func TestAlerts_LongestRunningFirst(t *testing.T) {
 }
 
 func TestAlertFeed_RecordsOnlySavedReports(t *testing.T) {
-	loc := &LocationReport{VehicleID: "bus-7", Latitude: alertStop.Lat, Longitude: alertStop.Lon, Timestamp: time.Now().Unix()}
+	loc := &model.LocationReport{VehicleID: "bus-7", Latitude: alertStop.Lat, Longitude: alertStop.Lon, Timestamp: time.Now().Unix()}
 
 	t.Run("saved", func(t *testing.T) {
 		w := newAlertWatcher(&noopStore{}, testAlertSettings)
@@ -385,7 +386,7 @@ func TestAlertFeed_RecordsOnlySavedReports(t *testing.T) {
 // TestAlerts_ListReadsEveryActiveTrip pins the read: active trips only, and
 // all of them, since a page of them would leave the rest unchecked.
 func TestAlerts_ListReadsEveryActiveTrip(t *testing.T) {
-	trips := &fakeTripLister{trips: []TripSummary{alertTrip("bus-7", alertT0)}}
+	trips := &fakeTripLister{trips: []model.TripSummary{alertTrip("bus-7", alertT0)}}
 	w := newAlertWatcher(trips, testAlertSettings)
 	w.watchingSince = alertT0
 
@@ -393,7 +394,7 @@ func TestAlerts_ListReadsEveryActiveTrip(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Len(t, got, 1)
-	assert.Equal(t, TripFilter{Status: "active", Limit: math.MaxInt32}, trips.captured)
+	assert.Equal(t, model.TripFilter{Status: "active", Limit: math.MaxInt32}, trips.captured)
 
 	_, err = newAlertWatcher(&fakeTripLister{err: errors.New("database down")}, testAlertSettings).list(context.Background(), alertT0)
 	assert.ErrorContains(t, err, "list active trips: database down")
@@ -425,7 +426,7 @@ func TestHandleListAlerts(t *testing.T) {
 		quiet := alertTrip("bus-quiet", start)
 		still := alertTrip("bus-still", start)
 		still.ID = 8
-		trips.trips = []TripSummary{quiet, still}
+		trips.trips = []model.TripSummary{quiet, still}
 
 		rec := getAlerts(t, w)
 
@@ -481,7 +482,7 @@ func TestLocationRoute_FeedsAlerts(t *testing.T) {
 	defer limiter.Stop()
 	alerts := newAlertWatcher(&noopStore{}, testAlertSettings)
 	mux := newMux(&noopStore{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, newFeedHealth(time.Now))
-	driverToken, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	body := `{"vehicle_id":"bus-7","latitude":-1.2921,"longitude":36.8219,"timestamp":` + strconv.FormatInt(time.Now().Unix(), 10) + `}`

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -20,10 +21,10 @@ func validateVehicleID(id string) error {
 	if id == "" {
 		return errors.New("vehicle id is required")
 	}
-	if len(id) > maxVehicleIDLength {
-		return fmt.Errorf("vehicle id must be at most %d characters", maxVehicleIDLength)
+	if len(id) > model.MaxVehicleIDLength {
+		return fmt.Errorf("vehicle id must be at most %d characters", model.MaxVehicleIDLength)
 	}
-	if !vehicleIDPattern.MatchString(id) {
+	if !model.VehicleIDPattern.MatchString(id) {
 		return errors.New("vehicle id must contain only alphanumeric characters, dots, hyphens, and underscores")
 	}
 	return nil
@@ -58,10 +59,10 @@ func (r *upsertVehicleRequest) validate() error {
 // validateVehicleText checks the text an admin gives a vehicle, for the API,
 // the vehicle form and the CSV import alike.
 func validateVehicleText(label, agencyTag string) error {
-	if err := validateStorable("label", label); err != nil {
+	if err := model.ValidateStorable("label", label); err != nil {
 		return err
 	}
-	if err := validateStorable("agency_tag", agencyTag); err != nil {
+	if err := model.ValidateStorable("agency_tag", agencyTag); err != nil {
 		return err
 	}
 	if utf8.RuneCountInString(label) > httpx.MaxFieldLength {

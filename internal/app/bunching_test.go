@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -42,9 +43,9 @@ type liveCar struct {
 // trip numbered from 1 in order. A placed car names the stop tripLocator
 // would: the first at or past along less stoppedAtDistance. Fix times count
 // from fixClock and the server's from heardClock.
-func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, cars ...liveCar) ([]TripSummary, []*VehicleState) {
+func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, cars ...liveCar) ([]model.TripSummary, []*VehicleState) {
 	t.Helper()
-	trips := make([]TripSummary, 0, len(cars))
+	trips := make([]model.TripSummary, 0, len(cars))
 	states := make([]*VehicleState, 0, len(cars))
 	for i, c := range cars {
 		info := mustTrip(t, ix, c.trip)
@@ -61,7 +62,7 @@ func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, car
 			v.StopID, v.StopSequence = stop.StopID, stop.Sequence
 		}
 		states = append(states, v)
-		trips = append(trips, TripSummary{
+		trips = append(trips, model.TripSummary{
 			ID: int64(i + 1), VehicleID: v.VehicleID, VehicleLabel: v.VehicleLabel, RouteID: info.RouteID,
 			GtfsTripID: c.trip, StartTime: reportDayStart.Add(c.startedAt), Status: "active",
 		})

@@ -18,24 +18,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
-
-func TestAdminGateAllows(t *testing.T) {
-	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
-	for _, role := range []string{roleAdmin, roleViewer, roleDriver, roleRider, ""} {
-		for _, method := range methods {
-			want := role == roleAdmin || role == roleViewer && (method == http.MethodGet || method == http.MethodHead)
-			assert.Equal(t, want, adminGateAllows(role, method), "%q %s", role, method)
-		}
-	}
-}
 
 // TestRequireAdmin_Viewer: a viewer's read reaches the handler with its
 // claims and an actor on the context, and every other method is refused
 // before the handler runs.
 func TestRequireAdmin_Viewer(t *testing.T) {
-	token, err := generateJWT(&User{ID: 7, Email: "viewer@test.com", Role: roleViewer}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 7, Email: "viewer@test.com", Role: model.RoleViewer}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
@@ -51,7 +42,7 @@ func TestRequireAdmin_Viewer(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code)
 				require.NotNil(t, reached)
 				claims, _ := reached.Context().Value(claimsKey).(jwt.MapClaims)
-				assert.Equal(t, roleViewer, claims["role"])
+				assert.Equal(t, model.RoleViewer, claims["role"])
 				actor, ok := reached.Context().Value(auditActorKey).(auditActor)
 				require.True(t, ok)
 				assert.Equal(t, int64(7), actor.UserID)
@@ -74,9 +65,9 @@ func TestRequireDriverAPI_RefusesAViewer(t *testing.T) {
 		token string
 		want  int
 	}{
-		{"driver", tokenFor(t, roleDriver), http.StatusOK},
-		{"admin", tokenFor(t, roleAdmin), http.StatusOK},
-		{"viewer", tokenFor(t, roleViewer), http.StatusForbidden},
+		{"driver", tokenFor(t, model.RoleDriver), http.StatusOK},
+		{"admin", tokenFor(t, model.RoleAdmin), http.StatusOK},
+		{"viewer", tokenFor(t, model.RoleViewer), http.StatusForbidden},
 		{"rider", riderTok, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +85,7 @@ func TestRequireDriverAPI_RefusesAViewer(t *testing.T) {
 
 func tokenFor(t *testing.T, role string) string {
 	t.Helper()
-	tok, err := generateJWT(&User{ID: 9, Email: role + "@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
+	tok, err := generateJWT(&model.User{ID: 9, Email: role + "@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	return tok
 }
@@ -107,11 +98,11 @@ func TestRequireAdminPage_Viewer(t *testing.T) {
 		role, method string
 		want         int
 	}{
-		{roleViewer, http.MethodGet, http.StatusOK},
-		{roleViewer, http.MethodHead, http.StatusOK},
-		{roleViewer, http.MethodPost, http.StatusForbidden},
-		{roleAdmin, http.MethodPost, http.StatusOK},
-		{roleDriver, http.MethodGet, http.StatusSeeOther},
+		{model.RoleViewer, http.MethodGet, http.StatusOK},
+		{model.RoleViewer, http.MethodHead, http.StatusOK},
+		{model.RoleViewer, http.MethodPost, http.StatusForbidden},
+		{model.RoleAdmin, http.MethodPost, http.StatusOK},
+		{model.RoleDriver, http.MethodGet, http.StatusSeeOther},
 	} {
 		t.Run(tc.role+" "+tc.method, func(t *testing.T) {
 			reached := false
@@ -134,10 +125,10 @@ func TestRequireAdminPage_Viewer(t *testing.T) {
 func TestAdminLogin_Viewer(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
 	require.NoError(t, err)
-	viewer := &User{ID: 4, Email: "look@test.com", PasswordHash: string(hash), Role: roleViewer, Active: true}
-	driver := &User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: roleDriver, Active: true}
+	viewer := &model.User{ID: 4, Email: "look@test.com", PasswordHash: string(hash), Role: model.RoleViewer, Active: true}
+	driver := &model.User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: model.RoleDriver, Active: true}
 	ui := newTestAdminUI(t)
-	ui.users = &fakeUserFetcher{users: map[string]*User{viewer.Email: viewer, driver.Email: driver}}
+	ui.users = &fakeUserFetcher{users: map[string]*model.User{viewer.Email: viewer, driver.Email: driver}}
 	ui.stats = &fakeAdminStats{vehicles: 3, drivers: 2}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -157,7 +148,7 @@ func TestAdminLogin_Viewer(t *testing.T) {
 	require.Len(t, cookies, 1)
 	claims, err := parseSessionToken(cookies[0].Value, testSecret)
 	require.NoError(t, err)
-	assert.Equal(t, roleViewer, claims["role"], "the session carries the viewer role, not an admin's")
+	assert.Equal(t, model.RoleViewer, claims["role"], "the session carries the viewer role, not an admin's")
 
 	// The session it was given opens the admin, and the sign-in page sends
 	// it on rather than asking again.
@@ -199,8 +190,8 @@ func (s *viewerPagesStore) VehicleExists(_ context.Context, _ string) (bool, err
 }
 func (s *viewerPagesStore) ListUsersPage(_ context.Context, _ UserFilter) ([]UserResponse, error) {
 	return []UserResponse{
-		{ID: 1, Name: "Ana Driver", Email: "ana@example.org", Role: roleDriver, Active: true},
-		{ID: 2, Name: "Vic Viewer", Email: "vic@example.org", Role: roleViewer, Active: false},
+		{ID: 1, Name: "Ana Driver", Email: "ana@example.org", Role: model.RoleDriver, Active: true},
+		{ID: 2, Name: "Vic Viewer", Email: "vic@example.org", Role: model.RoleViewer, Active: false},
 	}, nil
 }
 
@@ -209,11 +200,11 @@ func (s *viewerPagesStore) ListUsersPage(_ context.Context, _ UserFilter) ([]Use
 func (s *viewerPagesStore) GetUser(_ context.Context, id int64) (*UserResponse, error) {
 	switch id {
 	case 2:
-		return &UserResponse{ID: id, Name: "Vic Viewer", Email: "vic@example.org", Role: roleViewer, Active: true}, nil
+		return &UserResponse{ID: id, Name: "Vic Viewer", Email: "vic@example.org", Role: model.RoleViewer, Active: true}, nil
 	case 4:
-		return &UserResponse{ID: id, Name: "Val Viewer", Email: "val@example.org", Role: roleViewer, Active: true}, nil
+		return &UserResponse{ID: id, Name: "Val Viewer", Email: "val@example.org", Role: model.RoleViewer, Active: true}, nil
 	}
-	return &UserResponse{ID: id, Name: "Ana Driver", Email: "ana@example.org", Role: roleDriver, Active: true}, nil
+	return &UserResponse{ID: id, Name: "Ana Driver", Email: "ana@example.org", Role: model.RoleDriver, Active: true}, nil
 }
 func (s *viewerPagesStore) ListAssignmentsByUser(_ context.Context, id int64) ([]AssignmentResponse, error) {
 	if id == 2 {
@@ -222,19 +213,19 @@ func (s *viewerPagesStore) ListAssignmentsByUser(_ context.Context, id int64) ([
 	return []AssignmentResponse{{UserID: id, VehicleID: "bus-1"}}, nil
 }
 
-var viewerPagesTrip = TripSummary{ID: 1, VehicleID: "bus-1", VehicleLabel: "Bus 1", UserID: 1, DriverName: "Ana Driver", RouteID: "R1", Status: "active"}
+var viewerPagesTrip = model.TripSummary{ID: 1, VehicleID: "bus-1", VehicleLabel: "Bus 1", UserID: 1, DriverName: "Ana Driver", RouteID: "R1", Status: "active"}
 
-func (s *viewerPagesStore) ListTrips(_ context.Context, _ TripFilter) ([]TripSummary, error) {
+func (s *viewerPagesStore) ListTrips(_ context.Context, _ model.TripFilter) ([]model.TripSummary, error) {
 	viewerPagesTrip.StartTime = time.Now().Add(-10 * time.Minute)
-	return []TripSummary{viewerPagesTrip}, nil
+	return []model.TripSummary{viewerPagesTrip}, nil
 }
-func (s *viewerPagesStore) GetTripSummary(_ context.Context, _ int64) (*TripSummary, error) {
+func (s *viewerPagesStore) GetTripSummary(_ context.Context, _ int64) (*model.TripSummary, error) {
 	trip := viewerPagesTrip
 	trip.StartTime = time.Now().Add(-10 * time.Minute)
 	return &trip, nil
 }
-func (s *viewerPagesStore) ListAPIKeysPage(_ context.Context, _, _ int) ([]APIKey, error) {
-	return []APIKey{{ID: 1, Name: "OneBusAway", Active: true, CreatedAt: time.Now()}}, nil
+func (s *viewerPagesStore) ListAPIKeysPage(_ context.Context, _, _ int) ([]model.APIKey, error) {
+	return []model.APIKey{{ID: 1, Name: "OneBusAway", Active: true, CreatedAt: time.Now()}}, nil
 }
 
 // viewerPagesIP is the address in the audit row, which a viewer's page must
@@ -369,7 +360,7 @@ func TestViewer_EveryRoute(t *testing.T) {
 				_, ok := viewerStaffRoutes[route.String()]
 				require.Truef(t, ok, "%s is behind requireAuth alone, so a viewer can use it: put it behind requireDriverAPI, or add it to viewerStaffRoutes", route)
 			}
-			viewer := serveAs(t, h, roleViewer, route.method, path)
+			viewer := serveAs(t, h, model.RoleViewer, route.method, path)
 			switch {
 			case kind == "driver API":
 				assert.Equal(t, http.StatusForbidden, viewer.Code)
@@ -382,7 +373,7 @@ func TestViewer_EveryRoute(t *testing.T) {
 				assert.Equal(t, "admin access required", decodeError(t, viewer))
 			default:
 				// A read, or sign-out: the viewer gets what an admin gets.
-				admin := serveAs(t, h, roleAdmin, route.method, path)
+				admin := serveAs(t, h, model.RoleAdmin, route.method, path)
 				assert.Equal(t, admin.Code, viewer.Code, "a viewer's %s must be answered as an admin's", route)
 				assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusMethodNotAllowed}, viewer.Code)
 				if kind == "admin page" {
@@ -450,8 +441,8 @@ func TestViewer_PagesHaveNoWriteControls(t *testing.T) {
 
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
-			admin := serveAs(t, h, roleAdmin, http.MethodGet, path)
-			viewer := serveAs(t, h, roleViewer, http.MethodGet, path)
+			admin := serveAs(t, h, model.RoleAdmin, http.MethodGet, path)
+			viewer := serveAs(t, h, model.RoleViewer, http.MethodGet, path)
 			// Analytics answers 503 with no schedule loaded, to both alike.
 			require.Contains(t, []int{http.StatusOK, http.StatusServiceUnavailable}, admin.Code, admin.Body.String())
 			require.Equal(t, admin.Code, viewer.Code, viewer.Body.String())
@@ -473,7 +464,7 @@ func TestViewer_PagesHaveNoWriteControls(t *testing.T) {
 func TestViewer_FormsAreReadOnly(t *testing.T) {
 	h := newViewerTestHandler(t)
 
-	vehicle := serveAs(t, h, roleViewer, http.MethodGet, "/admin/vehicles/bus-1/edit").Body.String()
+	vehicle := serveAs(t, h, model.RoleViewer, http.MethodGet, "/admin/vehicles/bus-1/edit").Body.String()
 	for _, field := range []string{`id="id"`, `id="label"`, `id="agency_tag"`} {
 		assert.Regexp(t, `<input [^>]*`+field+`[^>]* readonly`, vehicle)
 	}
@@ -482,7 +473,7 @@ func TestViewer_FormsAreReadOnly(t *testing.T) {
 	assert.Contains(t, vehicle, "You are signed in as a viewer, so you can look but not change anything.")
 	assert.Contains(t, vehicle, `/api/v1/admin/vehicles/bus-1/locations?format=csv`, "the location download is a read, and stays")
 
-	user := serveAs(t, h, roleViewer, http.MethodGet, "/admin/users/1/edit").Body.String()
+	user := serveAs(t, h, model.RoleViewer, http.MethodGet, "/admin/users/1/edit").Body.String()
 	assert.Regexp(t, `<input [^>]*id="name"[^>]* readonly`, user)
 	assert.Regexp(t, `<input [^>]*id="email"[^>]* readonly`, user)
 	assert.Regexp(t, `<input [^>]*id="role"[^>]* readonly value="Driver"`, user)
@@ -493,7 +484,7 @@ func TestViewer_FormsAreReadOnly(t *testing.T) {
 	assert.Contains(t, user, "Bus 1", "the vehicles the driver may pick are listed")
 	assert.Contains(t, user, "Setup sheet", "the setup sheet is a read, and stays")
 
-	admin := serveAs(t, h, roleAdmin, http.MethodGet, "/admin/users/1/edit").Body.String()
+	admin := serveAs(t, h, model.RoleAdmin, http.MethodGet, "/admin/users/1/edit").Body.String()
 	assert.Contains(t, admin, `name="password"`)
 	assert.Contains(t, admin, `<option value="viewer">Viewer</option>`, "an admin can make an account a viewer")
 	assert.NotContains(t, admin, "You are signed in as a viewer")
@@ -504,8 +495,8 @@ func TestViewer_FormsAreReadOnly(t *testing.T) {
 // on the Audit log, but not the address it came from; an admin sees both.
 func TestViewer_AuditLogLeavesOutTheAddress(t *testing.T) {
 	h := newViewerTestHandler(t)
-	admin := serveAs(t, h, roleAdmin, http.MethodGet, "/admin/audit").Body.String()
-	viewer := serveAs(t, h, roleViewer, http.MethodGet, "/admin/audit").Body.String()
+	admin := serveAs(t, h, model.RoleAdmin, http.MethodGet, "/admin/audit").Body.String()
+	viewer := serveAs(t, h, model.RoleViewer, http.MethodGet, "/admin/audit").Body.String()
 
 	assert.Contains(t, admin, viewerPagesIP)
 	assert.Contains(t, viewer, "ops@example.org")
@@ -531,13 +522,13 @@ func TestViewer_WelcomeHasNoAddButton(t *testing.T) {
 			_, mux := newOverviewMux(t, tc.vehicles, tc.drivers)
 			current := `<a class="step current" href="` + tc.current + `">`
 
-			admin := serveAs(t, mux, roleAdmin, http.MethodGet, "/admin/dashboard")
+			admin := serveAs(t, mux, model.RoleAdmin, http.MethodGet, "/admin/dashboard")
 			require.Equal(t, http.StatusOK, admin.Code)
 			assert.Contains(t, admin.Body.String(), current)
 			assert.Contains(t, admin.Body.String(), `<span class="btn btn-primary">`+tc.action+`</span>`)
 			assert.Contains(t, admin.Body.String(), "Four steps. A driver's phone does the rest")
 
-			viewer := serveAs(t, mux, roleViewer, http.MethodGet, "/admin/dashboard")
+			viewer := serveAs(t, mux, model.RoleViewer, http.MethodGet, "/admin/dashboard")
 			require.Equal(t, http.StatusOK, viewer.Code)
 			body := viewer.Body.String()
 			require.Contains(t, body, "Viewer: can look at every page, can't change anything")
@@ -568,14 +559,14 @@ func TestUsersPage_Viewers(t *testing.T) {
 	pager := &mockUserPager{}
 	ui.userPager = pager
 	getAdminPage(t, mux, "/admin/users?role=viewer")
-	assert.Equal(t, roleViewer, pager.gotFilter.Role)
+	assert.Equal(t, model.RoleViewer, pager.gotFilter.Role)
 }
 
 // TestUserHandlers_AcceptViewer: the admin API creates a viewer, makes an
 // account one, and lists viewers alone.
 func TestUserHandlers_AcceptViewer(t *testing.T) {
 	created := newSampleUser()
-	created.Role = roleViewer
+	created.Role = model.RoleViewer
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users",
 		bytes.NewReader([]byte(`{"name":"Vic","email":"vic@example.com","password":"securepass","role":"viewer"}`)))
 	req.Header.Set("Content-Type", "application/json")
@@ -583,7 +574,7 @@ func TestUserHandlers_AcceptViewer(t *testing.T) {
 	handleCreateUser(&mockUserCreator{user: created})(w, req)
 	assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 
-	updater := &mockUserUpdater{user: created, getUserResp: &UserResponse{ID: 1, Role: roleDriver, Active: true}}
+	updater := &mockUserUpdater{user: created, getUserResp: &UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
 	w = putUser(t, updater, 1, `{"name":"Vic","email":"vic@example.com","role":"viewer"}`)
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, 1, updater.updateUserCalls)
@@ -593,13 +584,13 @@ func TestUserHandlers_AcceptViewer(t *testing.T) {
 	w = httptest.NewRecorder()
 	handleListUsers(pager)(w, req)
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, roleViewer, pager.gotFilter.Role)
+	assert.Equal(t, model.RoleViewer, pager.gotFilter.Role)
 }
 
 // TestUserHandlers_LastAdminCannotBecomeAViewer: a viewer is not an admin, so
 // the last active admin cannot be made one, through the API or the form.
 func TestUserHandlers_LastAdminCannotBecomeAViewer(t *testing.T) {
-	updater := &mockUserUpdater{user: newSampleUser(), getUserResp: &UserResponse{ID: 1, Role: roleAdmin, Active: true}, countAdmins: 1}
+	updater := &mockUserUpdater{user: newSampleUser(), getUserResp: &UserResponse{ID: 1, Role: model.RoleAdmin, Active: true}, countAdmins: 1}
 	w := putUser(t, updater, 1, `{"name":"Alice","email":"alice@example.com","role":"viewer"}`)
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	assert.Equal(t, "cannot demote the last active admin", decodeErrorResponse(t, w))
@@ -613,17 +604,17 @@ func TestViewerAccountPage_NoVehicles(t *testing.T) {
 	h := newViewerTestHandler(t)
 	const section = "Vehicles this driver may pick"
 
-	driver := serveAs(t, h, roleAdmin, http.MethodGet, "/admin/users/1/edit").Body.String()
+	driver := serveAs(t, h, model.RoleAdmin, http.MethodGet, "/admin/users/1/edit").Body.String()
 	assert.Contains(t, driver, section)
 	assert.Contains(t, driver, `action="/admin/users/1/vehicles"`)
 
-	viewer := serveAs(t, h, roleAdmin, http.MethodGet, "/admin/users/2/edit")
+	viewer := serveAs(t, h, model.RoleAdmin, http.MethodGet, "/admin/users/2/edit")
 	require.Equal(t, http.StatusOK, viewer.Code)
 	assert.NotContains(t, viewer.Body.String(), section)
 	assert.NotContains(t, viewer.Body.String(), `action="/admin/users/2/vehicles"`)
 	assert.Contains(t, viewer.Body.String(), `action="/admin/users/2"`, "the account itself can still be edited")
 
-	holding := serveAs(t, h, roleAdmin, http.MethodGet, "/admin/users/4/edit").Body.String()
+	holding := serveAs(t, h, model.RoleAdmin, http.MethodGet, "/admin/users/4/edit").Body.String()
 	assert.Contains(t, holding, section)
 	assert.Contains(t, holding, `action="/admin/users/4/vehicles/bus-1/remove"`)
 	assert.NotContains(t, holding, `action="/admin/users/4/vehicles"`)
@@ -656,7 +647,7 @@ func TestAssigningToAViewer_Refused(t *testing.T) {
 	assert.Equal(t, "a viewer can't drive, so no vehicles can be assigned to one", decodeAssignmentError(t, w))
 
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 2, Name: "Vic Viewer", Email: "vic@test.com", Role: roleViewer, Active: true})
+	users := newFakeUserStore(UserResponse{ID: 2, Name: "Vic Viewer", Email: "vic@test.com", Role: model.RoleViewer, Active: true})
 	assignments := newFakeAssignmentStore()
 	wireFakeUserStore(ui, users, assignments)
 	ui.assignments = viewerAssignments{assignments}
@@ -664,7 +655,7 @@ func TestAssigningToAViewer_Refused(t *testing.T) {
 	registerAdminUI(mux, ui)
 	req := httptest.NewRequest(http.MethodPost, "/admin/users/2/vehicles", strings.NewReader("vehicle_id=bus-1"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.AddCookie(cookieFor(t, roleAdmin))
+	req.AddCookie(cookieFor(t, model.RoleAdmin))
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusConflict, w.Code)
@@ -676,26 +667,26 @@ func TestAssigningToAViewer_Refused(t *testing.T) {
 // refuse to make an account a viewer while it has a trip running, with a 409
 // saying to end the trip.
 func TestChangeToViewerWithATrip_Refused(t *testing.T) {
-	updater := &mockUserUpdater{err: ErrViewerWithTrip, getUserResp: &UserResponse{ID: 1, Role: roleDriver, Active: true}}
+	updater := &mockUserUpdater{err: ErrViewerWithTrip, getUserResp: &UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
 	w := putUser(t, updater, 1, `{"name":"Ana","email":"ana@example.com","role":"viewer"}`)
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Equal(t, "end this account's running trip before making it a viewer", decodeErrorResponse(t, w))
 
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ana Driver", Email: "ana@test.com", Role: roleDriver, Active: true})
+	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ana Driver", Email: "ana@test.com", Role: model.RoleDriver, Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.userManager = viewerOnTripUsers{users}
 	wireFakeVehicleStore(ui, newFakeVehicleStore())
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
-	form := url.Values{"name": {"Ana Driver"}, "email": {"ana@test.com"}, "role": {roleViewer}}
+	form := url.Values{"name": {"Ana Driver"}, "email": {"ana@test.com"}, "role": {model.RoleViewer}}
 	req := httptest.NewRequest(http.MethodPost, "/admin/users/1", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.AddCookie(cookieFor(t, roleAdmin))
+	req.AddCookie(cookieFor(t, model.RoleAdmin))
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Contains(t, w.Body.String(), "end this account&#39;s running trip before making it a viewer")
 	assert.Contains(t, w.Body.String(), `id="role-err"`, "the error is on the role field")
-	assert.Equal(t, roleDriver, users.users[1].Role)
+	assert.Equal(t, model.RoleDriver, users.users[1].Role)
 }

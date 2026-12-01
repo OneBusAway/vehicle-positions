@@ -12,11 +12,12 @@ import (
 	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 // resetAdminStore is what reset-admin needs from the store.
 type resetAdminStore interface {
-	GetUserByEmail(ctx context.Context, email string) (*User, error)
+	GetUserByEmail(ctx context.Context, email string) (*model.User, error)
 	CreateUser(ctx context.Context, name, email, password, role string) (*UserResponse, error)
 	UpdateUser(ctx context.Context, id int64, name, email, role string) (*UserResponse, error)
 	SetUserPasswordAndRevokeSessions(ctx context.Context, id int64, password string) error
@@ -39,7 +40,7 @@ func resetAdmin(ctx context.Context, store resetAdminStore, email, password stri
 	}
 	user, err := store.GetUserByEmail(ctx, email)
 	if errors.Is(err, ErrUserNotFound) {
-		if _, err := store.CreateUser(ctx, "Administrator", email, password, roleAdmin); err != nil {
+		if _, err := store.CreateUser(ctx, "Administrator", email, password, model.RoleAdmin); err != nil {
 			return fmt.Errorf("create admin: %w", err)
 		}
 		slog.Info("reset-admin: created admin account", "email", email)
@@ -53,8 +54,8 @@ func resetAdmin(ctx context.Context, store resetAdminStore, email, password stri
 	if err := store.SetUserPasswordAndRevokeSessions(ctx, user.ID, password); err != nil {
 		return fmt.Errorf("set password for %s: %w", email, err)
 	}
-	if user.Role != roleAdmin {
-		if _, err := store.UpdateUser(ctx, user.ID, user.Name, user.Email, roleAdmin); err != nil {
+	if user.Role != model.RoleAdmin {
+		if _, err := store.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleAdmin); err != nil {
 			return fmt.Errorf("make %s an admin: %w", email, err)
 		}
 	}
@@ -135,7 +136,7 @@ func runResetAdmin(args []string, stdin io.Reader, stderr io.Writer) int {
 func warnIfNoActiveAdmin(ctx context.Context, store interface {
 	CountActiveUsersByRole(ctx context.Context, role string) (int, error)
 }) {
-	n, err := store.CountActiveUsersByRole(ctx, roleAdmin)
+	n, err := store.CountActiveUsersByRole(ctx, model.RoleAdmin)
 	if err != nil {
 		slog.Warn("could not count active admins", "error", err)
 		return

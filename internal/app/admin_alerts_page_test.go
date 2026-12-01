@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -46,7 +47,7 @@ func twoAlerts(now time.Time) *alertWatcher {
 	still.DriverName = "Baraka"
 	still.RouteID = "R2"
 	still.GtfsTripID = "T2"
-	trips.trips = []TripSummary{quiet, still}
+	trips.trips = []model.TripSummary{quiet, still}
 	return w
 }
 

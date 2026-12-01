@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,8 +26,8 @@ func TestGenerateRiderJWT_ClaimsAndTTL(t *testing.T) {
 
 func TestRequireRider(t *testing.T) {
 	riderTok, _ := generateRiderJWT("rider-1", testSecret, time.Hour)
-	driverTok, _ := generateJWT(&User{ID: 1, Email: "d@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
-	adminTok, _ := generateJWT(&User{ID: 2, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	driverTok, _ := generateJWT(&model.User{ID: 1, Email: "d@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	adminTok, _ := generateJWT(&model.User{ID: 2, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 
 	var gotID string
 	h := requireRider(testSecret, newFakeRevocations())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

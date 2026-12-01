@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -202,14 +203,14 @@ func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 		}
 		// The sheet tells its reader to sign in to the app, which a deactivated
 		// user cannot do, nor a viewer, whom the driver API refuses.
-		if !user.Active || !slices.Contains(driverAPIRoles, user.Role) {
+		if !user.Active || !slices.Contains(model.DriverAPIRoles, user.Role) {
 			http.NotFound(w, r)
 			return
 		}
 		data["User"] = user
 	}
 
-	drivers, err := ui.userPager.ListUsersPage(r.Context(), UserFilter{Role: roleDriver, ActiveOnly: true, Limit: maxSheetDrivers + 1})
+	drivers, err := ui.userPager.ListUsersPage(r.Context(), UserFilter{Role: model.RoleDriver, ActiveOnly: true, Limit: maxSheetDrivers + 1})
 	if err != nil {
 		slog.Error("driver setup: list drivers", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -328,7 +329,7 @@ func updateUser(ctx context.Context, q *db.Queries, now func() time.Time, id int
 	}
 	// A viewer can't drive, so an account made one loses its vehicles in the
 	// same change.
-	if role == roleViewer && old.Role != roleViewer {
+	if role == model.RoleViewer && old.Role != model.RoleViewer {
 		if err := dropAssignments(ctx, q, id); err != nil {
 			return db.UpdateUserRow{}, err
 		}
@@ -352,8 +353,8 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 		// The update refuses to deactivate or demote the last active admin,
 		// and a delete would do the same harm with no account left to put
 		// right. The row is locked, so the account counted is the one deleted.
-		if old.Role == roleAdmin && old.Active {
-			admins, err := q.CountActiveUsersByRole(ctx, roleAdmin)
+		if old.Role == model.RoleAdmin && old.Active {
+			admins, err := q.CountActiveUsersByRole(ctx, model.RoleAdmin)
 			if err != nil {
 				return fmt.Errorf("delete user: %w", err)
 			}

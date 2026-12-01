@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -22,12 +23,12 @@ var signInStores = []struct {
 	name string
 	// keeps is whether the sign-in has a refresh token to keep.
 	keeps  bool
-	signIn func(ctx context.Context, s *Store, user *User, hash string) (time.Time, error)
+	signIn func(ctx context.Context, s *Store, user *model.User, hash string) (time.Time, error)
 }{
-	{"API", true, func(ctx context.Context, s *Store, user *User, hash string) (time.Time, error) {
+	{"API", true, func(ctx context.Context, s *Store, user *model.User, hash string) (time.Time, error) {
 		return s.CreateRefreshToken(signingThrough(ctx, auditViaAPI), hash, user, time.Now().Add(time.Hour))
 	}},
-	{"admin", false, func(ctx context.Context, s *Store, user *User, _ string) (time.Time, error) {
+	{"admin", false, func(ctx context.Context, s *Store, user *model.User, _ string) (time.Time, error) {
 		return s.RecordSignIn(signingThrough(ctx, auditViaAdmin), user)
 	}},
 }
@@ -68,7 +69,7 @@ func TestStore_SignIn_AccountChangedMeanwhile(t *testing.T) {
 			return err
 		}, true},
 		{"renamed", func(_ *testing.T, userID int64) error {
-			_, err := store.UpdateUser(ctx, userID, "Ana Diaz", "aud-ana@example.org", roleDriver)
+			_, err := store.UpdateUser(ctx, userID, "Ana Diaz", "aud-ana@example.org", model.RoleDriver)
 			return err
 		}, false},
 		{"nothing", func(*testing.T, int64) error { return nil }, false},
@@ -195,11 +196,11 @@ func TestStore_ChangeEndsASignInItWaitedFor(t *testing.T) {
 		}, func(userID int64) error { return store.SetUserActiveAndRevokeSessions(ctx, userID, true) }, true, true},
 		{"a role change", func(_ *testing.T, userID int64) func() error {
 			return func() error {
-				_, err := store.UpdateUser(ctx, userID, "Ana", "aud-ana@example.org", roleAdmin)
+				_, err := store.UpdateUser(ctx, userID, "Ana", "aud-ana@example.org", model.RoleAdmin)
 				return err
 			}
 		}, func(userID int64) error {
-			_, err := store.UpdateUser(ctx, userID, "Ana", "aud-ana@example.org", roleDriver)
+			_, err := store.UpdateUser(ctx, userID, "Ana", "aud-ana@example.org", model.RoleDriver)
 			return err
 		}, true, false},
 	}
@@ -243,7 +244,7 @@ func TestStore_ChangeEndsASignInItWaitedFor(t *testing.T) {
 					require.NoError(t, <-changed)
 					require.NoError(t, tt.undo(fx.userID))
 
-					good, err := store.IsUserActiveInRole(ctx, fx.userID, roleDriver, got.at)
+					good, err := store.IsUserActiveInRole(ctx, fx.userID, model.RoleDriver, got.at)
 					require.NoError(t, err)
 					assert.Equal(t, !tt.endsToken, good, "its token")
 					if way.keeps {
@@ -266,7 +267,7 @@ type changingStore struct {
 	meanwhile func() error
 }
 
-func (s *changingStore) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+func (s *changingStore) GetUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	user, err := s.serverStore.GetUserByEmail(ctx, email)
 	if err == nil && s.meanwhile != nil {
 		err = s.meanwhile()
@@ -277,7 +278,7 @@ func (s *changingStore) GetUserByEmail(ctx context.Context, email string) (*User
 // notedSignIns is a FailedSignInNoter that keeps what it was told.
 type notedSignIns struct{ noted []failedSignIn }
 
-func (n *notedSignIns) NoteFailedSignIn(user *User, ip, via string) {
+func (n *notedSignIns) NoteFailedSignIn(user *model.User, ip, via string) {
 	n.noted = append(n.noted, failedSignIn{userID: user.ID, ip: ip, via: via})
 }
 
@@ -340,7 +341,7 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 	for _, way := range ways {
 		t.Run(way.name, func(t *testing.T) {
 			clearAuditFixture(t, store)
-			ana, err := store.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", roleAdmin)
+			ana, err := store.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", model.RoleAdmin)
 			require.NoError(t, err)
 			noter := &notedSignIns{}
 			racing := &changingStore{serverStore: serverStore{store, noter}}
@@ -393,18 +394,18 @@ func TestSignIn_TokenCountsAsIssuedAtTheSignIn(t *testing.T) {
 	}
 
 	t.Run("API", func(t *testing.T) {
-		user, tokens := sessionAccount(t, roleAdmin), newFakeRefreshTokens()
+		user, tokens := sessionAccount(t, model.RoleAdmin), newFakeRefreshTokens()
 		tokens.signedInAt = at
 		w := postLogin(handleLogin(&mockUserStore{user: user}, tokens, &noopStore{}, testSecret, testTTLs, nil, false), user.Email, sessionPassword)
 		require.Equal(t, http.StatusOK, w.Code)
 		issued := issuedAt(t, decodeTokens(t, w).AccessToken)
 		assert.True(t, at.Equal(issued), "%s, not %s", at, issued)
-		assert.Equal(t, []*User{user}, tokens.checked)
+		assert.Equal(t, []*model.User{user}, tokens.checked)
 	})
 
 	t.Run("admin", func(t *testing.T) {
-		ui, user := newTestAdminUI(t), sessionAccount(t, roleAdmin)
-		ui.users = &fakeUserFetcher{users: map[string]*User{user.Email: user}}
+		ui, user := newTestAdminUI(t), sessionAccount(t, model.RoleAdmin)
+		ui.users = &fakeUserFetcher{users: map[string]*model.User{user.Email: user}}
 		signIns := &fakeSignIns{at: at}
 		ui.signIns = signIns
 		w := postAdminLogin(t, ui, user.Email)
@@ -413,14 +414,14 @@ func TestSignIn_TokenCountsAsIssuedAtTheSignIn(t *testing.T) {
 		require.Len(t, cookies, 1)
 		issued := issuedAt(t, cookies[0].Value)
 		assert.True(t, at.Equal(issued), "%s, not %s", at, issued)
-		assert.Equal(t, []*User{user}, signIns.checked)
+		assert.Equal(t, []*model.User{user}, signIns.checked)
 	})
 }
 
 // TestSignIn_AccountChangedMeanwhile: both ways in answer a sign-in the store
 // refuses as one with a wrong password, and note it as failed.
 func TestSignIn_AccountChangedMeanwhile(t *testing.T) {
-	for _, role := range []string{roleAdmin, roleViewer, roleDriver} {
+	for _, role := range []string{model.RoleAdmin, model.RoleViewer, model.RoleDriver} {
 		user := sessionAccount(t, role)
 		t.Run("API: "+role, func(t *testing.T) {
 			tokens, noter, users := newFakeRefreshTokens(), &notedSignIns{}, &mockUserStore{user: user}
@@ -431,12 +432,12 @@ func TestSignIn_AccountChangedMeanwhile(t *testing.T) {
 			assert.Equal(t, []failedSignIn{{userID: 9, ip: "192.0.2.1", via: auditViaAPI}}, noter.noted)
 			assert.Empty(t, users.seen, "not a sign-in")
 		})
-		if role == roleDriver {
+		if role == model.RoleDriver {
 			continue // refused before it is signed in
 		}
 		t.Run("admin: "+role, func(t *testing.T) {
 			ui, noter := newTestAdminUI(t), &notedSignIns{}
-			users := &fakeUserFetcher{users: map[string]*User{user.Email: user}}
+			users := &fakeUserFetcher{users: map[string]*model.User{user.Email: user}}
 			ui.users, ui.failedSignIns, ui.signIns = users, noter, &fakeSignIns{err: ErrAccountChangedMeanwhile}
 			w := postAdminLogin(t, ui, user.Email)
 			assert.Equal(t, http.StatusUnauthorized, w.Code)

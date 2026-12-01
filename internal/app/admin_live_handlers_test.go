@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,8 +64,8 @@ func TestHandleLiveVehicles(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	speed := 8.5
-	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "gtfs-77", Latitude: -1.29, Longitude: 36.82, Speed: &speed, Timestamp: 1752566400})
-	tracker.Update(&LocationReport{VehicleID: "ghost-9", TripID: "", Latitude: 0.1, Longitude: 0.2, Timestamp: 1752566400})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "gtfs-77", Latitude: -1.29, Longitude: 36.82, Speed: &speed, Timestamp: 1752566400})
+	tracker.Update(&model.LocationReport{VehicleID: "ghost-9", TripID: "", Latitude: 0.1, Longitude: 0.2, Timestamp: 1752566400})
 
 	vehicles := &fakeVehicleLister{vehicles: []VehicleResponse{{ID: "bus-1", Label: "Bus One", Active: true}}}
 	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{
@@ -109,7 +110,7 @@ func TestHandleLiveVehicles_Sorted(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	for _, id := range []string{"zebra", "alpha", "mike"} {
-		tracker.Update(&LocationReport{VehicleID: id, Latitude: 1, Longitude: 1, Timestamp: 1752566400})
+		tracker.Update(&model.LocationReport{VehicleID: id, Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 	}
 
 	vehicles := &fakeVehicleLister{}
@@ -159,7 +160,7 @@ func TestHandleLiveVehicles_Empty(t *testing.T) {
 func TestHandleLiveVehicles_UpdatedAtFormat(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
 	vehicles := &fakeVehicleLister{}
 	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{}}
@@ -184,7 +185,7 @@ func TestHandleLiveVehicles_UpdatedAtFormat(t *testing.T) {
 func TestHandleLiveVehicles_VehicleStoreError(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
 	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{}}
 
@@ -203,7 +204,7 @@ func TestHandleLiveVehicles_VehicleStoreError(t *testing.T) {
 func TestHandleLiveVehicles_TripStoreError(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
 	vehicles := &fakeVehicleLister{}
 
@@ -221,12 +222,12 @@ func TestHandleLiveVehicles_TripStoreError(t *testing.T) {
 // was called with, so tests can assert query params were translated
 // correctly.
 type fakeTripLister struct {
-	trips    []TripSummary
+	trips    []model.TripSummary
 	err      error
-	captured TripFilter
+	captured model.TripFilter
 }
 
-func (f *fakeTripLister) ListTrips(_ context.Context, filter TripFilter) ([]TripSummary, error) {
+func (f *fakeTripLister) ListTrips(_ context.Context, filter model.TripFilter) ([]model.TripSummary, error) {
 	f.captured = filter
 	if f.err != nil {
 		return nil, f.err
@@ -236,17 +237,17 @@ func (f *fakeTripLister) ListTrips(_ context.Context, filter TripFilter) ([]Trip
 
 // fakeTripTrailStore is a TripTrailStore test double.
 type fakeTripTrailStore struct {
-	trip      *TripSummary
+	trip      *model.TripSummary
 	tripErr   error
-	points    []LocationPoint
+	points    []model.LocationPoint
 	pointsErr error
 }
 
-func (f *fakeTripTrailStore) GetTripSummary(_ context.Context, _ int64) (*TripSummary, error) {
+func (f *fakeTripTrailStore) GetTripSummary(_ context.Context, _ int64) (*model.TripSummary, error) {
 	return f.trip, f.tripErr
 }
 
-func (f *fakeTripTrailStore) ListTripLocations(_ context.Context, _ int64) ([]LocationPoint, error) {
+func (f *fakeTripTrailStore) ListTripLocations(_ context.Context, _ int64) ([]model.LocationPoint, error) {
 	return f.points, f.pointsErr
 }
 
@@ -260,15 +261,15 @@ func TestHandleListTrips_StatusFilterPassthrough(t *testing.T) {
 	handleListTrips(fake).ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	assert.Equal(t, TripFilter{Status: "active", VehicleID: "bus-1", Q: "asha", Limit: 51, Offset: 0}, fake.captured)
+	assert.Equal(t, model.TripFilter{Status: "active", VehicleID: "bus-1", Q: "asha", Limit: 51, Offset: 0}, fake.captured)
 }
 
 // TestHandleListTrips_HasMore verifies that when the store returns limit+1
 // rows, the response reports has_more:true and trims to exactly limit rows.
 func TestHandleListTrips_HasMore(t *testing.T) {
-	trips := make([]TripSummary, 3)
+	trips := make([]model.TripSummary, 3)
 	for i := range trips {
-		trips[i] = TripSummary{ID: int64(i + 1)}
+		trips[i] = model.TripSummary{ID: int64(i + 1)}
 	}
 	fake := &fakeTripLister{trips: trips}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips?limit=2", nil)
@@ -277,9 +278,9 @@ func TestHandleListTrips_HasMore(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
-		Count   int           `json:"count"`
-		HasMore bool          `json:"has_more"`
-		Trips   []TripSummary `json:"trips"`
+		Count   int                 `json:"count"`
+		HasMore bool                `json:"has_more"`
+		Trips   []model.TripSummary `json:"trips"`
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.True(t, resp.HasMore)
@@ -291,15 +292,15 @@ func TestHandleListTrips_HasMore(t *testing.T) {
 // TestHandleListTrips_NoMore verifies has_more is false when the store
 // returns fewer rows than limit+1.
 func TestHandleListTrips_NoMore(t *testing.T) {
-	fake := &fakeTripLister{trips: []TripSummary{{ID: 1}}}
+	fake := &fakeTripLister{trips: []model.TripSummary{{ID: 1}}}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips?limit=5", nil)
 	w := httptest.NewRecorder()
 	handleListTrips(fake).ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
-		HasMore bool          `json:"has_more"`
-		Trips   []TripSummary `json:"trips"`
+		HasMore bool                `json:"has_more"`
+		Trips   []model.TripSummary `json:"trips"`
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.False(t, resp.HasMore)
@@ -398,8 +399,8 @@ func TestHandleTripLocations_NonNumericID(t *testing.T) {
 func TestHandleTripLocations_HappyPath(t *testing.T) {
 	speed := 12.5
 	bearing := 90.0
-	trip := &TripSummary{ID: 5, VehicleID: "bus-1", Status: "completed"}
-	points := []LocationPoint{
+	trip := &model.TripSummary{ID: 5, VehicleID: "bus-1", Status: "completed"}
+	points := []model.LocationPoint{
 		{
 			Latitude: -1.29, Longitude: 36.82,
 			Bearing: &bearing, Speed: &speed,
@@ -415,7 +416,7 @@ func TestHandleTripLocations_HappyPath(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
-		Trip   TripSummary `json:"trip"`
+		Trip   model.TripSummary `json:"trip"`
 		Points []struct {
 			Latitude   float64  `json:"latitude"`
 			Longitude  float64  `json:"longitude"`
@@ -460,7 +461,7 @@ func TestHandleTripLocations_StoreError(t *testing.T) {
 // TestHandleTripLocations_LocationsStoreError verifies a ListTripLocations
 // error produces a 500.
 func TestHandleTripLocations_LocationsStoreError(t *testing.T) {
-	fake := &fakeTripTrailStore{trip: &TripSummary{ID: 5}, pointsErr: assert.AnError}
+	fake := &fakeTripTrailStore{trip: &model.TripSummary{ID: 5}, pointsErr: assert.AnError}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/5/locations", nil)
 	req.SetPathValue("id", "5")
 	w := httptest.NewRecorder()
@@ -518,7 +519,7 @@ func TestHandleListTrips_InvalidUserID(t *testing.T) {
 // including the vehicle label and driver name joins.
 func TestHandleGetTrip_HappyPath(t *testing.T) {
 	end := time.Unix(1752570000, 0).UTC()
-	trip := &TripSummary{
+	trip := &model.TripSummary{
 		ID: 5, VehicleID: "bus-1", VehicleLabel: "Bus 1",
 		UserID: 7, DriverName: "Asha", RouteID: "route-9",
 		GtfsTripID: "gtfs-3", StartTime: time.Unix(1752566400, 0).UTC(),
@@ -531,7 +532,7 @@ func TestHandleGetTrip_HappyPath(t *testing.T) {
 	handleGetTrip(fake).ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	var got TripSummary
+	var got model.TripSummary
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&got))
 	assert.Equal(t, int64(5), got.ID)
 	assert.Equal(t, "Bus 1", got.VehicleLabel)
@@ -544,7 +545,7 @@ func TestHandleGetTrip_HappyPath(t *testing.T) {
 // TestHandleGetTrip_ActiveTripOmitsEndTime verifies an active trip's null
 // end_time round-trips as an absent field rather than a zero timestamp.
 func TestHandleGetTrip_ActiveTripOmitsEndTime(t *testing.T) {
-	fake := &fakeTripTrailStore{trip: &TripSummary{ID: 5, Status: "active"}}
+	fake := &fakeTripTrailStore{trip: &model.TripSummary{ID: 5, Status: "active"}}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/5", nil)
 	req.SetPathValue("id", "5")
 	w := httptest.NewRecorder()
@@ -606,13 +607,13 @@ func TestHandleGetTrip_StoreError(t *testing.T) {
 
 // fakeTripByIDEnder returns a scripted result and records how it was called.
 type fakeTripByIDEnder struct {
-	trip  *TripSummary
+	trip  *model.TripSummary
 	err   error
 	calls int
 	id    int64
 }
 
-func (f *fakeTripByIDEnder) EndTripByID(_ context.Context, id int64) (*TripSummary, error) {
+func (f *fakeTripByIDEnder) EndTripByID(_ context.Context, id int64) (*model.TripSummary, error) {
 	f.calls++
 	f.id = id
 	return f.trip, f.err
@@ -625,7 +626,7 @@ func newTestTracker(t *testing.T, reporting ...string) *Tracker {
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	for _, id := range reporting {
-		tracker.Update(&LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
+		tracker.Update(&model.LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 	}
 	return tracker
 }
@@ -645,7 +646,7 @@ func feedVehicleIDs(tracker *Tracker) []string {
 func adminEndTripRequest(id string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/trips/"+id+"/end", nil)
 	req.SetPathValue("id", id)
-	return req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "2", "role": roleAdmin}))
+	return req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "2", "role": model.RoleAdmin}))
 }
 
 // TestHandleAdminEndTrip_EndsTrip verifies the ended trip is returned and the
@@ -653,7 +654,7 @@ func adminEndTripRequest(id string) *http.Request {
 // Not safe for t.Parallel(); uses global logger.
 func TestHandleAdminEndTrip_EndsTrip(t *testing.T) {
 	end := time.Unix(1752570000, 0).UTC()
-	fake := &fakeTripByIDEnder{trip: &TripSummary{
+	fake := &fakeTripByIDEnder{trip: &model.TripSummary{
 		ID: 5, VehicleID: "bus-1", VehicleLabel: "Bus 1",
 		UserID: 7, DriverName: "Asha", StartTime: time.Unix(1752566400, 0).UTC(),
 		EndTime: &end, Status: "completed",
@@ -669,7 +670,7 @@ func TestHandleAdminEndTrip_EndsTrip(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, int64(5), fake.id)
 
-	var got TripSummary
+	var got model.TripSummary
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&got))
 	assert.Equal(t, int64(5), got.ID)
 	assert.Equal(t, "completed", got.Status)
@@ -736,7 +737,7 @@ func TestHandleAdminEndTrip_StoreError(t *testing.T) {
 // other vehicle goes with it.
 func TestHandleAdminEndTrip_RemovesFromFeed(t *testing.T) {
 	tracker := newTestTracker(t, "bus-1", "bus-2")
-	fake := &fakeTripByIDEnder{trip: &TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
+	fake := &fakeTripByIDEnder{trip: &model.TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
 
 	w := httptest.NewRecorder()
 	handleAdminEndTrip(fake, tracker).ServeHTTP(w, adminEndTripRequest("5"))

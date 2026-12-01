@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -63,12 +64,12 @@ func plainFixtureIndex(t *testing.T) *rider.Index {
 
 // routeFix is a report from bus-7 at pos on GTFS trip tripID, on a run of it
 // that started at alertT0.
-func routeFix(tripID string, pos rider.LatLon, accuracy *float64) *LocationReport {
-	return &LocationReport{VehicleID: "bus-7", TripID: tripID, RouteID: "R1", Latitude: pos.Lat, Longitude: pos.Lon, Accuracy: accuracy, TripStartedAt: alertT0}
+func routeFix(tripID string, pos rider.LatLon, accuracy *float64) *model.LocationReport {
+	return &model.LocationReport{VehicleID: "bus-7", TripID: tripID, RouteID: "R1", Latitude: pos.Lat, Longitude: pos.Lon, Accuracy: accuracy, TripStartedAt: alertT0}
 }
 
 // onRun is fix on the run of its trip that started at start.
-func onRun(fix *LocationReport, start time.Time) *LocationReport {
+func onRun(fix *model.LocationReport, start time.Time) *model.LocationReport {
 	fix.TripStartedAt = start
 	return fix
 }
@@ -111,7 +112,7 @@ func TestAlerts_OffRoute(t *testing.T) {
 			w.report(routeFix("T1", alongT1(100, 200), nil), firstOff)
 			w.report(routeFix("T1", alongT1(400, 200), nil), lastOff)
 
-			got := w.alerts([]TripSummary{trip}, lastOff)
+			got := w.alerts([]model.TripSummary{trip}, lastOff)
 
 			if !tc.want {
 				assert.Empty(t, got)
@@ -131,7 +132,7 @@ func TestAlerts_OffRoute(t *testing.T) {
 // runs to that report and not to now.
 func TestAlerts_OffRouteCountsOnlyReportedTime(t *testing.T) {
 	w := newJoinedWatcher(plainFixtureIndex(t))
-	trips := []TripSummary{alertTrip("bus-7", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 	firstOff := alertT0.Add(time.Minute)
 	lastOff := firstOff.Add(4 * time.Minute)
 	w.report(routeFix("T1", alongT1(100, 200), nil), firstOff)
@@ -146,7 +147,7 @@ func TestAlerts_OffRouteCountsOnlyReportedTime(t *testing.T) {
 // vehicle stays off route, through fixes that cannot tell either way.
 func TestAlerts_OffRouteStays(t *testing.T) {
 	w := newJoinedWatcher(plainFixtureIndex(t))
-	trips := []TripSummary{alertTrip("bus-7", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 	firstOff := alertT0.Add(time.Minute)
 	raised := firstOff.Add(offRouteSettings.offRouteAfter + 5*time.Second)
 	north := driveT1(w, firstOff, raised, 50, 200, nil)
@@ -177,7 +178,7 @@ func TestAlerts_OffRouteStays(t *testing.T) {
 
 func TestAlerts_OffRouteClearsOnReturn(t *testing.T) {
 	w := newJoinedWatcher(plainFixtureIndex(t))
-	trips := []TripSummary{alertTrip("bus-7", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 	firstOff := alertT0.Add(time.Minute)
 	raised := firstOff.Add(offRouteSettings.offRouteAfter + 5*time.Second)
 	north := driveT1(w, firstOff, raised, 50, 200, nil)
@@ -207,7 +208,7 @@ func TestAlerts_OffRouteClearsWhenTripEnds(t *testing.T) {
 			firstOff := alertT0.Add(time.Minute)
 			raised := firstOff.Add(offRouteSettings.offRouteAfter + 5*time.Second)
 			north := driveT1(w, firstOff, raised, 50, 200, nil)
-			require.Len(t, w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, raised), 1)
+			require.Len(t, w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, raised), 1)
 
 			ended := raised.Add(5 * time.Second)
 			if seen {
@@ -221,12 +222,12 @@ func TestAlerts_OffRouteClearsWhenTripEnds(t *testing.T) {
 			next := alertTrip("bus-7", ended.Add(time.Minute))
 			next.ID = 8
 			firstReport := next.StartTime.Add(time.Minute)
-			assert.Empty(t, w.alerts([]TripSummary{next}, firstReport), "no report on this trip yet")
+			assert.Empty(t, w.alerts([]model.TripSummary{next}, firstReport), "no report on this trip yet")
 			last := firstReport.Add(offRouteSettings.offRouteAfter + time.Minute)
 			for at := firstReport; !at.After(last); at, north = at.Add(5*time.Second), north+2 {
 				w.report(onRun(routeFix("T1", alongT1(north, 200), nil), next.StartTime), at)
 			}
-			assert.Empty(t, w.alerts([]TripSummary{next}, last),
+			assert.Empty(t, w.alerts([]model.TripSummary{next}, last),
 				"the last trip's time off route does not count towards this one")
 		})
 	}
@@ -256,7 +257,7 @@ func TestAlerts_OffRouteDropsAnOlderReport(t *testing.T) {
 // one who waits there shows as not moving instead.
 func TestAlerts_OffRouteOnlyAfterJoiningTheRoute(t *testing.T) {
 	ix := plainFixtureIndex(t)
-	trips := []TripSummary{alertTrip("bus-7", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 	after := offRouteSettings.offRouteAfter
 
 	waits := []struct {
@@ -308,7 +309,7 @@ func TestAlerts_OffRouteOnlyAfterJoiningTheRoute(t *testing.T) {
 // route shows as quiet instead, since nothing says where it is now.
 func TestAlerts_OffRouteGoesQuiet(t *testing.T) {
 	w := newJoinedWatcher(plainFixtureIndex(t))
-	trips := []TripSummary{alertTrip("bus-7", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 	firstOff := alertT0.Add(time.Minute)
 	raised := firstOff.Add(offRouteSettings.offRouteAfter + 5*time.Second)
 	driveT1(w, firstOff, raised, 50, 200, nil)
@@ -325,7 +326,7 @@ func TestAlerts_OffRouteGoesQuiet(t *testing.T) {
 // has stood there long enough to be not moving as well.
 func TestAlerts_OffRouteOutranksNotMoving(t *testing.T) {
 	w := newJoinedWatcher(plainFixtureIndex(t))
-	trips := []TripSummary{alertTrip("bus-7", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 	firstOff := alertT0.Add(time.Minute)
 	parked := alongT1(500, 200)
 	last := firstOff.Add(offRouteSettings.stoppedAfter + time.Minute)
@@ -372,7 +373,7 @@ func TestAlerts_OffRouteNeedsAShape(t *testing.T) {
 				w.report(routeFix(tc.tripID, alongT1(north, 200), nil), at)
 			}
 
-			got := w.alerts([]TripSummary{trip}, lastOff)
+			got := w.alerts([]model.TripSummary{trip}, lastOff)
 
 			if !tc.want {
 				assert.Empty(t, got)
@@ -389,7 +390,7 @@ func TestAlerts_OffRouteNeedsAShape(t *testing.T) {
 		firstOff := alertT0.Add(time.Minute)
 		lastOff := firstOff.Add(offRouteSettings.offRouteAfter + time.Minute)
 		driveT1(w, firstOff, lastOff, 50, 200, nil)
-		assert.Empty(t, w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, lastOff))
+		assert.Empty(t, w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, lastOff))
 	})
 }
 
@@ -398,7 +399,7 @@ func TestAlerts_OffRouteNeedsAShape(t *testing.T) {
 // alert nor clears it.
 func TestAlerts_OffRoutePoorAccuracy(t *testing.T) {
 	ix := plainFixtureIndex(t)
-	trips := []TripSummary{alertTrip("bus-7", alertT0)}
+	trips := []model.TripSummary{alertTrip("bus-7", alertT0)}
 	firstOff := alertT0.Add(time.Minute)
 	lastOff := firstOff.Add(offRouteSettings.offRouteAfter + time.Minute)
 
@@ -520,7 +521,7 @@ func TestAlertSettingsFromEnv(t *testing.T) {
 // alertT0, as Store.AuthorizeLocation sets it from the trips row.
 type startedAtT0Store struct{ noopStore }
 
-func (s *startedAtT0Store) AuthorizeLocation(_ context.Context, loc *LocationReport) error {
+func (s *startedAtT0Store) AuthorizeLocation(_ context.Context, loc *model.LocationReport) error {
 	loc.TripStartedAt = alertT0
 	return nil
 }
@@ -536,7 +537,7 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	defer limiter.Stop()
 	alerts := newRouteWatcher(plainFixtureIndex(t))
 	mux := newMux(&startedAtT0Store{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, newFeedHealth(time.Now))
-	driverToken, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	post := func(pos rider.LatLon, accuracy float64) {
@@ -577,7 +578,7 @@ func TestAlerts_OffRouteFromStore(t *testing.T) {
 	w.watchRoutes(func() *rider.Index { return ix })
 	report := func(pos rider.LatLon, at time.Time) {
 		t.Helper()
-		loc := &LocationReport{DriverID: strconv.FormatInt(userID, 10), VehicleID: "bus-trip-1", TripID: "T1", RouteID: "R1", Latitude: pos.Lat, Longitude: pos.Lon}
+		loc := &model.LocationReport{DriverID: strconv.FormatInt(userID, 10), VehicleID: "bus-trip-1", TripID: "T1", RouteID: "R1", Latitude: pos.Lat, Longitude: pos.Lon}
 		require.NoError(t, store.AuthorizeLocation(ctx, loc))
 		w.report(loc, at)
 	}
@@ -608,7 +609,7 @@ func TestAlerts_OffRouteFromStore(t *testing.T) {
 // race detector.
 func TestAlerts_OffRouteConcurrent(t *testing.T) {
 	w := newRouteWatcher(plainFixtureIndex(t))
-	var trips []TripSummary
+	var trips []model.TripSummary
 	for i := range 4 {
 		trips = append(trips, alertTrip("bus-"+strconv.Itoa(i), alertT0))
 	}
@@ -626,7 +627,7 @@ func TestAlerts_OffRouteConcurrent(t *testing.T) {
 				// A new run of the trip every 50 reports.
 				run := alertT0.Add(time.Duration(n/50) * time.Hour)
 				pos := alongT1(float64(n), east)
-				w.report(&LocationReport{VehicleID: "bus-" + strconv.Itoa(i), TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, TripStartedAt: run},
+				w.report(&model.LocationReport{VehicleID: "bus-" + strconv.Itoa(i), TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, TripStartedAt: run},
 					alertT0.Add(time.Duration(n)*5*time.Second))
 			}
 		}()

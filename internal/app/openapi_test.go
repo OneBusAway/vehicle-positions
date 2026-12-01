@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -821,13 +822,13 @@ func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
 		want     any
 		constant string
 	}{
-		{vehicleIDSchemaRef, "pattern", vehicleIDPattern.String(), "vehicleIDPattern"},
-		{vehicleIDSchemaRef, "maxLength", maxVehicleIDLength, "maxVehicleIDLength"},
+		{vehicleIDSchemaRef, "pattern", model.VehicleIDPattern.String(), "model.VehicleIDPattern"},
+		{vehicleIDSchemaRef, "maxLength", model.MaxVehicleIDLength, "model.MaxVehicleIDLength"},
 		{upsertVehicle + "/label", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
 		{upsertVehicle + "/agency_tag", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
 		{"#/components/schemas/CreateAPIKeyRequest/properties/name", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
-		{"#/components/schemas/StartTripRequest/properties/route_id", "maxLength", maxTripFieldLength, "maxTripFieldLength"},
-		{"#/components/schemas/StartTripRequest/properties/gtfs_trip_id", "maxLength", maxTripFieldLength, "maxTripFieldLength"},
+		{"#/components/schemas/StartTripRequest/properties/route_id", "maxLength", model.MaxTripFieldLength, "model.MaxTripFieldLength"},
+		{"#/components/schemas/StartTripRequest/properties/gtfs_trip_id", "maxLength", model.MaxTripFieldLength, "model.MaxTripFieldLength"},
 		{historyLimit, "maximum", maxHistoryLimit, "maxHistoryLimit"},
 		{historyLimit, "default", defaultHistoryLimit, "defaultHistoryLimit"},
 		{tripListLimit, "maximum", maxTripListLimit, "maxTripListLimit"},
@@ -903,7 +904,7 @@ func TestOpenAPI_VehicleIDSchemaIsSingleSource(t *testing.T) {
 	t.Parallel()
 	spec := loadOpenAPISpec(t)
 
-	pattern := vehicleIDPattern.String()
+	pattern := model.VehicleIDPattern.String()
 	for location, node := range spec.mappings() {
 		if location == vehicleIDSchemaRef {
 			continue
@@ -958,20 +959,43 @@ func TestOpenAPI_HTMLUIExclusionsAreCurrent(t *testing.T) {
 	}
 }
 
+// packageFiles parses the non-test Go files of the package in dir.
+func packageFiles(t *testing.T, dir string) []*ast.File {
+	t.Helper()
+
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	require.NoError(t, err)
+	fileSet := token.NewFileSet()
+	var files []*ast.File
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(fileSet, path, nil, parser.SkipObjectResolution)
+		require.NoErrorf(t, err, "parsing %s", path)
+		files = append(files, parsed)
+	}
+	require.NotEmptyf(t, files, "no Go files in %s", dir)
+	return files
+}
+
 // structJSONField is one marshalled field of a Go struct.
 type structJSONField struct {
 	name      string
 	omitEmpty bool
 }
 
-// structJSONFields returns, for every named struct in the module, the JSON
-// fields it marshals to. Fields tagged `json:"-"` are skipped, and an untagged
-// exported field marshals under its Go name.
+// structJSONFields returns, for every named struct in the server package and
+// in internal/model, which holds the shared records the API sends and takes
+// (TripSummary, APIKey, LocationReport), the JSON fields it marshals to.
+// Fields tagged `json:"-"` are skipped, and an untagged exported field
+// marshals under its Go name.
 func structJSONFields(t *testing.T) map[string][]structJSONField {
 	t.Helper()
 
 	structs := make(map[string][]structJSONField)
 	_, files := moduleFiles(t, true)
+	files = append(files, packageFiles(t, "../model")...)
 	for _, parsed := range files {
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			spec, ok := node.(*ast.TypeSpec)

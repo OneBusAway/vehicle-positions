@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -64,7 +65,7 @@ func validateFeedCompliance(t *testing.T, feed *gtfsrt.FeedMessage) []string {
 		} else {
 			// E052: vehicle.id must be unique across the feed — two entities
 			// describing the same vehicle at once is the error MobilityData
-			// names. Driver ids cannot contain ":" (vehicleIDPattern), and
+			// names. Driver ids cannot contain ":" (model.VehicleIDPattern), and
 			// rider ids carry the trip and the start date, so the two halves
 			// of the feed cannot collide.
 			if prev, exists := seenVehicleIDs[vehicleID]; exists {
@@ -130,7 +131,7 @@ func validateFeedCompliance(t *testing.T, feed *gtfsrt.FeedMessage) []string {
 			if trip.GetTripId() == "" && trip.GetRouteId() == "" {
 				violations = append(violations, fmt.Sprintf("entity %s: TripDescriptor has neither trip_id nor route_id", id))
 			}
-			if sd := trip.GetStartDate(); sd != "" && !serviceDatePattern.MatchString(sd) {
+			if sd := trip.GetStartDate(); sd != "" && !model.ServiceDatePattern.MatchString(sd) {
 				violations = append(violations, fmt.Sprintf("entity %s: start_date %q is not YYYYMMDD", id, sd))
 			}
 			// W009, for the descriptors that name a trip. A route-only one
@@ -337,10 +338,10 @@ func TestFeedValidation_E050_IngestWindowGap(t *testing.T) {
 	// Ingest accepts a report up to now+300s, but E050 rejects anything past
 	// now+60s, so buildFeed caps the entity and the header follows it.
 	now := time.Now().Unix()
-	fast := &LocationReport{VehicleID: "fast-clock", Latitude: 1, Longitude: 2, Timestamp: now + 120}
-	require.NoError(t, fast.validate(), "ingest must accept a report at now+120")
-	onTime := &LocationReport{VehicleID: "on-time", Latitude: 3, Longitude: 4, Timestamp: now - 10}
-	require.NoError(t, onTime.validate())
+	fast := &model.LocationReport{VehicleID: "fast-clock", Latitude: 1, Longitude: 2, Timestamp: now + 120}
+	require.NoError(t, fast.Validate(), "ingest must accept a report at now+120")
+	onTime := &model.LocationReport{VehicleID: "on-time", Latitude: 3, Longitude: 4, Timestamp: now - 10}
+	require.NoError(t, onTime.Validate())
 
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()

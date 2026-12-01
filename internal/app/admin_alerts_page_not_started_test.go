@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -57,7 +58,7 @@ func TestAlertsPage_NotStarted(t *testing.T) {
 		return body
 	})
 	run := blockRun(7, "van-7", "T1", now.Add(-39*time.Minute), now.Add(-29*time.Minute))
-	store := &blockTripsStore{recent: []TripSummary{run}}
+	store := &blockTripsStore{recent: []model.TripSummary{run}}
 	w := newAlertWatcher(store, notStartedSettings)
 	w.watchRoutes(func() *rider.Index { return ix })
 	w.watchBlocks(store)

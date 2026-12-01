@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +17,7 @@ var periodStart = time.Date(2031, 3, 10, 10, 0, 0, 0, time.UTC)
 
 // insertAlert writes a row of alert_history for trip as it stands, open when
 // cleared is nil.
-func insertAlert(t *testing.T, store *Store, trip TripSummary, kind, routeID string, raised time.Time, cleared *time.Time) {
+func insertAlert(t *testing.T, store *Store, trip model.TripSummary, kind, routeID string, raised time.Time, cleared *time.Time) {
 	t.Helper()
 	_, err := store.pool.Exec(context.Background(),
 		`INSERT INTO alert_history (kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at, cleared_at)

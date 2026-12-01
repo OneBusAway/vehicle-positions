@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 )
@@ -75,15 +76,15 @@ func TestMigration_ViewerRoleUpAndDown(t *testing.T) {
 	}
 
 	require.NoError(t, m.Migrate(viewerRoleMigration-1))
-	_, err = addUser("before@example.org", roleViewer)
+	_, err = addUser("before@example.org", model.RoleViewer)
 	require.Error(t, err, "before the migration, users.role has no viewer")
 
 	require.NoError(t, m.Migrate(viewerRoleMigration))
-	viewer, err := addUser("viewer@example.org", roleViewer)
+	viewer, err := addUser("viewer@example.org", model.RoleViewer)
 	require.NoError(t, err)
-	driver, err := addUser("driver@example.org", roleDriver)
+	driver, err := addUser("driver@example.org", model.RoleDriver)
 	require.NoError(t, err)
-	admin, err := addUser("admin@example.org", roleAdmin)
+	admin, err := addUser("admin@example.org", model.RoleAdmin)
 	require.NoError(t, err)
 	_, err = addUser("boss@example.org", "superuser")
 	require.Error(t, err, "the constraint still refuses a role that is none of the three")
@@ -94,19 +95,19 @@ func TestMigration_ViewerRoleUpAndDown(t *testing.T) {
 	}
 
 	require.NoError(t, m.Migrate(viewerRoleMigration-1))
-	assert.Equal(t, account{Role: roleDriver, Active: false, SessionsEnded: true}, read(viewer))
-	assert.Equal(t, account{Role: roleDriver, Active: true}, read(driver))
-	assert.Equal(t, account{Role: roleAdmin, Active: true}, read(admin))
+	assert.Equal(t, account{Role: model.RoleDriver, Active: false, SessionsEnded: true}, read(viewer))
+	assert.Equal(t, account{Role: model.RoleDriver, Active: true}, read(driver))
+	assert.Equal(t, account{Role: model.RoleAdmin, Active: true}, read(admin))
 	rows, err := conn.Query(ctx, `SELECT user_id FROM refresh_tokens ORDER BY user_id`)
 	require.NoError(t, err)
 	tokens, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	require.NoError(t, err)
 	assert.Equal(t, []int64{driver}, tokens, "down ends only the viewer's sessions")
-	_, err = addUser("after@example.org", roleViewer)
+	_, err = addUser("after@example.org", model.RoleViewer)
 	require.Error(t, err, "down puts back the constraint without viewer")
 
 	require.NoError(t, m.Migrate(viewerRoleMigration))
-	_, err = addUser("again@example.org", roleViewer)
+	_, err = addUser("again@example.org", model.RoleViewer)
 	require.NoError(t, err)
 }
 
@@ -120,11 +121,11 @@ func TestStore_AuditLog_ViewerRole(t *testing.T) {
 	ctx := asTestAdmin()
 	mark := lastAuditID(t, store)
 
-	vic, err := store.CreateUser(ctx, "Vic", "aud-vic@example.org", "a-password", roleViewer)
+	vic, err := store.CreateUser(ctx, "Vic", "aud-vic@example.org", "a-password", model.RoleViewer)
 	require.NoError(t, err)
-	_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+	_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 	require.NoError(t, err)
-	_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleAdmin)
+	_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleAdmin)
 	require.NoError(t, err)
 
 	rows := auditRowsAfter(t, store, mark)
@@ -164,7 +165,7 @@ func TestStore_ImportDrivers_NeverTouchesAViewer(t *testing.T) {
 	store := newImportTestStore(t)
 	ctx := context.Background()
 	addImportVehicle(t, store, "imp-v1", "V1", true)
-	viewer := addImportUser(t, store, "Viewer", "imp-viewer@example.org", roleViewer)
+	viewer := addImportUser(t, store, "Viewer", "imp-viewer@example.org", model.RoleViewer)
 	before := readImportedUser(t, store, viewer)
 	rows := []driverImportRow{{Line: 2, Email: "IMP-viewer@example.org", Name: "Renamed", VehicleIDs: []string{"imp-v1"}}}
 
@@ -186,7 +187,7 @@ func TestStore_ImportDrivers_NeverTouchesAViewer(t *testing.T) {
 func TestViewer_ThroughTheServer(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
-	_, err := store.CreateUser(ctx, "Vic", "aud-vic@example.org", "a-password", roleViewer)
+	_, err := store.CreateUser(ctx, "Vic", "aud-vic@example.org", "a-password", model.RoleViewer)
 	require.NoError(t, err)
 	_, err = store.CreateVehicle(ctx, "aud-v", "Bus 7", "")
 	require.NoError(t, err)
@@ -273,7 +274,7 @@ func TestViewer_ThroughTheServer(t *testing.T) {
 func TestStore_AssignToViewer_Refused(t *testing.T) {
 	store := newAuditTestStore(t)
 	newAuditFixture(t, store)
-	vic, err := store.CreateUser(context.Background(), "Vic", "aud-vic@example.org", "a-password", roleViewer)
+	vic, err := store.CreateUser(context.Background(), "Vic", "aud-vic@example.org", "a-password", model.RoleViewer)
 	require.NoError(t, err)
 	before := auditFixtureState(t, store)
 
@@ -288,7 +289,7 @@ func TestStore_AssignToViewer_Refused(t *testing.T) {
 func TestStore_ChangeToViewer_DropsVehicles(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := asTestAdmin()
-	for _, from := range []string{roleDriver, roleAdmin} {
+	for _, from := range []string{model.RoleDriver, model.RoleAdmin} {
 		t.Run("from "+from, func(t *testing.T) {
 			fx := newAuditFixture(t, store)
 			_, err := store.pool.Exec(context.Background(), `UPDATE users SET role = $2 WHERE id = $1`, fx.userID, from)
@@ -297,7 +298,7 @@ func TestStore_ChangeToViewer_DropsVehicles(t *testing.T) {
 			require.NoError(t, err)
 			mark := lastAuditID(t, store)
 
-			_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+			_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 			require.NoError(t, err)
 
 			assert.Empty(t, assignedVehicles(t, store, fx.userID))
@@ -323,7 +324,7 @@ func TestStore_ChangeToViewer_DropsVehicles(t *testing.T) {
 
 	t.Run("another change keeps them", func(t *testing.T) {
 		fx := newAuditFixture(t, store)
-		_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleAdmin)
+		_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleAdmin)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"aud-v"}, assignedVehicles(t, store, fx.userID))
 	})
@@ -339,7 +340,7 @@ func TestStore_ChangeToViewer_RefusedOnATrip(t *testing.T) {
 	require.NoError(t, err)
 	before := auditFixtureState(t, store)
 
-	_, err = store.UpdateUser(asTestAdmin(), fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+	_, err = store.UpdateUser(asTestAdmin(), fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 	assert.ErrorIs(t, err, ErrViewerWithTrip)
 	assert.Equal(t, before, auditFixtureState(t, store))
 }
@@ -380,7 +381,7 @@ func TestStore_ChangeToViewer_PastTheListBound(t *testing.T) {
 		all := assignMany(t, fx.userID)
 		mark := lastAuditID(t, store)
 
-		_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+		_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 		require.NoError(t, err)
 
 		assert.Zero(t, assignments(t, fx.userID))
@@ -406,9 +407,9 @@ func TestStore_ChangeToViewer_PastTheListBound(t *testing.T) {
 		require.NoError(t, err)
 		mark := lastAuditID(t, store)
 
-		_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+		_, err = store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 		assert.ErrorIs(t, err, ErrViewerWithTrip)
-		assert.Equal(t, roleDriver, readImportedUser(t, store, fx.userID).Role)
+		assert.Equal(t, model.RoleDriver, readImportedUser(t, store, fx.userID).Role)
 		assert.Equal(t, 1001, assignments(t, fx.userID))
 		assert.Empty(t, auditRowsAfter(t, store, mark))
 		assert.True(t, activeTripExists(t, store, fx.userID, "aud-v"))
@@ -432,7 +433,7 @@ func TestStore_ChangeToViewer_AnotherDriversTrip(t *testing.T) {
 	_, err = store.StartTrip(bg, bo, "aud-v", "route-1", "")
 	require.NoError(t, err)
 
-	_, err = store.UpdateUser(asTestAdmin(), fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+	_, err = store.UpdateUser(asTestAdmin(), fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 	require.NoError(t, err)
 
 	assert.Empty(t, assignedVehicles(t, store, fx.userID))
@@ -461,7 +462,7 @@ func TestStore_ChangeToViewer_WaitsForAStartingTrip(t *testing.T) {
 
 	changed := make(chan error, 1)
 	go func() {
-		_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+		_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 		changed <- err
 	}()
 	require.Eventually(t, func() bool { return len(changed) == 1 || blockedBehind(store, holder, 2) == 1 },
@@ -532,7 +533,7 @@ func TestStore_ChangeToViewer_RacesAnAssignment(t *testing.T) {
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", roleViewer)
+			_, err := store.UpdateUser(ctx, fx.userID, "Ana", "aud-ana@example.org", model.RoleViewer)
 			done <- err
 		}()
 		require.Eventually(t, func() bool { return len(done) == 1 || blockedBehind(store, pid, 1) == 1 },

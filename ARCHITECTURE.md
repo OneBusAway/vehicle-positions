@@ -356,7 +356,7 @@ Authentication is per endpoint, not global:
 | `POST /api/v1/auth/login` | None, but rate limited per client. |
 | `GET /metrics` | The `METRICS_TOKEN` bearer token. Registered only when `METRICS_ENABLED` is `true`. |
 | `POST /api/v1/locations`, `/api/v1/trips/*`, `GET /api/v1/vehicles`, `GET /api/v1/map` | A driver's or an admin's JWT, never a viewer's (`driverMiddleware`, `requireDriverAPI`). |
-| `/api/v1/admin/*` — including `/api/v1/admin/rider/status` | A JWT whose user is an admin, or a viewer for `GET` and `HEAD` (`authMiddleware` + `adminMiddleware`, whose rule `adminGateAllows` the admin UI's `requireAdminPage` shares). |
+| `/api/v1/admin/*` — including `/api/v1/admin/rider/status` | A JWT whose user is an admin, or a viewer for `GET` and `HEAD` (`authMiddleware` + `adminMiddleware`, whose rule `model.AdminGateAllows` the admin UI's `requireAdminPage` shares). |
 | `/api/v1/rider/*` | A rider JWT, issued by `POST /api/v1/rider/register`; see §8. |
 
 ### 6.2 Location Report Payload

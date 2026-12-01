@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -22,7 +23,7 @@ func TestAlertsPage_OffRoute(t *testing.T) {
 	w.report(onRun(routeFix("T1", alongT1(100, 200), nil), trip.StartTime), now.Add(-6*time.Minute))
 	w.report(onRun(routeFix("T1", alongT1(400, 200), nil), trip.StartTime), now)
 	trip.VehicleLabel = "Van 7"
-	trips.trips = []TripSummary{trip}
+	trips.trips = []model.TripSummary{trip}
 	mux := newAlertsMux(t, w)
 
 	body := getAdminPage(t, mux, "/admin/alerts")

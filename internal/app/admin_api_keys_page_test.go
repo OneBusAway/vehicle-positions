@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,10 +58,10 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 
 // seedAPIKeys builds n active keys with zero-padded names so a name like
 // "Consumer 050" can't be a substring of another row's name.
-func seedAPIKeys(n int) []APIKey {
-	keys := make([]APIKey, 0, n)
+func seedAPIKeys(n int) []model.APIKey {
+	keys := make([]model.APIKey, 0, n)
 	for i := 1; i <= n; i++ {
-		keys = append(keys, APIKey{ID: int64(i), Name: fmt.Sprintf("Consumer %03d", i), Active: true})
+		keys = append(keys, model.APIKey{ID: int64(i), Name: fmt.Sprintf("Consumer %03d", i), Active: true})
 	}
 	return keys
 }
@@ -70,7 +71,7 @@ func seedAPIKeys(n int) []APIKey {
 // stored hash never reaches the page.
 func TestAPIKeysPage_ListsKeys(t *testing.T) {
 	lastUsed := time.Date(2026, 11, 12, 18, 5, 0, 0, time.UTC)
-	mux := newAPIKeysMux(t, &fakeAPIKeyManager{keys: []APIKey{
+	mux := newAPIKeysMux(t, &fakeAPIKeyManager{keys: []model.APIKey{
 		{ID: 1, Name: "OneBusAway", KeyHash: "hash-of-the-first-key", Active: true, CreatedAt: time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC), LastUsedAt: &lastUsed},
 		{ID: 2, Name: "Old trip planner", KeyHash: "hash-of-the-second-key", Active: false, CreatedAt: time.Date(2026, 10, 2, 7, 0, 0, 0, time.UTC)},
 	}})
@@ -301,7 +302,7 @@ func TestAPIKeyCreate_Validation(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &fakeAPIKeyManager{keys: []APIKey{{ID: 1, Name: "Existing consumer", Active: true}}}
+			store := &fakeAPIKeyManager{keys: []model.APIKey{{ID: 1, Name: "Existing consumer", Active: true}}}
 			mux := newAPIKeysMux(t, store)
 
 			w := postAdminForm(t, mux, "/admin/api-keys", tc.body)
@@ -433,9 +434,9 @@ type apiKeyCountingStore struct {
 	deactivated int
 }
 
-func (s *apiKeyCountingStore) CreateAPIKey(_ context.Context, name, keyHash string) (*APIKey, error) {
+func (s *apiKeyCountingStore) CreateAPIKey(_ context.Context, name, keyHash string) (*model.APIKey, error) {
 	s.created++
-	return &APIKey{ID: 1, Name: name, KeyHash: keyHash, Active: true}, nil
+	return &model.APIKey{ID: 1, Name: name, KeyHash: keyHash, Active: true}, nil
 }
 
 func (s *apiKeyCountingStore) DeactivateAPIKey(_ context.Context, _ int64) error {

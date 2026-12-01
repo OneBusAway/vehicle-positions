@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 // apiKeyRow is a single row in the API keys table. There is no key column:
@@ -38,7 +40,7 @@ func apiKeysPageURL(page int) string {
 // for that page, plus the first key of the next page if there is one, which
 // is how renderAPIKeys knows to link to it, and how many keys are active.
 type apiKeysList struct {
-	keys   []APIKey
+	keys   []model.APIKey
 	active int
 }
 
@@ -160,7 +162,7 @@ func (ui *adminUI) apiKeyCreate(w http.ResponseWriter, r *http.Request) {
 
 	// Keeps the page, and the key on it, out of the browser's cache.
 	w.Header().Set("Cache-Control", "no-store")
-	list.keys = append([]APIKey{*key}, list.keys...)
+	list.keys = append([]model.APIKey{*key}, list.keys...)
 	list.active++
 	ui.renderAPIKeys(w, r, http.StatusOK, list, 1, apiKeyForm{NewKey: rawKey, NewKeyName: key.Name})
 }

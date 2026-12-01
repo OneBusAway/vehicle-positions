@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -127,9 +128,9 @@ func TestScheduleDeviation(t *testing.T) {
 }
 
 // deviationReport is bus-1's report at along metres on T6, taken at at.
-func deviationReport(t6 *rider.TripInfo, vehicleID, startDate string, along float64, at time.Time) *LocationReport {
+func deviationReport(t6 *rider.TripInfo, vehicleID, startDate string, along float64, at time.Time) *model.LocationReport {
 	pos := t6.Shape.PointAt(along)
-	return &LocationReport{VehicleID: vehicleID, TripID: t6.ID, StartDate: startDate,
+	return &model.LocationReport{VehicleID: vehicleID, TripID: t6.ID, StartDate: startDate,
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: at.Unix()}
 }
 
@@ -163,7 +164,7 @@ func TestTracker_ScheduleDeviationMovesWithEachReport(t *testing.T) {
 	t6 := mustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
-	report := func(loc *LocationReport) *VehicleState {
+	report := func(loc *model.LocationReport) *VehicleState {
 		t.Helper()
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 		return heldVehicle(t, tracker, loc.VehicleID)
@@ -201,24 +202,24 @@ func TestTracker_ScheduleDeviationRun(t *testing.T) {
 
 	tests := []struct {
 		name string
-		loc  func() *LocationReport
+		loc  func() *model.LocationReport
 		want *time.Duration
 	}{
-		{"the report's start_date", func() *LocationReport {
+		{"the report's start_date", func() *model.LocationReport {
 			return deviationReport(t6, "bus-1", deviationServiceDate, 750.5, at)
 		}, dur(6 * time.Minute)},
-		{"no start_date: the run the trip's start is matched to", func() *LocationReport {
+		{"no start_date: the run the trip's start is matched to", func() *model.LocationReport {
 			loc := deviationReport(t6, "bus-1", "", 750.5, at)
 			loc.TripStartedAt = clock(day, 12, 1, 0)
 			return loc
 		}, dur(6 * time.Minute)},
-		{"no start_date and no known start", func() *LocationReport {
+		{"no start_date and no known start", func() *model.LocationReport {
 			return deviationReport(t6, "bus-1", "", 750.5, at)
 		}, nil},
-		{"a start_date the trip does not run on", func() *LocationReport {
+		{"a start_date the trip does not run on", func() *model.LocationReport {
 			return deviationReport(t6, "bus-1", deviationSaturday, 750.5, at)
 		}, nil},
-		{"past the last stop", func() *LocationReport {
+		{"past the last stop", func() *model.LocationReport {
 			// 50 m on beyond T6's end, the way its last stretch heads: the
 			// locator puts it past the end, not clamped onto the last stop.
 			loc := deviationReport(t6, "bus-1", deviationServiceDate, t6.Shape.Length, at)
@@ -226,7 +227,7 @@ func TestTracker_ScheduleDeviationRun(t *testing.T) {
 			loc.Latitude, loc.Longitude = pos.Lat, pos.Lon
 			return loc
 		}, nil},
-		{"no trip", func() *LocationReport {
+		{"no trip", func() *model.LocationReport {
 			loc := deviationReport(t6, "bus-1", "", 750.5, at)
 			loc.TripID = ""
 			return loc
@@ -261,7 +262,7 @@ func TestHandleLiveVehicles_ScheduleDeviation(t *testing.T) {
 	t6 := mustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
-	for _, loc := range []*LocationReport{
+	for _, loc := range []*model.LocationReport{
 		deviationReport(t6, "late", deviationServiceDate, 750.5, clock(day, 12, 13, 30)),
 		deviationReport(t6, "early", deviationServiceDate, 750.5, clock(day, 12, 5, 30)),
 		deviationReport(t6, "on-time", deviationServiceDate, 750.5, clock(day, 12, 7, 30)),

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -40,30 +41,6 @@ var ErrVehicleBusy = errors.New("vehicle already has an active trip")
 // or when GetTripSummary is given an id that doesn't exist.
 var ErrTripNotFound = errors.New("active trip not found")
 
-// TripSummary is the API representation of a trip for admin listing/detail views.
-type TripSummary struct {
-	ID           int64      `json:"id"`
-	VehicleID    string     `json:"vehicle_id"`
-	VehicleLabel string     `json:"vehicle_label"`
-	UserID       int64      `json:"user_id"`
-	DriverName   string     `json:"driver_name"`
-	RouteID      string     `json:"route_id"`
-	GtfsTripID   string     `json:"gtfs_trip_id"`
-	StartTime    time.Time  `json:"start_time"`
-	EndTime      *time.Time `json:"end_time,omitempty"`
-	Status       string     `json:"status"`
-}
-
-// TripFilter narrows ListTrips results.
-type TripFilter struct {
-	Status    string // "", "active", "completed"
-	VehicleID string // "" = all
-	UserID    int64  // 0 = all; users.id is a bigserial, so 0 is never a real driver
-	Q         string // ILIKE substring on driver name, route_id, gtfs_trip_id
-	Limit     int    // callers pass limit+1 to detect hasMore
-	Offset    int
-}
-
 // ActiveTripInfo describes the active trip currently associated with a vehicle.
 type ActiveTripInfo struct {
 	TripID     int64
@@ -86,24 +63,19 @@ type TripEnder interface {
 	EndTrip(ctx context.Context, tripID, userID int64, endTime *time.Time) (vehicleID string, err error)
 }
 
-// TripLister lists trip summaries with optional filters, for the admin trips page.
-type TripLister interface {
-	ListTrips(ctx context.Context, f TripFilter) ([]TripSummary, error)
-}
-
 // TripSummaryGetter fetches a single trip's summary, for the admin trip detail page.
 type TripSummaryGetter interface {
-	GetTripSummary(ctx context.Context, id int64) (*TripSummary, error)
+	GetTripSummary(ctx context.Context, id int64) (*model.TripSummary, error)
 }
 
 // TripLocationLister returns the trail of location points for a trip.
 type TripLocationLister interface {
-	ListTripLocations(ctx context.Context, tripID int64) ([]LocationPoint, error)
+	ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error)
 }
 
 // TrailLister returns the trails of many trips in one read.
 type TrailLister interface {
-	ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]LocationPoint, error)
+	ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error)
 }
 
 // ActiveTripsByVehicleLister returns the current active trip for each
@@ -254,14 +226,14 @@ var ErrTripNotActive = errors.New("trip is not active")
 
 // TripByIDEnder is the store interface for an admin ending any driver's trip.
 type TripByIDEnder interface {
-	EndTripByID(ctx context.Context, tripID int64) (*TripSummary, error)
+	EndTripByID(ctx context.Context, tripID int64) (*model.TripSummary, error)
 }
 
 // EndTripByID marks the active trip with this id as completed, whoever drove
 // it, and returns the ended trip. Unlike EndTrip it does not check the
 // driver, so only admin handlers may call it. It returns ErrTripNotFound when
 // no trip has this id and ErrTripNotActive when the trip has already ended.
-func (s *Store) EndTripByID(ctx context.Context, tripID int64) (*TripSummary, error) {
+func (s *Store) EndTripByID(ctx context.Context, tripID int64) (*model.TripSummary, error) {
 	var rowsAffected int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		var err error
@@ -293,7 +265,7 @@ func (s *Store) EndTripByID(ctx context.Context, tripID int64) (*TripSummary, er
 
 // ListTrips returns trip summaries newest-first with optional filters.
 // Dynamic WHERE clauses make this a hand-written query rather than sqlc.
-func (s *Store) ListTrips(ctx context.Context, f TripFilter) ([]TripSummary, error) {
+func (s *Store) ListTrips(ctx context.Context, f model.TripFilter) ([]model.TripSummary, error) {
 	query := `
 		SELECT t.id, t.vehicle_id, v.label, t.user_id, u.name,
 		       t.route_id, t.gtfs_trip_id, t.start_time, t.end_time, t.status
@@ -327,9 +299,9 @@ func (s *Store) ListTrips(ctx context.Context, f TripFilter) ([]TripSummary, err
 	}
 	defer rows.Close()
 
-	var trips []TripSummary
+	var trips []model.TripSummary
 	for rows.Next() {
-		var tr TripSummary
+		var tr model.TripSummary
 		var endTime pgtype.Timestamptz
 		if err := rows.Scan(&tr.ID, &tr.VehicleID, &tr.VehicleLabel, &tr.UserID, &tr.DriverName,
 			&tr.RouteID, &tr.GtfsTripID, &tr.StartTime, &endTime, &tr.Status); err != nil {
@@ -346,7 +318,7 @@ func (s *Store) ListTrips(ctx context.Context, f TripFilter) ([]TripSummary, err
 
 // GetTripSummary returns a single trip's summary, joined with vehicle label
 // and driver name. Returns ErrTripNotFound when no trip matches id.
-func (s *Store) GetTripSummary(ctx context.Context, id int64) (*TripSummary, error) {
+func (s *Store) GetTripSummary(ctx context.Context, id int64) (*model.TripSummary, error) {
 	row, err := s.queries.GetTripSummary(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -355,7 +327,7 @@ func (s *Store) GetTripSummary(ctx context.Context, id int64) (*TripSummary, err
 		return nil, fmt.Errorf("get trip summary: %w", err)
 	}
 
-	tr := &TripSummary{
+	tr := &model.TripSummary{
 		ID:           row.ID,
 		VehicleID:    row.VehicleID,
 		VehicleLabel: row.VehicleLabel,
@@ -376,7 +348,7 @@ func (s *Store) GetTripSummary(ctx context.Context, id int64) (*TripSummary, err
 // Per spec §4.5, location_points.trip_id is a client-supplied GTFS string
 // (not trips.id), so the trail is derived by matching vehicle + driver +
 // the trip's start/end time window rather than a direct trip_id join.
-func (s *Store) ListTripLocations(ctx context.Context, tripID int64) ([]LocationPoint, error) {
+func (s *Store) ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error) {
 	trails, err := s.ListTrails(ctx, []int64{tripID})
 	if err != nil {
 		return nil, err
@@ -388,18 +360,18 @@ func (s *Store) ListTripLocations(ctx context.Context, tripID int64) ([]Location
 // with the same window ListTripLocations reads one trip's trail with. Every
 // id asked for has a trail, empty when the trip has no points or does not
 // exist.
-func (s *Store) ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]LocationPoint, error) {
+func (s *Store) ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error) {
 	rows, err := s.queries.ListTrails(ctx, tripIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list trip locations: %w", err)
 	}
 
-	trails := make(map[int64][]LocationPoint, len(tripIDs))
+	trails := make(map[int64][]model.LocationPoint, len(tripIDs))
 	for _, id := range tripIDs {
-		trails[id] = make([]LocationPoint, 0)
+		trails[id] = make([]model.LocationPoint, 0)
 	}
 	for _, row := range rows {
-		p := LocationPoint{
+		p := model.LocationPoint{
 			Latitude:   row.Latitude,
 			Longitude:  row.Longitude,
 			Timestamp:  row.Timestamp,

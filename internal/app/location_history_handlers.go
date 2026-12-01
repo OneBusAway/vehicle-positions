@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 const (
@@ -44,11 +45,11 @@ func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleCheck
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id is required"})
 			return
 		}
-		if len(vehicleID) > maxVehicleIDLength {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("vehicle_id must be at most %d characters", maxVehicleIDLength)})
+		if len(vehicleID) > model.MaxVehicleIDLength {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("vehicle_id must be at most %d characters", model.MaxVehicleIDLength)})
 			return
 		}
-		if !vehicleIDPattern.MatchString(vehicleID) {
+		if !model.VehicleIDPattern.MatchString(vehicleID) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores"})
 			return
 		}
@@ -140,7 +141,7 @@ func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleCheck
 
 // writeCSV reports hasMore in the X-Has-More header, because a CSV body has
 // nowhere to carry the has_more field the JSON response has.
-func writeCSV(w http.ResponseWriter, vehicleID string, points []LocationPoint, hasMore bool) {
+func writeCSV(w http.ResponseWriter, vehicleID string, points []model.LocationPoint, hasMore bool) {
 	w.Header().Set("Content-Type", "text/csv")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s_locations.csv"`, vehicleID))
 	w.Header().Set("X-Has-More", strconv.FormatBool(hasMore))

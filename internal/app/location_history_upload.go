@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 const (
@@ -51,7 +52,7 @@ type LocationHistoryRequest struct {
 
 // LocationHistorySaver stores fixes for history only.
 type LocationHistorySaver interface {
-	SaveLocationHistory(ctx context.Context, userID int64, vehicleID string, points []*LocationReport) (int, error)
+	SaveLocationHistory(ctx context.Context, userID int64, vehicleID string, points []*model.LocationReport) (int, error)
 }
 
 // historyUploadResponse counts the batch's points: saved are newly stored,
@@ -67,7 +68,7 @@ type historyUploadResponse struct {
 // reach the server. They go to location history, which trip playback and
 // on-time analysis read, and never to the tracker: the GTFS-RT feed is for
 // where vehicles are now, and the server already refuses a realtime report
-// older than maxTimestampSkew. The driver must be assigned to the vehicle, or
+// older than model.MaxTimestampSkew. The driver must be assigned to the vehicle, or
 // have been running a trip on it when a point was taken: a phone can come back
 // into coverage after dispatch has moved its driver to another. A point that
 // fails validation, or that neither allows, is skipped rather than costing the
@@ -108,16 +109,16 @@ func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimite
 		}
 
 		driverID := strconv.FormatInt(userID, 10)
-		reports := make([]*LocationReport, 0, len(req.Points))
+		reports := make([]*model.LocationReport, 0, len(req.Points))
 		var firstInvalid error
 		for i, p := range req.Points {
-			loc := &LocationReport{
+			loc := &model.LocationReport{
 				VehicleID: req.VehicleID, TripID: strings.TrimSpace(p.TripID), RouteID: strings.TrimSpace(p.RouteID),
 				StartDate: p.StartDate, Latitude: p.Latitude, Longitude: p.Longitude,
 				Bearing: p.Bearing, Speed: p.Speed, Accuracy: p.Accuracy, Timestamp: p.Timestamp,
 				DriverID: driverID,
 			}
-			if err := loc.validateWithin(maxHistoryAge); err != nil {
+			if err := loc.ValidateWithin(maxHistoryAge); err != nil {
 				if firstInvalid == nil {
 					firstInvalid = fmt.Errorf("points[%d]: %w", i, err)
 				}

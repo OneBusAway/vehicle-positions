@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -374,10 +375,10 @@ func TestAlertHistorySettle(t *testing.T) {
 // at once.
 type lockedTripLister struct {
 	mu    sync.Mutex
-	trips []TripSummary
+	trips []model.TripSummary
 }
 
-func (l *lockedTripLister) ListTrips(context.Context, TripFilter) ([]TripSummary, error) {
+func (l *lockedTripLister) ListTrips(context.Context, model.TripFilter) ([]model.TripSummary, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.trips, nil
@@ -387,7 +388,7 @@ func (l *lockedTripLister) ListTrips(context.Context, TripFilter) ([]TripSummary
 // hour ago.
 func quietWatcher() *alertWatcher {
 	start := time.Now().Add(-time.Hour)
-	w := newAlertWatcher(&lockedTripLister{trips: []TripSummary{alertTrip("bus-7", start)}}, offRouteSettings)
+	w := newAlertWatcher(&lockedTripLister{trips: []model.TripSummary{alertTrip("bus-7", start)}}, offRouteSettings)
 	w.watchingSince = start
 	return w
 }

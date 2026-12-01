@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
@@ -59,7 +60,7 @@ func TestStore_NewStore(t *testing.T) {
 	assert.NoError(t, err, "Migrate should not fail")
 
 	// This proves the schema exists without needing access to store.db
-	err = store.SaveLocation(context.Background(), &LocationReport{
+	err = store.SaveLocation(context.Background(), &model.LocationReport{
 		VehicleID: "test-bus",
 		Latitude:  12.34,
 		Longitude: 56.78,
@@ -83,7 +84,7 @@ func TestStore_SaveLocation(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "test-bus-1",
 		TripID:    "route-5",
 		Latitude:  -1.29,
@@ -131,7 +132,7 @@ func TestStore_SaveLocation_CreatesVehicleOnce(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{VehicleID: "test-bus-2", Latitude: 1, Longitude: 2, Timestamp: 100}
+	loc := &model.LocationReport{VehicleID: "test-bus-2", Latitude: 1, Longitude: 2, Timestamp: 100}
 
 	// Save twice: the first creates the vehicle, the second must not fail
 	require.NoError(t, store.SaveLocation(ctx, loc))
@@ -195,7 +196,7 @@ func TestStore_SaveLocation_LeavesTheVehicleRowAlone(t *testing.T) {
 
 	now := time.Now().Unix()
 	for i := range int64(2) {
-		require.NoError(t, store.SaveLocation(ctx, &LocationReport{VehicleID: id, Latitude: 47.6, Longitude: -122.3, Timestamp: now + i}))
+		require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{VehicleID: id, Latitude: 47.6, Longitude: -122.3, Timestamp: now + i}))
 	}
 
 	var points int
@@ -239,7 +240,7 @@ func TestStore_SaveLocation_DoesNotWaitOnTheVehicleRow(t *testing.T) {
 
 			saved := make(chan error, 1)
 			go func() {
-				saved <- store.SaveLocation(ctx, &LocationReport{VehicleID: id, Latitude: 47.6, Longitude: -122.3, Timestamp: time.Now().Unix()})
+				saved <- store.SaveLocation(ctx, &model.LocationReport{VehicleID: id, Latitude: 47.6, Longitude: -122.3, Timestamp: time.Now().Unix()})
 			}()
 			require.Eventually(t, func() bool { return len(saved) == 1 || blockedBehind(store, pid, 1) == 1 },
 				5*time.Second, 10*time.Millisecond, "the report neither finished nor waited on the held row")
@@ -337,15 +338,15 @@ func TestStore_SaveLocation_CheckConstraints(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		loc       LocationReport
+		loc       model.LocationReport
 		vehicleID string
 	}{
-		{"empty vehicle ID", LocationReport{VehicleID: "", Latitude: 1, Longitude: 1, Timestamp: 1}, ""},
-		{"latitude too high", LocationReport{VehicleID: "v", Latitude: 91, Longitude: 1, Timestamp: 1}, "v"},
-		{"latitude too low", LocationReport{VehicleID: "v", Latitude: -91, Longitude: 1, Timestamp: 1}, "v"},
-		{"longitude too high", LocationReport{VehicleID: "v", Latitude: 1, Longitude: 181, Timestamp: 1}, "v"},
-		{"longitude too low", LocationReport{VehicleID: "v", Latitude: 1, Longitude: -181, Timestamp: 1}, "v"},
-		{"zero timestamp", LocationReport{VehicleID: "v", Latitude: 1, Longitude: 1, Timestamp: 0}, "v"},
+		{"empty vehicle ID", model.LocationReport{VehicleID: "", Latitude: 1, Longitude: 1, Timestamp: 1}, ""},
+		{"latitude too high", model.LocationReport{VehicleID: "v", Latitude: 91, Longitude: 1, Timestamp: 1}, "v"},
+		{"latitude too low", model.LocationReport{VehicleID: "v", Latitude: -91, Longitude: 1, Timestamp: 1}, "v"},
+		{"longitude too high", model.LocationReport{VehicleID: "v", Latitude: 1, Longitude: 181, Timestamp: 1}, "v"},
+		{"longitude too low", model.LocationReport{VehicleID: "v", Latitude: 1, Longitude: -181, Timestamp: 1}, "v"},
+		{"zero timestamp", model.LocationReport{VehicleID: "v", Latitude: 1, Longitude: 1, Timestamp: 0}, "v"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -372,7 +373,7 @@ func TestStore_SaveLocation_NullableFieldRoundTrip(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-nullable",
 		TripID:    "route-1",
 		Latitude:  -1.29,
@@ -418,7 +419,7 @@ func TestStore_SaveLocation_DriverIDPersisted(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-driver-test",
 		Latitude:  1.0,
 		Longitude: 2.0,
@@ -447,7 +448,7 @@ func TestStore_SaveLocation_DriverIDDefaultsToEmpty(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-no-driver",
 		Latitude:  1.0,
 		Longitude: 2.0,
@@ -476,7 +477,7 @@ func TestStore_GetRecentLocations_ReturnsDriverID(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-driver-recent",
 		Latitude:  1.0,
 		Longitude: 2.0,
@@ -506,7 +507,7 @@ func TestStore_GetRecentLocations_ReturnsTripContext(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-trip-context",
 		TripID:    "T1",
 		RouteID:   "R1",
@@ -540,7 +541,7 @@ func TestStore_GetRecentLocations_ReturnsVehicleLabel(t *testing.T) {
 	require.NoError(t, err)
 	now := time.Now().Unix()
 	for _, id := range []string{"bus-labelled", "bus-unlabelled"} {
-		require.NoError(t, store.SaveLocation(ctx, &LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: now}))
+		require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: now}))
 	}
 	onActiveTrips(t, store)
 
@@ -577,7 +578,7 @@ func TestStore_GetRecentLocations_ReturnsRouteOnlyTripContext(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-route-only",
 		RouteID:   "R1",
 		StartDate: "20260906",
@@ -621,7 +622,7 @@ func TestStore_SaveLocation_MissingOptionalFieldsStoredAsNull(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-null",
 		Latitude:  1,
 		Longitude: 2,
@@ -653,7 +654,7 @@ func TestStore_SaveLocation_ExplicitZeroOptionalFieldsPreserved(t *testing.T) {
 	require.NoError(t, err)
 
 	zero := 0.0
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-zero",
 		Latitude:  1,
 		Longitude: 2,

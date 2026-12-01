@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,7 +71,7 @@ func TestParsePrivacyPolicyURL_KeepsCredentialsOutOfTheError(t *testing.T) {
 // given, or null, never leaving the field out.
 func TestAgencyRoute_Wiring(t *testing.T) {
 	token := func(role string) string {
-		signed, err := generateJWT(&User{ID: 1, Email: "x@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
+		signed, err := generateJWT(&model.User{ID: 1, Email: "x@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
 		require.NoError(t, err)
 		return "Bearer " + signed
 	}
@@ -99,11 +100,11 @@ func TestAgencyRoute_Wiring(t *testing.T) {
 	}{
 		{"no token", set, "", http.StatusUnauthorized, `{"error":"missing or invalid authorization header"}`},
 		{"a rider", set, "Bearer " + riderToken, http.StatusForbidden, `{"error":"forbidden"}`},
-		{"a viewer", set, token(roleViewer), http.StatusForbidden, `{"error":"forbidden"}`},
-		{"a driver", set, token(roleDriver), http.StatusOK, served},
-		{"an admin", set, token(roleAdmin), http.StatusOK, served},
-		{"none set", &driverAppConfig{}, token(roleDriver), http.StatusOK, `{"privacy_policy_url":null}`},
-		{"no config", nil, token(roleDriver), http.StatusOK, `{"privacy_policy_url":null}`},
+		{"a viewer", set, token(model.RoleViewer), http.StatusForbidden, `{"error":"forbidden"}`},
+		{"a driver", set, token(model.RoleDriver), http.StatusOK, served},
+		{"an admin", set, token(model.RoleAdmin), http.StatusOK, served},
+		{"none set", &driverAppConfig{}, token(model.RoleDriver), http.StatusOK, `{"privacy_policy_url":null}`},
+		{"no config", nil, token(model.RoleDriver), http.StatusOK, `{"privacy_policy_url":null}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

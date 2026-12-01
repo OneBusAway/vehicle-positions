@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -199,7 +200,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	drivers, err := ui.stats.CountActiveUsersByRole(ctx, roleDriver)
+	drivers, err := ui.stats.CountActiveUsersByRole(ctx, model.RoleDriver)
 	if err != nil {
 		slog.Error("overview: count active drivers", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -234,7 +235,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 	var today, yesterday *serviceReport
 	if ix != nil {
 		// ServiceDate writes the date in the layout it is parsed with here.
-		day, _ := time.Parse(gtfsDateLayout, ix.ServiceDate(now))
+		day, _ := time.Parse(model.GtfsDateLayout, ix.ServiceDate(now))
 		if today, err = ui.overview.report(ctx, ui.reports, ix, day, day); err != nil {
 			slog.Error("overview: today's report", "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)

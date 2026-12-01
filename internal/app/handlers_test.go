@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func float64ptr(v float64) *float64 {
 	return &v
 }
 
-func postLocation(handler http.HandlerFunc, loc LocationReport) *httptest.ResponseRecorder {
+func postLocation(handler http.HandlerFunc, loc model.LocationReport) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(loc)
 	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -211,7 +212,7 @@ func TestBuildFeed_TripDescriptorFields(t *testing.T) {
 
 func TestGetFeed_Protobuf(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 
 	handler := handleGetFeed(tracker, riderOff{})
 	w := getFeed(handler, "")
@@ -228,7 +229,7 @@ func TestGetFeed_Protobuf(t *testing.T) {
 
 func TestGetFeed_JSON(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 
 	handler := handleGetFeed(tracker, riderOff{})
 	w := getFeed(handler, "format=json")
@@ -258,7 +259,7 @@ func TestGetFeed_Empty(t *testing.T) {
 
 func TestGetFeed_StaleExcluded(t *testing.T) {
 	tracker := NewTracker(1 * time.Millisecond)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 
 	handler := handleGetFeed(tracker, riderOff{})
 	assert.Eventually(t, func() bool {
@@ -274,7 +275,7 @@ func TestGetFeed_StaleExcluded(t *testing.T) {
 func TestHandlePostLocation_Validation(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	// Every row but the last fails validate() before the store or claims are
+	// Every row but the last fails Validate() before the store or claims are
 	// ever touched, so a real store and driver claims are harmless for those
 	// rows and required for the one row that reaches 201.
 	mStore := &mockStore{}
@@ -282,162 +283,162 @@ func TestHandlePostLocation_Validation(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		loc        LocationReport
+		loc        model.LocationReport
 		wantStatus int
 		want       string
 	}{
 		{
 			name:       "missing vehicle_id",
-			loc:        LocationReport{Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "vehicle_id is required",
 		},
 		{
 			name:       "latitude too high",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 91, Longitude: 2, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 91, Longitude: 2, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "latitude must be between -90 and 90",
 		},
 		{
 			name:       "latitude too low",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: -91, Longitude: 2, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: -91, Longitude: 2, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "latitude must be between -90 and 90",
 		},
 		{
 			name:       "longitude too high",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 181, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 181, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "longitude must be between -180 and 180",
 		},
 		{
 			name:       "reject null coordinates (0,0)",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 0, Longitude: 0, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 0, Longitude: 0, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "latitude and longitude cannot both be zero (likely GPS error)",
 		},
 		{
 			name:       "zero timestamp",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 0},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 0},
 			wantStatus: http.StatusBadRequest,
 			want:       "timestamp must be positive",
 		},
 		{
 			name:       "vehicle_id too long",
-			loc:        LocationReport{VehicleID: "abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "vehicle_id must be at most 50 characters",
 		},
 		{
 			name:       "vehicle_id with spaces",
-			loc:        LocationReport{VehicleID: "bus 1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus 1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores",
 		},
 		{
 			name:       "vehicle_id with special characters",
-			loc:        LocationReport{VehicleID: "bus@1!", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus@1!", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores",
 		},
 		{
 			name:       "timestamp too far in past",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 100},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 100},
 			wantStatus: http.StatusBadRequest,
 			want:       "timestamp must be within 5 minutes of server time",
 		},
 		{
 			name:       "timestamp too far in future",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix() + 600},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix() + 600},
 			wantStatus: http.StatusBadRequest,
 			want:       "timestamp must be within 5 minutes of server time",
 		},
 		{
 			name:       "bearing negative",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(-1), Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(-1), Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "bearing must be between 0 and 360 (inclusive)",
 		},
 		{
 			name:       "bearing too high",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(361), Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(361), Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "bearing must be between 0 and 360 (inclusive)",
 		},
 		{
 			name:       "speed negative",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Speed: float64ptr(-5), Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Speed: float64ptr(-5), Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "speed must be non-negative",
 		},
 		{
 			name:       "bearing just below zero",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(-0.001), Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(-0.001), Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "bearing must be between 0 and 360 (inclusive)",
 		},
 		{
 			name:       "bearing just above 360",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(360.001), Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(360.001), Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "bearing must be between 0 and 360 (inclusive)",
 		},
 		{
 			name:       "speed just below zero",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Speed: float64ptr(-0.001), Timestamp: time.Now().Unix()},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Speed: float64ptr(-0.001), Timestamp: time.Now().Unix()},
 			wantStatus: http.StatusBadRequest,
 			want:       "speed must be non-negative",
 		},
 		{
 			name:       "route_id too long",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: strings.Repeat("r", 101)},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: strings.Repeat("r", 101)},
 			wantStatus: http.StatusBadRequest,
 			want:       "route_id must be at most 100 characters",
 		},
 		{
 			name:       "trip_id too long",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), TripID: strings.Repeat("t", 101)},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), TripID: strings.Repeat("t", 101)},
 			wantStatus: http.StatusBadRequest,
 			want:       "trip_id must be at most 100 characters",
 		},
 		{
 			name:       "route_id too long in Devanagari",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: strings.Repeat("ब", 101)},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: strings.Repeat("ब", 101)},
 			wantStatus: http.StatusBadRequest,
 			want:       "route_id must be at most 100 characters",
 		},
 		{
 			name:       "ids as long as they may be in Devanagari",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: strings.Repeat("ब", 100), TripID: strings.Repeat("ब", 100)},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: strings.Repeat("ब", 100), TripID: strings.Repeat("ब", 100)},
 			wantStatus: http.StatusCreated,
 		},
 		{
 			name:       "trip_id too long in Devanagari",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), TripID: strings.Repeat("ब", 101)},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), TripID: strings.Repeat("ब", 101)},
 			wantStatus: http.StatusBadRequest,
 			want:       "trip_id must be at most 100 characters",
 		},
 		{
 			name:       "start_date wrong shape",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: "5", StartDate: "2026-09-06"},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: "5", StartDate: "2026-09-06"},
 			wantStatus: http.StatusBadRequest,
 			want:       "start_date must be YYYYMMDD",
 		},
 		{
 			name:       "start_date not a date",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: "5", StartDate: "20261399"},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: "5", StartDate: "20261399"},
 			wantStatus: http.StatusBadRequest,
 			want:       "start_date must be a valid YYYYMMDD date",
 		},
 		{
 			name:       "start_date without trip or route",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), StartDate: "20260906"},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), StartDate: "20260906"},
 			wantStatus: http.StatusBadRequest,
 			want:       "start_date requires trip_id or route_id",
 		},
 		{
 			name:       "route_id and start_date accepted",
-			loc:        LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: "5", StartDate: "20260906"},
+			loc:        model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), RouteID: "5", StartDate: "20260906"},
 			wantStatus: http.StatusCreated,
 		},
 	}
@@ -465,7 +466,7 @@ func TestHandlePostLocation_TripFieldsReachTracker(t *testing.T) {
 	mStore := &mockStore{}
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{
+	loc := model.LocationReport{
 		VehicleID: "bus-1",
 		TripID:    "trip-0830",
 		RouteID:   "5",
@@ -495,7 +496,7 @@ func TestHandlePostLocation_TrimsTripFields(t *testing.T) {
 
 	t.Run("surrounding whitespace is trimmed before the tracker sees it", func(t *testing.T) {
 		handler, tracker := newHandler(t)
-		w := postLocationWithClaims(handler, LocationReport{
+		w := postLocationWithClaims(handler, model.LocationReport{
 			VehicleID: "bus-1", TripID: "  trip-0830 ", RouteID: " 5\t", StartDate: "20260906",
 			Latitude: -1.29, Longitude: 36.82, Timestamp: time.Now().Unix(),
 		}, claims)
@@ -509,7 +510,7 @@ func TestHandlePostLocation_TrimsTripFields(t *testing.T) {
 
 	t.Run("whitespace-only ids publish no TripDescriptor", func(t *testing.T) {
 		handler, tracker := newHandler(t)
-		w := postLocationWithClaims(handler, LocationReport{
+		w := postLocationWithClaims(handler, model.LocationReport{
 			VehicleID: "bus-1", TripID: " ", RouteID: "   ",
 			Latitude: -1.29, Longitude: 36.82, Timestamp: time.Now().Unix(),
 		}, claims)
@@ -522,7 +523,7 @@ func TestHandlePostLocation_TrimsTripFields(t *testing.T) {
 
 	t.Run("start_date with whitespace-only ids is rejected", func(t *testing.T) {
 		handler, _ := newHandler(t)
-		w := postLocationWithClaims(handler, LocationReport{
+		w := postLocationWithClaims(handler, model.LocationReport{
 			VehicleID: "bus-1", RouteID: "  ", StartDate: "20260906",
 			Latitude: -1.29, Longitude: 36.82, Timestamp: time.Now().Unix(),
 		}, claims)
@@ -557,8 +558,8 @@ func TestHandleAdminStatus_WithVehicles(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
-	tracker.Update(&LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: time.Now().Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: time.Now().Unix()})
 
 	handler := handleAdminStatus(tracker, time.Now())
 	req := httptest.NewRequest("GET", "/api/v1/admin/status", nil)
@@ -619,42 +620,12 @@ func TestHandlePostLocation_ValidVehicleIDBoundary(t *testing.T) {
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
 	// Exactly 50 chars with hyphens and underscores
-	loc := LocationReport{VehicleID: "abcdefghij-klmnopqrst_uvwxyz-1234567890_abcdefghij", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "abcdefghij-klmnopqrst_uvwxyz-1234567890_abcdefghij", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	require.Len(t, loc.VehicleID, 50)
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
 
 	assert.Equal(t, http.StatusCreated, w.Code)
 	assert.True(t, mStore.saved)
-}
-
-func TestLocationReport_TimestampSkewBoundary(t *testing.T) {
-	// validate() reads the clock again after this test does, and the second
-	// can tick over in between. A tick moves the report one second further
-	// into the past, so the accepted cases sit one second inside the window
-	// and the rejected-ahead case two seconds outside it: at 301 s a tick
-	// would put it right on the limit, and the limit is accepted.
-	cases := []struct {
-		name    string
-		offset  int64
-		wantErr string
-	}{
-		{name: "299 s ahead accepted", offset: 299},
-		{name: "302 s ahead rejected", offset: 302, wantErr: "timestamp must be within 5 minutes of server time"},
-		{name: "299 s behind accepted", offset: -299},
-		{name: "301 s behind rejected", offset: -301, wantErr: "timestamp must be within 5 minutes of server time"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix() + tc.offset}
-			err := loc.validate()
-			if tc.wantErr == "" {
-				assert.NoError(t, err)
-				return
-			}
-			assert.EqualError(t, err, tc.wantErr)
-		})
-	}
 }
 
 type mockStore struct {
@@ -673,11 +644,11 @@ func (m mockHealthChecker) Ping(ctx context.Context) error {
 	return m.err
 }
 
-func (m *mockStore) AuthorizeLocation(_ context.Context, _ *LocationReport) error {
+func (m *mockStore) AuthorizeLocation(_ context.Context, _ *model.LocationReport) error {
 	return m.authErr
 }
 
-func (m *mockStore) SaveLocation(ctx context.Context, loc *LocationReport) error {
+func (m *mockStore) SaveLocation(ctx context.Context, loc *model.LocationReport) error {
 	if m.err != nil {
 		return m.err
 	}
@@ -687,7 +658,7 @@ func (m *mockStore) SaveLocation(ctx context.Context, loc *LocationReport) error
 	return nil
 }
 
-func postLocationWithClaims(handler http.HandlerFunc, loc LocationReport, claims jwt.MapClaims) *httptest.ResponseRecorder {
+func postLocationWithClaims(handler http.HandlerFunc, loc model.LocationReport, claims jwt.MapClaims) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(loc)
 	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -702,7 +673,7 @@ func TestHandlePostLocation_HappyPath(t *testing.T) {
 	mStore := &mockStore{}
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
 
 	assert.Equal(t, http.StatusCreated, w.Code)
@@ -747,7 +718,7 @@ func TestHandlePostLocation_StoreFailure(t *testing.T) {
 	mStore := &mockStore{err: fmt.Errorf("database down")}
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
@@ -773,7 +744,7 @@ func TestHandlePostLocation_AuthorizationRejected(t *testing.T) {
 			mStore := &mockStore{authErr: tc.authErr}
 			handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-			loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+			loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 			w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "42"})
 
 			assert.Equal(t, tc.status, w.Code)
@@ -913,7 +884,7 @@ func TestHandlePostLocation_DriverIDExtractedFromClaims(t *testing.T) {
 	mStore := &mockStore{}
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	claims := jwt.MapClaims{"sub": "42", "email": "driver@test.com", "role": "driver"}
 
 	w := postLocationWithClaims(handler, loc, claims)
@@ -932,7 +903,7 @@ func TestHandlePostLocation_MissingJWTContext(t *testing.T) {
 	mStore := &mockStore{}
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocation(handler, loc)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code, "missing JWT context must return 500, not silently proceed")
@@ -952,7 +923,7 @@ func TestHandlePostLocation_MissingSubClaim(t *testing.T) {
 	mStore := &mockStore{}
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"email": "driver@test.com"})
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code, "missing sub claim must return 401")
@@ -972,7 +943,7 @@ func TestHandlePostLocation_EmptySubClaim(t *testing.T) {
 	mStore := &mockStore{}
 	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": ""})
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code, "empty sub claim must return 401")
@@ -1028,7 +999,7 @@ func TestPostLocation_VehicleLabelReachesFeed(t *testing.T) {
 	now := time.Now().Unix()
 	report := func(ts int64) {
 		t.Helper()
-		w := postLocationWithClaims(post, LocationReport{VehicleID: "vehicle-042", Latitude: -1.2921, Longitude: 36.8219, Timestamp: ts}, claims)
+		w := postLocationWithClaims(post, model.LocationReport{VehicleID: "vehicle-042", Latitude: -1.2921, Longitude: 36.8219, Timestamp: ts}, claims)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	}
 	feedLabel := func() *string {
@@ -1065,7 +1036,7 @@ func TestHandlePostLocation_RateLimitBlocksARequestBeyondTheBurst(t *testing.T) 
 	rl := NewVehicleRateLimiter()
 	handler := handlePostLocation(mStore, tracker, rl)
 
-	loc := LocationReport{VehicleID: "bus-rl", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-rl", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	claims := jwt.MapClaims{"sub": "driver-rl"}
 
 	w1 := postLocationWithClaims(handler, loc, claims)
@@ -1092,7 +1063,7 @@ func TestHandlePostLocation_RateLimitNotSavedOnExcess(t *testing.T) {
 	rl := NewVehicleRateLimiter()
 	handler := handlePostLocation(mStore, tracker, rl)
 
-	loc := LocationReport{VehicleID: "bus-flood", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-flood", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	claims := jwt.MapClaims{"sub": "driver-flood"}
 
 	postLocationWithClaims(handler, loc, claims)
@@ -1113,8 +1084,8 @@ func TestHandlePostLocation_RateLimitDifferentVehiclesAreIndependent(t *testing.
 	handler := handlePostLocation(mStore, tracker, rl)
 
 	now := time.Now().Unix()
-	locA := LocationReport{VehicleID: "bus-A", Latitude: 1, Longitude: 2, Timestamp: now}
-	locB := LocationReport{VehicleID: "bus-B", Latitude: 1, Longitude: 2, Timestamp: now}
+	locA := model.LocationReport{VehicleID: "bus-A", Latitude: 1, Longitude: 2, Timestamp: now}
+	locB := model.LocationReport{VehicleID: "bus-B", Latitude: 1, Longitude: 2, Timestamp: now}
 	claimsA := jwt.MapClaims{"sub": "driver-A"}
 	claimsB := jwt.MapClaims{"sub": "driver-B"}
 
@@ -1247,24 +1218,24 @@ func TestHandlePostLocation_BearingSpeedBoundaries(t *testing.T) {
 	tests := []struct {
 		name string
 		sub  string
-		loc  LocationReport
+		loc  model.LocationReport
 	}{
-		{"bearing exactly 0 (north)", "driver-bearing-0", LocationReport{
+		{"bearing exactly 0 (north)", "driver-bearing-0", model.LocationReport{
 			VehicleID: "bus-1", Latitude: 1, Longitude: 2,
 			Bearing: float64ptr(0), Timestamp: time.Now().Unix()}},
-		{"bearing exactly 360", "driver-bearing-360", LocationReport{
+		{"bearing exactly 360", "driver-bearing-360", model.LocationReport{
 			VehicleID: "bus-2", Latitude: 1, Longitude: 2,
 			Bearing: float64ptr(360), Timestamp: time.Now().Unix()}},
-		{"bearing 359.99", "driver-bearing-359", LocationReport{
+		{"bearing 359.99", "driver-bearing-359", model.LocationReport{
 			VehicleID: "bus-3", Latitude: 1, Longitude: 2,
 			Bearing: float64ptr(359.99), Timestamp: time.Now().Unix()}},
-		{"speed exactly 0 (stationary)", "driver-speed-0", LocationReport{
+		{"speed exactly 0 (stationary)", "driver-speed-0", model.LocationReport{
 			VehicleID: "bus-4", Latitude: 1, Longitude: 2,
 			Speed: float64ptr(0), Timestamp: time.Now().Unix()}},
-		{"nil bearing (not provided)", "driver-bearing-nil", LocationReport{
+		{"nil bearing (not provided)", "driver-bearing-nil", model.LocationReport{
 			VehicleID: "bus-5", Latitude: 1, Longitude: 2,
 			Timestamp: time.Now().Unix()}},
-		{"nil speed (not provided)", "driver-speed-nil", LocationReport{
+		{"nil speed (not provided)", "driver-speed-nil", model.LocationReport{
 			VehicleID: "bus-6", Latitude: 1, Longitude: 2,
 			Timestamp: time.Now().Unix()}},
 	}
@@ -1301,7 +1272,7 @@ type raceStore struct {
 	tracker *Tracker
 }
 
-func (s *raceStore) AuthorizeLocation(_ context.Context, loc *LocationReport) error {
+func (s *raceStore) AuthorizeLocation(_ context.Context, loc *model.LocationReport) error {
 	s.tracker.Remove(loc.VehicleID)
 	return nil
 }
@@ -1315,7 +1286,7 @@ func TestHandlePostLocation_DeactivationDuringReportKeepsVehicleOut(t *testing.T
 	store := &raceStore{tracker: tracker}
 	handler := handlePostLocation(store, tracker, NewVehicleRateLimiter())
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "42"})
 
 	assert.Equal(t, http.StatusCreated, w.Code, "the report is still stored")

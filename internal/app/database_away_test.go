@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -31,7 +32,7 @@ func newAwayStore(t *testing.T) *Store {
 // which both driver apps keep, at each place that asks it something. They drop
 // one answered 500.
 func TestReport_DatabaseAway(t *testing.T) {
-	token, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: roleDriver}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: model.RoleDriver}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
@@ -81,7 +82,7 @@ func TestReport_DatabaseAway(t *testing.T) {
 
 // reportStore is what both report handlers need.
 type reportStore interface {
-	LocationStore
+	model.LocationStore
 	LocationHistorySaver
 }
 
@@ -102,9 +103,9 @@ func TestServer_DatabaseAway(t *testing.T) {
 		if !route.auth || route.rider {
 			continue
 		}
-		role := roleDriver
+		role := model.RoleDriver
 		if route.admin {
-			role = roleAdmin
+			role = model.RoleAdmin
 		}
 		w := serveAs(t, mux, role, route.method, samplePath(t, route.path))
 		want := http.StatusInternalServerError
@@ -121,16 +122,16 @@ func TestServer_DatabaseAway(t *testing.T) {
 // saveAway authorizes every report and saves none, as its database is away.
 type saveAway struct{ *Store }
 
-func (saveAway) AuthorizeLocation(context.Context, *LocationReport) error { return nil }
+func (saveAway) AuthorizeLocation(context.Context, *model.LocationReport) error { return nil }
 
 // saveFails authorizes every report and has each refused.
 type saveFails struct{}
 
-func (saveFails) AuthorizeLocation(context.Context, *LocationReport) error { return nil }
-func (saveFails) SaveLocation(context.Context, *LocationReport) error {
+func (saveFails) AuthorizeLocation(context.Context, *model.LocationReport) error { return nil }
+func (saveFails) SaveLocation(context.Context, *model.LocationReport) error {
 	return &pgconn.PgError{Code: "23514"}
 }
-func (saveFails) SaveLocationHistory(context.Context, int64, string, []*LocationReport) (int, error) {
+func (saveFails) SaveLocationHistory(context.Context, int64, string, []*model.LocationReport) (int, error) {
 	return 0, &pgconn.PgError{Code: "23514"}
 }
 

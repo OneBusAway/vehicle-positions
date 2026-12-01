@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ import (
 // fakeAPIKeyManager is the admin CRUD surface, recording what the handlers
 // persist so tests can assert on the stored row rather than the response only.
 type fakeAPIKeyManager struct {
-	keys          []APIKey
+	keys          []model.APIKey
 	createErr     error
 	listErr       error
 	countErr      error
@@ -27,11 +28,11 @@ type fakeAPIKeyManager struct {
 	deactivated   []int64
 }
 
-func (f *fakeAPIKeyManager) CreateAPIKey(_ context.Context, name, keyHash string) (*APIKey, error) {
+func (f *fakeAPIKeyManager) CreateAPIKey(_ context.Context, name, keyHash string) (*model.APIKey, error) {
 	if f.createErr != nil {
 		return nil, f.createErr
 	}
-	key := APIKey{
+	key := model.APIKey{
 		ID:        int64(len(f.keys) + 1),
 		Name:      name,
 		KeyHash:   keyHash,
@@ -45,13 +46,13 @@ func (f *fakeAPIKeyManager) CreateAPIKey(_ context.Context, name, keyHash string
 
 // ListAPIKeysPage pages over keys in the order they are held, which the tests
 // treat as newest first, the order the real query returns.
-func (f *fakeAPIKeyManager) ListAPIKeysPage(_ context.Context, limit, offset int) ([]APIKey, error) {
+func (f *fakeAPIKeyManager) ListAPIKeysPage(_ context.Context, limit, offset int) ([]model.APIKey, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	start := min(offset, len(f.keys))
 	end := min(start+limit, len(f.keys))
-	keys := make([]APIKey, 0, end-start)
+	keys := make([]model.APIKey, 0, end-start)
 	return append(keys, f.keys[start:end]...), nil
 }
 
@@ -249,7 +250,7 @@ func listAPIKeysAt(store APIKeyManager, target string) *httptest.ResponseRecorde
 func TestHandleListAPIKeys_NeverLeaksHash(t *testing.T) {
 	const hash = "df1a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
 	lastUsed := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
-	store := &fakeAPIKeyManager{keys: []APIKey{
+	store := &fakeAPIKeyManager{keys: []model.APIKey{
 		{ID: 1, Name: "transit-app", KeyHash: hash, Active: true, LastUsedAt: &lastUsed},
 		{ID: 2, Name: "revoked", KeyHash: hash + "00", Active: false},
 	}}
@@ -341,7 +342,7 @@ func decodeAPIKeyList(t *testing.T, w *httptest.ResponseRecorder) apiKeyListResp
 // TestHandleListAPIKeys_Paginates walks three keys two at a time: limit and
 // offset choose the slice, and has_more says whether a key is left after it.
 func TestHandleListAPIKeys_Paginates(t *testing.T) {
-	store := &fakeAPIKeyManager{keys: []APIKey{
+	store := &fakeAPIKeyManager{keys: []model.APIKey{
 		{ID: 3, Name: "newest", Active: true},
 		{ID: 2, Name: "middle", Active: true},
 		{ID: 1, Name: "oldest", Active: true},

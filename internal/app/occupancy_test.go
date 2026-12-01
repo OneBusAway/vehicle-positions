@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 )
@@ -48,14 +49,14 @@ const occupancyStatusMigration = 21
 
 // savingStore authorizes every report and keeps a copy of the last one saved.
 type savingStore struct {
-	last *LocationReport
+	last *model.LocationReport
 }
 
-func (s *savingStore) AuthorizeLocation(_ context.Context, _ *LocationReport) error {
+func (s *savingStore) AuthorizeLocation(_ context.Context, _ *model.LocationReport) error {
 	return nil
 }
 
-func (s *savingStore) SaveLocation(_ context.Context, loc *LocationReport) error {
+func (s *savingStore) SaveLocation(_ context.Context, loc *model.LocationReport) error {
 	saved := *loc
 	s.last = &saved
 	return nil
@@ -95,7 +96,7 @@ func TestHandlePostLocation_OccupancyStatus(t *testing.T) {
 			store := &savingStore{}
 			handler := handlePostLocation(store, tracker, limiter)
 
-			loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: tc.occupancy}
+			loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: tc.occupancy}
 			w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
 			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
 
@@ -166,7 +167,7 @@ func TestTracker_OccupancyStatusFollowsLatestReport(t *testing.T) {
 	t.Cleanup(tracker.Stop)
 	report := func(occupancy *string) string {
 		t.Helper()
-		loc := &LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: occupancy}
+		loc := &model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: occupancy}
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 		active := tracker.ActiveVehicles()
 		require.Len(t, active, 1)
@@ -178,7 +179,7 @@ func TestTracker_OccupancyStatusFollowsLatestReport(t *testing.T) {
 	assert.Empty(t, report(nil), "a report that does not say clears it")
 
 	// Update is how the tracker is seeded at startup.
-	tracker.Update(&LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: stringptr("FEW_SEATS_AVAILABLE")})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: stringptr("FEW_SEATS_AVAILABLE")})
 	byID := make(map[string]string)
 	for _, v := range tracker.ActiveVehicles() {
 		byID[v.VehicleID] = v.OccupancyStatus
@@ -245,7 +246,7 @@ func TestStore_OccupancyStatusRoundTrip(t *testing.T) {
 
 	save := func(vehicleID string, ts int64, occupancy *string) {
 		t.Helper()
-		require.NoError(t, store.SaveLocation(ctx, &LocationReport{
+		require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{
 			VehicleID: vehicleID, Latitude: 1, Longitude: 2, Timestamp: ts, DriverID: "7", OccupancyStatus: occupancy,
 		}))
 	}
@@ -257,7 +258,7 @@ func TestStore_OccupancyStatusRoundTrip(t *testing.T) {
 	onActiveTrips(t, store)
 	locs, err := store.GetRecentLocations(ctx, time.Now().Add(-5*time.Minute))
 	require.NoError(t, err)
-	byID := make(map[string]*LocationReport)
+	byID := make(map[string]*model.LocationReport)
 	for _, loc := range locs {
 		byID[loc.VehicleID] = loc
 	}
@@ -281,7 +282,7 @@ func TestStore_SaveLocation_RejectsUnknownOccupancyStatus(t *testing.T) {
 	t.Cleanup(func() { clearTripTestData(t, store) })
 	ctx := context.Background()
 
-	err := store.SaveLocation(ctx, &LocationReport{
+	err := store.SaveLocation(ctx, &model.LocationReport{
 		VehicleID: "bus-lower", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: stringptr("full"),
 	})
 	var pgErr *pgconn.PgError
@@ -304,7 +305,7 @@ func TestStore_SaveLocationHistory_KeepsOccupancyStatus(t *testing.T) {
 	userID := setupTripUser(t, store, "Offline Driver", "offline-occupancy@test.com", "bus-off", "Bus Off")
 	driverID := strconv.FormatInt(userID, 10)
 	ts := time.Now().Add(-time.Hour).Unix()
-	saved, err := store.SaveLocationHistory(ctx, userID, "bus-off", []*LocationReport{
+	saved, err := store.SaveLocationHistory(ctx, userID, "bus-off", []*model.LocationReport{
 		{VehicleID: "bus-off", DriverID: driverID, Latitude: 1, Longitude: 2, Timestamp: ts, OccupancyStatus: stringptr("STANDING_ROOM_ONLY")},
 		{VehicleID: "bus-off", DriverID: driverID, Latitude: 1, Longitude: 2, Timestamp: ts + 5},
 	})

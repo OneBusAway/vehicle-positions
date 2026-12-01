@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -91,7 +92,7 @@ type adminUI struct {
 	overview       overviewReports
 	stats          adminStatsStore
 	activeTrips    ActiveTripLister
-	trips          TripLister
+	trips          model.TripLister
 	tripEnder      TripByIDEnder
 	tripTrails     TripTrailStore
 	vehicles       VehicleManager
@@ -242,7 +243,7 @@ func (ui *adminUI) home(ctx context.Context) string {
 		slog.Error("admin home: count active vehicles", "error", err)
 		return "/admin/map"
 	}
-	drivers, err := ui.stats.CountActiveUsersByRole(ctx, roleDriver)
+	drivers, err := ui.stats.CountActiveUsersByRole(ctx, model.RoleDriver)
 	if err != nil {
 		slog.Error("admin home: count active drivers", "error", err)
 		return "/admin/map"
@@ -314,7 +315,7 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	// Successful authentication: legitimate logins aren't counted toward the
 	// brute-force budget (mirrors handleLogin in auth.go).
 	ui.loginLimiter.RecordSuccess(httpx.ClientIP(r, ui.cfg.trustProxy), email)
-	if !adminUIRole(user.Role) {
+	if !model.AdminUIRole(user.Role) {
 		ui.renderLogin(w, http.StatusForbidden, "Admin access required.", email, next)
 		return
 	}
@@ -703,7 +704,7 @@ func (ui *adminUI) renderVehicleForm(w http.ResponseWriter, r *http.Request, sta
 		"Title":       title,
 		"Page":        "vehicles",
 		"Form":        data,
-		"MaxIDLength": maxVehicleIDLength,
+		"MaxIDLength": model.MaxVehicleIDLength,
 	})
 }
 
@@ -930,7 +931,7 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	role := query.Get("role")
-	if !validUserRoleFilter(role) {
+	if !model.ValidUserRoleFilter(role) {
 		http.Error(w, "role must be driver, admin or viewer", http.StatusBadRequest)
 		return
 	}
@@ -950,19 +951,19 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	drivers, err := ui.stats.CountActiveUsersByRole(ctx, roleDriver)
+	drivers, err := ui.stats.CountActiveUsersByRole(ctx, model.RoleDriver)
 	if err != nil {
 		slog.Error("users: count active drivers", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	admins, err := ui.stats.CountActiveUsersByRole(ctx, roleAdmin)
+	admins, err := ui.stats.CountActiveUsersByRole(ctx, model.RoleAdmin)
 	if err != nil {
 		slog.Error("users: count active admins", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	viewers, err := ui.stats.CountActiveUsersByRole(ctx, roleViewer)
+	viewers, err := ui.stats.CountActiveUsersByRole(ctx, model.RoleViewer)
 	if err != nil {
 		slog.Error("users: count active viewers", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -1000,7 +1001,7 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	// Each choice of role flips only the role, so a search in progress
 	// survives it, and starts over at page 1.
 	roles := make([]roleLink, 0, 4)
-	for _, choice := range []struct{ role, label string }{{"", "Everyone"}, {roleDriver, "Drivers"}, {roleAdmin, "Admins"}, {roleViewer, "Viewers"}} {
+	for _, choice := range []struct{ role, label string }{{"", "Everyone"}, {model.RoleDriver, "Drivers"}, {model.RoleAdmin, "Admins"}, {model.RoleViewer, "Viewers"}} {
 		f := filter
 		f.Role = choice.role
 		roles = append(roles, roleLink{Label: choice.label, URL: usersPageURL(f, 1), Current: filter.Role == choice.role})
@@ -1088,15 +1089,9 @@ func (ui *adminUI) renderUserForm(w http.ResponseWriter, r *http.Request, status
 	})
 }
 
-// validTripStatus reports whether s is a valid trips status filter value,
-// shared by the trips JSON endpoint and the trips admin page.
-func validTripStatus(s string) bool {
-	return s == "" || s == "active" || s == "completed"
-}
-
 // userNewPage renders the blank create-user form.
 func (ui *adminUI) userNewPage(w http.ResponseWriter, r *http.Request) {
-	ui.renderUserForm(w, r, http.StatusOK, userFormData{Role: roleDriver})
+	ui.renderUserForm(w, r, http.StatusOK, userFormData{Role: model.RoleDriver})
 }
 
 // userCreate validates and saves a new user. A 422 re-renders the form with
@@ -1131,7 +1126,7 @@ func (ui *adminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "password"})
 		return
 	}
-	if !validUserRole(role) {
+	if !model.ValidUserRole(role) {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "role must be driver, admin or viewer", ErrorField: "role"})
 		return
 	}
@@ -1273,7 +1268,7 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email is not valid")
 		return
 	}
-	if !validUserRole(role) {
+	if !model.ValidUserRole(role) {
 		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "role", "role must be driver, admin or viewer")
 		return
 	}
@@ -1298,8 +1293,8 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	if current.Role == roleAdmin && current.Active && role != roleAdmin {
-		admins, err := ui.stats.CountActiveUsersByRole(r.Context(), roleAdmin)
+	if current.Role == model.RoleAdmin && current.Active && role != model.RoleAdmin {
+		admins, err := ui.stats.CountActiveUsersByRole(r.Context(), model.RoleAdmin)
 		if err != nil {
 			slog.Error("user update: count active admins", "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -1379,8 +1374,8 @@ func (ui *adminUI) setUserActive(w http.ResponseWriter, r *http.Request, active 
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
-		if target.Role == roleAdmin && target.Active {
-			admins, err := ui.stats.CountActiveUsersByRole(r.Context(), roleAdmin)
+		if target.Role == model.RoleAdmin && target.Active {
+			admins, err := ui.stats.CountActiveUsersByRole(r.Context(), model.RoleAdmin)
 			if err != nil {
 				slog.Error("user set active: count active admins", "error", err)
 				http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -1603,7 +1598,7 @@ func (ui *adminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	status := query.Get("status")
-	if !validTripStatus(status) {
+	if !model.ValidTripStatus(status) {
 		http.Error(w, "status must be active or completed", http.StatusBadRequest)
 		return
 	}
@@ -1612,7 +1607,7 @@ func (ui *adminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 
 	page := adminPageNumber(query)
 
-	filter := TripFilter{
+	filter := model.TripFilter{
 		Status:    status,
 		VehicleID: vehicleID,
 		Q:         q,

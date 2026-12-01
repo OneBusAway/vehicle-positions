@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -98,11 +99,11 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	// One driver per vehicle: the report limiter is keyed on the token's subject.
 	tokens := make(map[string]string)
 	for i, vehicleID := range []string{"bus-101", "bus-102", "bus-103"} {
-		token, err := generateJWT(&User{ID: int64(101 + i), Email: vehicleID + "@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+		token, err := generateJWT(&model.User{ID: int64(101 + i), Email: vehicleID + "@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 		require.NoError(t, err)
 		tokens[vehicleID] = token
 	}
-	postLocation := func(report LocationReport) {
+	postLocation := func(report model.LocationReport) {
 		body, err := json.Marshal(report)
 		require.NoError(t, err)
 		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/locations", bytes.NewReader(body))
@@ -143,19 +144,19 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		// A driver on a trip who says how full the vehicle is, a driver who
 		// knows only the route, and a vehicle that is not in service and sends
 		// no bearing or speed.
-		postLocation(LocationReport{
+		postLocation(model.LocationReport{
 			VehicleID: "bus-101", TripID: tb.ID, RouteID: tb.RouteID, StartDate: startDate,
 			Latitude: onTrip.Lat, Longitude: onTrip.Lon,
 			Bearing: float64ptr(tb.Shape.BearingAt(along + step)), Speed: float64ptr(feedSnapshotSpeed),
 			Timestamp: now.Unix(), OccupancyStatus: stringptr("FEW_SEATS_AVAILABLE"),
 		})
-		postLocation(LocationReport{
+		postLocation(model.LocationReport{
 			VehicleID: "bus-102", RouteID: t1.RouteID, StartDate: startDate,
 			Latitude: onRoute.Lat, Longitude: onRoute.Lon,
 			Bearing: float64ptr(t1.Shape.BearingAt(t1.Shape.Length/2 + along)), Speed: float64ptr(feedSnapshotSpeed),
 			Timestamp: now.Unix(),
 		})
-		postLocation(LocationReport{VehicleID: "bus-103", Latitude: parked.Lat, Longitude: parked.Lon, Timestamp: now.Unix()})
+		postLocation(model.LocationReport{VehicleID: "bus-103", Latitude: parked.Lat, Longitude: parked.Lon, Timestamp: now.Unix()})
 
 		var points []rider.Point
 		if round == 0 {

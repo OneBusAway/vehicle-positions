@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
@@ -915,7 +916,7 @@ func (s *heldReportStore) release(date string) {
 
 // ListTripsStartedBetween reads from the start of the day before the one
 // reported, which in the fixture's late summer is that day's local midnight.
-func (s *heldReportStore) ListTripsStartedBetween(ctx context.Context, from, _ time.Time) ([]TripSummary, error) {
+func (s *heldReportStore) ListTripsStartedBetween(ctx context.Context, from, _ time.Time) ([]model.TripSummary, error) {
 	date := from.In(s.loc).AddDate(0, 0, 1).Format(reportDateLayout)
 	s.mu.Lock()
 	s.read = append(s.read, date)
@@ -937,14 +938,14 @@ func (s *heldReportStore) ListTripsStartedBetween(ctx context.Context, from, _ t
 	}()
 	select {
 	case <-gate:
-		return make([]TripSummary, 0), nil
+		return make([]model.TripSummary, 0), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
 
-func (s *heldReportStore) ListTrails(context.Context, []int64) (map[int64][]LocationPoint, error) {
-	return make(map[int64][]LocationPoint), nil
+func (s *heldReportStore) ListTrails(context.Context, []int64) (map[int64][]model.LocationPoint, error) {
+	return make(map[int64][]model.LocationPoint), nil
 }
 
 // The held store keeps no days, so every day is worked out.
@@ -1126,7 +1127,7 @@ func waitingFor(r *serviceReporter, date string) int {
 	day, _ := time.Parse(reportDateLayout, date)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if read, ok := r.reading[day.Format(gtfsDateLayout)]; ok {
+	if read, ok := r.reading[day.Format(model.GtfsDateLayout)]; ok {
 		return read.waiting
 	}
 	return 0
@@ -1268,11 +1269,11 @@ func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
 	d8 := mustTrip(t, ix, "D8")
 	legs := straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(d8)
 	store := &fakeReportStore{
-		trips: []TripSummary{{
+		trips: []model.TripSummary{{
 			ID: 1, VehicleID: "bus-1", VehicleLabel: "Bus 1", DriverName: "Driver 1", RouteID: "R1",
 			GtfsTripID: "D8", StartTime: dayStart.Add(legs[0].at), Status: "completed",
 		}},
-		trails: map[int64][]LocationPoint{1: driveTrip(d8, dayStart, legs, nil)},
+		trails: map[int64][]model.LocationPoint{1: driveTrip(d8, dayStart, legs, nil)},
 	}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
 	r.now = func() time.Time { return time.Date(2026, 3, 10, 19, 0, 0, 0, time.UTC) }

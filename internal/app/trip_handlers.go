@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -104,19 +105,19 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) 
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id is required"})
 			return
 		}
-		if len(req.VehicleID) > maxVehicleIDLength {
+		if len(req.VehicleID) > model.MaxVehicleIDLength {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must be at most 50 characters"})
 			return
 		}
-		if !vehicleIDPattern.MatchString(req.VehicleID) {
+		if !model.VehicleIDPattern.MatchString(req.VehicleID) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores"})
 			return
 		}
-		if err := validateTripField("route_id", req.RouteID); err != nil {
+		if err := model.ValidateTripField("route_id", req.RouteID); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := validateTripField("gtfs_trip_id", req.GtfsTripID); err != nil {
+		if err := model.ValidateTripField("gtfs_trip_id", req.GtfsTripID); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}

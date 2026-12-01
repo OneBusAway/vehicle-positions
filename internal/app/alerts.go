@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -117,7 +118,7 @@ type alertEntry struct {
 	DurationSeconds int64     `json:"duration_seconds"`
 	// Trip is the trip running, or for a not-started alert the trip the
 	// vehicle ran last.
-	Trip TripSummary `json:"trip"`
+	Trip model.TripSummary `json:"trip"`
 	// NextTrip is the trip a not-started alert is about, nil for the others.
 	NextTrip *alertNextTrip `json:"next_trip,omitempty"`
 	// Ahead is the vehicle a bunched alert's vehicle is running behind, nil
@@ -192,7 +193,7 @@ const (
 // the vehicle STALENESS_THRESHOLD after its last report, so it can tell neither
 // whether a vehicle has moved nor how long one has been quiet.
 type alertWatcher struct {
-	trips    TripLister
+	trips    model.TripLister
 	settings alertSettings
 	// watchingSince is when the watcher started. It has seen no report from
 	// before then, so it counts a quiet vehicle from then at the earliest.
@@ -227,7 +228,7 @@ type alertWatcher struct {
 }
 
 // newAlertWatcher makes a watcher that reads the active trips from trips.
-func newAlertWatcher(trips TripLister, settings alertSettings) *alertWatcher {
+func newAlertWatcher(trips model.TripLister, settings alertSettings) *alertWatcher {
 	return &alertWatcher{
 		trips:         trips,
 		settings:      settings,
@@ -274,7 +275,7 @@ type bunchedSpell struct {
 
 // report adds a report the server accepted at at to what the alerts know of
 // its vehicle.
-func (w *alertWatcher) report(loc *LocationReport, at time.Time) {
+func (w *alertWatcher) report(loc *model.LocationReport, at time.Time) {
 	w.record(loc.VehicleID, rider.LatLon{Lat: loc.Latitude, Lon: loc.Longitude}, at)
 	w.recordRoute(loc, at)
 }
@@ -341,7 +342,7 @@ func stillSince(samples []positionSample) time.Time {
 // newest that could, as in record. A report near the shape starts the state
 // over for its own trip, so a vehicle that ends one trip off its route and
 // starts the next carries none of it over.
-func (w *alertWatcher) recordRoute(loc *LocationReport, at time.Time) {
+func (w *alertWatcher) recordRoute(loc *model.LocationReport, at time.Time) {
 	w.mu.Lock()
 	schedule := w.schedule
 	w.mu.Unlock()
@@ -375,7 +376,7 @@ func (w *alertWatcher) recordRoute(loc *LocationReport, at time.Time) {
 // when no schedule is loaded, the report names no trip or one the schedule
 // lacks, or the trip's shape was drawn through its stops, which cuts every
 // corner between them.
-func judgeReport(schedule func() *rider.Index, loc *LocationReport, limit float64) shapeSide {
+func judgeReport(schedule func() *rider.Index, loc *model.LocationReport, limit float64) shapeSide {
 	if schedule == nil {
 		return sideUnknown
 	}
@@ -416,7 +417,7 @@ func judgeDistance(distance, accuracy, limit float64) shapeSide {
 // alerts works out the alerts at now for active, which must be every active
 // trip, longest-running first. It also drops what it keeps of every vehicle
 // with no active trip, so a trip that has ended leaves nothing behind.
-func (w *alertWatcher) alerts(active []TripSummary, now time.Time) []alertEntry {
+func (w *alertWatcher) alerts(active []model.TripSummary, now time.Time) []alertEntry {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.lookForBunching(active, now)
@@ -451,7 +452,7 @@ func (w *alertWatcher) alerts(active []TripSummary, now time.Time) []alertEntry 
 // ended or not judged at all, loses its spell. The tracker is read under
 // w.mu, a copy of a few hundred vehicles, so two looks at once cannot leave
 // the spells as the older of them found them.
-func (w *alertWatcher) lookForBunching(active []TripSummary, now time.Time) {
+func (w *alertWatcher) lookForBunching(active []model.TripSummary, now time.Time) {
 	var found map[string]vehicleSpacing
 	if w.vehicles != nil && w.schedule != nil {
 		found = w.stops.bunched(w.schedule(), active, w.vehicles(), now, w.settings.quietAfter)
@@ -485,7 +486,7 @@ func sortAlerts(alerts []alertEntry) {
 // the one alert rather than changing kind when it has stood long enough.
 // Bunched comes last: a vehicle that is quiet, off route or not moving has
 // that to see to first.
-func (w *alertWatcher) alertFor(trip TripSummary, now time.Time) (alertEntry, bool) {
+func (w *alertWatcher) alertFor(trip model.TripSummary, now time.Time) (alertEntry, bool) {
 	samples := w.history[trip.VehicleID]
 	// Samples from before the trip started belong to the vehicle's last trip.
 	first := sort.Search(len(samples), func(i int) bool { return !samples[i].at.Before(trip.StartTime) })
@@ -536,7 +537,7 @@ func (w *alertWatcher) alertFor(trip TripSummary, now time.Time) (alertEntry, bo
 // lasted bunchedAfter. As for a stop, only reported time counts: the spell
 // lasts from its first look to its latest, each timed by the reports it
 // was measured from.
-func (w *alertWatcher) bunchedAlert(trip TripSummary, now time.Time) (alertEntry, bool) {
+func (w *alertWatcher) bunchedAlert(trip model.TripSummary, now time.Time) (alertEntry, bool) {
 	spell, ok := w.bunched[trip.VehicleID]
 	if !ok || spell.latest.at.Sub(spell.since) < w.settings.bunchedAfter {
 		return alertEntry{}, false
@@ -551,7 +552,7 @@ func (w *alertWatcher) bunchedAlert(trip TripSummary, now time.Time) (alertEntry
 	return alert, true
 }
 
-func newAlert(kind string, since time.Time, trip TripSummary, now time.Time) alertEntry {
+func newAlert(kind string, since time.Time, trip model.TripSummary, now time.Time) alertEntry {
 	return alertEntry{
 		Kind:            kind,
 		Since:           since.UTC(),
@@ -564,7 +565,7 @@ func newAlert(kind string, since time.Time, trip TripSummary, now time.Time) ale
 func (w *alertWatcher) list(ctx context.Context, now time.Time) ([]alertEntry, error) {
 	// Every active trip in one read: idx_trips_one_active_per_vehicle allows
 	// at most one per vehicle, so the fleet bounds the list.
-	active, err := w.trips.ListTrips(ctx, TripFilter{Status: "active", Limit: math.MaxInt32})
+	active, err := w.trips.ListTrips(ctx, model.TripFilter{Status: "active", Limit: math.MaxInt32})
 	if err != nil {
 		return nil, fmt.Errorf("list active trips: %w", err)
 	}
@@ -598,7 +599,7 @@ func (w *alertWatcher) list(ctx context.Context, now time.Time) ([]alertEntry, e
 // Only a vehicle that has run a trip on a block today can raise one, so in a
 // pilot where few vehicles carry the app, the blocks nobody is working stay
 // quiet.
-func (w *alertWatcher) notStarted(active, recent []TripSummary, now time.Time) []alertEntry {
+func (w *alertWatcher) notStarted(active, recent []model.TripSummary, now time.Time) []alertEntry {
 	w.mu.Lock()
 	schedule := w.schedule
 	w.mu.Unlock()
@@ -616,10 +617,10 @@ func (w *alertWatcher) notStarted(active, recent []TripSummary, now time.Time) [
 	}
 	type blockDay struct{ block, serviceDate string }
 	type blockRun struct {
-		trip TripSummary
+		trip model.TripSummary
 		info *rider.TripInfo
 	}
-	latestOfVehicle := make(map[string]TripSummary)
+	latestOfVehicle := make(map[string]model.TripSummary)
 	latestOfBlock := make(map[blockDay]blockRun)
 	for _, trip := range recent {
 		if latest, ok := latestOfVehicle[trip.VehicleID]; !ok || trip.StartTime.After(latest.StartTime) {
@@ -711,11 +712,11 @@ func arrives(trip *rider.TripInfo) time.Duration {
 // being handled: the report did happen, and the watcher only uses it while the
 // vehicle has an active trip.
 type alertFeed struct {
-	LocationStore
+	model.LocationStore
 	alerts *alertWatcher
 }
 
-func (f alertFeed) SaveLocation(ctx context.Context, loc *LocationReport) error {
+func (f alertFeed) SaveLocation(ctx context.Context, loc *model.LocationReport) error {
 	if err := f.LocationStore.SaveLocation(ctx, loc); err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -166,7 +167,7 @@ func TestShell_GlideOnlyOnTheLiveMap(t *testing.T) {
 func TestShell_Pulse(t *testing.T) {
 	now := time.Now()
 	report := func(ui *adminUI, id string) {
-		ui.tracker.Update(&LocationReport{VehicleID: id, TripID: "g1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
+		ui.tracker.Update(&model.LocationReport{VehicleID: id, TripID: "g1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
 	}
 
 	t.Run("reporting and quiet", func(t *testing.T) {
@@ -219,7 +220,7 @@ func TestShell_AccountMenu(t *testing.T) {
 	t.Run("name and email from the user's row", func(t *testing.T) {
 		ui, mux := newShellMux(t)
 		// cookieFor signs in user 9.
-		wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Wanjiru Kamau<b>x</b>", Email: "wanjiru@agency.example", Role: roleAdmin, Active: true}), newFakeAssignmentStore())
+		wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Wanjiru Kamau<b>x</b>", Email: "wanjiru@agency.example", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 
 		body := getAdminPage(t, mux, "/admin/vehicles")
 
@@ -308,7 +309,7 @@ func TestFlashMessages_WarnOnlyWhatDidNotGoThrough(t *testing.T) {
 
 func TestMorePage(t *testing.T) {
 	ui, mux := newShellMux(t)
-	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: roleAdmin, Active: true}), newFakeAssignmentStore())
+	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 
 	body := getAdminPage(t, mux, "/admin/more")
 
@@ -329,7 +330,7 @@ func TestMorePage(t *testing.T) {
 // Sign out too, so the button it looks for must be the one the header draws.
 func TestAccountMenuWithoutPopovers(t *testing.T) {
 	ui, mux := newShellMux(t)
-	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: roleAdmin, Active: true}), newFakeAssignmentStore())
+	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 
 	body := getAdminPage(t, mux, "/admin/more")
 	require.Contains(t, body, `<button class="avatar" type="button" popovertarget="account" aria-label="Account">`)
@@ -361,7 +362,7 @@ func TestFleetNow_AgreesWithTheOverview(t *testing.T) {
 	in := overviewTestInput(t, ix)
 	ui := newTestAdminUI(t)
 	for _, v := range in.tracked {
-		ui.tracker.Update(&LocationReport{VehicleID: v.VehicleID, Timestamp: time.Now().Unix()})
+		ui.tracker.Update(&model.LocationReport{VehicleID: v.VehicleID, Timestamp: time.Now().Unix()})
 	}
 
 	bar := ui.fleetNow(in.alerts)

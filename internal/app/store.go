@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 	"github.com/golang-migrate/migrate/v4"
@@ -148,7 +149,7 @@ var ErrTripMismatch = errors.New("trip_id or route_id does not match the driver'
 // report is authorized it sets loc.VehicleLabel and loc.TripStartedAt from the
 // vehicle and trip rows it has just read, which is how they reach the feed
 // without a query per feed request.
-func (s *Store) AuthorizeLocation(ctx context.Context, loc *LocationReport) error {
+func (s *Store) AuthorizeLocation(ctx context.Context, loc *model.LocationReport) error {
 	userID, err := strconv.ParseInt(loc.DriverID, 10, 64)
 	if err != nil {
 		return ErrNotAssigned
@@ -182,7 +183,7 @@ func (s *Store) AuthorizeLocation(ctx context.Context, loc *LocationReport) erro
 // SaveLocation inserts a location point, and the vehicle's row first if it has
 // none, in a single transaction. A vehicle that has a row is only read, not
 // rewritten by every report.
-func (s *Store) SaveLocation(ctx context.Context, loc *LocationReport) error {
+func (s *Store) SaveLocation(ctx context.Context, loc *model.LocationReport) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -224,7 +225,7 @@ func (s *Store) SaveLocation(ctx context.Context, loc *LocationReport) error {
 // returns how many it stored: a fix already stored, from an upload retried
 // after its reply was lost, is not stored twice. The foreign key of the
 // assignment, or of the trip, guarantees the vehicle exists, so none is created.
-func (s *Store) SaveLocationHistory(ctx context.Context, userID int64, vehicleID string, points []*LocationReport) (int, error) {
+func (s *Store) SaveLocationHistory(ctx context.Context, userID int64, vehicleID string, points []*model.LocationReport) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin tx: %w", err)
@@ -272,27 +273,27 @@ func (s *Store) SaveLocationHistory(ctx context.Context, userID int64, vehicleID
 }
 
 // ownTripPoints is the points taken while the driver ran a trip on the vehicle,
-// give or take maxTimestampSkew, as the phone's clock may differ from this one,
+// give or take model.MaxTimestampSkew, as the phone's clock may differ from this one,
 // which times the trips. They are the driver's to save whoever the vehicle has
 // been assigned to since.
-func ownTripPoints(ctx context.Context, q *db.Queries, userID int64, vehicleID string, points []*LocationReport) ([]*LocationReport, error) {
+func ownTripPoints(ctx context.Context, q *db.Queries, userID int64, vehicleID string, points []*model.LocationReport) ([]*model.LocationReport, error) {
 	if len(points) == 0 {
 		return nil, nil
 	}
-	first := slices.MinFunc(points, func(a, b *LocationReport) int { return cmp.Compare(a.Timestamp, b.Timestamp) })
+	first := slices.MinFunc(points, func(a, b *model.LocationReport) int { return cmp.Compare(a.Timestamp, b.Timestamp) })
 	spans, err := q.ListTripSpans(ctx, db.ListTripSpansParams{
 		UserID: userID, VehicleID: vehicleID,
-		EndedSince: pgtype.Timestamptz{Time: time.Unix(first.Timestamp, 0).Add(-maxTimestampSkew), Valid: true},
+		EndedSince: pgtype.Timestamptz{Time: time.Unix(first.Timestamp, 0).Add(-model.MaxTimestampSkew), Valid: true},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list trip spans: %w", err)
 	}
-	own := make([]*LocationReport, 0, len(points))
+	own := make([]*model.LocationReport, 0, len(points))
 	for _, p := range points {
 		at := time.Unix(p.Timestamp, 0)
 		if slices.ContainsFunc(spans, func(s db.ListTripSpansRow) bool {
-			return !at.Before(s.StartTime.Time.Add(-maxTimestampSkew)) &&
-				(!s.EndTime.Valid || !at.After(s.EndTime.Time.Add(maxTimestampSkew)))
+			return !at.Before(s.StartTime.Time.Add(-model.MaxTimestampSkew)) &&
+				(!s.EndTime.Valid || !at.After(s.EndTime.Time.Add(model.MaxTimestampSkew)))
 		}) {
 			own = append(own, p)
 		}
@@ -305,15 +306,15 @@ func ownTripPoints(ctx context.Context, q *db.Queries, userID int64, vehicleID s
 // start_date included: the tracker is seeded from these rows at startup, and a
 // report that came back without them would publish a narrower TripDescriptor
 // than the driver sent — or, for a driver who named only a route, none at all.
-func (s *Store) GetRecentLocations(ctx context.Context, cutoff time.Time) ([]*LocationReport, error) {
+func (s *Store) GetRecentLocations(ctx context.Context, cutoff time.Time) ([]*model.LocationReport, error) {
 	rows, err := s.queries.GetRecentLocations(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
 	if err != nil {
 		return nil, fmt.Errorf("query recent locations: %w", err)
 	}
 
-	locations := make([]*LocationReport, 0, len(rows))
+	locations := make([]*model.LocationReport, 0, len(rows))
 	for _, row := range rows {
-		loc := &LocationReport{
+		loc := &model.LocationReport{
 			VehicleID:    row.VehicleID,
 			TripID:       row.TripID,
 			RouteID:      row.RouteID,

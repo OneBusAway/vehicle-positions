@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 type createAPIKeyRequest struct {
@@ -24,7 +25,7 @@ func (r *createAPIKeyRequest) validate() error {
 	if r.Name == "" {
 		return errors.New("name is required")
 	}
-	if err := validateStorable("name", r.Name); err != nil {
+	if err := model.ValidateStorable("name", r.Name); err != nil {
 		return err
 	}
 	if utf8.RuneCountInString(r.Name) > httpx.MaxFieldLength {
@@ -36,7 +37,7 @@ func (r *createAPIKeyRequest) validate() error {
 // createAPIKeyResponse is the only response carrying the raw key. It is shown
 // once here and cannot be recovered later, since only its hash is stored.
 type createAPIKeyResponse struct {
-	APIKey
+	model.APIKey
 	Key string `json:"key"`
 }
 
@@ -44,7 +45,7 @@ type createAPIKeyResponse struct {
 // and the admin page both make keys through it, so a key is generated, hashed
 // and logged the same way whichever one an admin uses. The raw key is returned
 // for the caller to show once: it is not stored, and it is not logged here.
-func issueAPIKey(ctx context.Context, store APIKeyManager, name string) (*APIKey, string, error) {
+func issueAPIKey(ctx context.Context, store APIKeyManager, name string) (*model.APIKey, string, error) {
 	rawKey, err := generateAPIKey()
 	if err != nil {
 		return nil, "", err
@@ -61,9 +62,9 @@ func issueAPIKey(ctx context.Context, store APIKeyManager, name string) (*APIKey
 
 // apiKeyListResponse is one page of GET /api/v1/admin/api-keys.
 type apiKeyListResponse struct {
-	Count   int      `json:"count"`
-	HasMore bool     `json:"has_more"`
-	APIKeys []APIKey `json:"api_keys"`
+	Count   int            `json:"count"`
+	HasMore bool           `json:"has_more"`
+	APIKeys []model.APIKey `json:"api_keys"`
 }
 
 // handleListAPIKeys returns one page of keys, newest first, bounded by the

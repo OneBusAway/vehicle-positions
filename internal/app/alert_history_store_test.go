@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,12 +14,12 @@ import (
 
 // startAlertTrip starts a trip on bus-trip-1, "Bus 1", on route R1 and GTFS
 // trip T1. The trips, and with them their alerts, go when the test ends.
-func startAlertTrip(t *testing.T, store *Store) TripSummary {
+func startAlertTrip(t *testing.T, store *Store) model.TripSummary {
 	t.Helper()
 	userID := setupTripTestData(t, store)
 	trip, err := store.StartTrip(context.Background(), userID, "bus-trip-1", "R1", "T1")
 	require.NoError(t, err)
-	return TripSummary{ID: trip.ID, VehicleID: "bus-trip-1", VehicleLabel: "Bus 1", RouteID: "R1", GtfsTripID: "T1", StartTime: trip.StartTime}
+	return model.TripSummary{ID: trip.ID, VehicleID: "bus-trip-1", VehicleLabel: "Bus 1", RouteID: "R1", GtfsTripID: "T1", StartTime: trip.StartTime}
 }
 
 // historyRow is a row of alert_history as the tests read it back.

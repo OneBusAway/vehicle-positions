@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -140,20 +141,16 @@ func adminClaimsFromCookie(r *http.Request, secret []byte, checker TokenChecker)
 		slog.Warn("admin session: rejected revoked token", "sub", claims["sub"], "path", r.URL.Path)
 		return nil, false
 	}
-	if role, _ := claims["role"].(string); !adminUIRole(role) {
+	if role, _ := claims["role"].(string); !model.AdminUIRole(role) {
 		return nil, false
 	}
 	return claims, true
 }
 
-// adminUIRole reports whether role may sign in to the admin UI: an admin, or
-// a viewer, who may read every page the admin may (adminGateAllows).
-func adminUIRole(role string) bool { return adminGateAllows(role, http.MethodGet) }
-
 // requireAdminPage guards HTML admin pages: unauthenticated or non-admin
 // visitors are redirected to the login page (303) rather than given JSON. A
 // viewer sees every page and is refused every form post, with the same rule
-// requireAdmin applies to the JSON API (adminGateAllows); the refusal is a
+// requireAdmin applies to the JSON API (model.AdminGateAllows); the refusal is a
 // bare 403, which errorPages turns into the page that says why.
 // Like requireAdmin, it names the admin as the actor of any change the
 // request makes, for the audit log.
@@ -165,7 +162,7 @@ func requireAdminPage(secret []byte, checker TokenChecker, trustProxy bool) func
 				http.Redirect(w, r, loginURL(r), http.StatusSeeOther)
 				return
 			}
-			if role, _ := claims["role"].(string); !adminGateAllows(role, r.Method) {
+			if role, _ := claims["role"].(string); !model.AdminGateAllows(role, r.Method) {
 				slog.Warn("admin session: refused a change from a viewer",
 					"sub", claims["sub"], "method", r.Method, "path", r.URL.Path)
 				http.Error(w, "a viewer account cannot change anything", http.StatusForbidden)

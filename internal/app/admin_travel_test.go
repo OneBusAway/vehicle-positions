@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,13 +65,13 @@ func TestTravel_ARowAndItsPageMarkTheSameThing(t *testing.T) {
 		VehicleResponse{ID: "bus-2", Label: "Bus Two", Active: true},
 	))
 	wireFakeUserStore(ui, newFakeUserStore(
-		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: roleAdmin, Active: true},
-		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: roleDriver, Active: true},
+		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
+		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
 	), newFakeAssignmentStore())
 	reporter, _, ix := newFixtureReporter(t, reportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	ui.reports = reporter
-	ui.trips = &fakeTripLister{trips: []TripSummary{
+	ui.trips = &fakeTripLister{trips: []model.TripSummary{
 		{ID: trip.ID, VehicleLabel: "Bus 8", RouteID: trip.RouteID, GtfsTripID: trip.GtfsTripID, StartTime: trip.StartTime, Status: "active"},
 		{ID: trip.ID + 1, VehicleLabel: "Bus 9", RouteID: trip.RouteID, GtfsTripID: trip.GtfsTripID, StartTime: trip.StartTime.Add(time.Hour), Status: "active"},
 	}}

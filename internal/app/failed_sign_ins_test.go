@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -128,8 +129,8 @@ func closed(ch <-chan struct{}) func() bool {
 }
 
 var (
-	failingAdmin  = &User{ID: 9, Role: roleAdmin}
-	failingViewer = &User{ID: 10, Role: roleViewer}
+	failingAdmin  = &model.User{ID: 9, Role: model.RoleAdmin}
+	failingViewer = &model.User{ID: 10, Role: model.RoleViewer}
 )
 
 // TestFailedSignIns_FirstAtOnceThenCounted: the first failure has a row
@@ -211,8 +212,8 @@ func TestFailedSignIns_CountedApart(t *testing.T) {
 
 func TestFailedSignIns_DriversAreNotRecorded(t *testing.T) {
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	for _, role := range []string{roleDriver, roleRider, ""} {
-		h.NoteFailedSignIn(&User{ID: 11, Role: role}, "198.51.100.9", auditViaAPI)
+	for _, role := range []string{model.RoleDriver, model.RoleRider, ""} {
+		h.NoteFailedSignIn(&model.User{ID: 11, Role: role}, "198.51.100.9", auditViaAPI)
 	}
 	h.Stop()
 	assert.Empty(t, h.store.recorded())
@@ -397,45 +398,45 @@ var signInWays = []struct {
 // failingUsers is a UserFetcher that can't look anyone up.
 type failingUsers struct{ fakeUserFetcher }
 
-func (failingUsers) GetUserByEmail(context.Context, string) (*User, error) {
+func (failingUsers) GetUserByEmail(context.Context, string) (*model.User, error) {
 	return nil, errors.New("connection refused")
 }
 
 // TestFailedSignIns_WhichAreRecorded tries each kind of sign-in that can fail,
 // both ways in, through the real recorder.
 func TestFailedSignIns_WhichAreRecorded(t *testing.T) {
-	deactivated := func(role string) *User {
+	deactivated := func(role string) *model.User {
 		u := sessionAccount(t, role)
 		u.Active = false
 		return u
 	}
-	unreadable := sessionAccount(t, roleAdmin)
+	unreadable := sessionAccount(t, model.RoleAdmin)
 	unreadable.PasswordHash = "not a hash"
 	tests := []struct {
 		name     string
-		user     *User
+		user     *model.User
 		email    string
 		password string
 		tries    int
 		want     []int // the attempts in each row
 	}{
-		{"an admin's wrong password", sessionAccount(t, roleAdmin), "admin@test.com", "nope", 1, []int{1}},
-		{"a viewer's wrong password", sessionAccount(t, roleViewer), "viewer@test.com", "nope", 1, []int{1}},
-		{"a deactivated admin's right password", deactivated(roleAdmin), "admin@test.com", sessionPassword, 1, []int{1}},
-		{"a deactivated viewer's wrong password", deactivated(roleViewer), "viewer@test.com", "nope", 1, []int{1}},
-		{"an unknown email", sessionAccount(t, roleAdmin), "ghost@test.com", "nope", 1, []int{}},
-		{"a driver's wrong password", sessionAccount(t, roleDriver), "driver@test.com", "nope", 1, []int{}},
-		{"a deactivated driver", deactivated(roleDriver), "driver@test.com", sessionPassword, 1, []int{}},
-		{"the right password", sessionAccount(t, roleAdmin), "admin@test.com", sessionPassword, 1, []int{}},
-		{"a driver's right password", sessionAccount(t, roleDriver), "driver@test.com", sessionPassword, 1, []int{}},
+		{"an admin's wrong password", sessionAccount(t, model.RoleAdmin), "admin@test.com", "nope", 1, []int{1}},
+		{"a viewer's wrong password", sessionAccount(t, model.RoleViewer), "viewer@test.com", "nope", 1, []int{1}},
+		{"a deactivated admin's right password", deactivated(model.RoleAdmin), "admin@test.com", sessionPassword, 1, []int{1}},
+		{"a deactivated viewer's wrong password", deactivated(model.RoleViewer), "viewer@test.com", "nope", 1, []int{1}},
+		{"an unknown email", sessionAccount(t, model.RoleAdmin), "ghost@test.com", "nope", 1, []int{}},
+		{"a driver's wrong password", sessionAccount(t, model.RoleDriver), "driver@test.com", "nope", 1, []int{}},
+		{"a deactivated driver", deactivated(model.RoleDriver), "driver@test.com", sessionPassword, 1, []int{}},
+		{"the right password", sessionAccount(t, model.RoleAdmin), "admin@test.com", sessionPassword, 1, []int{}},
+		{"a driver's right password", sessionAccount(t, model.RoleDriver), "driver@test.com", sessionPassword, 1, []int{}},
 		{"a hash that can't be read", unreadable, "admin@test.com", sessionPassword, 1, []int{}},
-		{"tries past the limit", sessionAccount(t, roleAdmin), "admin@test.com", "nope", loginEmailLimit + 3, []int{1, loginEmailLimit - 1}},
+		{"tries past the limit", sessionAccount(t, model.RoleAdmin), "admin@test.com", "nope", loginEmailLimit + 3, []int{1, loginEmailLimit - 1}},
 	}
 	for _, way := range signInWays {
 		for _, tc := range tests {
 			t.Run(way.name+": "+tc.name, func(t *testing.T) {
 				h := newRecorderHarness(t, &fakeFailedSignInStore{})
-				users := &fakeUserFetcher{users: map[string]*User{tc.user.Email: tc.user}}
+				users := &fakeUserFetcher{users: map[string]*model.User{tc.user.Email: tc.user}}
 
 				codes := way.try(t, users, h, tc.tries, tc.email, tc.password)
 
@@ -471,8 +472,8 @@ func TestFailedSignIns_AnswerDoesNotWaitForTheRow(t *testing.T) {
 		t.Run(way.name, func(t *testing.T) {
 			store := &fakeFailedSignInStore{hold: make(chan struct{})}
 			h := newRecorderHarness(t, store)
-			user := sessionAccount(t, roleAdmin)
-			users := &fakeUserFetcher{users: map[string]*User{user.Email: user}}
+			user := sessionAccount(t, model.RoleAdmin)
+			users := &fakeUserFetcher{users: map[string]*model.User{user.Email: user}}
 
 			answered := make(chan []int, 1)
 			go func() { answered <- way.try(t, users, h, 3, user.Email, "nope") }()
@@ -507,7 +508,7 @@ func TestAuditPage_FailedSignInRows(t *testing.T) {
 		},
 		{
 			ID: 1, At: at, ObjectType: auditUser, ObjectID: "5", Action: auditCreate,
-			After: fieldsJSON(t, userAudit{Name: "Administrator", Email: "boot@example.org", Role: roleAdmin, Active: true}),
+			After: fieldsJSON(t, userAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
 		},
 	}}
 	mux := newAuditMux(t, log)
@@ -521,7 +522,7 @@ func TestAuditPage_FailedSignInRows(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(body, `<span class="muted">Through</span> Admin site`))
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/audit", nil)
-	req.AddCookie(cookieFor(t, roleViewer))
+	req.AddCookie(cookieFor(t, model.RoleViewer))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -558,9 +559,9 @@ func TestStore_RecordFailedSignIns(t *testing.T) {
 func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
-	admin, err := store.CreateUser(ctx, "Ana Diaz", "aud-ana@example.org", sessionPassword, roleAdmin)
+	admin, err := store.CreateUser(ctx, "Ana Diaz", "aud-ana@example.org", sessionPassword, model.RoleAdmin)
 	require.NoError(t, err)
-	_, err = store.CreateUser(ctx, "Dee Driver", "aud-dee@example.org", sessionPassword, roleDriver)
+	_, err = store.CreateUser(ctx, "Dee Driver", "aud-dee@example.org", sessionPassword, model.RoleDriver)
 	require.NoError(t, err)
 
 	tracker := NewTracker(5 * time.Minute)
@@ -623,7 +624,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	require.NoError(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log a WHERE a::text ILIKE '%Tr0ub4dor%'`).Scan(&kept))
 	assert.Zero(t, kept, "nothing typed is kept")
 
-	session, err := generateJWT(&User{ID: admin.ID, Email: admin.Email, Role: roleAdmin}, testSecret, sessionLifetime)
+	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 	read := func(path string) string {
 		t.Helper()

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -339,7 +340,7 @@ func TestHealthPage_ServedPageAgreesWithTheAPI(t *testing.T) {
 	page := w.Body.String()
 	assert.Contains(t, page, "<title>Feed health")
 
-	adminToken, err := generateJWT(&User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)

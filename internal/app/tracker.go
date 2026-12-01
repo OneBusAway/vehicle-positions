@@ -3,6 +3,8 @@ package app
 import (
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 // VehicleState holds the latest known position of a vehicle.
@@ -134,7 +136,7 @@ func (t *Tracker) SetTripLocator(l *tripLocator) {
 // Update stores or replaces the latest position for a vehicle. It names no
 // stop: it is how the tracker is seeded at startup, and a seeded vehicle is
 // placed on its trip by its next report.
-func (t *Tracker) Update(loc *LocationReport) {
+func (t *Tracker) Update(loc *model.LocationReport) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.update(loc, tripPlace{})
@@ -148,7 +150,7 @@ func (t *Tracker) Update(loc *LocationReport) {
 // removed before authorizedAt and reactivated since is updated as usual. A
 // report older than the vehicle's current one is dropped, since it would move
 // the vehicle back. It reports false only when a Remove won.
-func (t *Tracker) UpdateAuthorized(loc *LocationReport, authorizedAt time.Time) bool {
+func (t *Tracker) UpdateAuthorized(loc *model.LocationReport, authorizedAt time.Time) bool {
 	place := t.place(loc)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -168,7 +170,7 @@ func (t *Tracker) UpdateAuthorized(loc *LocationReport, authorizedAt time.Time) 
 // place is where loc puts its vehicle on its trip. Only the hint is read under
 // the lock: the projection is a pass over every segment of the shape, and the
 // feed reads the tracker on every request.
-func (t *Tracker) place(loc *LocationReport) tripPlace {
+func (t *Tracker) place(loc *model.LocationReport) tripPlace {
 	t.mu.RLock()
 	locator := t.locator
 	hint := t.hint(loc)
@@ -197,7 +199,7 @@ func (t *Tracker) MarkTripStarted(vehicleID string) {
 // place: a vehicle seeded at startup or back from going stale may be anywhere
 // along its trip, and assuming the start would put one on the return leg of
 // an out-and-back on the outbound pass beside it.
-func (t *Tracker) hint(loc *LocationReport) *float64 {
+func (t *Tracker) hint(loc *model.LocationReport) *float64 {
 	// Checked here as well as by cleanup, which runs only once every maxAge.
 	if at, ok := t.tripStarted[loc.VehicleID]; ok && at.After(time.Now().Add(-t.maxAge)) {
 		start := 0.0
@@ -227,7 +229,7 @@ func copyOf[T any](p *T) *T {
 
 // update is Update with t.mu already held, recording place as the vehicle's
 // place on its trip.
-func (t *Tracker) update(loc *LocationReport, place tripPlace) {
+func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 	t.seen[loc.VehicleID] = struct{}{}
 	delete(t.tripStarted, loc.VehicleID)
 
