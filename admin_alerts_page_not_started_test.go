@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // TestAlertsPage_NotStarted shows a not-started alert as the Alerts page and

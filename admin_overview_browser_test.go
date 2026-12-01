@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // onTimeTile is how the Overview's On time today tile reads in the browser.

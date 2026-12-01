@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 const (
@@ -34,7 +34,7 @@ const (
 // local run). It is skipped unless FEED_SNAPSHOT_DIR is set, because the
 // rounds are rateInterval apart.
 //
-// gtfs.zip is rider/testdata/fixture.zip with TB added, timed around now
+// gtfs.zip is internal/rider/testdata/fixture.zip with TB added, timed around now
 // (nowFixture), which bus-101 drives. The fixture's own trips would have it
 // hours off its timetable at most times of day, and the trip updates feed
 // leaves out a vehicle that far off (maxScheduleDeviation). TB leaves ST2's

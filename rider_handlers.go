@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/google/uuid"
 )
 

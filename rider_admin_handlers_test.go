@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 func TestRiderAdminStatus_Disabled(t *testing.T) {
@@ -90,7 +90,7 @@ func TestRiderAdminRides(t *testing.T) {
 // newHandler: a viewer may open both, so neither may carry what the feeds'
 // addresses sign in with. An admin gets the same addresses.
 func TestRiderStatus_LeavesOutFeedCredentials(t *testing.T) {
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	ix, err := rider.IndexFromBytes(body, "https://agency:gtfs-password@gtfs.example/static/feed.zip?api_key=gtfs-key", time.Now())
 	require.NoError(t, err)

@@ -17,7 +17,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // appStore is the combined store interface required by newMux and newHandler.

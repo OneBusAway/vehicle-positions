@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
-	"github.com/OneBusAway/vehicle-positions/rider"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

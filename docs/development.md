@@ -45,7 +45,7 @@ From the repository root:
    ones.
 
    No feed to hand? The [local server run](#local-server-run-without-docker-server-container)
-   below uses the repo's test feed, `rider/testdata/fixture.zip`, instead.
+   below uses the repo's test feed, `internal/rider/testdata/fixture.zip`, instead.
 
 2. Verify server health:
 
@@ -88,7 +88,7 @@ You can run Postgres in Docker and run the Go server directly:
    export PORT=8080
    export DATABASE_URL='postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable'
    export JWT_SECRET=$(openssl rand -hex 32)   # required; the server exits without 32+ bytes
-   export GTFS_STATIC_URL=rider/testdata/fixture.zip   # required; the repo's test feed, or your agency's zip
+   export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip   # required; the repo's test feed, or your agency's zip
    export STALENESS_THRESHOLD=5m
    export FEED_AUTH_ENABLED=false   # true requires an X-API-Key on the GTFS-RT feed
                                     # only true/false/1/0 parse; anything else exits at startup
@@ -280,7 +280,7 @@ against both feeds on every pull request that touches Go code
 need JDK 17, Maven and `jq`; no database or Docker.
 
 1. Write the feed snapshots. `TestWriteFeedSnapshots` runs the server's real
-   routes in-process with the test feed `rider/testdata/fixture.zip` loaded,
+   routes in-process with the test feed `internal/rider/testdata/fixture.zip` loaded,
    plus one trip timed around the time the test runs, so the driver on it is
    minutes off the timetable rather than the hours the fixture's own trips
    would give; its middle stop has no times, as between timepoints in many
@@ -422,7 +422,7 @@ entities back out of `/gtfs-rt/vehicle-positions?source=rider`. See
 [`README.md`](../README.md#rider-mode-crowdsourced-positions) for the full
 configuration reference.
 
-The run below uses the committed test feed, `rider/testdata/fixture.zip`,
+The run below uses the committed test feed, `internal/rider/testdata/fixture.zip`,
 whose trip `T1` is a 1001 m straight line scheduled 08:00-08:10 on weekdays.
 Two settings make it runnable at any hour:
 
@@ -454,7 +454,7 @@ export PORT=18080
 export DATABASE_URL='postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable'
 export JWT_SECRET=$(openssl rand -hex 32)
 export ADMIN_BOOTSTRAP_EMAIL=admin@test.com ADMIN_BOOTSTRAP_PASSWORD=$(openssl rand -hex 16)
-export RIDER_MODE_ENABLED=true GTFS_STATIC_URL=rider/testdata/fixture.zip
+export RIDER_MODE_ENABLED=true GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
 export RIDER_SCHEDULE_EARLY=24h RIDER_SCHEDULE_LATE=24h
 export STALENESS_THRESHOLD=30s
 docker compose up -d db
@@ -486,7 +486,7 @@ TOKEN=$(curl -s -X POST localhost:18080/api/v1/auth/login \
 
 ```bash
 go run ./cmd/ridersim -url http://localhost:18080 \
-  -gtfs rider/testdata/fixture.zip -trip T1 \
+  -gtfs internal/rider/testdata/fixture.zip -trip T1 \
   -interval 1s -speed 10 -expect-end arrived
 ```
 
@@ -538,7 +538,7 @@ consecutive non-matching points reject the ride, so this ends in about 10 s:
 
 ```bash
 go run ./cmd/ridersim -url http://localhost:18080 \
-  -gtfs rider/testdata/fixture.zip -trip T1 \
+  -gtfs internal/rider/testdata/fixture.zip -trip T1 \
   -interval 1s -speed 10 -offroute-after 5s -expect-end off_route
 # T1/c75ec0df: state=rejected ... off_route_streak=5
 # T1/c75ec0df: server ended the ride: off_route
@@ -561,7 +561,7 @@ be empty.
 | Flag | Default | Meaning |
 |---|---|---|
 | `-url` | `http://localhost:8080` | Server base URL |
-| `-gtfs` | `rider/testdata/fixture.zip` | GTFS static zip path or URL |
+| `-gtfs` | `internal/rider/testdata/fixture.zip` | GTFS static zip path or URL |
 | `-trip` | — | Trip id to simulate; repeat for more than one |
 | `-random` | `0` | Extra trips picked at random from those running that day |
 | `-start-date` | today | Service date, `YYYYMMDD`, in the feed's timezone |
@@ -660,7 +660,7 @@ curl http://localhost:8080/api/v1/admin/status
 
 ### Browse the GTFS catalog
 
-With `GTFS_STATIC_URL=rider/testdata/fixture.zip` and a driver token in `$TOKEN`:
+With `GTFS_STATIC_URL=internal/rider/testdata/fixture.zip` and a driver token in `$TOKEN`:
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/gtfs/routes | jq

@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // stoppedAtDistance is how far along the shape, either side of a stop, a

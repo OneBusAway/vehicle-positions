@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // analyticsAlertRoutes is how many routes the Alerts section lists.

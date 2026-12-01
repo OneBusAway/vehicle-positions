@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // tripsLateness is how far from the timetable each running trip of trips

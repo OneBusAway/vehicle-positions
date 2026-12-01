@@ -22,8 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/migrations"
-	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
 func stringptr(v string) *string {

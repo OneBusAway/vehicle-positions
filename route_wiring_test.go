@@ -16,7 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // noopStore satisfies appStore with no-op method bodies.
@@ -669,7 +669,7 @@ func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
 	without.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/gtfs/routes", nil))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 
-	ix, err := rider.LoadIndex(context.Background(), "rider/testdata/fixture.zip", nil, time.Now())
+	ix, err := rider.LoadIndex(context.Background(), "internal/rider/testdata/fixture.zip", nil, time.Now())
 	require.NoError(t, err)
 	catalog := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 	// T1 is weekday-only in the fixture calendar: pin the clock so this test

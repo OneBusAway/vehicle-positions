@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // frequentSpacing is the longest spacing between two departures in a row of

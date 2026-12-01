@@ -12,7 +12,7 @@ nonisolated struct GeoPoint: Sendable, Equatable, Hashable {
 }
 
 /// Great-circle helpers: the same formulas and constants as the server's
-/// `rider/shape.go`, so the phone's distances agree with the server's.
+/// `internal/rider/shape.go`, so the phone's distances agree with the server's.
 nonisolated enum Geo {
     static let earthRadiusM = 6_371_000.0
     /// Local equirectangular scale factor.

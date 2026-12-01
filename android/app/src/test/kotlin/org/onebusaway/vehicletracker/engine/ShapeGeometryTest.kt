@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * `rider/shape_test.go`, case for case and number for number, as `ShapeGeometryTests.swift` ports
+ * `internal/rider/shape_test.go`, case for case and number for number, as `ShapeGeometryTests.swift` ports
  * it: the phone's projection has to agree with the server's (spec goal 5), and these are the cases
  * that pin it. A delta that fails here means the port is wrong, not the delta.
  */

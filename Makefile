@@ -123,7 +123,7 @@ simulate:
 	go run ./cmd/simulator -url http://localhost:$(PORT) -vehicles 5 -interval 6s -duration 30s
 
 ridersim:
-	go run ./cmd/ridersim -url http://localhost:$(PORT) -gtfs rider/testdata/fixture.zip -trip T1 -interval 1s -speed 10 -expect-end arrived
+	go run ./cmd/ridersim -url http://localhost:$(PORT) -gtfs internal/rider/testdata/fixture.zip -trip T1 -interval 1s -speed 10 -expect-end arrived
 
 # The demo's JWT secret and admin password are generated on first use and kept
 # in a git-ignored file: nothing secret is checked in, and a second `make demo`

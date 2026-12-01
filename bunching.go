@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // liveVehicle is a vehicle on an active trip as the bunched alert sees it:

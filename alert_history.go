@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
-	"github.com/OneBusAway/vehicle-positions/rider"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 

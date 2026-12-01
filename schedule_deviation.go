@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // maxScheduleDeviation is the furthest from its timetable, late or early, a

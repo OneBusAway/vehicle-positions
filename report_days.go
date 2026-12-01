@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // dayTotalsVersion is the shape of the totals newDayTotals adds up. A kept

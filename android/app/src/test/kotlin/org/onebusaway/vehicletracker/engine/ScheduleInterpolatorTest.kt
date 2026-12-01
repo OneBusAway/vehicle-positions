@@ -6,7 +6,7 @@ import org.junit.Test
 import org.onebusaway.vehicletracker.engine.TripFixtures.at
 import java.time.Duration
 
-/** `TestScheduledOffsetAt` (`rider/index_test.go`), on T1's absolute times. */
+/** `TestScheduledOffsetAt` (`internal/rider/index_test.go`), on T1's absolute times. */
 class ScheduleInterpolatorTest {
     private val stops = TripFixtures.t1.stops
 
