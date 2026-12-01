@@ -159,6 +159,85 @@ func TestReportsPage_ALateReportLeavesAKeptDay(t *testing.T) {
 	assert.NotEqual(t, analyticsFigures(before), analyticsFigures(relive))
 }
 
+// TestServiceReporter_ADayAskedForAgainLeavesItsKeptRow: a kept day does not
+// change. A request for that one day works it out again once a schedule
+// reload has emptied the memory, and must not save what it finds over the row.
+func TestServiceReporter_ADayAskedForAgainLeavesItsKeptRow(t *testing.T) {
+	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	_, err := r.report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	r.saving.Wait()
+	require.Equal(t, []string{"2026-09-02"}, keptDates(store))
+	require.Equal(t, 1, store.saves)
+
+	refreshed := refreshedReportFixtureIndex(t)
+	r.index = func() *rider.Index { return refreshed }
+	_, err = r.report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	r.saving.Wait()
+	assert.Equal(t, 1, store.saves, "worked out again after the reload, and not saved again")
+}
+
+// TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain: a run uploaded
+// after its day was kept is not in the kept totals, and a request for that
+// one day after a restart, which counts it, does not put it there.
+func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
+	r, store, ix := newFixtureReporter(t, reportFixtureNow)
+	before, _ := reportsView(t, r, "date=2026-09-02&range=day")
+	require.Contains(t, keptDates(store), "2026-09-02")
+	kept := store.days["2026-09-02"]
+
+	rep, err := r.report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	var notRun *rider.TripInfo
+	for _, route := range rep.Routes {
+		for _, trip := range route.Trips {
+			if len(trip.Runs) == 0 && notRun == nil {
+				notRun = mustTrip(t, ix, trip.GtfsTripID)
+			}
+		}
+	}
+	require.NotNil(t, notRun, "the fixture has a trip nobody ran")
+	first, last := notRun.StopTimes[0].Departure, notRun.StopTimes[len(notRun.StopTimes)-1].Arrival
+	store.mu.Lock()
+	store.trips = append(store.trips, TripSummary{
+		ID: 900, VehicleID: "bus-late", RouteID: notRun.RouteID, GtfsTripID: notRun.ID,
+		StartTime: reportDayStart.Add(first - time.Minute), Status: "completed",
+	})
+	store.trails[900] = driveTrip(notRun, reportDayStart, []reportLeg{{first - time.Minute, 0}, {first, 0}, {last, notRun.Shape.Length}}, nil)
+	store.mu.Unlock()
+
+	restarted := newServiceReporter(store, r.index, testReportSettings)
+	restarted.now = r.now
+	again, err := restarted.report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	restarted.saving.Wait()
+	require.NotEqual(t, newDayTotals(rep, testReportSettings), newDayTotals(again, testReportSettings),
+		"worked out again, the day counts the late run")
+
+	assert.Equal(t, kept, store.days["2026-09-02"], "the kept row is as it was")
+	after, _ := reportsView(t, restarted, "date=2026-09-02&range=day")
+	assert.Equal(t, analyticsFigures(before), analyticsFigures(after))
+}
+
+// TestServiceReporter_ADayThatCannotBeReadIsNotSavedOver: when the store
+// cannot say whether the day is kept, it is not saved, since saving might
+// replace a kept row; the read reports the error, as a failed save does.
+func TestServiceReporter_ADayThatCannotBeReadIsNotSavedOver(t *testing.T) {
+	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	store.mu.Lock()
+	store.daysErr = errors.New("database is away")
+	store.mu.Unlock()
+
+	rep, read, err := r.reportRead(context.Background(), "2026-09-02")
+	require.NoError(t, err, "the day is still served")
+	require.NotNil(t, rep)
+	require.NotNil(t, read)
+	<-read.saved
+	assert.Error(t, read.saveErr)
+	assert.Zero(t, store.saves)
+}
+
 // TestReportsPage_AnotherOnTimeWindowWorksTheDaysOutAgain: a kept day judged
 // by another window is worked out again under the new one and replaced.
 func TestReportsPage_AnotherOnTimeWindowWorksTheDaysOutAgain(t *testing.T) {

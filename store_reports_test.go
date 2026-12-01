@@ -73,6 +73,19 @@ func TestStore_ListTripsStartedBetween(t *testing.T) {
 	assert.Empty(t, none)
 }
 
+// clearKeptReportDay removes the totals kept for the fixture day, now and when
+// the test ends. A kept day is not saved again, so a test that checks what
+// its own report kept must start with the day not kept.
+func clearKeptReportDay(t *testing.T, store *Store) {
+	t.Helper()
+	clear := func() {
+		_, err := store.pool.Exec(context.Background(), `DELETE FROM service_day_totals WHERE service_date = $1`, reportDay)
+		require.NoError(t, err)
+	}
+	clear()
+	t.Cleanup(clear)
+}
+
 // TestServiceReporter_ReadsTheFixtureDayFromTheStore stores the fixture day,
 // each run's points received a second after the phone took them, and checks
 // the report worked out from the database is the one worked out from memory:
@@ -82,6 +95,7 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 	store := newTestStore(t)
 	clearTripTestData(t, store)
 	t.Cleanup(func() { clearTripTestData(t, store) })
+	clearKeptReportDay(t, store)
 	ctx := context.Background()
 
 	ix := reportFixtureIndex(t)
@@ -115,6 +129,7 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 	store := newTestStore(t)
 	clearTripTestData(t, store)
 	t.Cleanup(func() { clearTripTestData(t, store) })
+	clearKeptReportDay(t, store)
 	ctx := context.Background()
 
 	ix := gapFixtureIndex(t)
