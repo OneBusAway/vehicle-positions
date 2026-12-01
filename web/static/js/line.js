@@ -7,7 +7,7 @@
   "use strict";
   var VT = window.VT || {};
   var all = function (root, sel) { return Array.prototype.slice.call(root.querySelectorAll(sel)); };
-  var keys = function (root) { return all(root, "[data-line]").map(function (l) { return l.dataset.line; }).join("|"); };
+  var keys = function (root, a) { return all(root, "[data-" + (a = a || "line") + "]").map(function (l) { return l.dataset[a]; }).join("|"); };
   if (!document.querySelector("[data-live]")) return;
 
   function moveVehicles(line, fresh) {
@@ -42,6 +42,11 @@
           old.lastElementChild.innerHTML = row.lastElementChild.innerHTML;
         });
       }
+      // A tile drawn another way now, as On time today is once a stop is judged, is swapped whole.
+      all(document, "[data-count-key]").forEach(function (tile) {
+        var fresh = doc.querySelector('[data-count-key="' + tile.dataset.countKey + '"]');
+        if (fresh && keys(fresh, "live") !== keys(tile, "live")) tile.replaceWith(document.importNode(fresh, true));
+      });
       all(document, "[data-live]").forEach(function (el) {
         var fresh = doc.querySelector('[data-live="' + el.dataset.live + '"]');
         if (!fresh) return;
