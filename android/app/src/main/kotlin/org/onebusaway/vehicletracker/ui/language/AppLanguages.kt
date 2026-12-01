@@ -39,13 +39,22 @@ internal fun appLanguage(locale: Locale): AppLanguage {
 }
 
 /**
+ * The script Android takes a language's strings to be in when their folder names none, for the app's languages a phone
+ * names with a script: Android's Punjabi is pa-Guru-IN, and the app's strings are in values-pa.
+ */
+private val USUAL_SCRIPT = mapOf("pa" to "Guru")
+
+/** [locale]'s script, or the one Android takes its strings to be in when it names none. */
+private fun scriptOf(locale: Locale): String = locale.script.ifEmpty { USUAL_SCRIPT[locale.language].orEmpty() }
+
+/**
  * The language the app's strings are in, of [available], for a phone or app set to [preferred] in that order: the
  * first of them the app has, as Android picks strings, and otherwise English. A language the app has for one region is
  * taken for another region of it before the next language in [preferred], but never across scripts.
  */
 internal fun shownLanguage(preferred: List<Locale>, available: List<Locale>): Locale {
     for (wanted in preferred) {
-        val sameLanguage = available.filter { it.language == wanted.language && it.script == wanted.script }
+        val sameLanguage = available.filter { it.language == wanted.language && scriptOf(it) == scriptOf(wanted) }
         val match = sameLanguage.firstOrNull { it == wanted }
             ?: sameLanguage.firstOrNull { it.country.isEmpty() }
             ?: sameLanguage.firstOrNull()

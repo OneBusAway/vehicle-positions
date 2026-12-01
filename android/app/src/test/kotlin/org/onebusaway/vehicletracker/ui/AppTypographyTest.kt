@@ -48,6 +48,10 @@ class AppTypographyTest {
         assertEquals(FontFamily.Default, appTypography(locales("es-US", "hi-IN"), available).bodyLarge.fontFamily)
     }
 
+    @Test fun `a phone in Punjabi, named with its script, is set in the system font`() {
+        assertEquals(FontFamily.Default, appTypography(locales("pa-Guru-IN"), locales("en", "pa")).bodyLarge.fontFamily)
+    }
+
     @Test fun `Arabic is set in the system font, and its pseudolocale in the app's own`() {
         val available = locales("en", "ar", "ar-XB")
         assertEquals(FontFamily.Default, appTypography(locales("ar-EG"), available).bodyLarge.fontFamily)
