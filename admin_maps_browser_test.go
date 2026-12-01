@@ -79,8 +79,12 @@ const mapProbe = `(() => {
 })();`
 
 // wideView stands, in a case's want, for the level of the view that shows
-// every vehicle, which is worked out in the browser.
-const wideView = -1
+// every vehicle, which is worked out in the browser, and closerView for any
+// level in from it.
+const (
+	wideView   = -1
+	closerView = -2
+)
 
 // atRest is what probe.rest() reports.
 type atRest struct {
@@ -117,7 +121,7 @@ func liveMapSite(t *testing.T) *httptest.Server {
 // sharp, and the page must not go on taking it to be zooming: while it does,
 // the vehicles jump from report to report where they should glide.
 //
-// It needs CHROME_BIN (see openBrowser) and is skipped without it.
+// It runs only with VP_BROWSER_TESTS=1 (see openBrowser).
 func TestLiveMap_InABrowser(t *testing.T) {
 	b := openBrowser(t)
 	b.open(liveMapSite(t), "/admin/map", mapProbe)
@@ -137,10 +141,11 @@ func TestLiveMap_InABrowser(t *testing.T) {
 		// does is what the dispatcher does, from the wide view with nothing
 		// picked. It ends with probe.rest().
 		does string
-		// want, when it is not zero, is the level the map must rest on, or
-		// wideView for the level every case starts on. Without one the map may
-		// rest on any level from there inward: what takes it from a flight
-		// that has only just left the ground leaves it where it began.
+		// want, when it is not zero, is the level the map must rest on,
+		// wideView for the level every case starts on, or closerView for any
+		// level in from that one. Without one the map may rest on any level
+		// from there inward: what takes it from a flight that has only just
+		// left the ground leaves it where it began.
 		want float64
 	}{
 		{
@@ -205,6 +210,7 @@ func TestLiveMap_InABrowser(t *testing.T) {
 		{
 			name: "a turn of the wheel zooms in and ends on a level",
 			does: `probe.wheel(-100); return probe.rest();`,
+			want: closerView,
 		},
 	}
 	for _, tc := range cases {
@@ -223,6 +229,8 @@ func TestLiveMap_InABrowser(t *testing.T) {
 			switch {
 			case tc.want == wideView:
 				assert.Equal(t, wide.Zoom, got.Zoom)
+			case tc.want == closerView:
+				assert.Greater(t, got.Zoom, wide.Zoom, "the map does not end closer in than it began")
 			case tc.want != 0:
 				assert.Equal(t, tc.want, got.Zoom)
 			default:
