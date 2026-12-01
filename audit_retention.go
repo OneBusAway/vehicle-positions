@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 )
 
 // auditLogPruneInterval is how often the audit log is swept: hourly, as
@@ -25,7 +27,7 @@ const auditLogPruneInterval = time.Hour
 // period shorter than the hourly pass is warned about, as that setting's is:
 // rows outlive it by up to one pass.
 func startAuditLogRetention(store AuditLogPruneStore) *AuditLogPruner {
-	retention := envDurationOrDefault("AUDIT_LOG_RETENTION_PERIOD", 0)
+	retention := config.EnvDurationOrDefault("AUDIT_LOG_RETENTION_PERIOD", 0)
 	if retention == 0 {
 		return nil
 	}

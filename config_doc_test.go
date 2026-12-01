@@ -181,8 +181,8 @@ func envVarsInFiles(files []*ast.File) map[string]struct{} {
 // so a helper added later is covered without touching this test. A function
 // qualifies when it forwards its own first string parameter to something that
 // already reads the environment, which resolves wrappers over wrappers —
-// envPositiveDurationOrDefault reaches os.Getenv only through
-// envDurationOrDefault — by iterating to a fixed point.
+// config.EnvPositiveDurationOrDefault reaches os.Getenv only through
+// config.EnvDurationOrDefault — by iterating to a fixed point.
 func envReaderNames(files []*ast.File) map[string]struct{} {
 	readers := make(map[string]struct{})
 	for {
@@ -243,12 +243,21 @@ func forwardsKey(body *ast.BlockStmt, key string, readers map[string]struct{}) b
 }
 
 // isEnvRead reports whether the call reads the environment, either directly
-// through the os package or through one of the discovered helpers.
+// through the os package or through one of the discovered helpers. A helper is
+// called by its bare name in its own package and by its qualified one,
+// config.EnvOrDefault, from any other.
 func isEnvRead(call *ast.CallExpr, readers map[string]struct{}) bool {
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
 		pkg, ok := fn.X.(*ast.Ident)
-		return ok && pkg.Name == "os" && (fn.Sel.Name == "Getenv" || fn.Sel.Name == "LookupEnv")
+		if !ok {
+			return false
+		}
+		if pkg.Name == "os" {
+			return fn.Sel.Name == "Getenv" || fn.Sel.Name == "LookupEnv"
+		}
+		_, known := readers[fn.Sel.Name]
+		return known
 	case *ast.Ident:
 		_, known := readers[fn.Name]
 		return known

@@ -450,22 +450,3 @@ func TestServiceReporter_CacheIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, reportCacheSize+2, store.reads)
 }
-
-func TestEnvNonNegativeDurationOrDefault(t *testing.T) {
-	cases := []struct {
-		value string
-		want  time.Duration
-	}{
-		{"", time.Minute},
-		{"90s", 90 * time.Second},
-		{"0", 0},
-		{"-1m", time.Minute},
-		{"soon", time.Minute},
-	}
-	for _, tc := range cases {
-		t.Run(tc.value, func(t *testing.T) {
-			t.Setenv("REPORT_ON_TIME_EARLY", tc.value)
-			assert.Equal(t, tc.want, envNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", time.Minute))
-		})
-	}
-}

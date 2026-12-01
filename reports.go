@@ -66,18 +66,6 @@ type reportSettings struct {
 	maxShapeDistance float64
 }
 
-// envNonNegativeDurationOrDefault reads a duration that may be zero but not
-// negative: a zero on-time margin is a strict agency's choice, while a
-// negative one would call a vehicle on time only when it is off schedule.
-func envNonNegativeDurationOrDefault(key string, fallback time.Duration) time.Duration {
-	d := envDurationOrDefault(key, fallback)
-	if d < 0 {
-		slog.Warn("duration must not be negative, using default", "key", key, "value", d, "default", fallback)
-		return fallback
-	}
-	return d
-}
-
 // serviceReportStore is what a service report reads: the trips started around
 // the day and the trails of those that ran its scheduled trips. It also keeps
 // the totals of days old enough not to change.
