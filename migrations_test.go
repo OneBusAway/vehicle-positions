@@ -9,6 +9,8 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/migrations"
 )
 
 var migrationFilePattern = regexp.MustCompile(`^(\d+)_([a-z0-9_]+)\.(up|down)\.sql$`)
@@ -19,13 +21,13 @@ var migrationFilePattern = regexp.MustCompile(`^(\d+)_([a-z0-9_]+)\.(up|down)\.s
 // because iofs.New rejects the duplicate version. Needs no database, so CI
 // catches it on every PR.
 func TestMigrations_SourceLoads(t *testing.T) {
-	src, err := iofs.New(migrationsFS, "migrations")
+	src, err := iofs.New(migrations.Files, ".")
 	require.NoError(t, err, "migrations must load; a duplicate version stops the server from starting")
 	require.NoError(t, src.Close())
 }
 
 func TestMigrations_VersionsAreUniqueAndPaired(t *testing.T) {
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	entries, err := fs.ReadDir(migrations.Files, ".")
 	require.NoError(t, err)
 	require.NotEmpty(t, entries, "no migrations found; the embed pattern may be wrong")
 

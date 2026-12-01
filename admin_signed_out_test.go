@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // TestPagesSaySignedOutNotNoAnswer: once the admin session ends (it lasts 24
@@ -26,11 +28,11 @@ func TestPagesSaySignedOutNotNoAnswer(t *testing.T) {
 
 	read := func(name string) string {
 		t.Helper()
-		b, err := fs.ReadFile(files, name)
+		b, err := fs.ReadFile(web.Files, name)
 		require.NoError(t, err)
 		return string(b)
 	}
-	app, mapJS := read("web/static/js/app.js"), read("web/static/js/map.js")
+	app, mapJS := read("static/js/app.js"), read("static/js/map.js")
 	for _, want := range []string{
 		`if (!r.ok) { var e = new Error("HTTP " + r.status); e.status = r.status; throw e; }`,
 		`VT.signedOut = function (e) { return !!e && e.status === 401; };`,

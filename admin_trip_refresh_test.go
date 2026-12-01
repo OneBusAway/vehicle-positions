@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // TestTripPageRefreshKeepsWhatIsInUse: an active trip's page swaps in a fresh
@@ -24,7 +26,7 @@ func TestTripPageRefreshKeepsWhatIsInUse(t *testing.T) {
 	require.True(t, header >= 0 && end >= 0 && facts >= 0, "the page has its header, End trip and its facts")
 	require.True(t, header < end && end < facts, "End trip's confirm form is in the header the refresh replaces")
 
-	script, err := fs.ReadFile(files, "web/static/js/trip_detail.js")
+	script, err := fs.ReadFile(web.Files, "static/js/trip_detail.js")
 	require.NoError(t, err)
 	src := string(script)
 	start := strings.Index(src, "async function refreshSections() {")

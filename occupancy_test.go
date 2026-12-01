@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/migrations"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -338,7 +339,7 @@ func TestMigration_OccupancyStatusUpAndDown(t *testing.T) {
 	require.NoError(t, err)
 	dbURL.Path = "/" + name
 
-	src, err := iofs.New(migrationsFS, "migrations")
+	src, err := iofs.New(migrations.Files, ".")
 	require.NoError(t, err)
 	m, err := migrate.NewWithSourceInstance("iofs", src, dbURL.String())
 	require.NoError(t, err)

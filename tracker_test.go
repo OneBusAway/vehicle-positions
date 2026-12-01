@@ -447,6 +447,27 @@ func TestTracker_ALiveReportCountsFromNow(t *testing.T) {
 	}
 }
 
+// TestTracker_UpdateAuthorized_KeepsTheNewerReport: two reports from one
+// vehicle can be handled at once, and the older can finish last. It must not
+// put the vehicle back where it was, as the startup seed, which takes the
+// latest by the fix's own timestamp, never does.
+func TestTracker_UpdateAuthorized_KeepsTheNewerReport(t *testing.T) {
+	tr := NewTracker(5 * time.Minute)
+	defer tr.Stop()
+	now := time.Now()
+	newer := &LocationReport{VehicleID: "bus-1", Latitude: 3, Longitude: 4, Timestamp: now.Unix()}
+	older := &LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix() - 5}
+
+	tr.UpdateAuthorized(newer, now)
+	tr.UpdateAuthorized(older, now)
+
+	active := tr.ActiveVehicles()
+	require.Len(t, active, 1)
+	assert.Equal(t, now.Unix(), active[0].Timestamp, "the feed went back to the older report")
+	assert.Equal(t, 3.0, active[0].Latitude)
+	assert.Equal(t, 4.0, active[0].Longitude)
+}
+
 // TestTracker_OnlyVehicleOnTrip: one vehicle reporting a trip is the trip's;
 // two at once, as on a headway route, are neither, and one gone stale leaves
 // the other the only one.

@@ -145,7 +145,7 @@ unparseable value logs and falls back to its default.
 | `RIDER_JWT_TTL` | `8760h` | Rider token lifetime. |
 | `RIDER_MAX_SHAPE_DISTANCE` | `60` | Metres from shape (plus reported accuracy) for a point to match. |
 | `RIDER_MAX_SPEED` | `35` | Metres per second; implied along-shape speed above this is implausible. |
-| `RIDER_SCHEDULE_EARLY` / `RIDER_SCHEDULE_LATE` | `15m` / `90m` | Schedule-adherence window. |
+| `RIDER_SCHEDULE_EARLY` / `RIDER_SCHEDULE_LATE` | `15m` / `90m` | Schedule-adherence window. `RIDER_SCHEDULE_LATE` also sets how late the day before's run may be and still be dated to that day, with rider mode on or off. |
 | `RIDER_POINT_MAX_AGE` | `90s` | A ride whose latest *matched* point is older than this stops contributing to the feed, even while its phone keeps sending points that don't match. That matched point is the position published for it. |
 | `RIDER_POINT_RETENTION` | `168h` | `ride_points` rows older than this are deleted hourly. |
 
