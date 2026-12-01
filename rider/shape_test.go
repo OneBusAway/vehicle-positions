@@ -156,3 +156,16 @@ func TestProject_OutAndBack_PrefersForwardPass(t *testing.T) {
 	p = s.Project(LatLon{47.6044, -122.33000}, &halfway) // 11 m behind the match, same leg
 	assert.InDelta(t, 489, p.AlongShape, 15, "a small step back on this leg beats the return leg 1 km ahead")
 }
+
+// TestBearingAt_RepeatedEndPoint: shapes.txt often repeats a point, and at
+// either end of the shape a repeated point is a segment with no length. Its
+// bearing is not north, as atan2(0, 0) makes it, but the way the shape runs
+// there.
+func TestBearingAt_RepeatedEndPoint(t *testing.T) {
+	west, east := LatLon{47.6000, -122.3300}, LatLon{47.6000, -122.3200}
+	s := NewShapeGeom([]LatLon{west, west, east, east})
+
+	assert.InDelta(t, 90, s.BearingAt(0), 1, "at the start")
+	assert.InDelta(t, 90, s.BearingAt(s.Length/2), 1, "midway")
+	assert.InDelta(t, 90, s.BearingAt(s.Length), 1, "at the end")
+}
