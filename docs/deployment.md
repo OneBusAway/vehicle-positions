@@ -760,6 +760,8 @@ It changes three things: the admin login rate limiter buckets by the real client
 IP instead of nginx's, the admin's **Audit log** records each change, sign-in,
 failed sign-in and sign-out with that IP too, and the admin session cookie is
 marked `Secure` because the server can now tell the request arrived over HTTPS.
+An IPv6 client is bucketed by its /64, the block one phone or one server is
+given, so it can't take a fresh bucket from each address it holds.
 
 Leave it `false` whenever the server can be reached directly. A client can send
 any `X-Forwarded-For` it likes, so trusting the header without a proxy in front

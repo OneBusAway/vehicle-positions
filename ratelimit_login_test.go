@@ -100,3 +100,50 @@ func TestLoginRateLimiterRecordSuccessRefundsIP(t *testing.T) {
 	}
 	assert.False(t, l.Allow(ip, "one-too-many@test.com"), "failures alone still exhaust the address")
 }
+
+func TestRateLimitKey(t *testing.T) {
+	for _, tc := range []struct{ ip, want string }{
+		{"203.0.113.7", "203.0.113.7"},
+		{"::ffff:203.0.113.7", "203.0.113.7"},
+		{"2001:db8:1:2::7", "2001:db8:1:2::/64"},
+		{"2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"},
+		{"2001:DB8:1:2:0:0:0:1", "2001:db8:1:2::/64"},
+		{"2001:db8:1:3::7", "2001:db8:1:3::/64"},
+		{"fe80::1%eth0", "fe80::/64"},
+		{"not an address", "not an address"},
+		{"", ""},
+	} {
+		assert.Equal(t, tc.want, rateLimitKey(tc.ip), tc.ip)
+	}
+}
+
+// TestLoginRateLimiter_OneIPv6BlockCannotFillIt: the limiter fails closed
+// when full, so a client that took a fresh key from each address of its /64
+// would lock every new address out of signing in. The block counts as one.
+func TestLoginRateLimiter_OneIPv6BlockCannotFillIt(t *testing.T) {
+	l := NewLoginRateLimiter()
+	defer l.Stop()
+	for i := range maxTrackedLogins {
+		l.Allow(fmt.Sprintf("2001:db8:1:2::%x", i+1), "nobody@test.com")
+	}
+	assert.True(t, l.Allow("203.0.113.7", "driver@test.com"), "a new address is not refused")
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	assert.Len(t, l.byIP, 2, "the block and the new address")
+}
+
+// TestLoginRateLimiter_AnIPv6BlockSharesOneBudget: attempts from different
+// addresses of one /64 use one budget, and a success from any of them hands
+// its attempt back to it.
+func TestLoginRateLimiter_AnIPv6BlockSharesOneBudget(t *testing.T) {
+	l := NewLoginRateLimiter()
+	defer l.Stop()
+	for i := range loginIPLimit {
+		require.True(t, l.Allow(fmt.Sprintf("2001:db8:1:2::%x", i+1), fmt.Sprintf("u%d@test.com", i)), "attempt %d", i)
+	}
+	l.RecordSuccess("2001:db8:1:2::1", "u0@test.com")
+	assert.True(t, l.Allow("2001:db8:1:2::abc", "fresh@test.com"), "a success from one address refunded the block")
+	assert.False(t, l.Allow("2001:db8:1:2::ff", "another@test.com"), "the block's budget is used up")
+	assert.True(t, l.Allow("2001:db8:1:3::1", "another@test.com"), "the next /64 is another client")
+}

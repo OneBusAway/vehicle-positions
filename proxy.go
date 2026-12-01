@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
@@ -40,6 +41,29 @@ func clientIP(r *http.Request, trustProxy bool) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// rateLimitKey is the key the per-IP rate limiters count ip's attempts under.
+// An IPv6 address counts by its /64, the block a phone on a mobile network or
+// a single server is given, so one client can't take a fresh key for each
+// address it holds and fill a limiter that fails closed when full. An IPv4
+// address, also when written as IPv6, counts by itself, and anything that
+// doesn't parse as an address is its own key. The audit log and the logs keep
+// the whole address.
+func rateLimitKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return prefix.String()
 }
 
 // requestIsSecure reports whether the request arrived over HTTPS, honoring
