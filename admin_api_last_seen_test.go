@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/db"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
 // seenAt is a sign-in time, in UTC as the store hands it over.

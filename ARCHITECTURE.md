@@ -77,7 +77,7 @@ There is no service layer, repository pattern, or middleware chain. Handlers cal
 | Language | Go 1.24.7 |
 | HTTP Server | Go stdlib `net/http` with `ServeMux` |
 | Database | PostgreSQL 17, accessed via `github.com/jackc/pgx/v5` and `pgxpool` |
-| Query Layer | sqlc-generated typed query package (`db/`) |
+| Query Layer | sqlc-generated typed query package (`internal/store/db/`) |
 | Migrations | `github.com/golang-migrate/migrate/v4` with embedded SQL migration files |
 | Feed Format | GTFS-Realtime 2.0 protobuf, with optional JSON serialization for debugging |
 | GTFS-Realtime Bindings | `github.com/OneBusAway/go-gtfs/proto` v1.1.1 (the same generated bindings, re-exported by the GTFS library the rider engine already uses; MobilityData's `gtfs-realtime-bindings` registers the same protobuf file names, so linking both panics the protobuf registry at init) |
@@ -248,7 +248,7 @@ Wraps a `pgxpool` connection pool. `Migrate()` runs embedded SQL migrations thro
 
 A `map[string]*VehicleState` guarded by `sync.RWMutex`. A background goroutine ticks at `maxAge` intervals to evict entries older than the staleness threshold, preventing unbounded memory growth. `Stop()` uses `sync.Once` so it is safe to call multiple times.
 
-#### 4.2.5 `db/` — sqlc-Generated Layer
+#### 4.2.5 `internal/store/db/` — sqlc-Generated Layer
 
 The directory contains two source files and three generated files. `query.sql` defines the named SQL queries (`CreateVehicleIfMissing`, `InsertLocationPoint`, `GetRecentLocations`), and `sqlc.yml` configures code generation (engine: PostgreSQL, sql package: `pgx/v5`, output package: `db`). Running `sqlc generate` from this directory regenerates the three output files: `db.go` (DBTX interface + `Queries` type), `models.go` (`LocationPoint` and `Vehicle` structs), and `query.sql.go` (typed Go wrappers for each query). The generated files are marked `DO NOT EDIT` — modify `query.sql` or `sqlc.yml` instead and regenerate.
 
@@ -487,7 +487,7 @@ All duration environment variables are parsed with `time.ParseDuration`; invalid
 
 `Makefile` provides convenience targets for local development and maintenance:
 
-- `make generate` → run `sqlc generate` in `db/`
+- `make generate` → run `sqlc generate` in `internal/store/db/`
 - `make fmt` → run `go fmt ./...`
 - `make vet` → run `go vet ./...`
 - `make test` → run `go test ./...` (skips PostgreSQL integration tests when `DATABASE_URL` is unset)

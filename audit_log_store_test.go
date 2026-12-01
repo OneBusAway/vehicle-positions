@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/db"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
 // The audit log tests act on vehicles named aud-*, accounts aud-*@example.org,

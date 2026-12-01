@@ -27,8 +27,8 @@ TAILWIND_SHA256_macos_x64   := 18cd6bb94d0f26ff8a0fa8a966beb9ea36bea2c7c444397f7
 TAILWIND_SHA256_macos_arm64 := d9e759fd6612dd442a9caa49d366b24e5097ea9802d35829da3f6db6ee5c2043
 TAILWIND_SHA256 := $(TAILWIND_SHA256_$(TAILWIND_OS)_$(TAILWIND_ARCH))
 
-# sqlc version the committed code in db/ is generated with. The Go CI workflow
-# installs this SAME version to check db/ is current — bump both together.
+# sqlc version the committed code in internal/store/db/ is generated with. The Go CI workflow
+# installs this SAME version to check internal/store/db/ is current — bump both together.
 SQLC_VERSION := v1.31.1
 
 help:
@@ -49,10 +49,10 @@ help:
 	@echo "  make css       - Compile web/styles/input.css to web/static/css/admin.css"
 
 generate:
-	cd db && sqlc generate
+	cd internal/store/db && sqlc generate
 
 # The two checks CI runs before vet and test: every Go file is gofmt'd, and
-# db/ matches what sqlc $(SQLC_VERSION) generates from db/query.sql.
+# internal/store/db/ matches what sqlc $(SQLC_VERSION) generates from its query.sql.
 check:
 	@unformatted=$$(gofmt -l $$(git ls-files '*.go')); \
 	if [ -n "$$unformatted" ]; then echo "Not gofmt'd (run 'make fmt'):"; echo "$$unformatted"; exit 1; fi
@@ -60,7 +60,7 @@ check:
 	  $(SQLC_VERSION)) ;; \
 	  *) echo "sqlc $(SQLC_VERSION) is required: go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)"; exit 1 ;; \
 	esac
-	@cd db && sqlc diff || { echo "db/ is stale; run 'make generate'"; exit 1; }
+	@cd internal/store/db && sqlc diff || { echo "internal/store/db/ is stale; run 'make generate'"; exit 1; }
 	@echo "OK"
 
 fmt:

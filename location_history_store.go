@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/db"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
 // LocationPoint represents a single persisted location point for history queries.
