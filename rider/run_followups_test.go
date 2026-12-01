@@ -234,4 +234,13 @@ func TestIndex_RunServiceDate(t *testing.T) {
 	// On Saturday T1 does not run, and Friday's window is long over.
 	t1.frequencies = []gtfs.Frequency{{StartTime: clock(6, 0, 0), EndTime: clock(26, 0, 0)}}
 	assert.Equal(t, ix.ServiceDateFor(t1, at(5, 8, 3)), ix.RunServiceDate(t1, at(5, 8, 3)))
+
+	// The grace is the index's: with three hours, a run that leaves two and a
+	// half hours after the day before's window ended is still that day's.
+	t1.frequencies = []gtfs.Frequency{{StartTime: clock(6, 0, 0), EndTime: clock(24, 30, 0)}}
+	late := ix.WithLateGrace(3 * time.Hour)
+	assert.Equal(t, "20260902", late.RunServiceDate(t1, at(3, 3, 0)))
+	assert.Equal(t, "20260902", late.RunServiceDate(t1, at(3, 3, 29)))
+	assert.Equal(t, late.ServiceDateFor(t1, at(3, 3, 30)), late.RunServiceDate(t1, at(3, 3, 30)))
+	assert.Equal(t, "20260903", ix.RunServiceDate(t1, at(3, 3, 0)), "the default 90 minutes ended at 02:00")
 }

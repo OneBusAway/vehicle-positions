@@ -215,6 +215,48 @@ func TestServiceDateFor_PicksTheNearestRun(t *testing.T) {
 	}
 }
 
+// TestWithLateGrace: the day before's run counts for as long after its last
+// arrival as the index is told a run may be late, and the index it was made
+// from keeps its own. T3 runs on weekdays from 25:00 to 25:20, so on Saturday
+// morning only Friday's run can be the one a vehicle is on.
+func TestWithLateGrace(t *testing.T) {
+	base := fixtureIndex(t)
+	la := base.Timezone()
+	saturday := func(h, m int) time.Time { return time.Date(2026, 9, 12, h, m, 0, 0, la) }
+	const friday, noRun = "20260911", "20260912"
+
+	cases := []struct {
+		name string
+		late time.Duration
+		now  time.Time
+		want string
+	}{
+		{"three hours, 2 h 40 min late at 04:00", 3 * time.Hour, saturday(4, 0), friday},
+		{"three hours, at the end of the grace", 3 * time.Hour, saturday(4, 20), friday},
+		{"three hours, past the grace", 3 * time.Hour, saturday(4, 21), noRun},
+		{"thirty minutes, at the end of the grace", 30 * time.Minute, saturday(1, 50), friday},
+		{"thirty minutes, past the grace", 30 * time.Minute, saturday(1, 51), noRun},
+		{"none, at the last arrival", 0, saturday(1, 20), friday},
+		{"none, a minute after the last arrival", 0, saturday(1, 21), noRun},
+		{"a negative one is none, while the run is on", -time.Hour, saturday(1, 10), friday},
+		{"a negative one is none, at the last arrival", -time.Hour, saturday(1, 20), friday},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := base.WithLateGrace(tc.late)
+			trip, ok := ix.Trip("T3")
+			require.True(t, ok)
+			assert.Equal(t, tc.want, ix.ServiceDateFor(trip, tc.now))
+		})
+	}
+
+	t3, ok := base.Trip("T3")
+	require.True(t, ok)
+	assert.Equal(t, friday, base.ServiceDateFor(t3, saturday(2, 50)), "the index a copy was made from keeps the default 90 minutes")
+	assert.Equal(t, noRun, base.ServiceDateFor(t3, saturday(2, 51)))
+	assert.Equal(t, base.Stats(), base.WithLateGrace(3*time.Hour).Stats(), "the copy is of the same schedule")
+}
+
 func TestServiceDayStart(t *testing.T) {
 	la, _ := time.LoadLocation("America/Los_Angeles")
 	start, err := ServiceDayStart("20260902", la)
