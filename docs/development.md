@@ -269,6 +269,7 @@ Notes:
 - most tests are unit tests and run without external services
 - DB integration tests, in `store_test.go` and many other `_test.go` files, require `DATABASE_URL` and are skipped when it is not set; on CI (`CI=true`) they fail instead, so they cannot pass without running
 - the `TestMigration_*UpAndDown` tests each create and drop a database of their own, so the `DATABASE_URL` login needs the `CREATEDB` privilege (the docker compose `postgres` user is a superuser, so it has it); without it they fail with `permission denied to create database` rather than skip
+- `TestLiveMap_InABrowser` drives the admin's live map in a real browser and is skipped unless `CHROME_BIN` names a Chrome or Chromium to start, headless: `CHROME_BIN=google-chrome go test -run InABrowser .`, or on a Mac `CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`. CI does not set it, so the test does not run there
 
 ## Validating the Feed with gtfs-realtime-validator
 

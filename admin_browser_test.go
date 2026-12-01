@@ -1,0 +1,255 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// chromeEnv names the Chrome or Chromium binary the browser tests drive. They
+// are skipped when it is unset, as the database tests are without
+// DATABASE_URL: a browser is not something every machine that runs go test
+// has, and a test that went looking for one would start it unasked.
+const chromeEnv = "CHROME_BIN"
+
+// browser is a headless Chrome with one page, driven over the pipe Chrome
+// gives its DevTools protocol on (--remote-debugging-pipe): JSON messages
+// that each end in a zero byte, commands on the browser's descriptor 3 and
+// answers and events on 4. Nothing but the standard library is needed for it.
+type browser struct {
+	// t is the test that fails when the browser or the page does not do as it
+	// is asked: the one that opened it, or a subtest of that one (see in).
+	t *testing.T
+	*chromePipe
+}
+
+type chromePipe struct {
+	to      *os.File
+	session string
+
+	mu      sync.Mutex
+	next    int
+	waiting map[int]chan cdpAnswer
+	closed  chan struct{}
+}
+
+// in is the same browser and page for a subtest, which is then the test that
+// fails.
+func (b *browser) in(t *testing.T) *browser { return &browser{t: t, chromePipe: b.chromePipe} }
+
+type cdpAnswer struct {
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// openBrowser starts Chrome on a profile of its own and opens a blank page.
+// The test is skipped when CHROME_BIN is not set. No request for a map tile
+// leaves the machine: the tile host's name is pointed at a port nothing
+// listens on, so the maps under test are drawn without their pictures.
+func openBrowser(t *testing.T) *browser {
+	t.Helper()
+	bin := os.Getenv(chromeEnv)
+	if bin == "" {
+		t.Skipf("%s is not set: skipping the test that needs a browser", chromeEnv)
+	}
+	toChrome, to, err := os.Pipe()
+	require.NoError(t, err)
+	from, fromChrome, err := os.Pipe()
+	require.NoError(t, err)
+	// Not t.TempDir: Chrome's helpers go on writing to the profile for a
+	// moment after the browser is gone, and that cleanup fails the test on a
+	// folder it finds not yet empty.
+	profile, err := os.MkdirTemp("", "admin-browser-test-")
+	require.NoError(t, err)
+
+	args := []string{
+		"--headless=new", "--remote-debugging-pipe", "--user-data-dir=" + profile,
+		"--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+		"--window-size=1280,800",
+		"--host-resolver-rules=MAP tile.openstreetmap.org 127.0.0.1:9",
+	}
+	if runtime.GOOS == "linux" {
+		// A hosted Linux runner does not let an unprivileged process make the
+		// namespaces Chrome's sandbox wants, and the page under test is ours.
+		args = append(args, "--no-sandbox")
+	}
+	cmd := exec.Command(bin, append(args, "about:blank")...)
+	cmd.ExtraFiles = []*os.File{toChrome, fromChrome}
+	require.NoError(t, cmd.Start(), "starting %s", bin)
+	// The browser holds its ends of the pipes now.
+	toChrome.Close()
+	fromChrome.Close()
+
+	b := &browser{t: t, chromePipe: &chromePipe{to: to, waiting: make(map[int]chan cdpAnswer), closed: make(chan struct{})}}
+	go b.read(from)
+	t.Cleanup(func() {
+		// Asked to close, the browser ends its helpers itself. It is killed
+		// only if it does not.
+		exited := make(chan struct{})
+		go func() { cmd.Wait(); close(exited) }()
+		to.Write([]byte(`{"id":1000000,"method":"Browser.close"}` + "\x00"))
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			cmd.Process.Kill()
+			<-exited
+		}
+		to.Close()
+		from.Close()
+		for range 40 {
+			if os.RemoveAll(profile) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Logf("could not remove the browser's profile at %s", profile)
+	})
+
+	var target struct {
+		TargetID string `json:"targetId"`
+	}
+	b.call("Target.createTarget", map[string]any{"url": "about:blank"}, &target)
+	var attached struct {
+		SessionID string `json:"sessionId"`
+	}
+	b.call("Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true}, &attached)
+	b.session = attached.SessionID
+	b.call("Page.enable", nil, nil)
+	return b
+}
+
+// read hands each answer to the call that waits for it. Events are dropped:
+// the tests ask the page how things stand instead of listening to it.
+func (b *chromePipe) read(from *os.File) {
+	defer close(b.closed)
+	r := bufio.NewReaderSize(from, 1<<20)
+	for {
+		raw, err := r.ReadBytes(0)
+		if err != nil {
+			return
+		}
+		var msg struct {
+			ID int `json:"id"`
+			cdpAnswer
+		}
+		if json.Unmarshal(raw[:len(raw)-1], &msg) != nil || msg.ID == 0 {
+			continue
+		}
+		b.mu.Lock()
+		ch := b.waiting[msg.ID]
+		delete(b.waiting, msg.ID)
+		b.mu.Unlock()
+		if ch != nil {
+			ch <- msg.cdpAnswer
+		}
+	}
+}
+
+// call sends one protocol command and decodes its result into out, which may
+// be nil. A command the browser refuses, or does not answer, fails the test.
+func (b *browser) call(method string, params, out any) {
+	b.t.Helper()
+	b.mu.Lock()
+	b.next++
+	id := b.next
+	ch := make(chan cdpAnswer, 1)
+	b.waiting[id] = ch
+	b.mu.Unlock()
+
+	msg := map[string]any{"id": id, "method": method}
+	if params != nil {
+		msg["params"] = params
+	}
+	if b.session != "" {
+		msg["sessionId"] = b.session
+	}
+	raw, err := json.Marshal(msg)
+	require.NoError(b.t, err)
+	_, err = b.to.Write(append(raw, 0))
+	require.NoError(b.t, err, "sending %s to the browser", method)
+
+	select {
+	case answer := <-ch:
+		if answer.Error != nil {
+			require.FailNow(b.t, fmt.Sprintf("%s: %s", method, answer.Error.Message))
+		}
+		if out != nil {
+			require.NoError(b.t, json.Unmarshal(answer.Result, out), "%s answered %s", method, answer.Result)
+		}
+	case <-b.closed:
+		require.FailNow(b.t, "the browser went away before it answered "+method)
+	case <-time.After(30 * time.Second):
+		require.FailNow(b.t, "the browser did not answer "+method)
+	}
+}
+
+// eval runs an expression in the page and decodes its value into out, which
+// may be nil. A promise is waited for. An exception fails the test.
+func (b *browser) eval(expression string, out any) {
+	b.t.Helper()
+	var got struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text      string `json:"text"`
+			Exception struct {
+				Description string `json:"description"`
+			} `json:"exception"`
+		} `json:"exceptionDetails"`
+	}
+	b.call("Runtime.evaluate", map[string]any{"expression": expression, "awaitPromise": true, "returnByValue": true}, &got)
+	if got.ExceptionDetails != nil {
+		require.FailNow(b.t, "the page threw: "+got.ExceptionDetails.Text+" "+got.ExceptionDetails.Exception.Description, expression)
+	}
+	if out != nil {
+		require.NoError(b.t, json.Unmarshal(got.Result.Value, out), "%s gave %s", expression, got.Result.Value)
+	}
+}
+
+// open signs the browser in as an admin of the site and goes to one of its
+// pages. beforeScripts runs in the page before any of its own scripts.
+func (b *browser) open(site *httptest.Server, path, beforeScripts string) {
+	b.t.Helper()
+	session := cookieFor(b.t, "admin")
+	b.call("Network.setCookie", map[string]any{"name": session.Name, "value": session.Value, "url": site.URL}, nil)
+	if beforeScripts != "" {
+		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": beforeScripts}, nil)
+	}
+	b.call("Page.navigate", map[string]any{"url": site.URL + path}, nil)
+	b.until("the page has loaded", `document.readyState === "complete" && location.pathname === `+jsString(path))
+}
+
+// until waits for a condition in the page to hold, asking again every few
+// frames, and fails the test with what it was waiting for when it never does.
+func (b *browser) until(what, condition string) {
+	b.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var ok bool
+		b.eval("!!("+condition+")", &ok)
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			require.FailNow(b.t, "never happened in the page: "+what, condition)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func jsString(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}
