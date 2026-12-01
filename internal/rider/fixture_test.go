@@ -212,7 +212,7 @@ func TestWriteFixture(t *testing.T) {
 		return
 	}
 	onDisk, err := os.ReadFile(path)
-	require.NoError(t, err, "run WRITE_FIXTURE=1 go test ./rider -run TestWriteFixture")
+	require.NoError(t, err, "run WRITE_FIXTURE=1 go test ./internal/rider -run TestWriteFixture")
 	assert.Equal(t, b, onDisk, "committed fixture drifted; regenerate it")
 }
 
