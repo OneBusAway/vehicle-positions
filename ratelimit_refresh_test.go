@@ -47,6 +47,19 @@ func TestRefreshRateLimiter_CapacityFailsClosed(t *testing.T) {
 	assert.False(t, l.Allow("9.9.9.9"), "a new IP must be refused when byIP is at capacity")
 }
 
+// TestRefreshRateLimiter_OneIPv6BlockCannotFillIt: refresh needs no account,
+// so a client with a /64 could otherwise fill the limiter with junk refreshes
+// and every phone not already counted would be refused until it emptied.
+func TestRefreshRateLimiter_OneIPv6BlockCannotFillIt(t *testing.T) {
+	l := NewRefreshRateLimiter()
+	defer l.Stop()
+	for i := range maxTrackedLogins {
+		l.Allow(fmt.Sprintf("2001:db8:1:2::%x", i+1))
+	}
+	assert.True(t, l.Allow("203.0.113.7"), "a driver's phone is not refused")
+	assert.False(t, l.Allow("2001:db8:1:2::1"), "the block is over its budget")
+}
+
 func TestRefreshRateLimiter_StopIsIdempotent(t *testing.T) {
 	l := NewRefreshRateLimiter()
 

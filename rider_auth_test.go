@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -73,6 +74,20 @@ func TestRegistrationRateLimiter(t *testing.T) {
 	}
 	assert.False(t, l.Allow("1.2.3.4"))
 	assert.True(t, l.Allow("5.6.7.8"), "other IPs unaffected")
+}
+
+// TestRegistrationRateLimiter_CountsAnIPv6Block: a rider registering from
+// each address of one /64 gets the one address's budget.
+func TestRegistrationRateLimiter_CountsAnIPv6Block(t *testing.T) {
+	l := NewRegistrationRateLimiter()
+	defer l.Stop()
+	allowed := 0
+	for i := range 100 {
+		if l.Allow(fmt.Sprintf("2001:db8:1:2::%x", i+1)) {
+			allowed++
+		}
+	}
+	assert.Equal(t, l.limit, allowed)
 }
 
 func TestNewKeyedRateLimiter_Burst(t *testing.T) {

@@ -63,7 +63,7 @@ func (l *LoginRateLimiter) Allow(ip, email string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
-	if !allowInWindow(l.byIP, ip, loginIPLimit, now, "login") {
+	if !allowInWindow(l.byIP, rateLimitKey(ip), loginIPLimit, now, "login") {
 		return false
 	}
 	return allowInWindow(l.byEmail, email, loginEmailLimit, now, "login")
@@ -81,7 +81,7 @@ func (l *LoginRateLimiter) RecordSuccess(ip, email string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.byEmail, email)
-	if e, ok := l.byIP[ip]; ok && e.count > 0 {
+	if e, ok := l.byIP[rateLimitKey(ip)]; ok && e.count > 0 {
 		e.count--
 	}
 }
