@@ -366,7 +366,7 @@
       }).concat(r[1].map(function (u) {
         return { g: "Drivers and users", i: "person", t: u.name, s: u.email, h: "/admin/users/" + u.id + "/edit" };
       }), r[2].map(function (t) {
-        return { g: "Trips", i: "timeline", t: "Trip " + t.id + ", " + t.gtfs_trip_id, s: t.vehicle_label + ", " + (t.status === "active" ? "running" : "ended"), h: "/admin/trips/" + t.id };
+        return { g: "Trips", i: "timeline", t: "Trip " + t.id + ", " + t.gtfs_trip_id, s: (t.vehicle_label || t.vehicle_id) + ", " + (t.status === "active" ? "running" : "ended"), h: "/admin/trips/" + t.id };
       }));
       draw();
     });
