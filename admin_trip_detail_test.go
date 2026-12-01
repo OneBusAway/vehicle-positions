@@ -399,6 +399,10 @@ func TestTripGaps(t *testing.T) {
 
 	assert.Empty(t, tripGaps(points[:1], 5*time.Minute, time.UTC))
 	assert.Empty(t, tripGaps(nil, 5*time.Minute, time.UTC))
+
+	// A phone silent from 15:00:00 to 16:59:00 was silent for 1 h 59 min.
+	long := tripGaps([]LocationPoint{{Timestamp: start}, {Timestamp: start + 2*3600 - 60}}, 5*time.Minute, time.UTC)
+	assert.Equal(t, []tripGap{{From: "15:00:00", To: "16:59:00", Length: "1 h 59 min", Index: 0}}, long)
 }
 
 // csvWindow is the from and to a CSV part's link asks the export for.

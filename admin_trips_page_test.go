@@ -29,6 +29,26 @@ func TestFormatMinutes(t *testing.T) {
 	}
 }
 
+// TestHumanizeDuration: past an hour a duration keeps its minutes. A trip's
+// phone silent for 1 h 59 min, or an alert open that long, is not "1 h".
+func TestHumanizeDuration(t *testing.T) {
+	for _, tc := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{45 * time.Second, "45s"},
+		{5*time.Minute + 59*time.Second, "5 min"},
+		{time.Hour, "1 h"},
+		{time.Hour + 59*time.Second, "1 h"},
+		{90 * time.Minute, "1 h 30 min"},
+		{2*time.Hour - time.Minute, "1 h 59 min"},
+		{12 * time.Hour, "12 h"},
+		{26*time.Hour + 5*time.Minute, "26 h 5 min"},
+	} {
+		assert.Equal(t, tc.want, humanizeDuration(tc.d), tc.d.String())
+	}
+}
+
 func TestFormatDay(t *testing.T) {
 	nairobi := time.FixedZone("EAT", 3*60*60)
 	now := time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)
