@@ -334,9 +334,10 @@ func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 		VehicleResponse{ID: "bus-7", Label: "Bus Seven", Active: false},
 	))
 
+	// The fake store gives the assignments in no set order.
 	data, err := ui.buildUserFormData(context.Background(), 2, "Dana Driver", "dana@test.com", roleDriver)
 	require.NoError(t, err)
-	assert.Equal(t, []assignmentRow{
+	assert.ElementsMatch(t, []assignmentRow{
 		{VehicleID: "bus-6", Label: "Bus Six", Active: true},
 		{VehicleID: "bus-7", Label: "Bus Seven", Active: false},
 	}, data.Assignments)
@@ -349,9 +350,14 @@ func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code, role)
-		rows := regexp.MustCompile(`<div class="line-row assigned">.*?</div>`).FindAllString(w.Body.String(), -1)
+		rows := map[string]string{}
+		for _, row := range regexp.MustCompile(`<div class="line-row assigned">.*?</div>`).FindAllString(w.Body.String(), -1) {
+			id := regexp.MustCompile(`/vehicles/(bus-\d)/remove|>(bus-\d)[<,]`).FindStringSubmatch(row)
+			require.NotNil(t, id, "%s: a row names its vehicle: %s", role, row)
+			rows[id[1]+id[2]] = row
+		}
 		require.Len(t, rows, 2, role)
-		assert.NotContains(t, rows[0], "deactivated", "%s: Bus Six is active", role)
-		assert.Contains(t, rows[1], "bus-7, deactivated, so the app does not offer it", "%s: Bus Seven", role)
+		assert.NotContains(t, rows["bus-6"], "deactivated", "%s: Bus Six is active", role)
+		assert.Contains(t, rows["bus-7"], "bus-7, deactivated, so the app does not offer it", "%s: Bus Seven", role)
 	}
 }
