@@ -144,6 +144,25 @@ func TestRefresher_SwapsOnSuccessKeepsOnFailure(t *testing.T) {
 	assert.Equal(t, "T1", trip.ID)
 }
 
+// TestTickUntilDone_NoCallOnceTheContextIsDone: a call that ends the context
+// and outlasts the interval leaves a tick waiting, and select picks it as
+// readily as the done context. After the slow reload that ended the cached
+// copy's retries, the extra call failed and logged that the server was
+// staying on the cached copy. Run fifty times, one extra call fails it.
+func TestTickUntilDone_NoCallOnceTheContextIsDone(t *testing.T) {
+	const every = time.Millisecond
+	for range 50 {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		TickUntilDone(ctx, every, func(time.Time) {
+			calls++
+			cancel()
+			time.Sleep(3 * every) // stands in for a reload slower than the interval
+		})
+		require.Equal(t, 1, calls, "fn ran again after the context was done")
+	}
+}
+
 func TestRefresher_StartRefreshesUntilContextDone(t *testing.T) {
 	first := fixtureIndex(t)
 	refreshed := make(chan struct{}, 1)
