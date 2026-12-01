@@ -54,6 +54,10 @@ type LocationReport struct {
 	// by AuthorizeLocation; never decoded from JSON. Zero for the startup
 	// seed.
 	TripStartedAt time.Time `json:"-"`
+	// ReceivedAt is when the server received the report, set by
+	// GetRecentLocations for the startup seed; never decoded from JSON. Zero
+	// for a live report, which is received now.
+	ReceivedAt time.Time `json:"-"`
 }
 
 const maxVehicleIDLength = 50
