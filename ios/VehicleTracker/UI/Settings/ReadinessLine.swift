@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Before you start's rows as stops on a route that ends at a rider, with the
 /// Tracking map's vehicle where it can get to: solid behind it, dashed ahead.
-/// It is the lower edge of the header, which says the same in words. Its
-/// offsets and its rotation are from the leading edge, so right to left
-/// SwiftUI turns the whole line round.
+/// It is the lower edge of the header, which says the same in words. It is
+/// drawn from the left edge, offsets and track alike, and flipped right to
+/// left, so it runs from the phone to the riders as the words read.
 struct ReadinessLine: View {
     let readiness: Readiness
     let geometry: LineGeometry
@@ -38,6 +38,9 @@ struct ReadinessLine: View {
             vehicle
         }
         .frame(maxWidth: .infinity, alignment: .bottomLeading)
+        // Its shapes are drawn from the left edge whatever the direction, as
+        // the welcome's route line is.
+        .flipsForRightToLeftLayoutDirection(true)
         // The line moves as one, whatever the vehicle is doing on it.
         .geometryGroup()
     }
