@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -2312,10 +2313,10 @@ func TestVehiclesPage_RejectsOverlongQuery(t *testing.T) {
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
-	w := requestAdminPage(t, mux, "/admin/vehicles?q="+strings.Repeat("a", maxFieldLength+1))
+	w := requestAdminPage(t, mux, "/admin/vehicles?q="+strings.Repeat("a", httpx.MaxFieldLength+1))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), fmt.Sprintf("q must be at most %d characters", maxFieldLength))
+	assert.Contains(t, w.Body.String(), fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength))
 }
 
 // TestUsersPage_RejectsInvalidFilters verifies the user list rejects a role
@@ -2335,8 +2336,8 @@ func TestUsersPage_RejectsInvalidFilters(t *testing.T) {
 		{name: "unknown role", query: "?role=superuser", want: "role must be driver, admin or viewer"},
 		{
 			name:  "q one past the maximum length",
-			query: "?q=" + strings.Repeat("a", maxFieldLength+1),
-			want:  fmt.Sprintf("q must be at most %d characters", maxFieldLength),
+			query: "?q=" + strings.Repeat("a", httpx.MaxFieldLength+1),
+			want:  fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength),
 		},
 	}
 

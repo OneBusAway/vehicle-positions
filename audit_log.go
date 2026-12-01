@@ -12,6 +12,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
@@ -112,7 +113,7 @@ func withAuditActor(r *http.Request, claims jwt.MapClaims, trustProxy bool) (*ht
 		return nil, fmt.Errorf("token subject %q is not a user id", sub)
 	}
 	email, _ := claims["email"].(string)
-	actor := auditActor{UserID: id, Email: email, IP: clientIP(r, trustProxy)}
+	actor := auditActor{UserID: id, Email: email, IP: httpx.ClientIP(r, trustProxy)}
 	return r.WithContext(context.WithValue(r.Context(), auditActorKey, actor)), nil
 }
 
@@ -124,7 +125,7 @@ func withSessionActor(r *http.Request, user *User, via string, trustProxy bool) 
 	if !adminUIRole(user.Role) {
 		return r.Context()
 	}
-	actor := auditActor{UserID: user.ID, Email: user.Email, IP: clientIP(r, trustProxy), Via: via}
+	actor := auditActor{UserID: user.ID, Email: user.Email, IP: httpx.ClientIP(r, trustProxy), Via: via}
 	return context.WithValue(r.Context(), auditActorKey, actor)
 }
 

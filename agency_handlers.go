@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // driverAppConfig is what the agency has set for the driver apps, fixed at
@@ -24,7 +26,7 @@ type agencyResponse struct {
 func handleAgency(privacyPolicyURL *string) http.HandlerFunc {
 	body := agencyResponse{PrivacyPolicyURL: privacyPolicyURL}
 	return func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, body)
+		httpx.WriteJSON(w, http.StatusOK, body)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // auditEntryResponse is one row of the audit log in GET /api/v1/admin/audit.
@@ -41,14 +43,14 @@ type auditListResponse struct {
 // handleListUsers does.
 func handleListAuditEntries(store AuditLogLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := parseListPageParams(w, r)
+		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
 			return
 		}
 
 		filter, problem := parseAuditFilter(r.URL.Query())
 		if problem != "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			return
 		}
 		// Fetch one extra row to detect whether results were truncated at limit.
@@ -57,7 +59,7 @@ func handleListAuditEntries(store AuditLogLister) http.HandlerFunc {
 		entries, err := store.ListAuditEntries(r.Context(), filter)
 		if err != nil {
 			slog.Error("failed to list audit entries", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -87,7 +89,7 @@ func handleListAuditEntries(store AuditLogLister) http.HandlerFunc {
 			resp = append(resp, entry)
 		}
 
-		writeJSON(w, http.StatusOK, auditListResponse{
+		httpx.WriteJSON(w, http.StatusOK, auditListResponse{
 			Count:   len(resp),
 			HasMore: hasMore,
 			Entries: resp,

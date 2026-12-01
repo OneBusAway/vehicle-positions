@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,12 +22,12 @@ func TestVehicleText_HeldToItsLengthEverywhere(t *testing.T) {
 		label, agencyTag string
 		problem          string
 	}{
-		{name: "as long as they may be", label: strings.Repeat("l", maxFieldLength), agencyTag: strings.Repeat("t", maxFieldLength)},
-		{name: "a label as long as it may be in Devanagari", label: strings.Repeat("ब", maxFieldLength)},
-		{name: "an agency tag as long as it may be in Devanagari", agencyTag: strings.Repeat("ब", maxFieldLength)},
-		{name: "a label too long", label: strings.Repeat("l", maxFieldLength+1), problem: "label must be at most 255 characters"},
-		{name: "an agency tag too long", agencyTag: strings.Repeat("t", maxFieldLength+1), problem: "agency_tag must be at most 255 characters"},
-		{name: "a label too long in Devanagari", label: strings.Repeat("ब", maxFieldLength+1), problem: "label must be at most 255 characters"},
+		{name: "as long as they may be", label: strings.Repeat("l", httpx.MaxFieldLength), agencyTag: strings.Repeat("t", httpx.MaxFieldLength)},
+		{name: "a label as long as it may be in Devanagari", label: strings.Repeat("ब", httpx.MaxFieldLength)},
+		{name: "an agency tag as long as it may be in Devanagari", agencyTag: strings.Repeat("ब", httpx.MaxFieldLength)},
+		{name: "a label too long", label: strings.Repeat("l", httpx.MaxFieldLength+1), problem: "label must be at most 255 characters"},
+		{name: "an agency tag too long", agencyTag: strings.Repeat("t", httpx.MaxFieldLength+1), problem: "agency_tag must be at most 255 characters"},
+		{name: "a label too long in Devanagari", label: strings.Repeat("ब", httpx.MaxFieldLength+1), problem: "label must be at most 255 characters"},
 	}
 	for _, tt := range texts {
 		form := url.Values{"id": {"bus-1"}, "label": {tt.label}, "agency_tag": {tt.agencyTag}}

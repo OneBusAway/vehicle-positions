@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"mime"
 	"net/http"
 	"regexp"
@@ -17,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -203,7 +203,7 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
@@ -213,14 +213,14 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&loc); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 
@@ -232,25 +232,25 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 		loc.RouteID = strings.TrimSpace(loc.RouteID)
 
 		if err := loc.validate(); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
 		claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
 		if !ok {
 			slog.Warn("handlePostLocation: JWT claims missing from context")
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		sub, ok := claims["sub"].(string)
 		if !ok || sub == "" {
 			slog.Warn("handlePostLocation: JWT sub claim missing or not a string")
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token: missing subject"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token: missing subject"})
 			return
 		}
 		loc.DriverID = sub
 		if !rl.Allow(loc.DriverID) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: at most one location report per 5 seconds per driver, on average"})
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: at most one location report per 5 seconds per driver, on average"})
 			return
 		}
 
@@ -260,23 +260,23 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 		if err := store.AuthorizeLocation(r.Context(), &loc); err != nil {
 			switch {
 			case errors.Is(err, ErrNotAssigned):
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
+				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
 			case errors.Is(err, ErrVehicleInactive):
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "vehicle is inactive"})
+				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "vehicle is inactive"})
 			case errors.Is(err, ErrNoActiveTrip):
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "driver has no active trip on this vehicle"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "driver has no active trip on this vehicle"})
 			case errors.Is(err, ErrTripMismatch):
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "trip_id or route_id does not match the driver's active trip"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "trip_id or route_id does not match the driver's active trip"})
 			default:
 				slog.Error("failed to authorize location", "vehicle_id", loc.VehicleID, "error", err)
-				writeReportFailure(w, err, "failed to authorize location")
+				httpx.WriteReportFailure(w, err, "failed to authorize location")
 			}
 			return
 		}
 
 		if err := store.SaveLocation(r.Context(), &loc); err != nil {
 			slog.Error("failed to save location", "vehicle_id", loc.VehicleID, "error", err)
-			writeReportFailure(w, err, "failed to save location")
+			httpx.WriteReportFailure(w, err, "failed to save location")
 			return
 		}
 
@@ -284,7 +284,7 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 			slog.Info("vehicle removed while its report was processed; not publishing it", "vehicle_id", loc.VehicleID)
 		}
 
-		writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
+		httpx.WriteJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 	}
 }
 
@@ -307,7 +307,7 @@ func handleGetFeed(tracker *Tracker, estimates estimateSource) http.HandlerFunc 
 		wantDriver := source == "" || source == "all" || source == "driver"
 		wantRider := source == "" || source == "all" || source == "rider"
 		if !wantDriver && !wantRider {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid source"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid source"})
 			return
 		}
 		if wantDriver {
@@ -328,7 +328,7 @@ func writeFeed(w http.ResponseWriter, r *http.Request, feed *gtfsrt.FeedMessage)
 		data, err := protojson.Marshal(feed)
 		if err != nil {
 			slog.Error("failed to marshal feed", "path", r.URL.Path, "format", "json", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to marshal feed"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to marshal feed"})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -341,7 +341,7 @@ func writeFeed(w http.ResponseWriter, r *http.Request, feed *gtfsrt.FeedMessage)
 	data, err := proto.Marshal(feed)
 	if err != nil {
 		slog.Error("failed to marshal feed", "path", r.URL.Path, "format", "protobuf", "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to marshal feed"})
+		httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to marshal feed"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-protobuf")
@@ -608,77 +608,23 @@ func handleReadiness(checker HealthChecker) http.HandlerFunc {
 
 		if err := checker.Ping(ctx); err != nil {
 			slog.Warn("readiness check failed", "error", err)
-			writeJSON(w, http.StatusServiceUnavailable, readinessResponse{Status: "degraded"})
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, readinessResponse{Status: "degraded"})
 			return
 		}
 
-		writeJSON(w, http.StatusOK, readinessResponse{Status: "ok"})
+		httpx.WriteJSON(w, http.StatusOK, readinessResponse{Status: "ok"})
 	}
 }
 
 func handleAdminStatus(tracker *Tracker, startTime time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ts := tracker.Status()
-		writeJSON(w, http.StatusOK, adminStatusResponse{
+		httpx.WriteJSON(w, http.StatusOK, adminStatusResponse{
 			Status:               "ok",
 			UptimeSeconds:        int64(time.Since(startTime).Seconds()),
 			ActiveVehicles:       ts.ActiveVehicles,
 			TotalVehiclesTracked: ts.TotalVehiclesTracked,
 			LastUpdate:           ts.LastUpdate,
 		})
-	}
-}
-
-const (
-	// defaultListLimit and maxListLimit bound the limit query param on the
-	// admin vehicle and user list endpoints, mirroring
-	// defaultTripListLimit/maxTripListLimit (admin_live_handlers.go) so every
-	// admin list endpoint bounds a page the same way.
-	defaultListLimit = 50
-	maxListLimit     = 200
-
-	// maxListOffset is the largest offset those endpoints accept: the paged
-	// queries take an int32 offset, and a larger value would wrap negative
-	// and be rejected by Postgres as a 500 instead of a 400.
-	maxListOffset = math.MaxInt32
-)
-
-// parseListPageParams reads the limit/offset paging params shared by the
-// admin list endpoints. It writes the 400 response itself and reports
-// ok=false, so callers return without repeating the error handling.
-func parseListPageParams(w http.ResponseWriter, r *http.Request) (limit, offset int, ok bool) {
-	q := r.URL.Query()
-
-	limit, err := parseOptionalInt(q.Get("limit"), defaultListLimit)
-	if err != nil || limit < 1 || limit > maxListLimit {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("limit must be between 1 and %d", maxListLimit)})
-		return 0, 0, false
-	}
-
-	offset, err = parseOptionalInt(q.Get("offset"), 0)
-	if err != nil || offset < 0 || offset > maxListOffset {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("offset must be between 0 and %d", maxListOffset)})
-		return 0, 0, false
-	}
-
-	return limit, offset, true
-}
-
-// validateListQuery checks the free-text search param shared by the admin
-// list endpoints. An unbounded search string is a cheap way to make Postgres
-// do expensive substring work on an admin endpoint, so q is capped at the
-// same maxFieldLength the write paths already enforce.
-func validateListQuery(q string) error {
-	if utf8.RuneCountInString(q) > maxFieldLength {
-		return fmt.Errorf("q must be at most %d characters", maxFieldLength)
-	}
-	return nil
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
-		slog.Error("failed to write JSON response", "error", err)
 	}
 }

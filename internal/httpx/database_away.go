@@ -1,4 +1,4 @@
-package main
+package httpx
 
 import (
 	"errors"
@@ -10,11 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// databaseAway reports whether err says the database can't answer for now, as
+// DatabaseAway reports whether err says the database can't answer for now, as
 // opposed to having refused what it was asked, which it would refuse again: it
 // could not be reached, dropped the connection, is starting or stopping, has no
 // room, or took too long. A request that failed so can be made again later.
-func databaseAway(err error) bool {
+func DatabaseAway(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch {
@@ -35,14 +35,14 @@ func databaseAway(err error) bool {
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// writeReportFailure answers a report the store failed, with message when the
+// WriteReportFailure answers a report the store failed, with message when the
 // server can't handle it. While the database is away it is a 503: the driver
 // apps keep a report that was answered so and send it later, where they drop one
 // answered 500, which the server would not handle the next time either.
-func writeReportFailure(w http.ResponseWriter, err error, message string) {
-	if databaseAway(err) {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "database unavailable"})
+func WriteReportFailure(w http.ResponseWriter, err error, message string) {
+	if DatabaseAway(err) {
+		WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "database unavailable"})
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": message})
+	WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": message})
 }

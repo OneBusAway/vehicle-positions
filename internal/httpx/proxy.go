@@ -1,4 +1,4 @@
-package main
+package httpx
 
 import (
 	"net"
@@ -9,10 +9,10 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 )
 
-// clientIP extracts the caller's IP. With trustProxy (TRUST_PROXY_HEADERS=true)
+// ClientIP extracts the caller's IP. With trustProxy (TRUST_PROXY_HEADERS=true)
 // the rightmost X-Forwarded-For hop is used — the value appended by our own
 // reverse proxy. Without it, only the direct connection is trusted (spec §4.10).
-func clientIP(r *http.Request, trustProxy bool) string {
+func ClientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
 		// Several X-Forwarded-For lines are one list (RFC 9110 section 5.3),
 		// and a proxy may append its hop as a line of its own after the
@@ -45,14 +45,14 @@ func clientIP(r *http.Request, trustProxy bool) string {
 	return host
 }
 
-// rateLimitKey is the key the per-IP rate limiters count ip's attempts under.
+// RateLimitKey is the key the per-IP rate limiters count ip's attempts under.
 // An IPv6 address counts by its /64, the block a phone on a mobile network or
 // a single server is given, so one client can't take a fresh key for each
 // address it holds and fill a limiter that fails closed when full. An IPv4
 // address, also when written as IPv6, counts by itself, and anything that
 // doesn't parse as an address is its own key. The audit log and the logs keep
 // the whole address.
-func rateLimitKey(ip string) string {
+func RateLimitKey(ip string) string {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
 		return ip
@@ -68,17 +68,17 @@ func rateLimitKey(ip string) string {
 	return prefix.String()
 }
 
-// requestIsSecure reports whether the request arrived over HTTPS, honoring
+// RequestIsSecure reports whether the request arrived over HTTPS, honoring
 // X-Forwarded-Proto only when proxy headers are trusted.
-func requestIsSecure(r *http.Request, trustProxy bool) bool {
+func RequestIsSecure(r *http.Request, trustProxy bool) bool {
 	if r.TLS != nil {
 		return true
 	}
 	return trustProxy && r.Header.Get("X-Forwarded-Proto") == "https"
 }
 
-// trustProxyHeaders reports whether X-Forwarded-For/-Proto should be trusted
+// TrustProxyHeaders reports whether X-Forwarded-For/-Proto should be trusted
 // for client-IP and HTTPS detection, controlled by TRUST_PROXY_HEADERS
 // (default false — only set this behind a reverse proxy that overwrites
 // those headers itself).
-func trustProxyHeaders() bool { return config.EnvBoolOrDefault("TRUST_PROXY_HEADERS", false) }
+func TrustProxyHeaders() bool { return config.EnvBoolOrDefault("TRUST_PROXY_HEADERS", false) }

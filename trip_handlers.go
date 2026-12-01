@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -64,14 +65,14 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) 
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleStartTrip: invalid claims", "error", claimsErr)
-			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
@@ -85,70 +86,70 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) 
 		if err := decoder.Decode(&req); err != nil {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
-				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+				httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 				return
 			}
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 
 		if req.VehicleID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id is required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id is required"})
 			return
 		}
 		if len(req.VehicleID) > maxVehicleIDLength {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must be at most 50 characters"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must be at most 50 characters"})
 			return
 		}
 		if !vehicleIDPattern.MatchString(req.VehicleID) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores"})
 			return
 		}
 		if err := validateTripField("route_id", req.RouteID); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if err := validateTripField("gtfs_trip_id", req.GtfsTripID); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if err := catalog.checkScheduleIDs("gtfs_trip_id", req.GtfsTripID, req.RouteID); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
 		trip, err := store.StartTrip(r.Context(), userID, req.VehicleID, req.RouteID, req.GtfsTripID)
 		if err != nil {
 			if errors.Is(err, ErrNotAssigned) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
+				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
 				return
 			}
 			if errors.Is(err, ErrActiveTripExists) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "driver already has an active trip"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "driver already has an active trip"})
 				return
 			}
 			if errors.Is(err, ErrVehicleBusy) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "vehicle already has an active trip"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "vehicle already has an active trip"})
 				return
 			}
 			if errors.Is(err, ErrVehicleInactive) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "vehicle is inactive"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "vehicle is inactive"})
 				return
 			}
 			slog.Error("failed to start trip", "user_id", userID, "vehicle_id", req.VehicleID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to start trip"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to start trip"})
 			return
 		}
 
 		tracker.MarkTripStarted(trip.VehicleID)
-		writeJSON(w, http.StatusCreated, trip)
+		httpx.WriteJSON(w, http.StatusCreated, trip)
 	}
 }
 
@@ -160,14 +161,14 @@ func handleEndTrip(store TripEnder, tracker *Tracker) http.HandlerFunc {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleEndTrip: invalid claims", "error", claimsErr)
-			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
@@ -179,29 +180,29 @@ func handleEndTrip(store TripEnder, tracker *Tracker) http.HandlerFunc {
 		if err := decoder.Decode(&req); err != nil {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
-				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+				httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 				return
 			}
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 
 		if req.TripID <= 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "trip_id is required and must be positive"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "trip_id is required and must be positive"})
 			return
 		}
 		var endTime *time.Time
 		if req.EndTime != nil {
 			at, err := time.Parse(time.RFC3339, *req.EndTime)
 			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "end_time must be an RFC 3339 time, such as 2026-11-28T18:30:00Z"})
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "end_time must be an RFC 3339 time, such as 2026-11-28T18:30:00Z"})
 				return
 			}
 			endTime = &at
@@ -211,15 +212,15 @@ func handleEndTrip(store TripEnder, tracker *Tracker) http.HandlerFunc {
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
 				slog.Warn("end trip: no matching active trip", "trip_id", req.TripID, "user_id", userID)
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "active trip not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "active trip not found"})
 				return
 			}
 			slog.Error("failed to end trip", "user_id", userID, "trip_id", req.TripID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to end trip"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to end trip"})
 			return
 		}
 
 		tracker.Remove(vehicleID)
-		writeJSON(w, http.StatusOK, map[string]string{"status": "trip ended"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "trip ended"})
 	}
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // refreshIPLimit is the number of token refreshes allowed per IP per
@@ -47,7 +49,7 @@ func (l *RefreshRateLimiter) Stop() { l.once.Do(func() { close(l.stop) }) }
 func (l *RefreshRateLimiter) Allow(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return allowInWindow(l.byIP, rateLimitKey(ip), l.limit, time.Now(), "refresh")
+	return allowInWindow(l.byIP, httpx.RateLimitKey(ip), l.limit, time.Now(), "refresh")
 }
 
 func (l *RefreshRateLimiter) cleanup() {

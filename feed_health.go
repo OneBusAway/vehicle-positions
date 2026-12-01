@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // healthWindowMinutes is how many one-minute buckets the feed health ring
@@ -178,7 +180,7 @@ func (h *feedHealth) bucket(minute int64) *healthBucket {
 func (h *feedHealth) count(endpoint healthEndpoint) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			rec := &httpx.StatusRecorder{ResponseWriter: w, Status: http.StatusOK}
 			var body bytes.Buffer
 			live := endpoint == healthReports && r.URL.Path == liveReportPath
 			if live {
@@ -188,8 +190,8 @@ func (h *feedHealth) count(endpoint healthEndpoint) func(http.Handler) http.Hand
 				}{io.TeeReader(r.Body, &body), r.Body}
 			}
 			next.ServeHTTP(rec, r)
-			h.record(endpoint, rec.status)
-			if live && classifyStatus(rec.status) == outcomeOK {
+			h.record(endpoint, rec.Status)
+			if live && classifyStatus(rec.Status) == outcomeOK {
 				var report struct {
 					VehicleID string `json:"vehicle_id"`
 				}
@@ -326,9 +328,9 @@ func handleFeedHealth(health *feedHealth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		days, ok := parseHealthDays(r)
 		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "days must be 1 or 7"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "days must be 1 or 7"})
 			return
 		}
-		writeJSON(w, http.StatusOK, health.report(r.Context(), days))
+		httpx.WriteJSON(w, http.StatusOK, health.report(r.Context(), days))
 	}
 }

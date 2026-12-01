@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -818,18 +819,18 @@ func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
 	}{
 		{vehicleIDSchemaRef, "pattern", vehicleIDPattern.String(), "vehicleIDPattern"},
 		{vehicleIDSchemaRef, "maxLength", maxVehicleIDLength, "maxVehicleIDLength"},
-		{upsertVehicle + "/label", "maxLength", maxFieldLength, "maxFieldLength"},
-		{upsertVehicle + "/agency_tag", "maxLength", maxFieldLength, "maxFieldLength"},
-		{"#/components/schemas/CreateAPIKeyRequest/properties/name", "maxLength", maxFieldLength, "maxFieldLength"},
+		{upsertVehicle + "/label", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
+		{upsertVehicle + "/agency_tag", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
+		{"#/components/schemas/CreateAPIKeyRequest/properties/name", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
 		{"#/components/schemas/StartTripRequest/properties/route_id", "maxLength", maxTripFieldLength, "maxTripFieldLength"},
 		{"#/components/schemas/StartTripRequest/properties/gtfs_trip_id", "maxLength", maxTripFieldLength, "maxTripFieldLength"},
 		{historyLimit, "maximum", maxHistoryLimit, "maxHistoryLimit"},
 		{historyLimit, "default", defaultHistoryLimit, "defaultHistoryLimit"},
 		{tripListLimit, "maximum", maxTripListLimit, "maxTripListLimit"},
 		{tripListLimit, "default", defaultTripListLimit, "defaultTripListLimit"},
-		{listLimit, "maximum", maxListLimit, "maxListLimit"},
-		{listLimit, "default", defaultListLimit, "defaultListLimit"},
-		{listOffset, "maximum", maxListOffset, "maxListOffset"},
+		{listLimit, "maximum", httpx.MaxListLimit, "httpx.MaxListLimit"},
+		{listLimit, "default", httpx.DefaultListLimit, "httpx.DefaultListLimit"},
+		{listOffset, "maximum", httpx.MaxListOffset, "httpx.MaxListOffset"},
 		{riderLimit, "maximum", maxRiderRideListLimit, "maxRiderRideListLimit"},
 		{riderLimit, "default", defaultRiderRideListLimit, "defaultRiderRideListLimit"},
 		{riderBatch, "maxItems", riderMaxBatchSize, "riderMaxBatchSize"},

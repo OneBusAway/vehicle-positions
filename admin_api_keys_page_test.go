@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -281,8 +282,8 @@ func TestAPIKeyCreate_NewKeyLeadsTheList(t *testing.T) {
 // refuses, with the API's own messages, and that a refused name makes no key.
 func TestAPIKeyCreate_Validation(t *testing.T) {
 	// Not hex digits, so the name can't be mistaken for a raw key below.
-	tooLong := strings.Repeat("n", maxFieldLength+1)
-	tooLongDevanagari := strings.Repeat("ब", maxFieldLength+1)
+	tooLong := strings.Repeat("n", httpx.MaxFieldLength+1)
+	tooLongDevanagari := strings.Repeat("ब", httpx.MaxFieldLength+1)
 
 	tests := []struct {
 		name       string
@@ -324,7 +325,7 @@ func TestAPIKeyCreate_NameAtTheLengthLimit(t *testing.T) {
 		t.Run(letter, func(t *testing.T) {
 			store := &fakeAPIKeyManager{}
 			mux := newAPIKeysMux(t, store)
-			name := strings.Repeat(letter, maxFieldLength)
+			name := strings.Repeat(letter, httpx.MaxFieldLength)
 
 			w := postAdminForm(t, mux, "/admin/api-keys", "name="+url.QueryEscape(name))
 

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -125,7 +126,7 @@ func (c *gtfsCatalog) handleRoutes() http.HandlerFunc {
 				Color: rt.Color, TextColor: rt.TextColor, Type: rt.Type,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpx.WriteJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -137,7 +138,7 @@ func (c *gtfsCatalog) handleRouteTrips() http.HandlerFunc {
 		}
 		routeID := r.PathValue("route_id")
 		if _, ok := ix.Route(routeID); !ok {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown route"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "unknown route"})
 			return
 		}
 		date := r.URL.Query().Get("date")
@@ -161,7 +162,7 @@ func (c *gtfsCatalog) handleRouteTrips() http.HandlerFunc {
 				FirstStop: first.StopName, LastStop: last.StopName,
 			})
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpx.WriteJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -173,7 +174,7 @@ func (c *gtfsCatalog) handleTrip() http.HandlerFunc {
 		}
 		trip, ok := ix.Trip(r.PathValue("trip_id"))
 		if !ok {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
 			return
 		}
 		// No date named means the one this trip actually runs on, which for
@@ -193,7 +194,7 @@ func (c *gtfsCatalog) handleTrip() http.HandlerFunc {
 			return
 		}
 		if !ix.ActiveOn(trip, date) {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "trip not active on date"})
+			httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "trip not active on date"})
 			return
 		}
 		// The zero RouteInfo is the intended answer for a trip whose
@@ -213,7 +214,7 @@ func (c *gtfsCatalog) handleTrip() http.HandlerFunc {
 				ArrivalAt: dayStart.Add(st.Arrival), DepartureAt: dayStart.Add(st.Departure),
 			})
 		}
-		writeJSON(w, http.StatusOK, catalogTripResponse{
+		httpx.WriteJSON(w, http.StatusOK, catalogTripResponse{
 			ID: trip.ID, RouteID: trip.RouteID, Headsign: trip.Headsign, DirectionID: directionJSON(trip.DirectionID),
 			ServiceDate: date, Timezone: ix.Timezone().String(),
 			Route: catalogTripRoute{ShortName: route.ShortName, LongName: route.LongName, Color: route.Color, TextColor: route.TextColor},
@@ -268,7 +269,7 @@ func (c *gtfsCatalog) checkScheduleIDs(tripField, tripID, routeID string) error 
 func (c *gtfsCatalog) currentIndex(w http.ResponseWriter) (*rider.Index, bool) {
 	ix := c.index()
 	if ix == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "schedule data unavailable"})
+		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "schedule data unavailable"})
 		return nil, false
 	}
 	return ix, true
@@ -279,12 +280,12 @@ func (c *gtfsCatalog) currentIndex(w http.ResponseWriter) (*rider.Index, bool) {
 // pattern but names no real day ("20261399") is malformed too.
 func (c *gtfsCatalog) serviceDay(w http.ResponseWriter, ix *rider.Index, date string) (time.Time, bool) {
 	if !serviceDatePattern.MatchString(date) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "date must be YYYYMMDD"})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "date must be YYYYMMDD"})
 		return time.Time{}, false
 	}
 	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "date must be YYYYMMDD"})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "date must be YYYYMMDD"})
 		return time.Time{}, false
 	}
 	return dayStart, true

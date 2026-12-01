@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 const (
@@ -39,15 +41,15 @@ func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleCheck
 	return func(w http.ResponseWriter, r *http.Request) {
 		vehicleID := r.PathValue("vehicleID")
 		if vehicleID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id is required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id is required"})
 			return
 		}
 		if len(vehicleID) > maxVehicleIDLength {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("vehicle_id must be at most %d characters", maxVehicleIDLength)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("vehicle_id must be at most %d characters", maxVehicleIDLength)})
 			return
 		}
 		if !vehicleIDPattern.MatchString(vehicleID) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores"})
 			return
 		}
 
@@ -55,24 +57,24 @@ func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleCheck
 
 		to, err := parseOptionalInt64(q.Get("to"), time.Now().Unix())
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "to must be a valid unix timestamp"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "to must be a valid unix timestamp"})
 			return
 		}
 		// Default from relative to to (not now) so a ?to= in the past selects
 		// the 24h window ending at to instead of tripping the from > to check.
 		from, err := parseOptionalInt64(q.Get("from"), to-86400)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "from must be a valid unix timestamp"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "from must be a valid unix timestamp"})
 			return
 		}
 		if from > to {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "from must be less than or equal to to"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "from must be less than or equal to to"})
 			return
 		}
 
 		limit, err := parseLimit(q, defaultHistoryLimit, maxHistoryLimit)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
@@ -81,18 +83,18 @@ func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleCheck
 			format = "json"
 		}
 		if format != "json" && format != "csv" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be json or csv"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be json or csv"})
 			return
 		}
 
 		exists, err := checker.VehicleExists(r.Context(), vehicleID)
 		if err != nil {
 			slog.Error("failed to check vehicle existence", "vehicle_id", vehicleID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		if !exists {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "vehicle not found"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "vehicle not found"})
 			return
 		}
 
@@ -100,7 +102,7 @@ func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleCheck
 		points, err := lister.GetLocationHistory(r.Context(), vehicleID, from, to, limit+1)
 		if err != nil {
 			slog.Error("failed to get location history", "vehicle_id", vehicleID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		hasMore := len(points) > limit
@@ -127,7 +129,7 @@ func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleCheck
 			})
 		}
 
-		writeJSON(w, http.StatusOK, locationHistoryResponse{
+		httpx.WriteJSON(w, http.StatusOK, locationHistoryResponse{
 			VehicleID: vehicleID,
 			Count:     len(entries),
 			HasMore:   hasMore,
@@ -205,13 +207,6 @@ func parseOptionalInt64(s string, defaultVal int64) (int64, error) {
 	return strconv.ParseInt(s, 10, 64)
 }
 
-func parseOptionalInt(s string, defaultVal int) (int, error) {
-	if s == "" {
-		return defaultVal, nil
-	}
-	return strconv.Atoi(s)
-}
-
 // parsePage reads the limit/offset pair every paginated list endpoint takes,
 // bounding limit to [1, maxLimit] and offset to non-negative. The returned
 // error is the message the endpoint answers 400 with, so the three lists that
@@ -222,7 +217,7 @@ func parsePage(q url.Values, defaultLimit, maxLimit int) (limit, offset int, err
 	}
 	// The stores hand offset to Postgres as an int32; anything larger would
 	// wrap rather than page.
-	offset, err = parseOptionalInt(q.Get("offset"), 0)
+	offset, err = httpx.ParseOptionalInt(q.Get("offset"), 0)
 	if err != nil || offset < 0 || offset > math.MaxInt32 {
 		return 0, 0, errors.New("offset must be a non-negative integer")
 	}
@@ -232,7 +227,7 @@ func parsePage(q url.Values, defaultLimit, maxLimit int) (limit, offset int, err
 // parseLimit is the limit half of parsePage, for an endpoint that takes no
 // offset and so must neither honour nor reject one.
 func parseLimit(q url.Values, defaultLimit, maxLimit int) (int, error) {
-	limit, err := parseOptionalInt(q.Get("limit"), defaultLimit)
+	limit, err := httpx.ParseOptionalInt(q.Get("limit"), defaultLimit)
 	if err != nil || limit < 1 || limit > maxLimit {
 		return 0, fmt.Errorf("limit must be between 1 and %d", maxLimit)
 	}

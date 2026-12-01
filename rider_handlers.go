@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 	"github.com/google/uuid"
 )
@@ -238,7 +239,7 @@ type tripStatusResponse struct {
 func decodeRiderJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || !strings.EqualFold(mediaType, "application/json") {
-		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+		httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 		return false
 	}
 
@@ -250,14 +251,14 @@ func decodeRiderJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		// client should shrink the batch, not fix the JSON.
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+			httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 			return false
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 		return false
 	}
 	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 		return false
 	}
 	return true
@@ -270,8 +271,8 @@ func (s *riderService) handleRegister() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// The limit is checked before the body is read: registration mints
 		// credentials, so a flood must cost as little as possible.
-		if !s.regLimiter.Allow(clientIP(r, s.trustProxy)) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many registrations, try again later"})
+		if !s.regLimiter.Allow(httpx.ClientIP(r, s.trustProxy)) {
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many registrations, try again later"})
 			return
 		}
 
@@ -280,21 +281,21 @@ func (s *riderService) handleRegister() http.HandlerFunc {
 			return
 		}
 		if msg, ok := req.validate(); !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 			return
 		}
 
 		rd, created, err := s.store.RegisterRider(r.Context(), req.InstallationID, req.Platform, req.AppID, req.AppVersion)
 		if err != nil {
 			slog.Error("failed to register rider", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
 		token, err := generateRiderJWT(rd.ID, s.jwtSecret, s.jwtTTL)
 		if err != nil {
 			slog.Error("failed to sign rider token", "rider_id", rd.ID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -302,7 +303,7 @@ func (s *riderService) handleRegister() http.HandlerFunc {
 		if created {
 			status = http.StatusCreated
 		}
-		writeJSON(w, status, riderRegisterResponse{
+		httpx.WriteJSON(w, status, riderRegisterResponse{
 			RiderID:               rd.ID,
 			Token:                 token,
 			ReportIntervalSeconds: riderReportIntervalSeconds,
@@ -340,11 +341,11 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		riderID, ok := riderIDFromContext(r.Context())
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
 		}
 		if !s.rideLimiter.Allow(riderID) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many ride changes, slow down"})
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many ride changes, slow down"})
 			return
 		}
 
@@ -353,40 +354,40 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 			return
 		}
 		if req.TripID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "trip_id is required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "trip_id is required"})
 			return
 		}
 		for _, id := range []string{req.TripID, req.RouteID, req.BoardingStopID, req.DestinationStopID} {
 			if !storableText(id) {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "identifiers have a character that can't be saved"})
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "identifiers have a character that can't be saved"})
 				return
 			}
 		}
 		if tooLong(req.TripID) || tooLong(req.RouteID) || tooLong(req.BoardingStopID) || tooLong(req.DestinationStopID) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "identifiers must be at most 100 characters"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "identifiers must be at most 100 characters"})
 			return
 		}
 		// A vehicle id names the same thing here as everywhere else in the
 		// API, so it is held to the same shape.
 		if req.VehicleID != "" {
 			if err := validateVehicleID(req.VehicleID); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
 		}
 		if req.StartDate != "" && !serviceDatePattern.MatchString(req.StartDate) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
 			return
 		}
 
 		index := s.index()
 		if index == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "schedule data unavailable"})
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "schedule data unavailable"})
 			return
 		}
 		trip, ok := index.Trip(req.TripID)
 		if !ok {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
 			return
 		}
 		// A client that names no service date gets the one this trip actually
@@ -415,11 +416,11 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 			startDate = index.RunServiceDate(trip, startedAt)
 		}
 		if !index.ActiveOn(trip, startDate) {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "trip not active on start_date"})
+			httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "trip not active on start_date"})
 			return
 		}
 		if req.RouteID != "" && req.RouteID != trip.RouteID {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "route_id does not match the trip"})
+			httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "route_id does not match the trip"})
 			return
 		}
 
@@ -439,7 +440,7 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 			superseded, err := s.finishRide(r.Context(), oldID, rider.EndSuperseded)
 			if err != nil && !errors.Is(err, errRideNotActive) {
 				slog.Error("failed to supersede the rider's previous ride", "ride_id", oldID, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 			rd = superseded
@@ -449,11 +450,11 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 			if err != nil {
 				if errors.Is(err, ErrRiderNotFound) {
 					slog.Warn("start ride: rider not found", "rider_id", riderID)
-					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown rider"})
+					httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown rider"})
 					return
 				}
 				slog.Error("failed to load rider", "rider_id", riderID, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 			rd = loaded
@@ -479,18 +480,18 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 			// The client's own retry will supersede whichever ride won.
 			if errors.Is(err, ErrActiveRideExists) {
 				slog.Warn("concurrent start for one rider", "rider_id", riderID, "trip_id", req.TripID)
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "rider already has an active ride"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "rider already has an active ride"})
 				return
 			}
 			slog.Error("failed to start ride", "rider_id", riderID, "trip_id", req.TripID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
 		key := rider.TripKey{TripID: ride.TripID, StartDate: ride.StartDate}
 		s.agg.Add(rider.NewSession(ride.ID, riderID, key, trip, rider.ParseTier(rd.Tier), ride.StartedAt))
 
-		writeJSON(w, http.StatusCreated, startRideResponse{
+		httpx.WriteJSON(w, http.StatusCreated, startRideResponse{
 			RideID:                ride.ID,
 			State:                 ride.State,
 			ReportIntervalSeconds: riderReportIntervalSeconds,
@@ -508,15 +509,15 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 func (s *riderService) resolveRide(w http.ResponseWriter, rideID, riderID string) (rider.RideSnapshot, bool) {
 	snap, ok := s.agg.Snapshot(rideID)
 	if !ok && uuid.Validate(rideID) != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
+		httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
 		return rider.RideSnapshot{}, false
 	}
 	if !ok || snap.Ended {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+		httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
 		return rider.RideSnapshot{}, false
 	}
 	if snap.RiderID != riderID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
+		httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
 		return rider.RideSnapshot{}, false
 	}
 	return snap, true
@@ -527,11 +528,11 @@ func (s *riderService) handleEndRide() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		riderID, ok := riderIDFromContext(r.Context())
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
 		}
 		if !s.rideLimiter.Allow(riderID) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many ride changes, slow down"})
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many ride changes, slow down"})
 			return
 		}
 
@@ -541,7 +542,7 @@ func (s *riderService) handleEndRide() http.HandlerFunc {
 		}
 		reason, ok := rider.ParseClientEndReason(req.Reason)
 		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown end reason"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown end reason"})
 			return
 		}
 
@@ -553,11 +554,11 @@ func (s *riderService) handleEndRide() http.HandlerFunc {
 
 		if _, err := s.finishRide(r.Context(), rideID, reason); err != nil {
 			if errors.Is(err, errRideNotActive) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
 				return
 			}
 			slog.Error("failed to end ride", "ride_id", rideID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -565,7 +566,7 @@ func (s *riderService) handleEndRide() http.HandlerFunc {
 		// recorded. A store-assigned start ahead of the clock is reported as
 		// nothing rather than as a negative ride.
 		duration := max(s.now().Sub(snap.StartedAt), 0)
-		writeJSON(w, http.StatusOK, endRideResponse{
+		httpx.WriteJSON(w, http.StatusOK, endRideResponse{
 			Status: "ride ended",
 			Summary: rideSummaryJSON{
 				Points:          snap.Summary.Counts.Total,
@@ -585,13 +586,13 @@ func (s *riderService) handlePositions() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		riderID, ok := riderIDFromContext(r.Context())
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
 		}
 		// Reporting is the hot path of the whole API: the limit is checked
 		// before the body is read, and before the ride is even looked up.
 		if !s.batchLimiter.Allow(riderID) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many position reports, slow down"})
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many position reports, slow down"})
 			return
 		}
 
@@ -606,17 +607,17 @@ func (s *riderService) handlePositions() http.HandlerFunc {
 			return
 		}
 		if len(req.Positions) == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "positions must contain at least one position"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "positions must contain at least one position"})
 			return
 		}
 		if len(req.Positions) > riderMaxBatchSize {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too many positions in one report"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "too many positions in one report"})
 			return
 		}
 		points := make([]rider.Point, 0, len(req.Positions))
 		for _, p := range req.Positions {
 			if msg, ok := p.validate(); !ok {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 				return
 			}
 			points = append(points, p.point())
@@ -634,11 +635,11 @@ func (s *riderService) handlePositions() http.HandlerFunc {
 			// The ride ended, or was superseded onto another trip, while the
 			// batch was in flight.
 			if errors.Is(err, rider.ErrUnknownRide) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
 				return
 			}
 			slog.Error("failed to apply rider positions", "ride_id", rideID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -691,13 +692,13 @@ func (s *riderService) handlePositions() http.HandlerFunc {
 				if _, err := s.finishRide(endCtx, rideID, rider.EndIdle); err != nil && !errors.Is(err, errRideNotActive) {
 					slog.Error("failed to retire a ride the store had already ended", "ride_id", rideID, "error", err)
 				}
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
 				return
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
-		writeJSON(w, http.StatusOK, positionsResponse{
+		httpx.WriteJSON(w, http.StatusOK, positionsResponse{
 			State:          res.Summary.State.String(),
 			Published:      res.Published,
 			Corroboration:  res.Corroboration.String(),
@@ -716,7 +717,7 @@ func (s *riderService) handleTripStatus() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		index := s.index()
 		if index == nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "schedule data unavailable"})
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "schedule data unavailable"})
 			return
 		}
 
@@ -725,20 +726,20 @@ func (s *riderService) handleTripStatus() http.HandlerFunc {
 		if startDate == "" {
 			startDate = index.ServiceDate(now)
 		} else if !serviceDatePattern.MatchString(startDate) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
 			return
 		}
 
 		tripID := r.PathValue("trip_id")
 		if _, ok := index.Trip(tripID); !ok {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
 			return
 		}
 
 		key := rider.TripKey{TripID: tripID, StartDate: startDate}
 		covered := s.coveredFunc(now)
 		riderReported, riders := s.agg.TripStatus(key, now, covered)
-		writeJSON(w, http.StatusOK, tripStatusResponse{
+		httpx.WriteJSON(w, http.StatusOK, tripStatusResponse{
 			TripID:        tripID,
 			StartDate:     startDate,
 			Trusted:       covered != nil && covered(key),

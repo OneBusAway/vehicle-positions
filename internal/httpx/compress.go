@@ -1,4 +1,4 @@
-package main
+package httpx
 
 import (
 	"bytes"
@@ -14,14 +14,14 @@ import (
 	"time"
 )
 
-// compressAdminSite sends what the admin website loads in fewer bytes. Its
+// CompressAdminSite sends what the admin website loads in fewer bytes. Its
 // pages and the admin API its scripts read are compressed. The timetable
 // routes its map reads are compressed too, and a client that has an answer
-// can ask whether it changed instead of downloading it again (revalidated).
+// can ask whether it changed instead of downloading it again (Revalidated).
 // The driver apps read the timetable routes as well and get the same.
-func compressAdminSite(next http.Handler) http.Handler {
-	compressed := gzipped(next)
-	timetable := gzipped(revalidated(next))
+func CompressAdminSite(next http.Handler) http.Handler {
+	compressed := Gzipped(next)
+	timetable := Gzipped(Revalidated(next))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch p := r.URL.Path; {
 		case strings.HasPrefix(p, "/api/v1/gtfs/"):
@@ -34,28 +34,28 @@ func compressAdminSite(next http.Handler) http.Handler {
 	})
 }
 
-// gzipMinSize is the smallest body worth compressing. A shorter one fits in
+// GzipMinSize is the smallest body worth compressing. A shorter one fits in
 // one packet as it is.
-const gzipMinSize = 1024
+const GzipMinSize = 1024
 
 var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(nil) }}
 
-// gzipped compresses the answer to a GET for a client that accepts gzip, when
-// the answer is a page or JSON of at least gzipMinSize bytes sent with a 200.
+// Gzipped compresses the answer to a GET for a client that accepts gzip, when
+// the answer is a page or JSON of at least GzipMinSize bytes sent with a 200.
 // The size is that of the handler's first write, which for a rendered page
-// and for writeJSON is the whole body.
+// and for WriteJSON is the whole body.
 //
 // A response marked no-store is left alone. The pages marked so show a
 // secret once, a new API key or a new driver's password, and the size of a
 // compressed page that holds a secret beside text a visitor chose can give
 // the secret away (the BREACH attack).
-func gzipped(next http.Handler) http.Handler {
+func Gzipped(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			next.ServeHTTP(w, r)
 			return
 		}
-		gw := &gzipResponseWriter{ResponseWriter: w, accepted: acceptsGzip(r)}
+		gw := &gzipResponseWriter{ResponseWriter: w, accepted: AcceptsGzip(r)}
 		next.ServeHTTP(gw, r)
 		if err := gw.finish(); err != nil {
 			// The client went away, or the connection failed, part way.
@@ -64,7 +64,7 @@ func gzipped(next http.Handler) http.Handler {
 	})
 }
 
-// gzipResponseWriter is the ResponseWriter gzipped hands a handler.
+// gzipResponseWriter is the ResponseWriter Gzipped hands a handler.
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	// accepted is whether the client takes gzip.
@@ -120,7 +120,7 @@ func (w *gzipResponseWriter) start(first []byte) {
 		w.status = http.StatusOK
 	}
 	h := w.Header()
-	if w.status == http.StatusOK && len(first) >= gzipMinSize && h.Get("Content-Encoding") == "" && !marksNoStore(h) {
+	if w.status == http.StatusOK && len(first) >= GzipMinSize && h.Get("Content-Encoding") == "" && !marksNoStore(h) {
 		contentType := h.Get("Content-Type")
 		if contentType == "" {
 			// What the server would work out from these bytes itself, which
@@ -156,7 +156,7 @@ func (w *gzipResponseWriter) finish() error {
 	return nil
 }
 
-// gzipContentType reports whether a Content-Type is one gzipped compresses:
+// gzipContentType reports whether a Content-Type is one Gzipped compresses:
 // a page or JSON.
 func gzipContentType(contentType string) bool {
 	mediaType, _, err := mime.ParseMediaType(contentType)
@@ -167,9 +167,9 @@ func marksNoStore(h http.Header) bool {
 	return strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-store")
 }
 
-// acceptsGzip reports whether the request's Accept-Encoding names gzip with
+// AcceptsGzip reports whether the request's Accept-Encoding names gzip with
 // a quality above zero.
-func acceptsGzip(r *http.Request) bool {
+func AcceptsGzip(r *http.Request) bool {
 	for _, value := range r.Header.Values("Accept-Encoding") {
 		for _, part := range strings.Split(value, ",") {
 			coding, params, _ := strings.Cut(part, ";")
@@ -187,7 +187,7 @@ func acceptsGzip(r *http.Request) bool {
 	return false
 }
 
-// revalidated lets a client keep an answer and ask whether it has changed.
+// Revalidated lets a client keep an answer and ask whether it has changed.
 // The answer's hash goes out as its ETag, and a client that sends the hash
 // back gets a 304 with no body while the answer would be the same. The
 // handler runs either way, so the answer is always judged against the
@@ -197,7 +197,7 @@ func acceptsGzip(r *http.Request) bool {
 //
 // The ETag is a weak one because the same answer goes out compressed and
 // not.
-func revalidated(next http.Handler) http.Handler {
+func Revalidated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			next.ServeHTTP(w, r)
@@ -220,7 +220,7 @@ func revalidated(next http.Handler) http.Handler {
 	})
 }
 
-// heldResponse keeps a handler's response in memory, for revalidated to hash
+// heldResponse keeps a handler's response in memory, for Revalidated to hash
 // before any of it is sent.
 type heldResponse struct {
 	header http.Header

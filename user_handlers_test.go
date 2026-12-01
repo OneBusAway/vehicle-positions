@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -273,7 +274,7 @@ func TestHandleListUsers_HasMore(t *testing.T) {
 // table pins that this endpoint is wired to the same rules.
 func TestHandleListUsers_PagingParams(t *testing.T) {
 	const limitError = "limit must be between 1 and 200"
-	offsetError := fmt.Sprintf("offset must be between 0 and %d", maxListOffset)
+	offsetError := fmt.Sprintf("offset must be between 0 and %d", httpx.MaxListOffset)
 
 	tests := []struct {
 		name       string
@@ -283,9 +284,9 @@ func TestHandleListUsers_PagingParams(t *testing.T) {
 		wantLimit  int32
 		wantOffset int32
 	}{
-		{name: "absent params use the defaults", query: "", wantStatus: http.StatusOK, wantLimit: defaultListLimit},
+		{name: "absent params use the defaults", query: "", wantStatus: http.StatusOK, wantLimit: httpx.DefaultListLimit},
 		{name: "explicit limit and offset", query: "?limit=10&offset=20", wantStatus: http.StatusOK, wantLimit: 10, wantOffset: 20},
-		{name: "limit at the maximum", query: "?limit=200", wantStatus: http.StatusOK, wantLimit: maxListLimit},
+		{name: "limit at the maximum", query: "?limit=200", wantStatus: http.StatusOK, wantLimit: httpx.MaxListLimit},
 		{name: "limit one past the maximum", query: "?limit=201", wantStatus: http.StatusBadRequest, wantError: limitError},
 		{name: "limit zero", query: "?limit=0", wantStatus: http.StatusBadRequest, wantError: limitError},
 		{name: "limit non-numeric", query: "?limit=abc", wantStatus: http.StatusBadRequest, wantError: limitError},
@@ -982,7 +983,7 @@ func TestHandleDeleteUser_LastActiveAdmin(t *testing.T) {
 // or the exact error message, so a case can't pass for the wrong reason. The
 // 255/256 pair is the boundary guard on q's length cap.
 func TestHandleListUsers_FilterParams(t *testing.T) {
-	qError := fmt.Sprintf("q must be at most %d characters", maxFieldLength)
+	qError := fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength)
 	const roleError = `role must be "", "driver", "admin" or "viewer"`
 
 	tests := []struct {
@@ -1004,25 +1005,25 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 		{name: "both filters", query: "?q=amina&role=driver", wantStatus: http.StatusOK, wantQ: "amina", wantRole: "driver"},
 		{
 			name:       "q at the maximum length",
-			query:      "?q=" + strings.Repeat("a", maxFieldLength),
+			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength),
 			wantStatus: http.StatusOK,
-			wantQ:      strings.Repeat("a", maxFieldLength),
+			wantQ:      strings.Repeat("a", httpx.MaxFieldLength),
 		},
 		{
 			name:       "q one past the maximum length",
-			query:      "?q=" + strings.Repeat("a", maxFieldLength+1),
+			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength+1),
 			wantStatus: http.StatusBadRequest,
 			wantError:  qError,
 		},
 		{
 			name:       "q at the maximum length in Devanagari",
-			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", maxFieldLength)),
+			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", httpx.MaxFieldLength)),
 			wantStatus: http.StatusOK,
-			wantQ:      strings.Repeat("ब", maxFieldLength),
+			wantQ:      strings.Repeat("ब", httpx.MaxFieldLength),
 		},
 		{
 			name:       "q one past the maximum length in Devanagari",
-			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", maxFieldLength+1)),
+			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", httpx.MaxFieldLength+1)),
 			wantStatus: http.StatusBadRequest,
 			wantError:  qError,
 		},

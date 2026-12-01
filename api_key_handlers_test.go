@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,33 +99,33 @@ func TestHandleCreateAPIKey_Validation(t *testing.T) {
 		{
 			name:        "name at the length limit",
 			contentType: "application/json",
-			body:        `{"name":"` + strings.Repeat("a", maxFieldLength) + `"}`,
+			body:        `{"name":"` + strings.Repeat("a", httpx.MaxFieldLength) + `"}`,
 			wantStatus:  http.StatusCreated,
 		},
 		{
 			name:        "name past the length limit",
 			contentType: "application/json",
-			body:        `{"name":"` + strings.Repeat("a", maxFieldLength+1) + `"}`,
+			body:        `{"name":"` + strings.Repeat("a", httpx.MaxFieldLength+1) + `"}`,
 			wantStatus:  http.StatusBadRequest,
 			wantError:   "name must be at most 255 characters",
 		},
 		{
 			name:        "name at the length limit in Devanagari",
 			contentType: "application/json",
-			body:        `{"name":"` + strings.Repeat("ब", maxFieldLength) + `"}`,
+			body:        `{"name":"` + strings.Repeat("ब", httpx.MaxFieldLength) + `"}`,
 			wantStatus:  http.StatusCreated,
 		},
 		{
 			name:        "name past the length limit in Devanagari",
 			contentType: "application/json",
-			body:        `{"name":"` + strings.Repeat("ब", maxFieldLength+1) + `"}`,
+			body:        `{"name":"` + strings.Repeat("ब", httpx.MaxFieldLength+1) + `"}`,
 			wantStatus:  http.StatusBadRequest,
 			wantError:   "name must be at most 255 characters",
 		},
 		{
 			name:        "name at the length limit in escaped characters",
 			contentType: "application/json",
-			body:        `{"name":"` + strings.Repeat(`\ud83d\ude8c`, maxFieldLength) + `"}`,
+			body:        `{"name":"` + strings.Repeat(`\ud83d\ude8c`, httpx.MaxFieldLength) + `"}`,
 			wantStatus:  http.StatusCreated,
 		},
 		{
@@ -369,18 +370,18 @@ func TestHandleListAPIKeys_Paginates(t *testing.T) {
 }
 
 func TestHandleListAPIKeys_DefaultLimit(t *testing.T) {
-	store := &fakeAPIKeyManager{keys: seedAPIKeys(defaultListLimit + 1)}
+	store := &fakeAPIKeyManager{keys: seedAPIKeys(httpx.DefaultListLimit + 1)}
 
 	page := decodeAPIKeyList(t, listAPIKeys(store))
 
-	assert.Equal(t, defaultListLimit, page.Count)
+	assert.Equal(t, httpx.DefaultListLimit, page.Count)
 	assert.True(t, page.HasMore)
 }
 
 func TestHandleListAPIKeys_BadPageParams(t *testing.T) {
 	for _, target := range []string{
 		"/api/v1/admin/api-keys?limit=0",
-		fmt.Sprintf("/api/v1/admin/api-keys?limit=%d", maxListLimit+1),
+		fmt.Sprintf("/api/v1/admin/api-keys?limit=%d", httpx.MaxListLimit+1),
 		"/api/v1/admin/api-keys?offset=-1",
 		"/api/v1/admin/api-keys?limit=ten",
 	} {

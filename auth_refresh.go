@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // RefreshRequest is the JSON payload for POST /api/v1/auth/refresh.
@@ -79,7 +81,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
@@ -89,23 +91,23 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 
 		if req.RefreshToken == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "refresh_token is required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "refresh_token is required"})
 			return
 		}
 
-		ip := clientIP(r, trustProxy)
+		ip := httpx.ClientIP(r, trustProxy)
 
 		// Only the IP dimension applies: the caller presents a token, not an
 		// email, and there is nothing to key a per-account window on until
@@ -113,7 +115,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 		// depot whose drivers refresh together cannot lock itself out of
 		// logging in.
 		if limiter != nil && !limiter.Allow(ip) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts"})
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts"})
 			return
 		}
 
@@ -121,11 +123,11 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 		if err != nil {
 			if errors.Is(err, ErrRefreshTokenNotFound) {
 				slog.Warn("refresh: unknown token presented", "ip", ip)
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 				return
 			}
 			slog.Error("refresh: database error", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -144,18 +146,18 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			if err := store.DeleteRefreshTokensForUser(r.Context(), stored.UserID); err != nil {
 				slog.Error("refresh: revoking refresh tokens after reuse failed",
 					"sub", stored.UserID, "ip", ip, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 			slog.Warn("refresh: reuse of an already-consumed token, revoked the user's refresh tokens",
 				"sub", stored.UserID, "used_at", *stored.UsedAt, "ip", ip)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 			return
 		}
 
 		if !time.Now().Before(stored.ExpiresAt) {
 			slog.Warn("refresh: expired token presented", "sub", stored.UserID, "expires_at", stored.ExpiresAt)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 			return
 		}
 
@@ -163,11 +165,11 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				slog.Warn("refresh: token belongs to a deleted user", "sub", stored.UserID)
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 				return
 			}
 			slog.Error("refresh: user lookup failed", "sub", stored.UserID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -175,14 +177,14 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 		// deactivation; handleLogin refuses the same user.
 		if !user.Active {
 			slog.Warn("refresh: token belongs to a deactivated user", "sub", stored.UserID)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 			return
 		}
 
 		newRefresh, err := newRefreshTokenValue()
 		if err != nil {
 			slog.Error("refresh: token generation failed", "sub", stored.UserID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -190,7 +192,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			stored.UserID, time.Now().Add(ttls.refresh))
 		if err != nil {
 			slog.Error("refresh: rotation failed", "sub", stored.UserID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		if !rotated {
@@ -204,12 +206,12 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			if err := store.DeleteRefreshTokensForUser(r.Context(), stored.UserID); err != nil {
 				slog.Error("refresh: revoking refresh tokens after a concurrent consume failed",
 					"sub", stored.UserID, "ip", ip, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 			slog.Warn("refresh: token consumed concurrently, revoked the user's refresh tokens",
 				"sub", stored.UserID, "ip", ip)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 			return
 		}
 
@@ -219,12 +221,12 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			// re-login. Nothing to roll back to: reinstating it would undo
 			// single-use.
 			slog.Error("refresh: access token generation failed", "sub", stored.UserID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
 		slog.Info("refresh token rotated", "sub", stored.UserID)
 		recordLastSeen(r.Context(), store, stored.UserID, "refresh")
-		writeJSON(w, http.StatusOK, newLoginResponse(accessToken, newRefresh, ttls.access))
+		httpx.WriteJSON(w, http.StatusOK, newLoginResponse(accessToken, newRefresh, ttls.access))
 	}
 }

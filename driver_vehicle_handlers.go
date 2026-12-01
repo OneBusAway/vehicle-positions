@@ -3,6 +3,8 @@ package main
 import (
 	"log/slog"
 	"net/http"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // handleListMyVehicles returns the calling driver's assigned, active vehicles.
@@ -13,20 +15,20 @@ func handleListMyVehicles(store DriverVehicleLister) http.HandlerFunc {
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleListMyVehicles: invalid claims", "error", claimsErr)
-			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
 		vehicles, err := store.ListActiveVehiclesByUser(r.Context(), userID)
 		if err != nil {
 			slog.Error("failed to list driver vehicles", "user_id", userID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		if vehicles == nil {
 			vehicles = []VehicleResponse{}
 		}
 
-		writeJSON(w, http.StatusOK, vehicles)
+		httpx.WriteJSON(w, http.StatusOK, vehicles)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -137,7 +138,7 @@ func recordLastSeen(ctx context.Context, recorder UserSeenRecorder, userID int64
 
 // handleLogin returns the JSON API login handler. limiter may be nil (e.g. in
 // tests that don't exercise rate limiting); trustProxy controls which IP
-// clientIP() reports to the limiter and to the audit log, which records the
+// httpx.ClientIP() reports to the limiter and to the audit log, which records the
 // logins of accounts that may use the admin UI. failures notes the failed
 // ones for it without waiting for a write, so a wrong password for such an
 // account answers as fast as one for an unknown email. When present, the
@@ -148,17 +149,17 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 
 		var req LoginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 			return
 		}
 
 		if req.Email == "" || req.Password == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email and password are required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email and password are required"})
 			return
 		}
 
-		if limiter != nil && !limiter.Allow(clientIP(r, trustProxy), req.Email) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts"})
+		if limiter != nil && !limiter.Allow(httpx.ClientIP(r, trustProxy), req.Email) {
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts"})
 			return
 		}
 
@@ -166,36 +167,36 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password)) // timing side-channel prevention
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 				return
 			}
 			slog.Error("login: database error", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
 		err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password))
 		if err != nil {
 			if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-				failures.NoteFailedSignIn(user, clientIP(r, trustProxy), auditViaAPI)
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
+				failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), auditViaAPI)
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 				return
 			}
 			slog.Error("login: bcrypt error", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
 		if !user.Active {
-			failures.NoteFailedSignIn(user, clientIP(r, trustProxy), auditViaAPI)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
+			failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), auditViaAPI)
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 			return
 		}
 
 		// Successful authentication: legitimate logins aren't counted toward
 		// the brute-force budget.
 		if limiter != nil {
-			limiter.RecordSuccess(clientIP(r, trustProxy), req.Email)
+			limiter.RecordSuccess(httpx.ClientIP(r, trustProxy), req.Email)
 		}
 
 		// A login that returned an access token but no refresh token would
@@ -208,25 +209,25 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 		if errors.Is(err, ErrAccountChangedMeanwhile) {
 			// The password is no longer the account's, or the account is gone or
 			// deactivated: the answer to a login that came a moment later.
-			failures.NoteFailedSignIn(user, clientIP(r, trustProxy), auditViaAPI)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
+			failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), auditViaAPI)
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 			return
 		}
 		if err != nil {
 			slog.Error("login: failed to issue refresh token", "sub", user.ID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
 		accessToken, err := generateJWTIssuedAt(user, secret, ttls.access, signedInAt)
 		if err != nil {
 			slog.Error("token generation failed", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
 		recordLastSeen(r.Context(), fetcher, user.ID, "login")
-		writeJSON(w, http.StatusOK, newLoginResponse(accessToken, refreshToken, ttls.access))
+		httpx.WriteJSON(w, http.StatusOK, newLoginResponse(accessToken, refreshToken, ttls.access))
 	}
 }
 
@@ -330,14 +331,14 @@ func tokenIssuedAt(claims jwt.MapClaims) (time.Time, bool) {
 // lets a viewer read (adminGateAllows).
 // It must be chained after requireAuth, which sets JWT claims on the context.
 // It names the admin as the actor of any change the request makes, for the
-// audit log, with the address read through trustProxy as clientIP reads it.
+// audit log, with the address read through trustProxy as httpx.ClientIP reads it.
 func requireAdmin(trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
 			if !ok {
 				slog.Warn("requireAdmin: claims missing from context")
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 				return
 			}
 
@@ -349,7 +350,7 @@ func requireAdmin(trustProxy bool) func(http.Handler) http.Handler {
 					"method", r.Method,
 					"path", r.URL.Path,
 				)
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin access required"})
+				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "admin access required"})
 				return
 			}
 
@@ -358,7 +359,7 @@ func requireAdmin(trustProxy bool) func(http.Handler) http.Handler {
 				// requireAuth refuses a staff token whose subject is not a
 				// user id, so this is a token that bypassed it.
 				slog.Warn("requireAdmin: no actor for the audit log", "error", err, "path", r.URL.Path)
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 				return
 			}
 			next.ServeHTTP(w, withActor)
@@ -478,7 +479,7 @@ func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) ht
 
 // requireDriverReports is requireDriverAPI for the routes a driver's reports
 // come in by. While the database is away it answers them as their handlers do,
-// so that the apps keep them (writeReportFailure). Any other route's 503 would
+// so that the apps keep them (httpx.WriteReportFailure). Any other route's 503 would
 // mean something else to the apps: the schedule's says the server has none.
 func requireDriverReports(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
 	return requireRoles(secret, checker, true, true, driverAPIRoles...)
@@ -500,21 +501,21 @@ func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool
 			case authHeader == "" && allowCookie:
 				c, err := r.Cookie(sessionCookieName)
 				if err != nil || c.Value == "" {
-					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or invalid authorization header"})
+					httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or invalid authorization header"})
 					return
 				}
 				tokenString = c.Value
 			case strings.HasPrefix(authHeader, "Bearer "):
 				tokenString = strings.TrimPrefix(authHeader, "Bearer ")
 			default:
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or invalid authorization header"})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or invalid authorization header"})
 				return
 			}
 
 			claims, err := parseSessionToken(tokenString, secret)
 			if err != nil {
 				slog.Warn("token validation failed", "error", err)
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 				return
 			}
 			if role, _ := claims["role"].(string); !slices.Contains(roles, role) {
@@ -524,7 +525,7 @@ func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool
 					"allowed", roles,
 					"path", r.URL.Path,
 				)
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 				return
 			}
 			revoked, err := checkRevoked(r.Context(), claims, checker)
@@ -536,9 +537,9 @@ func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool
 				// logged-out token.
 				slog.Error("revocation check failed", "error", err, "path", r.URL.Path)
 				if reports {
-					writeReportFailure(w, err, "internal server error")
+					httpx.WriteReportFailure(w, err, "internal server error")
 				} else {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+					httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				}
 				return
 			}
@@ -546,7 +547,7 @@ func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool
 				// Same 401 body as a malformed token: the client learns the
 				// token is unusable, not that it was specifically revoked.
 				slog.Warn("rejected revoked token", "sub", claims["sub"], "path", r.URL.Path)
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 				return
 			}
 
@@ -589,7 +590,7 @@ func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter, trust
 		claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
 		if !ok {
 			slog.Warn("logout: claims missing from context")
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
 
@@ -598,13 +599,13 @@ func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter, trust
 		sub, err := claims.GetSubject()
 		if err != nil {
 			slog.Warn("logout: unreadable sub claim", "error", err)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
 		}
 		userID, err := strconv.ParseInt(sub, 10, 64)
 		if err != nil {
 			slog.Warn("logout: sub claim is not a user ID", "sub", sub, "error", err)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
 		}
 
@@ -615,7 +616,7 @@ func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter, trust
 		// new one, which is a logout that did not log anyone out.
 		if err := refreshTokens.DeleteRefreshTokensForUser(r.Context(), userID); err != nil {
 			slog.Error("logout: failed to delete refresh tokens", "sub", sub, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -626,14 +627,14 @@ func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter, trust
 		expiresAt, err := claims.GetExpirationTime()
 		if err != nil || expiresAt == nil {
 			slog.Warn("logout: unreadable exp claim", "sub", sub, "error", err)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
 		}
 
 		ctx := withSessionActor(r, sessionUser(userID, claims), auditViaAPI, trustProxy)
 		if err := revoker.RevokeToken(ctx, jti, userID, expiresAt.Time); err != nil {
 			slog.Error("logout: failed to revoke token", "sub", sub, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 

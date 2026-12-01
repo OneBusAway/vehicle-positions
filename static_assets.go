@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -142,7 +143,7 @@ func (a *staticAssets) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body := file.body
 	if file.gzipped != nil {
 		h.Add("Vary", "Accept-Encoding")
-		if acceptsGzip(r) {
+		if httpx.AcceptsGzip(r) {
 			body = file.gzipped
 			h.Set("Content-Encoding", "gzip")
 			// The same file in other bytes, which a weak ETag says.

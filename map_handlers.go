@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // mapConfigResponse tells the driver app where to download the agency's map
@@ -21,7 +23,7 @@ type mapConfigResponse struct {
 func handleMapConfig(pmtilesURL *string) http.HandlerFunc {
 	body := mapConfigResponse{PMTilesURL: pmtilesURL}
 	return func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, body)
+		httpx.WriteJSON(w, http.StatusOK, body)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // storableText reports whether Postgres can hold s as text: it refuses a NUL,
@@ -38,7 +40,7 @@ func refuseUnstorableURL(next http.Handler) http.Handler {
 		}
 		if (api || strings.HasPrefix(r.URL.Path, "/admin/")) && !storableQuery(r.URL.Query()) {
 			if api {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			} else {
 				http.Error(w, problem, http.StatusBadRequest)
 			}

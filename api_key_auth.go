@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // apiKeyHeader carries the raw feed API key.
@@ -135,8 +137,8 @@ func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedA
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rawKey := r.Header.Get(apiKeyHeader)
 			if rawKey == "" {
-				slog.Warn("feed access denied: missing api key", "path", r.URL.Path, "client_ip", clientIP(r, trustProxy))
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing API key"})
+				slog.Warn("feed access denied: missing api key", "path", r.URL.Path, "client_ip", httpx.ClientIP(r, trustProxy))
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing API key"})
 				return
 			}
 
@@ -147,8 +149,8 @@ func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedA
 			if err != nil {
 				if errors.Is(err, ErrAPIKeyNotFound) {
 					validated.forget(hash)
-					slog.Warn("feed access denied: invalid api key", "path", r.URL.Path, "client_ip", clientIP(r, trustProxy))
-					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid API key"})
+					slog.Warn("feed access denied: invalid api key", "path", r.URL.Path, "client_ip", httpx.ClientIP(r, trustProxy))
+					httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid API key"})
 					return
 				}
 				if validated.recent(hash) {
@@ -157,14 +159,14 @@ func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedA
 					return
 				}
 				slog.Error("failed to look up api key", "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 
 			if !apiKey.Active {
 				validated.forget(hash)
-				slog.Warn("feed access denied: inactive api key", "api_key_id", apiKey.ID, "path", r.URL.Path, "client_ip", clientIP(r, trustProxy))
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "inactive API key"})
+				slog.Warn("feed access denied: inactive api key", "api_key_id", apiKey.ID, "path", r.URL.Path, "client_ip", httpx.ClientIP(r, trustProxy))
+				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "inactive API key"})
 				return
 			}
 
