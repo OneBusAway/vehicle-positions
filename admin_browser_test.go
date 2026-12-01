@@ -15,11 +15,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// chromeEnv names the Chrome or Chromium binary the browser tests drive. They
-// are skipped when it is unset, as the database tests are without
+// browserTestsEnv, set to 1, turns on the tests that drive the admin in a
+// browser. They are skipped without it, as the database tests are without
 // DATABASE_URL: a browser is not something every machine that runs go test
-// has, and a test that went looking for one would start it unasked.
-const chromeEnv = "CHROME_BIN"
+// has, and these tests would start one unasked. CHROME_BIN is not the switch,
+// because others set it for their own use: GitHub's Ubuntu runners do, and so
+// does JavaScript tooling on a developer's machine.
+const browserTestsEnv = "VP_BROWSER_TESTS"
+
+// chromeBin is the Chrome or Chromium the browser tests start: CHROME_BIN when
+// it is set, or else the first of the usual names on the PATH, or Chrome where
+// it installs itself on a Mac.
+func chromeBin() (string, error) {
+	if bin := os.Getenv("CHROME_BIN"); bin != "" {
+		return bin, nil
+	}
+	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"} {
+		if bin, err := exec.LookPath(name); err == nil {
+			return bin, nil
+		}
+	}
+	return "", fmt.Errorf("%s=1 asks for the browser tests, but no Chrome or Chromium was found: set CHROME_BIN to one", browserTestsEnv)
+}
 
 // browser is a headless Chrome with one page, driven over the pipe Chrome
 // gives its DevTools protocol on (--remote-debugging-pipe): JSON messages
@@ -54,15 +72,17 @@ type cdpAnswer struct {
 }
 
 // openBrowser starts Chrome on a profile of its own and opens a blank page.
-// The test is skipped when CHROME_BIN is not set. No request for a map tile
-// leaves the machine: the tile host's name is pointed at a port nothing
-// listens on, so the maps under test are drawn without their pictures.
+// The test is skipped unless VP_BROWSER_TESTS is 1, before any browser is
+// looked for. No request for a map tile leaves the machine: the tile host's
+// name is pointed at a port nothing listens on, so the maps under test are
+// drawn without their pictures.
 func openBrowser(t *testing.T) *browser {
 	t.Helper()
-	bin := os.Getenv(chromeEnv)
-	if bin == "" {
-		t.Skipf("%s is not set: skipping the test that needs a browser", chromeEnv)
+	if os.Getenv(browserTestsEnv) != "1" {
+		t.Skipf("%s is not 1: skipping the test that needs a browser", browserTestsEnv)
 	}
+	bin, err := chromeBin()
+	require.NoError(t, err)
 	toChrome, to, err := os.Pipe()
 	require.NoError(t, err)
 	from, fromChrome, err := os.Pipe()
