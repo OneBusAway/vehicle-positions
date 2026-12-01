@@ -145,14 +145,21 @@ func (t *Tracker) Update(loc *LocationReport) {
 // Remove since then wins and the report is not applied: the vehicle was
 // deactivated while the report was being authorized and saved, and publishing
 // it would put the vehicle back in the feed until it went stale. A vehicle
-// removed before authorizedAt and reactivated since is updated as usual. It
-// reports whether the update was applied.
+// removed before authorizedAt and reactivated since is updated as usual. A
+// report older than the vehicle's current one is dropped, since it would move
+// the vehicle back. It reports false only when a Remove won.
 func (t *Tracker) UpdateAuthorized(loc *LocationReport, authorizedAt time.Time) bool {
 	place := t.place(loc)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if removed, ok := t.removedAt[loc.VehicleID]; ok && !removed.Before(authorizedAt) {
 		return false
+	}
+	// An older report that finishes after a newer one lost the race: storing
+	// it would move the vehicle back. The startup seed also keeps the latest
+	// report by its own timestamp.
+	if prev, ok := t.vehicles[loc.VehicleID]; ok && loc.Timestamp < prev.Timestamp {
+		return true
 	}
 	t.update(loc, place)
 	return true
