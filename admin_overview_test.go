@@ -124,12 +124,49 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 			{Kind: alertQuiet, Since: now.Add(-6 * time.Minute), DurationSeconds: 360, Trip: quietTrip},
 		},
 		settings: testAlertSettings,
-		today:    &serviceReport{Date: "2026-09-02", Routes: []routeReport{{RouteID: "R1", TripsRun: 2, StopsOnTime: 86, StopsEarly: 3, StopsLate: 11, OnTimePercent: ptrFloat(87.6), Trips: []tripReport{{ScheduledDeparture: now.Add(-time.Hour)}, {ScheduledDeparture: now}, {ScheduledDeparture: now.Add(time.Minute)}}}}},
+		today:    &serviceReport{Date: "2026-09-02", Routes: []routeReport{{RouteID: "R1", TripsRun: 2, StopsOnTime: 86, StopsEarly: 3, StopsLate: 11, OnTimePercent: ptrFloat(87.6), Trips: []tripReport{{ScheduledDeparture: now.Add(-time.Hour), Runs: []tripRun{{ID: 5}}}, {ScheduledDeparture: now, Runs: []tripRun{{ID: 8}}}, {ScheduledDeparture: now.Add(time.Minute)}}}}},
 		health:   feedHealthResponse{},
 	}
 }
 
 func ptrFloat(v float64) *float64 { return &v }
+
+// TestNewOverviewView_TripsStartedEarly: Trips today is the trips a driver
+// has run "of those due to have left by now". A driver often starts a trip a
+// few minutes before it leaves. That trip is counted as run once it is due, so
+// the tile never reads more trips run than scheduled, such as "1 of 0".
+func TestNewOverviewView_TripsStartedEarly(t *testing.T) {
+	ix := reportFixtureIndex(t)
+	in := overviewTestInput(t, ix)
+	now := in.now
+	run := []tripRun{{ID: 1, VehicleID: "bus-1"}}
+	in.today = &serviceReport{Date: "2026-09-02", Routes: []routeReport{{
+		RouteID:  "R1",
+		TripsRun: 4,
+		Trips: []tripReport{
+			{ScheduledDeparture: now.Add(-time.Hour), Runs: run},
+			{ScheduledDeparture: now.Add(-time.Hour)},
+			// Due in three minutes, and its driver has started it already.
+			{ScheduledDeparture: now.Add(3 * time.Minute), Runs: run},
+			{ScheduledDeparture: now.Add(time.Hour)},
+			// In frequencies.txt: one run due and run, and the next run
+			// started two minutes before its slot.
+			{
+				Frequencies: &tripFrequencies{RunsScheduled: 3, RunsRun: 2},
+				slots:       []runSlot{{at: now.Add(-10 * time.Minute), run: true}, {at: now.Add(2 * time.Minute), run: true}, {at: now.Add(20 * time.Minute)}},
+			},
+		},
+	}}}
+
+	v := newOverviewView(in)
+	assert.Equal(t, 3, v.TripsScheduled, "two timetabled trips and one run of the frequency trip are due")
+	assert.Equal(t, 2, v.TripsRun, "of those, one trip and one run were run; the two started early are not due yet")
+
+	in.now = now.Add(5 * time.Minute)
+	v = newOverviewView(in)
+	assert.Equal(t, 5, v.TripsScheduled)
+	assert.Equal(t, 4, v.TripsRun, "once due, the two started early count")
+}
 
 func TestNewOverviewView(t *testing.T) {
 	ix := reportFixtureIndex(t)

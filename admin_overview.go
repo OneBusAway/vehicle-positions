@@ -357,9 +357,9 @@ func newOverviewView(in overviewInput) overviewView {
 		v.ReportsURL = reportsPageURL(in.today.Date, "")
 		v.OnTime = onTimeShares(in.today)
 		for _, route := range in.today.Routes {
-			v.TripsRun += route.TripsRun
 			for _, trip := range route.Trips {
 				v.TripsScheduled += trip.scheduledBy(in.now)
+				v.TripsRun += runBy(trip, in.now)
 			}
 		}
 	}
@@ -392,6 +392,26 @@ func overviewHeadline(reporting, onTrip int) string {
 
 // overviewLede says how today's stops stand against the timetable, and
 // against yesterday's when yesterday has stops to compare with.
+// runBy is how many of tr's runs due to leave by t a driver has run: the
+// trips run "of those due to have left by now", as the Trips today tile says.
+// A trip a driver starts before it is due counts once it is due, so the tile
+// never reads more trips run than scheduled.
+func runBy(tr tripReport, t time.Time) int {
+	if tr.Frequencies == nil {
+		if len(tr.Runs) == 0 || tr.ScheduledDeparture.After(t) {
+			return 0
+		}
+		return 1
+	}
+	n := 0
+	for _, slot := range tr.slots {
+		if slot.run && !slot.at.After(t) {
+			n++
+		}
+	}
+	return n
+}
+
 func overviewLede(hasSchedule bool, today onTimeSplit, yesterday *serviceReport) string {
 	switch {
 	case !hasSchedule:
