@@ -265,7 +265,10 @@ func (t trustedSources) Lookup(key rider.TripKey, now time.Time) (rider.TrustedV
 	if v, ok := t.feed.Lookup(key, now); ok {
 		return v, true
 	}
-	if t.tracker == nil {
+	// The feed reports the trip and gives no vehicle: it has several on it,
+	// and a driver here is one of them or one more, so there is still no
+	// telling which the rider is on.
+	if t.tracker == nil || t.feed.Covers(key, now) {
 		return rider.TrustedVehicle{}, false
 	}
 	// A rider's points are checked against this position. With two or more
