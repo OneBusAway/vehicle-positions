@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -310,4 +313,45 @@ func TestUserEditPage_Actions(t *testing.T) {
 	assert.NotContains(t, gone, "/admin/driver-setup?user=3", "a deactivated driver can't sign in")
 	assert.Contains(t, gone, `<form method="post" action="/admin/users/3/activate">`)
 	assert.NotContains(t, gone, "/deactivate")
+}
+
+// TestUserEditPage_DeactivatedAssignedVehicle: a vehicle stays assigned when
+// it is deactivated, but the app offers a driver only active vehicles and the
+// server refuses a trip on any other. The driver's page lists it under
+// "Vehicles this driver may pick" with the ones they can, so it says there
+// that the app does not offer it.
+func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
+	ui := newTestAdminUI(t)
+	users := newFakeUserStore(UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: roleDriver, Active: true})
+	assignments := newFakeAssignmentStore()
+	for _, id := range []string{"bus-6", "bus-7"} {
+		_, err := assignments.CreateAssignment(context.Background(), 2, id)
+		require.NoError(t, err)
+	}
+	wireFakeUserStore(ui, users, assignments)
+	wireFakeVehicleStore(ui, newFakeVehicleStore(
+		VehicleResponse{ID: "bus-6", Label: "Bus Six", Active: true},
+		VehicleResponse{ID: "bus-7", Label: "Bus Seven", Active: false},
+	))
+
+	data, err := ui.buildUserFormData(context.Background(), 2, "Dana Driver", "dana@test.com", roleDriver)
+	require.NoError(t, err)
+	assert.Equal(t, []assignmentRow{
+		{VehicleID: "bus-6", Label: "Bus Six", Active: true},
+		{VehicleID: "bus-7", Label: "Bus Seven", Active: false},
+	}, data.Assignments)
+
+	for _, role := range []string{"admin", "viewer"} {
+		mux := http.NewServeMux()
+		registerAdminUI(mux, ui)
+		req := httptest.NewRequest(http.MethodGet, "/admin/users/2/edit", nil)
+		req.AddCookie(cookieFor(t, role))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, role)
+		rows := regexp.MustCompile(`<div class="line-row assigned">.*?</div>`).FindAllString(w.Body.String(), -1)
+		require.Len(t, rows, 2, role)
+		assert.NotContains(t, rows[0], "deactivated", "%s: Bus Six is active", role)
+		assert.Contains(t, rows[1], "bus-7, deactivated, so the app does not offer it", "%s: Bus Seven", role)
+	}
 }
