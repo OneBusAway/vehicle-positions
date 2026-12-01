@@ -47,6 +47,16 @@ class AppLanguagesTest {
 
     // --- How the list names each language ---
 
+    // Android names its Punjabi with the script, pa-Guru-IN, and shows the app's values-pa strings for it, as a folder
+    // with no script is taken to be in the language's usual one. The row has to say the same.
+    @Test fun `a phone in Punjabi, which Android names with its script, is shown Punjabi`() {
+        val available = locales("en", "pa", "hi")
+        assertEquals("pa", shownLanguage(locales("pa-Guru-IN"), available).toLanguageTag())
+        assertEquals("pa", shownLanguage(locales("pa-IN"), available).toLanguageTag())
+        assertEquals("Punjabi in another script is not the app's", "en", shownLanguage(locales("pa-Arab-PK"), available).toLanguageTag())
+        assertEquals("nor Hindi in Latin letters", "en", shownLanguage(locales("hi-Latn-IN"), available).toLanguageTag())
+    }
+
     @Test fun `English is named once, as it is the same in English`() {
         assertEquals(AppLanguage("en", "English", null), appLanguage(Locale.ENGLISH))
     }
