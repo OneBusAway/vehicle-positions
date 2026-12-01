@@ -232,6 +232,9 @@ type importRowView struct {
 	Note     string
 	UserID   int64
 	Password string
+	// Deactivated is a drivers row whose account is deactivated: it has no
+	// setup sheet.
+	Deactivated bool
 }
 
 func (v *importRowView) fail(reason string) {
@@ -241,7 +244,7 @@ func (v *importRowView) fail(reason string) {
 func (v *importRowView) take(o importOutcome) {
 	v.Status, v.Reason, v.Note = o.Status, o.Reason, o.Note
 	v.Changes = strings.Join(o.Changes, "; ")
-	v.UserID, v.Password = o.UserID, o.Password
+	v.UserID, v.Password, v.Deactivated = o.UserID, o.Password, o.Deactivated
 }
 
 // vehicleRows checks each line with the vehicles API's own validation, which

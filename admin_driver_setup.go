@@ -109,18 +109,21 @@ type setupSheet struct {
 const maxSheetDrivers = 1000
 
 // importSheets is a sheet for each driver an import has just added or changed,
-// for its result page to print all at once. Each row's cells are the drivers
-// file's columns: email, then name. None when this server's address can't
-// make a sheet.
+// for its result page to print all at once, but for a deactivated driver, who
+// cannot sign in to the app. Each row's cells are the drivers file's columns:
+// email, then name. None when this server's address can't make a sheet.
 func importSheets(r *http.Request, trustProxy bool, done []importRowView) []setupSheet {
 	server := requestServerAddress(r, trustProxy)
 	setup, err := newDriverSetup(server)
 	if err != nil {
 		return nil
 	}
-	sheets := make([]setupSheet, len(done))
-	for i, v := range done {
-		sheets[i] = setupSheet{Setup: setup, Server: server, Email: v.Cells[0], Name: v.Cells[1], Password: v.Password}
+	sheets := make([]setupSheet, 0, len(done))
+	for _, v := range done {
+		if v.Deactivated {
+			continue
+		}
+		sheets = append(sheets, setupSheet{Setup: setup, Server: server, Email: v.Cells[0], Name: v.Cells[1], Password: v.Password})
 	}
 	return sheets
 }

@@ -446,7 +446,7 @@ func TestStore_ImportDrivers_ChangesOnlyNameAndAssignments(t *testing.T) {
 	}
 	want := []importOutcome{
 		{Status: importUpdate, Changes: []string{"name was Bo", "adds imp-v2"}},
-		{Status: importUnchanged, Note: "stays deactivated"},
+		{Status: importUnchanged, Note: "stays deactivated", Deactivated: true},
 	}
 	plan, err := store.PlanDriverImport(ctx, rows)
 	require.NoError(t, err)
