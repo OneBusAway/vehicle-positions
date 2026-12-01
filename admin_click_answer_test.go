@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // The script marks the link that was followed and the page that waits, and
@@ -14,9 +16,9 @@ import (
 // must be held back 150 ms whether or not motion is reduced, so a page that
 // comes quickly never shows one.
 func TestShell_AClickIsAnsweredAtOnce(t *testing.T) {
-	script, err := fs.ReadFile(files, "web/static/js/app.js")
+	script, err := fs.ReadFile(web.Files, "static/js/app.js")
 	require.NoError(t, err)
-	css, err := fs.ReadFile(files, "web/static/css/admin.css")
+	css, err := fs.ReadFile(web.Files, "static/css/admin.css")
 	require.NoError(t, err)
 
 	for _, want := range []string{

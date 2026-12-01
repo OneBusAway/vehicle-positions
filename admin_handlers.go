@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // adminUIEnabled reports whether the admin UI should be served, controlled by
@@ -51,9 +53,9 @@ func loadTemplates(static *staticAssets) (*embeddedTemplates, error) {
 	admin := make(map[string]*template.Template, len(adminViews))
 	for _, view := range adminViews {
 		tmpl, err := template.New(view).Funcs(funcs).ParseFS(
-			files,
-			"web/templates/layout/*.html",
-			path.Join("web/templates/views", view),
+			web.Files,
+			"templates/layout/*.html",
+			path.Join("templates/views", view),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("parse admin view %q: %w", view, err)
@@ -66,9 +68,9 @@ func loadTemplates(static *staticAssets) (*embeddedTemplates, error) {
 	public := make(map[string]*template.Template)
 	for _, view := range []string{"login.html", "error.html"} {
 		tmpl, err := template.New(view).Funcs(funcs).ParseFS(
-			files,
-			path.Join("web/templates/views", view),
-			"web/templates/layout/parts.html",
+			web.Files,
+			path.Join("templates/views", view),
+			"templates/layout/parts.html",
 		)
 		if err != nil {
 			return nil, fmt.Errorf("parse public view %q: %w", view, err)

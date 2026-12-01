@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // railState is how the menu shows one page's link.
@@ -115,7 +117,7 @@ func TestShell_LeafletOnlyWhereThereIsAMap(t *testing.T) {
 // are set up by maps.js, the one script that names a tile server.
 func TestShell_MapPagesConnectToTheTileServerEarly(t *testing.T) {
 	_, mux := newShellMux(t)
-	shared, err := fs.ReadFile(files, "web/static/js/maps.js")
+	shared, err := fs.ReadFile(web.Files, "static/js/maps.js")
 	require.NoError(t, err)
 	server := regexp.MustCompile(`"(https://[^/"]+)/\{z\}/\{x\}/\{y\}\.png"`).FindSubmatch(shared)
 	require.NotNil(t, server, "maps.js names the tile server")
@@ -123,8 +125,8 @@ func TestShell_MapPagesConnectToTheTileServerEarly(t *testing.T) {
 	assert.Contains(t, getAdminPage(t, mux, "/admin/map"), `<link rel="preconnect" href="`+string(server[1])+`">`)
 	assert.NotContains(t, getAdminPage(t, mux, "/admin/vehicles"), "preconnect")
 
-	for _, name := range []string{"web/static/js/map.js", "web/static/js/trip_detail.js"} {
-		script, err := fs.ReadFile(files, name)
+	for _, name := range []string{"static/js/map.js", "static/js/trip_detail.js"} {
+		script, err := fs.ReadFile(web.Files, name)
 		require.NoError(t, err)
 		assert.NotContains(t, string(script), "{z}", "%s takes its tiles from the shared setup", name)
 		assert.Contains(t, string(script), "VT.newMap(", name)
@@ -137,7 +139,7 @@ func TestShell_MapPagesConnectToTheTileServerEarly(t *testing.T) {
 // it behind the slider. Every rule that glides a veh-icon is under .page-map,
 // which only the live map's page has.
 func TestShell_GlideOnlyOnTheLiveMap(t *testing.T) {
-	css, err := fs.ReadFile(files, "web/static/css/admin.css")
+	css, err := fs.ReadFile(web.Files, "static/css/admin.css")
 	require.NoError(t, err)
 	rules := regexp.MustCompile(`([^{}]+)\{[^}]*transition:[^};]*\b10s\b`).FindAllStringSubmatch(string(css), -1)
 	glides := 0
@@ -333,7 +335,7 @@ func TestAccountMenuWithoutPopovers(t *testing.T) {
 	require.Contains(t, body, `<button class="avatar" type="button" popovertarget="account" aria-label="Account">`)
 	require.Contains(t, body, `<form method="post" action="/admin/logout">`, "the More page signs out")
 
-	script, err := fs.ReadFile(files, "web/static/js/app.js")
+	script, err := fs.ReadFile(web.Files, "static/js/app.js")
 	require.NoError(t, err)
 	assert.Contains(t, string(script), `if (!("popover" in HTMLElement.prototype)) {`)
 	assert.Contains(t, string(script), `$$('[popovertarget="account"]').forEach(function (b) { b.addEventListener("click", function () { location.href = "/admin/more"; }); });`)

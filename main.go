@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,9 +18,6 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
-
-//go:embed web/templates web/static
-var files embed.FS
 
 // appStore is the combined store interface required by newMux and newHandler.
 // *Store implements all embedded interfaces.
