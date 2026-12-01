@@ -723,6 +723,26 @@ func (tr tripReport) scheduledBy(t time.Time) int {
 	return n
 }
 
+// runBy is how many of the runs scheduledBy counts a driver has run: the
+// trips run "of those due to have left by now", as the Overview's Trips today
+// tile says. A trip a driver starts before it is due counts once it is due,
+// so the tile never reads more trips run than scheduled.
+func (tr tripReport) runBy(t time.Time) int {
+	if tr.Frequencies == nil {
+		if len(tr.Runs) == 0 || tr.ScheduledDeparture.After(t) {
+			return 0
+		}
+		return 1
+	}
+	n := 0
+	for _, slot := range tr.slots {
+		if slot.run && !slot.at.After(t) {
+			n++
+		}
+	}
+	return n
+}
+
 func (tr *tripReport) setEvaluation(eval runEvaluation) {
 	tr.DepartureDeviationS = durationSeconds(eval.departure)
 	tr.ArrivalDeviationS = durationSeconds(eval.arrival)
