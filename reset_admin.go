@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"io"
 	"log/slog"
 	"os"
@@ -108,7 +109,7 @@ func runResetAdmin(args []string, stdin io.Reader, stderr io.Writer) int {
 	}
 
 	ctx := context.Background()
-	databaseURL := envOrDefault("DATABASE_URL", defaultDatabaseURL)
+	databaseURL := config.EnvOrDefault("DATABASE_URL", defaultDatabaseURL)
 	store, err := NewStore(ctx, databaseURL)
 	if err != nil {
 		fmt.Fprintln(stderr, "reset-admin:", err)

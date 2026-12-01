@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"net"
 	"net/http"
 	"net/netip"
@@ -79,4 +80,4 @@ func requestIsSecure(r *http.Request, trustProxy bool) bool {
 // for client-IP and HTTPS detection, controlled by TRUST_PROXY_HEADERS
 // (default false — only set this behind a reverse proxy that overwrites
 // those headers itself).
-func trustProxyHeaders() bool { return envBoolOrDefault("TRUST_PROXY_HEADERS", false) }
+func trustProxyHeaders() bool { return config.EnvBoolOrDefault("TRUST_PROXY_HEADERS", false) }

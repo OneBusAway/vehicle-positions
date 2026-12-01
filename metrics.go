@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"log/slog"
 	"net/http"
 	"os"
@@ -34,7 +35,7 @@ const metricsContentType = "text/plain; version=0.0.4; charset=utf-8"
 // port is reachable only from the scraper depends on a firewall or proxy the
 // server cannot see.
 func metricsTokenFromEnv() (string, error) {
-	enabled, err := envBool("METRICS_ENABLED", false)
+	enabled, err := config.EnvBool("METRICS_ENABLED", false)
 	if err != nil {
 		return "", err
 	}

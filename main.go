@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -245,13 +245,13 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	subcommand()
 
-	port := envOrDefault("PORT", "8080")
-	databaseURL := envOrDefault("DATABASE_URL", defaultDatabaseURL)
-	maxAge := envDurationOrDefault("STALENESS_THRESHOLD", 5*time.Minute)
+	port := config.EnvOrDefault("PORT", "8080")
+	databaseURL := config.EnvOrDefault("DATABASE_URL", defaultDatabaseURL)
+	maxAge := config.EnvDurationOrDefault("STALENESS_THRESHOLD", 5*time.Minute)
 
-	readTimeout := envDurationOrDefault("READ_TIMEOUT", 15*time.Second)
-	writeTimeout := envDurationOrDefault("WRITE_TIMEOUT", 15*time.Second)
-	idleTimeout := envDurationOrDefault("IDLE_TIMEOUT", 60*time.Second)
+	readTimeout := config.EnvDurationOrDefault("READ_TIMEOUT", 15*time.Second)
+	writeTimeout := config.EnvDurationOrDefault("WRITE_TIMEOUT", 15*time.Second)
+	idleTimeout := config.EnvDurationOrDefault("IDLE_TIMEOUT", 60*time.Second)
 
 	jwtSecretStr := os.Getenv("JWT_SECRET")
 	if jwtSecretStr == "" {
@@ -278,7 +278,7 @@ func main() {
 	// rejects "yes" and "on", and falling back to false would leave the feed
 	// public while the operator believes it is locked. Checked before the
 	// database is touched so a typo fails immediately.
-	feedAuthEnabled, err := envBool("FEED_AUTH_ENABLED", false)
+	feedAuthEnabled, err := config.EnvBool("FEED_AUTH_ENABLED", false)
 	if err != nil {
 		slog.Error("refusing to start: cannot tell whether the GTFS-RT feed should be public", "error", err)
 		os.Exit(1)
@@ -315,8 +315,8 @@ func main() {
 	metricsToken := metricsSettingFromEnv()
 
 	ttls := tokenTTLs{
-		access:  envDurationOrDefault("ACCESS_TOKEN_TTL", defaultAccessTokenTTL),
-		refresh: envDurationOrDefault("REFRESH_TOKEN_TTL", defaultRefreshTokenTTL),
+		access:  config.EnvDurationOrDefault("ACCESS_TOKEN_TTL", defaultAccessTokenTTL),
+		refresh: config.EnvDurationOrDefault("REFRESH_TOKEN_TTL", defaultRefreshTokenTTL),
 	}
 	if err := validateTokenTTLs(ttls); err != nil {
 		slog.Error("invalid token lifetime configuration", "error", err)
@@ -374,7 +374,7 @@ func main() {
 	// their rows is garbage collection rather than a retention policy — it runs
 	// by default and has no "keep forever" setting. A bad interval only turns the
 	// job off: an optional cleanup is not worth refusing to serve vehicles over.
-	tokenPruneInterval := envDurationOrDefault("REFRESH_TOKEN_PRUNE_INTERVAL", time.Hour)
+	tokenPruneInterval := config.EnvDurationOrDefault("REFRESH_TOKEN_PRUNE_INTERVAL", time.Hour)
 	tokenPruner, err := NewTokenPruner(store, tokenPruneInterval)
 	if err != nil {
 		slog.Error("token pruning disabled: invalid configuration", "error", err)
@@ -390,9 +390,9 @@ func main() {
 	// retention is the period the pruner deletes reports after, zero while
 	// it is off; the Analytics warmer stops at the same cutoff.
 	var retention time.Duration
-	if retentionPeriod := envDurationOrDefault("LOCATION_RETENTION_PERIOD", 0); retentionPeriod != 0 {
-		pruneInterval := envDurationOrDefault("LOCATION_PRUNE_INTERVAL", time.Hour)
-		batchSize := envInt32OrDefault("LOCATION_PRUNE_BATCH_SIZE", 10_000)
+	if retentionPeriod := config.EnvDurationOrDefault("LOCATION_RETENTION_PERIOD", 0); retentionPeriod != 0 {
+		pruneInterval := config.EnvDurationOrDefault("LOCATION_PRUNE_INTERVAL", time.Hour)
+		batchSize := config.EnvInt32OrDefault("LOCATION_PRUNE_BATCH_SIZE", 10_000)
 
 		pruner, err := NewLocationPruner(store, retentionPeriod, pruneInterval, batchSize)
 		if err != nil {
@@ -443,8 +443,8 @@ func main() {
 	// called off route at the same distance the catalog gives the driver apps.
 	tracker.SetTripLocator(newTripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance))
 	reports := newServiceReporter(store, schedule.Index, reportSettings{
-		onTimeEarly:      envNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", defaultReportOnTimeEarly),
-		onTimeLate:       envNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", defaultReportOnTimeLate),
+		onTimeEarly:      config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", defaultReportOnTimeEarly),
+		onTimeLate:       config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", defaultReportOnTimeLate),
 		maxShapeDistance: riderCfg.Thresholds.MaxShapeDistance,
 	})
 	// Past days of Analytics are worked out ahead of the first look at them.
@@ -522,72 +522,6 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown error", "error", err)
 	}
-}
-
-func envOrDefault(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
-// envBoolOrDefault reads a boolean setting. An unset value, and one that does
-// not parse, both fall back — a typo must not flip a flag either way — and the
-// unparseable case is logged so the operator learns their setting was ignored.
-func envBoolOrDefault(key string, fallback bool) bool {
-	v := os.Getenv(key)
-	if v == "" {
-		return fallback
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		slog.Warn("invalid boolean, using default", "key", key, "value", v, "default", fallback)
-		return fallback
-	}
-	return b
-}
-
-func envDurationOrDefault(key string, fallback time.Duration) time.Duration {
-	if v := os.Getenv(key); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			slog.Warn("invalid duration, using default", "key", key, "value", v, "default", fallback)
-			return fallback
-		}
-		return d
-	}
-	return fallback
-}
-
-// envInt32OrDefault reads a positive 32-bit integer from the environment. The
-// 32-bit bound is deliberate: these values reach the database as int32 query
-// parameters, and parsing wider would let an oversized value wrap to a negative.
-func envInt32OrDefault(key string, fallback int32) int32 {
-	if v := os.Getenv(key); v != "" {
-		n, err := strconv.ParseInt(v, 10, 32)
-		if err != nil || n < 1 {
-			slog.Warn("invalid positive integer, using default", "key", key, "value", v, "default", fallback)
-			return fallback
-		}
-		return int32(n)
-	}
-	return fallback
-}
-
-// envBool reads a boolean from the environment, returning fallback when the
-// variable is unset. Unlike the envOrDefault helpers above it reports a bad
-// value instead of warning and defaulting, so a caller gating a security
-// control can refuse to start rather than guess which way the operator meant.
-func envBool(key string, fallback bool) (bool, error) {
-	v := os.Getenv(key)
-	if v == "" {
-		return fallback, nil
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		return false, fmt.Errorf("%s must be true or false, got %q", key, v)
-	}
-	return b, nil
 }
 
 // gtfsSourceFromEnv reads GTFS_STATIC_URL, which the server cannot start

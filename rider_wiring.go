@@ -3,11 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"log/slog"
-	"math"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -58,12 +57,12 @@ func riderConfigFromEnv() riderConfig {
 	// A non-positive distance or speed is not a stricter setting, it is a
 	// broken one: zero metres rejects every point as off-route, and zero m/s
 	// makes every movement implausible.
-	th.MaxShapeDistance = envPositiveFloatOrDefault("RIDER_MAX_SHAPE_DISTANCE", defaults.MaxShapeDistance)
-	th.MaxSpeed = envPositiveFloatOrDefault("RIDER_MAX_SPEED", defaults.MaxSpeed)
-	th.ScheduleEarly = envDurationOrDefault("RIDER_SCHEDULE_EARLY", defaults.ScheduleEarly)
-	th.ScheduleLate = envDurationOrDefault("RIDER_SCHEDULE_LATE", defaults.ScheduleLate)
+	th.MaxShapeDistance = config.EnvPositiveFloatOrDefault("RIDER_MAX_SHAPE_DISTANCE", defaults.MaxShapeDistance)
+	th.MaxSpeed = config.EnvPositiveFloatOrDefault("RIDER_MAX_SPEED", defaults.MaxSpeed)
+	th.ScheduleEarly = config.EnvDurationOrDefault("RIDER_SCHEDULE_EARLY", defaults.ScheduleEarly)
+	th.ScheduleLate = config.EnvDurationOrDefault("RIDER_SCHEDULE_LATE", defaults.ScheduleLate)
 	// Freshness of zero would expire every ride the moment it reported.
-	th.PointMaxAge = envPositiveDurationOrDefault("RIDER_POINT_MAX_AGE", defaults.PointMaxAge)
+	th.PointMaxAge = config.EnvPositiveDurationOrDefault("RIDER_POINT_MAX_AGE", defaults.PointMaxAge)
 
 	// Every duration below is one nothing downstream can survive a
 	// non-positive value of, so each is clamped as it is read and the config
@@ -73,59 +72,16 @@ func riderConfigFromEnv() riderConfig {
 	// non-positive retention window puts the deletion cutoff in the future and
 	// takes every ride point with it.
 	cfg := riderConfig{
-		Enabled:        envBoolOrDefault("RIDER_MODE_ENABLED", false),
-		GTFSRefresh:    envPositiveDurationOrDefault("GTFS_STATIC_REFRESH", defaultGTFSRefresh),
+		Enabled:        config.EnvBoolOrDefault("RIDER_MODE_ENABLED", false),
+		GTFSRefresh:    config.EnvPositiveDurationOrDefault("GTFS_STATIC_REFRESH", defaultGTFSRefresh),
 		TrustedURLs:    splitURLs(os.Getenv("TRUSTED_GTFS_RT_URLS")),
-		TrustedPoll:    envPositiveDurationOrDefault("TRUSTED_FEED_POLL", defaultTrustedPoll),
-		TrustedMaxAge:  envPositiveDurationOrDefault("TRUSTED_FEED_MAX_AGE", defaultTrustedMaxAge),
-		JWTTTL:         envPositiveDurationOrDefault("RIDER_JWT_TTL", defaultRiderJWTTTL),
-		PointRetention: envPositiveDurationOrDefault("RIDER_POINT_RETENTION", defaultPointRetention),
+		TrustedPoll:    config.EnvPositiveDurationOrDefault("TRUSTED_FEED_POLL", defaultTrustedPoll),
+		TrustedMaxAge:  config.EnvPositiveDurationOrDefault("TRUSTED_FEED_MAX_AGE", defaultTrustedMaxAge),
+		JWTTTL:         config.EnvPositiveDurationOrDefault("RIDER_JWT_TTL", defaultRiderJWTTTL),
+		PointRetention: config.EnvPositiveDurationOrDefault("RIDER_POINT_RETENTION", defaultPointRetention),
 		Thresholds:     th,
 	}
 	return cfg
-}
-
-// envFloatOrDefault reads a float setting, falling back to the default when it
-// is absent or unparseable.
-func envFloatOrDefault(key string, fallback float64) float64 {
-	v := os.Getenv(key)
-	if v == "" {
-		return fallback
-	}
-	f, err := strconv.ParseFloat(v, 64)
-	// NaN and ±Inf parse, but a threshold compared against either is never
-	// exceeded, which silently disables the check it configures.
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		slog.Warn("invalid float, using default", "key", key, "value", v, "default", fallback)
-		return fallback
-	}
-	return f
-}
-
-// envPositiveDurationOrDefault reads a duration setting that must be positive.
-// A value an operator can configure but nothing below can survive — a ticker
-// interval, a freshness or staleness window, a token lifetime, a retention
-// window — falls back to the default rather than disabling the thing it
-// measures.
-func envPositiveDurationOrDefault(key string, fallback time.Duration) time.Duration {
-	d := envDurationOrDefault(key, fallback)
-	if d <= 0 {
-		slog.Warn("rider: duration must be positive, using default", "key", key, "value", d, "default", fallback)
-		return fallback
-	}
-	return d
-}
-
-// envPositiveFloatOrDefault is envPositiveDurationOrDefault for the thresholds
-// measured in metres and metres per second: zero metres rejects every point as
-// off-route, and zero m/s makes every movement implausible.
-func envPositiveFloatOrDefault(key string, fallback float64) float64 {
-	v := envFloatOrDefault(key, fallback)
-	if v <= 0 {
-		slog.Warn("rider: value must be positive, using default", "key", key, "value", v, "default", fallback)
-		return fallback
-	}
-	return v
 }
 
 // splitURLs parses a comma-separated URL list, dropping surrounding spaces and

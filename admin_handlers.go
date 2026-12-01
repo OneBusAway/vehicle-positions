@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -15,7 +16,7 @@ import (
 // the ADMIN_UI_ENABLED environment variable (default true). Any value
 // strconv.ParseBool accepts as false (0, f, F, FALSE, false, ...) turns it
 // off; unset or unparseable values leave it on.
-func adminUIEnabled() bool { return envBoolOrDefault("ADMIN_UI_ENABLED", true) }
+func adminUIEnabled() bool { return config.EnvBoolOrDefault("ADMIN_UI_ENABLED", true) }
 
 type embeddedTemplates struct {
 	public map[string]*template.Template

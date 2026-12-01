@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"log/slog"
 	"math"
 	"net/http"
@@ -91,12 +92,12 @@ type alertSettings struct {
 // which is where the driver apps already tell the driver they are off route.
 func alertSettingsFromEnv(maxShapeDistance float64) alertSettings {
 	return alertSettings{
-		quietAfter:       envPositiveDurationOrDefault("ALERT_QUIET_AFTER", defaultAlertQuietAfter),
-		stoppedAfter:     envPositiveDurationOrDefault("ALERT_STOPPED_AFTER", defaultAlertStoppedAfter),
-		offRouteDistance: envPositiveFloatOrDefault("ALERT_OFF_ROUTE_DISTANCE", maxShapeDistance),
-		offRouteAfter:    envPositiveDurationOrDefault("ALERT_OFF_ROUTE_AFTER", defaultAlertOffRouteAfter),
-		notStartedAfter:  envPositiveDurationOrDefault("ALERT_NOT_STARTED_AFTER", defaultAlertNotStartedAfter),
-		bunchedAfter:     envPositiveDurationOrDefault("ALERT_BUNCHED_AFTER", defaultAlertBunchedAfter),
+		quietAfter:       config.EnvPositiveDurationOrDefault("ALERT_QUIET_AFTER", defaultAlertQuietAfter),
+		stoppedAfter:     config.EnvPositiveDurationOrDefault("ALERT_STOPPED_AFTER", defaultAlertStoppedAfter),
+		offRouteDistance: config.EnvPositiveFloatOrDefault("ALERT_OFF_ROUTE_DISTANCE", maxShapeDistance),
+		offRouteAfter:    config.EnvPositiveDurationOrDefault("ALERT_OFF_ROUTE_AFTER", defaultAlertOffRouteAfter),
+		notStartedAfter:  config.EnvPositiveDurationOrDefault("ALERT_NOT_STARTED_AFTER", defaultAlertNotStartedAfter),
+		bunchedAfter:     config.EnvPositiveDurationOrDefault("ALERT_BUNCHED_AFTER", defaultAlertBunchedAfter),
 	}
 }
 

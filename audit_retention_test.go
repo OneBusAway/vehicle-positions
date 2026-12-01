@@ -92,8 +92,9 @@ func TestStartAuditLogRetention(t *testing.T) {
 			level: "INFO", msg: "audit log retention enabled"},
 		{name: "a negative period keeps everything", value: "-24h",
 			level: "ERROR", msg: "audit log retention disabled: invalid configuration"},
-		// There is no day unit, so 90d is not a duration: envDurationOrDefault
-		// warns and falls back to 0, as for every duration setting.
+		// There is no day unit, so 90d is not a duration:
+		// config.EnvDurationOrDefault warns and falls back to 0, as for every
+		// duration setting.
 		{name: "a value that is not a duration keeps everything", value: "90d",
 			level: "WARN", msg: "invalid duration, using default"},
 	}
