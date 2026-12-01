@@ -1227,3 +1227,75 @@ func TestAnalyticsDays_ASharedReadOutlivesTheRequestThatStartedIt(t *testing.T) 
 	assert.Equal(t, heldWeek, reportDates(res.reps))
 	assert.ElementsMatch(t, heldWeek, store.readDays(), "each day read once")
 }
+
+// TestReportsPage_HoursOnTheDayTheClocksGoForward: on the day the clocks go
+// forward the service day starts at 23:00 the evening before (noon minus
+// twelve hours), so a trip the feed times at 00:30 leaves in the hour from
+// 23:00, which the service day counts as hour -1. The hour charts name it as
+// the time on the clock, 23:00, as the page's lede does, never "-1:00".
+func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
+	// Sunday 8 March 2026 is the day the clocks go forward in Los Angeles,
+	// the fixture's timezone. Two trips run every day: N0 at 00:30 and D8 at
+	// 08:00, both along S1.
+	zip := reportFixtureZip(t, func(name string, body []byte) []byte {
+		add := func(lines ...string) []byte { return []byte(string(body) + strings.Join(lines, "\n") + "\n") }
+		switch name {
+		case "calendar.txt":
+			return add("DAILY,1,1,1,1,1,1,1,20260101,20351231")
+		case "trips.txt":
+			return add("R1,DAILY,N0,S1,North,0", "R1,DAILY,D8,S1,North,0")
+		case "stop_times.txt":
+			return add(
+				"N0,00:30:00,00:30:00,ST1,1,0.000000",
+				"N0,00:35:00,00:35:00,ST2,2,500.000000",
+				"N0,00:40:00,00:40:00,ST3,3,1001.000000",
+				"D8,08:00:00,08:00:00,ST1,1,0.000000",
+				"D8,08:05:00,08:05:00,ST2,2,500.000000",
+				"D8,08:10:00,08:10:00,ST3,3,1001.000000",
+			)
+		}
+		return body
+	})
+	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	require.NoError(t, err)
+
+	dayStart, err := rider.ServiceDayStart("20260308", ix.Timezone())
+	require.NoError(t, err)
+	require.Equal(t, "2026-03-07 23:00", dayStart.In(ix.Timezone()).Format("2006-01-02 15:04"), "the service day starts an hour before midnight")
+
+	// D8 is driven on time, so the day has stops judged and the chart is drawn.
+	d8 := mustTrip(t, ix, "D8")
+	legs := straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(d8)
+	store := &fakeReportStore{
+		trips: []TripSummary{{
+			ID: 1, VehicleID: "bus-1", VehicleLabel: "Bus 1", DriverName: "Driver 1", RouteID: "R1",
+			GtfsTripID: "D8", StartTime: dayStart.Add(legs[0].at), Status: "completed",
+		}},
+		trails: map[int64][]LocationPoint{1: driveTrip(d8, dayStart, legs, nil)},
+	}
+	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	r.now = func() time.Time { return time.Date(2026, 3, 10, 19, 0, 0, 0, time.UTC) }
+
+	data, status := reportsView(t, r, "date=2026-03-08&range=day")
+	require.Equal(t, http.StatusOK, status)
+	hours, ok := data["Hours"].(hourChartView)
+	require.True(t, ok, "a stop was judged, so the hours are drawn")
+	require.NotEmpty(t, hours.Rows)
+
+	hourOfDay := func(s string) bool {
+		_, err := time.Parse("15:04", s)
+		return err == nil
+	}
+	for _, row := range hours.Rows {
+		assert.True(t, hourOfDay(row.Hour), "the table names the hour %q", row.Hour)
+	}
+	for _, bar := range hours.Bars {
+		from, _, _ := strings.Cut(bar.Tip, " to ")
+		assert.True(t, hourOfDay(from), "a bar's tip starts %q", bar.Tip)
+		if bar.Label != "" {
+			assert.True(t, hourOfDay(bar.Label), "the axis is labelled %q", bar.Label)
+		}
+	}
+	assert.Equal(t, "23:00", hours.Rows[0].Hour, "N0 leaves at 23:30 on the agency's clock")
+	assert.Equal(t, 0, strings.Count(renderReportsContent(t, data), "-1:00"), "the page writes -1:00 as an hour of the day")
+}
