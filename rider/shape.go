@@ -191,9 +191,22 @@ func (s *ShapeGeom) PointAt(along float64) LatLon {
 	}
 }
 
-// BearingAt returns the bearing of the segment containing `along`.
+// BearingAt returns the bearing of the segment containing `along`. A point
+// shapes.txt repeats is a segment with no length and so no bearing, which
+// segmentAt lands on only at either end of the shape: the nearest segment
+// with a length gives the bearing there, the one ahead first.
 func (s *ShapeGeom) BearingAt(along float64) float64 {
 	i, _ := s.segmentAt(along)
+	for j := i; j < len(s.Points)-1; j++ {
+		if s.Cumulative[j+1] > s.Cumulative[j] {
+			return InitialBearing(s.Points[j], s.Points[j+1])
+		}
+	}
+	for j := i - 1; j >= 0; j-- {
+		if s.Cumulative[j+1] > s.Cumulative[j] {
+			return InitialBearing(s.Points[j], s.Points[j+1])
+		}
+	}
 	return InitialBearing(s.Points[i], s.Points[i+1])
 }
 
