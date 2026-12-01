@@ -200,6 +200,19 @@ func TestStopSchedule_GapAt(t *testing.T) {
 				{[]rider.Frequency{every(10*time.Minute, hms(8, 0, 0), hms(9, 0, 0))}, 0},
 			},
 			at(8, 3, 0), 5 * time.Minute},
+		{"a pattern written one trip a row doesn't take over from one beside it since before its next trip began",
+			[]trip{
+				{[]rider.Frequency{every(20*time.Minute, hms(7, 0, 0), hms(8, 5, 0))}, 0},
+				{[]rider.Frequency{every(10*time.Minute, hms(7, 0, 0), hms(8, 0, 0))}, 0},
+				{[]rider.Frequency{every(10*time.Minute, hms(8, 0, 0), hms(9, 0, 0))}, 0},
+			},
+			at(8, 2, 0), 400 * time.Second},
+		{"as it doesn't written as rows of one trip",
+			[]trip{
+				{[]rider.Frequency{every(20*time.Minute, hms(7, 0, 0), hms(8, 5, 0))}, 0},
+				{[]rider.Frequency{every(10*time.Minute, hms(7, 0, 0), hms(8, 0, 0)), every(10*time.Minute, hms(8, 0, 0), hms(9, 0, 0))}, 0},
+			},
+			at(8, 2, 0), 400 * time.Second},
 		{"a trip that two trips carry on from as it ends is due no longer",
 			[]trip{
 				{[]rider.Frequency{every(10*time.Minute, hms(7, 0, 0), hms(8, 0, 0))}, 0},
