@@ -341,6 +341,33 @@ func (t *Tracker) VehicleOnTrip(tripID string) (VehicleState, bool) {
 	return *found, true
 }
 
+// OnlyVehicleOnTrip is VehicleOnTrip when exactly one vehicle reports tripID
+// within the staleness threshold. On a route run from frequencies.txt several
+// vehicles run one trip_id at once, and nothing says which of them a rider is
+// on, so with two or more it reports false.
+func (t *Tracker) OnlyVehicleOnTrip(tripID string) (VehicleState, bool) {
+	if tripID == "" {
+		return VehicleState{}, false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	cutoff := time.Now().Add(-t.maxAge)
+	var found *VehicleState
+	for _, v := range t.vehicles {
+		if v.TripID != tripID || !v.UpdatedAt.After(cutoff) {
+			continue
+		}
+		if found != nil {
+			return VehicleState{}, false
+		}
+		found = v
+	}
+	if found == nil {
+		return VehicleState{}, false
+	}
+	return *found, true
+}
+
 // TrackerStatus holds aggregate statistics about tracked vehicles.
 type TrackerStatus struct {
 	ActiveVehicles       int

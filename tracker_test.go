@@ -467,3 +467,33 @@ func TestTracker_UpdateAuthorized_KeepsTheNewerReport(t *testing.T) {
 	assert.Equal(t, 3.0, active[0].Latitude)
 	assert.Equal(t, 4.0, active[0].Longitude)
 }
+
+// TestTracker_OnlyVehicleOnTrip: one vehicle reporting a trip is the trip's;
+// two at once, as on a headway route, are neither, and one gone stale leaves
+// the other the only one.
+func TestTracker_OnlyVehicleOnTrip(t *testing.T) {
+	tracker := NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	now := time.Now()
+	tracker.Update(&LocationReport{VehicleID: "bus-a", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix()})
+
+	v, ok := tracker.OnlyVehicleOnTrip("T1")
+	require.True(t, ok)
+	assert.Equal(t, "bus-a", v.VehicleID)
+
+	tracker.Update(&LocationReport{VehicleID: "bus-b", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix()})
+	_, ok = tracker.OnlyVehicleOnTrip("T1")
+	assert.False(t, ok, "two vehicles on the trip")
+	_, ok = tracker.VehicleOnTrip("T1")
+	assert.True(t, ok, "the trip is still reported")
+
+	tracker.mu.Lock()
+	tracker.vehicles["bus-b"].UpdatedAt = now.Add(-6 * time.Minute)
+	tracker.mu.Unlock()
+	v, ok = tracker.OnlyVehicleOnTrip("T1")
+	require.True(t, ok, "the stale one doesn't count")
+	assert.Equal(t, "bus-a", v.VehicleID)
+
+	_, ok = tracker.OnlyVehicleOnTrip("")
+	assert.False(t, ok)
+}

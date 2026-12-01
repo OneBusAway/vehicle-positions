@@ -268,7 +268,11 @@ func (t trustedSources) Lookup(key rider.TripKey, now time.Time) (rider.TrustedV
 	if t.tracker == nil {
 		return rider.TrustedVehicle{}, false
 	}
-	v, ok := t.tracker.VehicleOnTrip(key.TripID)
+	// A rider's points are checked against this position. With two or more
+	// vehicles on the trip, as on a route run from frequencies.txt, it isn't
+	// known which one the rider is on, and the wrong one would contradict a
+	// rider who is right, so none is given.
+	v, ok := t.tracker.OnlyVehicleOnTrip(key.TripID)
 	if !ok {
 		return rider.TrustedVehicle{}, false
 	}
@@ -279,8 +283,16 @@ func (t trustedSources) Lookup(key rider.TripKey, now time.Time) (rider.TrustedV
 	}, true
 }
 
+// Covers reports whether the feed or a driver here reports key's trip, however
+// many vehicles run it.
 func (t trustedSources) Covers(key rider.TripKey, now time.Time) bool {
-	_, ok := t.Lookup(key, now)
+	if t.feed.Covers(key, now) {
+		return true
+	}
+	if t.tracker == nil {
+		return false
+	}
+	_, ok := t.tracker.VehicleOnTrip(key.TripID)
 	return ok
 }
 
