@@ -399,9 +399,9 @@ class ViewModelsTest {
         assertEquals(ApiError.CleartextBlocked, mapLoginError(UnknownServiceException("CLEARTEXT communication to 192.0.2.1 not permitted by network security policy"), "http://192.0.2.1:8080/"))
     }
 
-    // OkHttp throws the same exception on an https address when the phone and the server share no TLS version: asking
-    // the driver for https would send them to change what is already right. Thrown here by OkHttp itself, with a TLS
-    // version this JVM no longer offers, against a server that only has to take the connection.
+    // On an https address the same exception can only mean the phone offers none of the TLS versions or ciphers the
+    // client allows, which typing http wouldn't fix. OkHttp finds that before any handshake: thrown here by OkHttp
+    // itself, with a TLS version this JVM no longer offers, against a server that serves no TLS at all.
     @Test fun `a service refusal on an https address does not ask for https`() {
         val server = MockWebServer().apply { start() }
         try {
