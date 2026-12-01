@@ -35,7 +35,7 @@ type searchResult struct {
 // names each by its vehicle. A vehicle saved without a label goes by its id,
 // as it does on the rest of the site, not by an empty name (#829).
 //
-// It needs CHROME_BIN (see openBrowser) and is skipped without it.
+// It runs only with VP_BROWSER_TESTS=1 (see openBrowser).
 func TestSearch_InABrowser(t *testing.T) {
 	b := openBrowser(t)
 	tracker := NewTracker(5 * time.Minute)
