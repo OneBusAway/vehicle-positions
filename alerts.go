@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -729,9 +730,9 @@ func handleListAlerts(alerts *alertWatcher) http.HandlerFunc {
 		list, err := alerts.list(r.Context(), time.Now())
 		if err != nil {
 			slog.Error("failed to list alerts", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list alerts"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list alerts"})
 			return
 		}
-		writeJSON(w, http.StatusOK, alertListResponse{Count: len(list), Alerts: list})
+		httpx.WriteJSON(w, http.StatusOK, alertListResponse{Count: len(list), Alerts: list})
 	}
 }

@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Every response goes through requestLogger, and through feedHealth.count on
+// Every response goes through httpx.RequestLogger, and through feedHealth.count on
 // the report and feed routes; a handler behind them can still move its write
 // deadline.
 func TestStatusRecorder_KeepsTheWriteDeadline(t *testing.T) {
@@ -21,7 +22,7 @@ func TestStatusRecorder_KeepsTheWriteDeadline(t *testing.T) {
 		require.NoError(t, http.NewResponseController(w).SetWriteDeadline(want))
 	})
 	for name, h := range map[string]http.Handler{
-		"requestLogger": requestLogger(handler),
+		"requestLogger": httpx.RequestLogger(handler),
 		"feed health":   newFeedHealth(time.Now).count(healthReports)(handler),
 	} {
 		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
@@ -31,13 +32,13 @@ func TestStatusRecorder_KeepsTheWriteDeadline(t *testing.T) {
 }
 
 // An import confirm that takes longer than WRITE_TIMEOUT, served as the
-// server serves it, behind requestLogger, still answers with its result: the
+// server serves it, behind httpx.RequestLogger, still answers with its result: the
 // drivers' passwords are on that page and nowhere else.
 func TestImportConfirm_OutlastsTheWriteTimeout(t *testing.T) {
 	ui := newImportTestUI(t, &fakeImporter{delay: 300 * time.Millisecond})
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
-	srv := httptest.NewUnstartedServer(requestLogger(mux))
+	srv := httptest.NewUnstartedServer(httpx.RequestLogger(mux))
 	srv.Config.WriteTimeout = 100 * time.Millisecond
 	srv.Start()
 	t.Cleanup(srv.Close)

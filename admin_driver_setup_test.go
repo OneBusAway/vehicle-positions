@@ -181,7 +181,7 @@ func TestDriverSetupPage_AddressFromRequest(t *testing.T) {
 		{"trusted proxy serving https", true, "http://tracker.example.org/admin/driver-setup", https, "https://tracker.example.org"},
 		{"trusted proxy serving http", true, "http://tracker.example.org/admin/driver-setup", http.Header{"X-Forwarded-Proto": {"http"}}, "http://tracker.example.org"},
 		// Without TRUST_PROXY_HEADERS anyone can send the header, as
-		// requestIsSecure has it for the session cookie.
+		// httpx.RequestIsSecure has it for the session cookie.
 		{"untrusted X-Forwarded-Proto", false, "http://tracker.example.org/admin/driver-setup", https, "http://tracker.example.org"},
 	}
 	for _, tc := range cases {

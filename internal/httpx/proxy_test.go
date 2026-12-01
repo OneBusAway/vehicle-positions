@@ -1,4 +1,4 @@
-package main
+package httpx
 
 import (
 	"net/http"
@@ -13,12 +13,12 @@ func TestClientIP(t *testing.T) {
 	req.RemoteAddr = "203.0.113.9:4567"
 	req.Header.Set("X-Forwarded-For", "198.51.100.1, 192.0.2.7")
 
-	assert.Equal(t, "203.0.113.9", clientIP(req, false), "untrusted: RemoteAddr host wins")
-	assert.Equal(t, "192.0.2.7", clientIP(req, true), "trusted: rightmost XFF hop")
+	assert.Equal(t, "203.0.113.9", ClientIP(req, false), "untrusted: RemoteAddr host wins")
+	assert.Equal(t, "192.0.2.7", ClientIP(req, true), "trusted: rightmost XFF hop")
 
 	req2 := httptest.NewRequest(http.MethodGet, "/", nil)
 	req2.RemoteAddr = "203.0.113.9:4567"
-	assert.Equal(t, "203.0.113.9", clientIP(req2, true), "trusted but no header: RemoteAddr")
+	assert.Equal(t, "203.0.113.9", ClientIP(req2, true), "trusted but no header: RemoteAddr")
 }
 
 // TestClientIP_ProxyHopOnItsOwnLine is a proxy that adds its hop as a second
@@ -31,11 +31,11 @@ func TestClientIP_ProxyHopOnItsOwnLine(t *testing.T) {
 	req.Header.Add("X-Forwarded-For", "198.51.100.66")
 	req.Header.Add("X-Forwarded-For", "192.0.2.7")
 
-	assert.Equal(t, "192.0.2.7", clientIP(req, true))
+	assert.Equal(t, "192.0.2.7", ClientIP(req, true))
 
 	req.Header.Set("X-Forwarded-For", "198.51.100.66, 198.51.100.1")
 	req.Header.Add("X-Forwarded-For", "10.0.0.5, 192.0.2.7")
-	assert.Equal(t, "192.0.2.7", clientIP(req, true), "the last hop of the last line")
+	assert.Equal(t, "192.0.2.7", ClientIP(req, true), "the last hop of the last line")
 }
 
 // TestClientIP_HopWithPort is a proxy that sends its hop as IP:port, as Azure
@@ -60,17 +60,33 @@ func TestClientIP_HopWithPort(t *testing.T) {
 			req.RemoteAddr = "203.0.113.9:4567"
 			req.Header.Set("X-Forwarded-For", tt.xff)
 
-			assert.Equal(t, tt.want, clientIP(req, true))
+			assert.Equal(t, tt.want, ClientIP(req, true))
 		})
 	}
 }
 
 func TestRequestIsSecure(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	assert.False(t, requestIsSecure(req, false))
+	assert.False(t, RequestIsSecure(req, false))
 	req.Header.Set("X-Forwarded-Proto", "https")
-	assert.False(t, requestIsSecure(req, false), "untrusted header ignored")
-	assert.True(t, requestIsSecure(req, true))
+	assert.False(t, RequestIsSecure(req, false), "untrusted header ignored")
+	assert.True(t, RequestIsSecure(req, true))
 	reqTLS := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
-	assert.True(t, requestIsSecure(reqTLS, false), "real TLS always secure")
+	assert.True(t, RequestIsSecure(reqTLS, false), "real TLS always secure")
+}
+
+func TestRateLimitKey(t *testing.T) {
+	for _, tc := range []struct{ ip, want string }{
+		{"203.0.113.7", "203.0.113.7"},
+		{"::ffff:203.0.113.7", "203.0.113.7"},
+		{"2001:db8:1:2::7", "2001:db8:1:2::/64"},
+		{"2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"},
+		{"2001:DB8:1:2:0:0:0:1", "2001:db8:1:2::/64"},
+		{"2001:db8:1:3::7", "2001:db8:1:3::/64"},
+		{"fe80::1%eth0", "fe80::/64"},
+		{"not an address", "not an address"},
+		{"", ""},
+	} {
+		assert.Equal(t, tc.want, RateLimitKey(tc.ip), tc.ip)
+	}
 }

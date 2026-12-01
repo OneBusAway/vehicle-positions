@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -104,10 +105,10 @@ func handleRiderAdminStatus(p riderStatusProvider) http.HandlerFunc {
 		status, err := p.RiderStatus(r.Context())
 		if err != nil {
 			slog.Error("failed to build rider status", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		httpx.WriteJSON(w, http.StatusOK, status)
 	}
 }
 
@@ -122,20 +123,20 @@ func handleRiderAdminRides(store RideLister) http.HandlerFunc {
 			status = "active"
 		}
 		if !riderRideStatuses[status] {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": `status must be "active" or "ended"`})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `status must be "active" or "ended"`})
 			return
 		}
 
 		limit, offset, err := parsePage(q, defaultRiderRideListLimit, maxRiderRideListLimit)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
 		rides, err := store.ListRides(r.Context(), status, limit+1, offset)
 		if err != nil {
 			slog.Error("failed to list rides", "status", status, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -148,7 +149,7 @@ func handleRiderAdminRides(store RideLister) http.HandlerFunc {
 		for _, ride := range rides {
 			entries = append(entries, adminRideEntryOf(ride))
 		}
-		writeJSON(w, http.StatusOK, adminRidesResponse{
+		httpx.WriteJSON(w, http.StatusOK, adminRidesResponse{
 			Count:   len(entries),
 			HasMore: hasMore,
 			Rides:   entries,

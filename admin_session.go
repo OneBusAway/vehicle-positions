@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -50,7 +51,7 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, trus
 		MaxAge:   int(sessionLifetime.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   requestIsSecure(r, trustProxy),
+		Secure:   httpx.RequestIsSecure(r, trustProxy),
 	})
 }
 

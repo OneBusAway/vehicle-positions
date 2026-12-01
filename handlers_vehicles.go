@@ -11,10 +11,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/jackc/pgx/v5"
 )
-
-const maxFieldLength = 255
 
 // validateVehicleID checks that a vehicle ID meets format and length requirements.
 func validateVehicleID(id string) error {
@@ -65,11 +64,11 @@ func validateVehicleText(label, agencyTag string) error {
 	if err := validateStorable("agency_tag", agencyTag); err != nil {
 		return err
 	}
-	if utf8.RuneCountInString(label) > maxFieldLength {
-		return fmt.Errorf("label must be at most %d characters", maxFieldLength)
+	if utf8.RuneCountInString(label) > httpx.MaxFieldLength {
+		return fmt.Errorf("label must be at most %d characters", httpx.MaxFieldLength)
 	}
-	if utf8.RuneCountInString(agencyTag) > maxFieldLength {
-		return fmt.Errorf("agency_tag must be at most %d characters", maxFieldLength)
+	if utf8.RuneCountInString(agencyTag) > httpx.MaxFieldLength {
+		return fmt.Errorf("agency_tag must be at most %d characters", httpx.MaxFieldLength)
 	}
 	return nil
 }
@@ -87,15 +86,15 @@ type vehicleListResponse struct {
 // separate count query, as handleListTrips does.
 func handleListVehicles(store VehiclePager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := parseListPageParams(w, r)
+		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
 			return
 		}
 
 		query := r.URL.Query()
 		q := query.Get("q")
-		if err := validateListQuery(q); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		if err := httpx.ValidateListQuery(q); err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
@@ -109,7 +108,7 @@ func handleListVehicles(store VehiclePager) http.HandlerFunc {
 		})
 		if err != nil {
 			slog.Error("failed to list vehicles", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list vehicles"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list vehicles"})
 			return
 		}
 
@@ -121,7 +120,7 @@ func handleListVehicles(store VehiclePager) http.HandlerFunc {
 			vehicles = make([]VehicleResponse, 0)
 		}
 
-		writeJSON(w, http.StatusOK, vehicleListResponse{
+		httpx.WriteJSON(w, http.StatusOK, vehicleListResponse{
 			Count:    len(vehicles),
 			HasMore:  hasMore,
 			Vehicles: vehicles,
@@ -133,21 +132,21 @@ func handleGetVehicle(store VehicleManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := validateVehicleID(id); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
 		vehicle, err := store.GetVehicle(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "vehicle not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "vehicle not found"})
 				return
 			}
 			slog.Error("failed to get vehicle", "vehicle_id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to get vehicle"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to get vehicle"})
 			return
 		}
-		writeJSON(w, http.StatusOK, vehicle)
+		httpx.WriteJSON(w, http.StatusOK, vehicle)
 	}
 }
 
@@ -156,7 +155,7 @@ func handleUpsertVehicle(store VehicleManager) http.HandlerFunc {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
@@ -170,32 +169,32 @@ func handleUpsertVehicle(store VehicleManager) http.HandlerFunc {
 		if err := decoder.Decode(&req); err != nil {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
-				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+				httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 				return
 			}
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 
 		if err := req.validate(); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
 		vehicle, err := store.UpsertVehicle(r.Context(), req.ID, req.Label, req.AgencyTag)
 		if err != nil {
 			slog.Error("failed to upsert vehicle", "vehicle_id", req.ID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save vehicle"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save vehicle"})
 			return
 		}
-		writeJSON(w, http.StatusOK, vehicle)
+		httpx.WriteJSON(w, http.StatusOK, vehicle)
 	}
 }
 
@@ -205,30 +204,21 @@ func handleDeactivateVehicle(store VehicleManager, tracker *Tracker) http.Handle
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := validateVehicleID(id); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
 		err := store.DeactivateVehicle(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "vehicle not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "vehicle not found"})
 				return
 			}
 			slog.Error("failed to deactivate vehicle", "vehicle_id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to deactivate vehicle"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to deactivate vehicle"})
 			return
 		}
 		tracker.Remove(id)
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// sanitizeJSONError strips internal Go struct names from JSON decoder error messages.
-func sanitizeJSONError(err error) string {
-	var unmarshalErr *json.UnmarshalTypeError
-	if errors.As(err, &unmarshalErr) {
-		return fmt.Sprintf("field %q has invalid type", unmarshalErr.Field)
-	}
-	return err.Error()
 }

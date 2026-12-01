@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -246,7 +247,7 @@ func TestHandleListVehicles_HasMore(t *testing.T) {
 // pass for the wrong reason.
 func TestHandleListVehicles_PagingParams(t *testing.T) {
 	const limitError = "limit must be between 1 and 200"
-	offsetError := fmt.Sprintf("offset must be between 0 and %d", maxListOffset)
+	offsetError := fmt.Sprintf("offset must be between 0 and %d", httpx.MaxListOffset)
 
 	tests := []struct {
 		name       string
@@ -256,17 +257,17 @@ func TestHandleListVehicles_PagingParams(t *testing.T) {
 		wantLimit  int32
 		wantOffset int32
 	}{
-		{name: "absent params use the defaults", query: "", wantStatus: http.StatusOK, wantLimit: defaultListLimit},
+		{name: "absent params use the defaults", query: "", wantStatus: http.StatusOK, wantLimit: httpx.DefaultListLimit},
 		{name: "explicit limit and offset", query: "?limit=10&offset=20", wantStatus: http.StatusOK, wantLimit: 10, wantOffset: 20},
-		{name: "limit at the maximum", query: "?limit=200", wantStatus: http.StatusOK, wantLimit: maxListLimit},
+		{name: "limit at the maximum", query: "?limit=200", wantStatus: http.StatusOK, wantLimit: httpx.MaxListLimit},
 		{name: "limit one past the maximum", query: "?limit=201", wantStatus: http.StatusBadRequest, wantError: limitError},
 		{name: "limit zero", query: "?limit=0", wantStatus: http.StatusBadRequest, wantError: limitError},
 		{name: "limit negative", query: "?limit=-1", wantStatus: http.StatusBadRequest, wantError: limitError},
 		{name: "limit non-numeric", query: "?limit=abc", wantStatus: http.StatusBadRequest, wantError: limitError},
-		{name: "offset zero", query: "?offset=0", wantStatus: http.StatusOK, wantLimit: defaultListLimit},
+		{name: "offset zero", query: "?offset=0", wantStatus: http.StatusOK, wantLimit: httpx.DefaultListLimit},
 		{name: "offset negative", query: "?offset=-1", wantStatus: http.StatusBadRequest, wantError: offsetError},
 		{name: "offset non-numeric", query: "?offset=abc", wantStatus: http.StatusBadRequest, wantError: offsetError},
-		{name: "offset at the maximum", query: "?offset=2147483647", wantStatus: http.StatusOK, wantLimit: defaultListLimit, wantOffset: maxListOffset},
+		{name: "offset at the maximum", query: "?offset=2147483647", wantStatus: http.StatusOK, wantLimit: httpx.DefaultListLimit, wantOffset: httpx.MaxListOffset},
 		{name: "offset one past the maximum", query: "?offset=2147483648", wantStatus: http.StatusBadRequest, wantError: offsetError},
 	}
 
@@ -649,7 +650,7 @@ func TestHandleUpsertVehicle_StoreError(t *testing.T) {
 // in the body, even with every character in the longest form JSON has.
 func TestHandleUpsertVehicle_LongestTextFits(t *testing.T) {
 	store := newMockVehicleStore()
-	escaped := strings.Repeat(`\ud83d\ude8c`, maxFieldLength)
+	escaped := strings.Repeat(`\ud83d\ude8c`, httpx.MaxFieldLength)
 	body := `{"id":"` + strings.Repeat("v", maxVehicleIDLength) + `","label":"` + escaped + `","agency_tag":"` + escaped + `"}`
 	req := httptest.NewRequest("POST", "/api/v1/admin/vehicles", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -659,8 +660,8 @@ func TestHandleUpsertVehicle_LongestTextFits(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	saved, err := store.GetVehicle(context.Background(), strings.Repeat("v", maxVehicleIDLength))
 	require.NoError(t, err)
-	assert.Equal(t, strings.Repeat("🚌", maxFieldLength), saved.Label)
-	assert.Equal(t, strings.Repeat("🚌", maxFieldLength), saved.AgencyTag)
+	assert.Equal(t, strings.Repeat("🚌", httpx.MaxFieldLength), saved.Label)
+	assert.Equal(t, strings.Repeat("🚌", httpx.MaxFieldLength), saved.AgencyTag)
 }
 
 func TestHandleUpsertVehicle_BodyTooLarge(t *testing.T) {
@@ -786,7 +787,7 @@ func TestHandleDeactivateVehicle_InvalidID(t *testing.T) {
 // store, or the exact error message, so a case can't pass for the wrong
 // reason. The 255/256 pair is the boundary guard on q's length cap.
 func TestHandleListVehicles_FilterParams(t *testing.T) {
-	qError := fmt.Sprintf("q must be at most %d characters", maxFieldLength)
+	qError := fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength)
 
 	tests := []struct {
 		name       string
@@ -804,25 +805,25 @@ func TestHandleListVehicles_FilterParams(t *testing.T) {
 		{name: "wildcards reach the store verbatim", query: "?q=%25", wantStatus: http.StatusOK, wantQ: "%"},
 		{
 			name:       "q at the maximum length",
-			query:      "?q=" + strings.Repeat("a", maxFieldLength),
+			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength),
 			wantStatus: http.StatusOK,
-			wantQ:      strings.Repeat("a", maxFieldLength),
+			wantQ:      strings.Repeat("a", httpx.MaxFieldLength),
 		},
 		{
 			name:       "q one past the maximum length",
-			query:      "?q=" + strings.Repeat("a", maxFieldLength+1),
+			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength+1),
 			wantStatus: http.StatusBadRequest,
 			wantError:  qError,
 		},
 		{
 			name:       "q at the maximum length in Devanagari",
-			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", maxFieldLength)),
+			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", httpx.MaxFieldLength)),
 			wantStatus: http.StatusOK,
-			wantQ:      strings.Repeat("ब", maxFieldLength),
+			wantQ:      strings.Repeat("ब", httpx.MaxFieldLength),
 		},
 		{
 			name:       "q one past the maximum length in Devanagari",
-			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", maxFieldLength+1)),
+			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", httpx.MaxFieldLength+1)),
 			wantStatus: http.StatusBadRequest,
 			wantError:  qError,
 		},

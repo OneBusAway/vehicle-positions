@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -239,49 +240,49 @@ func TestFeedHealthCount_RecordsTheStatusWritten(t *testing.T) {
 		{
 			name:     "report accepted",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusCreated, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusCreated, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{Accepted: 1}},
 		},
 		{
 			name:     "report invalid",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusBadRequest, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusBadRequest, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "report wrong content type",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusUnsupportedMediaType, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusUnsupportedMediaType, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "report with no running trip",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusConflict, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusConflict, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "report signed out",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusUnauthorized, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusUnauthorized, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{Unauthorized: 1}},
 		},
 		{
 			name:     "report forbidden",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusForbidden, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusForbidden, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{Unauthorized: 1}},
 		},
 		{
 			name:     "report rate limited",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusTooManyRequests, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusTooManyRequests, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{RateLimited: 1}},
 		},
 		{
 			name:     "report server error",
 			endpoint: healthReports,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusInternalServerError, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusInternalServerError, nil) },
 			want:     healthPeriod{Reports: reportOutcomes{ServerError: 1}},
 		},
 		{
@@ -299,19 +300,19 @@ func TestFeedHealthCount_RecordsTheStatusWritten(t *testing.T) {
 		{
 			name:     "feed refused key",
 			endpoint: healthFeed,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusUnauthorized, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusUnauthorized, nil) },
 			want:     healthPeriod{Feed: feedOutcomes{Refused: 1}},
 		},
 		{
 			name:     "feed bad source",
 			endpoint: healthFeed,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusBadRequest, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusBadRequest, nil) },
 			want:     healthPeriod{Feed: feedOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "feed server error",
 			endpoint: healthFeed,
-			handler:  func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusInternalServerError, nil) },
+			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusInternalServerError, nil) },
 			want:     healthPeriod{Feed: feedOutcomes{ServerError: 1}},
 		},
 	}
@@ -335,7 +336,7 @@ func TestFeedHealthCount_RecordsTheStatusWritten(t *testing.T) {
 func TestFeedHealthCount_PassesTheResponseThrough(t *testing.T) {
 	h := newFeedHealth(newHealthTestClock(healthTestStart).now)
 	handler := h.count(healthReports)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
+		httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
 	}))
 
 	rec := httptest.NewRecorder()
@@ -397,7 +398,7 @@ func sendReport(t *testing.T, h *feedHealth, path, vehicleID string, status int)
 		var report LocationReport
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&report))
 		assert.Equal(t, vehicleID, report.VehicleID, "the handler still reads the whole body")
-		writeJSON(w, status, nil)
+		httpx.WriteJSON(w, status, nil)
 	}))
 	body := fmt.Sprintf(`{"latitude":-1.28,"longitude":36.82,"timestamp":1763630000,"vehicle_id":%q}`, vehicleID)
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))

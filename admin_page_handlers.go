@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -283,7 +284,7 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		ui.renderLogin(w, http.StatusUnprocessableEntity, "Email and password are required.", email, next)
 		return
 	}
-	if !ui.loginLimiter.Allow(clientIP(r, ui.cfg.trustProxy), email) {
+	if !ui.loginLimiter.Allow(httpx.ClientIP(r, ui.cfg.trustProxy), email) {
 		ui.renderLogin(w, http.StatusTooManyRequests, "Too many attempts, try again shortly.", email, next)
 		return
 	}
@@ -300,19 +301,19 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-			ui.failedSignIns.NoteFailedSignIn(user, clientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+			ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), auditViaAdmin)
 		}
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}
 	if !user.Active {
-		ui.failedSignIns.NoteFailedSignIn(user, clientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+		ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), auditViaAdmin)
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}
 	// Successful authentication: legitimate logins aren't counted toward the
 	// brute-force budget (mirrors handleLogin in auth.go).
-	ui.loginLimiter.RecordSuccess(clientIP(r, ui.cfg.trustProxy), email)
+	ui.loginLimiter.RecordSuccess(httpx.ClientIP(r, ui.cfg.trustProxy), email)
 	if !adminUIRole(user.Role) {
 		ui.renderLogin(w, http.StatusForbidden, "Admin access required.", email, next)
 		return
@@ -321,7 +322,7 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	// the audit log, nor to an account that changed since it was read.
 	signedInAt, err := ui.signIns.RecordSignIn(withSessionActor(r, user, auditViaAdmin, ui.cfg.trustProxy), user)
 	if errors.Is(err, ErrAccountChangedMeanwhile) {
-		ui.failedSignIns.NoteFailedSignIn(user, clientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+		ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), auditViaAdmin)
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}
@@ -550,7 +551,7 @@ func (ui *adminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	q := query.Get("q")
-	if err := validateListQuery(q); err != nil {
+	if err := httpx.ValidateListQuery(q); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -924,7 +925,7 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	q := query.Get("q")
-	if err := validateListQuery(q); err != nil {
+	if err := httpx.ValidateListQuery(q); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

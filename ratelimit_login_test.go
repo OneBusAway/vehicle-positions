@@ -101,22 +101,6 @@ func TestLoginRateLimiterRecordSuccessRefundsIP(t *testing.T) {
 	assert.False(t, l.Allow(ip, "one-too-many@test.com"), "failures alone still exhaust the address")
 }
 
-func TestRateLimitKey(t *testing.T) {
-	for _, tc := range []struct{ ip, want string }{
-		{"203.0.113.7", "203.0.113.7"},
-		{"::ffff:203.0.113.7", "203.0.113.7"},
-		{"2001:db8:1:2::7", "2001:db8:1:2::/64"},
-		{"2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"},
-		{"2001:DB8:1:2:0:0:0:1", "2001:db8:1:2::/64"},
-		{"2001:db8:1:3::7", "2001:db8:1:3::/64"},
-		{"fe80::1%eth0", "fe80::/64"},
-		{"not an address", "not an address"},
-		{"", ""},
-	} {
-		assert.Equal(t, tc.want, rateLimitKey(tc.ip), tc.ip)
-	}
-}
-
 // TestLoginRateLimiter_OneIPv6BlockCannotFillIt: the limiter fails closed
 // when full, so a client that took a fresh key from each address of its /64
 // would lock every new address out of signing in. The block counts as one.

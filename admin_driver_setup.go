@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -40,11 +41,11 @@ func setupLink(server string) string {
 
 // requestServerAddress is this server's address as the request for the page
 // shows it: https when the request came over TLS, or through a trusted proxy
-// that says so in X-Forwarded-Proto (requestIsSecure), and the Host it was
+// that says so in X-Forwarded-Proto (httpx.RequestIsSecure), and the Host it was
 // sent to, which the nginx site in docs/deployment.md passes on.
 func requestServerAddress(r *http.Request, trustProxy bool) string {
 	scheme := "http"
-	if requestIsSecure(r, trustProxy) {
+	if httpx.RequestIsSecure(r, trustProxy) {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host

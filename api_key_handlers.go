@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 type createAPIKeyRequest struct {
@@ -25,8 +27,8 @@ func (r *createAPIKeyRequest) validate() error {
 	if err := validateStorable("name", r.Name); err != nil {
 		return err
 	}
-	if utf8.RuneCountInString(r.Name) > maxFieldLength {
-		return fmt.Errorf("name must be at most %d characters", maxFieldLength)
+	if utf8.RuneCountInString(r.Name) > httpx.MaxFieldLength {
+		return fmt.Errorf("name must be at most %d characters", httpx.MaxFieldLength)
 	}
 	return nil
 }
@@ -69,7 +71,7 @@ type apiKeyListResponse struct {
 // has_more without a separate count query, as handleListUsers does.
 func handleListAPIKeys(store APIKeyManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := parseListPageParams(w, r)
+		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
 			return
 		}
@@ -77,7 +79,7 @@ func handleListAPIKeys(store APIKeyManager) http.HandlerFunc {
 		keys, err := store.ListAPIKeysPage(r.Context(), limit+1, offset)
 		if err != nil {
 			slog.Error("failed to list api keys", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -85,7 +87,7 @@ func handleListAPIKeys(store APIKeyManager) http.HandlerFunc {
 		if hasMore {
 			keys = keys[:limit]
 		}
-		writeJSON(w, http.StatusOK, apiKeyListResponse{
+		httpx.WriteJSON(w, http.StatusOK, apiKeyListResponse{
 			Count:   len(keys),
 			HasMore: hasMore,
 			APIKeys: keys,
@@ -98,7 +100,7 @@ func handleCreateAPIKey(store APIKeyManager) http.HandlerFunc {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
@@ -112,33 +114,33 @@ func handleCreateAPIKey(store APIKeyManager) http.HandlerFunc {
 		if err := decoder.Decode(&req); err != nil {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
-				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+				httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
 				return
 			}
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 
 		if err := req.validate(); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
 		key, rawKey, err := issueAPIKey(r.Context(), store, req.Name)
 		if err != nil {
 			slog.Error("failed to create api key", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
-		writeJSON(w, http.StatusCreated, createAPIKeyResponse{APIKey: *key, Key: rawKey})
+		httpx.WriteJSON(w, http.StatusCreated, createAPIKeyResponse{APIKey: *key, Key: rawKey})
 	}
 }
 
@@ -146,17 +148,17 @@ func handleDeactivateAPIKey(store APIKeyManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid api key id"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid api key id"})
 			return
 		}
 
 		if err := store.DeactivateAPIKey(r.Context(), id); err != nil {
 			if errors.Is(err, ErrAPIKeyNotFound) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "api key not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "api key not found"})
 				return
 			}
 			slog.Error("failed to deactivate api key", "api_key_id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 

@@ -10,6 +10,8 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 type CreateUserRequest struct {
@@ -45,20 +47,20 @@ type userListResponse struct {
 // query, as handleListTrips does.
 func handleListUsers(store UserPager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := parseListPageParams(w, r)
+		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
 			return
 		}
 
 		query := r.URL.Query()
 		q := query.Get("q")
-		if err := validateListQuery(q); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		if err := httpx.ValidateListQuery(q); err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		role := query.Get("role")
 		if !validUserRoleFilter(role) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", "admin" or "viewer"`})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", "admin" or "viewer"`})
 			return
 		}
 
@@ -71,7 +73,7 @@ func handleListUsers(store UserPager) http.HandlerFunc {
 		})
 		if err != nil {
 			slog.Error("failed to list users", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -83,7 +85,7 @@ func handleListUsers(store UserPager) http.HandlerFunc {
 			users = make([]UserResponse, 0)
 		}
 
-		writeJSON(w, http.StatusOK, userListResponse{
+		httpx.WriteJSON(w, http.StatusOK, userListResponse{
 			Count:   len(users),
 			HasMore: hasMore,
 			Users:   users,
@@ -95,21 +97,21 @@ func handleGetUser(store UserGetter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := parseUserID(r)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
 			return
 		}
 
 		user, err := store.GetUser(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 				return
 			}
 			slog.Error("failed to get user", "id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
-		writeJSON(w, http.StatusOK, user)
+		httpx.WriteJSON(w, http.StatusOK, user)
 	}
 }
 
@@ -118,7 +120,7 @@ func handleCreateUser(store UserCreator) http.HandlerFunc {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
@@ -128,53 +130,53 @@ func handleCreateUser(store UserCreator) http.HandlerFunc {
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 
 		if err := validateUserName(req.Name); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if req.Email == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
 			return
 		}
 		if !validEmail(req.Email) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email is not valid"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is not valid"})
 			return
 		}
 		if req.Password == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password is required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "password is required"})
 			return
 		}
 		if err := validatePassword(req.Password); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if !validUserRole(req.Role) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
 			return
 		}
 
 		user, err := store.CreateUser(r.Context(), req.Name, req.Email, req.Password, req.Role)
 		if err != nil {
 			if errors.Is(err, ErrDuplicateEmail) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "email already exists"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "email already exists"})
 				return
 			}
 			slog.Error("failed to create user", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
-		writeJSON(w, http.StatusCreated, user)
+		httpx.WriteJSON(w, http.StatusCreated, user)
 	}
 }
 
@@ -183,13 +185,13 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 
 		id, err := parseUserID(r)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
 			return
 		}
 
@@ -199,36 +201,36 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		} else if err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
 			return
 		}
 
 		if err := validateUserName(req.Name); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if req.Email == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
 			return
 		}
 		if !validEmail(req.Email) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email is not valid"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "email is not valid"})
 			return
 		}
 		if !validUserRole(req.Role) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "role must be 'driver', 'admin' or 'viewer'"})
 			return
 		}
 		if req.Password != "" {
 			if err := validatePassword(req.Password); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
 		}
@@ -242,11 +244,11 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		original, err := store.GetUser(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 				return
 			}
 			slog.Error("failed to get user before update", "id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -267,7 +269,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 			admins, err := store.CountActiveUsersByRole(r.Context(), roleAdmin)
 			if err != nil {
 				slog.Error("failed to count active admins", "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 			if admins <= 1 {
@@ -279,7 +281,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 				if !newActive {
 					msg = "cannot deactivate the last active admin"
 				}
-				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": msg})
+				httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": msg})
 				return
 			}
 		}
@@ -288,19 +290,19 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		user, err := store.UpdateUser(r.Context(), id, req.Name, req.Email, req.Role)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 				return
 			}
 			if errors.Is(err, ErrDuplicateEmail) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "email already exists"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "email already exists"})
 				return
 			}
 			if errors.Is(err, ErrViewerWithTrip) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": ErrViewerWithTrip.Error()})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": ErrViewerWithTrip.Error()})
 				return
 			}
 			slog.Error("failed to update user", "id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -314,11 +316,11 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 			// account is secured when it is not.
 			if err := store.SetUserPasswordAndRevokeSessions(r.Context(), id, req.Password); err != nil {
 				if errors.Is(err, ErrUserNotFound) {
-					writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+					httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 					return
 				}
 				slog.Error("failed to change user password and revoke refresh tokens", "id", id, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 		}
@@ -326,17 +328,17 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		if req.Active != nil {
 			if err := store.SetUserActiveAndRevokeSessions(r.Context(), id, *req.Active); err != nil {
 				if errors.Is(err, ErrUserNotFound) {
-					writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+					httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 					return
 				}
 				slog.Error("failed to set user active", "id", id, "active", *req.Active, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
 			user.Active = *req.Active
 		}
 
-		writeJSON(w, http.StatusOK, user)
+		httpx.WriteJSON(w, http.StatusOK, user)
 	}
 }
 
@@ -344,25 +346,25 @@ func handleDeleteUser(store UserDeleter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := parseUserID(r)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid user id"})
 			return
 		}
 
 		if err := store.DeleteUser(r.Context(), id); err != nil {
 			if errors.Is(err, ErrUserNotFound) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 				return
 			}
 			if errors.Is(err, ErrUserHasTrips) {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot delete a user who has trips; deactivate the user instead"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "cannot delete a user who has trips; deactivate the user instead"})
 				return
 			}
 			if errors.Is(err, ErrLastActiveAdmin) {
-				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "cannot delete the last active admin"})
+				httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "cannot delete the last active admin"})
 				return
 			}
 			slog.Error("failed to delete user", "id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

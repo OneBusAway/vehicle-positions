@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -130,9 +131,9 @@ func requireMetricsTokenWith(token string, trustProxy bool, refusals *metricsRef
 				}
 				reason = "wrong token"
 			}
-			refusals.refused(reason, clientIP(r, trustProxy))
+			refusals.refused(reason, httpx.ClientIP(r, trustProxy))
 			w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "a valid metrics token is required"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "a valid metrics token is required"})
 		})
 	}
 }

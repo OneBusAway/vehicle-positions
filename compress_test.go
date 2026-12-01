@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,7 +62,7 @@ func TestGzipped_CompressesAPageOrJSON(t *testing.T) {
 		{name: "a length that was the plain body's", handler: answering(http.StatusOK, page, "Content-Type", "text/html", "Content-Length", "4000"), body: page, wantType: "text/html"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := request(gzipped(tc.handler), http.MethodGet, "/admin/trips", "Accept-Encoding", "gzip, deflate, br")
+			w := request(httpx.Gzipped(tc.handler), http.MethodGet, "/admin/trips", "Accept-Encoding", "gzip, deflate, br")
 
 			require.Equal(t, http.StatusOK, w.Code)
 			require.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
@@ -87,7 +88,7 @@ func TestGzipped_LeavesTheRestAlone(t *testing.T) {
 		// A cache must still learn that the answer depends on what was asked for.
 		{name: "a client that does not ask", method: http.MethodGet, accept: "", status: http.StatusOK, body: page, wantVary: true},
 		{name: "a client that refuses gzip", method: http.MethodGet, accept: "gzip;q=0, identity", status: http.StatusOK, body: page, wantVary: true},
-		{name: "one byte short of worth it", method: http.MethodGet, accept: "gzip", status: http.StatusOK, body: pageOf(gzipMinSize - 1)},
+		{name: "one byte short of worth it", method: http.MethodGet, accept: "gzip", status: http.StatusOK, body: pageOf(httpx.GzipMinSize - 1)},
 		{name: "marked no-store", method: http.MethodGet, accept: "gzip", status: http.StatusOK, body: page, headers: []string{"Cache-Control", "no-store"}},
 		{name: "marked no-store among others", method: http.MethodGet, accept: "gzip", status: http.StatusOK, body: page, headers: []string{"Cache-Control", "private, No-Store"}},
 		{name: "a CSV export", method: http.MethodGet, accept: "gzip", status: http.StatusOK, body: page, headers: []string{"Content-Type", "text/csv"}},
@@ -98,7 +99,7 @@ func TestGzipped_LeavesTheRestAlone(t *testing.T) {
 		{name: "a form's answer", method: http.MethodPost, accept: "gzip", status: http.StatusOK, body: page},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := request(gzipped(answering(tc.status, tc.body, tc.headers...)), tc.method, "/admin/trips", "Accept-Encoding", tc.accept)
+			w := request(httpx.Gzipped(answering(tc.status, tc.body, tc.headers...)), tc.method, "/admin/trips", "Accept-Encoding", tc.accept)
 
 			assert.Equal(t, tc.status, w.Code)
 			assert.Empty(t, w.Header().Get("Content-Encoding"))
@@ -113,9 +114,9 @@ func TestGzipped_LeavesTheRestAlone(t *testing.T) {
 }
 
 func TestGzipped_AtExactlyTheSmallestSizeWorthIt(t *testing.T) {
-	body := pageOf(gzipMinSize)
+	body := pageOf(httpx.GzipMinSize)
 
-	w := request(gzipped(answering(http.StatusOK, body)), http.MethodGet, "/admin/more", "Accept-Encoding", "gzip")
+	w := request(httpx.Gzipped(answering(http.StatusOK, body)), http.MethodGet, "/admin/more", "Accept-Encoding", "gzip")
 
 	require.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
 	assert.Equal(t, body, gunzip(t, w.Body.Bytes()))
@@ -125,7 +126,7 @@ func TestGzipped_AtExactlyTheSmallestSizeWorthIt(t *testing.T) {
 func TestGzipped_LeavesAnEncodedResponseAsItIs(t *testing.T) {
 	body := pageOf(4000)
 
-	w := request(gzipped(answering(http.StatusOK, body, "Content-Type", "text/html", "Content-Encoding", "br")), http.MethodGet, "/admin/more", "Accept-Encoding", "gzip, br")
+	w := request(httpx.Gzipped(answering(http.StatusOK, body, "Content-Type", "text/html", "Content-Encoding", "br")), http.MethodGet, "/admin/more", "Accept-Encoding", "gzip, br")
 
 	assert.Equal(t, "br", w.Header().Get("Content-Encoding"))
 	assert.Equal(t, body, w.Body.String())
@@ -133,7 +134,7 @@ func TestGzipped_LeavesAnEncodedResponseAsItIs(t *testing.T) {
 
 // A HEAD is answered with the headers its GET would have.
 func TestGzipped_Head(t *testing.T) {
-	w := request(gzipped(answering(http.StatusOK, pageOf(4000))), http.MethodHead, "/admin/more", "Accept-Encoding", "gzip")
+	w := request(httpx.Gzipped(answering(http.StatusOK, pageOf(4000))), http.MethodHead, "/admin/more", "Accept-Encoding", "gzip")
 
 	assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
 	assert.Equal(t, "Accept-Encoding", w.Header().Get("Vary"))
@@ -145,13 +146,13 @@ func TestGzipped_KeepsTheStatus(t *testing.T) {
 	redirect := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 	})
-	w := request(gzipped(redirect), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
+	w := request(httpx.Gzipped(redirect), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
 	assert.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, "/admin/login", w.Header().Get("Location"))
 	assert.Empty(t, w.Header().Get("Content-Encoding"))
 
 	noBody := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	w = request(gzipped(noBody), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
+	w = request(httpx.Gzipped(noBody), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
 	assert.Equal(t, http.StatusNoContent, w.Code)
 
 	twice := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -159,12 +160,12 @@ func TestGzipped_KeepsTheStatus(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, pageOf(4000))
 	})
-	w = request(gzipped(twice), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
+	w = request(httpx.Gzipped(twice), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code, "the first status a handler writes is the one sent")
 	assert.Empty(t, w.Header().Get("Content-Encoding"))
 
 	unnamed := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, pageOf(4000)) })
-	w = request(gzipped(unnamed), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
+	w = request(httpx.Gzipped(unnamed), http.MethodGet, "/admin/map", "Accept-Encoding", "gzip")
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
 }
@@ -192,7 +193,7 @@ func TestGzipped_SendsTheStatusOnce(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/admin/trips", nil)
 		req.Header.Set("Accept-Encoding", "gzip")
 
-		gzipped(h).ServeHTTP(w, req)
+		httpx.Gzipped(h).ServeHTTP(w, req)
 
 		assert.Equal(t, 1, w.statuses, name)
 	}
@@ -202,7 +203,7 @@ func TestGzipped_SendsTheStatusOnce(t *testing.T) {
 // next, which must start a stream of its own.
 func TestGzipped_OneResponseAfterAnother(t *testing.T) {
 	n := 0
-	h := gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := httpx.Gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n++
 		_, _ = fmt.Fprintf(w, "<!doctype html><html><body>page %d %s", n, strings.Repeat("b", 3000))
 		_, _ = io.WriteString(w, " and its end")
@@ -217,7 +218,7 @@ func TestGzipped_OneResponseAfterAnother(t *testing.T) {
 // Requests in flight together each get a compressor to themselves, and each
 // its own page back.
 func TestGzipped_ManyAtOnce(t *testing.T) {
-	h := gzipped(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := httpx.Gzipped(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "<!doctype html><html><body>"+strings.Repeat(r.URL.Query().Get("n")+" ", 800))
 	}))
 	var wg sync.WaitGroup
@@ -238,13 +239,13 @@ func TestGzipped_ManyAtOnce(t *testing.T) {
 	wg.Wait()
 }
 
-// A handler behind gzipped can still move its write deadline, as one behind
-// requestLogger and errorPages can.
+// A handler behind httpx.Gzipped can still move its write deadline, as one behind
+// httpx.RequestLogger and errorPages can.
 func TestGzipped_KeepsTheWriteDeadline(t *testing.T) {
 	want := time.Now().Add(time.Minute)
 	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 
-	gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	httpx.Gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		require.NoError(t, http.NewResponseController(w).SetWriteDeadline(want))
 	})).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/trips", nil))
 
@@ -257,7 +258,7 @@ func TestGzipped_Flush(t *testing.T) {
 	first := pageOf(4000)
 	var flushed string
 	rec := httptest.NewRecorder()
-	h := gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := httpx.Gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, first)
 		require.NoError(t, http.NewResponseController(w).Flush())
 		zr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
@@ -279,7 +280,7 @@ func TestGzipped_Flush(t *testing.T) {
 	// Before any body: the status goes out as the handler wrote it, and
 	// what follows is not compressed, its size never having been seen.
 	rec = httptest.NewRecorder()
-	h = gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h = httpx.Gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		require.NoError(t, http.NewResponseController(w).Flush())
 		_, _ = io.WriteString(w, first)
@@ -303,7 +304,7 @@ func TestGzipped_LogsABodyCutShort(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/admin/trips", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 
-	gzipped(answering(http.StatusOK, pageOf(4000))).ServeHTTP(brokenWriter{httptest.NewRecorder()}, req)
+	httpx.Gzipped(answering(http.StatusOK, pageOf(4000))).ServeHTTP(brokenWriter{httptest.NewRecorder()}, req)
 
 	assert.Contains(t, logs.String(), "level=WARN")
 	assert.Contains(t, logs.String(), "compressed response was not written to its end")
@@ -312,52 +313,18 @@ func TestGzipped_LogsABodyCutShort(t *testing.T) {
 
 	// A flush into the same broken connection reports it to the handler.
 	var flushErr error
-	gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	httpx.Gzipped(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, pageOf(4000))
 		flushErr = http.NewResponseController(w).Flush()
 	})).ServeHTTP(brokenWriter{httptest.NewRecorder()}, req)
 	assert.ErrorContains(t, flushErr, "connection reset")
 }
 
-func TestAcceptsGzip(t *testing.T) {
-	for _, tc := range []struct {
-		header string
-		want   bool
-	}{
-		{"gzip", true},
-		{"gzip, deflate, br, zstd", true},
-		{"br, GZIP", true},
-		{"deflate,gzip;q=0.5", true},
-		{"gzip; q=1", true},
-		{"gzip;Q=0.001", true},
-		{"", false},
-		{"identity", false},
-		{"br, deflate", false},
-		{"gzip;q=0", false},
-		{"gzip; q=0.000", false},
-		{"gzip;Q=0", false},
-		{"gzip;q=none", false},
-		{"gzip;q=1e999", false},
-		{"gzipped", false},
-		{"x-gzip", false},
-	} {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set("Accept-Encoding", tc.header)
-		assert.Equal(t, tc.want, acceptsGzip(r), "Accept-Encoding: %s", tc.header)
-	}
-
-	// A client may send the header more than once.
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.Header.Add("Accept-Encoding", "br")
-	r.Header.Add("Accept-Encoding", "gzip")
-	assert.True(t, acceptsGzip(r))
-}
-
-// compressAdminSite's addresses, with a handler that answers every one the
+// httpx.CompressAdminSite's addresses, with a handler that answers every one the
 // same way: what differs is only what was put around it.
 func TestCompressAdminSite_ByAddress(t *testing.T) {
 	body := `{"trips":[` + strings.Repeat(`{"id":"T1"},`, 400) + `{"id":"T2"}]}`
-	h := compressAdminSite(answering(http.StatusOK, body, "Content-Type", "application/json"))
+	h := httpx.CompressAdminSite(answering(http.StatusOK, body, "Content-Type", "application/json"))
 
 	for _, tc := range []struct {
 		path       string
@@ -418,9 +385,9 @@ func TestNewHandler_SendsTheAdminSiteCompressed(t *testing.T) {
 func TestRevalidated_AnswersWhatTheClientHoldsWith304(t *testing.T) {
 	body := `{"routes":[{"id":"R1"}]}`
 	calls := 0
-	h := revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := httpx.Revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		writeJSON(w, http.StatusOK, map[string]string{"answer": body})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"answer": body})
 	}))
 
 	first := request(h, http.MethodGet, "/api/v1/gtfs/routes")
@@ -457,8 +424,8 @@ func TestRevalidated_LeavesTheRestAlone(t *testing.T) {
 		{"a post", http.MethodPost, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				writeJSON(w, tc.status, map[string]string{"error": "unknown trip"})
+			h := httpx.Revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				httpx.WriteJSON(w, tc.status, map[string]string{"error": "unknown trip"})
 			}))
 
 			w := request(h, tc.method, "/api/v1/gtfs/trips/nope", "If-None-Match", "*")
@@ -475,7 +442,7 @@ func TestRevalidated_LeavesTheRestAlone(t *testing.T) {
 // A handler's first status is the one that counts, as it is for the server:
 // one written after another, or after the body has begun, changes nothing.
 func TestRevalidated_KeepsTheFirstStatus(t *testing.T) {
-	refused := revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	refused := httpx.Revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "no such trip")
@@ -484,7 +451,7 @@ func TestRevalidated_KeepsTheFirstStatus(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.Empty(t, w.Header().Get("ETag"))
 
-	late := revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	late := httpx.Revalidated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"routes":[]}`)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -498,7 +465,7 @@ func TestRevalidated_KeepsTheFirstStatus(t *testing.T) {
 // answers change from one request to the next.
 func TestCompressAdminSite_KeepsOnlyTheSchedule(t *testing.T) {
 	body := `{"trips":[` + strings.Repeat(`{"id":"T1"},`, 400) + `{"id":"T2"}]}`
-	h := compressAdminSite(answering(http.StatusOK, body, "Content-Type", "application/json"))
+	h := httpx.CompressAdminSite(answering(http.StatusOK, body, "Content-Type", "application/json"))
 
 	for _, path := range []string{"/api/v1/gtfs/routes", "/api/v1/gtfs/routes/R1/trips", "/api/v1/gtfs/trips/T1"} {
 		w := request(h, http.MethodGet, path, "Accept-Encoding", "gzip")

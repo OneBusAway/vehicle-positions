@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 const (
@@ -74,12 +76,12 @@ func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimite
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
-			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
@@ -88,20 +90,20 @@ func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimite
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + sanitizeJSONError(err)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
 		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 			return
 		}
 		if len(req.Points) == 0 || len(req.Points) > maxHistoryBatch {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("points must hold 1 to %d fixes", maxHistoryBatch)})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("points must hold 1 to %d fixes", maxHistoryBatch)})
 			return
 		}
 
 		if err := validateVehicleID(req.VehicleID); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
@@ -125,7 +127,7 @@ func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimite
 		}
 
 		if !rl.Allow(driverID) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: too many history uploads"})
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: too many history uploads"})
 			return
 		}
 		invalid := len(req.Points) - len(reports)
@@ -133,19 +135,19 @@ func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimite
 			slog.Warn("skipping invalid points in location history upload", "vehicle_id", req.VehicleID, "invalid", invalid, "first", firstInvalid)
 		}
 		if len(reports) == 0 {
-			writeJSON(w, http.StatusCreated, historyUploadResponse{Invalid: invalid})
+			httpx.WriteJSON(w, http.StatusCreated, historyUploadResponse{Invalid: invalid})
 			return
 		}
 		saved, err := store.SaveLocationHistory(r.Context(), userID, req.VehicleID, reports)
 		if err != nil {
 			if errors.Is(err, ErrNotAssigned) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
+				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
 				return
 			}
 			slog.Error("failed to save location history", "vehicle_id", req.VehicleID, "points", len(reports), "error", err)
-			writeReportFailure(w, err, "failed to save location history")
+			httpx.WriteReportFailure(w, err, "failed to save location history")
 			return
 		}
-		writeJSON(w, http.StatusCreated, historyUploadResponse{Saved: saved, Invalid: invalid})
+		httpx.WriteJSON(w, http.StatusCreated, historyUploadResponse{Saved: saved, Invalid: invalid})
 	}
 }

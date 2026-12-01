@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -59,7 +60,7 @@ func handleLiveVehicles(tracker *Tracker, vehicles VehicleManager, trips ActiveT
 		vehicleList, err := vehicles.ListVehicles(r.Context())
 		if err != nil {
 			slog.Error("failed to list vehicles for live view", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list vehicles"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list vehicles"})
 			return
 		}
 		labels := make(map[string]string, len(vehicleList))
@@ -70,7 +71,7 @@ func handleLiveVehicles(tracker *Tracker, vehicles VehicleManager, trips ActiveT
 		activeTrips, err := trips.ListActiveTripsByVehicle(r.Context())
 		if err != nil {
 			slog.Error("failed to list active trips for live view", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list active trips"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list active trips"})
 			return
 		}
 
@@ -114,7 +115,7 @@ func handleLiveVehicles(tracker *Tracker, vehicles VehicleManager, trips ActiveT
 
 		sort.Slice(entries, func(i, j int) bool { return entries[i].VehicleID < entries[j].VehicleID })
 
-		writeJSON(w, http.StatusOK, liveVehiclesResponse{
+		httpx.WriteJSON(w, http.StatusOK, liveVehiclesResponse{
 			Count:    len(entries),
 			Vehicles: entries,
 		})
@@ -165,13 +166,13 @@ func handleListTrips(store TripLister) http.HandlerFunc {
 
 		status := q.Get("status")
 		if !validTripStatus(status) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": `status must be "", "active", or "completed"`})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `status must be "", "active", or "completed"`})
 			return
 		}
 
 		limit, offset, err := parsePage(q, defaultTripListLimit, maxTripListLimit)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
@@ -182,7 +183,7 @@ func handleListTrips(store TripLister) http.HandlerFunc {
 		if raw := q.Get("user_id"); raw != "" {
 			userID, err = strconv.ParseInt(raw, 10, 64)
 			if err != nil || userID < 1 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "user_id must be a positive integer"})
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "user_id must be a positive integer"})
 				return
 			}
 		}
@@ -200,7 +201,7 @@ func handleListTrips(store TripLister) http.HandlerFunc {
 		trips, err := store.ListTrips(r.Context(), filter)
 		if err != nil {
 			slog.Error("failed to list trips", "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -212,7 +213,7 @@ func handleListTrips(store TripLister) http.HandlerFunc {
 			trips = []TripSummary{}
 		}
 
-		writeJSON(w, http.StatusOK, tripListResponse{
+		httpx.WriteJSON(w, http.StatusOK, tripListResponse{
 			Count:   len(trips),
 			HasMore: hasMore,
 			Trips:   trips,
@@ -229,28 +230,28 @@ func handleGetTrip(store TripSummaryGetter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 			return
 		}
 
 		trip, err := store.GetTripSummary(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 				return
 			}
 			slog.Error("failed to get trip summary", "trip_id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		if trip == nil {
 			// Defensive: a well-behaved store returns ErrTripNotFound rather
 			// than (nil, nil), but guard against it to avoid a nil dereference.
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 			return
 		}
 
-		writeJSON(w, http.StatusOK, trip)
+		httpx.WriteJSON(w, http.StatusOK, trip)
 	}
 }
 
@@ -264,7 +265,7 @@ func handleAdminEndTrip(store TripByIDEnder, tracker *Tracker) http.HandlerFunc 
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 			return
 		}
 
@@ -274,20 +275,20 @@ func handleAdminEndTrip(store TripByIDEnder, tracker *Tracker) http.HandlerFunc 
 			switch {
 			case errors.Is(err, ErrTripNotFound):
 				slog.Warn("admin end trip: no trip with this id", "trip_id", id, "admin_sub", sub)
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 			case errors.Is(err, ErrTripNotActive):
 				slog.Warn("admin end trip: trip already ended", "trip_id", id, "admin_sub", sub)
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "trip is not active"})
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "trip is not active"})
 			default:
 				slog.Error("failed to end trip by id", "trip_id", id, "admin_sub", sub, "error", err)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			}
 			return
 		}
 
 		tracker.Remove(trip.VehicleID)
 		slog.Info("admin ended trip", "trip_id", trip.ID, "driver_id", trip.UserID, "vehicle_id", trip.VehicleID, "admin_sub", sub)
-		writeJSON(w, http.StatusOK, trip)
+		httpx.WriteJSON(w, http.StatusOK, trip)
 	}
 }
 
@@ -307,31 +308,31 @@ func handleTripLocations(store TripTrailStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 			return
 		}
 
 		trip, err := store.GetTripSummary(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 				return
 			}
 			slog.Error("failed to get trip summary", "trip_id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		if trip == nil {
 			// Defensive: a well-behaved store returns ErrTripNotFound rather
 			// than (nil, nil), but guard against it to avoid a nil dereference.
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 			return
 		}
 
 		points, err := store.ListTripLocations(r.Context(), id)
 		if err != nil {
 			slog.Error("failed to list trip locations", "trip_id", id, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -348,7 +349,7 @@ func handleTripLocations(store TripTrailStore) http.HandlerFunc {
 			})
 		}
 
-		writeJSON(w, http.StatusOK, tripTrailResponse{
+		httpx.WriteJSON(w, http.StatusOK, tripTrailResponse{
 			Trip:   *trip,
 			Points: entries,
 		})

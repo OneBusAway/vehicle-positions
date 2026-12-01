@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -142,14 +143,14 @@ func TestListAuditEntries_Filters(t *testing.T) {
 		query string
 		want  auditFilter
 	}{
-		{name: "none", query: "", want: auditFilter{Limit: defaultListLimit + 1}},
-		{name: "one kind of object", query: "?type=api_key", want: auditFilter{ObjectType: auditAPIKey, Limit: defaultListLimit + 1}},
-		{name: "the sign-ins", query: "?type=session", want: auditFilter{ObjectType: auditSession, Limit: defaultListLimit + 1}},
-		{name: "one account's sign-ins", query: "?type=session&id=5", want: auditFilter{ObjectType: auditSession, ObjectID: "5", Limit: defaultListLimit + 1}},
-		{name: "one object", query: "?type=vehicle&id=bus-1", want: auditFilter{ObjectType: auditVehicle, ObjectID: "bus-1", Limit: defaultListLimit + 1}},
-		{name: "one admin", query: "?actor=7", want: auditFilter{ActorID: &actor, Limit: defaultListLimit + 1}},
+		{name: "none", query: "", want: auditFilter{Limit: httpx.DefaultListLimit + 1}},
+		{name: "one kind of object", query: "?type=api_key", want: auditFilter{ObjectType: auditAPIKey, Limit: httpx.DefaultListLimit + 1}},
+		{name: "the sign-ins", query: "?type=session", want: auditFilter{ObjectType: auditSession, Limit: httpx.DefaultListLimit + 1}},
+		{name: "one account's sign-ins", query: "?type=session&id=5", want: auditFilter{ObjectType: auditSession, ObjectID: "5", Limit: httpx.DefaultListLimit + 1}},
+		{name: "one object", query: "?type=vehicle&id=bus-1", want: auditFilter{ObjectType: auditVehicle, ObjectID: "bus-1", Limit: httpx.DefaultListLimit + 1}},
+		{name: "one admin", query: "?actor=7", want: auditFilter{ActorID: &actor, Limit: httpx.DefaultListLimit + 1}},
 		{name: "a page", query: "?limit=20&offset=40", want: auditFilter{Limit: 21, Offset: 40}},
-		{name: "the largest page", query: "?limit=200", want: auditFilter{Limit: maxListLimit + 1}},
+		{name: "the largest page", query: "?limit=200", want: auditFilter{Limit: httpx.MaxListLimit + 1}},
 	}
 
 	for _, tt := range tests {

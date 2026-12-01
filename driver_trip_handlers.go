@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // myTrip is one of a driver's own trips as the app lists them.
@@ -36,18 +38,18 @@ func handleListMyTrips(store TripLister, catalog *gtfsCatalog) http.HandlerFunc 
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleListMyTrips: invalid claims", "error", claimsErr)
-			writeJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 		// TripFilter reads 0 as every driver.
 		if userID < 1 {
 			slog.Warn("handleListMyTrips: subject is no account", "sub", userID)
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token: invalid subject"})
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token: invalid subject"})
 			return
 		}
 		limit, offset, err := parsePage(r.URL.Query(), defaultTripListLimit, maxTripListLimit)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
@@ -55,7 +57,7 @@ func handleListMyTrips(store TripLister, catalog *gtfsCatalog) http.HandlerFunc 
 		trips, err := store.ListTrips(r.Context(), TripFilter{UserID: userID, Limit: limit + 1, Offset: offset})
 		if err != nil {
 			slog.Error("failed to list driver trips", "user_id", userID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 		hasMore := len(trips) > limit
@@ -66,7 +68,7 @@ func handleListMyTrips(store TripLister, catalog *gtfsCatalog) http.HandlerFunc 
 		for _, trip := range trips {
 			out.Trips = append(out.Trips, catalog.myTrip(trip))
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpx.WriteJSON(w, http.StatusOK, out)
 	}
 }
 

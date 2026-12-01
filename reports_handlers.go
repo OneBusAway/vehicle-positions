@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
 // serviceReportCSVHeader names the CSV's columns: the route rows of the JSON
@@ -26,21 +28,21 @@ func handleServiceReport(reports *serviceReporter) http.HandlerFunc {
 			format = "json"
 		}
 		if format != "json" && format != "csv" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be json or csv"})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be json or csv"})
 			return
 		}
 
 		rep, err := reports.report(r.Context(), q.Get("date"))
 		switch {
 		case errors.Is(err, errBadReportDate):
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		case errors.Is(err, errNoSchedule):
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return
 		case err != nil:
 			slog.Error("reports: work out a service report", "date", q.Get("date"), "error", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
@@ -48,7 +50,7 @@ func handleServiceReport(reports *serviceReporter) http.HandlerFunc {
 			writeServiceReportCSV(w, rep)
 			return
 		}
-		writeJSON(w, http.StatusOK, rep)
+		httpx.WriteJSON(w, http.StatusOK, rep)
 	}
 }
 

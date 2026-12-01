@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 
@@ -141,7 +142,7 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(handleFeedHealth(health))))
 	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(handleListAuditEntries(store))))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /ready", handleReadiness(store))
 	if metricsToken != "" {
@@ -234,7 +235,7 @@ func newHandler(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimite
 	// CSRF: rejects browser cross-origin non-safe requests; clients without
 	// Sec-Fetch-Site/Origin headers (Retrofit, curl) are unaffected (spec §4.3).
 	csrf := http.NewCrossOriginProtection()
-	return csrf.Handler(refuseUnstorableURL(compressAdminSite(mux))), nil
+	return csrf.Handler(refuseUnstorableURL(httpx.CompressAdminSite(mux))), nil
 }
 
 // defaultDatabaseURL is the database the server and its subcommands use when
@@ -430,7 +431,7 @@ func main() {
 	defer schedule.Stop()
 	var riderSvc *riderService
 	if riderCfg.Enabled {
-		rt, err := newRiderRuntime(ctx, riderCfg, schedule.Index, store, jwtSecret, trustProxyHeaders(), tracker)
+		rt, err := newRiderRuntime(ctx, riderCfg, schedule.Index, store, jwtSecret, httpx.TrustProxyHeaders(), tracker)
 		if err != nil {
 			slog.Error("failed to start rider mode", "error", err)
 			os.Exit(1)
@@ -492,7 +493,7 @@ func main() {
 	defer healthHours.Stop()
 
 	handler, err := newHandler(serverStore{store, failedSignIns}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		adminUIConfig{enabled: adminUIEnabled(), trustProxy: trustProxyHeaders(), stalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
+		adminUIConfig{enabled: adminUIEnabled(), trustProxy: httpx.TrustProxyHeaders(), stalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)
@@ -500,7 +501,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         ":" + port,
-		Handler:      requestLogger(handler),
+		Handler:      httpx.RequestLogger(handler),
 		ReadTimeout:  readTimeout,
 		WriteTimeout: writeTimeout,
 		IdleTimeout:  idleTimeout,
@@ -533,28 +534,4 @@ func gtfsSourceFromEnv() (string, error) {
 		return "", errors.New("GTFS_STATIC_URL must be set to a GTFS static zip, as an http(s):// URL or a local file path")
 	}
 	return v, nil
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *statusRecorder) WriteHeader(code int) {
-	r.status = code
-	r.ResponseWriter.WriteHeader(code)
-}
-
-func requestLogger(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
-		slog.Info("request",
-			"method", r.Method,
-			"path", r.URL.Path,
-			"status", rec.status,
-			"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
-		)
-	})
 }
