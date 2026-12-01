@@ -425,13 +425,13 @@ func newHourChart(hours []hourSplit, s hourSeries) hourChartView {
 		// Each share is rounded on its own, so each is the number the table
 		// shows for it; the three can add up to 99 or 101.
 		whole := func(n int) string { return strconv.Itoa(int(math.Round(share(n, h.judged())))) + "%" }
-		from := fmt.Sprintf("%02d:00", h.Hour%24)
+		from := fmt.Sprintf("%02d:00", clockHour(h.Hour))
 		bar := hourChartBar{
 			X:    px(left + slot*0.29),
 			W:    px(slot * 0.42),
 			HitX: px(left),
 			HitW: px(slot),
-			Tip:  fmt.Sprintf("%s to %02d:00|", from, (h.Hour+1)%24),
+			Tip:  fmt.Sprintf("%s to %02d:00|", from, clockHour(h.Hour+1)),
 		}
 		row := hourChartRow{Hour: from, Count: h.Count}
 		switch {
@@ -458,6 +458,12 @@ func newHourChart(hours []hourSplit, s hourSeries) hourChartView {
 	}
 	return view
 }
+
+// clockHour is the hour on the clock that an hour of the service day starts
+// at. A service day's hours run past 23 after midnight, and start at -1 on
+// the day the clocks go forward, when the day begins at 23:00 the evening
+// before.
+func clockHour(hour int) int { return (hour%24 + 24) % 24 }
 
 // deviationBucket is the trips that reached their last stop within a minute
 // of each other against the timetable: Minute 2 is from two to under three
