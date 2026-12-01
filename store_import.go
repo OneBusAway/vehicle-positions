@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/db"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/bcrypt"

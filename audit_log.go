@@ -12,7 +12,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/OneBusAway/vehicle-positions/db"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
 // The kinds of object the audit log records, as its object_type column names

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/db"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"

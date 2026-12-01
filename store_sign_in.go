@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/db"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 )
 
