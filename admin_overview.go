@@ -456,8 +456,12 @@ func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked ma
 	if today != nil {
 		date = today.Date
 		for _, route := range today.Routes {
-			if route.OnTimePercent != nil {
-				onTime[route.RouteID] = strconv.Itoa(int(math.Round(*route.OnTimePercent))) + "%"
+			// Worked out from the counts as the On time today tile is, so that
+			// a route on its own reads what the tile does. Its OnTimePercent
+			// is rounded to a tenth already, and rounding that again could
+			// make 45.45 read 46.
+			if split := routeCounts(route).split(); split.Known {
+				onTime[route.RouteID] = strconv.Itoa(split.Percent) + "%"
 			}
 		}
 	}
