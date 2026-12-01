@@ -1033,9 +1033,10 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 type assignmentRow struct {
 	VehicleID string
 	Label     string
-	// Active is false for a deactivated vehicle, which stays assigned but is
-	// not offered to the driver in the app.
-	Active bool
+	// Deactivated is a vehicle that stays assigned but is not offered to the
+	// driver in the app. It is false for a vehicle whose state is not known:
+	// the vehicle list is capped, so it may not hold every assigned vehicle.
+	Deactivated bool
 }
 
 // Name is the vehicle's label, or its id when it has none.
@@ -1168,8 +1169,8 @@ func (ui *adminUI) buildUserFormData(ctx context.Context, id int64, name, email,
 	rows := make([]assignmentRow, 0, len(assignments))
 	for _, a := range assignments {
 		assigned[a.VehicleID] = true
-		v := byID[a.VehicleID]
-		rows = append(rows, assignmentRow{VehicleID: a.VehicleID, Label: v.Label, Active: v.Active})
+		v, known := byID[a.VehicleID]
+		rows = append(rows, assignmentRow{VehicleID: a.VehicleID, Label: v.Label, Deactivated: known && !v.Active})
 	}
 
 	available := make([]VehicleResponse, 0, len(allVehicles))

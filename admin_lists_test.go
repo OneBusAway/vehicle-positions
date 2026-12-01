@@ -319,12 +319,13 @@ func TestUserEditPage_Actions(t *testing.T) {
 // it is deactivated, but the app offers a driver only active vehicles and the
 // server refuses a trip on any other. The driver's page lists it under
 // "Vehicles this driver may pick" with the ones they can, so it says there
-// that the app does not offer it.
+// that the app does not offer it. A vehicle the page's capped vehicle list
+// does not hold is not called deactivated: its state is not known.
 func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 	ui := newTestAdminUI(t)
 	users := newFakeUserStore(UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: roleDriver, Active: true})
 	assignments := newFakeAssignmentStore()
-	for _, id := range []string{"bus-6", "bus-7"} {
+	for _, id := range []string{"bus-6", "bus-7", "bus-8"} {
 		_, err := assignments.CreateAssignment(context.Background(), 2, id)
 		require.NoError(t, err)
 	}
@@ -338,9 +339,10 @@ func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 	data, err := ui.buildUserFormData(context.Background(), 2, "Dana Driver", "dana@test.com", roleDriver)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []assignmentRow{
-		{VehicleID: "bus-6", Label: "Bus Six", Active: true},
-		{VehicleID: "bus-7", Label: "Bus Seven", Active: false},
-	}, data.Assignments)
+		{VehicleID: "bus-6", Label: "Bus Six"},
+		{VehicleID: "bus-7", Label: "Bus Seven", Deactivated: true},
+		{VehicleID: "bus-8"},
+	}, data.Assignments, "bus-8 is assigned but not in the vehicle list")
 
 	for _, role := range []string{"admin", "viewer"} {
 		mux := http.NewServeMux()
@@ -356,8 +358,9 @@ func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 			require.NotNil(t, id, "%s: a row names its vehicle: %s", role, row)
 			rows[id[1]+id[2]] = row
 		}
-		require.Len(t, rows, 2, role)
+		require.Len(t, rows, 3, role)
 		assert.NotContains(t, rows["bus-6"], "deactivated", "%s: Bus Six is active", role)
+		assert.NotContains(t, rows["bus-8"], "deactivated", "%s: bus-8's state is not known", role)
 		assert.Contains(t, rows["bus-7"], "bus-7, deactivated, so the app does not offer it", "%s: Bus Seven", role)
 	}
 }
