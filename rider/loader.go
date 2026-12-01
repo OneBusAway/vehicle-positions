@@ -155,10 +155,10 @@ func (r *Refresher) Start(ctx context.Context, every time.Duration) {
 }
 
 // TickUntilDone calls fn with the tick time on every tick of an
-// `every`-interval ticker until ctx is done. It is the shape every rider
-// background loop has — the GTFS refresher, the trusted-feed poller, the
-// reaper and the retention sweep — so a change to how they tick lands once.
-// `every` must be positive.
+// `every`-interval ticker until ctx is done, and not once after. It is the
+// shape every rider background loop has — the GTFS refresher, the
+// trusted-feed poller, the reaper and the retention sweep — so a change to
+// how they tick lands once. `every` must be positive.
 func TickUntilDone(ctx context.Context, every time.Duration, fn func(now time.Time)) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -167,6 +167,11 @@ func TickUntilDone(ctx context.Context, every time.Duration, fn func(now time.Ti
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
+			// A call that outlasts the interval leaves a tick waiting, which
+			// select picks as readily as a done ctx.
+			if ctx.Err() != nil {
+				return
+			}
 			fn(now)
 		}
 	}

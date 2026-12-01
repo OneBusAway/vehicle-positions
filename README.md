@@ -138,7 +138,7 @@ unparseable value logs and falls back to its default.
 |---|---|---|
 | `RIDER_MODE_ENABLED` | `false` | Enable rider routes, engine and feed merge. |
 | `GTFS_STATIC_URL` | — (required; exit 1 if missing) | GTFS zip URL or path. Required whether or not rider mode is on — see [GTFS schedule](#gtfs-schedule). |
-| `GTFS_STATIC_REFRESH` | `24h` | Re-download and rebuild the index. Failure keeps the old index and logs. After a start on the saved copy, retried every 5 minutes until it loads. |
+| `GTFS_STATIC_REFRESH` | `24h` | Re-download and rebuild the index. Failure keeps the old index and logs. After a start on the saved copy, retried every 5 minutes (or this often, if shorter) until it loads. |
 | `TRUSTED_GTFS_RT_URLS` | empty | Comma-separated external VehiclePositions feed URLs. The server's own driver-reported positions are always a trusted source when the driver entered the GTFS trip id (matching is by trip id, so a route-only driver report doesn't count); with no external feed, a trip no driver is reporting that way has corroboration `unavailable`. |
 | `TRUSTED_FEED_POLL` | `30s` | Poll interval; sends `If-None-Match` / `If-Modified-Since` when the server gave `ETag` / `Last-Modified`. |
 | `TRUSTED_FEED_MAX_AGE` | `5m` | Trusted entities older than this are dropped from the snapshot. |
