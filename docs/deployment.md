@@ -176,7 +176,7 @@ Riders are verified against the schedule in [GTFS schedule](#gtfs-schedule).
 | `RIDER_MAX_SHAPE_DISTANCE` | `60` | Metres from the route shape (plus the fix's reported accuracy) for a point to match. |
 | `RIDER_MAX_SPEED` | `35` | Metres per second; a higher implied along-shape speed is treated as implausible. |
 | `RIDER_SCHEDULE_EARLY` | `15m` | How early a trip may be running and still match. |
-| `RIDER_SCHEDULE_LATE` | `90m` | How late a trip may be running and still match. |
+| `RIDER_SCHEDULE_LATE` | `90m` | How late a trip may be running and still match, and how late the day before's run may be and still be dated to that day (below). |
 | `RIDER_POINT_MAX_AGE` | `90s` | A ride whose latest matched point is older than this stops contributing to the feed. |
 | `RIDER_POINT_RETENTION` | `168h` | `ride_points` rows older than this are deleted hourly. |
 
@@ -184,7 +184,13 @@ Every rider-mode value above except `RIDER_SCHEDULE_EARLY` and
 `RIDER_SCHEDULE_LATE` must be positive: a zero or negative one is rejected with
 a warning and the default is used instead. The two schedule windows are taken as
 given, so setting either to `0s` narrows the adherence window rather than
-falling back. The README's
+falling back.
+
+`RIDER_SCHEDULE_LATE` is read with rider mode on or off: it also sets how late
+the day before's run may be and still be dated to that day, which dates
+driver-started trips, the feed's `start_date` and the reports. A negative value
+counts as zero for that grace, and a large one, like the `24h` the development
+guide uses for smoke tests, widens it as well. The README's
 [Rider mode](../README.md#rider-mode-crowdsourced-positions) section documents
 the API and the verification model.
 
