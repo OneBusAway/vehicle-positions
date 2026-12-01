@@ -280,9 +280,10 @@ func (s *stopSchedule) gapAt(t time.Time) time.Duration {
 // a feed writes it as rows of one trip or as one trip a row. Each trip's
 // windows are shifted by its own time to the stop, so where the next trip is
 // quicker to it, its first run is due there before w ends, and w counts no
-// more from that run on, through the next trip's last headway too. A set
-// already running as the last headway of w's run began, two patterns sharing
-// the stop, does not take over. Nor does one that began no later than w's
+// more from that run on, through the next trip's last headway too. The other
+// set's run is followed back the same way to where it began (since), unless
+// it begins just as w ends. A set already running as the last headway of w's
+// run began, two patterns sharing the stop, does not take over. Nor does one that began no later than w's
 // run did, when that run is shorter than a headway. So a set only takes over
 // from one whose run began before its own, carrying it on or not, and the
 // set due whose run began last always counts.
@@ -293,6 +294,9 @@ func takenOver(due []windowSet, found []int, i int) bool {
 			continue
 		}
 		v, start := due[j].windows[k], due[j].runs[k].began
+		if !start.Equal(w.to) {
+			start = since(due, i, j, k)
+		}
 		if !start.After(began) {
 			continue
 		}
@@ -304,6 +308,41 @@ func takenOver(due []windowSet, found []int, i int) bool {
 		}
 	}
 	return false
+}
+
+// since is when the run of due[j].windows[k] began, followed back from its
+// start into any run of another set but due[skip] that ends just as it
+// begins, and so on: the earliest of those. It is until the other way round,
+// so a trip written one trip a row has begun when its first row did, as it
+// would have written as rows of one trip, and does not take over from a set
+// that was running beside it all along. due[skip] is the set asked about:
+// where its own window ends just as this run begins, takenOver doesn't ask,
+// as that run carries the asking set's on, whichever other run also ends
+// there.
+func since(due []windowSet, skip, j, k int) time.Time {
+	began := due[j].runs[k].began
+	starts := []time.Time{began}
+	for n := 0; n < len(starts); n++ {
+		at := starts[n]
+		for x, set := range due {
+			if x == skip {
+				continue
+			}
+			for y, v := range set.windows {
+				if !v.to.Equal(at) || !v.from.Before(at) || set.runs[y].last != y {
+					continue
+				}
+				start := set.runs[y].began
+				if !slices.ContainsFunc(starts, start.Equal) {
+					starts = append(starts, start)
+				}
+				if start.Before(began) {
+					began = start
+				}
+			}
+		}
+	}
+	return began
 }
 
 // until is the last window of the run of due[i].windows[k], followed on from
