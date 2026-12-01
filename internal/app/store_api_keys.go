@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
@@ -72,9 +73,9 @@ func (s *Store) CreateAPIKey(ctx context.Context, name, keyHash string) (*model.
 			return fmt.Errorf("create api key: %w", err)
 		}
 		key = toAPIKey(row)
-		return recordAudit(ctx, q, auditChange{
-			ObjectType: auditAPIKey, ObjectID: strconv.FormatInt(row.ID, 10), Action: auditCreate,
-			After: apiKeyAudit{Name: row.Name, Active: row.Active},
+		return recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditAPIKey, ObjectID: strconv.FormatInt(row.ID, 10), Action: audit.AuditCreate,
+			After: audit.ApiKeyAudit{Name: row.Name, Active: row.Active},
 		})
 	})
 	if err != nil {
@@ -126,9 +127,9 @@ func (s *Store) DeactivateAPIKey(ctx context.Context, id int64) error {
 		if _, err := q.DeactivateAPIKey(ctx, id); err != nil {
 			return fmt.Errorf("deactivate api key: %w", err)
 		}
-		return recordAudit(ctx, q, auditChange{
-			ObjectType: auditAPIKey, ObjectID: strconv.FormatInt(id, 10), Action: auditDeactivate,
-			Before: apiKeyAudit(old), After: apiKeyAudit{Name: old.Name, Active: false},
+		return recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditAPIKey, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditDeactivate,
+			Before: audit.ApiKeyAudit(old), After: audit.ApiKeyAudit{Name: old.Name, Active: false},
 		})
 	})
 }

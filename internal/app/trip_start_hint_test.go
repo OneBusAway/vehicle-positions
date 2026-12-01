@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -122,7 +123,7 @@ func TestTripRoutes_NewTripStartsAtItsFirstStop(t *testing.T) {
 	tracker := newPlacingTracker(t, ix)
 	limiter := NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
-	mux := newMux(&tripsOnBus1{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&tripsOnBus1{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 	token, err := generateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	post := func(path string, body any) *httptest.ResponseRecorder {

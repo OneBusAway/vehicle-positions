@@ -16,6 +16,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -177,8 +179,8 @@ func (n *noopStore) ListAPIKeysPage(_ context.Context, _, _ int) ([]model.APIKey
 func (n *noopStore) CountActiveAPIKeys(_ context.Context) (int, error) {
 	return 0, nil
 }
-func (n *noopStore) ListAuditEntries(_ context.Context, _ auditFilter) ([]auditEntry, error) {
-	return make([]auditEntry, 0), nil
+func (n *noopStore) ListAuditEntries(_ context.Context, _ audit.AuditFilter) ([]audit.AuditEntry, error) {
+	return make([]audit.AuditEntry, 0), nil
 }
 func (n *noopStore) RecordSignIn(_ context.Context, _ *model.User) (time.Time, error) {
 	return time.Now(), nil
@@ -294,7 +296,7 @@ func TestAdminRoutes_DriverTokenRejected(t *testing.T) {
 
 	// nil tracker and rateLimiter are safe: adminMiddleware rejects driver
 	// tokens before any handler body runs, so neither is dereferenced.
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	for _, tc := range adminRoutes {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -344,7 +346,7 @@ func TestAdminRoutes_AdminTokenAllowed(t *testing.T) {
 	// With no schedule the reports handler answers 503, which is enough to
 	// show the route reached it.
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
-	mux := newMux(&existingRecordsStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), reports, newFeedHealth(time.Now))
+	mux := newMux(&existingRecordsStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 
 	for _, tc := range adminRoutes {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -376,7 +378,7 @@ func TestLiveVehiclesRoute_DoesNotHitGetVehicle(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -421,7 +423,7 @@ func TestAdminEndTripRoute_Registered(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			mux := newMux(tc.store, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+			mux := newMux(tc.store, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/trips/1/end", nil)
 			req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -518,7 +520,7 @@ func TestLogoutRoute_Wiring(t *testing.T) {
 	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	tests := []struct {
 		name       string
@@ -551,7 +553,7 @@ func TestDriverVehiclesRoute_Wiring(t *testing.T) {
 	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	tests := []struct {
 		name       string
@@ -632,7 +634,7 @@ func TestFeedRoute_Wiring(t *testing.T) {
 				defer tracker.Stop()
 				tracker.Update(&model.LocationReport{VehicleID: "bus-1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()})
 
-				mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, tc.feedAuthEnabled, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+				mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, tc.feedAuthEnabled, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 				asJSON := strings.HasSuffix(tc.name, "JSON")
 				url := path
@@ -665,7 +667,7 @@ func TestFeedRoute_Wiring(t *testing.T) {
 }
 
 func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
-	without := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	without := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 	rec := httptest.NewRecorder()
 	without.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/gtfs/routes", nil))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
@@ -676,7 +678,7 @@ func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
 	// T1 is weekday-only in the fixture calendar: pin the clock so this test
 	// never depends on the day of the week it happens to run on.
 	catalog.now = func() time.Time { return catalogNow }
-	with := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, catalog, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	with := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, catalog, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	driverTok, _ := generateJWT(&model.User{ID: 1, Email: "d@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	riderTok, _ := generateRiderJWT("rider-1", testSecret, time.Hour)
@@ -708,7 +710,7 @@ func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
 // the status: requireAuth and the handler both answer 401, and only the
 // handler's message proves the request reached it.
 func TestRefreshRoute_Wiring(t *testing.T) {
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh",
 		strings.NewReader(`{"refresh_token":"nosuchtoken"}`))
@@ -731,7 +733,7 @@ func TestServiceReportRoute_Wiring(t *testing.T) {
 	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return reportFixtureIndex(t) }, testReportSettings)
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), reports, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/service?date=tomorrow", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -763,13 +765,13 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 		mux.ServeHTTP(w, req)
 		return w.Code
 	}
-	healthOf := func(mux http.Handler) feedHealthResponse {
+	healthOf := func(mux http.Handler) feedhealth.FeedHealthResponse {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil)
 		req.Header.Set("Authorization", "Bearer "+adminToken)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		var body feedHealthResponse
+		var body feedhealth.FeedHealthResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 		return body
 	}
@@ -778,7 +780,7 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 		t.Run(fmt.Sprintf("feed auth %t", feedAuthEnabled), func(t *testing.T) {
 			tracker := NewTracker(5 * time.Minute)
 			defer tracker.Stop()
-			mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, feedAuthEnabled, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+			mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, feedAuthEnabled, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 			require.Equal(t, http.StatusUnauthorized, serve(mux, http.MethodPost, "/api/v1/locations", ""))
 			require.Equal(t, http.StatusUnauthorized, serve(mux, http.MethodPost, "/api/v1/locations/history", ""))
@@ -788,9 +790,9 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 			// Not a report or a feed fetch, so not counted.
 			require.Equal(t, http.StatusUnauthorized, serve(mux, http.MethodPost, "/api/v1/trips/start", ""))
 
-			want := healthPeriod{
-				Reports: reportOutcomes{Unauthorized: 2},
-				Feed:    feedOutcomes{Served: 3},
+			want := feedhealth.HealthPeriod{
+				Reports: feedhealth.ReportOutcomes{Unauthorized: 2},
+				Feed:    feedhealth.FeedOutcomes{Served: 3},
 			}
 			if feedAuthEnabled {
 				require.Equal(t, http.StatusUnauthorized, serve(mux, http.MethodGet, "/gtfs-rt/vehicle-positions", ""))

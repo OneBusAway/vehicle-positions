@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,7 +99,7 @@ func TestCounters_EveryNumberIsUnderItsOwnTilesKey(t *testing.T) {
 		want       map[string]int
 	}{
 		{"Overview", getAdminPage(t, overviewMux, "/admin/dashboard"), one("on-trip", "on-time", "trips", "alerts")},
-		{"Feed health", renderHealthContent(t, feedHealthResponse{}), one("vehicles", "accepted", "rejected", "served", "refused")},
+		{"Feed health", renderHealthContent(t, feedhealth.FeedHealthResponse{}), one("vehicles", "accepted", "rejected", "served", "refused")},
 		{"Rider mode", getAdminPage(t, riderMux, "/admin/rider"), one("riders", "active", "publishable")},
 		{"Analytics", renderReportsContent(t, analytics), one("on-time", "ran", "early", "late", "bunched", "long")},
 	} {

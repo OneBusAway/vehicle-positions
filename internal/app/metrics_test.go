@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -28,14 +29,14 @@ const testMetricsToken = "metrics-token-0123456789abcdef0123456789"
 
 // metricsMux is the real mux with /metrics on and what it reads: the counts,
 // the schedule (nil for none) and the alerts.
-func metricsMux(t *testing.T, health *feedHealth, catalog *gtfsCatalog, alerts *alertWatcher) *http.ServeMux {
+func metricsMux(t *testing.T, health *feedhealth.FeedHealth, catalog *gtfsCatalog, alerts *alertWatcher) *http.ServeMux {
 	t.Helper()
 	return metricsMuxWithToken(t, testMetricsToken, health, catalog, alerts)
 }
 
 // metricsMuxWithToken is metricsMux with the token main would pass, "" for
 // /metrics off.
-func metricsMuxWithToken(t *testing.T, token string, health *feedHealth, catalog *gtfsCatalog, alerts *alertWatcher) *http.ServeMux {
+func metricsMuxWithToken(t *testing.T, token string, health *feedhealth.FeedHealth, catalog *gtfsCatalog, alerts *alertWatcher) *http.ServeMux {
 	t.Helper()
 	return newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health)
 }
@@ -214,7 +215,7 @@ func TestMetricsRoute_GoesByTheTokenPassedNotTheEnvironment(t *testing.T) {
 	t.Run("on in the environment, no token passed", func(t *testing.T) {
 		t.Setenv("METRICS_ENABLED", "true")
 		t.Setenv("METRICS_TOKEN", testMetricsToken)
-		mux := metricsMuxWithToken(t, "", newFeedHealth(time.Now), nil, quietAlerts())
+		mux := metricsMuxWithToken(t, "", feedhealth.NewFeedHealth(time.Now), nil, quietAlerts())
 
 		w := getMetrics(mux, "Bearer "+testMetricsToken)
 
@@ -223,7 +224,7 @@ func TestMetricsRoute_GoesByTheTokenPassedNotTheEnvironment(t *testing.T) {
 	t.Run("off in the environment, a token passed", func(t *testing.T) {
 		t.Setenv("METRICS_ENABLED", "")
 		t.Setenv("METRICS_TOKEN", "")
-		mux := metricsMuxWithToken(t, testMetricsToken, newFeedHealth(time.Now), nil, quietAlerts())
+		mux := metricsMuxWithToken(t, testMetricsToken, feedhealth.NewFeedHealth(time.Now), nil, quietAlerts())
 
 		m := scrape(t, mux)
 
@@ -310,7 +311,7 @@ func TestMetricsRoute_RequiresTheToken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
 			// A mux of its own, so this refusal is the first one and logged.
-			mux := metricsMux(t, newFeedHealth(time.Now), nil, quietAlerts())
+			mux := metricsMux(t, feedhealth.NewFeedHealth(time.Now), nil, quietAlerts())
 
 			w := getMetrics(mux, tc.authorization)
 
@@ -324,43 +325,43 @@ func TestMetricsRoute_RequiresTheToken(t *testing.T) {
 	}
 
 	t.Run("the token", func(t *testing.T) {
-		m := scrape(t, metricsMux(t, newFeedHealth(time.Now), nil, quietAlerts()))
+		m := scrape(t, metricsMux(t, feedhealth.NewFeedHealth(time.Now), nil, quietAlerts()))
 		assert.Equal(t, "1", m.value(t, "vehicle_positions_alerts_listed"))
 	})
 }
 
 func TestMetrics_Output(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	health := newFeedHealth(clock.now)
+	health := feedhealth.NewFeedHealth(clock.now)
 	statuses := []struct {
-		endpoint healthEndpoint
+		endpoint feedhealth.HealthEndpoint
 		status   int
 		times    int
 	}{
-		{healthReports, http.StatusCreated, 9},
-		{healthReports, http.StatusBadRequest, 1},
-		{healthReports, http.StatusUnauthorized, 2},
-		{healthReports, http.StatusTooManyRequests, 3},
-		{healthReports, http.StatusInternalServerError, 4},
-		{healthFeed, http.StatusOK, 8},
-		{healthFeed, http.StatusUnauthorized, 5},
-		{healthFeed, http.StatusBadRequest, 6},
-		{healthFeed, http.StatusServiceUnavailable, 7},
+		{feedhealth.HealthReports, http.StatusCreated, 9},
+		{feedhealth.HealthReports, http.StatusBadRequest, 1},
+		{feedhealth.HealthReports, http.StatusUnauthorized, 2},
+		{feedhealth.HealthReports, http.StatusTooManyRequests, 3},
+		{feedhealth.HealthReports, http.StatusInternalServerError, 4},
+		{feedhealth.HealthFeed, http.StatusOK, 8},
+		{feedhealth.HealthFeed, http.StatusUnauthorized, 5},
+		{feedhealth.HealthFeed, http.StatusBadRequest, 6},
+		{feedhealth.HealthFeed, http.StatusServiceUnavailable, 7},
 	}
 	for _, s := range statuses {
 		for range s.times {
-			health.record(s.endpoint, s.status)
+			health.Record(s.endpoint, s.status)
 		}
 	}
 	for _, vehicle := range []string{"bus-1", "bus-2"} {
-		sendReport(t, health, liveReportPath, vehicle, http.StatusCreated)
+		sendReport(t, health, feedhealth.LiveReportPath, vehicle, http.StatusCreated)
 	}
 	// An hour and more later the first minute's counts have left the hour but
 	// stay in the totals, so the two families must differ.
-	clock.advance(healthWindowMinutes * time.Minute)
-	health.record(healthReports, http.StatusCreated)
-	health.record(healthFeed, http.StatusUnauthorized)
-	sendReport(t, health, liveReportPath, "bus-3", http.StatusCreated)
+	clock.advance(feedhealth.HealthWindowMinutes * time.Minute)
+	health.Record(feedhealth.HealthReports, http.StatusCreated)
+	health.Record(feedhealth.HealthFeed, http.StatusUnauthorized)
+	sendReport(t, health, feedhealth.LiveReportPath, "bus-3", http.StatusCreated)
 	clock.advance(time.Minute)
 
 	loadedAt := time.Date(2026, 11, 14, 4, 0, 0, 0, time.UTC)
@@ -454,7 +455,7 @@ func TestMetrics_NoSchedule(t *testing.T) {
 		"no index loaded": newGTFSCatalog(func() *rider.Index { return nil }, rider.DefaultThresholds()),
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := scrape(t, metricsMux(t, newFeedHealth(time.Now), catalog, quietAlerts()))
+			m := scrape(t, metricsMux(t, feedhealth.NewFeedHealth(time.Now), catalog, quietAlerts()))
 
 			for family := range m.types {
 				assert.False(t, strings.HasPrefix(family, "vehicle_positions_gtfs_"), "%s with no schedule", family)
@@ -469,8 +470,8 @@ func TestMetrics_NoSchedule(t *testing.T) {
 // would read as the whole server down.
 func TestMetrics_AlertsUnreadable(t *testing.T) {
 	logs := captureLogs(t)
-	health := newFeedHealth(time.Now)
-	health.record(healthReports, http.StatusCreated)
+	health := feedhealth.NewFeedHealth(time.Now)
+	health.Record(feedhealth.HealthReports, http.StatusCreated)
 	alerts := newAlertWatcher(&fakeTripLister{err: errors.New("database down")}, testAlertSettings)
 
 	m := scrape(t, metricsMux(t, health, nil, alerts))
@@ -486,38 +487,38 @@ func TestMetrics_AlertsUnreadable(t *testing.T) {
 // page and /metrics on one server, so the two cannot drift apart.
 func TestMetrics_AgreeWithTheHealthPage(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	health := newFeedHealth(clock.now)
+	health := feedhealth.NewFeedHealth(clock.now)
 	// Distinct counts per outcome, so a label swapped in /metrics shows.
 	statuses := []struct {
-		endpoint healthEndpoint
+		endpoint feedhealth.HealthEndpoint
 		status   int
 		times    int
 	}{
-		{healthReports, http.StatusCreated, 9},
-		{healthReports, http.StatusConflict, 1},
-		{healthReports, http.StatusForbidden, 2},
-		{healthReports, http.StatusTooManyRequests, 3},
-		{healthReports, http.StatusBadGateway, 4},
-		{healthFeed, http.StatusOK, 8},
-		{healthFeed, http.StatusUnauthorized, 5},
-		{healthFeed, http.StatusBadRequest, 6},
-		{healthFeed, http.StatusInternalServerError, 7},
+		{feedhealth.HealthReports, http.StatusCreated, 9},
+		{feedhealth.HealthReports, http.StatusConflict, 1},
+		{feedhealth.HealthReports, http.StatusForbidden, 2},
+		{feedhealth.HealthReports, http.StatusTooManyRequests, 3},
+		{feedhealth.HealthReports, http.StatusBadGateway, 4},
+		{feedhealth.HealthFeed, http.StatusOK, 8},
+		{feedhealth.HealthFeed, http.StatusUnauthorized, 5},
+		{feedhealth.HealthFeed, http.StatusBadRequest, 6},
+		{feedhealth.HealthFeed, http.StatusInternalServerError, 7},
 	}
 	for _, s := range statuses {
 		for range s.times {
-			health.record(s.endpoint, s.status)
+			health.Record(s.endpoint, s.status)
 		}
 	}
 	for _, vehicle := range []string{"bus-1", "bus-2", "bus-3"} {
-		sendReport(t, health, liveReportPath, vehicle, http.StatusCreated)
+		sendReport(t, health, feedhealth.LiveReportPath, vehicle, http.StatusCreated)
 	}
 	// Push the first minute out of the hour, so the hour and the total differ.
-	clock.advance(healthWindowMinutes * time.Minute)
+	clock.advance(feedhealth.HealthWindowMinutes * time.Minute)
 	for range 2 {
-		health.record(healthReports, http.StatusCreated)
+		health.Record(feedhealth.HealthReports, http.StatusCreated)
 	}
-	health.record(healthFeed, http.StatusOK)
-	sendReport(t, health, liveReportPath, "bus-1", http.StatusCreated)
+	health.Record(feedhealth.HealthFeed, http.StatusOK)
+	sendReport(t, health, feedhealth.LiveReportPath, "bus-1", http.StatusCreated)
 	clock.advance(time.Minute)
 
 	h := newHealthTestHandler(t, health)
@@ -572,8 +573,8 @@ func TestMetrics_NoSecrets(t *testing.T) {
 	trip.DriverName = "driver.private@agency.example"
 	trips.trips = []model.TripSummary{trip}
 
-	health := newFeedHealth(time.Now)
-	sendReport(t, health, liveReportPath, "bus-quiet", http.StatusCreated)
+	health := feedhealth.NewFeedHealth(time.Now)
+	sendReport(t, health, feedhealth.LiveReportPath, "bus-quiet", http.StatusCreated)
 
 	m := scrape(t, metricsMux(t, health, catalog, alerts))
 	require.Equal(t, "1", m.value(t, `vehicle_positions_alerts{kind="quiet"}`), "the alert holding the driver's address must be counted")
@@ -608,7 +609,7 @@ func TestMetricsTokenCheck_DoesNotReachTheHandlerWhenRefused(t *testing.T) {
 // /metrics through the real mux: one WARN line, not one per request.
 func TestMetricsRoute_RefusalsAreNotLoggedEachTime(t *testing.T) {
 	logs := captureLogs(t)
-	mux := metricsMux(t, newFeedHealth(time.Now), nil, quietAlerts())
+	mux := metricsMux(t, feedhealth.NewFeedHealth(time.Now), nil, quietAlerts())
 
 	for range 50 {
 		require.Equal(t, http.StatusUnauthorized, getMetrics(mux, "Bearer wrong").Code)

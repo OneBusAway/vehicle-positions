@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -103,7 +104,7 @@ func handleChangePassword(store OwnPasswordChanger, limiter *LoginRateLimiter, t
 		}
 
 		claims, _ := r.Context().Value(claimsKey).(jwt.MapClaims)
-		r, err = withAuditActor(r, claims, trustProxy)
+		r, err = audit.WithAuditActor(r, claims, trustProxy)
 		if err != nil {
 			slog.Error("change password: audit actor", "sub", userID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})

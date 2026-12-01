@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
@@ -28,13 +29,6 @@ const (
 	failedSignInWriteTimeout = 5 * time.Second
 	failedSignInFlushTimeout = 5 * time.Second
 )
-
-// failedSignInAudit is what the audit log keeps of failed sign-ins: which way
-// in, and how many the row is for. Never the email or the password typed.
-type failedSignInAudit struct {
-	Via      string `json:"via"`
-	Attempts int    `json:"attempts"`
-}
 
 // failedSignIn is an account that could not be signed in to, the address that
 // tried and the way in it tried. Repeats of one are counted together.
@@ -60,10 +54,10 @@ var _ FailedSignInStore = (*Store)(nil)
 // RecordFailedSignIns records attempts failed sign-ins against the address
 // they came from. Who was at it is unknown, so the row has no actor.
 func (s *Store) RecordFailedSignIns(ctx context.Context, f failedSignIn, attempts int) error {
-	ctx = context.WithValue(ctx, auditActorKey, auditActor{IP: f.ip})
-	return recordAudit(ctx, s.queries, auditChange{
-		ObjectType: auditSession, ObjectID: strconv.FormatInt(f.userID, 10), Action: auditSignInFail,
-		After: failedSignInAudit{Via: f.via, Attempts: attempts},
+	ctx = context.WithValue(ctx, audit.AuditActorKey, audit.AuditActor{IP: f.ip})
+	return recordAudit(ctx, s.queries, audit.AuditChange{
+		ObjectType: audit.AuditSession, ObjectID: strconv.FormatInt(f.userID, 10), Action: audit.AuditSignInFail,
+		After: audit.FailedSignInAudit{Via: f.via, Attempts: attempts},
 	})
 }
 

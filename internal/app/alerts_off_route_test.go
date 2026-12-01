@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -536,7 +537,7 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	limiter := NewKeyedRateLimiter(time.Millisecond, 3, false)
 	defer limiter.Stop()
 	alerts := newRouteWatcher(plainFixtureIndex(t))
-	mux := newMux(&startedAtT0Store{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, newFeedHealth(time.Now))
+	mux := newMux(&startedAtT0Store{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
 	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/stretchr/testify/assert"
@@ -109,7 +110,7 @@ func liveMapSite(t *testing.T) *httptest.Server {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	site, err := newHandler(&noopStore{}, tracker, nil, limiter, limiter, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, &driverAppConfig{},
-		newAlertWatcher(&noopStore{}, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	server := httptest.NewServer(site)
 	t.Cleanup(server.Close)

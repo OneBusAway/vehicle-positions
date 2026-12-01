@@ -1,4 +1,4 @@
-package app
+package feedhealth
 
 import (
 	"encoding/json"
@@ -73,10 +73,10 @@ func TestClassifyStatus(t *testing.T) {
 // the lock held, as recordVehicle does, so two answers cannot reach the
 // buckets out of order.
 func TestFeedHealth_RecordReadsTheClockUnderTheLock(t *testing.T) {
-	var h *feedHealth
+	var h *FeedHealth
 	held := false
-	h = newFeedHealth(func() time.Time {
-		// newFeedHealth reads the clock too, before there is a lock to hold.
+	h = NewFeedHealth(func() time.Time {
+		// NewFeedHealth reads the clock too, before there is a lock to hold.
 		if h != nil {
 			held = !h.mu.TryLock()
 			if !held {
@@ -86,45 +86,45 @@ func TestFeedHealth_RecordReadsTheClockUnderTheLock(t *testing.T) {
 		return healthTestStart
 	})
 
-	h.record(healthReports, http.StatusCreated)
+	h.Record(HealthReports, http.StatusCreated)
 
 	assert.True(t, held)
 }
 
 func TestFeedHealth_CountsLandInTheMinuteTheyHappened(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
+	h := NewFeedHealth(clock.now)
 
-	h.record(healthReports, http.StatusCreated)
-	h.record(healthReports, http.StatusCreated)
+	h.Record(HealthReports, http.StatusCreated)
+	h.Record(HealthReports, http.StatusCreated)
 	clock.advance(time.Minute)
-	h.record(healthReports, http.StatusBadRequest)
-	h.record(healthFeed, http.StatusOK)
+	h.Record(HealthReports, http.StatusBadRequest)
+	h.Record(HealthFeed, http.StatusOK)
 
-	snap := h.snapshot()
-	require.Len(t, snap.Minutes, healthWindowMinutes)
+	snap := h.Snapshot()
+	require.Len(t, snap.Minutes, HealthWindowMinutes)
 
-	last := snap.Minutes[healthWindowMinutes-1]
-	prev := snap.Minutes[healthWindowMinutes-2]
+	last := snap.Minutes[HealthWindowMinutes-1]
+	prev := snap.Minutes[HealthWindowMinutes-2]
 	assert.Equal(t, time.Date(2026, 11, 14, 9, 16, 0, 0, time.UTC), last.Minute, "the last row is the minute in progress")
 	assert.Equal(t, time.Date(2026, 11, 14, 9, 15, 0, 0, time.UTC), prev.Minute)
-	assert.Equal(t, reportOutcomes{Invalid: 1}, last.Reports)
-	assert.Equal(t, feedOutcomes{Served: 1}, last.Feed)
-	assert.Equal(t, reportOutcomes{Accepted: 2}, prev.Reports)
-	assert.Equal(t, feedOutcomes{}, prev.Feed)
+	assert.Equal(t, ReportOutcomes{Invalid: 1}, last.Reports)
+	assert.Equal(t, FeedOutcomes{Served: 1}, last.Feed)
+	assert.Equal(t, ReportOutcomes{Accepted: 2}, prev.Reports)
+	assert.Equal(t, FeedOutcomes{}, prev.Feed)
 
 	assert.Equal(t, time.Date(2026, 11, 14, 8, 17, 0, 0, time.UTC), snap.Minutes[0].Minute, "the first row is 59 minutes before the last")
-	assert.Equal(t, reportOutcomes{Accepted: 2, Invalid: 1}, snap.LastHour.Reports)
+	assert.Equal(t, ReportOutcomes{Accepted: 2, Invalid: 1}, snap.LastHour.Reports)
 	assert.Equal(t, snap.LastHour, snap.Total)
 	assert.Equal(t, healthTestStart, snap.Since)
 }
 
 func TestFeedHealth_MinutesAreConsecutive(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
+	h := NewFeedHealth(clock.now)
 
-	snap := h.snapshot()
-	require.Len(t, snap.Minutes, healthWindowMinutes)
+	snap := h.Snapshot()
+	require.Len(t, snap.Minutes, HealthWindowMinutes)
 	for i := 1; i < len(snap.Minutes); i++ {
 		assert.Equal(t, time.Minute, snap.Minutes[i].Minute.Sub(snap.Minutes[i-1].Minute), "row %d", i)
 	}
@@ -132,16 +132,16 @@ func TestFeedHealth_MinutesAreConsecutive(t *testing.T) {
 
 func TestFeedHealth_AMinuteLeavesTheHourAfterSixtyMinutes(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
-	h.record(healthReports, http.StatusCreated)
+	h := NewFeedHealth(clock.now)
+	h.Record(HealthReports, http.StatusCreated)
 
 	clock.advance(59 * time.Minute)
-	snap := h.snapshot()
+	snap := h.Snapshot()
 	assert.Equal(t, uint64(1), snap.Minutes[0].Reports.Accepted, "59 minutes on, the report is the oldest row")
 	assert.Equal(t, uint64(1), snap.LastHour.Reports.Accepted)
 
 	clock.advance(time.Minute)
-	snap = h.snapshot()
+	snap = h.Snapshot()
 	assert.Equal(t, uint64(0), snap.LastHour.Reports.Accepted, "60 minutes on, the report has left the hour")
 	assert.Equal(t, uint64(1), snap.Total.Reports.Accepted, "but it stays in the total")
 }
@@ -150,38 +150,38 @@ func TestFeedHealth_AMinuteLeavesTheHourAfterSixtyMinutes(t *testing.T) {
 // writes to the same bucket. The old counts must be cleared, not added to.
 func TestFeedHealth_ReusedBucketStartsFromZero(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
-	h.record(healthReports, http.StatusCreated)
-	h.record(healthReports, http.StatusCreated)
+	h := NewFeedHealth(clock.now)
+	h.Record(HealthReports, http.StatusCreated)
+	h.Record(HealthReports, http.StatusCreated)
 
-	clock.advance(healthWindowMinutes * time.Minute)
-	h.record(healthReports, http.StatusBadRequest)
+	clock.advance(HealthWindowMinutes * time.Minute)
+	h.Record(HealthReports, http.StatusBadRequest)
 
-	snap := h.snapshot()
-	assert.Equal(t, reportOutcomes{Invalid: 1}, snap.Minutes[healthWindowMinutes-1].Reports)
-	assert.Equal(t, reportOutcomes{Invalid: 1}, snap.LastHour.Reports)
-	assert.Equal(t, reportOutcomes{Accepted: 2, Invalid: 1}, snap.Total.Reports)
+	snap := h.Snapshot()
+	assert.Equal(t, ReportOutcomes{Invalid: 1}, snap.Minutes[HealthWindowMinutes-1].Reports)
+	assert.Equal(t, ReportOutcomes{Invalid: 1}, snap.LastHour.Reports)
+	assert.Equal(t, ReportOutcomes{Accepted: 2, Invalid: 1}, snap.Total.Reports)
 }
 
 // A bucket left over from an earlier hour, never overwritten because nothing
 // came in during its minute since, must read as empty.
 func TestFeedHealth_StaleBucketReadsAsEmpty(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
-	h.record(healthFeed, http.StatusOK)
+	h := NewFeedHealth(clock.now)
+	h.Record(HealthFeed, http.StatusOK)
 
 	clock.advance(3 * time.Hour)
-	snap := h.snapshot()
-	assert.Equal(t, feedOutcomes{}, snap.LastHour.Feed)
+	snap := h.Snapshot()
+	assert.Equal(t, FeedOutcomes{}, snap.LastHour.Feed)
 	for _, m := range snap.Minutes {
-		assert.Equal(t, feedOutcomes{}, m.Feed, "minute %s", m.Minute)
+		assert.Equal(t, FeedOutcomes{}, m.Feed, "minute %s", m.Minute)
 	}
-	assert.Equal(t, feedOutcomes{Served: 1}, snap.Total.Feed)
+	assert.Equal(t, FeedOutcomes{Served: 1}, snap.Total.Feed)
 }
 
 func TestFeedHealth_ConcurrentRecords(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
+	h := NewFeedHealth(clock.now)
 
 	const workers, each = 16, 250
 	var wg sync.WaitGroup
@@ -193,139 +193,139 @@ func TestFeedHealth_ConcurrentRecords(t *testing.T) {
 				if i == 0 && j%50 == 0 {
 					clock.advance(time.Minute)
 				}
-				h.record(healthReports, http.StatusCreated)
-				h.record(healthFeed, http.StatusUnauthorized)
+				h.Record(HealthReports, http.StatusCreated)
+				h.Record(HealthFeed, http.StatusUnauthorized)
 				if j%25 == 0 {
-					h.snapshot()
+					h.Snapshot()
 				}
 			}
 		}()
 	}
 	wg.Wait()
 
-	snap := h.snapshot()
+	snap := h.Snapshot()
 	assert.Equal(t, uint64(workers*each), snap.Total.Reports.Accepted)
 	assert.Equal(t, uint64(workers*each), snap.Total.Feed.Refused)
 	assert.Equal(t, snap.Total, snap.LastHour, "every record happened within the hour")
 }
 
 func TestNewHealthPeriod_MapsEveryOutcome(t *testing.T) {
-	var c healthCounts
+	var c HealthCounts
 	for o := range numHealthOutcomes {
-		c[healthReports][o] = uint64(10 + o)
-		c[healthFeed][o] = uint64(20 + o)
+		c[HealthReports][o] = uint64(10 + o)
+		c[HealthFeed][o] = uint64(20 + o)
 	}
 
-	p := newHealthPeriod(c)
-	assert.Equal(t, reportOutcomes{Accepted: 10, Invalid: 11, Unauthorized: 12, RateLimited: 13, ServerError: 14}, p.Reports)
+	p := NewHealthPeriod(c)
+	assert.Equal(t, ReportOutcomes{Accepted: 10, Invalid: 11, Unauthorized: 12, RateLimited: 13, ServerError: 14}, p.Reports)
 	// A 429 on the feed is a fetch not served, counted with bad requests.
-	assert.Equal(t, feedOutcomes{Served: 20, Invalid: 21 + 23, Refused: 22, ServerError: 24}, p.Feed)
+	assert.Equal(t, FeedOutcomes{Served: 20, Invalid: 21 + 23, Refused: 22, ServerError: 24}, p.Feed)
 }
 
 func TestOutcomeTotals(t *testing.T) {
-	r := reportOutcomes{Accepted: 1, Invalid: 2, Unauthorized: 4, RateLimited: 8, ServerError: 16}
+	r := ReportOutcomes{Accepted: 1, Invalid: 2, Unauthorized: 4, RateLimited: 8, ServerError: 16}
 	assert.Equal(t, uint64(30), r.Rejected())
 	assert.Equal(t, uint64(31), r.Total())
 
-	f := feedOutcomes{Served: 1, Refused: 2, Invalid: 4, ServerError: 8}
+	f := FeedOutcomes{Served: 1, Refused: 2, Invalid: 4, ServerError: 8}
 	assert.Equal(t, uint64(15), f.Total())
 }
 
 func TestFeedHealthCount_RecordsTheStatusWritten(t *testing.T) {
 	tests := []struct {
 		name     string
-		endpoint healthEndpoint
+		endpoint HealthEndpoint
 		handler  http.HandlerFunc
-		want     healthPeriod
+		want     HealthPeriod
 	}{
 		{
 			name:     "report accepted",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusCreated, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{Accepted: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{Accepted: 1}},
 		},
 		{
 			name:     "report invalid",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusBadRequest, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{Invalid: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "report wrong content type",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusUnsupportedMediaType, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{Invalid: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "report with no running trip",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusConflict, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{Invalid: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "report signed out",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusUnauthorized, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{Unauthorized: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{Unauthorized: 1}},
 		},
 		{
 			name:     "report forbidden",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusForbidden, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{Unauthorized: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{Unauthorized: 1}},
 		},
 		{
 			name:     "report rate limited",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusTooManyRequests, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{RateLimited: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{RateLimited: 1}},
 		},
 		{
 			name:     "report server error",
-			endpoint: healthReports,
+			endpoint: HealthReports,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusInternalServerError, nil) },
-			want:     healthPeriod{Reports: reportOutcomes{ServerError: 1}},
+			want:     HealthPeriod{Reports: ReportOutcomes{ServerError: 1}},
 		},
 		{
 			name:     "feed served with a body and no WriteHeader",
-			endpoint: healthFeed,
+			endpoint: HealthFeed,
 			handler:  func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("feed")) },
-			want:     healthPeriod{Feed: feedOutcomes{Served: 1}},
+			want:     HealthPeriod{Feed: FeedOutcomes{Served: 1}},
 		},
 		{
 			name:     "feed served with nothing written",
-			endpoint: healthFeed,
+			endpoint: HealthFeed,
 			handler:  func(w http.ResponseWriter, r *http.Request) {},
-			want:     healthPeriod{Feed: feedOutcomes{Served: 1}},
+			want:     HealthPeriod{Feed: FeedOutcomes{Served: 1}},
 		},
 		{
 			name:     "feed refused key",
-			endpoint: healthFeed,
+			endpoint: HealthFeed,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusUnauthorized, nil) },
-			want:     healthPeriod{Feed: feedOutcomes{Refused: 1}},
+			want:     HealthPeriod{Feed: FeedOutcomes{Refused: 1}},
 		},
 		{
 			name:     "feed bad source",
-			endpoint: healthFeed,
+			endpoint: HealthFeed,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusBadRequest, nil) },
-			want:     healthPeriod{Feed: feedOutcomes{Invalid: 1}},
+			want:     HealthPeriod{Feed: FeedOutcomes{Invalid: 1}},
 		},
 		{
 			name:     "feed server error",
-			endpoint: healthFeed,
+			endpoint: HealthFeed,
 			handler:  func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusInternalServerError, nil) },
-			want:     healthPeriod{Feed: feedOutcomes{ServerError: 1}},
+			want:     HealthPeriod{Feed: FeedOutcomes{ServerError: 1}},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newFeedHealth(newHealthTestClock(healthTestStart).now)
-			handler := h.count(tc.endpoint)(tc.handler)
+			h := NewFeedHealth(newHealthTestClock(healthTestStart).now)
+			handler := h.Count(tc.endpoint)(tc.handler)
 
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
 
-			snap := h.snapshot()
+			snap := h.Snapshot()
 			assert.Equal(t, tc.want, snap.LastHour)
 			assert.Equal(t, tc.want, snap.Total)
 		})
@@ -335,8 +335,8 @@ func TestFeedHealthCount_RecordsTheStatusWritten(t *testing.T) {
 // The wrapper must pass the response through untouched: the client still gets
 // the status and body the handler wrote.
 func TestFeedHealthCount_PassesTheResponseThrough(t *testing.T) {
-	h := newFeedHealth(newHealthTestClock(healthTestStart).now)
-	handler := h.count(healthReports)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := NewFeedHealth(newHealthTestClock(healthTestStart).now)
+	handler := h.Count(HealthReports)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
 	}))
 
@@ -349,12 +349,12 @@ func TestFeedHealthCount_PassesTheResponseThrough(t *testing.T) {
 
 func TestHandleFeedHealth(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
-	h.record(healthReports, http.StatusCreated)
-	h.record(healthFeed, http.StatusUnauthorized)
+	h := NewFeedHealth(clock.now)
+	h.Record(HealthReports, http.StatusCreated)
+	h.Record(HealthFeed, http.StatusUnauthorized)
 
 	rec := httptest.NewRecorder()
-	handleFeedHealth(h).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil))
+	HandleFeedHealth(h).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
@@ -384,17 +384,17 @@ func TestHandleFeedHealth(t *testing.T) {
 	assert.Equal(t, wantFeed, body.LastHour.Feed)
 	assert.Equal(t, wantReports, body.Total.Reports)
 	assert.Equal(t, wantFeed, body.Total.Feed)
-	require.Len(t, body.Minutes, healthWindowMinutes)
-	assert.Equal(t, "2026-11-14T09:15:00Z", body.Minutes[healthWindowMinutes-1].Minute)
-	assert.Equal(t, wantReports, body.Minutes[healthWindowMinutes-1].Reports)
+	require.Len(t, body.Minutes, HealthWindowMinutes)
+	assert.Equal(t, "2026-11-14T09:15:00Z", body.Minutes[HealthWindowMinutes-1].Minute)
+	assert.Equal(t, wantReports, body.Minutes[HealthWindowMinutes-1].Reports)
 }
 
 // sendReport sends a report for vehicleID to path through count, to a handler
 // that reads the whole body, as the location handlers do, and answers status.
 // vehicle_id comes last in the body, so nothing relies on where it is.
-func sendReport(t *testing.T, h *feedHealth, path, vehicleID string, status int) {
+func sendReport(t *testing.T, h *FeedHealth, path, vehicleID string, status int) {
 	t.Helper()
-	handler := h.count(healthReports)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := h.Count(HealthReports)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// assert, not require: the concurrent test sends from other goroutines.
 		var report model.LocationReport
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&report))
@@ -407,8 +407,8 @@ func sendReport(t *testing.T, h *feedHealth, path, vehicleID string, status int)
 
 // vehiclesByMinute is how many vehicles each minute of the hour counts,
 // oldest first.
-func vehiclesByMinute(h *feedHealth) []int {
-	minutes := h.snapshot().Minutes
+func vehiclesByMinute(h *FeedHealth) []int {
+	minutes := h.Snapshot().Minutes
 	out := make([]int, 0, len(minutes))
 	for _, m := range minutes {
 		out = append(out, m.Vehicles)
@@ -418,58 +418,58 @@ func vehiclesByMinute(h *feedHealth) []int {
 
 func TestFeedHealth_AVehicleCountsOnceAMinute(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
+	h := NewFeedHealth(clock.now)
 
-	sendReport(t, h, liveReportPath, "bus-1", http.StatusCreated)
+	sendReport(t, h, LiveReportPath, "bus-1", http.StatusCreated)
 	clock.advance(10 * time.Second)
-	sendReport(t, h, liveReportPath, "bus-1", http.StatusCreated)
+	sendReport(t, h, LiveReportPath, "bus-1", http.StatusCreated)
 	vehicles := vehiclesByMinute(h)
-	assert.Equal(t, 1, vehicles[healthWindowMinutes-1], "two reports from one vehicle in a minute count once")
+	assert.Equal(t, 1, vehicles[HealthWindowMinutes-1], "two reports from one vehicle in a minute count once")
 
-	sendReport(t, h, liveReportPath, "bus-2", http.StatusCreated)
+	sendReport(t, h, LiveReportPath, "bus-2", http.StatusCreated)
 	vehicles = vehiclesByMinute(h)
-	assert.Equal(t, 2, vehicles[healthWindowMinutes-1], "two vehicles count twice")
+	assert.Equal(t, 2, vehicles[HealthWindowMinutes-1], "two vehicles count twice")
 
 	clock.advance(20 * time.Second)
-	sendReport(t, h, liveReportPath, "bus-1", http.StatusCreated)
+	sendReport(t, h, LiveReportPath, "bus-1", http.StatusCreated)
 	vehicles = vehiclesByMinute(h)
-	assert.Equal(t, []int{2, 1}, vehicles[healthWindowMinutes-2:], "the next minute counts it again")
-	assert.Equal(t, uint64(4), h.snapshot().LastHour.Reports.Accepted, "every report still counts as accepted")
+	assert.Equal(t, []int{2, 1}, vehicles[HealthWindowMinutes-2:], "the next minute counts it again")
+	assert.Equal(t, uint64(4), h.Snapshot().LastHour.Reports.Accepted, "every report still counts as accepted")
 }
 
 // A report the server turned away does not make its vehicle one reporting,
 // nor does a history upload: its points are the phone's offline backlog.
 func TestFeedHealth_OnlyAcceptedLiveReportsCountAVehicle(t *testing.T) {
-	h := newFeedHealth(newHealthTestClock(healthTestStart).now)
+	h := NewFeedHealth(newHealthTestClock(healthTestStart).now)
 
 	for _, status := range []int{http.StatusBadRequest, http.StatusForbidden, http.StatusConflict, http.StatusTooManyRequests, http.StatusInternalServerError} {
-		sendReport(t, h, liveReportPath, "bus-1", status)
+		sendReport(t, h, LiveReportPath, "bus-1", status)
 	}
 	sendReport(t, h, "/api/v1/locations/history", "bus-2", http.StatusCreated)
 
-	assert.Equal(t, make([]int, healthWindowMinutes), vehiclesByMinute(h))
-	assert.Equal(t, uint64(1), h.snapshot().LastHour.Reports.Accepted)
+	assert.Equal(t, make([]int, HealthWindowMinutes), vehiclesByMinute(h))
+	assert.Equal(t, uint64(1), h.Snapshot().LastHour.Reports.Accepted)
 }
 
 func TestFeedHealth_VehiclesLeaveTheHourAfterSixtyMinutes(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
-	sendReport(t, h, liveReportPath, "bus-1", http.StatusCreated)
-	sendReport(t, h, liveReportPath, "bus-2", http.StatusCreated)
+	h := NewFeedHealth(clock.now)
+	sendReport(t, h, LiveReportPath, "bus-1", http.StatusCreated)
+	sendReport(t, h, LiveReportPath, "bus-2", http.StatusCreated)
 
 	clock.advance(59 * time.Minute)
 	assert.Equal(t, 2, vehiclesByMinute(h)[0], "still the oldest minute of the hour")
 
 	clock.advance(time.Minute)
-	assert.Equal(t, make([]int, healthWindowMinutes), vehiclesByMinute(h), "an hour on, the minute has left")
+	assert.Equal(t, make([]int, HealthWindowMinutes), vehiclesByMinute(h), "an hour on, the minute has left")
 
 	// The minute an hour on reuses the bucket, and starts it from nothing.
-	sendReport(t, h, liveReportPath, "bus-1", http.StatusCreated)
-	assert.Equal(t, 1, vehiclesByMinute(h)[healthWindowMinutes-1])
+	sendReport(t, h, LiveReportPath, "bus-1", http.StatusCreated)
+	assert.Equal(t, 1, vehiclesByMinute(h)[HealthWindowMinutes-1])
 }
 
 func TestFeedHealth_ConcurrentVehicles(t *testing.T) {
-	h := newFeedHealth(newHealthTestClock(healthTestStart).now)
+	h := NewFeedHealth(newHealthTestClock(healthTestStart).now)
 
 	var wg sync.WaitGroup
 	for g := range 8 {
@@ -477,12 +477,39 @@ func TestFeedHealth_ConcurrentVehicles(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range 50 {
-				sendReport(t, h, liveReportPath, fmt.Sprintf("bus-%d", (g+i)%10), http.StatusCreated)
+				sendReport(t, h, LiveReportPath, fmt.Sprintf("bus-%d", (g+i)%10), http.StatusCreated)
 			}
 		}()
 	}
 	wg.Wait()
 
-	assert.Equal(t, 10, vehiclesByMinute(h)[healthWindowMinutes-1])
-	assert.Equal(t, uint64(400), h.snapshot().LastHour.Reports.Accepted)
+	assert.Equal(t, 10, vehiclesByMinute(h)[HealthWindowMinutes-1])
+	assert.Equal(t, uint64(400), h.Snapshot().LastHour.Reports.Accepted)
+}
+
+// TestHandleFeedHealth_VehiclesEachMinute: the health answer carries how many
+// vehicles had a live report accepted in each minute, as the Health page draws
+// it.
+func TestHandleFeedHealth_VehiclesEachMinute(t *testing.T) {
+	clock := newHealthTestClock(healthTestStart)
+	h := NewFeedHealth(clock.now)
+	sendReport(t, h, "/api/v1/locations", "bus-1", http.StatusCreated)
+	sendReport(t, h, "/api/v1/locations", "bus-1", http.StatusCreated)
+	clock.advance(time.Minute)
+	sendReport(t, h, "/api/v1/locations", "bus-1", http.StatusCreated)
+	sendReport(t, h, "/api/v1/locations", "bus-2", http.StatusCreated)
+
+	rec := httptest.NewRecorder()
+	HandleFeedHealth(h).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var body struct {
+		Minutes []map[string]json.RawMessage `json:"minutes"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Minutes, HealthWindowMinutes)
+	last := HealthWindowMinutes - 1
+	assert.Equal(t, "0", string(body.Minutes[0]["vehicles"]), "a minute with no reports counts no vehicles")
+	assert.Equal(t, "1", string(body.Minutes[last-1]["vehicles"]), "a vehicle counts once in its minute")
+	assert.Equal(t, "2", string(body.Minutes[last]["vehicles"]))
 }

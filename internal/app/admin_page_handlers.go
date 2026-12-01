@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -81,14 +83,14 @@ type adminUI struct {
 	tmpl           *embeddedTemplates
 	static         *staticAssets
 	users          UserFetcher
-	signIns        SignInRecorder
+	signIns        audit.SignInRecorder
 	failedSignIns  FailedSignInNoter
 	tracker        *Tracker
 	alerts         *alertWatcher
 	clearedAlerts  ClearedAlertLister
 	alertsRaised   AlertsRaisedLister
 	reports        *serviceReporter
-	health         *feedHealth
+	health         *feedhealth.FeedHealth
 	overview       overviewReports
 	stats          adminStatsStore
 	activeTrips    ActiveTripLister
@@ -104,7 +106,7 @@ type adminUI struct {
 	assignments    assignmentManager
 	importer       CSVImporter
 	apiKeys        apiKeyPageStore
-	auditLog       AuditLogLister
+	auditLog       audit.AuditLogLister
 	rider          riderPageSource
 	rides          RideLister
 	rideDays       RideDayCounter
@@ -123,7 +125,7 @@ type adminUI struct {
 // it with context and exit cleanly. store supplies the user, stats, active
 // trips, and vehicle dependencies (it implements appStore, a superset of all
 // of them).
-func newAdminUI(store appStore, tracker *Tracker, alerts *alertWatcher, reports *serviceReporter, health *feedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
+func newAdminUI(store appStore, tracker *Tracker, alerts *alertWatcher, reports *serviceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
 	static, err := embeddedStatic()
 	if err != nil {
 		return nil, err
@@ -302,13 +304,13 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-			ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+			ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), audit.AuditViaAdmin)
 		}
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}
 	if !user.Active {
-		ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+		ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), audit.AuditViaAdmin)
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}
@@ -321,9 +323,9 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	// Before the cookie, so a session is never handed out without its row in
 	// the audit log, nor to an account that changed since it was read.
-	signedInAt, err := ui.signIns.RecordSignIn(withSessionActor(r, user, auditViaAdmin, ui.cfg.trustProxy), user)
+	signedInAt, err := ui.signIns.RecordSignIn(audit.WithSessionActor(r, user, audit.AuditViaAdmin, ui.cfg.trustProxy), user)
 	if errors.Is(err, ErrAccountChangedMeanwhile) {
-		ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), auditViaAdmin)
+		ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), audit.AuditViaAdmin)
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
 	}

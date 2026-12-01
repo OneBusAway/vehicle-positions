@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,7 +55,7 @@ type fakeRefreshTokens struct {
 	deletedUsers []int64
 	// signIns are the accounts CreateRefreshToken was told to record signing
 	// in, as the store would.
-	signIns []auditActor
+	signIns []audit.AuditActor
 	// checked are the accounts it was told signed in, as their sign-in checked
 	// them, and signedInAt is when it says they did, now when it is zero.
 	checked    []*model.User
@@ -72,7 +74,7 @@ func (f *fakeRefreshTokens) CreateRefreshToken(ctx context.Context, tokenHash st
 	if f.createErr != nil {
 		return time.Time{}, f.createErr
 	}
-	if actor, ok := sessionActor(ctx); ok {
+	if actor, ok := audit.SessionActor(ctx); ok {
 		f.signIns = append(f.signIns, actor)
 	}
 	if _, exists := f.byHash[tokenHash]; exists {
@@ -582,7 +584,7 @@ func TestRefresh_DoesNotSpendLoginBudget(t *testing.T) {
 	defer loginLimiter.Stop()
 	refreshLimiter := NewRefreshRateLimiter()
 	defer refreshLimiter.Stop()
-	mux := newMux(store, nil, nil, testSecret, testTTLs, time.Time{}, loginLimiter, refreshLimiter, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(store, nil, nil, testSecret, testTTLs, time.Time{}, loginLimiter, refreshLimiter, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	var w *httptest.ResponseRecorder
 	for range refreshIPLimit + 1 {

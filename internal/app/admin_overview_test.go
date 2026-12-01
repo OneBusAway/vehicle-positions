@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -126,7 +127,7 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 		},
 		settings: testAlertSettings,
 		today:    &serviceReport{Date: "2026-09-02", Routes: []routeReport{{RouteID: "R1", TripsRun: 2, StopsOnTime: 86, StopsEarly: 3, StopsLate: 11, OnTimePercent: ptrFloat(87.6), Trips: []tripReport{{ScheduledDeparture: now.Add(-time.Hour), Runs: []tripRun{{ID: 5}}}, {ScheduledDeparture: now, Runs: []tripRun{{ID: 8}}}, {ScheduledDeparture: now.Add(time.Minute)}}}}},
-		health:   feedHealthResponse{},
+		health:   feedhealth.FeedHealthResponse{},
 	}
 }
 
@@ -308,9 +309,9 @@ func TestOverviewSystem(t *testing.T) {
 	assert.Contains(t, idle[1].Detail, "routes, ")
 	assert.Equal(t, overviewSystemRow{Icon: "hail", Name: "Rider mode", Detail: "Riders cannot share where they are", State: "Off", URL: "/admin/rider"}, idle[2])
 
-	in.health = feedHealthResponse{
-		LastHour: healthPeriod{Feed: feedOutcomes{Served: 412}},
-		Minutes:  []healthMinute{{Minute: minute.Add(-time.Minute), Feed: feedOutcomes{Served: 7}}, {Minute: minute}},
+	in.health = feedhealth.FeedHealthResponse{
+		LastHour: feedhealth.HealthPeriod{Feed: feedhealth.FeedOutcomes{Served: 412}},
+		Minutes:  []feedhealth.HealthMinute{{Minute: minute.Add(-time.Minute), Feed: feedhealth.FeedOutcomes{Served: 7}}, {Minute: minute}},
 	}
 	in.rider = riderStatusResponse{Enabled: true, Riders: &riderTierCounts{Total: 6}, Rides: &riderRideCounts{Active: 1}}
 	busy := overviewSystem(in, ix.Timezone())

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -46,7 +47,7 @@ func TestSearch_InABrowser(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(&searchTripStore{}, tracker, nil, limiter, limiter, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, &driverAppConfig{},
-		newAlertWatcher(&noopStore{}, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	site := httptest.NewServer(h)
 	defer site.Close()

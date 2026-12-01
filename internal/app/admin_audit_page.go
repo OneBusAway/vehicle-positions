@@ -10,49 +10,40 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-// auditObjectTypes are the kinds of object the Audit log page filters by, in
-// the order its chips show them, with each chip's label and the noun the
-// headline names one of them by, which for a session is its account.
-var auditObjectTypes = []struct{ kind, label, noun string }{
-	{auditVehicle, "Vehicles", "vehicle"},
-	{auditUser, "Accounts", "account"},
-	{auditTrip, "Trips", "trip"},
-	{auditAPIKey, "API keys", "API key"},
-	{auditSession, "Sign-ins", "account"},
-}
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+)
 
 // auditActions are what each row is called on the page, by kind of object
 // and action. A row whose pair is missing shows the action as stored.
 var auditActions = map[string]map[string]string{
-	auditVehicle: {
-		auditCreate:     "Added vehicle",
-		auditUpdate:     "Edited vehicle",
-		auditActivate:   "Activated vehicle",
-		auditDeactivate: "Deactivated vehicle",
+	audit.AuditVehicle: {
+		audit.AuditCreate:     "Added vehicle",
+		audit.AuditUpdate:     "Edited vehicle",
+		audit.AuditActivate:   "Activated vehicle",
+		audit.AuditDeactivate: "Deactivated vehicle",
 	},
-	auditUser: {
-		auditCreate:     "Created account",
-		auditUpdate:     "Edited account",
-		auditPassword:   "Set a new password for",
-		auditActivate:   "Activated account",
-		auditDeactivate: "Deactivated account",
-		auditDelete:     "Deleted account",
-		auditAssign:     "Assigned a vehicle to",
-		auditUnassign:   "Removed a vehicle from",
+	audit.AuditUser: {
+		audit.AuditCreate:     "Created account",
+		audit.AuditUpdate:     "Edited account",
+		audit.AuditPassword:   "Set a new password for",
+		audit.AuditActivate:   "Activated account",
+		audit.AuditDeactivate: "Deactivated account",
+		audit.AuditDelete:     "Deleted account",
+		audit.AuditAssign:     "Assigned a vehicle to",
+		audit.AuditUnassign:   "Removed a vehicle from",
 	},
-	auditTrip: {
-		auditEnd: "Ended trip",
+	audit.AuditTrip: {
+		audit.AuditEnd: "Ended trip",
 	},
-	auditAPIKey: {
-		auditCreate:     "Created API key",
-		auditDeactivate: "Deactivated API key",
+	audit.AuditAPIKey: {
+		audit.AuditCreate:     "Created API key",
+		audit.AuditDeactivate: "Deactivated API key",
 	},
-	auditSession: {
-		auditSignIn:     "Sign-in by",
-		auditSignOut:    "Sign-out by",
-		auditSignInFail: "Failed sign-in as",
+	audit.AuditSession: {
+		audit.AuditSignIn:     "Sign-in by",
+		audit.AuditSignOut:    "Sign-out by",
+		audit.AuditSignInFail: "Failed sign-in as",
 	},
 }
 
@@ -105,7 +96,7 @@ type auditRow struct {
 
 // auditPageURL is an /admin/audit link for the filter f's kind of object,
 // object and actor, at page.
-func auditPageURL(f auditFilter, page int) string {
+func auditPageURL(f audit.AuditFilter, page int) string {
 	v := url.Values{}
 	if f.ObjectType != "" {
 		v.Set("type", f.ObjectType)
@@ -125,40 +116,8 @@ func auditPageURL(f auditFilter, page int) string {
 	return "/admin/audit?" + v.Encode()
 }
 
-// auditTypeNoun is kind in words, and false when there is no such kind.
-func auditTypeNoun(kind string) (string, bool) {
-	for _, t := range auditObjectTypes {
-		if t.kind == kind {
-			return t.noun, true
-		}
-	}
-	return "", false
-}
-
-// parseAuditFilter reads the audit log's filter from a query, the Audit log
-// page's and GET /api/v1/admin/audit's alike: ?type= one kind of object, with
-// ?id= one object of it, and ?actor= one account's user id. It returns a
-// message for the 400 when the query names no such filter.
-func parseAuditFilter(q url.Values) (auditFilter, string) {
-	f := auditFilter{ObjectType: q.Get("type"), ObjectID: q.Get("id")}
-	if _, ok := auditTypeNoun(f.ObjectType); f.ObjectType != "" && !ok {
-		return auditFilter{}, "type must be vehicle, user, trip, api_key or session"
-	}
-	if f.ObjectID != "" && f.ObjectType == "" {
-		return auditFilter{}, "id needs a type"
-	}
-	if raw := q.Get("actor"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id < 1 {
-			return auditFilter{}, "actor must be a user id"
-		}
-		f.ActorID = &id
-	}
-	return f, ""
-}
-
 // newAuditRow is e as the page shows it, on the clock loc, as of now.
-func newAuditRow(e auditEntry, loc *time.Location, now time.Time) auditRow {
+func newAuditRow(e audit.AuditEntry, loc *time.Location, now time.Time) auditRow {
 	before, after := auditFields(e.Before), auditFields(e.After)
 	// A delete has only the fields from before it to name its object by.
 	named := after
@@ -172,7 +131,7 @@ func newAuditRow(e auditEntry, loc *time.Location, now time.Time) auditRow {
 		IP:        e.ActorIP,
 		What:      cmp.Or(auditActions[e.ObjectType][e.Action], e.Action),
 		Object:    e.ObjectID,
-		ObjectURL: auditPageURL(auditFilter{ObjectType: e.ObjectType, ObjectID: e.ObjectID}, 1),
+		ObjectURL: auditPageURL(audit.AuditFilter{ObjectType: e.ObjectType, ObjectID: e.ObjectID}, 1),
 		Details:   auditDetails(before, after),
 		// A row with no name of its own, such as a new password's, names an
 		// account by what it is called now.
@@ -181,7 +140,7 @@ func newAuditRow(e auditEntry, loc *time.Location, now time.Time) auditRow {
 	switch {
 	case row.name != "":
 		row.Object = row.name
-	case e.ObjectType == auditUser || e.ObjectType == auditSession:
+	case e.ObjectType == audit.AuditUser || e.ObjectType == audit.AuditSession:
 		// The words before it name the kind, but for an account they can
 		// end in "for", "to", "from", "by" or "as".
 		row.Object = "account " + e.ObjectID
@@ -189,8 +148,8 @@ func newAuditRow(e auditEntry, loc *time.Location, now time.Time) auditRow {
 	switch {
 	case e.ActorID != nil:
 		row.Who = cmp.Or(e.ActorEmail, "account "+strconv.FormatInt(*e.ActorID, 10))
-		row.WhoURL = auditPageURL(auditFilter{ActorID: e.ActorID}, 1)
-	case e.Action == auditSignInFail:
+		row.WhoURL = auditPageURL(audit.AuditFilter{ActorID: e.ActorID}, 1)
+	case e.Action == audit.AuditSignInFail:
 		// The server's own rows have no actor either, but the server never
 		// fails to sign in.
 		row.Who = "Unknown"
@@ -219,9 +178,9 @@ func auditFields(raw json.RawMessage) map[string]any {
 func auditObjectName(kind string, fields map[string]any) string {
 	var name string
 	switch kind {
-	case auditVehicle:
+	case audit.AuditVehicle:
 		name, _ = fields["label"].(string)
-	case auditUser, auditAPIKey:
+	case audit.AuditUser, audit.AuditAPIKey:
 		name, _ = fields["name"].(string)
 	}
 	return name
@@ -269,9 +228,9 @@ func auditValue(field string, fields map[string]any) (string, bool) {
 			return "Running", true
 		case field == "status" && v == "completed":
 			return "Ended", true
-		case field == "via" && v == auditViaAdmin:
+		case field == "via" && v == audit.AuditViaAdmin:
 			return "Admin site", true
-		case field == "via" && v == auditViaAPI:
+		case field == "via" && v == audit.AuditViaAPI:
 			return "API", true
 		}
 		return v, true
@@ -282,17 +241,17 @@ func auditValue(field string, fields map[string]any) (string, bool) {
 
 // auditHeadline is the Audit log page's headline for the filter f, naming
 // the object or account as the newest row shown does, when there is one.
-func auditHeadline(f auditFilter, rows []auditRow) string {
+func auditHeadline(f audit.AuditFilter, rows []auditRow) string {
 	switch {
 	case f.ObjectID != "":
 		history := "History of "
-		if f.ObjectType == auditSession {
+		if f.ObjectType == audit.AuditSession {
 			history = "Sign-ins for "
 		}
 		if len(rows) > 0 && rows[0].name != "" {
 			return history + rows[0].name
 		}
-		noun, _ := auditTypeNoun(f.ObjectType)
+		noun, _ := audit.AuditTypeNoun(f.ObjectType)
 		return history + noun + " " + f.ObjectID
 	case f.ActorID != nil:
 		who := "account " + strconv.FormatInt(*f.ActorID, 10)
@@ -300,7 +259,7 @@ func auditHeadline(f auditFilter, rows []auditRow) string {
 			who = rows[0].Who
 		}
 		return "What " + who + " did"
-	case f.ObjectType == auditSession:
+	case f.ObjectType == audit.AuditSession:
 		return "Who signed in"
 	}
 	return "Who changed what"
@@ -311,7 +270,7 @@ func auditHeadline(f auditFilter, rows []auditRow) string {
 // one account did by ?actor=.
 func (ui *adminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	filter, problem := parseAuditFilter(query)
+	filter, problem := audit.ParseAuditFilter(query)
 	if problem != "" {
 		http.Error(w, problem, http.StatusBadRequest)
 		return
@@ -347,13 +306,13 @@ func (ui *adminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 
 	// A chip shows every row about its kind of object, so it drops the
 	// object and actor filters.
-	chips := make([]statusLink, 0, len(auditObjectTypes)+1)
-	chips = append(chips, statusLink{Label: "All", URL: auditPageURL(auditFilter{}, 1), Current: filter.ObjectType == "" && filter.ActorID == nil})
-	for _, t := range auditObjectTypes {
+	chips := make([]statusLink, 0, len(audit.AuditObjectTypes)+1)
+	chips = append(chips, statusLink{Label: "All", URL: auditPageURL(audit.AuditFilter{}, 1), Current: filter.ObjectType == "" && filter.ActorID == nil})
+	for _, t := range audit.AuditObjectTypes {
 		chips = append(chips, statusLink{
-			Label:   t.label,
-			URL:     auditPageURL(auditFilter{ObjectType: t.kind}, 1),
-			Current: filter.ObjectType == t.kind && filter.ObjectID == "" && filter.ActorID == nil,
+			Label:   t.Label,
+			URL:     auditPageURL(audit.AuditFilter{ObjectType: t.Kind}, 1),
+			Current: filter.ObjectType == t.Kind && filter.ObjectID == "" && filter.ActorID == nil,
 		})
 	}
 

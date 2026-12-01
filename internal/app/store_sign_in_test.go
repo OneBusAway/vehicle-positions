@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -26,10 +28,10 @@ var signInStores = []struct {
 	signIn func(ctx context.Context, s *Store, user *model.User, hash string) (time.Time, error)
 }{
 	{"API", true, func(ctx context.Context, s *Store, user *model.User, hash string) (time.Time, error) {
-		return s.CreateRefreshToken(signingThrough(ctx, auditViaAPI), hash, user, time.Now().Add(time.Hour))
+		return s.CreateRefreshToken(signingThrough(ctx, audit.AuditViaAPI), hash, user, time.Now().Add(time.Hour))
 	}},
 	{"admin", false, func(ctx context.Context, s *Store, user *model.User, _ string) (time.Time, error) {
-		return s.RecordSignIn(signingThrough(ctx, auditViaAdmin), user)
+		return s.RecordSignIn(signingThrough(ctx, audit.AuditViaAdmin), user)
 	}},
 }
 
@@ -96,7 +98,7 @@ func TestStore_SignIn_AccountChangedMeanwhile(t *testing.T) {
 				assert.WithinRange(t, at, before, time.Now())
 				rows := auditRowsAfter(t, store, mark)
 				require.Len(t, rows, 1)
-				assert.Equal(t, auditSignIn, rows[0].Action)
+				assert.Equal(t, audit.AuditSignIn, rows[0].Action)
 				if way.keeps {
 					assert.Equal(t, 1, countRefreshRows(t, store, "aud-hash"))
 				}
@@ -303,7 +305,7 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 		// use sends it back, and returns the answer's code.
 		use func(h http.Handler, credential string) int
 	}{
-		{"API", auditViaAPI, func(h http.Handler, password string) *httptest.ResponseRecorder {
+		{"API", audit.AuditViaAPI, func(h http.Handler, password string) *httptest.ResponseRecorder {
 			return postLogin(h.ServeHTTP, "aud-ana@example.org", password)
 		}, func(t *testing.T, w *httptest.ResponseRecorder) string {
 			var tokens LoginResponse
@@ -316,7 +318,7 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			h.ServeHTTP(w, req)
 			return w.Code
 		}},
-		{"admin", auditViaAdmin, func(h http.Handler, password string) *httptest.ResponseRecorder {
+		{"admin", audit.AuditViaAdmin, func(h http.Handler, password string) *httptest.ResponseRecorder {
 			form := url.Values{"email": {"aud-ana@example.org"}, "password": {password}}
 			req := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -349,7 +351,7 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			t.Cleanup(limiter.Stop)
 			h, err := newHandler(racing, tracker, nil, limiter, limiter, nil, testSecret, testTTLs, time.Now(),
 				adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-				newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+				newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 			require.NoError(t, err)
 			racing.meanwhile = ownPasswordChange(t, store, ana.ID)
 			mark := lastAuditID(t, store)
@@ -362,7 +364,7 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			assert.Equal(t, []failedSignIn{{userID: ana.ID, ip: "192.0.2.1", via: way.via}}, noter.noted)
 			rows := auditRowsAfter(t, store, mark)
 			require.Len(t, rows, 1)
-			assert.Equal(t, auditPassword, rows[0].Action, "the change, and no sign-in")
+			assert.Equal(t, audit.AuditPassword, rows[0].Action, "the change, and no sign-in")
 			var kept, seen int
 			require.NoError(t, store.pool.QueryRow(ctx, "SELECT count(*) FROM refresh_tokens WHERE user_id = $1", ana.ID).Scan(&kept))
 			assert.Equal(t, 1, kept, "only the other phone's")
@@ -429,7 +431,7 @@ func TestSignIn_AccountChangedMeanwhile(t *testing.T) {
 			w := postLogin(handleLogin(users, tokens, noter, testSecret, testTTLs, nil, false), user.Email, sessionPassword)
 			assert.Equal(t, http.StatusUnauthorized, w.Code)
 			assert.JSONEq(t, `{"error":"invalid email or password"}`, w.Body.String())
-			assert.Equal(t, []failedSignIn{{userID: 9, ip: "192.0.2.1", via: auditViaAPI}}, noter.noted)
+			assert.Equal(t, []failedSignIn{{userID: 9, ip: "192.0.2.1", via: audit.AuditViaAPI}}, noter.noted)
 			assert.Empty(t, users.seen, "not a sign-in")
 		})
 		if role == model.RoleDriver {
@@ -443,7 +445,7 @@ func TestSignIn_AccountChangedMeanwhile(t *testing.T) {
 			assert.Equal(t, http.StatusUnauthorized, w.Code)
 			assert.Contains(t, w.Body.String(), "Invalid email or password.")
 			assert.Empty(t, w.Result().Cookies(), "no session")
-			assert.Equal(t, []failedSignIn{{userID: 9, ip: "203.0.113.5", via: auditViaAdmin}}, noter.noted)
+			assert.Equal(t, []failedSignIn{{userID: 9, ip: "203.0.113.5", via: audit.AuditViaAdmin}}, noter.noted)
 			assert.Empty(t, users.seen, "not a sign-in")
 		})
 	}

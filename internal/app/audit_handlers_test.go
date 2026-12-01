@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -21,7 +23,7 @@ import (
 
 // getAuditAPI sends GET /api/v1/admin/audit with query to the handler over
 // log, as role: the claims requireAuth would have put on the context.
-func getAuditAPI(t *testing.T, log AuditLogLister, role, query string) *httptest.ResponseRecorder {
+func getAuditAPI(t *testing.T, log audit.AuditLogLister, role, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/audit"+query, nil)
 	req = req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "9", "role": role}))
@@ -33,20 +35,20 @@ func getAuditAPI(t *testing.T, log AuditLogLister, role, query string) *httptest
 // auditAPIEntries is two rows as the store returns them: an admin's edit of
 // a vehicle, and an account the server created, which has no actor and no
 // before.
-func auditAPIEntries() []auditEntry {
+func auditAPIEntries() []audit.AuditEntry {
 	actor := int64(5)
 	nairobi := time.FixedZone("EAT", 3*60*60)
-	return []auditEntry{
+	return []audit.AuditEntry{
 		{
 			ID: 12, At: time.Date(2026, 11, 23, 11, 14, 3, 0, nairobi), ActorID: &actor,
 			ActorEmail: "ops@example.org", ActorIP: "203.0.113.24",
-			ObjectType: auditVehicle, ObjectID: "bus-1", Action: auditUpdate,
+			ObjectType: audit.AuditVehicle, ObjectID: "bus-1", Action: audit.AuditUpdate,
 			Before: json.RawMessage(`{"label": "Bus One", "active": true, "agency_tag": ""}`),
 			After:  json.RawMessage(`{"label": "Bus 1", "active": true, "agency_tag": ""}`),
 		},
 		{
 			ID: 11, At: time.Date(2026, 11, 23, 8, 0, 0, 0, time.UTC),
-			ObjectType: auditUser, ObjectID: "1", Action: auditCreate,
+			ObjectType: audit.AuditUser, ObjectID: "1", Action: audit.AuditCreate,
 			After:       json.RawMessage(`{"name": "Ops", "role": "admin", "email": "ops@example.org", "active": true}`),
 			AccountName: "Ops",
 		},
@@ -88,10 +90,10 @@ func TestListAuditEntries_Entries(t *testing.T) {
 // the object too, and after says which way in.
 func TestListAuditEntries_SignIn(t *testing.T) {
 	actor := int64(5)
-	log := &fakeAuditLog{entries: []auditEntry{{
+	log := &fakeAuditLog{entries: []audit.AuditEntry{{
 		ID: 13, At: time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC), ActorID: &actor,
 		ActorEmail: "ops@example.org", ActorIP: "203.0.113.24", AccountName: "Ops",
-		ObjectType: auditSession, ObjectID: "5", Action: auditSignIn, After: fieldsJSON(t, sessionAudit{Via: auditViaAPI}),
+		ObjectType: audit.AuditSession, ObjectID: "5", Action: audit.AuditSignIn, After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAPI}),
 	}}}
 
 	w := getAuditAPI(t, log, model.RoleAdmin, "?type=session")
@@ -142,16 +144,16 @@ func TestListAuditEntries_Filters(t *testing.T) {
 	tests := []struct {
 		name  string
 		query string
-		want  auditFilter
+		want  audit.AuditFilter
 	}{
-		{name: "none", query: "", want: auditFilter{Limit: httpx.DefaultListLimit + 1}},
-		{name: "one kind of object", query: "?type=api_key", want: auditFilter{ObjectType: auditAPIKey, Limit: httpx.DefaultListLimit + 1}},
-		{name: "the sign-ins", query: "?type=session", want: auditFilter{ObjectType: auditSession, Limit: httpx.DefaultListLimit + 1}},
-		{name: "one account's sign-ins", query: "?type=session&id=5", want: auditFilter{ObjectType: auditSession, ObjectID: "5", Limit: httpx.DefaultListLimit + 1}},
-		{name: "one object", query: "?type=vehicle&id=bus-1", want: auditFilter{ObjectType: auditVehicle, ObjectID: "bus-1", Limit: httpx.DefaultListLimit + 1}},
-		{name: "one admin", query: "?actor=7", want: auditFilter{ActorID: &actor, Limit: httpx.DefaultListLimit + 1}},
-		{name: "a page", query: "?limit=20&offset=40", want: auditFilter{Limit: 21, Offset: 40}},
-		{name: "the largest page", query: "?limit=200", want: auditFilter{Limit: httpx.MaxListLimit + 1}},
+		{name: "none", query: "", want: audit.AuditFilter{Limit: httpx.DefaultListLimit + 1}},
+		{name: "one kind of object", query: "?type=api_key", want: audit.AuditFilter{ObjectType: audit.AuditAPIKey, Limit: httpx.DefaultListLimit + 1}},
+		{name: "the sign-ins", query: "?type=session", want: audit.AuditFilter{ObjectType: audit.AuditSession, Limit: httpx.DefaultListLimit + 1}},
+		{name: "one account's sign-ins", query: "?type=session&id=5", want: audit.AuditFilter{ObjectType: audit.AuditSession, ObjectID: "5", Limit: httpx.DefaultListLimit + 1}},
+		{name: "one object", query: "?type=vehicle&id=bus-1", want: audit.AuditFilter{ObjectType: audit.AuditVehicle, ObjectID: "bus-1", Limit: httpx.DefaultListLimit + 1}},
+		{name: "one admin", query: "?actor=7", want: audit.AuditFilter{ActorID: &actor, Limit: httpx.DefaultListLimit + 1}},
+		{name: "a page", query: "?limit=20&offset=40", want: audit.AuditFilter{Limit: 21, Offset: 40}},
+		{name: "the largest page", query: "?limit=200", want: audit.AuditFilter{Limit: httpx.MaxListLimit + 1}},
 	}
 
 	for _, tt := range tests {
@@ -225,7 +227,7 @@ func TestListAuditEntries_EmptyLog(t *testing.T) {
 
 type failingAuditLog struct{}
 
-func (failingAuditLog) ListAuditEntries(context.Context, auditFilter) ([]auditEntry, error) {
+func (failingAuditLog) ListAuditEntries(context.Context, audit.AuditFilter) ([]audit.AuditEntry, error) {
 	return nil, errors.New("connection refused")
 }
 
@@ -288,7 +290,7 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	send := func(method, path, body, tok string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -321,7 +323,7 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	assert.Equal(t, "aud-api-ops@example.org", e.ActorEmail)
 	require.NotNil(t, e.ActorIP)
 	assert.Equal(t, "198.51.100.31", *e.ActorIP)
-	assert.Equal(t, auditCreate, e.Action)
+	assert.Equal(t, audit.AuditCreate, e.Action)
 	assert.Equal(t, "null", string(e.Before), "a create has no before")
 	assert.JSONEq(t, `{"label":"Read back","agency_tag":"","active":true}`, string(e.After))
 	assert.Equal(t, time.UTC, e.At.Location())

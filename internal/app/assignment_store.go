@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
@@ -119,9 +120,9 @@ func insertAssignment(ctx context.Context, q *db.Queries, userID int64, vehicleI
 	if err != nil {
 		return db.UserVehicle{}, classifyAssignmentError(err)
 	}
-	err = recordAudit(ctx, q, auditChange{
-		ObjectType: auditUser, ObjectID: strconv.FormatInt(userID, 10), Action: auditAssign,
-		After: assignmentAudit{VehicleID: vehicleID},
+	err = recordAudit(ctx, q, audit.AuditChange{
+		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(userID, 10), Action: audit.AuditAssign,
+		After: audit.AssignmentAudit{VehicleID: vehicleID},
 	})
 	if err != nil {
 		return db.UserVehicle{}, err
@@ -208,9 +209,9 @@ func unassignVehicle(ctx context.Context, q *db.Queries, userID int64, vehicleID
 		return fmt.Errorf("check active trip: %w", err)
 	}
 
-	return recordAudit(ctx, q, auditChange{
-		ObjectType: auditUser, ObjectID: strconv.FormatInt(userID, 10), Action: auditUnassign,
-		Before: assignmentAudit{VehicleID: vehicleID},
+	return recordAudit(ctx, q, audit.AuditChange{
+		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(userID, 10), Action: audit.AuditUnassign,
+		Before: audit.AssignmentAudit{VehicleID: vehicleID},
 	})
 }
 
@@ -247,9 +248,9 @@ func dropAssignments(ctx context.Context, q *db.Queries, userID int64) error {
 		return fmt.Errorf("check active trip: %w", err)
 	}
 	for _, vehicleID := range dropped {
-		err := recordAudit(ctx, q, auditChange{
-			ObjectType: auditUser, ObjectID: strconv.FormatInt(userID, 10), Action: auditUnassign,
-			Before: assignmentAudit{VehicleID: vehicleID},
+		err := recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(userID, 10), Action: audit.AuditUnassign,
+			Before: audit.AssignmentAudit{VehicleID: vehicleID},
 		})
 		if err != nil {
 			return err

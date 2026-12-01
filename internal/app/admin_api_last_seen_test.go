@@ -61,33 +61,6 @@ func TestHandleGetUser_LastSeenAt(t *testing.T) {
 	}
 }
 
-// TestHandleFeedHealth_VehiclesEachMinute: the health answer carries how many
-// vehicles had a live report accepted in each minute, as the Health page draws
-// it.
-func TestHandleFeedHealth_VehiclesEachMinute(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	h := newFeedHealth(clock.now)
-	sendReport(t, h, "/api/v1/locations", "bus-1", http.StatusCreated)
-	sendReport(t, h, "/api/v1/locations", "bus-1", http.StatusCreated)
-	clock.advance(time.Minute)
-	sendReport(t, h, "/api/v1/locations", "bus-1", http.StatusCreated)
-	sendReport(t, h, "/api/v1/locations", "bus-2", http.StatusCreated)
-
-	rec := httptest.NewRecorder()
-	handleFeedHealth(h).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var body struct {
-		Minutes []map[string]json.RawMessage `json:"minutes"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.Len(t, body.Minutes, healthWindowMinutes)
-	last := healthWindowMinutes - 1
-	assert.Equal(t, "0", string(body.Minutes[0]["vehicles"]), "a minute with no reports counts no vehicles")
-	assert.Equal(t, "1", string(body.Minutes[last-1]["vehicles"]), "a vehicle counts once in its minute")
-	assert.Equal(t, "2", string(body.Minutes[last]["vehicles"]))
-}
-
 // TestStore_UsersCarryLastSeen: every read of a user, and the user an edit
 // returns, carries last_seen_at in UTC, nil until the user signs in.
 func TestStore_UsersCarryLastSeen(t *testing.T) {

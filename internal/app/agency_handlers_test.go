@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,7 +80,7 @@ func TestAgencyRoute_Wiring(t *testing.T) {
 	require.NoError(t, err)
 	policyURL := testPolicyURL
 	ask := func(config *driverAppConfig, auth string) *httptest.ResponseRecorder {
-		mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, config, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+		mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, config, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/agency", nil)
 		if auth != "" {
 			req.Header.Set("Authorization", auth)

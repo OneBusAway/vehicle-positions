@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/migrations"
@@ -134,15 +136,15 @@ func TestStore_AuditLog_ViewerRole(t *testing.T) {
 	for i, want := range []struct {
 		id, action, before, after string
 	}{
-		{strconv.FormatInt(vic.ID, 10), auditCreate, "", `{"name":"Vic","email":"aud-vic@example.org","role":"viewer","active":true}`},
-		{ana, auditUpdate, `{"name":"Ana","email":"aud-ana@example.org","role":"driver","active":true}`, `{"name":"Ana","email":"aud-ana@example.org","role":"viewer","active":true}`},
-		{ana, auditUnassign, `{"vehicle_id":"aud-v"}`, ""},
-		{ana, auditUpdate, `{"name":"Ana","email":"aud-ana@example.org","role":"viewer","active":true}`, `{"name":"Ana","email":"aud-ana@example.org","role":"admin","active":true}`},
+		{strconv.FormatInt(vic.ID, 10), audit.AuditCreate, "", `{"name":"Vic","email":"aud-vic@example.org","role":"viewer","active":true}`},
+		{ana, audit.AuditUpdate, `{"name":"Ana","email":"aud-ana@example.org","role":"driver","active":true}`, `{"name":"Ana","email":"aud-ana@example.org","role":"viewer","active":true}`},
+		{ana, audit.AuditUnassign, `{"vehicle_id":"aud-v"}`, ""},
+		{ana, audit.AuditUpdate, `{"name":"Ana","email":"aud-ana@example.org","role":"viewer","active":true}`, `{"name":"Ana","email":"aud-ana@example.org","role":"admin","active":true}`},
 	} {
 		row := rows[i]
 		require.NotNil(t, row.ActorID)
 		assert.Equal(t, testAuditActor.UserID, *row.ActorID)
-		assert.Equal(t, auditUser, row.ObjectType)
+		assert.Equal(t, audit.AuditUser, row.ObjectType)
 		assert.Equal(t, want.id, row.ObjectID)
 		assert.Equal(t, want.action, row.Action)
 		for _, side := range []struct{ want, got string }{{want.before, row.Before}, {want.after, row.After}} {
@@ -154,7 +156,7 @@ func TestStore_AuditLog_ViewerRole(t *testing.T) {
 		}
 	}
 
-	entries, err := store.ListAuditEntries(context.Background(), auditFilter{ObjectType: auditUser, ObjectID: ana, Limit: 3})
+	entries, err := store.ListAuditEntries(context.Background(), audit.AuditFilter{ObjectType: audit.AuditUser, ObjectID: ana, Limit: 3})
 	require.NoError(t, err)
 	require.Len(t, entries, 3)
 	assert.Equal(t, []auditDetail{{Label: "Role", From: "Viewer", To: "Admin"}}, newAuditRow(entries[0], time.UTC, time.Now()).Details)
@@ -199,7 +201,7 @@ func TestViewer_ThroughTheServer(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	serve := func(req *http.Request) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -304,11 +306,11 @@ func TestStore_ChangeToViewer_DropsVehicles(t *testing.T) {
 			assert.Empty(t, assignedVehicles(t, store, fx.userID))
 			rows := auditRowsAfter(t, store, mark)
 			require.Len(t, rows, 3)
-			assert.Equal(t, auditUpdate, rows[0].Action)
+			assert.Equal(t, audit.AuditUpdate, rows[0].Action)
 			assert.JSONEq(t, `{"name":"Ana","email":"aud-ana@example.org","role":"viewer","active":true}`, rows[0].After)
 			dropped := make([]string, 0, 2)
 			for _, row := range rows[1:] {
-				assert.Equal(t, auditUnassign, row.Action)
+				assert.Equal(t, audit.AuditUnassign, row.Action)
 				assert.Equal(t, strconv.FormatInt(fx.userID, 10), row.ObjectID)
 				require.NotNil(t, row.ActorID)
 				assert.Equal(t, testAuditActor.UserID, *row.ActorID)
@@ -387,10 +389,10 @@ func TestStore_ChangeToViewer_PastTheListBound(t *testing.T) {
 		assert.Zero(t, assignments(t, fx.userID))
 		rows := auditRowsAfter(t, store, mark)
 		require.Equal(t, 1+len(all), len(rows), "the role change and an unassignment for each vehicle")
-		assert.Equal(t, auditUpdate, rows[0].Action)
+		assert.Equal(t, audit.AuditUpdate, rows[0].Action)
 		dropped := make([]string, 0, len(all))
 		for _, row := range rows[1:] {
-			require.Equal(t, auditUnassign, row.Action)
+			require.Equal(t, audit.AuditUnassign, row.Action)
 			var before struct {
 				VehicleID string `json:"vehicle_id"`
 			}

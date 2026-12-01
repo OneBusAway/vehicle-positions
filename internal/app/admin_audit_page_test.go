@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -20,16 +22,16 @@ import (
 // fakeAuditLog is an AuditLogLister over fixed entries that records the
 // filter it was asked for.
 type fakeAuditLog struct {
-	entries []auditEntry
-	asked   []auditFilter
+	entries []audit.AuditEntry
+	asked   []audit.AuditFilter
 }
 
-func (f *fakeAuditLog) ListAuditEntries(_ context.Context, filter auditFilter) ([]auditEntry, error) {
+func (f *fakeAuditLog) ListAuditEntries(_ context.Context, filter audit.AuditFilter) ([]audit.AuditEntry, error) {
 	f.asked = append(f.asked, filter)
 	return f.entries, nil
 }
 
-func newAuditMux(t *testing.T, log AuditLogLister) *http.ServeMux {
+func newAuditMux(t *testing.T, log audit.AuditLogLister) *http.ServeMux {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.auditLog = log
@@ -45,47 +47,15 @@ func fieldsJSON(t *testing.T, fields any) json.RawMessage {
 	return b
 }
 
-func TestWithAuditActor(t *testing.T) {
-	claims := jwt.MapClaims{"sub": "7", "email": "ops@example.org", "role": model.RoleAdmin}
-	tests := []struct {
-		name       string
-		trustProxy bool
-		wantIP     string
-	}{
-		{"the connection's address", false, "203.0.113.5"},
-		{"the last proxy hop when proxy headers are trusted", true, "198.51.100.2"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/admin/vehicles", nil)
-			req.RemoteAddr = "203.0.113.5:4100"
-			req.Header.Set("X-Forwarded-For", "198.51.100.1, 198.51.100.2")
-
-			got, err := withAuditActor(req, claims, tc.trustProxy)
-			require.NoError(t, err)
-
-			actor, ok := got.Context().Value(auditActorKey).(auditActor)
-			require.True(t, ok)
-			assert.Equal(t, auditActor{UserID: 7, Email: "ops@example.org", IP: tc.wantIP}, actor)
-		})
-	}
-
-	t.Run("a subject that is not a user id", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/admin/vehicles", nil)
-		_, err := withAuditActor(req, jwt.MapClaims{"sub": "ops", "role": model.RoleAdmin}, false)
-		require.ErrorContains(t, err, `token subject "ops" is not a user id`)
-	})
-}
-
 // actorRecorder is a handler that keeps the audit actor its request carried.
 type actorRecorder struct {
-	actor  auditActor
+	actor  audit.AuditActor
 	called bool
 }
 
 func (a *actorRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.called = true
-	a.actor, _ = r.Context().Value(auditActorKey).(auditActor)
+	a.actor, _ = r.Context().Value(audit.AuditActorKey).(audit.AuditActor)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -104,7 +74,7 @@ func TestRequireAdmin_NamesTheAuditActor(t *testing.T) {
 	requireAuth(testSecret, newFakeRevocations())(requireAdmin(true)(next)).ServeHTTP(w, req)
 
 	require.True(t, next.called)
-	assert.Equal(t, auditActor{UserID: 7, Email: "ops@example.org", IP: "198.51.100.9"}, next.actor)
+	assert.Equal(t, audit.AuditActor{UserID: 7, Email: "ops@example.org", IP: "198.51.100.9"}, next.actor)
 }
 
 // TestRequireAdmin_RefusesAnActorThatIsNoUser checks a request whose claims
@@ -135,7 +105,7 @@ func TestRequireAdminPage_NamesTheAuditActor(t *testing.T) {
 
 	require.True(t, next.called)
 	// httptest's requests come from 192.0.2.1.
-	assert.Equal(t, auditActor{UserID: 9, Email: "admin@test.com", IP: "192.0.2.1"}, next.actor)
+	assert.Equal(t, audit.AuditActor{UserID: 9, Email: "admin@test.com", IP: "192.0.2.1"}, next.actor)
 }
 
 func TestAuditDetails(t *testing.T) {
@@ -199,29 +169,29 @@ func TestAuditDetails(t *testing.T) {
 func TestAuditPage_Rows(t *testing.T) {
 	admin := int64(7)
 	at := time.Date(2026, 11, 20, 14, 5, 0, 0, time.UTC)
-	log := &fakeAuditLog{entries: []auditEntry{
+	log := &fakeAuditLog{entries: []audit.AuditEntry{
 		{
 			ID: 3, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
-			ObjectType: auditVehicle, ObjectID: "v-12", Action: auditUpdate,
-			Before: fieldsJSON(t, vehicleAudit{Label: "Old", AgencyTag: "north", Active: true}),
-			After:  fieldsJSON(t, vehicleAudit{Label: "Renamed", AgencyTag: "north", Active: true}),
+			ObjectType: audit.AuditVehicle, ObjectID: "v-12", Action: audit.AuditUpdate,
+			Before: fieldsJSON(t, audit.VehicleAudit{Label: "Old", AgencyTag: "north", Active: true}),
+			After:  fieldsJSON(t, audit.VehicleAudit{Label: "Renamed", AgencyTag: "north", Active: true}),
 		},
 		{
-			ID: 2, At: at, ObjectType: auditUser, ObjectID: "5", Action: auditCreate,
-			After: fieldsJSON(t, userAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
-		},
-		{
-			ID: 1, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
-			ObjectType: auditUser, ObjectID: "6", Action: auditPassword,
+			ID: 2, At: at, ObjectType: audit.AuditUser, ObjectID: "5", Action: audit.AuditCreate,
+			After: fieldsJSON(t, audit.UserAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
 		},
 		{
 			ID: 1, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
-			ObjectType: auditUser, ObjectID: "7", Action: auditPassword, AccountName: "Joseph Kamau",
+			ObjectType: audit.AuditUser, ObjectID: "6", Action: audit.AuditPassword,
+		},
+		{
+			ID: 1, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
+			ObjectType: audit.AuditUser, ObjectID: "7", Action: audit.AuditPassword, AccountName: "Joseph Kamau",
 		},
 		{
 			ID: 0, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
-			ObjectType: auditTrip, ObjectID: "12", Action: auditEnd,
-			Before: fieldsJSON(t, tripAudit{Status: "active"}), After: fieldsJSON(t, tripAudit{Status: "completed"}),
+			ObjectType: audit.AuditTrip, ObjectID: "12", Action: audit.AuditEnd,
+			Before: fieldsJSON(t, audit.TripAudit{Status: "active"}), After: fieldsJSON(t, audit.TripAudit{Status: "completed"}),
 		},
 	}}
 	body := getAdminPage(t, newAuditMux(t, log), "/admin/audit")
@@ -254,14 +224,14 @@ func TestAuditPage_Filters(t *testing.T) {
 		require.NotNil(t, got.ActorID)
 		assert.Equal(t, int64(7), *got.ActorID)
 		got.ActorID = nil
-		assert.Equal(t, auditFilter{ObjectType: auditVehicle, ObjectID: "v-12", Limit: adminPageSize + 1, Offset: adminPageSize}, got)
+		assert.Equal(t, audit.AuditFilter{ObjectType: audit.AuditVehicle, ObjectID: "v-12", Limit: adminPageSize + 1, Offset: adminPageSize}, got)
 	})
 
 	t.Run("unfiltered", func(t *testing.T) {
 		log := &fakeAuditLog{}
 		getAdminPage(t, newAuditMux(t, log), "/admin/audit")
 		require.Len(t, log.asked, 1)
-		assert.Equal(t, auditFilter{Limit: adminPageSize + 1}, log.asked[0])
+		assert.Equal(t, audit.AuditFilter{Limit: adminPageSize + 1}, log.asked[0])
 	})
 
 	for query, want := range map[string]string{
@@ -286,33 +256,33 @@ func TestAuditPage_Filters(t *testing.T) {
 // one object's history or one admin's changes.
 func TestAuditPage_HeadlineAndChips(t *testing.T) {
 	admin := int64(7)
-	vehicleRow := auditEntry{
+	vehicleRow := audit.AuditEntry{
 		ID: 1, At: time.Now(), ActorID: &admin, ActorEmail: "ops@example.org",
-		ObjectType: auditVehicle, ObjectID: "v-12", Action: auditDeactivate,
-		Before: fieldsJSON(t, vehicleAudit{Label: "Van 12", Active: true}),
-		After:  fieldsJSON(t, vehicleAudit{Label: "Van 12", Active: false}),
+		ObjectType: audit.AuditVehicle, ObjectID: "v-12", Action: audit.AuditDeactivate,
+		Before: fieldsJSON(t, audit.VehicleAudit{Label: "Van 12", Active: true}),
+		After:  fieldsJSON(t, audit.VehicleAudit{Label: "Van 12", Active: false}),
 	}
-	signInRow := auditEntry{
+	signInRow := audit.AuditEntry{
 		ID: 3, At: time.Now(), ActorID: &admin, ActorEmail: "ops@example.org", AccountName: "Ana Diaz",
-		ObjectType: auditSession, ObjectID: "7", Action: auditSignIn, After: fieldsJSON(t, sessionAudit{Via: auditViaAdmin}),
+		ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignIn, After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 	}
 	tests := []struct {
 		query    string
-		entries  []auditEntry
+		entries  []audit.AuditEntry
 		headline string
 		current  string
 	}{
-		{"", []auditEntry{vehicleRow}, "Who changed what", "All"},
-		{"?type=vehicle", []auditEntry{vehicleRow}, "Who changed what", "Vehicles"},
-		{"?type=vehicle&id=v-12", []auditEntry{vehicleRow}, "History of Van 12", ""},
+		{"", []audit.AuditEntry{vehicleRow}, "Who changed what", "All"},
+		{"?type=vehicle", []audit.AuditEntry{vehicleRow}, "Who changed what", "Vehicles"},
+		{"?type=vehicle&id=v-12", []audit.AuditEntry{vehicleRow}, "History of Van 12", ""},
 		{"?type=vehicle&id=v-99", nil, "History of vehicle v-99", ""},
-		{"?type=trip&id=12", []auditEntry{{ID: 2, At: time.Now(), ObjectType: auditTrip, ObjectID: "12", Action: auditEnd}}, "History of trip 12", ""},
-		{"?actor=7", []auditEntry{vehicleRow}, "What ops@example.org did", ""},
+		{"?type=trip&id=12", []audit.AuditEntry{{ID: 2, At: time.Now(), ObjectType: audit.AuditTrip, ObjectID: "12", Action: audit.AuditEnd}}, "History of trip 12", ""},
+		{"?actor=7", []audit.AuditEntry{vehicleRow}, "What ops@example.org did", ""},
 		{"?actor=8", nil, "What account 8 did", ""},
-		{"?type=session", []auditEntry{signInRow}, "Who signed in", "Sign-ins"},
-		{"?type=session&id=7", []auditEntry{signInRow}, "Sign-ins for Ana Diaz", ""},
+		{"?type=session", []audit.AuditEntry{signInRow}, "Who signed in", "Sign-ins"},
+		{"?type=session&id=7", []audit.AuditEntry{signInRow}, "Sign-ins for Ana Diaz", ""},
 		{"?type=session&id=9", nil, "Sign-ins for account 9", ""},
-		{"?type=session&actor=7", []auditEntry{signInRow}, "What ops@example.org did", ""},
+		{"?type=session&actor=7", []audit.AuditEntry{signInRow}, "What ops@example.org did", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.query, func(t *testing.T) {
@@ -340,9 +310,9 @@ func TestAuditPage_EmptyAndPaged(t *testing.T) {
 	})
 
 	t.Run("a full page", func(t *testing.T) {
-		entries := make([]auditEntry, adminPageSize+1)
+		entries := make([]audit.AuditEntry, adminPageSize+1)
 		for i := range entries {
-			entries[i] = auditEntry{ID: int64(100 - i), At: time.Now(), ObjectType: auditTrip, ObjectID: "1", Action: auditEnd}
+			entries[i] = audit.AuditEntry{ID: int64(100 - i), At: time.Now(), ObjectType: audit.AuditTrip, ObjectID: "1", Action: audit.AuditEnd}
 		}
 		body := getAdminPage(t, newAuditMux(t, &fakeAuditLog{entries: entries}), "/admin/audit?type=trip")
 		assert.Equal(t, adminPageSize, strings.Count(body, "Ended trip"), "one row past the page is read, not shown")
@@ -388,7 +358,7 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/vehicles", strings.NewReader(`{"id":"aud-api","label":"From the API"}`))
@@ -408,14 +378,14 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
 
 	actor := admin.ID
-	entries, err := store.ListAuditEntries(ctx, auditFilter{ActorID: &actor, Limit: 10})
+	entries, err := store.ListAuditEntries(ctx, audit.AuditFilter{ActorID: &actor, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
 	assert.Equal(t, []string{"aud-page 198.51.100.22", "aud-api 198.51.100.21"},
 		[]string{entries[0].ObjectID + " " + entries[0].ActorIP, entries[1].ObjectID + " " + entries[1].ActorIP})
 	for _, e := range entries {
 		assert.Equal(t, "aud-ops@example.org", e.ActorEmail)
-		assert.Equal(t, auditCreate, e.Action)
+		assert.Equal(t, audit.AuditCreate, e.Action)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/admin/audit?actor="+idText(admin.ID), nil)
@@ -447,7 +417,7 @@ func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	serve := func(method, path, form string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(form))
@@ -464,7 +434,7 @@ func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String(), "the email change left the session signed in")
 
 	actor := admin.ID
-	entries, err := store.ListAuditEntries(ctx, auditFilter{ActorID: &actor, Limit: 10})
+	entries, err := store.ListAuditEntries(ctx, audit.AuditFilter{ActorID: &actor, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
 	assert.Equal(t, []string{"aud-page", idText(admin.ID)}, []string{entries[0].ObjectID, entries[1].ObjectID})

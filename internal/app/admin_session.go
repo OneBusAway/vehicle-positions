@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
@@ -96,7 +97,7 @@ func revokeSessionCookie(r *http.Request, secret []byte, revoker TokenRevoker, t
 		slog.Warn("admin logout: unreadable exp claim", "sub", sub, "error", err)
 		return nil
 	}
-	ctx := withSessionActor(r, sessionUser(userID, claims), auditViaAdmin, trustProxy)
+	ctx := audit.WithSessionActor(r, audit.SessionUser(userID, claims), audit.AuditViaAdmin, trustProxy)
 	if err := revoker.RevokeToken(ctx, jti, userID, expiresAt.Time); err != nil {
 		return fmt.Errorf("revoke session token for sub %s: %w", sub, err)
 	}
@@ -170,7 +171,7 @@ func requireAdminPage(secret []byte, checker TokenChecker, trustProxy bool) func
 			}
 			// checkRevoked has already refused a token whose subject is not
 			// a user id, so this cannot fail for a session it let through.
-			withActor, err := withAuditActor(r.WithContext(contextWithClaims(r.Context(), claims)), claims, trustProxy)
+			withActor, err := audit.WithAuditActor(r.WithContext(contextWithClaims(r.Context(), claims)), claims, trustProxy)
 			if err != nil {
 				slog.Warn("admin session: no actor for the audit log", "error", err, "path", r.URL.Path)
 				http.Redirect(w, r, loginURL(r), http.StatusSeeOther)

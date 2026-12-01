@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -27,7 +29,7 @@ type fakePasswordChanger struct {
 	getErr    error
 	changeErr error
 	changes   []passwordChange
-	actors    []auditActor
+	actors    []audit.AuditActor
 }
 
 func newFakePasswordChanger(t *testing.T) *fakePasswordChanger {
@@ -43,7 +45,7 @@ func (f *fakePasswordChanger) GetUserCredentials(context.Context, int64) (string
 
 func (f *fakePasswordChanger) ChangeOwnPassword(ctx context.Context, change passwordChange) error {
 	f.changes = append(f.changes, change)
-	actor, _ := ctx.Value(auditActorKey).(auditActor)
+	actor, _ := ctx.Value(audit.AuditActorKey).(audit.AuditActor)
 	f.actors = append(f.actors, actor)
 	return f.changeErr
 }
@@ -71,7 +73,7 @@ func TestHandleChangePassword(t *testing.T) {
 	assert.Empty(t, w.Body.String())
 	require.Len(t, store.changes, 1)
 	assert.Equal(t, passwordChange{UserID: 42, CheckedHash: store.hash, NewPassword: "new password", KeepTokenHash: hashRefreshToken("r1")}, store.changes[0])
-	assert.Equal(t, auditActor{UserID: 42, Email: "ana@test.com", IP: "203.0.113.9"}, store.actors[0])
+	assert.Equal(t, audit.AuditActor{UserID: 42, Email: "ana@test.com", IP: "203.0.113.9"}, store.actors[0])
 }
 
 func TestHandleChangePassword_Refuses(t *testing.T) {
@@ -189,7 +191,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, newLimiter(), newLimiter(), refreshLimiter, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	logs := captureLogs(t)
 	send := func(method, path, access, body string) *httptest.ResponseRecorder {
@@ -269,7 +271,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, storedAuditRow{
 		ActorID: &ana.ID, ActorEmail: "aud-ana@example.org", ActorIP: "198.51.100.40",
-		ObjectType: auditUser, ObjectID: strconv.FormatInt(ana.ID, 10), Action: auditPassword,
+		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(ana.ID, 10), Action: audit.AuditPassword,
 	}, rows[0])
 	for _, secret := range []string{"old password", "new password", "not it", first.refresh} {
 		assert.NotContains(t, logs.String(), secret)
@@ -381,7 +383,7 @@ func TestStore_ChangeOwnPassword_OrdersRefreshes(t *testing.T) {
 // TestDriverPasswordRoute_Wiring: a viewer, as everywhere in the driver API, is
 // refused, and so is a rider.
 func TestDriverPasswordRoute_Wiring(t *testing.T) {
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 	riderToken, err := generateRiderJWT("rider-1", testSecret, time.Hour)
 	require.NoError(t, err)
 	viewerToken, err := generateJWT(&model.User{ID: 3, Email: "v@test.com", Role: model.RoleViewer}, testSecret, defaultAccessTokenTTL)

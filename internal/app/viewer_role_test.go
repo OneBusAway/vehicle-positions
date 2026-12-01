@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -43,7 +45,7 @@ func TestRequireAdmin_Viewer(t *testing.T) {
 				require.NotNil(t, reached)
 				claims, _ := reached.Context().Value(claimsKey).(jwt.MapClaims)
 				assert.Equal(t, model.RoleViewer, claims["role"])
-				actor, ok := reached.Context().Value(auditActorKey).(auditActor)
+				actor, ok := reached.Context().Value(audit.AuditActorKey).(audit.AuditActor)
 				require.True(t, ok)
 				assert.Equal(t, int64(7), actor.UserID)
 				return
@@ -232,11 +234,11 @@ func (s *viewerPagesStore) ListAPIKeysPage(_ context.Context, _, _ int) ([]model
 // not show.
 const viewerPagesIP = "203.0.113.24"
 
-func (s *viewerPagesStore) ListAuditEntries(_ context.Context, _ auditFilter) ([]auditEntry, error) {
+func (s *viewerPagesStore) ListAuditEntries(_ context.Context, _ audit.AuditFilter) ([]audit.AuditEntry, error) {
 	actor := int64(5)
-	return []auditEntry{{
+	return []audit.AuditEntry{{
 		ID: 1, At: time.Now(), ActorID: &actor, ActorEmail: "ops@example.org", ActorIP: viewerPagesIP,
-		ObjectType: auditVehicle, ObjectID: "bus-1", Action: auditUpdate,
+		ObjectType: audit.AuditVehicle, ObjectID: "bus-1", Action: audit.AuditUpdate,
 		Before: json.RawMessage(`{"label":"Bus One","agency_tag":"","active":true}`),
 		After:  json.RawMessage(`{"label":"Bus 1","agency_tag":"","active":true}`),
 	}}, nil
@@ -258,7 +260,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	store := &viewerPagesStore{}
 	h, err := newHandler(store, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	return h
 }

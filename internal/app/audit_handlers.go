@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
@@ -38,17 +39,17 @@ type auditListResponse struct {
 
 // handleListAuditEntries returns one page of the audit log, newest first,
 // bounded by the limit/offset query params and narrowed by the Audit log
-// page's filters, which parseAuditFilter reads for both. It fetches limit+1
+// page's filters, which audit.ParseAuditFilter reads for both. It fetches limit+1
 // rows from the store to detect has_more without a separate count query, as
 // handleListUsers does.
-func handleListAuditEntries(store AuditLogLister) http.HandlerFunc {
+func handleListAuditEntries(store audit.AuditLogLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
 			return
 		}
 
-		filter, problem := parseAuditFilter(r.URL.Query())
+		filter, problem := audit.ParseAuditFilter(r.URL.Query())
 		if problem != "" {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": problem})
 			return

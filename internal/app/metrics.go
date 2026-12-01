@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -141,19 +142,19 @@ func requireMetricsTokenWith(token string, trustProxy bool, refusals *metricsRef
 // handleMetrics serves the counts the Health page shows, the schedule the
 // Overview names and the open alerts, in the Prometheus text format. It is
 // written by hand: the format is a few lines of text, and the counts already
-// live in feedHealth, so the Prometheus client library would only add a
+// live in feedhealth.FeedHealth, so the Prometheus client library would only add a
 // dependency and a second registry to keep in step with the first.
 //
 // Only counts go out, under fixed labels and the build's Go version and
 // commit. The GTFS source URL is left out, since an agency's feed URL can
 // carry its API key. Working out the alerts reads the active and recent trips,
 // the same two queries the Alerts page makes each time it reloads.
-func handleMetrics(catalog *gtfsCatalog, alerts *alertWatcher, health *feedHealth) http.HandlerFunc {
+func handleMetrics(catalog *gtfsCatalog, alerts *alertWatcher, health *feedhealth.FeedHealth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var out bytes.Buffer
-		snap := health.snapshot()
+		snap := health.Snapshot()
 
-		reports := func(p healthPeriod) []metricSample {
+		reports := func(p feedhealth.HealthPeriod) []metricSample {
 			return []metricSample{
 				{metricLabel("outcome", "accepted"), p.Reports.Accepted},
 				{metricLabel("outcome", "invalid"), p.Reports.Invalid},
@@ -162,7 +163,7 @@ func handleMetrics(catalog *gtfsCatalog, alerts *alertWatcher, health *feedHealt
 				{metricLabel("outcome", "server_error"), p.Reports.ServerError},
 			}
 		}
-		fetches := func(p healthPeriod) []metricSample {
+		fetches := func(p feedhealth.HealthPeriod) []metricSample {
 			return []metricSample{
 				{metricLabel("outcome", "served"), p.Feed.Served},
 				{metricLabel("outcome", "refused"), p.Feed.Refused},
@@ -180,7 +181,7 @@ func handleMetrics(catalog *gtfsCatalog, alerts *alertWatcher, health *feedHealt
 			"Fetches of the GTFS-RT feed over the last hour, by outcome, as the Health page counts them.", fetches(snap.LastHour)...)
 		writeMetric(&out, "vehicle_positions_vehicles_reporting", "gauge",
 			"Vehicles with a live report accepted in the last full minute, the Health page's Vehicles reporting tile.",
-			metricSample{value: uint64(newHealthSummary(snap).Vehicles)})
+			metricSample{value: uint64(feedhealth.NewHealthSummary(snap).Vehicles)})
 
 		if ix := scheduleOf(catalog); ix != nil {
 			stats := ix.Stats()
