@@ -1,11 +1,12 @@
 package main
 
 import (
-	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 )
 
 // clientIP extracts the caller's IP. With trustProxy (TRUST_PROXY_HEADERS=true)

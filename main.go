@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,6 +15,7 @@ import (
 	// ships no zoneinfo, so the database is compiled in.
 	_ "time/tzdata"
 
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/rider"
 )
 

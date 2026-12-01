@@ -3,12 +3,12 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"html/template"
 	"log/slog"
 	"net/http"
 	"path"
 
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 

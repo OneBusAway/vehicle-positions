@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 )
 
 // auditLogPruneInterval is how often the audit log is swept: hourly, as

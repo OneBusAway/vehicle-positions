@@ -6,11 +6,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"io"
 	"log/slog"
 	"os"
 	"strings"
+
+	"github.com/OneBusAway/vehicle-positions/internal/config"
 )
 
 // resetAdminStore is what reset-admin needs from the store.
