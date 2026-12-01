@@ -7,10 +7,10 @@ RUN go mod download
 COPY migrations ./migrations
 COPY internal ./internal
 COPY web ./web
-COPY *.go ./
+COPY cmd/server ./cmd/server
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /vehicle-positions .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /vehicle-positions ./cmd/server
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates

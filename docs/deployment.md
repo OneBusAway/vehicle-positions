@@ -365,7 +365,7 @@ Docker.
 ```bash
 git clone https://github.com/OneBusAway/vehicle-positions.git
 cd vehicle-positions
-CGO_ENABLED=0 go build -o vehicle-positions .
+CGO_ENABLED=0 go build -o vehicle-positions ./cmd/server
 sudo install -o root -g root -m 0755 vehicle-positions /usr/local/bin/vehicle-positions
 ls -l /usr/local/bin/vehicle-positions
 ```
@@ -950,7 +950,7 @@ systemd:
 
 ```bash
 cd /path/to/checkout && git pull
-CGO_ENABLED=0 go build -o vehicle-positions .
+CGO_ENABLED=0 go build -o vehicle-positions ./cmd/server
 sudo install -o root -g root -m 0755 vehicle-positions /usr/local/bin/vehicle-positions
 sudo systemctl restart vehicle-positions
 sudo journalctl -u vehicle-positions -n 50

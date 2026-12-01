@@ -232,6 +232,8 @@ graph TD
 
 ### 4.2 Core System Components
 
+The server's code is the `app` package in `internal/app/`, and the files named in this section are there. `cmd/server/main.go` is the entry point and only calls `app.Main`.
+
 #### 4.2.1 `main.go` — Entry Point & Wiring
 
 Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENESS_THRESHOLD`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `IDLE_TIMEOUT`). Initialises the Store, runs migrations, creates the Tracker, seeds the tracker from the database using `GetRecentLocations` with `time.Now().Add(-maxAge)`, reinserts each seeded row through `tracker.Update()`, registers HTTP routes on stdlib's `ServeMux`, and starts the server. Handles graceful shutdown via `signal.NotifyContext` for `SIGINT` and `SIGTERM`, then calls `srv.Shutdown()` with a 10-second timeout.
@@ -549,7 +551,7 @@ spec is
 
 The verification engine lives in its own package, `internal/rider/`, which imports no
 HTTP handler and no database driver: it is a pure function of a GTFS schedule
-and a stream of points. `package main` owns everything that touches the network
+and a stream of points. `internal/app` owns everything that touches the network
 or the database.
 
 | Piece | Where | Responsibility |
