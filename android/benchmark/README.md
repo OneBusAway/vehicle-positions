@@ -42,7 +42,7 @@ The commands use their own ports, so they don't collide with anything already on
 1. Build the server for the container (Linux, your Mac's architecture) and start it with its own database:
 
    ```sh
-   mkdir -p /tmp/vt-bench && GOOS=linux CGO_ENABLED=0 go build -o /tmp/vt-bench/server . && \
+   mkdir -p /tmp/vt-bench && GOOS=linux CGO_ENABLED=0 go build -o /tmp/vt-bench/server ./cmd/server && \
      cp android/benchmark/fixture/bench-gtfs.zip /tmp/vt-bench/
    export JWT_SECRET=$(openssl rand -hex 32) ADMIN_BOOTSTRAP_EMAIL=admin@bench.test ADMIN_BOOTSTRAP_PASSWORD=$(openssl rand -hex 12)
    docker network create vt-bench

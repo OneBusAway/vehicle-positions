@@ -70,7 +70,7 @@ export ADMIN_BOOTSTRAP_EMAIL=admin@test.com
 export ADMIN_BOOTSTRAP_PASSWORD=password123
 export BASE=http://localhost:$PORT
 
-go run . > /tmp/vt-server.log 2>&1 &
+go run ./cmd/server > /tmp/vt-server.log 2>&1 &
 curl -s $BASE/health
 # {"status":"ok"}
 ```
@@ -667,7 +667,7 @@ watches the app keep reporting without the driver doing anything.
    ```bash
    kill $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t)
    export JWT_SECRET=$(openssl rand -hex 32) ACCESS_TOKEN_TTL=2m
-   go run . > /tmp/vt-server.log 2>&1 &
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
 2. Watch the reports and the refreshes for about ten minutes:
@@ -1109,7 +1109,7 @@ immediate: no migration runs and nothing listens on `$PORT`.
    ```bash
    kill $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t)
    unset GTFS_STATIC_URL
-   go run . > /tmp/vt-server-noschedule.log 2>&1; echo "exit $?"
+   go run ./cmd/server > /tmp/vt-server-noschedule.log 2>&1; echo "exit $?"
    # exit 1
    cat /tmp/vt-server-noschedule.log
    # {"time":"...","level":"ERROR","msg":"refusing to start: drivers pick their route and run from a GTFS schedule, and none is configured","error":"GTFS_STATIC_URL must be set to a GTFS static zip, as an http(s):// URL or a local file path"}
@@ -1134,7 +1134,7 @@ catalog (a build from before the schedule was required) can produce it.
 
    ```bash
    export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
-   go run . > /tmp/vt-server.log 2>&1 &
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
    The vehicle list loads again, and from there **Choose a route** lists

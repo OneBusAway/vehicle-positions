@@ -79,7 +79,7 @@ down:
 	docker compose down
 
 run:
-	go run .
+	go run ./cmd/server
 
 # Checks a running server on PORT end to end, printing OK per step. Needs only
 # curl and go (no jq). The location is posted by the simulator, which sets up

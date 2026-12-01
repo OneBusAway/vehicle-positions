@@ -269,7 +269,7 @@ Notes:
 - most tests are unit tests and run without external services
 - DB integration tests, in `store_test.go` and many other `_test.go` files, require `DATABASE_URL` and are skipped when it is not set; on CI (`CI=true`) they fail instead, so they cannot pass without running
 - the `TestMigration_*UpAndDown` tests each create and drop a database of their own, so the `DATABASE_URL` login needs the `CREATEDB` privilege (the docker compose `postgres` user is a superuser, so it has it); without it they fail with `permission denied to create database` rather than skip
-- `TestLiveMap_InABrowser` drives the admin's live map in a real browser, headless, and is skipped unless `VP_BROWSER_TESTS=1`: `VP_BROWSER_TESTS=1 go test -run InABrowser .`. It starts `CHROME_BIN` when that is set, or else the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` on the `PATH`, or Chrome where it installs itself on a Mac. CI does not set `VP_BROWSER_TESTS`, so the test does not run there, though GitHub's Ubuntu runners do set `CHROME_BIN`
+- `TestLiveMap_InABrowser` drives the admin's live map in a real browser, headless, and is skipped unless `VP_BROWSER_TESTS=1`: `VP_BROWSER_TESTS=1 go test -run InABrowser ./internal/app`. It starts `CHROME_BIN` when that is set, or else the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` on the `PATH`, or Chrome where it installs itself on a Mac. CI does not set `VP_BROWSER_TESTS`, so the test does not run there, though GitHub's Ubuntu runners do set `CHROME_BIN`
 
 ## Validating the Feed with gtfs-realtime-validator
 
@@ -294,7 +294,7 @@ need JDK 17, Maven and `jq`; no database or Docker.
    `gtfs.zip`. The directory must be empty or not exist:
 
    ```bash
-   FEED_SNAPSHOT_DIR=/tmp/feed-snapshots go test -run '^TestWriteFeedSnapshots$' -count=1 .
+   FEED_SNAPSHOT_DIR=/tmp/feed-snapshots go test -run '^TestWriteFeedSnapshots$' -count=1 ./internal/app
    ```
 
 2. Build the validator's batch jar. It has no release to download, so CI
@@ -458,7 +458,7 @@ export RIDER_MODE_ENABLED=true GTFS_STATIC_URL=internal/rider/testdata/fixture.z
 export RIDER_SCHEDULE_EARLY=24h RIDER_SCHEDULE_LATE=24h
 export STALENESS_THRESHOLD=30s
 docker compose up -d db
-go run .
+go run ./cmd/server
 ```
 
 ### 2. Drive a trusted vehicle down T1

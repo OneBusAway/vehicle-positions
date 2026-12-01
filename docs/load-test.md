@@ -105,7 +105,7 @@ your machine's CPU, which is what Docker runs. Port 8086 is only an example.
 
 ```bash
 OUT=$(mktemp -d)
-CGO_ENABLED=0 GOOS=linux go build -o "$OUT/vehicle-positions" .
+CGO_ENABLED=0 GOOS=linux go build -o "$OUT/vehicle-positions" ./cmd/server
 CGO_ENABLED=0 GOOS=linux go build -o "$OUT/simulator" ./cmd/simulator
 PASSWORD=$(openssl rand -hex 16)
 
