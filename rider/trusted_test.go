@@ -213,3 +213,120 @@ func TestTrustedFeed_StartPollsUntilCancelled(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// onTrip is a feed entity for vehicle on a trip; "" is an entity that names no
+// vehicle.
+func onTrip(entity, vehicle, tripID, startDate string, ts time.Time) *gtfsrt.FeedEntity {
+	e := vpEntity(entity, tripID, startDate, 47.60, -122.33, ts)
+	e.Vehicle.Vehicle = nil
+	if vehicle != "" {
+		e.Vehicle.Vehicle = &gtfsrt.VehicleDescriptor{Id: proto.String(vehicle)}
+	}
+	return e
+}
+
+// TestTrustedFeed_SeveralVehiclesOnATrip: on a route run by headway every
+// vehicle out reports the one trip id, and the feed kept only the last of them
+// it decoded, so a rider aboard another was checked against the wrong vehicle.
+// A trip a feed has two or more fresh vehicles on gives none to check against
+// and still counts as covered.
+func TestTrustedFeed_SeveralVehiclesOnATrip(t *testing.T) {
+	now := time.Now()
+	stale := now.Add(-10 * time.Minute)
+	const day, nextDay = "20260902", "20260903"
+	type feed = []*gtfsrt.FeedEntity
+
+	tests := []struct {
+		name        string
+		feeds       []feed // in the order they are configured
+		wantVehicle string // "" when Lookup gives none
+		wantAt      time.Time
+		wantCovers  bool
+		wantCounted int // the vehicles Health counts, over every feed
+	}{
+		{
+			name:       "two vehicles on the trip",
+			feeds:      []feed{{onTrip("1", "a", "T1", day, now), onTrip("2", "b", "T1", day, now)}},
+			wantCovers: true, wantCounted: 2,
+		},
+		{
+			name:        "one of the two gone stale",
+			feeds:       []feed{{onTrip("1", "a", "T1", day, now), onTrip("2", "b", "T1", day, stale)}},
+			wantVehicle: "a", wantCovers: true, wantCounted: 2,
+		},
+		{
+			name:        "both gone stale",
+			feeds:       []feed{{onTrip("1", "a", "T1", day, stale), onTrip("2", "b", "T1", day, stale)}},
+			wantCounted: 2,
+		},
+		{
+			name:        "the same vehicle twice is one vehicle, as it is later in the feed",
+			feeds:       []feed{{onTrip("1", "a", "T1", day, now.Add(-time.Minute)), onTrip("2", "a", "T1", day, now.Add(-30*time.Second))}},
+			wantVehicle: "a", wantAt: now.Add(-30 * time.Second), wantCovers: true, wantCounted: 1,
+		},
+		{
+			name:       "two entities that name no vehicle",
+			feeds:      []feed{{onTrip("1", "", "T1", day, now), onTrip("2", "", "T1", day, now)}},
+			wantCovers: true, wantCounted: 2,
+		},
+		{
+			name:       "one that names its vehicle and one that does not",
+			feeds:      []feed{{onTrip("1", "a", "T1", day, now), onTrip("2", "", "T1", day, now)}},
+			wantCovers: true, wantCounted: 2,
+		},
+		{
+			name:       "two on the dated trip are not passed over for one without a date",
+			feeds:      []feed{{onTrip("1", "a", "T1", day, now), onTrip("2", "b", "T1", day, now), onTrip("3", "c", "T1", "", now)}},
+			wantCovers: true, wantCounted: 3,
+		},
+		{
+			name:       "two on the trip without a date",
+			feeds:      []feed{{onTrip("1", "a", "T1", "", now), onTrip("2", "b", "T1", "", now)}},
+			wantCovers: true, wantCounted: 2,
+		},
+		{
+			name:        "the trip on another date and another trip are not this trip's vehicles",
+			feeds:       []feed{{onTrip("1", "a", "T1", day, now), onTrip("2", "b", "T1", nextDay, now), onTrip("3", "c", "T2", day, now)}},
+			wantVehicle: "a", wantCovers: true, wantCounted: 3,
+		},
+		{
+			name:        "two feeds with a vehicle each: the later configured feed's, as before",
+			feeds:       []feed{{onTrip("1", "a", "T1", day, now)}, {onTrip("1", "b", "T1", day, now)}},
+			wantVehicle: "b", wantCovers: true, wantCounted: 2,
+		},
+		{
+			name:       "an earlier feed with two and a later feed with one",
+			feeds:      []feed{{onTrip("1", "a", "T1", day, now), onTrip("2", "b", "T1", day, now)}, {onTrip("1", "c", "T1", day, now)}},
+			wantCovers: true, wantCounted: 3,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var urls []string
+			for _, entities := range tc.feeds {
+				body := feedBytes(t, entities...)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+				defer srv.Close()
+				urls = append(urls, srv.URL)
+			}
+			f := NewTrustedFeed(urls, http.DefaultClient, 5*time.Minute)
+			f.Poll(context.Background())
+
+			key := TripKey{TripID: "T1", StartDate: day}
+			v, ok := f.Lookup(key, now)
+			assert.Equal(t, tc.wantVehicle != "", ok)
+			assert.Equal(t, tc.wantVehicle, v.VehicleID)
+			if !tc.wantAt.IsZero() {
+				assert.Equal(t, tc.wantAt.Unix(), v.Timestamp.Unix())
+			}
+			assert.Equal(t, tc.wantCovers, f.Covers(key, now))
+
+			counted := 0
+			for _, h := range f.Health() {
+				require.Empty(t, h.LastError)
+				counted += h.Entities
+			}
+			assert.Equal(t, tc.wantCounted, counted)
+		})
+	}
+}

@@ -169,7 +169,7 @@ Riders are verified against the schedule in [GTFS schedule](#gtfs-schedule).
 | Variable | Default | Purpose |
 |---|---|---|
 | `RIDER_MODE_ENABLED` | `false` | Enable the rider routes, verification engine and feed merge. |
-| `TRUSTED_GTFS_RT_URLS` | empty | Comma-separated external VehiclePositions feeds used to corroborate riders. This server's own driver-reported positions count as a trusted source only when the driver entered the GTFS trip id (matching is by trip id, so a route-only driver report doesn't corroborate); with no external feed, a trip no driver is reporting that way has corroboration `unavailable`. |
+| `TRUSTED_GTFS_RT_URLS` | empty | Comma-separated external VehiclePositions feeds used to corroborate riders. This server's own driver-reported positions count as a trusted source only when the driver entered the GTFS trip id (matching is by trip id, so a route-only driver report doesn't corroborate); with no external feed, a trip no driver is reporting that way has corroboration `unavailable`. A trip with two or more vehicles on it at once, in a feed or among this server's drivers, as on a route run by headway, also has corroboration `unavailable`: it isn't known which vehicle the rider is on, so the rider is checked against none. The trip still counts as covered, so no rider estimate is published for it. |
 | `TRUSTED_FEED_POLL` | `30s` | Poll interval for those feeds. |
 | `TRUSTED_FEED_MAX_AGE` | `5m` | Trusted entities older than this are dropped. |
 | `RIDER_JWT_TTL` | `8760h` | Lifetime of an anonymous rider token (one year). |
