@@ -165,7 +165,7 @@ func TestNewOverviewView(t *testing.T) {
 	assert.Equal(t, "/admin/reports?date=2026-09-02&route_id=R1", r1.URL)
 	assert.Equal(t, 2, r1.OnTrip)
 	assert.Equal(t, 1, r1.Reporting)
-	assert.Equal(t, "88%", r1.OnTime)
+	assert.Equal(t, "86%", r1.OnTime, "86 of the 100 stops judged, as the tile says")
 	assert.Equal(t, []string{"0.0", "50.0", "100.0"}, r1.Stops, "T1's three stops along its shape")
 	assert.Equal(t, []overviewVehicle{{ID: "bus-1", Label: "Bus 1", Left: "25.0"}}, r1.Vehicles, "bus-2 is gone from the tracker, so it is counted and not drawn")
 
@@ -436,4 +436,27 @@ func TestDashboardPage_Errors(t *testing.T) {
 		ui.rider = fakeRiderPageSource{err: errors.New("database down")}
 		assert.Equal(t, http.StatusInternalServerError, requestAdminPage(t, mux, "/admin/dashboard").Code)
 	})
+}
+
+// TestNewOverviewView_RouteShareIsTheTiles: a route's "on time today" on the
+// Overview is the share the On time today tile and the route's day on
+// Analytics give for the same stops. With one route running, 5 of its 11
+// stops on time, all of them read 45%: the route's OnTimePercent is 45.5,
+// rounded to a tenth already, and must not be rounded up again to 46.
+func TestNewOverviewView_RouteShareIsTheTiles(t *testing.T) {
+	in := overviewTestInput(t, reportFixtureIndex(t))
+	route := routeReport{RouteID: "R1", StopsOnTime: 5, StopsLate: 6, OnTimePercent: percent(5, 11)}
+	in.today = &serviceReport{Date: "2026-09-02", Routes: []routeReport{route}}
+
+	v := newOverviewView(in)
+
+	require.NotEmpty(t, v.Routes)
+	require.Equal(t, "R1", v.Routes[0].Route.ID)
+	assert.Equal(t, 45, v.OnTime.Percent, "the tile")
+	assert.Equal(t, 45, routeCounts(route).split().Percent, "the route's day on Analytics")
+	assert.Equal(t, "45%", v.Routes[0].OnTime, "the route's row")
+
+	in.today.Routes[0] = routeReport{RouteID: "R1"}
+	v = newOverviewView(in)
+	assert.Empty(t, v.Routes[0].OnTime, "no stop judged yet, so no share")
 }
