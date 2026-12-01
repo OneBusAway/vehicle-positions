@@ -245,6 +245,44 @@ func TestImportConfirm_PrintAllSheets(t *testing.T) {
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 }
 
+// TestImportConfirm_NoSheetForADeactivatedDriver: an import may rename a
+// deactivated driver or give them a vehicle, and leaves them deactivated. They
+// cannot sign in to the app, so the result neither links their setup sheet,
+// which the Driver setup page would answer with a 404, nor prints them one
+// telling them to sign in.
+func TestImportConfirm_NoSheetForADeactivatedDriver(t *testing.T) {
+	imp := &fakeImporter{imported: []importOutcome{
+		{Status: importNew, UserID: 7, Password: "k7mq-x4tr-9whp"},
+		{Status: importUpdate, Changes: []string{"name was Old Name"}, Note: "stays deactivated", Deactivated: true, UserID: 8},
+	}}
+	ui := newImportTestUI(t, imp)
+	users := newFakeUserStore(
+		UserResponse{ID: 7, Name: "Ana", Email: "ana@example.org", Role: roleDriver, Active: true},
+		UserResponse{ID: 8, Name: "Gone Driver", Email: "gone@example.org", Role: roleDriver, Active: false},
+	)
+	wireFakeUserStore(ui, users, newFakeAssignmentStore())
+	ui.userPager = filteringUserStore{users}
+
+	file := driversHeader + "ana@example.org,Ana,\ngone@example.org,Gone Driver,\n"
+	w := confirmImport(t, ui, "drivers", signedForm("drivers", file, time.Now()))
+	require.Equal(t, http.StatusOK, w.Code, pageText(w))
+	body := w.Body.String()
+	assert.Contains(t, body, "stays deactivated", "the result still says what the import did to the account")
+
+	links := regexp.MustCompile(`href="/admin/driver-setup\?user=(\d+)"`).FindAllStringSubmatch(body, -1)
+	require.Len(t, links, 1, "a setup sheet link for the active driver only")
+	assert.Equal(t, "7", links[0][1])
+	page := requestDriverSetup(t, ui, "https://tracker.example.org/admin/driver-setup?user=7", nil)
+	assert.Equal(t, http.StatusOK, page.Code, "the link the result has opens a sheet")
+
+	start := strings.Index(body, `<div class="sheets">`)
+	require.GreaterOrEqual(t, start, 0, "the result holds the sheets to print")
+	sheets := regexp.MustCompile(`(?s)<article class="sheet".*?</article>`).FindAllString(body[start:], -1)
+	require.Len(t, sheets, 1, "Print all sheets prints the active driver's sheet only")
+	assert.Contains(t, sheets[0], "<b>ana@example.org</b>")
+	assert.NotContains(t, body[start:], "gone@example.org")
+}
+
 // Sheets are hidden on screen and shown in print, where the result around
 // them is not.
 func TestAdminCSS_PrintAllSheets(t *testing.T) {

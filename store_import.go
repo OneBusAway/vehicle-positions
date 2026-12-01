@@ -39,6 +39,10 @@ type importOutcome struct {
 	// on the rows it created an account for.
 	UserID   int64
 	Password string
+	// Deactivated is set on a drivers row whose account is deactivated, which
+	// the import leaves so. Such a driver cannot sign in to the app, so the
+	// row gets no setup sheet.
+	Deactivated bool
 }
 
 // vehicleImportRow is one validated row of a vehicles file.
@@ -271,7 +275,7 @@ func planDrivers(ctx context.Context, q *db.Queries, rows []driverImportRow) ([]
 				o.Status = importUpdate
 			}
 			if !u.Active {
-				o.Note = "stays deactivated"
+				o.Note, o.Deactivated = "stays deactivated", true
 			}
 		}
 
