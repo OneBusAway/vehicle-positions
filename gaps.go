@@ -27,9 +27,10 @@ const (
 	// to. A run still running, or ended, later than that is taken to have
 	// been left running by a driver who forgot to end it, and holds no place
 	// in the order at that stop after then. It is the 90 minutes the rest of
-	// the server lets a run be late: RIDER_SCHEDULE_LATE's default in rider
-	// mode, and how long after the day before's frequencies.txt window a run
-	// may leave and still be that day's (rider's runningLateGrace).
+	// the server lets a run be late unless it is told otherwise: the default
+	// of RIDER_SCHEDULE_LATE, which is also how long after the day before's
+	// frequencies.txt window a run may leave and still be that day's (rider's
+	// runningLateGrace).
 	passingLateGrace = 90 * time.Minute
 )
 

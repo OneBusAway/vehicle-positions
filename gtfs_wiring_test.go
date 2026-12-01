@@ -10,14 +10,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/rider"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// defaultScheduleLate is RIDER_SCHEDULE_LATE left unset, for the tests that
+// are not about it.
+var defaultScheduleLate = rider.DefaultThresholds().ScheduleLate
+
 func TestNewGTFSRuntime_LoadsIndex(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rt, err := newGTFSRuntime(ctx, "rider/testdata/fixture.zip", time.Hour, nil)
+	rt, err := newGTFSRuntime(ctx, "rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
 	require.NoError(t, err)
 	defer rt.Stop()
 	assert.Equal(t, 4, rt.Index().Stats().Trips, "the shapeless T4 is indexed too")
@@ -26,12 +31,12 @@ func TestNewGTFSRuntime_LoadsIndex(t *testing.T) {
 }
 
 func TestNewGTFSRuntime_FailsWhenTheFeedIsMissing(t *testing.T) {
-	_, err := newGTFSRuntime(context.Background(), "does/not/exist.zip", time.Hour, nil)
+	_, err := newGTFSRuntime(context.Background(), "does/not/exist.zip", time.Hour, defaultScheduleLate, nil)
 	assert.Error(t, err)
 }
 
 func TestNewGTFSRuntime_StopReturns(t *testing.T) {
-	rt, err := newGTFSRuntime(context.Background(), "rider/testdata/fixture.zip", time.Hour, nil)
+	rt, err := newGTFSRuntime(context.Background(), "rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
 	require.NoError(t, err)
 	done := make(chan struct{})
 	go func() { rt.Stop(); close(done) }()
@@ -63,7 +68,7 @@ func (c *fakeGTFSCache) SaveGTFSFeed(_ context.Context, source string, body []by
 
 func TestNewGTFSRuntime_CachesTheFeedItLoads(t *testing.T) {
 	cache := &fakeGTFSCache{}
-	rt, err := newGTFSRuntime(context.Background(), "rider/testdata/fixture.zip", time.Hour, cache)
+	rt, err := newGTFSRuntime(context.Background(), "rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, cache)
 	require.NoError(t, err)
 	defer rt.Stop()
 
@@ -88,7 +93,7 @@ func TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown(t *testing.T) {
 	cachedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
 
-	rt, err := newGTFSRuntime(context.Background(), source, time.Hour, cache)
+	rt, err := newGTFSRuntime(context.Background(), source, time.Hour, defaultScheduleLate, cache)
 	require.NoError(t, err)
 	defer rt.Stop()
 	assert.Equal(t, 4, rt.Index().Stats().Trips)
@@ -117,7 +122,7 @@ func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
 	cachedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
 
-	rt, err := newGTFSRuntimeRetrying(context.Background(), source, time.Hour, 5*time.Millisecond, cache)
+	rt, err := newGTFSRuntimeRetrying(context.Background(), source, time.Hour, 5*time.Millisecond, defaultScheduleLate, cache)
 	require.NoError(t, err)
 	defer rt.Stop()
 	require.Equal(t, cachedAt, rt.Index().Stats().LoadedAt, "started on the cached copy")
@@ -140,7 +145,7 @@ func TestNewGTFSRuntime_IgnoresCacheOfAnotherSource(t *testing.T) {
 	require.NoError(t, err)
 	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: "https://old.example/gtfs.zip", Body: body}}
 
-	_, err = newGTFSRuntime(context.Background(), "does/not/exist.zip", time.Hour, cache)
+	_, err = newGTFSRuntime(context.Background(), "does/not/exist.zip", time.Hour, defaultScheduleLate, cache)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the cached copy is of https://old.example/gtfs.zip")
 }
@@ -155,13 +160,13 @@ func TestNewGTFSRuntime_IgnoresCacheOfAnotherKey(t *testing.T) {
 	source := down.URL + "/gtfs.zip?api_key="
 	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source + "old-secret", Body: body}}
 
-	_, err = newGTFSRuntime(context.Background(), source+"new-secret", time.Hour, cache)
+	_, err = newGTFSRuntime(context.Background(), source+"new-secret", time.Hour, defaultScheduleLate, cache)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the cached copy is of "+down.URL+"/gtfs.zip, but its address differs in a part that is not shown")
 	assert.NotContains(t, err.Error(), "secret")
 
 	cache.feed.Source = "https://agency:old-secret@old.example/gtfs.zip?api_key=old-secret"
-	_, err = newGTFSRuntime(context.Background(), source+"new-secret", time.Hour, cache)
+	_, err = newGTFSRuntime(context.Background(), source+"new-secret", time.Hour, defaultScheduleLate, cache)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the cached copy is of https://old.example/gtfs.zip, not "+down.URL+"/gtfs.zip")
 	assert.NotContains(t, err.Error(), "secret")
@@ -185,13 +190,13 @@ func TestNewGTFSRuntime_LogLeavesOutCredentials(t *testing.T) {
 	cache := &fakeGTFSCache{}
 	logs := captureLogs(t)
 
-	rt, err := newGTFSRuntime(context.Background(), source, time.Hour, cache)
+	rt, err := newGTFSRuntime(context.Background(), source, time.Hour, defaultScheduleLate, cache)
 	require.NoError(t, err)
 	rt.Stop()
 	assert.Contains(t, logs.String(), `msg="gtfs: loaded schedule" source=`+feed.URL+"/gtfs.zip ")
 
 	down.Store(true)
-	rt, err = newGTFSRuntime(context.Background(), source, time.Hour, cache)
+	rt, err = newGTFSRuntime(context.Background(), source, time.Hour, defaultScheduleLate, cache)
 	require.NoError(t, err)
 	rt.Stop()
 	assert.Contains(t, logs.String(), `starting on the cached copy" source=`+feed.URL+"/gtfs.zip ")
@@ -200,9 +205,50 @@ func TestNewGTFSRuntime_LogLeavesOutCredentials(t *testing.T) {
 }
 
 func TestNewGTFSRuntime_FailsWithNoCachedCopy(t *testing.T) {
-	_, err := newGTFSRuntime(context.Background(), "does/not/exist.zip", time.Hour, &fakeGTFSCache{})
+	_, err := newGTFSRuntime(context.Background(), "does/not/exist.zip", time.Hour, defaultScheduleLate, &fakeGTFSCache{})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// TestNewGTFSRuntime_IndexFollowsScheduleLate: how late a run may be and still
+// be the day before's is RIDER_SCHEDULE_LATE, on the schedule loaded at startup
+// and on the cached copy alike. The fixture's T3 runs on weekdays from 25:00
+// to 25:20, so at 04:00 on a Saturday Friday's run is 2 h 40 min past its last
+// stop: too late for the default 90 minutes, and Friday's still with 3 hours.
+func TestNewGTFSRuntime_IndexFollowsScheduleLate(t *testing.T) {
+	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	require.NoError(t, err)
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer down.Close()
+
+	for _, from := range []string{"loaded", "cached"} {
+		for _, tc := range []struct {
+			late time.Duration
+			want string
+		}{
+			{defaultScheduleLate, "20260912"},
+			{3 * time.Hour, "20260911"},
+		} {
+			t.Run(from+" with "+tc.late.String(), func(t *testing.T) {
+				source, cache := "rider/testdata/fixture.zip", gtfsFeedCache(nil)
+				if from == "cached" {
+					source = down.URL + "/gtfs.zip"
+					cache = &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}}
+				}
+				rt, err := newGTFSRuntime(context.Background(), source, time.Hour, tc.late, cache)
+				require.NoError(t, err)
+				defer rt.Stop()
+
+				ix := rt.Index()
+				t3, ok := ix.Trip("T3")
+				require.True(t, ok)
+				saturday := time.Date(2026, 9, 12, 4, 0, 0, 0, ix.Timezone())
+				assert.Equal(t, tc.want, ix.ServiceDateFor(t3, saturday))
+			})
+		}
+	}
 }
 
 // zipWithoutStopTimes returns the fixture feed with every stop time removed,
@@ -234,7 +280,7 @@ func TestNewGTFSRuntime_RefusesFeedWithNoUsableTrips(t *testing.T) {
 	defer feed.Close()
 	cache := &fakeGTFSCache{}
 
-	rt, err := newGTFSRuntime(context.Background(), feed.URL+"/gtfs.zip", time.Hour, cache)
+	rt, err := newGTFSRuntime(context.Background(), feed.URL+"/gtfs.zip", time.Hour, defaultScheduleLate, cache)
 	require.NoError(t, err)
 	defer rt.Stop()
 	first := rt.Index()

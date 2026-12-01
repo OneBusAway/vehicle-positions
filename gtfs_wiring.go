@@ -40,9 +40,11 @@ type gtfsRuntime struct {
 // reload keeps the previous index and logs. After a start on the cached copy
 // the feed is asked for again every gtfsCachedRetry until it loads, so the
 // server leaves the copy soon after the host is back rather than a whole
-// `refresh` later.
-func newGTFSRuntime(ctx context.Context, source string, refresh time.Duration, cache gtfsFeedCache) (*gtfsRuntime, error) {
-	return newGTFSRuntimeRetrying(ctx, source, refresh, gtfsCachedRetry, cache)
+// `refresh` later. Every index, loaded or cached, takes scheduleLate
+// (RIDER_SCHEDULE_LATE) as how late a run may be and still be the day
+// before's.
+func newGTFSRuntime(ctx context.Context, source string, refresh, scheduleLate time.Duration, cache gtfsFeedCache) (*gtfsRuntime, error) {
+	return newGTFSRuntimeRetrying(ctx, source, refresh, gtfsCachedRetry, scheduleLate, cache)
 }
 
 // gtfsCachedRetry is how often the feed is asked for again while the server
@@ -51,7 +53,7 @@ const gtfsCachedRetry = 5 * time.Minute
 
 // newGTFSRuntimeRetrying is newGTFSRuntime with the wait between tries while
 // on the cached copy given, which is never longer than `refresh`.
-func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedRetry time.Duration, cache gtfsFeedCache) (*gtfsRuntime, error) {
+func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedRetry, scheduleLate time.Duration, cache gtfsFeedCache) (*gtfsRuntime, error) {
 	// http.DefaultClient carries no timeout of its own, which is what the
 	// download wants: it applies its own, and a static feed is far too large
 	// for a short one.
@@ -66,6 +68,7 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 		if err != nil {
 			return nil, err
 		}
+		index = index.WithLateGrace(scheduleLate)
 		if cache != nil {
 			// The schedule is already loaded; a cache that cannot be
 			// written only costs the fallback, not this load.
@@ -79,7 +82,7 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 	onCache := false
 	index, err := load(ctx)
 	if err != nil {
-		cached, cacheErr := loadCachedGTFS(ctx, cache, source)
+		cached, cacheErr := loadCachedGTFS(ctx, cache, source, scheduleLate)
 		if cacheErr != nil {
 			return nil, fmt.Errorf("%w (and no cached copy to fall back on: %v)", err, cacheErr)
 		}
@@ -128,7 +131,7 @@ func reloadUntilLoaded(ctx context.Context, refresher *rider.Refresher, every ti
 // loadCachedGTFS indexes the cached feed, which must be from source: a copy
 // of a feed the operator has since replaced is not the schedule they asked
 // for. The index's LoadedAt is when the cached copy was downloaded.
-func loadCachedGTFS(ctx context.Context, cache gtfsFeedCache, source string) (*rider.Index, error) {
+func loadCachedGTFS(ctx context.Context, cache gtfsFeedCache, source string, scheduleLate time.Duration) (*rider.Index, error) {
 	if cache == nil {
 		return nil, ErrNoCachedGTFSFeed
 	}
@@ -143,7 +146,11 @@ func loadCachedGTFS(ctx context.Context, cache gtfsFeedCache, source string) (*r
 		}
 		return nil, fmt.Errorf("the cached copy is of %s, not %s", cached, configured)
 	}
-	return rider.IndexFromBytes(feed.Body, source, feed.FetchedAt)
+	index, err := rider.IndexFromBytes(feed.Body, source, feed.FetchedAt)
+	if err != nil {
+		return nil, err
+	}
+	return index.WithLateGrace(scheduleLate), nil
 }
 
 // Index returns the schedule in force right now.
