@@ -485,7 +485,10 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `Sign-in by <a href="/admin/audit?id=`+id+`&amp;type=session">Ana Maria Diaz</a>`)
 	assert.NotContains(t, w.Body.String(), "Vic Viewer")
 
-	// Deleted, its rows stay and no longer have a name to show.
+	// Deleted, its rows stay and no longer have a name to show. Another admin
+	// is made first: the last active one is not deleted.
+	_, err = store.CreateUser(ctx, "Sam Spare", "aud-spare@example.org", sessionPassword, roleAdmin)
+	require.NoError(t, err)
 	require.NoError(t, store.DeleteUser(ctx, accounts[roleAdmin].ID))
 	entries, err := store.ListAuditEntries(ctx, auditFilter{ObjectType: auditSession, ObjectID: id, Limit: 10})
 	require.NoError(t, err)

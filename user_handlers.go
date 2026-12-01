@@ -357,6 +357,10 @@ func handleDeleteUser(store UserDeleter) http.HandlerFunc {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot delete a user who has trips; deactivate the user instead"})
 				return
 			}
+			if errors.Is(err, ErrLastActiveAdmin) {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "cannot delete the last active admin"})
+				return
+			}
 			slog.Error("failed to delete user", "id", id, "error", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return

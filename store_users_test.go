@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -270,6 +272,62 @@ func TestGetUserByEmailIncludesActive(t *testing.T) {
 	fetched, err := store.GetUserByEmail(context.Background(), email)
 	require.NoError(t, err)
 	assert.False(t, fetched.Active)
+}
+
+// onlyActiveAdmin leaves id the one active admin for the rest of the test.
+// The guard counts every active admin in the database, and other tests leave
+// theirs behind, so they are deactivated here and put back afterwards. The
+// test must not run in parallel with another.
+func onlyActiveAdmin(t *testing.T, store *Store, id int64) {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := store.pool.Query(ctx,
+		"UPDATE users SET active = false WHERE role = 'admin' AND active AND id <> $1 RETURNING id", id)
+	require.NoError(t, err)
+	others, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := store.pool.Exec(ctx, "UPDATE users SET active = true WHERE id = ANY($1)", others)
+		require.NoError(t, err)
+	})
+}
+
+// TestStore_DeleteUser_LastActiveAdmin runs the guard against the real count:
+// the only active admin is not deleted, and nothing of the refused delete is
+// left behind. With a second active admin, or once deactivated, it goes.
+func TestStore_DeleteUser_LastActiveAdmin(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	emails := []string{"last-admin-a@example.com", "last-admin-b@example.com", "last-admin-c@example.com"}
+	cleanupTestUsers(t, store, emails...)
+	t.Cleanup(func() { cleanupTestUsers(t, store, emails...) })
+
+	only, err := store.CreateUser(ctx, "Only Admin", emails[0], "securepass", roleAdmin)
+	require.NoError(t, err)
+	onlyActiveAdmin(t, store, only.ID)
+
+	err = store.DeleteUser(ctx, only.ID)
+	require.ErrorIs(t, err, ErrLastActiveAdmin)
+	kept, err := store.GetUser(ctx, only.ID)
+	require.NoError(t, err, "a refused delete must leave the admin in place")
+	assert.True(t, kept.Active)
+	var deletes int
+	require.NoError(t, store.pool.QueryRow(ctx,
+		"SELECT count(*) FROM audit_log WHERE object_type = 'user' AND object_id = $1 AND action = 'delete'",
+		strconv.FormatInt(only.ID, 10)).Scan(&deletes))
+	assert.Zero(t, deletes, "a refused delete is not on the audit log")
+
+	// An admin who is not active is no part of the count, and can go.
+	inactive, err := store.CreateUser(ctx, "Former Admin", emails[1], "securepass", roleAdmin)
+	require.NoError(t, err)
+	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, inactive.ID, false))
+	require.NoError(t, store.DeleteUser(ctx, inactive.ID))
+
+	// With a second active admin, either may be deleted, but not both.
+	second, err := store.CreateUser(ctx, "Second Admin", emails[2], "securepass", roleAdmin)
+	require.NoError(t, err)
+	require.NoError(t, store.DeleteUser(ctx, only.ID))
+	assert.ErrorIs(t, store.DeleteUser(ctx, second.ID), ErrLastActiveAdmin)
 }
 
 func TestCountUsersByRole(t *testing.T) {
