@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -184,7 +185,7 @@ func newTripDetail(trip TripSummary, points []LocationPoint, ix *rider.Index, s 
 	d := tripDetail{
 		ID:           trip.ID,
 		VehicleID:    trip.VehicleID,
-		VehicleLabel: trip.VehicleLabel,
+		VehicleLabel: cmp.Or(trip.VehicleLabel, trip.VehicleID),
 		DriverName:   trip.DriverName,
 		Route:        routeBadge(ix, trip.RouteID),
 		GtfsTripID:   trip.GtfsTripID,

@@ -93,7 +93,7 @@ func newAlertRow(a alertEntry, settings alertSettings, ix *rider.Index, loc *tim
 		Kind:         a.Kind,
 		Since:        a.Since.In(loc).Format("15:04"),
 		VehicleID:    a.Trip.VehicleID,
-		VehicleLabel: a.Trip.VehicleLabel,
+		VehicleLabel: cmp.Or(a.Trip.VehicleLabel, a.Trip.VehicleID),
 		DriverName:   a.Trip.DriverName,
 		GtfsTripID:   a.Trip.GtfsTripID,
 		MapURL:       "/admin/trips/" + strconv.FormatInt(a.Trip.ID, 10),

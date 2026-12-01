@@ -1658,7 +1658,7 @@ func (ui *adminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	for _, t := range trips {
 		row := tripRow{
 			ID:           t.ID,
-			VehicleLabel: t.VehicleLabel,
+			VehicleLabel: cmp.Or(t.VehicleLabel, t.VehicleID),
 			DriverName:   t.DriverName,
 			Route:        routeBadge(ix, t.RouteID),
 			GtfsTripID:   t.GtfsTripID,

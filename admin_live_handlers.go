@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -51,7 +52,8 @@ type liveVehiclesResponse struct {
 
 // handleLiveVehicles returns the current positions of all actively-reporting
 // vehicles, joined with their DB label (falling back to the vehicle id when
-// unknown) and their current active trip, if any.
+// the vehicle is unknown or has no label) and their current active trip, if
+// any.
 func handleLiveVehicles(tracker *Tracker, vehicles VehicleManager, trips ActiveTripLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vehicleList, err := vehicles.ListVehicles(r.Context())
@@ -75,10 +77,7 @@ func handleLiveVehicles(tracker *Tracker, vehicles VehicleManager, trips ActiveT
 		active := tracker.ActiveVehicles()
 		entries := make([]liveVehicleEntry, 0, len(active))
 		for _, state := range active {
-			label := state.VehicleID
-			if l, ok := labels[state.VehicleID]; ok {
-				label = l
-			}
+			label := cmp.Or(labels[state.VehicleID], state.VehicleID)
 
 			entry := liveVehicleEntry{
 				VehicleID:  state.VehicleID,
