@@ -35,6 +35,9 @@ services:
       # Rider mode is off by default. Set this to "true" to turn it on; riders
       # are verified against the schedule above.
       RIDER_MODE_ENABLED: "false"
+      # Optional first admin for `make smoke` / `make simulate`; empty = none.
+      ADMIN_BOOTSTRAP_EMAIL: "${ADMIN_BOOTSTRAP_EMAIL:-}"
+      ADMIN_BOOTSTRAP_PASSWORD: "${ADMIN_BOOTSTRAP_PASSWORD:-}"
       # TRUSTED_GTFS_RT_URLS: "https://example.org/vehicle-positions.pb"
     depends_on:
       db:
