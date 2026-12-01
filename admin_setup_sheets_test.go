@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // filteringUserStore is a fakeUserStore whose page of users honours the
@@ -286,7 +288,7 @@ func TestImportConfirm_NoSheetForADeactivatedDriver(t *testing.T) {
 // Sheets are hidden on screen and shown in print, where the result around
 // them is not.
 func TestAdminCSS_PrintAllSheets(t *testing.T) {
-	css, err := fs.ReadFile(files, "web/static/css/admin.css")
+	css, err := fs.ReadFile(web.Files, "static/css/admin.css")
 	require.NoError(t, err)
 	assert.Contains(t, string(css), ".sheets{display:none}")
 	prints := regexp.MustCompile(`@media print\{(?:[^{}]*\{[^}]*\})*`).FindAllString(string(css), -1)

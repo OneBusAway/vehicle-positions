@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // staticPrefix is where the admin website's own files are mounted.
@@ -44,7 +46,7 @@ type staticFile struct {
 // process: hashing and compressing them takes tens of milliseconds, which
 // each admin UI built would otherwise pay again.
 var embeddedStatic = sync.OnceValues(func() (*staticAssets, error) {
-	return newStaticAssets(files, "web/static")
+	return newStaticAssets(web.Files, "static")
 })
 
 // newStaticAssets reads every file under root in fsys, and knows each by its

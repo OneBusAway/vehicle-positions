@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 // The admin's motion comes from one short scale of times and curves, set once
@@ -18,7 +20,7 @@ import (
 
 func builtStylesheet(t *testing.T) string {
 	t.Helper()
-	css, err := fs.ReadFile(files, "web/static/css/admin.css")
+	css, err := fs.ReadFile(web.Files, "static/css/admin.css")
 	require.NoError(t, err)
 	return string(css)
 }
@@ -324,11 +326,11 @@ func TestMotion_WhatComesInGoesOut(t *testing.T) {
 	}
 
 	// The scripts hide these; taking one out of the page would leave nothing to fade.
-	shell, err := fs.ReadFile(files, "web/static/js/app.js")
+	shell, err := fs.ReadFile(web.Files, "static/js/app.js")
 	require.NoError(t, err)
 	assert.Contains(t, string(shell), "var close = function () { t.hidden = true; };")
 	assert.NotContains(t, string(shell), "t.remove()")
-	live, err := fs.ReadFile(files, "web/static/js/map.js")
+	live, err := fs.ReadFile(web.Files, "static/js/map.js")
 	require.NoError(t, err)
 	assert.Contains(t, string(live), `if (!id || !markers[id]) { shell.hidden = true; card = null; return; }`)
 	assert.Contains(t, string(live), `function setList(open) { listOpen = open; $("map-list").hidden = !open; $("map-list-open").hidden = open; }`)
@@ -346,11 +348,11 @@ func TestMotion_NothingThatLeavesIsHeldByKeyframes(t *testing.T) {
 	}
 
 	// float-in is a keyframe entrance, for what stays once it is there.
-	page, err := fs.ReadFile(files, "web/templates/views/map.html")
+	page, err := fs.ReadFile(web.Files, "templates/views/map.html")
 	require.NoError(t, err)
 	assert.Contains(t, string(page), `<aside class="map-list float js-only" id="map-list"`)
 	assert.Contains(t, string(page), `<aside class="map-detail float" id="map-detail"`)
-	live, err := fs.ReadFile(files, "web/static/js/map.js")
+	live, err := fs.ReadFile(web.Files, "static/js/map.js")
 	require.NoError(t, err)
 	assert.NotContains(t, string(live), "float-in")
 }
@@ -377,7 +379,7 @@ func TestMotion_OnlyWhereMotionIsWanted(t *testing.T) {
 	}, played)
 	assert.Regexp(t, `@media \(prefers-reduced-motion:reduce\)\{[^@]*\.veh-marker\.heard \.veh-ring,\.skeleton\{animation:none\}`, always)
 
-	script, err := fs.ReadFile(files, "web/static/js/app.js")
+	script, err := fs.ReadFile(web.Files, "static/js/app.js")
 	require.NoError(t, err)
 	assert.Contains(t, string(script), `if (!reduce) { pulse.classList.remove("beat"); void pulse.offsetWidth; pulse.classList.add("beat"); }`)
 }

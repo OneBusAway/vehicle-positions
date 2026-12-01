@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 func TestFetchedAhead(t *testing.T) {
@@ -83,7 +85,7 @@ type prefetchRule struct {
 // route there that names a file must be one the rule leaves out, so a new
 // kind of download fails here until the rule knows it.
 func TestShell_FetchesPagesAheadButNotDownloads(t *testing.T) {
-	script, err := fs.ReadFile(files, "web/static/js/app.js")
+	script, err := fs.ReadFile(web.Files, "static/js/app.js")
 	require.NoError(t, err)
 	found := regexp.MustCompile(`ahead\.textContent = '(\{[^']+\})';`).FindSubmatch(script)
 	require.NotNil(t, found, "app.js sets the prefetch rule")

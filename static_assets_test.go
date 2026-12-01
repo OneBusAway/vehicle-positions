@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/web"
 )
 
 const keptForAYear = "public, max-age=31536000, immutable"
@@ -43,12 +45,12 @@ func assetURL(t *testing.T, name string) string {
 func embeddedStaticFiles(t *testing.T) map[string][]byte {
 	t.Helper()
 	found := make(map[string][]byte)
-	require.NoError(t, fs.WalkDir(files, "web/static", func(p string, entry fs.DirEntry, err error) error {
+	require.NoError(t, fs.WalkDir(web.Files, "static", func(p string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		body, err := fs.ReadFile(files, p)
-		found[strings.TrimPrefix(p, "web/static/")] = body
+		body, err := fs.ReadFile(web.Files, p)
+		found[strings.TrimPrefix(p, "static/")] = body
 		return err
 	}))
 	require.NotEmpty(t, found)
@@ -335,11 +337,11 @@ func TestStaticAssets_NothingNamesAFileByABareAddress(t *testing.T) {
 	assets := embeddedAssets(t)
 	named := regexp.MustCompile(`\{\{asset "([^"]+)"\}\}`)
 	names := 0
-	require.NoError(t, fs.WalkDir(files, "web/templates", func(p string, entry fs.DirEntry, err error) error {
+	require.NoError(t, fs.WalkDir(web.Files, "templates", func(p string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		body, err := fs.ReadFile(files, p)
+		body, err := fs.ReadFile(web.Files, p)
 		require.NoError(t, err)
 		assert.NotContains(t, string(body), "/static/", "%s names a static file without asset", p)
 		for _, m := range named.FindAllStringSubmatch(string(body), -1) {

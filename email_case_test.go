@@ -18,6 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/migrations"
 )
 
 const emailLowerMigration = 24
@@ -40,7 +42,7 @@ func TestMigration_EmailLowerUpAndDown(t *testing.T) {
 	require.NoError(t, err)
 	dbURL.Path = "/" + name
 
-	src, err := iofs.New(migrationsFS, "migrations")
+	src, err := iofs.New(migrations.Files, ".")
 	require.NoError(t, err)
 	m, err := migrate.NewWithSourceInstance("iofs", src, dbURL.String())
 	require.NoError(t, err)
