@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -27,7 +28,7 @@ func liveStopTracker(t *testing.T) *Tracker {
 		if tripID != "" {
 			startDate = "20260902"
 		}
-		loc := &LocationReport{VehicleID: id, TripID: tripID, StartDate: startDate,
+		loc := &model.LocationReport{VehicleID: id, TripID: tripID, StartDate: startDate,
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 	}
@@ -36,7 +37,7 @@ func liveStopTracker(t *testing.T) *Tracker {
 	report("no-stop", "", rider.LatLon{Lat: 47.7, Lon: -122.33})
 
 	tracker.mu.Lock()
-	tracker.update(&LocationReport{VehicleID: "first-stop", TripID: "T6", StartDate: "20260902",
+	tracker.update(&model.LocationReport{VehicleID: "first-stop", TripID: "T6", StartDate: "20260902",
 		Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()},
 		tripPlace{stopID: "ST1", stopSequence: 0, stoppedAt: true})
 	tracker.mu.Unlock()

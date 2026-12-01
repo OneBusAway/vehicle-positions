@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -25,13 +26,13 @@ var demoReportDay = time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
 // trip off schedule by its own amount, drifting along the way, some with the
 // phone silent for a stretch, some run twice and some not at all, plus the
 // next day's run of some of them, which the day must leave out.
-func demoDayRuns(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64][]LocationPoint) {
+func demoDayRuns(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64][]model.LocationPoint) {
 	t.Helper()
-	date := demoReportDay.Format(gtfsDateLayout)
+	date := demoReportDay.Format(model.GtfsDateLayout)
 	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
 	require.NoError(t, err)
-	var trips []TripSummary
-	trails := make(map[int64][]LocationPoint)
+	var trips []model.TripSummary
+	trails := make(map[int64][]model.LocationPoint)
 	add := func(trip *rider.TripInfo, dayStart time.Time, legs []reportLeg, silent bool) {
 		id := int64(len(trips) + 1)
 		points := driveTrip(trip, dayStart, legs, nil)
@@ -39,7 +40,7 @@ func demoDayRuns(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64][]Loca
 			mid := (legs[0].at + legs[len(legs)-1].at) / 2
 			points = withoutFixes(points, dayStart, mid-3*time.Minute, mid+3*time.Minute)
 		}
-		trips = append(trips, TripSummary{
+		trips = append(trips, model.TripSummary{
 			ID: id, VehicleID: fmt.Sprintf("bus-%d", id), VehicleLabel: fmt.Sprintf("Bus %d", id),
 			DriverName: "Driver", RouteID: trip.RouteID, GtfsTripID: trip.ID,
 			StartTime: dayStart.Add(legs[0].at), Status: "completed",
@@ -179,14 +180,14 @@ func headwayFixtureIndex(t *testing.T) *rider.Index {
 // 24:05 is after midnight; a run of HW the next morning is the next day's.
 // HX's run at 09:21 is 81 minutes after its pattern, which a timetable would
 // call late at every stop.
-func headwayFixtureTrips(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64][]LocationPoint) {
+func headwayFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64][]model.LocationPoint) {
 	t.Helper()
 	trips, trails := reportFixtureTrips(t, ix)
 	run := func(tripID string, dayStart time.Time, start time.Duration) {
 		trip := mustTrip(t, ix, tripID)
 		id := int64(100 + len(trips))
 		legs := straightLegs(start, start+time.Minute, start+4*time.Minute)(trip)
-		trips = append(trips, TripSummary{
+		trips = append(trips, model.TripSummary{
 			ID: id, VehicleID: fmt.Sprintf("bus-%d", id), VehicleLabel: fmt.Sprintf("Bus %d", id),
 			DriverName: "Driver " + tripID, RouteID: trip.RouteID, GtfsTripID: tripID,
 			StartTime: dayStart.Add(start), Status: "completed",

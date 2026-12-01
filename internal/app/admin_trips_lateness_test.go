@@ -11,12 +11,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // newLatenessMux serves the Trips list of trips over the report fixture's
 // schedule ix, with trails as the store holds them.
-func newLatenessMux(t *testing.T, ix *rider.Index, trips []TripSummary, trails map[int64][]LocationPoint) (*http.ServeMux, *fakeReportStore) {
+func newLatenessMux(t *testing.T, ix *rider.Index, trips []model.TripSummary, trails map[int64][]model.LocationPoint) (*http.ServeMux, *fakeReportStore) {
 	t.Helper()
 	store := &fakeReportStore{trails: trails}
 	ui := newTestAdminUI(t)
@@ -29,12 +30,12 @@ func newLatenessMux(t *testing.T, ix *rider.Index, trips []TripSummary, trails m
 
 // runningFixtureTrip is fixture trip id still running at at on the fixture
 // day's clock, with the trail it had sent by then.
-func runningFixtureTrip(t *testing.T, ix *rider.Index, id int64, at time.Duration) (TripSummary, []LocationPoint) {
+func runningFixtureTrip(t *testing.T, ix *rider.Index, id int64, at time.Duration) (model.TripSummary, []model.LocationPoint) {
 	t.Helper()
 	trip, points := fixtureTrip(t, ix, id)
 	trip.Status = "active"
 	cut := reportDayStart.Add(at).Unix()
-	sofar := make([]LocationPoint, 0, len(points))
+	sofar := make([]model.LocationPoint, 0, len(points))
 	for _, p := range points {
 		if p.Timestamp <= cut {
 			sofar = append(sofar, p)
@@ -84,7 +85,7 @@ func TestTripsPage_RunningTripLateness(t *testing.T) {
 	end := late.StartTime.Add(20 * time.Minute)
 	ended.ID, ended.Status, ended.EndTime = 30, "completed", &end
 
-	mux, store := newLatenessMux(t, ix, []TripSummary{onTime, early, late, waiting, gone, ended}, map[int64][]LocationPoint{
+	mux, store := newLatenessMux(t, ix, []model.TripSummary{onTime, early, late, waiting, gone, ended}, map[int64][]model.LocationPoint{
 		1: onTimeTrail, 2: earlyTrail, 3: lateTrail, 4: waitingTrail, 9: rlTrail, 30: rlTrail,
 	})
 	body := getAdminPage(t, mux, "/admin/trips")
@@ -114,8 +115,8 @@ func TestTripsPage_RunningTripLateness(t *testing.T) {
 func TestTripsPage_LatenessOnlyForTheShownPage(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	running, trail := runningFixtureTrip(t, ix, 1, hms(8, 1, 0))
-	trips := make([]TripSummary, 0, adminPageSize+1)
-	trails := make(map[int64][]LocationPoint, adminPageSize+1)
+	trips := make([]model.TripSummary, 0, adminPageSize+1)
+	trails := make(map[int64][]model.LocationPoint, adminPageSize+1)
 	shown := make([]int64, 0, adminPageSize)
 	for id := int64(1); id <= adminPageSize+1; id++ {
 		trip := running
@@ -140,7 +141,7 @@ func TestTripsPage_LatenessOnlyForTheShownPage(t *testing.T) {
 func TestTripsPage_LatenessWithoutASchedule(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	running, trail := runningFixtureTrip(t, ix, 3, hms(11, 12, 30))
-	mux, store := newLatenessMux(t, nil, []TripSummary{running}, map[int64][]LocationPoint{running.ID: trail})
+	mux, store := newLatenessMux(t, nil, []model.TripSummary{running}, map[int64][]model.LocationPoint{running.ID: trail})
 
 	body := getAdminPage(t, mux, "/admin/trips")
 
@@ -153,7 +154,7 @@ func TestTripsPage_LatenessWithoutASchedule(t *testing.T) {
 func TestTripsPage_LatenessWithNoTripRunning(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	trip, trail := fixtureTrip(t, ix, 3)
-	mux, store := newLatenessMux(t, ix, []TripSummary{trip}, map[int64][]LocationPoint{trip.ID: trail})
+	mux, store := newLatenessMux(t, ix, []model.TripSummary{trip}, map[int64][]model.LocationPoint{trip.ID: trail})
 
 	body := getAdminPage(t, mux, "/admin/trips")
 
@@ -168,7 +169,7 @@ func TestTripsPage_LatenessReadFails(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	running, trail := runningFixtureTrip(t, ix, 3, hms(11, 12, 30))
 	ended, endedTrail := fixtureTrip(t, ix, 4)
-	mux, store := newLatenessMux(t, ix, []TripSummary{running, ended}, map[int64][]LocationPoint{running.ID: trail, ended.ID: endedTrail})
+	mux, store := newLatenessMux(t, ix, []model.TripSummary{running, ended}, map[int64][]model.LocationPoint{running.ID: trail, ended.ID: endedTrail})
 	store.trailErr = errors.New("connection refused")
 
 	w := requestAdminPage(t, mux, "/admin/trips")

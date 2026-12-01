@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -651,14 +652,14 @@ func TestHandleUpsertVehicle_StoreError(t *testing.T) {
 func TestHandleUpsertVehicle_LongestTextFits(t *testing.T) {
 	store := newMockVehicleStore()
 	escaped := strings.Repeat(`\ud83d\ude8c`, httpx.MaxFieldLength)
-	body := `{"id":"` + strings.Repeat("v", maxVehicleIDLength) + `","label":"` + escaped + `","agency_tag":"` + escaped + `"}`
+	body := `{"id":"` + strings.Repeat("v", model.MaxVehicleIDLength) + `","label":"` + escaped + `","agency_tag":"` + escaped + `"}`
 	req := httptest.NewRequest("POST", "/api/v1/admin/vehicles", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handleUpsertVehicle(store)(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	saved, err := store.GetVehicle(context.Background(), strings.Repeat("v", maxVehicleIDLength))
+	saved, err := store.GetVehicle(context.Background(), strings.Repeat("v", model.MaxVehicleIDLength))
 	require.NoError(t, err)
 	assert.Equal(t, strings.Repeat("🚌", httpx.MaxFieldLength), saved.Label)
 	assert.Equal(t, strings.Repeat("🚌", httpx.MaxFieldLength), saved.AgencyTag)
@@ -718,8 +719,8 @@ func TestHandleDeactivateVehicle_RemovesFromFeed(t *testing.T) {
 	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
-	tracker.Update(&LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
 
 	handler := handleDeactivateVehicle(store, tracker)
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/bus-1", nil)

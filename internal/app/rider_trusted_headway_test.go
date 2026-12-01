@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -29,8 +30,8 @@ func TestRiderUpload_TwoVehiclesOnAHeadwayTripContradictNoRider(t *testing.T) {
 	// bus-b is 900 m along with the rider aboard; bus-a, the run behind it,
 	// is 20 m along and reported a second later.
 	b, a := t1.Shape.PointAt(900), t1.Shape.PointAt(20)
-	tracker.Update(&LocationReport{VehicleID: "bus-b", TripID: "T1", Latitude: b.Lat, Longitude: b.Lon, Timestamp: env.now.Unix() - 1})
-	tracker.Update(&LocationReport{VehicleID: "bus-a", TripID: "T1", Latitude: a.Lat, Longitude: a.Lon, Timestamp: env.now.Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-b", TripID: "T1", Latitude: b.Lat, Longitude: b.Lon, Timestamp: env.now.Unix() - 1})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-a", TripID: "T1", Latitude: a.Lat, Longitude: a.Lon, Timestamp: env.now.Unix()})
 
 	riderID, tok := env.register(t)
 	ride := env.startRide(t, tok, map[string]any{"trip_id": "T1"})

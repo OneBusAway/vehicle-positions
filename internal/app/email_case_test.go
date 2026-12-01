@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 )
 
@@ -106,20 +107,20 @@ func TestStore_EmailsStoredLowerCase(t *testing.T) {
 	cleanupTestUsers(t, store, "jane.doe@agency.org", "jd@agency.org", "other@agency.org")
 	t.Cleanup(func() { cleanupTestUsers(t, store, "jane.doe@agency.org", "jd@agency.org", "other@agency.org") })
 
-	jane, err := store.CreateUser(ctx, "Jane", "Jane.Doe@Agency.ORG", "password-1", roleDriver)
+	jane, err := store.CreateUser(ctx, "Jane", "Jane.Doe@Agency.ORG", "password-1", model.RoleDriver)
 	require.NoError(t, err)
 	assert.Equal(t, "jane.doe@agency.org", jane.Email)
 
-	_, err = store.CreateUser(ctx, "Jane again", "JANE.DOE@agency.org", "password-1", roleDriver)
+	_, err = store.CreateUser(ctx, "Jane again", "JANE.DOE@agency.org", "password-1", model.RoleDriver)
 	assert.ErrorIs(t, err, ErrDuplicateEmail)
 
-	updated, err := store.UpdateUser(ctx, jane.ID, "Jane", "JD@Agency.org", roleDriver)
+	updated, err := store.UpdateUser(ctx, jane.ID, "Jane", "JD@Agency.org", model.RoleDriver)
 	require.NoError(t, err)
 	assert.Equal(t, "jd@agency.org", updated.Email)
 
-	other, err := store.CreateUser(ctx, "Other", "other@agency.org", "password-1", roleDriver)
+	other, err := store.CreateUser(ctx, "Other", "other@agency.org", "password-1", model.RoleDriver)
 	require.NoError(t, err)
-	_, err = store.UpdateUser(ctx, other.ID, "Other", "Jd@agency.ORG", roleDriver)
+	_, err = store.UpdateUser(ctx, other.ID, "Other", "Jd@agency.ORG", model.RoleDriver)
 	assert.ErrorIs(t, err, ErrDuplicateEmail)
 
 	var stored string
@@ -152,7 +153,7 @@ func TestLogin_EmailInAnotherCase(t *testing.T) {
 	ctx := context.Background()
 	cleanupTestUsers(t, store, "jane.doe@agency.org")
 	t.Cleanup(func() { cleanupTestUsers(t, store, "jane.doe@agency.org") })
-	_, err := store.CreateUser(ctx, "Jane", "Jane.Doe@Agency.org", "jane-pass-123", roleDriver)
+	_, err := store.CreateUser(ctx, "Jane", "Jane.Doe@Agency.org", "jane-pass-123", model.RoleDriver)
 	require.NoError(t, err)
 
 	limiter := NewLoginRateLimiter()
@@ -176,7 +177,7 @@ func TestAdminLogin_EmailInAnotherCase(t *testing.T) {
 	ctx := context.Background()
 	cleanupTestUsers(t, store, "ops@agency.org")
 	t.Cleanup(func() { cleanupTestUsers(t, store, "ops@agency.org") })
-	_, err := store.CreateUser(ctx, "Ops", "Ops@Agency.org", "ops-pass-1234", roleAdmin)
+	_, err := store.CreateUser(ctx, "Ops", "Ops@Agency.org", "ops-pass-1234", model.RoleAdmin)
 	require.NoError(t, err)
 
 	tracker := NewTracker(5 * time.Minute)

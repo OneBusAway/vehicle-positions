@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -103,7 +104,7 @@ func TestRiderRoutes_NotRegisteredWhenDisabled(t *testing.T) {
 	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/rider/register", nil))
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
-	adminTok, _ := generateJWT(&User{ID: 1, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	adminTok, _ := generateJWT(&model.User{ID: 1, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 	req := httptest.NewRequest("GET", "/api/v1/admin/rider/status", nil)
 	req.Header.Set("Authorization", "Bearer "+adminTok)
 	w = httptest.NewRecorder()
@@ -118,8 +119,8 @@ func TestRiderRoutes_RoleIsolation(t *testing.T) {
 	defer tracker.Stop()
 	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", env.svc, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
 	_, riderTok := env.register(t)
-	driverTok, _ := generateJWT(&User{ID: 1, Email: "d@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
-	adminTok, _ := generateJWT(&User{ID: 2, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	driverTok, _ := generateJWT(&model.User{ID: 1, Email: "d@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	adminTok, _ := generateJWT(&model.User{ID: 2, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 
 	call := func(method, path, tok string) int {
 		req := httptest.NewRequest(method, path, nil)
@@ -195,7 +196,7 @@ func TestTrustedSources_LocalDriverCoversItsTrip(t *testing.T) {
 	tracker := NewTracker(time.Minute)
 	defer tracker.Stop()
 	now := time.Now()
-	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 47.6, Longitude: -122.33, Timestamp: now.Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 47.6, Longitude: -122.33, Timestamp: now.Unix()})
 
 	feed := rider.NewTrustedFeed(nil, http.DefaultClient, 5*time.Minute)
 	src := trustedSources{feed: feed, tracker: tracker}

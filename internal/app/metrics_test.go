@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -290,7 +291,7 @@ func TestMain_PassesTheMetricsSetting(t *testing.T) {
 }
 
 func TestMetricsRoute_RequiresTheToken(t *testing.T) {
-	adminToken, err := generateJWT(&User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	refused := []struct {
@@ -374,7 +375,7 @@ func TestMetrics_Output(t *testing.T) {
 	reportEvery(alerts, "bus-still", alertStop, now.Add(-12*time.Minute), now, 5*time.Second)
 	quiet, quiet2, still := alertTrip("bus-quiet", now.Add(-time.Hour)), alertTrip("bus-quiet-2", now.Add(-time.Hour)), alertTrip("bus-still", now.Add(-time.Hour))
 	quiet2.ID, still.ID = 8, 9
-	trips.trips = []TripSummary{quiet, quiet2, still}
+	trips.trips = []model.TripSummary{quiet, quiet2, still}
 
 	m := scrape(t, metricsMux(t, health, catalog, alerts))
 
@@ -569,7 +570,7 @@ func TestMetrics_NoSecrets(t *testing.T) {
 	alerts.record("bus-quiet", alertStop, now.Add(-5*time.Minute))
 	trip := alertTrip("bus-quiet", now.Add(-time.Hour))
 	trip.DriverName = "driver.private@agency.example"
-	trips.trips = []TripSummary{trip}
+	trips.trips = []model.TripSummary{trip}
 
 	health := newFeedHealth(time.Now)
 	sendReport(t, health, liveReportPath, "bus-quiet", http.StatusCreated)

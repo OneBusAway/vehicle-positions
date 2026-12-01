@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,8 +23,8 @@ func TestTracker_AnOldTripStartGivesNoHintBeforeCleanup(t *testing.T) {
 	defer tracker.mu.Unlock()
 	tracker.tripStarted["bus-old"] = time.Now().Add(-6 * time.Minute)
 
-	assert.Nil(t, tracker.hint(&LocationReport{VehicleID: "bus-old", TripID: "T1"}), "no hint once the start is stale")
-	hint := tracker.hint(&LocationReport{VehicleID: "bus-new", TripID: "T1"})
+	assert.Nil(t, tracker.hint(&model.LocationReport{VehicleID: "bus-old", TripID: "T1"}), "no hint once the start is stale")
+	hint := tracker.hint(&model.LocationReport{VehicleID: "bus-new", TripID: "T1"})
 	require.NotNil(t, hint, "a start inside the window still counts")
 	assert.Zero(t, *hint)
 }
@@ -44,8 +45,8 @@ func TestTracker_CleanupDropsAnOldTripStart(t *testing.T) {
 
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
-	assert.Nil(t, tracker.hint(&LocationReport{VehicleID: "bus-old", TripID: "T1"}), "no hint once the start is stale")
-	hint := tracker.hint(&LocationReport{VehicleID: "bus-new", TripID: "T1"})
+	assert.Nil(t, tracker.hint(&model.LocationReport{VehicleID: "bus-old", TripID: "T1"}), "no hint once the start is stale")
+	hint := tracker.hint(&model.LocationReport{VehicleID: "bus-new", TripID: "T1"})
 	require.NotNil(t, hint, "a start inside the window still counts")
 	assert.Zero(t, *hint)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -32,7 +33,7 @@ func TestFeed_FrequencyRunWithoutStartDateGetsOne(t *testing.T) {
 
 	for vehicleID, tripID := range map[string]string{"bus-1": "T1", "bus-2": "T3"} {
 		pos := mustTrip(t, ix, tripID).Shape.PointAt(250)
-		w := postLocationWithClaims(post, LocationReport{VehicleID: vehicleID, TripID: tripID,
+		w := postLocationWithClaims(post, model.LocationReport{VehicleID: vehicleID, TripID: tripID,
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-" + vehicleID})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	}
@@ -63,7 +64,7 @@ func TestFeed_FrequencyRunOnADayItDoesNotRunGetsNoStartDate(t *testing.T) {
 
 	for vehicleID, startDate := range map[string]string{"bus-1": "", "bus-2": "20260905"} {
 		pos := mustTrip(t, ix, "T1").Shape.PointAt(250)
-		w := postLocationWithClaims(post, LocationReport{VehicleID: vehicleID, TripID: "T1", StartDate: startDate,
+		w := postLocationWithClaims(post, model.LocationReport{VehicleID: vehicleID, TripID: "T1", StartDate: startDate,
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-" + vehicleID})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	}
@@ -92,7 +93,7 @@ func TestFeed_OvernightFrequencyRunWithoutStartDate(t *testing.T) {
 	post := handlePostLocation(store, tracker, rl)
 
 	pos := mustTrip(t, ix, "T1").Shape.PointAt(250)
-	w := postLocationWithClaims(post, LocationReport{VehicleID: "bus-1", TripID: "T1",
+	w := postLocationWithClaims(post, model.LocationReport{VehicleID: "bus-1", TripID: "T1",
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-bus-1"})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 

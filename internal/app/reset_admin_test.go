@@ -7,13 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // fakeResetAdminStore holds at most one user, keyed by email.
 type fakeResetAdminStore struct {
-	user     *User
+	user     *model.User
 	created  *UserResponse
 	calls    []string
 	password string
@@ -21,7 +22,7 @@ type fakeResetAdminStore struct {
 	passwordErr error
 }
 
-func (f *fakeResetAdminStore) GetUserByEmail(_ context.Context, email string) (*User, error) {
+func (f *fakeResetAdminStore) GetUserByEmail(_ context.Context, email string) (*model.User, error) {
 	if f.user == nil || f.user.Email != email {
 		return nil, ErrUserNotFound
 	}
@@ -60,20 +61,20 @@ func TestResetAdmin_CreatesMissingAccount(t *testing.T) {
 	store := &fakeResetAdminStore{}
 	require.NoError(t, resetAdmin(context.Background(), store, "ops@example.org", "new-password"))
 	assert.Equal(t, []string{"create"}, store.calls)
-	assert.Equal(t, roleAdmin, store.created.Role)
+	assert.Equal(t, model.RoleAdmin, store.created.Role)
 	assert.Equal(t, "new-password", store.password)
 }
 
 // TestResetAdmin_RestoresLockedOutAdmin is the case it exists for: the only
 // admin was deactivated, demoted, or forgot the password.
 func TestResetAdmin_RestoresLockedOutAdmin(t *testing.T) {
-	store := &fakeResetAdminStore{user: &User{ID: 3, Name: "Ops", Email: "ops@example.org", Role: roleDriver, Active: false}}
+	store := &fakeResetAdminStore{user: &model.User{ID: 3, Name: "Ops", Email: "ops@example.org", Role: model.RoleDriver, Active: false}}
 	require.NoError(t, resetAdmin(context.Background(), store, "ops@example.org", "new-password"))
 	assert.Equal(t, []string{"password", "role:admin", "active"}, store.calls)
 	assert.True(t, store.user.Active)
 	assert.Equal(t, "new-password", store.password)
 
-	store = &fakeResetAdminStore{user: &User{ID: 3, Email: "ops@example.org", Role: roleAdmin, Active: true}}
+	store = &fakeResetAdminStore{user: &model.User{ID: 3, Email: "ops@example.org", Role: model.RoleAdmin, Active: true}}
 	require.NoError(t, resetAdmin(context.Background(), store, "ops@example.org", "new-password"))
 	assert.Equal(t, []string{"password"}, store.calls, "an active admin only gets the new password")
 }
@@ -83,7 +84,7 @@ func TestResetAdmin_RestoresLockedOutAdmin(t *testing.T) {
 func TestResetAdmin_ChangesNothingWhenThePasswordFails(t *testing.T) {
 	failed := errors.New("database is down")
 	store := &fakeResetAdminStore{
-		user:        &User{ID: 3, Name: "Ops", Email: "ops@example.org", Role: roleDriver, Active: false},
+		user:        &model.User{ID: 3, Name: "Ops", Email: "ops@example.org", Role: model.RoleDriver, Active: false},
 		passwordErr: failed,
 	}
 
@@ -91,7 +92,7 @@ func TestResetAdmin_ChangesNothingWhenThePasswordFails(t *testing.T) {
 
 	require.ErrorIs(t, err, failed)
 	assert.Equal(t, []string{"password"}, store.calls, "the role and the active flag are not touched")
-	assert.Equal(t, roleDriver, store.user.Role)
+	assert.Equal(t, model.RoleDriver, store.user.Role)
 	assert.False(t, store.user.Active)
 }
 

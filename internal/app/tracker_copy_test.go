@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +30,7 @@ func TestTracker_UpdateKeepsNoPointerOfTheReport(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	bearing, speed, accuracy := 90.0, 8.0, 5.0
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1,
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1,
 		Bearing: &bearing, Speed: &speed, Accuracy: &accuracy})
 
 	bearing, speed, accuracy = 180, 0, 50

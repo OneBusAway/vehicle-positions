@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -208,7 +209,7 @@ func directionOf(trip *rider.TripInfo) directionKey {
 // and none for a route with neither. trips are the route's trips that day in
 // order of departure, runs the driver trips that ran each and trails the
 // trail of each run, as buildServiceReport takes them.
-func routeGaps(rep *serviceReport, trips []*rider.TripInfo, dayStart time.Time, runs map[string][]TripSummary, trails map[string][][]LocationPoint, s reportSettings) []directionGaps {
+func routeGaps(rep *serviceReport, trips []*rider.TripInfo, dayStart time.Time, runs map[string][]model.TripSummary, trails map[string][][]model.LocationPoint, s reportSettings) []directionGaps {
 	groups := make(map[directionKey][]*rider.TripInfo)
 	for _, trip := range trips {
 		key := directionOf(trip)
@@ -336,7 +337,7 @@ type stopService struct {
 // runLeaving is a run at the first stop it is measured at: how it passed
 // there, and served false when it ended before leaving.
 type runLeaving struct {
-	run     TripSummary
+	run     model.TripSummary
 	passing stopPassing
 	served  bool
 }
@@ -362,7 +363,7 @@ func (l runLeaving) order() time.Time {
 // holds the vehicles the scheduled gap counts. runs and trails are by GTFS
 // trip id, a trail for each run; a trip whose runs are in no stop's order is
 // not placed.
-func directionStops(trips []*rider.TripInfo, dayStart time.Time, runs map[string][]TripSummary, trails map[string][][]LocationPoint, maxShapeDistance float64) map[stopKey]*stopService {
+func directionStops(trips []*rider.TripInfo, dayStart time.Time, runs map[string][]model.TripSummary, trails map[string][][]model.LocationPoint, maxShapeDistance float64) map[stopKey]*stopService {
 	stops := make(map[stopKey]*stopService)
 	tripKeys := make([][]stopKey, len(trips))
 	for j, trip := range trips {
@@ -423,7 +424,7 @@ func directionStops(trips []*rider.TripInfo, dayStart time.Time, runs map[string
 // trail ends short of leaving it, and it ended within reportFixWindow of its
 // last fix. A trip whose shape was drawn through its stops is not placed, as
 // directionStops does not place it, so none of its runs is known to have.
-func endedBeforeLeaving(trip *rider.TripInfo, run TripSummary, trail []LocationPoint, maxShapeDistance float64) bool {
+func endedBeforeLeaving(trip *rider.TripInfo, run model.TripSummary, trail []model.LocationPoint, maxShapeDistance float64) bool {
 	if trip.ShapeFromStops {
 		return false
 	}
@@ -468,7 +469,7 @@ func (p stopPassing) between(a, b time.Time) bool {
 // served is false when the trail ends short of target and the trip ended
 // within reportFixWindow of its last fix: it ended early or turned short, and
 // did not serve the stop.
-func runPassing(fixes []placedFix, target float64, run TripSummary, open time.Duration) (p stopPassing, served bool) {
+func runPassing(fixes []placedFix, target float64, run model.TripSummary, open time.Duration) (p stopPassing, served bool) {
 	if at, ok := passedAt(fixes, target); ok {
 		return stopPassing{at: at}, true
 	}

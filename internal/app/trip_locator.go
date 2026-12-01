@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -69,7 +70,7 @@ type tripPlace struct {
 // (scheduleDeviation), against the run runDayStart finds, and when that run is
 // due at the stop. An unplaced one says nothing: a vehicle off its route is
 // not early or late on it.
-func (l *tripLocator) locate(loc *LocationReport, hint *float64) tripPlace {
+func (l *tripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace {
 	unplaced := tripPlace{alongShape: hint}
 	ix := l.index()
 	if ix == nil {
@@ -120,7 +121,7 @@ func (l *tripLocator) locate(loc *LocationReport, hint *float64) tripPlace {
 // when the trip does not run on that date the run gets neither, as a rider
 // could not start a ride on it. A trip the schedule lacks has no start_time
 // and is not run by headway.
-func (l *tripLocator) run(loc *LocationReport) (startTime, startDate string, headway bool) {
+func (l *tripLocator) run(loc *model.LocationReport) (startTime, startDate string, headway bool) {
 	ix := l.index()
 	if ix == nil {
 		return "", "", false

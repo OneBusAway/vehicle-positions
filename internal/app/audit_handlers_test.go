@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -57,7 +58,7 @@ func auditAPIEntries() []auditEntry {
 // and before and after as the JSON objects the log stored, null where the
 // row has none.
 func TestListAuditEntries_Entries(t *testing.T) {
-	w := getAuditAPI(t, &fakeAuditLog{entries: auditAPIEntries()}, roleAdmin, "")
+	w := getAuditAPI(t, &fakeAuditLog{entries: auditAPIEntries()}, model.RoleAdmin, "")
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
@@ -93,7 +94,7 @@ func TestListAuditEntries_SignIn(t *testing.T) {
 		ObjectType: auditSession, ObjectID: "5", Action: auditSignIn, After: fieldsJSON(t, sessionAudit{Via: auditViaAPI}),
 	}}}
 
-	w := getAuditAPI(t, log, roleAdmin, "?type=session")
+	w := getAuditAPI(t, log, model.RoleAdmin, "?type=session")
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.JSONEq(t, `{
@@ -114,8 +115,8 @@ func TestListAuditEntries_SignIn(t *testing.T) {
 // leaves the address out.
 func TestListAuditEntries_LeavesOutTheAddressForAViewer(t *testing.T) {
 	log := &fakeAuditLog{entries: auditAPIEntries()}
-	admin := getAuditAPI(t, log, roleAdmin, "")
-	viewer := getAuditAPI(t, log, roleViewer, "")
+	admin := getAuditAPI(t, log, model.RoleAdmin, "")
+	viewer := getAuditAPI(t, log, model.RoleViewer, "")
 	require.Equal(t, http.StatusOK, viewer.Code, viewer.Body.String())
 
 	var adminBody, viewerBody struct {
@@ -156,7 +157,7 @@ func TestListAuditEntries_Filters(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			log := &fakeAuditLog{}
-			w := getAuditAPI(t, log, roleAdmin, tt.query)
+			w := getAuditAPI(t, log, model.RoleAdmin, tt.query)
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			require.Len(t, log.asked, 1)
@@ -185,7 +186,7 @@ func TestListAuditEntries_BadQuery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			log := &fakeAuditLog{}
-			w := getAuditAPI(t, log, roleAdmin, tt.query)
+			w := getAuditAPI(t, log, model.RoleAdmin, tt.query)
 
 			assert.Equal(t, http.StatusBadRequest, w.Code)
 			assert.JSONEq(t, `{"error":"`+tt.want+`"}`, w.Body.String())
@@ -199,7 +200,7 @@ func TestListAuditEntries_BadQuery(t *testing.T) {
 func TestListAuditEntries_HasMore(t *testing.T) {
 	entries := auditAPIEntries()
 
-	w := getAuditAPI(t, &fakeAuditLog{entries: entries}, roleAdmin, "?limit=1")
+	w := getAuditAPI(t, &fakeAuditLog{entries: entries}, model.RoleAdmin, "?limit=1")
 	require.Equal(t, http.StatusOK, w.Code)
 	var page auditListResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
@@ -208,7 +209,7 @@ func TestListAuditEntries_HasMore(t *testing.T) {
 	require.Len(t, page.Entries, 1)
 	assert.Equal(t, int64(12), page.Entries[0].ID, "the newest row, as the store returned it first")
 
-	w = getAuditAPI(t, &fakeAuditLog{entries: entries}, roleAdmin, "?limit=2")
+	w = getAuditAPI(t, &fakeAuditLog{entries: entries}, model.RoleAdmin, "?limit=2")
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
 	assert.False(t, page.HasMore, "a page that fits exactly has no more")
 	assert.Equal(t, 2, page.Count)
@@ -216,7 +217,7 @@ func TestListAuditEntries_HasMore(t *testing.T) {
 
 // TestListAuditEntries_EmptyLog: no rows is an empty list, not null.
 func TestListAuditEntries_EmptyLog(t *testing.T) {
-	w := getAuditAPI(t, &fakeAuditLog{}, roleAdmin, "")
+	w := getAuditAPI(t, &fakeAuditLog{}, model.RoleAdmin, "")
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"count":0,"has_more":false,"entries":[]}`, w.Body.String())
@@ -229,7 +230,7 @@ func (failingAuditLog) ListAuditEntries(context.Context, auditFilter) ([]auditEn
 }
 
 func TestListAuditEntries_StoreError(t *testing.T) {
-	w := getAuditAPI(t, failingAuditLog{}, roleAdmin, "")
+	w := getAuditAPI(t, failingAuditLog{}, model.RoleAdmin, "")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.JSONEq(t, `{"error":"internal server error"}`, w.Body.String())
@@ -247,15 +248,15 @@ func TestAuditAPI_Gates(t *testing.T) {
 	h.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 
-	driver := serveAs(t, h, roleDriver, http.MethodGet, "/api/v1/admin/audit")
+	driver := serveAs(t, h, model.RoleDriver, http.MethodGet, "/api/v1/admin/audit")
 	assert.Equal(t, http.StatusForbidden, driver.Code)
 	assert.Equal(t, "admin access required", decodeError(t, driver))
 
-	admin := serveAs(t, h, roleAdmin, http.MethodGet, "/api/v1/admin/audit")
+	admin := serveAs(t, h, model.RoleAdmin, http.MethodGet, "/api/v1/admin/audit")
 	require.Equal(t, http.StatusOK, admin.Code, admin.Body.String())
 	assert.Contains(t, admin.Body.String(), `"actor_ip":"`+viewerPagesIP+`"`)
 
-	viewer := serveAs(t, h, roleViewer, http.MethodGet, "/api/v1/admin/audit")
+	viewer := serveAs(t, h, model.RoleViewer, http.MethodGet, "/api/v1/admin/audit")
 	require.Equal(t, http.StatusOK, viewer.Code, viewer.Body.String())
 	assert.Contains(t, viewer.Body.String(), `"actor_email":"ops@example.org"`)
 	assert.NotContains(t, viewer.Body.String(), "actor_ip")
@@ -269,13 +270,13 @@ func TestAuditAPI_Gates(t *testing.T) {
 func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
-	admin, err := store.CreateUser(ctx, "Ops", "aud-api-ops@example.org", "a-password", roleAdmin)
+	admin, err := store.CreateUser(ctx, "Ops", "aud-api-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
-	viewer, err := store.CreateUser(ctx, "Watcher", "aud-api-viewer@example.org", "a-password", roleViewer)
+	viewer, err := store.CreateUser(ctx, "Watcher", "aud-api-viewer@example.org", "a-password", model.RoleViewer)
 	require.NoError(t, err)
 	token := func(u *UserResponse) string {
 		t.Helper()
-		tok, err := generateJWT(&User{ID: u.ID, Email: u.Email, Role: u.Role}, testSecret, defaultAccessTokenTTL)
+		tok, err := generateJWT(&model.User{ID: u.ID, Email: u.Email, Role: u.Role}, testSecret, defaultAccessTokenTTL)
 		require.NoError(t, err)
 		return tok
 	}

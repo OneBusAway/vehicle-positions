@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -16,9 +17,9 @@ import (
 // on a vehicle saved with no label, one on a vehicle with a label.
 type searchTripStore struct{ noopStore }
 
-func (*searchTripStore) ListTrips(_ context.Context, _ TripFilter) ([]TripSummary, error) {
+func (*searchTripStore) ListTrips(_ context.Context, _ model.TripFilter) ([]model.TripSummary, error) {
 	start := time.Now().Add(-20 * time.Minute)
-	return []TripSummary{
+	return []model.TripSummary{
 		{ID: 41, VehicleID: "bus-9", GtfsTripID: "t-41", StartTime: start, Status: "active"},
 		{ID: 42, VehicleID: "bus-10", VehicleLabel: "Bus Ten", GtfsTripID: "t-42", StartTime: start, Status: "completed"},
 	}, nil

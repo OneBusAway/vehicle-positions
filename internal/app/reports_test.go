@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -141,8 +142,8 @@ func TestServiceReporter_CalendarDates(t *testing.T) {
 func TestServiceReporter_KeepsTheRunsOfOneTripApart(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	t1 := mustTrip(t, ix, "T1")
-	run := func(id int64, legs []reportLeg) (TripSummary, []LocationPoint) {
-		return TripSummary{
+	run := func(id int64, legs []reportLeg) (model.TripSummary, []model.LocationPoint) {
+		return model.TripSummary{
 			ID: id, VehicleID: "bus-" + strconv.FormatInt(id, 10), RouteID: t1.RouteID, GtfsTripID: "T1",
 			StartTime: reportDayStart.Add(legs[0].at), Status: "completed",
 		}, driveTrip(t1, reportDayStart, legs, nil)
@@ -150,8 +151,8 @@ func TestServiceReporter_KeepsTheRunsOfOneTripApart(t *testing.T) {
 	first, firstTrail := run(1, []reportLeg{{hms(7, 57, 0), 0}, {hms(8, 0, 0), 0}, {hms(8, 1, 20), 400}})
 	second, secondTrail := run(2, []reportLeg{{hms(8, 1, 30), 600}, {hms(8, 2, 50), t1.Shape.Length}, {hms(8, 5, 0), t1.Shape.Length}})
 	store := &fakeReportStore{
-		trips:  []TripSummary{first, second},
-		trails: map[int64][]LocationPoint{1: firstTrail, 2: secondTrail},
+		trips:  []model.TripSummary{first, second},
+		trails: map[int64][]model.LocationPoint{1: firstTrail, 2: secondTrail},
 	}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
 	r.now = func() time.Time { return reportFixtureNow }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -17,7 +18,7 @@ func generateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string,
 
 	claims := jwt.MapClaims{
 		"sub":  riderID,
-		"role": roleRider,
+		"role": model.RoleRider,
 		"exp":  now.Add(ttl).Unix(),
 		"iat":  now.Unix(),
 		"iss":  "vehicle-positions-api",
@@ -33,7 +34,7 @@ func generateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string,
 // one if rider tokens ever gain a jti; see checkRevoked for why it is inert
 // for them today.
 func requireRider(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, false, false, roleRider)
+	return requireRoles(secret, checker, false, false, model.RoleRider)
 }
 
 // riderIDFromContext returns the rider id from claims stored by requireRider.
@@ -44,7 +45,7 @@ func riderIDFromContext(ctx context.Context) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if role, _ := claims["role"].(string); role != roleRider {
+	if role, _ := claims["role"].(string); role != model.RoleRider {
 		return "", false
 	}
 	id, ok := claims["sub"].(string)

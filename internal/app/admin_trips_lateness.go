@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -17,12 +18,12 @@ import (
 // it can be judged at yet, when ix does not have its GTFS trip or no schedule
 // is loaded, and when it has ended: an ended trip's figure would need its
 // trail read again, and is on its own page and in Analytics.
-func (ui *adminUI) tripsLateness(ctx context.Context, trips []TripSummary, ix *rider.Index, now time.Time) (map[int64]*reportDeviation, error) {
+func (ui *adminUI) tripsLateness(ctx context.Context, trips []model.TripSummary, ix *rider.Index, now time.Time) (map[int64]*reportDeviation, error) {
 	lateness := make(map[int64]*reportDeviation)
 	if ix == nil {
 		return lateness, nil
 	}
-	running := make([]TripSummary, 0, len(trips))
+	running := make([]model.TripSummary, 0, len(trips))
 	ids := make([]int64, 0, len(trips))
 	for _, t := range trips {
 		if t.Status != "active" {

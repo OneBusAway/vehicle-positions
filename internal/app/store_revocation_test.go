@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -168,22 +169,22 @@ func TestStore_IsUserActiveInRole(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.DeleteUser(context.Background(), user.ID) })
 
-	active, err := store.IsUserActiveInRole(ctx, user.ID, roleDriver, time.Now())
+	active, err := store.IsUserActiveInRole(ctx, user.ID, model.RoleDriver, time.Now())
 	require.NoError(t, err)
 	assert.True(t, active)
 
-	active, err = store.IsUserActiveInRole(ctx, user.ID, roleAdmin, time.Now())
+	active, err = store.IsUserActiveInRole(ctx, user.ID, model.RoleAdmin, time.Now())
 	require.NoError(t, err)
 	assert.False(t, active, "a role the user does not hold")
 
 	_, err = store.pool.Exec(ctx, "UPDATE users SET active = false WHERE id = $1", user.ID)
 	require.NoError(t, err)
-	active, err = store.IsUserActiveInRole(ctx, user.ID, roleDriver, time.Now())
+	active, err = store.IsUserActiveInRole(ctx, user.ID, model.RoleDriver, time.Now())
 	require.NoError(t, err)
 	assert.False(t, active, "deactivated")
 
 	require.NoError(t, store.DeleteUser(ctx, user.ID))
-	active, err = store.IsUserActiveInRole(ctx, user.ID, roleDriver, time.Now())
+	active, err = store.IsUserActiveInRole(ctx, user.ID, model.RoleDriver, time.Now())
 	require.NoError(t, err)
 	assert.False(t, active, "deleted")
 }
@@ -197,12 +198,12 @@ func TestDemotedAdmin_LosesAdminAccessAtOnce(t *testing.T) {
 
 	email := uniqueEmail(t)
 	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
-	user, err := store.CreateUser(ctx, "Demoted Admin", email, "password123", roleAdmin)
+	user, err := store.CreateUser(ctx, "Demoted Admin", email, "password123", model.RoleAdmin)
 	require.NoError(t, err)
-	token, err := generateJWT(&User{ID: user.ID, Email: user.Email, Role: roleAdmin}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
-	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, roleDriver)
+	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleDriver)
 	require.NoError(t, err)
 
 	t.Run("API", func(t *testing.T) {
@@ -265,14 +266,14 @@ func TestReactivation_DoesNotReviveEndedSessions(t *testing.T) {
 
 	email := uniqueEmail(t)
 	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
-	user, err := store.CreateUser(ctx, "Stolen Laptop", email, "password123", roleAdmin)
+	user, err := store.CreateUser(ctx, "Stolen Laptop", email, "password123", model.RoleAdmin)
 	require.NoError(t, err)
 
 	// A browser session and an API token issued before the deactivation: the
 	// copies a thief holds.
-	cookie, err := generateJWT(&User{ID: user.ID, Email: user.Email, Role: roleAdmin}, testSecret, sessionLifetime)
+	cookie, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
-	bearer, err := generateJWT(&User{ID: user.ID, Email: user.Email, Role: roleAdmin}, testSecret, defaultAccessTokenTTL)
+	bearer, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	require.True(t, adminPageReached(t, store, cookie))
 	require.Equal(t, http.StatusOK, staffBearerStatus(t, store, bearer))
@@ -299,16 +300,16 @@ func TestRepromotion_DoesNotReviveDemotedAdminCookie(t *testing.T) {
 
 	email := uniqueEmail(t)
 	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
-	user, err := store.CreateUser(ctx, "Demoted Then Promoted", email, "password123", roleAdmin)
+	user, err := store.CreateUser(ctx, "Demoted Then Promoted", email, "password123", model.RoleAdmin)
 	require.NoError(t, err)
-	cookie, err := generateJWT(&User{ID: user.ID, Email: user.Email, Role: roleAdmin}, testSecret, sessionLifetime)
+	cookie, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 
-	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, roleDriver)
+	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleDriver)
 	require.NoError(t, err)
 	require.False(t, adminPageReached(t, store, cookie), "demotion must end the cookie")
 
-	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, roleAdmin)
+	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleAdmin)
 	require.NoError(t, err)
 
 	assert.False(t, adminPageReached(t, store, cookie),
@@ -333,11 +334,11 @@ func TestStore_SessionsValidAfter(t *testing.T) {
 
 	email := uniqueEmail(t)
 	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
-	user, err := store.CreateUser(ctx, "Sessions Valid After", email, "password123", roleDriver)
+	user, err := store.CreateUser(ctx, "Sessions Valid After", email, "password123", model.RoleDriver)
 	require.NoError(t, err)
 	require.Nil(t, sessionsValidAfter(t, store, user.ID), "nothing has ended a new user's tokens")
 
-	_, err = store.UpdateUser(ctx, user.ID, "Renamed Driver", email, roleDriver)
+	_, err = store.UpdateUser(ctx, user.ID, "Renamed Driver", email, model.RoleDriver)
 	require.NoError(t, err)
 	assert.Nil(t, sessionsValidAfter(t, store, user.ID), "an edit that keeps the role must not end the user's tokens")
 
@@ -359,12 +360,12 @@ func TestStore_SessionsValidAfter(t *testing.T) {
 		{"issued at the instant of the deactivation", *deactivatedAt, false},
 		{"issued a second after the deactivation", deactivatedAt.Add(time.Second), true},
 	} {
-		ok, err := store.IsUserActiveInRole(ctx, user.ID, roleDriver, tc.issuedAt)
+		ok, err := store.IsUserActiveInRole(ctx, user.ID, model.RoleDriver, tc.issuedAt)
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, ok, tc.name)
 	}
 
-	_, err = store.UpdateUser(ctx, user.ID, "Renamed Driver", email, roleAdmin)
+	_, err = store.UpdateUser(ctx, user.ID, "Renamed Driver", email, model.RoleAdmin)
 	require.NoError(t, err)
 	promotedAt := sessionsValidAfter(t, store, user.ID)
 	require.NotNil(t, promotedAt)
@@ -454,7 +455,7 @@ func TestStore_SessionsEndByTheStoresClock(t *testing.T) {
 	ctx := asTestAdmin()
 	email := uniqueEmail(t)
 	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
-	user, err := store.CreateUser(ctx, "Store Clock", email, "password123", roleDriver)
+	user, err := store.CreateUser(ctx, "Store Clock", email, "password123", model.RoleDriver)
 	require.NoError(t, err)
 	// Far off the database's clock, and in microseconds, as Postgres keeps it.
 	at := time.Now().Add(37 * time.Minute).Truncate(time.Microsecond)
@@ -472,13 +473,13 @@ func TestStore_SessionsEndByTheStoresClock(t *testing.T) {
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, user.ID, true))
 
 	at = at.Add(time.Second)
-	_, err = store.UpdateUser(ctx, user.ID, "Store Clock", email, roleAdmin)
+	_, err = store.UpdateUser(ctx, user.ID, "Store Clock", email, model.RoleAdmin)
 	require.NoError(t, err)
 	assert.True(t, ended().Equal(at), "role changed at %s, not %s", ended(), at)
 
 	latest := at
 	at = at.Add(-time.Hour)
-	_, err = store.UpdateUser(ctx, user.ID, "Store Clock", email, roleDriver)
+	_, err = store.UpdateUser(ctx, user.ID, "Store Clock", email, model.RoleDriver)
 	require.NoError(t, err)
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, user.ID, false))
 	assert.True(t, ended().Equal(latest), "a clock set back must not end sign-ins earlier: %s", ended())

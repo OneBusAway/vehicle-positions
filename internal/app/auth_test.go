@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ import (
 // mockUserStore implements UserFetcher for tests. seen records each
 // last_seen_at stamp; seenErr makes the stamp fail.
 type mockUserStore struct {
-	user    *User
+	user    *model.User
 	err     error
 	seen    []int64
 	seenErr error
@@ -30,7 +31,7 @@ type mockUserStore struct {
 
 var testSecret = []byte("super-secret-test-key-32-bytes!!")
 
-func (m *mockUserStore) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+func (m *mockUserStore) GetUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -43,7 +44,7 @@ func (m *mockUserStore) UpdateUserLastSeen(_ context.Context, id int64) error {
 }
 
 // generateJWT is the token of a sign-in done now.
-func generateJWT(user *User, secret []byte, ttl time.Duration) (string, error) {
+func generateJWT(user *model.User, secret []byte, ttl time.Duration) (string, error) {
 	return generateJWTIssuedAt(user, secret, ttl, time.Now())
 }
 
@@ -57,7 +58,7 @@ func postLogin(handler http.HandlerFunc, email, password string) *httptest.Respo
 }
 
 func TestHandleLogin_Success(t *testing.T) {
-	store := &mockUserStore{user: &User{
+	store := &mockUserStore{user: &model.User{
 		ID:           1,
 		Email:        "driver@test.com",
 		PasswordHash: "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi",
@@ -78,7 +79,7 @@ func TestHandleLogin_Success(t *testing.T) {
 
 // loginTestUser is an active driver whose password is "password".
 func loginTestUser() *mockUserStore {
-	return &mockUserStore{user: &User{
+	return &mockUserStore{user: &model.User{
 		ID:           1,
 		Email:        "driver@test.com",
 		PasswordHash: "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi",
@@ -164,7 +165,7 @@ func TestHandleLogin_RefreshTokenStoreError(t *testing.T) {
 }
 
 func TestHandleLogin_WrongPassword(t *testing.T) {
-	store := &mockUserStore{user: &User{
+	store := &mockUserStore{user: &model.User{
 		ID:           1,
 		Email:        "driver@test.com",
 		PasswordHash: "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi",
@@ -186,7 +187,7 @@ func TestHandleLogin_WrongPassword(t *testing.T) {
 func TestHandleLogin_DeactivatedUser(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
 	require.NoError(t, err)
-	store := &mockUserStore{user: &User{
+	store := &mockUserStore{user: &model.User{
 		ID:           7,
 		Email:        "gone@test.com",
 		PasswordHash: string(hash),
@@ -240,7 +241,7 @@ func TestHandleLogin_MissingFields(t *testing.T) {
 // store is touched: once the per-email window is exhausted, further attempts
 // get 429 even against a store that would otherwise succeed.
 func TestHandleLogin_RateLimited(t *testing.T) {
-	store := &mockUserStore{user: &User{
+	store := &mockUserStore{user: &model.User{
 		ID:           1,
 		Email:        "driver@test.com",
 		PasswordHash: "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi",
@@ -345,7 +346,7 @@ func TestRequireAuth_ExpiredToken(t *testing.T) {
 }
 
 func TestRequireAuth_ValidToken(t *testing.T) {
-	token, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	req := httptest.NewRequest("POST", "/api/v1/locations", nil)
@@ -369,7 +370,7 @@ func TestRequireAuth_ValidToken(t *testing.T) {
 }
 
 func TestRequireAuthCookieFallback(t *testing.T) {
-	token, err := generateJWT(&User{ID: 3, Email: "admin@test.com", Role: "admin", Active: true}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 3, Email: "admin@test.com", Role: "admin", Active: true}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	h := requireAuth(testSecret, newFakeRevocations())(next)
@@ -407,7 +408,7 @@ func TestRequireAuthCookieFallback(t *testing.T) {
 }
 
 func TestGenerateJWT_Claims(t *testing.T) {
-	user := &User{ID: 42, Email: "driver@transit.com", Role: "driver"}
+	user := &model.User{ID: 42, Email: "driver@transit.com", Role: "driver"}
 
 	tokenStr, err := generateJWT(user, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
@@ -433,7 +434,7 @@ func TestGenerateJWT_Claims(t *testing.T) {
 func TestRequireAuth_WrongSecret(t *testing.T) {
 	wrongSecret := []byte("the-wrong-secret-key-32-bytes-!!")
 
-	user := &User{ID: 1, Email: "hacker@evil.com", Role: "admin"}
+	user := &model.User{ID: 1, Email: "hacker@evil.com", Role: "admin"}
 	tokenStr, _ := generateJWT(user, wrongSecret, defaultAccessTokenTTL)
 
 	req := httptest.NewRequest("POST", "/api/v1/locations", nil)
@@ -465,7 +466,7 @@ func TestRequireAuth_AlgorithmConfusion(t *testing.T) {
 }
 
 func TestRequireAdmin_AdminAllowed(t *testing.T) {
-	token, err := generateJWT(&User{ID: 1, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 1, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	req := httptest.NewRequest("GET", "/api/v1/admin/status", nil)
@@ -487,7 +488,7 @@ func TestRequireAdmin_AdminAllowed(t *testing.T) {
 }
 
 func TestRequireAdmin_DriverDenied(t *testing.T) {
-	token, err := generateJWT(&User{ID: 2, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 2, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	req := httptest.NewRequest("GET", "/api/v1/admin/status", nil)
@@ -519,7 +520,7 @@ func TestRequireAdmin_MissingClaims(t *testing.T) {
 }
 
 func TestRequireAdmin_EmptyRole(t *testing.T) {
-	token, err := generateJWT(&User{ID: 3, Email: "empty@test.com", Role: ""}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 3, Email: "empty@test.com", Role: ""}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	req := httptest.NewRequest("GET", "/api/v1/admin/status", nil)
@@ -680,7 +681,7 @@ func errorBody(t *testing.T, w *httptest.ResponseRecorder) string {
 }
 
 func TestGenerateJWT_IncludesJti(t *testing.T) {
-	tokenStr, err := generateJWT(&User{ID: 7, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	tokenStr, err := generateJWT(&model.User{ID: 7, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	claims, err := parseSessionToken(tokenStr, testSecret)
@@ -693,7 +694,7 @@ func TestGenerateJWT_IncludesJti(t *testing.T) {
 }
 
 func TestGenerateJWT_JtiIsUnique(t *testing.T) {
-	user := &User{ID: 7, Email: "driver@test.com", Role: "driver"}
+	user := &model.User{ID: 7, Email: "driver@test.com", Role: "driver"}
 
 	first, err := generateJWT(user, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
@@ -718,7 +719,7 @@ func TestNewJTI_Unique(t *testing.T) {
 }
 
 func TestRequireAuth_RejectsRevokedToken(t *testing.T) {
-	token, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	revocations := newFakeRevocations()
@@ -742,11 +743,11 @@ func TestRequireAuth_RejectsRevokedToken(t *testing.T) {
 }
 
 func TestRequireAuth_AllowsUnrevokedToken(t *testing.T) {
-	token, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	// A different token is revoked: the check must be per-jti, not per-user.
-	other, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	other, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	revocations := newFakeRevocations()
 	revocations.revoked[jtiOf(t, other)] = struct{}{}
@@ -790,7 +791,7 @@ func signedWithoutJti(t *testing.T, role string) string {
 // could never be revoked, so it is refused on both token paths.
 // Not safe for t.Parallel(); uses global logger.
 func TestRequireAuth_RejectsStaffTokenWithoutJti(t *testing.T) {
-	for _, role := range []string{roleDriver, roleAdmin} {
+	for _, role := range []string{model.RoleDriver, model.RoleAdmin} {
 		t.Run(role+" header", func(t *testing.T) {
 			var logs bytes.Buffer
 			original := slog.Default()
@@ -810,7 +811,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutJti(t *testing.T) {
 
 	t.Run("admin cookie", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/admin/dashboard", nil)
-		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: signedWithoutJti(t, roleAdmin)})
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: signedWithoutJti(t, model.RoleAdmin)})
 		_, ok := adminClaimsFromCookie(req, testSecret, newFakeRevocations())
 		assert.False(t, ok, "the admin UI must refuse the same token")
 	})
@@ -834,7 +835,7 @@ func TestRequireRider_AcceptsTokenWithoutJti(t *testing.T) {
 }
 
 func TestRequireAuth_CheckerErrorFailsClosed(t *testing.T) {
-	token, err := generateJWT(&User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	revocations := newFakeRevocations()
@@ -886,7 +887,7 @@ func TestRequireAuth_RejectsTokenWithoutExp(t *testing.T) {
 // same JWT as the Authorization header, so revocation must be enforced no
 // matter which one delivers it.
 func TestRequireAuthCookiePath_RejectsRevokedToken(t *testing.T) {
-	token, err := generateJWT(&User{ID: 3, Email: "admin@test.com", Role: "admin", Active: true}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 3, Email: "admin@test.com", Role: "admin", Active: true}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	revocations := newFakeRevocations()
@@ -912,7 +913,7 @@ func logoutRequest(t *testing.T, tokenStr string) *http.Request {
 }
 
 func TestHandleLogout_Returns204(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	w := httptest.NewRecorder()
@@ -923,7 +924,7 @@ func TestHandleLogout_Returns204(t *testing.T) {
 }
 
 func TestHandleLogout_RevokesCallerToken(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	revocations := newFakeRevocations()
@@ -942,7 +943,7 @@ func TestHandleLogout_RevokesCallerToken(t *testing.T) {
 // because requireAuth rejects the now-revoked token before the handler runs —
 // the idempotency that matters is the store's ON CONFLICT DO NOTHING.
 func TestHandleLogout_Idempotent(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	revocations := newFakeRevocations()
@@ -958,7 +959,7 @@ func TestHandleLogout_Idempotent(t *testing.T) {
 // revocation alone does not cover: a revoked access token is worthless if the
 // caller can trade a surviving refresh token for a new one.
 func TestHandleLogout_DeletesRefreshTokens(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	refreshTokens := newFakeRefreshTokens()
@@ -980,7 +981,7 @@ func TestHandleLogout_DeletesRefreshTokens(t *testing.T) {
 
 // Not safe for t.Parallel(); uses global logger.
 func TestHandleLogout_RefreshTokenDeleteError(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	refreshTokens := newFakeRefreshTokens()
@@ -1013,7 +1014,7 @@ func TestHandleLogout_MissingClaims(t *testing.T) {
 
 // Not safe for t.Parallel(); uses global logger.
 func TestHandleLogout_StoreError(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	revocations := newFakeRevocations()
@@ -1038,7 +1039,7 @@ func TestHandleLogout_StoreError(t *testing.T) {
 func TestLoginLogoutRevokeFlow(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password"), bcryptCost)
 	require.NoError(t, err)
-	users := &mockUserStore{user: &User{
+	users := &mockUserStore{user: &model.User{
 		ID:           11,
 		Email:        "driver@test.com",
 		PasswordHash: string(hash),
@@ -1082,7 +1083,7 @@ func TestLoginLogoutRevokeFlow(t *testing.T) {
 // drivers behind one depot address all log in correctly within a minute. Only
 // failed attempts may count toward the per-IP limit.
 func TestHandleLogin_SuccessesDoNotUseIPBudget(t *testing.T) {
-	store := &mockUserStore{user: &User{
+	store := &mockUserStore{user: &model.User{
 		ID:           1,
 		Email:        "driver@test.com",
 		PasswordHash: "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi",
@@ -1109,7 +1110,7 @@ func TestHandleLogin_SuccessesDoNotUseIPBudget(t *testing.T) {
 // deleting a driver stops their existing access token at once, not when it
 // expires up to a day later.
 func TestRequireAuth_RejectsTokenOfDeactivatedOrDeletedUser(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "dismissed@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "dismissed@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	revocations := newFakeRevocations()
 	revocations.inactive = map[int64]bool{5: true} // the fake's view of both cases
@@ -1127,7 +1128,7 @@ func TestRequireAuth_RejectsTokenOfDeactivatedOrDeletedUser(t *testing.T) {
 }
 
 func TestRequireAuth_UserCheckErrorFailsClosed(t *testing.T) {
-	token, err := generateJWT(&User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 5, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	revocations := newFakeRevocations()
 	revocations.userErr = errors.New("database unavailable")
@@ -1152,7 +1153,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutIat(t *testing.T) {
 	claims := jwt.MapClaims{
 		"sub":   "1",
 		"email": "admin@test.com",
-		"role":  roleAdmin,
+		"role":  model.RoleAdmin,
 		"jti":   "0123456789abcdef0123456789abcdef",
 		"exp":   time.Now().Add(time.Hour).Unix(),
 		"iss":   "vehicle-positions-api",
@@ -1195,7 +1196,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutIat(t *testing.T) {
 // from a server that did not yet say so counts as issued as its second began.
 func TestTokenIssuedAt(t *testing.T) {
 	at := time.Date(2026, 11, 25, 12, 30, 15, 123_456_789, time.UTC)
-	token, err := generateJWTIssuedAt(&User{ID: 1, Email: "a@test.com", Role: roleDriver}, testSecret, time.Hour, time.Now().Truncate(time.Second).Add(123_456_789*time.Nanosecond))
+	token, err := generateJWTIssuedAt(&model.User{ID: 1, Email: "a@test.com", Role: model.RoleDriver}, testSecret, time.Hour, time.Now().Truncate(time.Second).Add(123_456_789*time.Nanosecond))
 	require.NoError(t, err)
 	claims, err := parseSessionToken(token, testSecret)
 	require.NoError(t, err)

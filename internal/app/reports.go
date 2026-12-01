@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -25,9 +26,6 @@ const (
 	// reportDateLayout is the date format of the API's date parameter and the
 	// page's date picker.
 	reportDateLayout = "2006-01-02"
-	// gtfsDateLayout is the GTFS calendar date format the schedule index
-	// takes.
-	gtfsDateLayout = "20060102"
 
 	// reportSettleAfter is how long after a day's last scheduled arrival its
 	// report is kept rather than worked out again: time for a run that is
@@ -268,7 +266,7 @@ func (r *serviceReporter) reportRead(ctx context.Context, date string) (*service
 	if err != nil {
 		return nil, nil, err
 	}
-	serviceDate := day.Format(gtfsDateLayout)
+	serviceDate := day.Format(model.GtfsDateLayout)
 	cached, read := r.join(ix, serviceDate, day)
 	if cached != nil {
 		return cached, nil, nil
@@ -331,8 +329,8 @@ func (r *serviceReporter) computeRecovered(ctx context.Context, ix *rider.Index,
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("service report: panic working out a day",
-				"date", day.Format(gtfsDateLayout), "panic", p, "stack", string(debug.Stack()))
-			rep, err = nil, fmt.Errorf("service report: panic working out %s: %v", day.Format(gtfsDateLayout), p)
+				"date", day.Format(model.GtfsDateLayout), "panic", p, "stack", string(debug.Stack()))
+			rep, err = nil, fmt.Errorf("service report: panic working out %s: %v", day.Format(model.GtfsDateLayout), p)
 		}
 	}()
 	return r.compute(ctx, ix, day)
@@ -451,11 +449,11 @@ func (r *serviceReporter) settled(ix *rider.Index, date string, rep *serviceRepo
 // that come in later are on the trip's page but not in the kept totals, and a
 // schedule reload leaves the day judged against the timetable it ran to.
 func (r *serviceReporter) storable(ix *rider.Index, date string, rep *serviceReport) bool {
-	today, err := time.Parse(gtfsDateLayout, ix.ServiceDate(r.now()))
+	today, err := time.Parse(model.GtfsDateLayout, ix.ServiceDate(r.now()))
 	if err != nil {
 		return false
 	}
-	return date < today.AddDate(0, 0, -1).Format(gtfsDateLayout) && r.settled(ix, date, rep)
+	return date < today.AddDate(0, 0, -1).Format(model.GtfsDateLayout) && r.settled(ix, date, rep)
 }
 
 // storedDays returns the totals kept for the days from first to last, by date
@@ -512,12 +510,12 @@ func (r *serviceReporter) keepLocked(load scheduleLoad, date string, rep *servic
 // started, so the trips to read are those started from the day before to the
 // day after.
 func (r *serviceReporter) compute(ctx context.Context, ix *rider.Index, day time.Time) (*serviceReport, error) {
-	date := day.Format(gtfsDateLayout)
-	from, err := rider.ServiceDayStart(day.AddDate(0, 0, -1).Format(gtfsDateLayout), ix.Timezone())
+	date := day.Format(model.GtfsDateLayout)
+	from, err := rider.ServiceDayStart(day.AddDate(0, 0, -1).Format(model.GtfsDateLayout), ix.Timezone())
 	if err != nil {
 		return nil, err
 	}
-	to, err := rider.ServiceDayStart(day.AddDate(0, 0, 2).Format(gtfsDateLayout), ix.Timezone())
+	to, err := rider.ServiceDayStart(day.AddDate(0, 0, 2).Format(model.GtfsDateLayout), ix.Timezone())
 	if err != nil {
 		return nil, err
 	}
@@ -526,7 +524,7 @@ func (r *serviceReporter) compute(ctx context.Context, ix *rider.Index, day time
 		return nil, err
 	}
 
-	runs := make(map[string][]TripSummary)
+	runs := make(map[string][]model.TripSummary)
 	runIDs := make([]int64, 0, len(started))
 	for _, t := range started {
 		trip, ok := ix.Trip(t.GtfsTripID)
@@ -540,14 +538,14 @@ func (r *serviceReporter) compute(ctx context.Context, ix *rider.Index, day time
 	}
 
 	// A day with no runs has no trails to read.
-	var runTrails map[int64][]LocationPoint
+	var runTrails map[int64][]model.LocationPoint
 	if len(runIDs) > 0 {
 		runTrails, err = r.store.ListTrails(ctx, runIDs)
 		if err != nil {
 			return nil, err
 		}
 	}
-	trails := make(map[string][][]LocationPoint, len(runs))
+	trails := make(map[string][][]model.LocationPoint, len(runs))
 	for tripID, tripRuns := range runs {
 		for _, t := range tripRuns {
 			trails[tripID] = append(trails[tripID], runTrails[t.ID])
@@ -559,8 +557,8 @@ func (r *serviceReporter) compute(ctx context.Context, ix *rider.Index, day time
 // buildServiceReport is a day's report from the driver trips that ran its
 // scheduled trips and the trail of each, both keyed by GTFS trip id, a trip's
 // trails in the order of its runs.
-func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]TripSummary, trails map[string][][]LocationPoint, s reportSettings) (*serviceReport, error) {
-	date := day.Format(gtfsDateLayout)
+func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.TripSummary, trails map[string][][]model.LocationPoint, s reportSettings) (*serviceReport, error) {
+	date := day.Format(model.GtfsDateLayout)
 	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
 	if err != nil {
 		return nil, err
@@ -619,7 +617,7 @@ func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]TripSu
 	return rep, nil
 }
 
-func newTripReport(trip *rider.TripInfo, dayStart time.Time, runs []TripSummary) tripReport {
+func newTripReport(trip *rider.TripInfo, dayStart time.Time, runs []model.TripSummary) tripReport {
 	first, last := trip.StopTimes[0], trip.StopTimes[len(trip.StopTimes)-1]
 	tr := tripReport{
 		GtfsTripID:         trip.ID,
@@ -639,7 +637,7 @@ func newTripReport(trip *rider.TripInfo, dayStart time.Time, runs []TripSummary)
 // are only the pattern each run follows, so no stop is judged against them,
 // as the trip page and the feed's schedule deviation judge none. It counts
 // the runs its windows schedule and those a driver ran.
-func newFrequencyTripReport(trip *rider.TripInfo, dayStart time.Time, runs []TripSummary) tripReport {
+func newFrequencyTripReport(trip *rider.TripInfo, dayStart time.Time, runs []model.TripSummary) tripReport {
 	tr := newTripReport(trip, dayStart, runs)
 	rows := trip.Frequencies()
 	f := &tripFrequencies{Windows: make([]frequencyWindow, 0, len(rows))}
@@ -793,7 +791,7 @@ func runServiceDate(ix *rider.Index, trip *rider.TripInfo, start time.Time) (str
 
 	best, bestGap := "", time.Duration(0)
 	for _, offset := range []int{-1, 0, 1} {
-		date := calendarDay.AddDate(0, 0, offset).Format(gtfsDateLayout)
+		date := calendarDay.AddDate(0, 0, offset).Format(model.GtfsDateLayout)
 		if !ix.ActiveOn(trip, date) {
 			continue
 		}

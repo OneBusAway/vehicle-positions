@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -28,7 +29,7 @@ func newPlacingTracker(t *testing.T, ix *rider.Index) *Tracker {
 // path and returns what the tracker then holds for it.
 func reportOn(t *testing.T, tracker *Tracker, tripID, startDate string, pos rider.LatLon) VehicleState {
 	t.Helper()
-	loc := &LocationReport{VehicleID: "bus-1", TripID: tripID, StartDate: startDate,
+	loc := &model.LocationReport{VehicleID: "bus-1", TripID: tripID, StartDate: startDate,
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}
 	require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 	vehicles := tracker.ActiveVehicles()
@@ -103,7 +104,7 @@ func TestTracker_SeedLeavesStopFieldsUnsetUntilNextReport(t *testing.T) {
 	tracker := newPlacingTracker(t, ix)
 
 	pos := t1.Shape.PointAt(250)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()})
 	seeded := tracker.ActiveVehicles()
 	require.Len(t, seeded, 1)
 	assert.Empty(t, seeded[0].StopID, "the startup seed places no vehicle")
@@ -123,7 +124,7 @@ func TestTracker_SeededVehicleOnReturnLegStaysOnIt(t *testing.T) {
 	tracker := newPlacingTracker(t, ix)
 
 	pos := t6.Shape.PointAt(1400)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "T6", StartDate: "20260902",
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T6", StartDate: "20260902",
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()})
 
 	next := reportOn(t, tracker, "T6", "20260902", t6.Shape.PointAt(1450))
@@ -184,17 +185,17 @@ func TestPostLocation_DriverStopFieldsReachFeed(t *testing.T) {
 	post := handlePostLocation(&mockStore{}, tracker, rl)
 
 	now := time.Now().Unix()
-	report := func(loc LocationReport, pos rider.LatLon) {
+	report := func(loc model.LocationReport, pos rider.LatLon) {
 		t.Helper()
 		loc.Latitude, loc.Longitude, loc.Timestamp = pos.Lat, pos.Lon, now
 		w := postLocationWithClaims(post, loc, jwt.MapClaims{"sub": "driver-" + loc.VehicleID})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	}
-	report(LocationReport{VehicleID: "moving", TripID: "T1", RouteID: "R1", StartDate: "20260902"}, t1.Shape.PointAt(250))
-	report(LocationReport{VehicleID: "at-stop", TripID: "T1", RouteID: "R1", StartDate: "20260902"}, t1.Shape.PointAt(505))
-	report(LocationReport{VehicleID: "detour", TripID: "T1", RouteID: "R1", StartDate: "20260902"},
+	report(model.LocationReport{VehicleID: "moving", TripID: "T1", RouteID: "R1", StartDate: "20260902"}, t1.Shape.PointAt(250))
+	report(model.LocationReport{VehicleID: "at-stop", TripID: "T1", RouteID: "R1", StartDate: "20260902"}, t1.Shape.PointAt(505))
+	report(model.LocationReport{VehicleID: "detour", TripID: "T1", RouteID: "R1", StartDate: "20260902"},
 		rider.OffsetMetres(t1.Shape.PointAt(250), 0, 300))
-	report(LocationReport{VehicleID: "route-only", RouteID: "R1"}, t1.Shape.PointAt(250))
+	report(model.LocationReport{VehicleID: "route-only", RouteID: "R1"}, t1.Shape.PointAt(250))
 
 	w := getFeed(handleGetFeed(tracker, riderOff{}), "")
 	require.Equal(t, http.StatusOK, w.Code)

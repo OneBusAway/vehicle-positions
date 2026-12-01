@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -54,7 +55,7 @@ func changePassword(handler http.HandlerFunc, sub, contentType, body string) *ht
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	claims := jwt.MapClaims{"sub": sub, "role": roleDriver, "email": "ana@test.com"}
+	claims := jwt.MapClaims{"sub": sub, "role": model.RoleDriver, "email": "ana@test.com"}
 	req = req.WithContext(context.WithValue(req.Context(), claimsKey, claims))
 	req.RemoteAddr = "203.0.113.9:4100"
 	w := httptest.NewRecorder()
@@ -172,9 +173,9 @@ type signedIn struct{ access, refresh string }
 func TestChangePassword_ThroughTheServer(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
-	ana, err := store.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", roleDriver)
+	ana, err := store.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", model.RoleDriver)
 	require.NoError(t, err)
-	bo, err := store.CreateUser(ctx, "Bo", "aud-bo@example.org", "bo password", roleDriver)
+	bo, err := store.CreateUser(ctx, "Bo", "aud-bo@example.org", "bo password", model.RoleDriver)
 	require.NoError(t, err)
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
@@ -205,13 +206,13 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	// Tokens issued just now, most likely in the same second as the change, and
 	// one a server issued before it said to the microsecond when.
 	issued := func(user *UserResponse) string {
-		token, err := generateJWT(&User{ID: user.ID, Email: user.Email, Role: roleDriver}, testSecret, defaultAccessTokenTTL)
+		token, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleDriver}, testSecret, defaultAccessTokenTTL)
 		require.NoError(t, err)
 		return token
 	}
 	older := func(user *UserResponse) string {
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-			"sub": strconv.FormatInt(user.ID, 10), "email": user.Email, "role": roleDriver, "jti": uniqueJTI(t),
+			"sub": strconv.FormatInt(user.ID, 10), "email": user.Email, "role": model.RoleDriver, "jti": uniqueJTI(t),
 			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "iss": "vehicle-positions-api",
 		}).SignedString(testSecret)
 		require.NoError(t, err)
@@ -365,7 +366,7 @@ func TestStore_ChangeOwnPassword_OrdersRefreshes(t *testing.T) {
 	}
 	good := func(issuedAt time.Time) bool {
 		t.Helper()
-		ok, err := store.IsUserActiveInRole(ctx, userID, roleDriver, issuedAt)
+		ok, err := store.IsUserActiveInRole(ctx, userID, model.RoleDriver, issuedAt)
 		require.NoError(t, err)
 		return ok
 	}
@@ -383,7 +384,7 @@ func TestDriverPasswordRoute_Wiring(t *testing.T) {
 	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
 	riderToken, err := generateRiderJWT("rider-1", testSecret, time.Hour)
 	require.NoError(t, err)
-	viewerToken, err := generateJWT(&User{ID: 3, Email: "v@test.com", Role: roleViewer}, testSecret, defaultAccessTokenTTL)
+	viewerToken, err := generateJWT(&model.User{ID: 3, Email: "v@test.com", Role: model.RoleViewer}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	for _, token := range []string{riderToken, viewerToken} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password", strings.NewReader(changeBody))

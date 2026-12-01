@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -54,7 +55,7 @@ func TestFeed_FrequencyBasedTripIsUnscheduled(t *testing.T) {
 
 	for vehicleID, tripID := range map[string]string{"bus-1": "T1", "bus-2": "T3"} {
 		pos := mustTrip(t, ix, tripID).Shape.PointAt(250)
-		w := postLocationWithClaims(post, LocationReport{VehicleID: vehicleID, TripID: tripID, StartDate: "20260902",
+		w := postLocationWithClaims(post, model.LocationReport{VehicleID: vehicleID, TripID: tripID, StartDate: "20260902",
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-1"})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	}
@@ -69,7 +70,7 @@ func TestFeed_SeededFrequencyBasedTripIsUnscheduled(t *testing.T) {
 	ix := frequencyFixtureIndex(t)
 	tracker := newPlacingTracker(t, ix)
 	pos := mustTrip(t, ix, "T1").Shape.PointAt(250)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: "20260902",
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: "20260902",
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()})
 
 	assert.Equal(t, map[string]string{"bus-1": "UNSCHEDULED"}, feedScheduleRelationships(t, tracker))

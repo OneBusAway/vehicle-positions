@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -130,8 +131,8 @@ type reportLeg struct {
 // driveTrip is a vehicle's fixes every 10 s from the first waypoint to the
 // last, moving at a steady speed between each pair. nudge, when set, moves
 // each fix off the shape by north and east metres.
-func driveTrip(trip *rider.TripInfo, dayStart time.Time, legs []reportLeg, nudge func(along float64) (north, east float64)) []LocationPoint {
-	var points []LocationPoint
+func driveTrip(trip *rider.TripInfo, dayStart time.Time, legs []reportLeg, nudge func(along float64) (north, east float64)) []model.LocationPoint {
+	var points []model.LocationPoint
 	for at := legs[0].at; at <= legs[len(legs)-1].at; at += 10 * time.Second {
 		along := legs[len(legs)-1].along
 		for i := 1; i < len(legs); i++ {
@@ -146,15 +147,15 @@ func driveTrip(trip *rider.TripInfo, dayStart time.Time, legs []reportLeg, nudge
 			north, east := nudge(along)
 			pos = rider.OffsetMetres(pos, north, east)
 		}
-		points = append(points, LocationPoint{Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: dayStart.Add(at).Unix()})
+		points = append(points, model.LocationPoint{Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: dayStart.Add(at).Unix()})
 	}
 	return points
 }
 
 // withoutFixes drops the fixes strictly between from and to, a phone that lost
 // signal.
-func withoutFixes(points []LocationPoint, dayStart time.Time, from, to time.Duration) []LocationPoint {
-	kept := make([]LocationPoint, 0, len(points))
+func withoutFixes(points []model.LocationPoint, dayStart time.Time, from, to time.Duration) []model.LocationPoint {
+	kept := make([]model.LocationPoint, 0, len(points))
 	for _, p := range points {
 		at := time.Unix(p.Timestamp, 0).Sub(dayStart)
 		if at > from && at < to {
@@ -237,10 +238,10 @@ var reportFixtureRuns = []fixtureRun{
 // waypoint, and each run's points. RN is not run. Three more trips are not
 // the day's: T1 run the next morning, a trip of a GTFS trip the schedule no
 // longer has, and a trip of T2, which runs only on Saturdays.
-func reportFixtureTrips(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64][]LocationPoint) {
+func reportFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64][]model.LocationPoint) {
 	t.Helper()
-	trips := make([]TripSummary, 0, len(reportFixtureRuns)+3)
-	trails := make(map[int64][]LocationPoint)
+	trips := make([]model.TripSummary, 0, len(reportFixtureRuns)+3)
+	trails := make(map[int64][]model.LocationPoint)
 	for i, run := range reportFixtureRuns {
 		trip := mustTrip(t, ix, run.tripID)
 		legs := run.legs(trip)
@@ -249,7 +250,7 @@ func reportFixtureTrips(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64
 			points = withoutFixes(points, reportDayStart, run.gap[0], run.gap[1])
 		}
 		id := int64(i + 1)
-		trips = append(trips, TripSummary{
+		trips = append(trips, model.TripSummary{
 			ID: id, VehicleID: "bus-" + run.tripID, VehicleLabel: "Bus " + run.tripID,
 			DriverName: "Driver " + run.tripID, RouteID: trip.RouteID, GtfsTripID: run.tripID,
 			StartTime: reportDayStart.Add(legs[0].at), Status: "completed",
@@ -266,7 +267,7 @@ func reportFixtureTrips(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64
 		{"T2", hms(9, 0, 0)},
 	} {
 		next++
-		trips = append(trips, TripSummary{
+		trips = append(trips, model.TripSummary{
 			ID: next, VehicleID: "bus-x", VehicleLabel: "Bus X", DriverName: "Driver X",
 			GtfsTripID: other.tripID, StartTime: reportDayStart.Add(other.start), Status: "completed",
 		})
@@ -278,8 +279,8 @@ func reportFixtureTrips(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64
 // counting how often each is read. The Analytics page reads several days at
 // once, so the counts are kept under mu.
 type fakeReportStore struct {
-	trips  []TripSummary
-	trails map[int64][]LocationPoint
+	trips  []model.TripSummary
+	trails map[int64][]model.LocationPoint
 	err    error
 
 	mu    sync.Mutex
@@ -348,7 +349,7 @@ func (f *fakeReportStore) SaveServiceDay(ctx context.Context, day storedServiceD
 	return nil
 }
 
-func (f *fakeReportStore) ListTripsStartedBetween(_ context.Context, from, to time.Time) ([]TripSummary, error) {
+func (f *fakeReportStore) ListTripsStartedBetween(_ context.Context, from, to time.Time) ([]model.TripSummary, error) {
 	f.mu.Lock()
 	f.reads++
 	during := f.onRead
@@ -365,7 +366,7 @@ func (f *fakeReportStore) ListTripsStartedBetween(_ context.Context, from, to ti
 	if f.err != nil {
 		return nil, f.err
 	}
-	out := make([]TripSummary, 0)
+	out := make([]model.TripSummary, 0)
 	for _, tr := range f.trips {
 		if !tr.StartTime.Before(from) && tr.StartTime.Before(to) {
 			out = append(out, tr)
@@ -374,7 +375,7 @@ func (f *fakeReportStore) ListTripsStartedBetween(_ context.Context, from, to ti
 	return out, nil
 }
 
-func (f *fakeReportStore) ListTrails(_ context.Context, tripIDs []int64) (map[int64][]LocationPoint, error) {
+func (f *fakeReportStore) ListTrails(_ context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error) {
 	f.mu.Lock()
 	f.trailReads++
 	f.trailIDs = append(f.trailIDs, tripIDs...)
@@ -382,7 +383,7 @@ func (f *fakeReportStore) ListTrails(_ context.Context, tripIDs []int64) (map[in
 	if f.trailErr != nil {
 		return nil, f.trailErr
 	}
-	trails := make(map[int64][]LocationPoint, len(tripIDs))
+	trails := make(map[int64][]model.LocationPoint, len(tripIDs))
 	for _, id := range tripIDs {
 		trails[id] = f.trails[id]
 	}

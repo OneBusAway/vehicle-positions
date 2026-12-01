@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -395,7 +396,7 @@ func sendReport(t *testing.T, h *feedHealth, path, vehicleID string, status int)
 	t.Helper()
 	handler := h.count(healthReports)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// assert, not require: the concurrent test sends from other goroutines.
-		var report LocationReport
+		var report model.LocationReport
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&report))
 		assert.Equal(t, vehicleID, report.VehicleID, "the handler still reads the whole body")
 		httpx.WriteJSON(w, status, nil)

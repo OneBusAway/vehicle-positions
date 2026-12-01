@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
 
@@ -121,8 +122,8 @@ func withAuditActor(r *http.Request, claims jwt.MapClaims, trustProxy bool) (*ht
 // via, with user as the actor the store records it against. A role that may
 // not use the admin UI gets the context as it was, so a driver's sign-ins and
 // sign-outs are not recorded: their trips say when they drove.
-func withSessionActor(r *http.Request, user *User, via string, trustProxy bool) context.Context {
-	if !adminUIRole(user.Role) {
+func withSessionActor(r *http.Request, user *model.User, via string, trustProxy bool) context.Context {
+	if !model.AdminUIRole(user.Role) {
 		return r.Context()
 	}
 	actor := auditActor{UserID: user.ID, Email: user.Email, IP: httpx.ClientIP(r, trustProxy), Via: via}
@@ -131,10 +132,10 @@ func withSessionActor(r *http.Request, user *User, via string, trustProxy bool) 
 
 // sessionUser is the account signing out, as the claims of the session it
 // ends name it.
-func sessionUser(id int64, claims jwt.MapClaims) *User {
+func sessionUser(id int64, claims jwt.MapClaims) *model.User {
 	email, _ := claims["email"].(string)
 	role, _ := claims["role"].(string)
-	return &User{ID: id, Email: email, Role: role}
+	return &model.User{ID: id, Email: email, Role: role}
 }
 
 // sessionActor is the account signing in or out that withSessionActor put on
@@ -218,14 +219,14 @@ func recordSession(ctx context.Context, q *db.Queries, action string) error {
 // SignInRecorder signs an account in to the admin UI, which stores nothing but
 // the row that records it: its session is only a cookie.
 type SignInRecorder interface {
-	RecordSignIn(ctx context.Context, user *User) (signedInAt time.Time, err error)
+	RecordSignIn(ctx context.Context, user *model.User) (signedInAt time.Time, err error)
 }
 
 var _ SignInRecorder = (*Store)(nil)
 
 // RecordSignIn records user's sign-in, as the account withSessionActor put on
 // ctx, and returns when it counts as done: see signIn.
-func (s *Store) RecordSignIn(ctx context.Context, user *User) (signedInAt time.Time, err error) {
+func (s *Store) RecordSignIn(ctx context.Context, user *model.User) (signedInAt time.Time, err error) {
 	return s.signIn(ctx, user, nil)
 }
 

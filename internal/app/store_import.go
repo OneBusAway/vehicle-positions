@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -247,10 +248,10 @@ func planDrivers(ctx context.Context, q *db.Queries, rows []driverImportRow) ([]
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return nil, nil, fmt.Errorf("find account for line %d: %w", row.Line, err)
-		case u.Role == roleViewer:
+		case u.Role == model.RoleViewer:
 			outcomes[i] = importOutcome{Status: importError, Reason: "this email belongs to a viewer account"}
 			continue
-		case u.Role != roleDriver:
+		case u.Role != model.RoleDriver:
 			outcomes[i] = importOutcome{Status: importError, Reason: "this email belongs to an admin account"}
 			continue
 		default:
@@ -411,7 +412,7 @@ func (s *Store) ImportDrivers(ctx context.Context, preview importPreview, rows [
 			*o = importOutcome{Status: importError, Reason: "an account with this email was removed meanwhile; preview the file again"}
 			return outcomes, nil
 		}
-		u, err := createUser(ctx, q, db.CreateUserParams{Name: row.Name, Email: row.Email, PasswordHash: string(hash), Role: roleDriver})
+		u, err := createUser(ctx, q, db.CreateUserParams{Name: row.Name, Email: row.Email, PasswordHash: string(hash), Role: model.RoleDriver})
 		if err != nil {
 			if isDuplicateEmail(err) {
 				*o = importOutcome{Status: importError, Reason: "email already exists"}
@@ -485,9 +486,9 @@ func lockUpdatedAccounts(ctx context.Context, q *db.Queries, outcomes []importOu
 		if err != nil {
 			return nil, fmt.Errorf("lock user %d: %w", plans[i].userID, err)
 		}
-		if cur.Role != roleDriver {
+		if cur.Role != model.RoleDriver {
 			reason := "this account was made an admin meanwhile; preview the file again"
-			if cur.Role == roleViewer {
+			if cur.Role == model.RoleViewer {
 				reason = "this account was made a viewer meanwhile; preview the file again"
 			}
 			outcomes[i] = importOutcome{Status: importError, Reason: reason}

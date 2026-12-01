@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -28,12 +29,12 @@ import (
 // both the login-flow tests here and anywhere else a UserFetcher double is
 // needed (merge target for any future Task 2-style fake of the same shape).
 type fakeUserFetcher struct {
-	users   map[string]*User
+	users   map[string]*model.User
 	seen    []int64 // each last_seen_at stamp, by user id
 	seenErr error
 }
 
-func (f *fakeUserFetcher) GetUserByEmail(_ context.Context, email string) (*User, error) {
+func (f *fakeUserFetcher) GetUserByEmail(_ context.Context, email string) (*model.User, error) {
 	u, ok := f.users[email]
 	if !ok {
 		return nil, ErrUserNotFound
@@ -116,10 +117,10 @@ func TestAdminLoginPageRenders(t *testing.T) {
 
 func TestAdminLoginFlow(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
-	admin := &User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: "admin", Active: true}
-	driver := &User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: "driver", Active: true}
+	admin := &model.User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: "admin", Active: true}
+	driver := &model.User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: "driver", Active: true}
 	ui := newTestAdminUI(t)
-	ui.users = &fakeUserFetcher{users: map[string]*User{admin.Email: admin, driver.Email: driver}}
+	ui.users = &fakeUserFetcher{users: map[string]*model.User{admin.Email: admin, driver.Email: driver}}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -154,8 +155,8 @@ func TestAdminLoginFlow(t *testing.T) {
 		assert.Contains(t, w.Body.String(), "Invalid email or password")
 	})
 	t.Run("deactivated user re-renders 401 identically", func(t *testing.T) {
-		inactive := &User{ID: 3, Email: "inactive@test.com", PasswordHash: string(hash), Role: "admin", Active: false}
-		ui.users = &fakeUserFetcher{users: map[string]*User{admin.Email: admin, driver.Email: driver, inactive.Email: inactive}}
+		inactive := &model.User{ID: 3, Email: "inactive@test.com", PasswordHash: string(hash), Role: "admin", Active: false}
+		ui.users = &fakeUserFetcher{users: map[string]*model.User{admin.Email: admin, driver.Email: driver, inactive.Email: inactive}}
 		w := post(inactive.Email, "password123")
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
 		assert.Contains(t, w.Body.String(), "Invalid email or password")
@@ -433,7 +434,7 @@ func TestAdminLoginPageRedirectsWhenAlreadyAuthenticated(t *testing.T) {
 func TestAdminLandsOnMapOrWelcome(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
 	require.NoError(t, err)
-	admin := &User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: roleAdmin, Active: true}
+	admin := &model.User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: model.RoleAdmin, Active: true}
 	ways := map[string]func(t *testing.T) *http.Request{
 		"sign in": func(t *testing.T) *http.Request {
 			req := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(url.Values{"email": {admin.Email}, "password": {"password123"}}.Encode()))
@@ -442,12 +443,12 @@ func TestAdminLandsOnMapOrWelcome(t *testing.T) {
 		},
 		"/admin": func(t *testing.T) *http.Request {
 			req := httptest.NewRequest(http.MethodGet, "/admin", nil)
-			req.AddCookie(cookieFor(t, roleAdmin))
+			req.AddCookie(cookieFor(t, model.RoleAdmin))
 			return req
 		},
 		"sign-in page while signed in": func(t *testing.T) *http.Request {
 			req := httptest.NewRequest(http.MethodGet, "/admin/login", nil)
-			req.AddCookie(cookieFor(t, roleAdmin))
+			req.AddCookie(cookieFor(t, model.RoleAdmin))
 			return req
 		},
 	}
@@ -463,7 +464,7 @@ func TestAdminLandsOnMapOrWelcome(t *testing.T) {
 		for _, server := range servers {
 			t.Run(way+" "+server.name, func(t *testing.T) {
 				ui := newTestAdminUI(t)
-				ui.users = &fakeUserFetcher{users: map[string]*User{admin.Email: admin}}
+				ui.users = &fakeUserFetcher{users: map[string]*model.User{admin.Email: admin}}
 				ui.stats = server.stats
 				mux := http.NewServeMux()
 				registerAdminUI(mux, ui)
@@ -941,7 +942,7 @@ func TestVehicleDeactivateActivate(t *testing.T) {
 		return w
 	}
 
-	ui.tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
+	ui.tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 
 	w := postTo("/admin/vehicles/bus-1/deactivate")
 	require.Equal(t, http.StatusSeeOther, w.Code)
@@ -1750,7 +1751,7 @@ func TestTripsPageRendersRealTrips(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 1, 2, 8, 45, 0, 0, time.UTC)
-	fake := &fakeTripLister{trips: []TripSummary{
+	fake := &fakeTripLister{trips: []model.TripSummary{
 		{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", UserID: 7, DriverName: "Asha Patel", RouteID: "12", GtfsTripID: "trip-99", StartTime: start, EndTime: &end, Status: "completed"},
 	}}
 	ui.trips = fake
@@ -1784,7 +1785,7 @@ func TestTripsPageRendersRealTrips(t *testing.T) {
 func TestTripsPageActiveTripHasNoEndOrDuration(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
-	fake := &fakeTripLister{trips: []TripSummary{
+	fake := &fakeTripLister{trips: []model.TripSummary{
 		{ID: 43, VehicleID: "bus-2", VehicleLabel: "Bus Two", UserID: 8, DriverName: "Chris H", RouteID: "13", GtfsTripID: "trip-100", StartTime: start, EndTime: nil, Status: "active"},
 	}}
 	ui.trips = fake
@@ -1819,7 +1820,7 @@ func TestTripsPageFilterPassthrough(t *testing.T) {
 	mux.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, TripFilter{Status: "active", VehicleID: "bus-1", Q: "asha", Limit: 51, Offset: 50}, fake.captured)
+	assert.Equal(t, model.TripFilter{Status: "active", VehicleID: "bus-1", Q: "asha", Limit: 51, Offset: 50}, fake.captured)
 }
 
 // TestTripsPageBadStatusReturns400 verifies a status value outside
@@ -1869,9 +1870,9 @@ func TestTripsPageInvalidPageDefaultsToOne(t *testing.T) {
 // Previous link back to page 1.
 func TestTripsPageHasMorePagination(t *testing.T) {
 	ui := newTestAdminUI(t)
-	trips := make([]TripSummary, 51)
+	trips := make([]model.TripSummary, 51)
 	for i := range trips {
-		trips[i] = TripSummary{ID: int64(i + 1), VehicleID: "bus-1", VehicleLabel: "Bus One", DriverName: "Driver", RouteID: "1", GtfsTripID: "g1", StartTime: time.Now(), Status: "completed"}
+		trips[i] = model.TripSummary{ID: int64(i + 1), VehicleID: "bus-1", VehicleLabel: "Bus One", DriverName: "Driver", RouteID: "1", GtfsTripID: "g1", StartTime: time.Now(), Status: "completed"}
 	}
 	fake := &fakeTripLister{trips: trips}
 	ui.trips = fake
@@ -1959,7 +1960,7 @@ func TestTripsPageEndTripButtonOnActiveRowsOnly(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 1, 2, 8, 45, 0, 0, time.UTC)
-	ui.trips = &fakeTripLister{trips: []TripSummary{
+	ui.trips = &fakeTripLister{trips: []model.TripSummary{
 		{ID: 43, VehicleID: "bus-2", VehicleLabel: "Bus Two", UserID: 8, DriverName: "Chris H", StartTime: start, Status: "active"},
 		{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", UserID: 7, DriverName: "Asha Patel", StartTime: start, EndTime: &end, Status: "completed"},
 	}}
@@ -2034,7 +2035,7 @@ func flashCodeSet(w *httptest.ResponseRecorder) string {
 // to the Trips page, and logs the admin who ended the trip.
 // Not safe for t.Parallel(); uses global logger.
 func TestTripEnd_EndsTrip(t *testing.T) {
-	fake := &fakeTripByIDEnder{trip: &TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
+	fake := &fakeTripByIDEnder{trip: &model.TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
 
 	var logs bytes.Buffer
 	original := slog.Default()
@@ -2094,7 +2095,7 @@ func TestTripEnd_StoreError(t *testing.T) {
 // goes with it.
 func TestTripEnd_RemovesFromFeed(t *testing.T) {
 	tracker := newTestTracker(t, "bus-1", "bus-2")
-	fake := &fakeTripByIDEnder{trip: &TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
+	fake := &fakeTripByIDEnder{trip: &model.TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
 
 	w := postTripEnd(t, fake, tracker, "5")
 
@@ -2199,13 +2200,13 @@ func TestUsersPageURL_PreservesFilters(t *testing.T) {
 		},
 		{
 			name:   "role",
-			filter: UserFilter{Role: roleDriver},
+			filter: UserFilter{Role: model.RoleDriver},
 			page:   2,
 			want:   "/admin/users?page=2&role=driver",
 		},
 		{
 			name:   "every filter at once",
-			filter: UserFilter{Role: roleAdmin, Q: "carol n", ActiveOnly: true},
+			filter: UserFilter{Role: model.RoleAdmin, Q: "carol n", ActiveOnly: true},
 			page:   4,
 			want:   "/admin/users?active=1&page=4&q=carol+n&role=admin",
 		},
@@ -2257,7 +2258,7 @@ func TestUsersPage_Page2KeepsFilter(t *testing.T) {
 	body := getAdminPage(t, mux, "/admin/users?q=driver&role=driver&active=1&page=2")
 
 	assert.Equal(t, "driver", store.gotFilter.Q, "q must survive to page 2")
-	assert.Equal(t, roleDriver, store.gotFilter.Role, "role must survive to page 2")
+	assert.Equal(t, model.RoleDriver, store.gotFilter.Role, "role must survive to page 2")
 	assert.True(t, store.gotFilter.ActiveOnly, "active must survive to page 2")
 	assert.Equal(t, int32(adminPageOffset(2)), store.gotFilter.Offset, "only the offset should move")
 	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=driver&amp;role=driver"`,

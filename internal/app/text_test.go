@@ -17,65 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
-
-func TestStorableText(t *testing.T) {
-	tests := []struct {
-		name string
-		text string
-		want bool
-	}{
-		{"empty", "", true},
-		{"ASCII", "Route 12", true},
-		{"Devanagari", "बस", true},
-		{"a replacement character, which is valid", "\uFFFD", true},
-		{"a tab and a newline", "a\tb\n", true},
-		{"a NUL", "a\x00b", false},
-		{"a byte that starts no character", "\xff", false},
-		{"a character cut short", "\xe0\xa4", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, storableText(tt.text))
-		})
-	}
-}
-
-func TestRefuseUnstorableURL(t *testing.T) {
-	tests := []struct {
-		target string
-		want   int
-	}{
-		{"/api/v1/admin/vehicles", http.StatusNoContent},
-		{"/api/v1/admin/vehicles?q=%E0%A4%AC&agency_tag=metro", http.StatusNoContent},
-		{"/api/v1/admin/vehicles?q=%00", http.StatusBadRequest},
-		{"/api/v1/admin/vehicles?q=ok&q=%ff", http.StatusBadRequest},
-		{"/admin/vehicles?q=%ff", http.StatusBadRequest},
-		{"/admin/vehicles?q=%E0%A4%AC", http.StatusNoContent},
-		{"/admin/vehicles/%00/edit", http.StatusNotFound},
-		{"/admin/vehicles/%ff/edit", http.StatusNotFound},
-		{"/admin/vehicles/%E0%A4%AC/edit", http.StatusNoContent},
-		// The API's own check of an id answers 400, so it is left to it.
-		{"/api/v1/admin/vehicles/%00", http.StatusNoContent},
-		// Outside the admin API and pages, no query value goes to the database.
-		{"/gtfs-rt/vehicle-positions?format=%ff", http.StatusNoContent},
-		{"/api/v1/rider/trips/T1/status?x=%ff", http.StatusNoContent},
-	}
-	for _, tt := range tests {
-		t.Run(tt.target, func(t *testing.T) {
-			h := refuseUnstorableURL(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.target, nil))
-
-			assert.Equal(t, tt.want, w.Code)
-			if tt.want == http.StatusBadRequest {
-				assert.Contains(t, w.Body.String(), "query parameters must be UTF-8 with no NUL characters")
-				assert.Equal(t, strings.HasPrefix(tt.target, "/api/"), strings.HasPrefix(w.Header().Get("Content-Type"), "application/json"))
-			}
-		})
-	}
-}
 
 // textServer is the whole server on a real database, with an admin's and a
 // driver's sessions, for sending it text Postgres can't hold. logs is what it
@@ -96,13 +40,13 @@ func newTextServer(t *testing.T) *textServer {
 	session := func(name, email, role string) (string, int64) {
 		user, err := store.CreateUser(ctx, name, email, "a-password", role)
 		require.NoError(t, err)
-		token, err := generateJWT(&User{ID: user.ID, Email: user.Email, Role: role}, testSecret, sessionLifetime)
+		token, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: role}, testSecret, sessionLifetime)
 		require.NoError(t, err)
 		return token, user.ID
 	}
 	s := &textServer{store: store}
-	s.admin, _ = session("Ops", "aud-ops@example.org", roleAdmin)
-	s.driver, s.driverID = session("Ana", "aud-ana@example.org", roleDriver)
+	s.admin, _ = session("Ops", "aud-ops@example.org", model.RoleAdmin)
+	s.driver, s.driverID = session("Ana", "aud-ana@example.org", model.RoleDriver)
 	_, err := store.CreateVehicle(ctx, "aud-v", "Label", "")
 	require.NoError(t, err)
 	_, err = store.CreateAssignment(asTestAdmin(), s.driverID, "aud-v")

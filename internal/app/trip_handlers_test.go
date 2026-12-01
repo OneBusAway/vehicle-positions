@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -486,7 +487,7 @@ func TestHandleStartTrip_IDLengthIsCharacters(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			handler := handleStartTrip(&mockTripStarter{trip: &TripResponse{ID: 1}}, nil, newTestTracker(t))
-			body := `{"vehicle_id":"` + strings.Repeat("v", maxVehicleIDLength) + `","route_id":"` + tt.route + `","gtfs_trip_id":"` + tt.trip + `"}`
+			body := `{"vehicle_id":"` + strings.Repeat("v", model.MaxVehicleIDLength) + `","route_id":"` + tt.route + `","gtfs_trip_id":"` + tt.trip + `"}`
 			w := tripRawRequest(t, handler, "42", []byte(body))
 
 			if tt.want != "" {
@@ -594,7 +595,7 @@ func TestScheduleSwapMidTrip_ReportsStillAccepted(t *testing.T) {
 	assert.Equal(t, `gtfs_trip_id "T1" is not in the GTFS schedule`, decodeError(t, w), "the new schedule no longer has T1")
 
 	tracker := NewTracker(5 * time.Minute)
-	report := LocationReport{VehicleID: "bus-swap", TripID: "T1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()}
+	report := model.LocationReport{VehicleID: "bus-swap", TripID: "T1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()}
 	w = postLocationWithClaims(handlePostLocation(store, tracker, NewVehicleRateLimiter()), report, jwt.MapClaims{"sub": sub})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	vehicles := tracker.ActiveVehicles()
@@ -620,8 +621,8 @@ func TestHandleEndTrip_RemovesVehicleFromFeed(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	now := time.Now().Unix()
-	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 1, Longitude: 2, Timestamp: now})
-	tracker.Update(&LocationReport{VehicleID: "bus-2", TripID: "T2", Latitude: 1, Longitude: 2, Timestamp: now})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 1, Longitude: 2, Timestamp: now})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-2", TripID: "T2", Latitude: 1, Longitude: 2, Timestamp: now})
 
 	handler := handleEndTrip(&mockTripEnder{vehicleID: "bus-1"}, tracker)
 	w := tripRequest(t, handler, "42", EndTripRequest{TripID: 1})
@@ -635,7 +636,7 @@ func TestHandleEndTrip_RemovesVehicleFromFeed(t *testing.T) {
 func TestHandleEndTrip_NotFoundLeavesFeedAlone(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 
 	handler := handleEndTrip(&mockTripEnder{err: ErrTripNotFound}, tracker)
 	w := tripRequest(t, handler, "42", EndTripRequest{TripID: 1})

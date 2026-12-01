@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -118,7 +119,7 @@ func (s reportSettings) verdict(deviation time.Duration) stopVerdict {
 // have passed it. Each run is placed and followed on its own: two vehicles'
 // points put together read as one vehicle jumping between them, and a time
 // worked out across the jump is one that neither vehicle kept.
-func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]LocationPoint, s reportSettings) runEvaluation {
+func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.LocationPoint, s reportSettings) runEvaluation {
 	var runs [][]placedFix
 	if !trip.ShapeFromStops {
 		for _, points := range trails {
@@ -190,9 +191,9 @@ func judgedStops(stops []rider.StopTimeInfo) []int {
 // further from the shape than the off-route distance plus its own accuracy
 // left out with the hint carried past it. The hint keeps the two legs of an
 // out-and-back, and the two passes of a loop, apart.
-func placeFixes(trip *rider.TripInfo, points []LocationPoint, maxShapeDistance float64) []placedFix {
+func placeFixes(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDistance float64) []placedFix {
 	sorted := slices.Clone(points)
-	slices.SortStableFunc(sorted, func(a, b LocationPoint) int { return cmp.Compare(a.Timestamp, b.Timestamp) })
+	slices.SortStableFunc(sorted, func(a, b model.LocationPoint) int { return cmp.Compare(a.Timestamp, b.Timestamp) })
 
 	fixes := make([]placedFix, 0, len(sorted))
 	hint := 0.0

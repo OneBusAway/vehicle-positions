@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 // RefreshRequest is the JSON payload for POST /api/v1/auth/refresh.
@@ -28,7 +29,7 @@ const invalidRefreshTokenMessage = "invalid or expired refresh token"
 // issueRefreshToken mints a refresh token for user's sign-in and stores its
 // hash, returning the plaintext — the only moment the server holds a value it
 // could not reconstruct — and when the sign-in counts as done.
-func issueRefreshToken(ctx context.Context, creator RefreshTokenCreator, user *User, ttl time.Duration) (token string, signedInAt time.Time, err error) {
+func issueRefreshToken(ctx context.Context, creator RefreshTokenCreator, user *model.User, ttl time.Duration) (token string, signedInAt time.Time, err error) {
 	token, err = newRefreshTokenValue()
 	if err != nil {
 		return "", time.Time{}, err
@@ -215,7 +216,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			return
 		}
 
-		accessToken, err := generateJWTIssuedAt(&User{ID: user.ID, Email: user.Email, Role: user.Role}, secret, ttls.access, rotatedAt)
+		accessToken, err := generateJWTIssuedAt(&model.User{ID: user.ID, Email: user.Email, Role: user.Role}, secret, ttls.access, rotatedAt)
 		if err != nil {
 			// The old token is already spent, so this costs the client a
 			// re-login. Nothing to roll back to: reinstating it would undo

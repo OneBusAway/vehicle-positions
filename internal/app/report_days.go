@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -317,7 +318,7 @@ func (r *serviceReporter) warm(ctx context.Context) error {
 	if ix == nil {
 		return errNoSchedule
 	}
-	today, err := time.Parse(gtfsDateLayout, ix.ServiceDate(r.now()))
+	today, err := time.Parse(model.GtfsDateLayout, ix.ServiceDate(r.now()))
 	if err != nil {
 		return err
 	}
@@ -376,7 +377,7 @@ func (r *serviceReporter) firstRetainedDay(ix *rider.Index) time.Time {
 	cutoff := r.now().Add(-r.retention)
 	y, m, d := cutoff.In(ix.Timezone()).Date()
 	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-	if start, err := rider.ServiceDayStart(day.Format(gtfsDateLayout), ix.Timezone()); err != nil || start.Before(cutoff) {
+	if start, err := rider.ServiceDayStart(day.Format(model.GtfsDateLayout), ix.Timezone()); err != nil || start.Before(cutoff) {
 		day = day.AddDate(0, 0, 1)
 	}
 	return day

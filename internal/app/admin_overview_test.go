@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -430,7 +431,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	t1 := mustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
 	ui.tracker.MarkTripStarted("bus-1")
-	require.True(t, ui.tracker.UpdateAuthorized(&LocationReport{VehicleID: "bus-1", VehicleLabel: "Bus <1>", TripID: "T1", RouteID: "R1", Latitude: mid.Lat, Longitude: mid.Lon, Timestamp: time.Now().Unix()}, time.Now()))
+	require.True(t, ui.tracker.UpdateAuthorized(&model.LocationReport{VehicleID: "bus-1", VehicleLabel: "Bus <1>", TripID: "T1", RouteID: "R1", Latitude: mid.Lat, Longitude: mid.Lon, Timestamp: time.Now().Unix()}, time.Now()))
 
 	body := getAdminPage(t, mux, "/admin/dashboard")
 

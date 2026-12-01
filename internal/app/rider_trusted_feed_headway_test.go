@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -69,7 +70,7 @@ func TestRiderUpload_TwoFeedVehiclesOnAHeadwayTripContradictNoRider(t *testing.T
 			defer tracker.Stop()
 			if tc.driver {
 				p := t1.Shape.PointAt(behind)
-				tracker.Update(&LocationReport{VehicleID: "bus-here", TripID: "T1", Latitude: p.Lat, Longitude: p.Lon, Timestamp: env.now.Unix()})
+				tracker.Update(&model.LocationReport{VehicleID: "bus-here", TripID: "T1", Latitude: p.Lat, Longitude: p.Lon, Timestamp: env.now.Unix()})
 			}
 			env.svc.trusted = trustedSources{feed: feed, tracker: tracker}
 

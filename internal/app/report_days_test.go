@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -140,7 +141,7 @@ func TestReportsPage_ALateReportLeavesAKeptDay(t *testing.T) {
 	require.NotNil(t, notRun)
 	first, last := notRun.StopTimes[0].Departure, notRun.StopTimes[len(notRun.StopTimes)-1].Arrival
 	store.mu.Lock()
-	store.trips = append(store.trips, TripSummary{
+	store.trips = append(store.trips, model.TripSummary{
 		ID: 900, VehicleID: "bus-late", RouteID: notRun.RouteID, GtfsTripID: notRun.ID,
 		StartTime: reportDayStart.Add(first - time.Minute), Status: "completed",
 	})
@@ -200,7 +201,7 @@ func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
 	require.NotNil(t, notRun, "the fixture has a trip nobody ran")
 	first, last := notRun.StopTimes[0].Departure, notRun.StopTimes[len(notRun.StopTimes)-1].Arrival
 	store.mu.Lock()
-	store.trips = append(store.trips, TripSummary{
+	store.trips = append(store.trips, model.TripSummary{
 		ID: 900, VehicleID: "bus-late", RouteID: notRun.RouteID, GtfsTripID: notRun.ID,
 		StartTime: reportDayStart.Add(first - time.Minute), Status: "completed",
 	})

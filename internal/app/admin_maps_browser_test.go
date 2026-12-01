@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,9 +101,9 @@ func liveMapSite(t *testing.T) *httptest.Server {
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	now := time.Now().Unix()
-	tracker.Update(&LocationReport{VehicleID: "north", Latitude: -1.2400, Longitude: 36.8900, Timestamp: now})
-	tracker.Update(&LocationReport{VehicleID: "centre", Latitude: -1.2921, Longitude: 36.8219, Timestamp: now})
-	tracker.Update(&LocationReport{VehicleID: "south", Latitude: -1.3300, Longitude: 36.7600, Timestamp: now})
+	tracker.Update(&model.LocationReport{VehicleID: "north", Latitude: -1.2400, Longitude: 36.8900, Timestamp: now})
+	tracker.Update(&model.LocationReport{VehicleID: "centre", Latitude: -1.2921, Longitude: 36.8219, Timestamp: now})
+	tracker.Update(&model.LocationReport{VehicleID: "south", Latitude: -1.3300, Longitude: 36.7600, Timestamp: now})
 	limiter := NewLoginRateLimiter()
 	t.Cleanup(limiter.Stop)
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)

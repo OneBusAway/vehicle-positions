@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -45,7 +46,7 @@ func fieldsJSON(t *testing.T, fields any) json.RawMessage {
 }
 
 func TestWithAuditActor(t *testing.T) {
-	claims := jwt.MapClaims{"sub": "7", "email": "ops@example.org", "role": roleAdmin}
+	claims := jwt.MapClaims{"sub": "7", "email": "ops@example.org", "role": model.RoleAdmin}
 	tests := []struct {
 		name       string
 		trustProxy bool
@@ -71,7 +72,7 @@ func TestWithAuditActor(t *testing.T) {
 
 	t.Run("a subject that is not a user id", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/admin/vehicles", nil)
-		_, err := withAuditActor(req, jwt.MapClaims{"sub": "ops", "role": roleAdmin}, false)
+		_, err := withAuditActor(req, jwt.MapClaims{"sub": "ops", "role": model.RoleAdmin}, false)
 		require.ErrorContains(t, err, `token subject "ops" is not a user id`)
 	})
 }
@@ -92,7 +93,7 @@ func (a *actorRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the admin and their address to the handler behind it, which is how every
 // admin change made through the API is recorded against them.
 func TestRequireAdmin_NamesTheAuditActor(t *testing.T) {
-	token, err := generateJWT(&User{ID: 7, Email: "ops@example.org", Role: roleAdmin}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: 7, Email: "ops@example.org", Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 	next := &actorRecorder{}
 
@@ -112,7 +113,7 @@ func TestRequireAdmin_NamesTheAuditActor(t *testing.T) {
 func TestRequireAdmin_RefusesAnActorThatIsNoUser(t *testing.T) {
 	next := &actorRecorder{}
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/vehicles/v1", nil)
-	req = req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "ops", "role": roleAdmin}))
+	req = req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "ops", "role": model.RoleAdmin}))
 	w := httptest.NewRecorder()
 
 	requireAdmin(false)(next).ServeHTTP(w, req)
@@ -207,7 +208,7 @@ func TestAuditPage_Rows(t *testing.T) {
 		},
 		{
 			ID: 2, At: at, ObjectType: auditUser, ObjectID: "5", Action: auditCreate,
-			After: fieldsJSON(t, userAudit{Name: "Administrator", Email: "boot@example.org", Role: roleAdmin, Active: true}),
+			After: fieldsJSON(t, userAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
 		},
 		{
 			ID: 1, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
@@ -373,11 +374,11 @@ func TestAdminSidebar_LinksToAuditLog(t *testing.T) {
 func TestAuditLog_ThroughTheServer(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
-	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", roleAdmin)
+	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
-	token, err := generateJWT(&User{ID: admin.ID, Email: admin.Email, Role: roleAdmin}, testSecret, defaultAccessTokenTTL)
+	token, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
-	session, err := generateJWT(&User{ID: admin.ID, Email: admin.Email, Role: roleAdmin}, testSecret, sessionLifetime)
+	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 
 	tracker := NewTracker(5 * time.Minute)
@@ -434,9 +435,9 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
-	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", roleAdmin)
+	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
-	session, err := generateJWT(&User{ID: admin.ID, Email: admin.Email, Role: roleAdmin}, testSecret, sessionLifetime)
+	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 
 	tracker := NewTracker(5 * time.Minute)

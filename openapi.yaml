@@ -2630,7 +2630,7 @@ components:
   schemas:
     # Every vehicle-id-shaped field references this schema instead of
     # restating the constraints, so the drift guard has a single place to
-    # compare against vehicleIDPattern / maxVehicleIDLength in handlers.go.
+    # compare against model.VehicleIDPattern / model.MaxVehicleIDLength in internal/model.
     VehicleID:
       type: string
       minLength: 1
@@ -2638,7 +2638,7 @@ components:
       pattern: '^[a-zA-Z0-9._-]+$'
       description: |
         Agency-assigned vehicle identifier. Constraints mirror
-        `maxVehicleIDLength` and `vehicleIDPattern` in `handlers.go`.
+        `model.MaxVehicleIDLength` and `model.VehicleIDPattern` in `internal/model`.
 
     ErrorResponse:
       type: object

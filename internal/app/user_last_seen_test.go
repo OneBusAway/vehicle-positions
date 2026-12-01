@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 )
 
@@ -237,16 +238,16 @@ func TestHandleRefresh_RefreshesWhenLastSeenFails(t *testing.T) {
 func TestAdminLogin_RecordsLastSeen(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
 	require.NoError(t, err)
-	admin := &User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: roleAdmin, Active: true}
-	driver := &User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: roleDriver, Active: true}
-	inactive := &User{ID: 3, Email: "gone@test.com", PasswordHash: string(hash), Role: roleAdmin, Active: false}
+	admin := &model.User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: model.RoleAdmin, Active: true}
+	driver := &model.User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: model.RoleDriver, Active: true}
+	inactive := &model.User{ID: 3, Email: "gone@test.com", PasswordHash: string(hash), Role: model.RoleAdmin, Active: false}
 
 	// Each case gets its own admin UI, so its rate limiter starts empty.
 	setup := func(t *testing.T) (*fakeUserFetcher, func(email, password string) *httptest.ResponseRecorder) {
 		t.Helper()
 		ui := newTestAdminUI(t)
 		ui.stats = &fakeAdminStats{vehicles: 3, drivers: 2}
-		users := &fakeUserFetcher{users: map[string]*User{admin.Email: admin, driver.Email: driver, inactive.Email: inactive}}
+		users := &fakeUserFetcher{users: map[string]*model.User{admin.Email: admin, driver.Email: driver, inactive.Email: inactive}}
 		ui.users = users
 		mux := http.NewServeMux()
 		registerAdminUI(mux, ui)

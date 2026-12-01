@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 )
@@ -16,15 +17,15 @@ var ErrAPIKeyNotFound = errors.New("api key not found")
 // APIKeyStore is the read path the feed middleware needs: look a key up by
 // its hash and record that it was used.
 type APIKeyStore interface {
-	GetAPIKeyByHash(ctx context.Context, keyHash string) (*APIKey, error)
+	GetAPIKeyByHash(ctx context.Context, keyHash string) (*model.APIKey, error)
 	UpdateAPIKeyLastUsed(ctx context.Context, id int64) error
 }
 
 // APIKeyManager is the admin CRUD surface. It is kept separate from
 // APIKeyStore so the feed middleware cannot create or revoke keys.
 type APIKeyManager interface {
-	CreateAPIKey(ctx context.Context, name, keyHash string) (*APIKey, error)
-	ListAPIKeysPage(ctx context.Context, limit, offset int) ([]APIKey, error)
+	CreateAPIKey(ctx context.Context, name, keyHash string) (*model.APIKey, error)
+	ListAPIKeysPage(ctx context.Context, limit, offset int) ([]model.APIKey, error)
 	DeactivateAPIKey(ctx context.Context, id int64) error
 }
 
@@ -41,7 +42,7 @@ var (
 
 // GetAPIKeyByHash returns the key with the given hash, active or not, so
 // callers can tell a revoked key from an unknown one.
-func (s *Store) GetAPIKeyByHash(ctx context.Context, keyHash string) (*APIKey, error) {
+func (s *Store) GetAPIKeyByHash(ctx context.Context, keyHash string) (*model.APIKey, error) {
 	row, err := s.queries.GetAPIKeyByHash(ctx, keyHash)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -63,8 +64,8 @@ func (s *Store) UpdateAPIKeyLastUsed(ctx context.Context, id int64) error {
 
 // CreateAPIKey stores a new key. keyHash is the hash of the raw key; the raw
 // key itself never reaches the database.
-func (s *Store) CreateAPIKey(ctx context.Context, name, keyHash string) (*APIKey, error) {
-	var key APIKey
+func (s *Store) CreateAPIKey(ctx context.Context, name, keyHash string) (*model.APIKey, error) {
+	var key model.APIKey
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		row, err := q.CreateAPIKey(ctx, db.CreateAPIKeyParams{Name: name, KeyHash: keyHash})
 		if err != nil {
@@ -84,7 +85,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, name, keyHash string) (*APIKey
 
 // ListAPIKeysPage returns up to limit keys, newest first, skipping the first
 // offset.
-func (s *Store) ListAPIKeysPage(ctx context.Context, limit, offset int) ([]APIKey, error) {
+func (s *Store) ListAPIKeysPage(ctx context.Context, limit, offset int) ([]model.APIKey, error) {
 	rows, err := s.queries.ListAPIKeysPage(ctx, db.ListAPIKeysPageParams{
 		Limit:  int32(limit),
 		Offset: int32(offset),
@@ -93,7 +94,7 @@ func (s *Store) ListAPIKeysPage(ctx context.Context, limit, offset int) ([]APIKe
 		return nil, fmt.Errorf("list api keys page: %w", err)
 	}
 
-	keys := make([]APIKey, 0, len(rows))
+	keys := make([]model.APIKey, 0, len(rows))
 	for _, row := range rows {
 		keys = append(keys, toAPIKey(row))
 	}
@@ -135,8 +136,8 @@ func (s *Store) DeactivateAPIKey(ctx context.Context, id int64) error {
 // toAPIKey maps a DB row to the API type. created_at and updated_at are NOT
 // NULL in the schema, so .Valid is always true; last_used_at is nullable and
 // stays nil until the key is first used.
-func toAPIKey(row db.ApiKey) APIKey {
-	key := APIKey{
+func toAPIKey(row db.ApiKey) model.APIKey {
+	key := model.APIKey{
 		ID:        row.ID,
 		Name:      row.Name,
 		KeyHash:   row.KeyHash,

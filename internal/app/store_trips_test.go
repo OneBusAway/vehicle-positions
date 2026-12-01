@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,7 +106,7 @@ func TestListTripsFiltersAndOrder(t *testing.T) {
 	_, err = store.StartTrip(ctx, driver2, "bus-list-2", "route-2", "gtfs-2")
 	require.NoError(t, err)
 
-	all, err := store.ListTrips(ctx, TripFilter{Limit: 200})
+	all, err := store.ListTrips(ctx, model.TripFilter{Limit: 200})
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(all), 2)
 	// newest first
@@ -113,28 +114,28 @@ func TestListTripsFiltersAndOrder(t *testing.T) {
 		assert.True(t, !all[i-1].StartTime.Before(all[i].StartTime))
 	}
 
-	active, err := store.ListTrips(ctx, TripFilter{Status: "active", Limit: 200})
+	active, err := store.ListTrips(ctx, model.TripFilter{Status: "active", Limit: 200})
 	require.NoError(t, err)
 	require.NotEmpty(t, active)
 	for _, tr := range active {
 		assert.Equal(t, "active", tr.Status)
 	}
 
-	byVehicle, err := store.ListTrips(ctx, TripFilter{VehicleID: "bus-list-1", Limit: 200})
+	byVehicle, err := store.ListTrips(ctx, model.TripFilter{VehicleID: "bus-list-1", Limit: 200})
 	require.NoError(t, err)
 	require.NotEmpty(t, byVehicle)
 	for _, tr := range byVehicle {
 		assert.Equal(t, "bus-list-1", tr.VehicleID)
 	}
 
-	byQ, err := store.ListTrips(ctx, TripFilter{Q: "Alice", Limit: 200})
+	byQ, err := store.ListTrips(ctx, model.TripFilter{Q: "Alice", Limit: 200})
 	require.NoError(t, err)
 	assert.NotEmpty(t, byQ)
 
-	page1, err := store.ListTrips(ctx, TripFilter{Limit: 1})
+	page1, err := store.ListTrips(ctx, model.TripFilter{Limit: 1})
 	require.NoError(t, err)
 	assert.Len(t, page1, 1)
-	page2, err := store.ListTrips(ctx, TripFilter{Limit: 1, Offset: 1})
+	page2, err := store.ListTrips(ctx, model.TripFilter{Limit: 1, Offset: 1})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 	assert.NotEqual(t, page1[0].ID, page2[0].ID)
@@ -158,7 +159,7 @@ func TestListTripsUserIDFilter(t *testing.T) {
 	_, err = store.StartTrip(ctx, driver2, "bus-user-2", "route-2", "gtfs-2")
 	require.NoError(t, err)
 
-	byUser, err := store.ListTrips(ctx, TripFilter{UserID: driver1, Limit: 200})
+	byUser, err := store.ListTrips(ctx, model.TripFilter{UserID: driver1, Limit: 200})
 	require.NoError(t, err)
 	require.NotEmpty(t, byUser)
 	for _, tr := range byUser {
@@ -168,22 +169,22 @@ func TestListTripsUserIDFilter(t *testing.T) {
 	// Composes with status: driver1's only trip is completed, so filtering
 	// for their active trips must come back empty rather than falling back
 	// to an unfiltered list.
-	activeForUser1, err := store.ListTrips(ctx, TripFilter{UserID: driver1, Status: "active", Limit: 200})
+	activeForUser1, err := store.ListTrips(ctx, model.TripFilter{UserID: driver1, Status: "active", Limit: 200})
 	require.NoError(t, err)
 	assert.Empty(t, activeForUser1)
 
-	activeForUser2, err := store.ListTrips(ctx, TripFilter{UserID: driver2, Status: "active", Limit: 200})
+	activeForUser2, err := store.ListTrips(ctx, model.TripFilter{UserID: driver2, Status: "active", Limit: 200})
 	require.NoError(t, err)
 	require.Len(t, activeForUser2, 1)
 	assert.Equal(t, driver2, activeForUser2[0].UserID)
 
 	// A user with no trips at all yields an empty result, not everyone's.
-	absent, err := store.ListTrips(ctx, TripFilter{UserID: driver2 + 100_000, Limit: 200})
+	absent, err := store.ListTrips(ctx, model.TripFilter{UserID: driver2 + 100_000, Limit: 200})
 	require.NoError(t, err)
 	assert.Empty(t, absent)
 
 	// Zero means "no driver filter": both drivers' trips come back.
-	all, err := store.ListTrips(ctx, TripFilter{UserID: 0, Limit: 200})
+	all, err := store.ListTrips(ctx, model.TripFilter{UserID: 0, Limit: 200})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(all), 2)
 }
@@ -226,7 +227,7 @@ func TestListTripLocationsWindow(t *testing.T) {
 	time.Sleep(time.Millisecond)
 
 	// In window: correct driver + vehicle, between start_time and end_time.
-	require.NoError(t, store.SaveLocation(ctx, &LocationReport{
+	require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{
 		VehicleID: "bus-trip-1",
 		DriverID:  driverIDStr,
 		Latitude:  1.0,
@@ -235,7 +236,7 @@ func TestListTripLocationsWindow(t *testing.T) {
 	}))
 
 	// Excluded: wrong driver_id, same vehicle and time window.
-	require.NoError(t, store.SaveLocation(ctx, &LocationReport{
+	require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{
 		VehicleID: "bus-trip-1",
 		DriverID:  otherDriverIDStr,
 		Latitude:  1.1,
@@ -248,7 +249,7 @@ func TestListTripLocationsWindow(t *testing.T) {
 	time.Sleep(time.Millisecond)
 
 	// Excluded: correct driver+vehicle but received after end_time.
-	require.NoError(t, store.SaveLocation(ctx, &LocationReport{
+	require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{
 		VehicleID: "bus-trip-1",
 		DriverID:  driverIDStr,
 		Latitude:  1.2,
@@ -317,7 +318,7 @@ func TestStore_ListTrails(t *testing.T) {
 	trails, err := store.ListTrails(ctx, []int64{first, next, other, silent})
 	require.NoError(t, err)
 	require.Len(t, trails, 4)
-	latitudes := func(points []LocationPoint) []float64 {
+	latitudes := func(points []model.LocationPoint) []float64 {
 		out := make([]float64, len(points))
 		for i, p := range points {
 			out[i] = p.Latitude
@@ -828,13 +829,13 @@ func TestStore_AuthorizeLocation(t *testing.T) {
 	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id, label) VALUES ('bus-101', 'Bus 101')")
 	require.NoError(t, err)
 	driverID := strconv.FormatInt(driver2, 10)
-	report := func(vehicleID, tripID, routeID string) *LocationReport {
-		return &LocationReport{DriverID: driverID, VehicleID: vehicleID, TripID: tripID, RouteID: routeID}
+	report := func(vehicleID, tripID, routeID string) *model.LocationReport {
+		return &model.LocationReport{DriverID: driverID, VehicleID: vehicleID, TripID: tripID, RouteID: routeID}
 	}
 
 	assert.ErrorIs(t, store.AuthorizeLocation(ctx, report("bus-101", "", "")), ErrNotAssigned, "vehicle assigned to someone else")
 	assert.ErrorIs(t, store.AuthorizeLocation(ctx, report("ghost-999", "", "")), ErrNotAssigned, "unknown vehicle")
-	assert.ErrorIs(t, store.AuthorizeLocation(ctx, &LocationReport{DriverID: "driver-1", VehicleID: "bus-102"}), ErrNotAssigned, "non-numeric subject")
+	assert.ErrorIs(t, store.AuthorizeLocation(ctx, &model.LocationReport{DriverID: "driver-1", VehicleID: "bus-102"}), ErrNotAssigned, "non-numeric subject")
 	assert.ErrorIs(t, store.AuthorizeLocation(ctx, report("bus-102", "", "")), ErrNoActiveTrip, "assigned but no trip")
 
 	trip, err := store.StartTrip(ctx, driver2, "bus-102", "route-1", "gtfs-1")
@@ -869,19 +870,19 @@ func TestStore_AuthorizeLocation_SetsVehicleLabel(t *testing.T) {
 	driver := setupTripUser(t, store, "Label Driver", "label-auth@test.com", "bus-label", "Bus 42")
 	driverID := strconv.FormatInt(driver, 10)
 
-	refused := &LocationReport{DriverID: driverID, VehicleID: "bus-label"}
+	refused := &model.LocationReport{DriverID: driverID, VehicleID: "bus-label"}
 	require.ErrorIs(t, store.AuthorizeLocation(ctx, refused), ErrNoActiveTrip)
 	assert.Empty(t, refused.VehicleLabel, "a refused report is not given a label")
 
 	_, err := store.StartTrip(ctx, driver, "bus-label", "route-1", "gtfs-1")
 	require.NoError(t, err)
-	loc := &LocationReport{DriverID: driverID, VehicleID: "bus-label"}
+	loc := &model.LocationReport{DriverID: driverID, VehicleID: "bus-label"}
 	require.NoError(t, store.AuthorizeLocation(ctx, loc))
 	assert.Equal(t, "Bus 42", loc.VehicleLabel)
 
 	_, err = store.UpsertVehicle(ctx, "bus-label", "Bus 42A", "")
 	require.NoError(t, err)
-	loc = &LocationReport{DriverID: driverID, VehicleID: "bus-label"}
+	loc = &model.LocationReport{DriverID: driverID, VehicleID: "bus-label"}
 	require.NoError(t, store.AuthorizeLocation(ctx, loc))
 	assert.Equal(t, "Bus 42A", loc.VehicleLabel, "a rename shows on the next report")
 }
@@ -895,7 +896,7 @@ func TestStore_GetRecentLocations_SkipsInactiveVehicles(t *testing.T) {
 	ctx := context.Background()
 
 	for _, id := range []string{"bus-on", "bus-off"} {
-		require.NoError(t, store.SaveLocation(ctx, &LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}))
+		require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}))
 	}
 	require.NoError(t, store.DeactivateVehicle(ctx, "bus-off"))
 	onActiveTrips(t, store)
@@ -922,7 +923,7 @@ func TestStore_GetRecentLocations_SkipsEndedTrips(t *testing.T) {
 	ended, err := store.StartTrip(ctx, done, "bus-done", "R1", "T2")
 	require.NoError(t, err)
 	for _, id := range []string{"bus-running", "bus-done"} {
-		require.NoError(t, store.SaveLocation(ctx, &LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}))
+		require.NoError(t, store.SaveLocation(ctx, &model.LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}))
 	}
 	_, err = store.EndTrip(ctx, ended.ID, done, nil)
 	require.NoError(t, err)

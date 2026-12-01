@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -302,7 +303,7 @@ func TestStore_DeleteUser_LastActiveAdmin(t *testing.T) {
 	cleanupTestUsers(t, store, emails...)
 	t.Cleanup(func() { cleanupTestUsers(t, store, emails...) })
 
-	only, err := store.CreateUser(ctx, "Only Admin", emails[0], "securepass", roleAdmin)
+	only, err := store.CreateUser(ctx, "Only Admin", emails[0], "securepass", model.RoleAdmin)
 	require.NoError(t, err)
 	onlyActiveAdmin(t, store, only.ID)
 
@@ -318,13 +319,13 @@ func TestStore_DeleteUser_LastActiveAdmin(t *testing.T) {
 	assert.Zero(t, deletes, "a refused delete is not on the audit log")
 
 	// An admin who is not active is no part of the count, and can go.
-	inactive, err := store.CreateUser(ctx, "Former Admin", emails[1], "securepass", roleAdmin)
+	inactive, err := store.CreateUser(ctx, "Former Admin", emails[1], "securepass", model.RoleAdmin)
 	require.NoError(t, err)
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, inactive.ID, false))
 	require.NoError(t, store.DeleteUser(ctx, inactive.ID))
 
 	// With a second active admin, either may be deleted, but not both.
-	second, err := store.CreateUser(ctx, "Second Admin", emails[2], "securepass", roleAdmin)
+	second, err := store.CreateUser(ctx, "Second Admin", emails[2], "securepass", model.RoleAdmin)
 	require.NoError(t, err)
 	require.NoError(t, store.DeleteUser(ctx, only.ID))
 	assert.ErrorIs(t, store.DeleteUser(ctx, second.ID), ErrLastActiveAdmin)
@@ -537,13 +538,13 @@ func TestStore_ListUsersPage_FilterByRole(t *testing.T) {
 	seedFilterUsers(t, store)
 	ctx := context.Background()
 
-	drivers, err := store.ListUsersPage(ctx, UserFilter{Role: roleDriver, Q: "filter-", Limit: 1000})
+	drivers, err := store.ListUsersPage(ctx, UserFilter{Role: model.RoleDriver, Q: "filter-", Limit: 1000})
 	require.NoError(t, err)
 	got := seededSubset(drivers)
 	assert.Len(t, got, 3, "the three seeded drivers, active and deactivated")
 	assert.NotContains(t, got, "filter-admin@example.com", "role=driver must exclude admins")
 
-	admins, err := store.ListUsersPage(ctx, UserFilter{Role: roleAdmin, Q: "filter-", Limit: 1000})
+	admins, err := store.ListUsersPage(ctx, UserFilter{Role: model.RoleAdmin, Q: "filter-", Limit: 1000})
 	require.NoError(t, err)
 	got = seededSubset(admins)
 	require.Len(t, got, 1)
@@ -575,7 +576,7 @@ func TestStore_ListUsersPage_FiltersCombine(t *testing.T) {
 	seedFilterUsers(t, store)
 
 	got, err := store.ListUsersPage(context.Background(), UserFilter{
-		Role:       roleDriver,
+		Role:       model.RoleDriver,
 		Q:          "filter-",
 		ActiveOnly: true,
 		Limit:      1000,
@@ -597,7 +598,7 @@ func TestStore_ListUsersPage_FilterWithPaging(t *testing.T) {
 	seedFilterUsers(t, store)
 	ctx := context.Background()
 
-	filter := UserFilter{Role: roleDriver, Q: "filter-", ActiveOnly: true, Limit: 1}
+	filter := UserFilter{Role: model.RoleDriver, Q: "filter-", ActiveOnly: true, Limit: 1}
 	first, err := store.ListUsersPage(ctx, filter)
 	require.NoError(t, err)
 	require.Len(t, first, 1)

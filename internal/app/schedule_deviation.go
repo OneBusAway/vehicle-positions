@@ -3,6 +3,7 @@ package app
 import (
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -76,7 +77,7 @@ func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, 
 // page and the Trips list judge the trip by. ok is false when neither is
 // known, and when the trip does not run on the start_date given: there is no
 // timetable to be early or late against.
-func runDayStart(ix *rider.Index, trip *rider.TripInfo, loc *LocationReport) (time.Time, bool) {
+func runDayStart(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (time.Time, bool) {
 	date, ok := runDate(ix, trip, loc.StartDate, loc.TripStartedAt)
 	if !ok {
 		return time.Time{}, false

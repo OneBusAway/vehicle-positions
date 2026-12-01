@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -33,7 +34,7 @@ type tripStartStore struct {
 	started map[string]time.Time // by vehicle id
 }
 
-func (s *tripStartStore) AuthorizeLocation(_ context.Context, loc *LocationReport) error {
+func (s *tripStartStore) AuthorizeLocation(_ context.Context, loc *model.LocationReport) error {
 	loc.TripStartedAt = s.started[loc.VehicleID]
 	return nil
 }
@@ -75,7 +76,7 @@ func TestFeed_FrequencyRunCarriesStartTime(t *testing.T) {
 
 	for vehicleID, tripID := range map[string]string{"bus-1": "T1", "bus-2": "T1", "bus-3": "T3"} {
 		pos := mustTrip(t, ix, tripID).Shape.PointAt(250)
-		w := postLocationWithClaims(post, LocationReport{VehicleID: vehicleID, TripID: tripID, StartDate: "20260902",
+		w := postLocationWithClaims(post, model.LocationReport{VehicleID: vehicleID, TripID: tripID, StartDate: "20260902",
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-" + vehicleID})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	}
@@ -100,7 +101,7 @@ func TestFeed_SeededFrequencyRunGetsStartTimeWithItsNextReport(t *testing.T) {
 	dayStart, err := rider.ServiceDayStart("20260902", ix.Timezone())
 	require.NoError(t, err)
 	pos := mustTrip(t, ix, "T1").Shape.PointAt(250)
-	loc := &LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: "20260902",
+	loc := &model.LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: "20260902",
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}
 
 	tracker.Update(loc)

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -101,7 +102,7 @@ func assignVehicle(ctx context.Context, q *db.Queries, userID int64, vehicleID s
 	if err != nil {
 		return db.UserVehicle{}, fmt.Errorf("read the assigned account: %w", err)
 	}
-	if user.Role == roleViewer {
+	if user.Role == model.RoleViewer {
 		return db.UserVehicle{}, ErrAssignToViewer
 	}
 	return row, nil

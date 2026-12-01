@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -50,7 +51,7 @@ type RefreshToken struct {
 // RefreshTokenCreator stores a freshly minted refresh token. The login
 // handler needs only this.
 type RefreshTokenCreator interface {
-	CreateRefreshToken(ctx context.Context, tokenHash string, user *User, expiresAt time.Time) (signedInAt time.Time, err error)
+	CreateRefreshToken(ctx context.Context, tokenHash string, user *model.User, expiresAt time.Time) (signedInAt time.Time, err error)
 }
 
 // RefreshTokenGetter looks up a stored token by hash.
@@ -81,7 +82,7 @@ type RefreshTokenPruneStore interface {
 // sign-in of an account that may use the admin UI is recorded in the audit log
 // in the same transaction. A renewal's token is RotateRefreshToken's, which
 // records nothing.
-func (s *Store) CreateRefreshToken(ctx context.Context, tokenHash string, user *User, expiresAt time.Time) (signedInAt time.Time, err error) {
+func (s *Store) CreateRefreshToken(ctx context.Context, tokenHash string, user *model.User, expiresAt time.Time) (signedInAt time.Time, err error) {
 	return s.signIn(ctx, user, func(q *db.Queries) error {
 		err := q.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{
 			TokenHash: tokenHash,

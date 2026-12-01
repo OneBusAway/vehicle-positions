@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -98,7 +99,7 @@ func TestPlaceFixes_LeavesOutFixesOffTheRoute(t *testing.T) {
 		return rider.OffsetMetres(t1.Shape.PointAt(along), 0, east)
 	}
 	accuracy := 50.0
-	points := []LocationPoint{
+	points := []model.LocationPoint{
 		// Out of time order, as two driver trips of one run are merged.
 		{Latitude: at(300, 0).Lat, Longitude: at(300, 0).Lon, Timestamp: 30},
 		{Latitude: at(100, 0).Lat, Longitude: at(100, 0).Lon, Timestamp: 10},
@@ -136,7 +137,7 @@ func TestEvaluateRuns_FixtureDay(t *testing.T) {
 	for i, run := range reportFixtureRuns {
 		t.Run(run.tripID, func(t *testing.T) {
 			trip := mustTrip(t, ix, run.tripID)
-			got := evaluateRuns(trip, reportDayStart, [][]LocationPoint{trails[trips[i].ID]}, testReportSettings)
+			got := evaluateRuns(trip, reportDayStart, [][]model.LocationPoint{trails[trips[i].ID]}, testReportSettings)
 			assert.Equal(t, want[run.tripID], got)
 		})
 	}
@@ -149,7 +150,7 @@ func TestEvaluateRuns_OutAndBackKeepsTheReturnLeg(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	ob := mustTrip(t, ix, "OB")
 	trips, trails := reportFixtureTrips(t, ix)
-	var points []LocationPoint
+	var points []model.LocationPoint
 	for _, tr := range trips {
 		if tr.GtfsTripID == "OB" {
 			points = trails[tr.ID]
@@ -174,7 +175,7 @@ func TestEvaluateRuns_Timepoints(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	trips, trails := reportFixtureTrips(t, ix)
 	rl := mustTrip(t, ix, "RL")
-	var points []LocationPoint
+	var points []model.LocationPoint
 	for _, tr := range trips {
 		if tr.GtfsTripID == "RL" {
 			points = trails[tr.ID]
@@ -186,7 +187,7 @@ func TestEvaluateRuns_Timepoints(t *testing.T) {
 	marked := *rl
 	marked.StopTimes = slices.Clone(rl.StopTimes)
 	marked.StopTimes[1].Timepoint = false
-	got := evaluateRuns(&marked, reportDayStart, [][]LocationPoint{points}, testReportSettings)
+	got := evaluateRuns(&marked, reportDayStart, [][]model.LocationPoint{points}, testReportSettings)
 	assert.Equal(t, stopCounts{late: 1, onTime: 1}, got.counts)
 }
 
@@ -201,7 +202,7 @@ func TestEvaluateRuns_EndsShortOfTheLastStop(t *testing.T) {
 		{hms(8, 9, 50), t1.StopTimes[2].AlongShape - 15}, {hms(8, 15, 0), t1.StopTimes[2].AlongShape - 15},
 	}
 
-	got := evaluateRuns(t1, reportDayStart, [][]LocationPoint{driveTrip(t1, reportDayStart, legs, nil)}, testReportSettings)
+	got := evaluateRuns(t1, reportDayStart, [][]model.LocationPoint{driveTrip(t1, reportDayStart, legs, nil)}, testReportSettings)
 	require.NotNil(t, got.arrival)
 	assert.Equal(t, stopCounts{onTime: 3}, got.counts)
 }
@@ -220,7 +221,7 @@ func TestEvaluateRuns_DoesNotJoinTwoVehicles(t *testing.T) {
 		{hms(8, 1, 30), 600}, {hms(8, 2, 50), t1.Shape.Length}, {hms(8, 5, 0), t1.Shape.Length},
 	}, nil)
 
-	got := evaluateRuns(t1, reportDayStart, [][]LocationPoint{first, second}, testReportSettings)
+	got := evaluateRuns(t1, reportDayStart, [][]model.LocationPoint{first, second}, testReportSettings)
 	require.NotNil(t, got.departure, "the first vehicle left ST1")
 	require.NotNil(t, got.arrival, "the second vehicle reached ST3")
 	// ST1 on time from the first vehicle, ST3 early from the second, and ST2
@@ -236,7 +237,7 @@ func TestEvaluateRuns_TakesTheFirstRunToPassEachStop(t *testing.T) {
 	onTime := driveTrip(t1, reportDayStart, straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(t1), nil)
 	anHourLater := driveTrip(t1, reportDayStart, straightLegs(hms(8, 57, 0), hms(9, 0, 0), hms(9, 8, 10))(t1), nil)
 
-	for _, trails := range [][][]LocationPoint{{onTime, anHourLater}, {anHourLater, onTime}} {
+	for _, trails := range [][][]model.LocationPoint{{onTime, anHourLater}, {anHourLater, onTime}} {
 		got := evaluateRuns(t1, reportDayStart, trails, testReportSettings)
 		require.NotNil(t, got.departure)
 		assert.Equal(t, 6*time.Second, *got.departure)
@@ -257,7 +258,7 @@ func TestEvaluateRuns_ASecondVehicleFinishesTheTrip(t *testing.T) {
 		{hms(8, 20, 0), 650}, {hms(8, 21, 10), t1.Shape.Length}, {hms(8, 23, 0), t1.Shape.Length},
 	}, nil)
 
-	got := evaluateRuns(t1, reportDayStart, [][]LocationPoint{brokeDown, replacement}, testReportSettings)
+	got := evaluateRuns(t1, reportDayStart, [][]model.LocationPoint{brokeDown, replacement}, testReportSettings)
 	require.NotNil(t, got.arrival)
 	assert.Greater(t, *got.arrival, 10*time.Minute)
 	assert.Equal(t, stopCounts{onTime: 2, late: 1}, got.counts)
@@ -279,7 +280,7 @@ func TestEvaluateRuns_ShapeDrawnThroughStops(t *testing.T) {
 	points := driveTrip(t4, reportDayStart, stopLegs(hms(9, 58, 0), hms(10, 0, 0))(t4), nil)
 	require.NotEmpty(t, points)
 
-	got := evaluateRuns(t4, reportDayStart, [][]LocationPoint{points}, testReportSettings)
+	got := evaluateRuns(t4, reportDayStart, [][]model.LocationPoint{points}, testReportSettings)
 	assert.Equal(t, runEvaluation{counts: stopCounts{unknown: 2}}, got)
 }
 

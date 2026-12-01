@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -57,11 +58,11 @@ func newStoredRefreshToken(t *testing.T, store *Store, userID int64, expiresAt t
 }
 
 // checkedUser is userID's account as a sign-in with its password checks it now.
-func checkedUser(t *testing.T, store *Store, userID int64) *User {
+func checkedUser(t *testing.T, store *Store, userID int64) *model.User {
 	t.Helper()
 	_, hash, err := store.GetUserCredentials(context.Background(), userID)
 	require.NoError(t, err)
-	return &User{ID: userID, PasswordHash: hash, Role: roleDriver, Active: true}
+	return &model.User{ID: userID, PasswordHash: hash, Role: model.RoleDriver, Active: true}
 }
 
 func TestStore_CreateAndGetRefreshToken(t *testing.T) {
@@ -229,7 +230,7 @@ func TestStore_CreateRefreshToken_UnknownUser(t *testing.T) {
 	hash := hashRefreshToken(token)
 
 	// -1 can never be a users.id (the column is a positive-only sequence).
-	_, err = store.CreateRefreshToken(ctx, hash, &User{ID: -1}, time.Now().Add(time.Hour))
+	_, err = store.CreateRefreshToken(ctx, hash, &model.User{ID: -1}, time.Now().Add(time.Hour))
 	require.ErrorIs(t, err, ErrAccountChangedMeanwhile, "an account deleted while it signed in")
 	assert.Equal(t, 0, countRefreshRows(t, store, hash), "the refused sign-in must leave no row behind")
 }

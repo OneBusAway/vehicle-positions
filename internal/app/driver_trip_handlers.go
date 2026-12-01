@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 // myTrip is one of a driver's own trips as the app lists them.
@@ -33,7 +34,7 @@ type myTripListResponse struct {
 // handleListMyTrips returns a page of the calling driver's own trips, newest
 // first. As in handleListMyVehicles the user ID comes from the JWT claims, so a
 // driver can list no one else's.
-func handleListMyTrips(store TripLister, catalog *gtfsCatalog) http.HandlerFunc {
+func handleListMyTrips(store model.TripLister, catalog *gtfsCatalog) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
@@ -54,7 +55,7 @@ func handleListMyTrips(store TripLister, catalog *gtfsCatalog) http.HandlerFunc 
 		}
 
 		// One extra row says whether there is another page.
-		trips, err := store.ListTrips(r.Context(), TripFilter{UserID: userID, Limit: limit + 1, Offset: offset})
+		trips, err := store.ListTrips(r.Context(), model.TripFilter{UserID: userID, Limit: limit + 1, Offset: offset})
 		if err != nil {
 			slog.Error("failed to list driver trips", "user_id", userID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -74,7 +75,7 @@ func handleListMyTrips(store TripLister, catalog *gtfsCatalog) http.HandlerFunc 
 
 // myTrip is trip with its route and headsign from the schedule, as far as
 // it has them. Safe on a nil catalog.
-func (c *gtfsCatalog) myTrip(trip TripSummary) myTrip {
+func (c *gtfsCatalog) myTrip(trip model.TripSummary) myTrip {
 	out := myTrip{
 		ID: trip.ID, VehicleID: trip.VehicleID, VehicleLabel: trip.VehicleLabel,
 		RouteID: trip.RouteID, GtfsTripID: trip.GtfsTripID,

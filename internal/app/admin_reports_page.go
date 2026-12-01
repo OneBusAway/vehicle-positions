@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -469,7 +470,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 		return data, http.StatusBadRequest, nil
 	}
 	// ServiceDate writes the date in the layout it is parsed with here.
-	today, _ := time.Parse(gtfsDateLayout, ix.ServiceDate(reports.now()))
+	today, _ := time.Parse(model.GtfsDateLayout, ix.ServiceDate(reports.now()))
 
 	// A route's trips are listed from the day's report; everything else adds
 	// up the days' totals.

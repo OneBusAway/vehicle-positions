@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +23,7 @@ func TestAlerts_NotMovingCountsOnlyReportedTime(t *testing.T) {
 
 		// Ten minutes after the first report and two after the last: under
 		// ALERT_QUIET_AFTER, so not quiet either.
-		got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, firstReport.Add(testAlertSettings.stoppedAfter))
+		got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, firstReport.Add(testAlertSettings.stoppedAfter))
 
 		assert.Empty(t, got, "eight minutes of reports from one place are not ten")
 	})
@@ -32,7 +33,7 @@ func TestAlerts_NotMovingCountsOnlyReportedTime(t *testing.T) {
 		w.watchingSince = alertT0.Add(-time.Hour)
 		w.record("bus-7", alertStop, firstReport)
 
-		got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, firstReport.Add(2*time.Minute))
+		got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, firstReport.Add(2*time.Minute))
 
 		assert.Empty(t, got, "a single report says nothing about how long the vehicle stood there")
 	})
@@ -43,7 +44,7 @@ func TestAlerts_NotMovingCountsOnlyReportedTime(t *testing.T) {
 		reportEvery(w, "bus-7", alertStop, firstReport, lastReport, 5*time.Second)
 		now := lastReport.Add(2 * time.Minute)
 
-		got := w.alerts([]TripSummary{alertTrip("bus-7", alertT0)}, now)
+		got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, now)
 
 		require.Len(t, got, 1)
 		assert.Equal(t, alertNotMoving, got[0].Kind)

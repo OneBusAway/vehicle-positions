@@ -15,17 +15,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 const sessionPassword = "password123"
 
 // sessionAccount is an active account with sessionPassword in role.
-func sessionAccount(t *testing.T, role string) *User {
+func sessionAccount(t *testing.T, role string) *model.User {
 	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte(sessionPassword), bcrypt.MinCost)
 	require.NoError(t, err)
-	return &User{ID: 9, Email: role + "@test.com", PasswordHash: string(hash), Role: role, Active: true}
+	return &model.User{ID: 9, Email: role + "@test.com", PasswordHash: string(hash), Role: role, Active: true}
 }
 
 // auditAddresses are the addresses a request sentThroughProxy is recorded
@@ -48,7 +49,7 @@ func sentThroughProxy(req *http.Request) *http.Request {
 // sessionActors is who a role's sign-in or sign-out is recorded against: the
 // account itself for one that may use the admin UI, and no one for a driver.
 func sessionActors(role, ip, via string) []auditActor {
-	if role == roleDriver {
+	if role == model.RoleDriver {
 		return nil
 	}
 	return []auditActor{{UserID: 9, Email: role + "@test.com", IP: ip, Via: via}}
@@ -60,10 +61,10 @@ type fakeSignIns struct {
 	err     error
 	at      time.Time
 	actors  []auditActor
-	checked []*User
+	checked []*model.User
 }
 
-func (f *fakeSignIns) RecordSignIn(ctx context.Context, user *User) (time.Time, error) {
+func (f *fakeSignIns) RecordSignIn(ctx context.Context, user *model.User) (time.Time, error) {
 	actor, _ := sessionActor(ctx)
 	f.actors = append(f.actors, actor)
 	f.checked = append(f.checked, user)
@@ -77,7 +78,7 @@ func (f *fakeSignIns) RecordSignIn(ctx context.Context, user *User) (time.Time, 
 // names the account to record and the address it came from, for an admin and
 // a viewer, and does its work for a driver with no one to record.
 func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
-	for _, role := range []string{roleAdmin, roleViewer, roleDriver} {
+	for _, role := range []string{model.RoleAdmin, model.RoleViewer, model.RoleDriver} {
 		for _, address := range auditAddresses {
 			name := role + ", " + address.name
 			t.Run("API sign-in: "+name, func(t *testing.T) {
@@ -109,14 +110,14 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 				ui := newTestAdminUI(t)
 				ui.cfg.trustProxy = address.trustProxy
 				user := sessionAccount(t, role)
-				ui.users = &fakeUserFetcher{users: map[string]*User{user.Email: user}}
+				ui.users = &fakeUserFetcher{users: map[string]*model.User{user.Email: user}}
 				signIns := &fakeSignIns{}
 				ui.signIns = signIns
 
 				w := postAdminLogin(t, ui, user.Email)
 
 				assert.Equal(t, sessionActors(role, address.want, auditViaAdmin), signIns.actors)
-				if role == roleDriver {
+				if role == model.RoleDriver {
 					assert.Equal(t, http.StatusForbidden, w.Code, "a driver may not sign in there")
 					return
 				}
@@ -165,11 +166,11 @@ func postAdminLogout(t *testing.T, ui *adminUI, cookie *http.Cookie) *httptest.R
 // TestSessions_FailWithoutTheirRow: a sign-in whose row can't be written
 // hands out nothing to be signed in with.
 func TestSessions_FailWithoutTheirRow(t *testing.T) {
-	for _, role := range []string{roleAdmin, roleViewer} {
+	for _, role := range []string{model.RoleAdmin, model.RoleViewer} {
 		t.Run("admin sign-in: "+role, func(t *testing.T) {
 			ui := newTestAdminUI(t)
 			user := sessionAccount(t, role)
-			users := &fakeUserFetcher{users: map[string]*User{user.Email: user}}
+			users := &fakeUserFetcher{users: map[string]*model.User{user.Email: user}}
 			ui.users = users
 			ui.signIns = &fakeSignIns{err: errors.New("database unavailable")}
 
@@ -198,14 +199,14 @@ func TestSessions_FailWithoutTheirRow(t *testing.T) {
 // TestSessions_NotRecorded: what isn't a sign-in, or ends no session, names
 // no account to record.
 func TestSessions_NotRecorded(t *testing.T) {
-	inactive := sessionAccount(t, roleAdmin)
+	inactive := sessionAccount(t, model.RoleAdmin)
 	inactive.Active = false
 	for _, tc := range []struct {
 		name     string
-		user     *User
+		user     *model.User
 		password string
 	}{
-		{"a wrong password", sessionAccount(t, roleAdmin), "nope"},
+		{"a wrong password", sessionAccount(t, model.RoleAdmin), "nope"},
 		{"a deactivated account", inactive, sessionPassword},
 	} {
 		t.Run("API sign-in: "+tc.name, func(t *testing.T) {
@@ -218,7 +219,7 @@ func TestSessions_NotRecorded(t *testing.T) {
 
 		t.Run("admin sign-in: "+tc.name, func(t *testing.T) {
 			ui := newTestAdminUI(t)
-			ui.users = &fakeUserFetcher{users: map[string]*User{tc.user.Email: tc.user}}
+			ui.users = &fakeUserFetcher{users: map[string]*model.User{tc.user.Email: tc.user}}
 			signIns := &fakeSignIns{}
 			ui.signIns = signIns
 			mux := http.NewServeMux()
@@ -298,11 +299,11 @@ func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 		return w.Body.String()
 	}
 
-	for _, body := range []string{page(roleViewer), getAuditAPI(t, log, roleViewer, "").Body.String()} {
+	for _, body := range []string{page(model.RoleViewer), getAuditAPI(t, log, model.RoleViewer, "").Body.String()} {
 		assert.Contains(t, body, "ana@example.org")
 		assert.NotContains(t, body, "203.0.113.24")
 	}
-	for _, body := range []string{page(roleAdmin), getAuditAPI(t, log, roleAdmin, "").Body.String()} {
+	for _, body := range []string{page(model.RoleAdmin), getAuditAPI(t, log, model.RoleAdmin, "").Body.String()} {
 		assert.Contains(t, body, "203.0.113.24")
 	}
 }
@@ -347,7 +348,7 @@ func TestStore_AuditLog_SignOutRecordedOnce(t *testing.T) {
 func TestStore_AuditLog_OtherSessionsRecordNothing(t *testing.T) {
 	store := newAuditTestStore(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
-	driver := &User{ID: 7, Email: "aud-ana@example.org", Role: roleDriver}
+	driver := &model.User{ID: 7, Email: "aud-ana@example.org", Role: model.RoleDriver}
 	for name, ctx := range map[string]context.Context{
 		"a driver":                 withSessionActor(req, driver, auditViaAPI, false),
 		"an admin making a change": asTestAdmin(),
@@ -394,7 +395,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
 	accounts := make(map[string]*UserResponse)
-	for role, name := range map[string]string{roleAdmin: "Ana Diaz", roleViewer: "Vic Viewer", roleDriver: "Dee Driver"} {
+	for role, name := range map[string]string{model.RoleAdmin: "Ana Diaz", model.RoleViewer: "Vic Viewer", model.RoleDriver: "Dee Driver"} {
 		u, err := store.CreateUser(ctx, name, "aud-"+role+"@example.org", sessionPassword, role)
 		require.NoError(t, err)
 		accounts[role] = u
@@ -425,7 +426,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	}
 
 	mark := lastAuditID(t, store)
-	for _, role := range []string{roleAdmin, roleViewer, roleDriver} {
+	for _, role := range []string{model.RoleAdmin, model.RoleViewer, model.RoleDriver} {
 		// The API: sign in, and out twice with the same token. The second is
 		// refused, as a revoked token always is.
 		w := serve(http.MethodPost, "/api/v1/auth/login", `{"email":"aud-`+role+`@example.org","password":"`+sessionPassword+`"}`, nil)
@@ -438,7 +439,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 
 		// The admin site: sign in, and out twice with the same cookie.
 		w = serve(http.MethodPost, "/admin/login", "email=aud-"+role+"%40example.org&password="+sessionPassword, nil)
-		if role == roleDriver {
+		if role == model.RoleDriver {
 			require.Equal(t, http.StatusForbidden, w.Code)
 			continue
 		}
@@ -472,10 +473,10 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	}, got)
 
 	// The Audit log names the account, as it is called now.
-	_, err = store.UpdateUser(ctx, accounts[roleAdmin].ID, "Ana Maria Diaz", "aud-admin@example.org", roleAdmin)
+	_, err = store.UpdateUser(ctx, accounts[model.RoleAdmin].ID, "Ana Maria Diaz", "aud-admin@example.org", model.RoleAdmin)
 	require.NoError(t, err)
-	id := idText(accounts[roleAdmin].ID)
-	session, err := generateJWT(&User{ID: accounts[roleAdmin].ID, Email: "aud-admin@example.org", Role: roleAdmin}, testSecret, sessionLifetime)
+	id := idText(accounts[model.RoleAdmin].ID)
+	session, err := generateJWT(&model.User{ID: accounts[model.RoleAdmin].ID, Email: "aud-admin@example.org", Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 	w := serve(http.MethodGet, "/admin/audit?type=session&id="+id, "", func(r *http.Request) {
 		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
@@ -487,9 +488,9 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 
 	// Deleted, its rows stay and no longer have a name to show. Another admin
 	// is made first: the last active one is not deleted.
-	_, err = store.CreateUser(ctx, "Sam Spare", "aud-spare@example.org", sessionPassword, roleAdmin)
+	_, err = store.CreateUser(ctx, "Sam Spare", "aud-spare@example.org", sessionPassword, model.RoleAdmin)
 	require.NoError(t, err)
-	require.NoError(t, store.DeleteUser(ctx, accounts[roleAdmin].ID))
+	require.NoError(t, store.DeleteUser(ctx, accounts[model.RoleAdmin].ID))
 	entries, err := store.ListAuditEntries(ctx, auditFilter{ObjectType: auditSession, ObjectID: id, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 4)

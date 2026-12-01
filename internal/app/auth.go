@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -22,42 +23,6 @@ import (
 type contextKey string
 
 const claimsKey contextKey = "claims"
-
-// The role vocabulary. A JWT's "role" claim, a stored user's role column and
-// every role check in the server all draw on these four names, so a role
-// cannot be spelled one way in one place and another elsewhere.
-const (
-	roleDriver = "driver"
-	roleAdmin  = "admin"
-	roleViewer = "viewer"
-	roleRider  = "rider"
-)
-
-// staffRoles are the roles a member of staff may hold: the ones the user form
-// offers, and the ones the staff API admits. A rider is deliberately not one
-// of them — a rider token is signed with the same secret and would otherwise
-// validate on staff routes.
-var staffRoles = []string{roleDriver, roleAdmin, roleViewer}
-
-// driverAPIRoles are the staff roles the driver API admits: the drivers it is
-// for, and admins, as it always has. A viewer can sign in to the admin but
-// must not start a trip or report a position, so it is refused at the door.
-var driverAPIRoles = []string{roleDriver, roleAdmin}
-
-// adminGateAllows is the one rule requireAdmin and requireAdminPage share: an
-// admin may do anything, and a viewer may only read. GET and HEAD are the
-// only methods an admin route serves without changing anything, so a viewer
-// is refused every other method on every admin route, including one added
-// later, without the route having to say so.
-func adminGateAllows(role, method string) bool {
-	switch role {
-	case roleAdmin:
-		return true
-	case roleViewer:
-		return method == http.MethodGet || method == http.MethodHead
-	}
-	return false
-}
 
 // contextWithClaims stores validated JWT claims on the context. Shared by
 // requireAuth and requireAdminPage so both middlewares wire claims the same
@@ -109,7 +74,7 @@ type LoginResponse struct {
 // UserFetcher is the store interface needed by the login handler: it finds
 // the user signing in and records when they did.
 type UserFetcher interface {
-	GetUserByEmail(ctx context.Context, email string) (*User, error)
+	GetUserByEmail(ctx context.Context, email string) (*model.User, error)
 	UserSeenRecorder
 }
 
@@ -288,7 +253,7 @@ func newJTI() (string, error) {
 //
 // iat is whole seconds, as JWT readers expect it; issuedAtClaim is the same
 // instant to the microsecond, as Postgres keeps the one it is compared with.
-func generateJWTIssuedAt(user *User, secret []byte, ttl time.Duration, now time.Time) (string, error) {
+func generateJWTIssuedAt(user *model.User, secret []byte, ttl time.Duration, now time.Time) (string, error) {
 	jti, err := newJTI()
 	if err != nil {
 		return "", err
@@ -328,7 +293,7 @@ func tokenIssuedAt(claims jwt.MapClaims) (time.Time, bool) {
 }
 
 // requireAdmin is middleware that restricts access to admin-role users, and
-// lets a viewer read (adminGateAllows).
+// lets a viewer read (model.AdminGateAllows).
 // It must be chained after requireAuth, which sets JWT claims on the context.
 // It names the admin as the actor of any change the request makes, for the
 // audit log, with the address read through trustProxy as httpx.ClientIP reads it.
@@ -343,7 +308,7 @@ func requireAdmin(trustProxy bool) func(http.Handler) http.Handler {
 			}
 
 			role, _ := claims["role"].(string)
-			if !adminGateAllows(role, r.Method) {
+			if !model.AdminGateAllows(role, r.Method) {
 				slog.Warn("requireAdmin: access denied",
 					"sub", claims["sub"],
 					"role", claims["role"],
@@ -423,7 +388,7 @@ func checkRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChecke
 	}
 	// A rider's sub names a rider, not a users row.
 	role, _ := claims["role"].(string)
-	if role == roleRider {
+	if role == model.RoleRider {
 		return false, nil
 	}
 	sub, _ := claims["sub"].(string)
@@ -455,7 +420,7 @@ func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChe
 	// there is no rider logout to revoke through today.
 	// TODO: give rider tokens a jti and drop this exemption when the
 	// rider API grows a sign-out.
-	if role, _ := claims["role"].(string); role == roleRider {
+	if role, _ := claims["role"].(string); role == model.RoleRider {
 		return false, nil
 	}
 	slog.Warn("rejected staff token without jti", "sub", claims["sub"])
@@ -468,13 +433,13 @@ func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChe
 // checker is consulted for every validated token so a logged-out one is
 // rejected for the rest of its lifetime.
 func requireAuth(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, true, false, staffRoles...)
+	return requireRoles(secret, checker, true, false, model.StaffRoles...)
 }
 
 // requireDriverAPI is requireAuth for the driver app's own routes, which a
 // viewer is refused with the 403 a rider token gets.
 func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, true, false, driverAPIRoles...)
+	return requireRoles(secret, checker, true, false, model.DriverAPIRoles...)
 }
 
 // requireDriverReports is requireDriverAPI for the routes a driver's reports
@@ -482,7 +447,7 @@ func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) ht
 // so that the apps keep them (httpx.WriteReportFailure). Any other route's 503 would
 // mean something else to the apps: the schedule's says the server has none.
 func requireDriverReports(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, true, true, driverAPIRoles...)
+	return requireRoles(secret, checker, true, true, model.DriverAPIRoles...)
 }
 
 // requireRoles returns middleware that validates the Bearer JWT and admits
@@ -556,18 +521,6 @@ func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool
 		})
 	}
 }
-
-// validUserRole reports whether role is one of the roles the user form offers.
-// Anything else (including empty) is rejected server-side even though the
-// <select> only ever submits one of these values, since form submissions
-// aren't trustworthy.
-func validUserRole(role string) bool { return slices.Contains(staffRoles, role) }
-
-// validUserRoleFilter reports whether role is a usable role *filter* value:
-// either empty, meaning "all roles", or a role a user may actually hold. It
-// mirrors validTripStatus and is shared by the users JSON endpoint and the
-// users admin page.
-func validUserRoleFilter(role string) bool { return role == "" || validUserRole(role) }
 
 // handleLogout revokes the caller's own token and deletes their refresh
 // tokens, ending the session server-side rather than relying on the client to

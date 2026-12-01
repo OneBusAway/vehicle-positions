@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -93,15 +94,15 @@ func south(leave, leaveST2 time.Duration) func(trip *rider.TripInfo) []reportLeg
 
 // gapTrips are runs as the store holds them, numbered from first, each
 // started at its first waypoint.
-func gapTrips(t *testing.T, ix *rider.Index, first int64, runs []gapRun) ([]TripSummary, map[int64][]LocationPoint) {
+func gapTrips(t *testing.T, ix *rider.Index, first int64, runs []gapRun) ([]model.TripSummary, map[int64][]model.LocationPoint) {
 	t.Helper()
-	trips := make([]TripSummary, 0, len(runs))
-	trails := make(map[int64][]LocationPoint, len(runs))
+	trips := make([]model.TripSummary, 0, len(runs))
+	trails := make(map[int64][]model.LocationPoint, len(runs))
 	for i, run := range runs {
 		trip := mustTrip(t, ix, run.tripID)
 		legs := run.legs(trip)
 		id := first + int64(i)
-		summary := TripSummary{
+		summary := model.TripSummary{
 			ID: id, VehicleID: "bus-" + run.name, VehicleLabel: "Bus " + run.name, DriverName: "Driver " + run.name,
 			RouteID: trip.RouteID, GtfsTripID: run.tripID, StartTime: reportDayStart.Add(legs[0].at), Status: "completed",
 		}
@@ -165,7 +166,7 @@ var gapDayRuns = []gapRun{
 }
 
 // gapFixtureTrips is the report fixture's day with route 5's runs added.
-func gapFixtureTrips(t *testing.T, ix *rider.Index) ([]TripSummary, map[int64][]LocationPoint) {
+func gapFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64][]model.LocationPoint) {
 	t.Helper()
 	trips, trails := reportFixtureTrips(t, ix)
 	more, moreTrails := gapTrips(t, ix, 200, gapDayRuns)

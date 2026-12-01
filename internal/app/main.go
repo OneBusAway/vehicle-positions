@@ -17,6 +17,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -39,7 +40,7 @@ type appStore interface {
 	VehicleInfoUpdater
 	VehicleActivator
 	VehicleCreator
-	LocationStore
+	model.LocationStore
 	LocationHistorySaver
 	AssignmentCreator
 	AssignmentDeleter
@@ -49,7 +50,7 @@ type appStore interface {
 	TripStarter
 	TripEnder
 	TripByIDEnder
-	TripLister
+	model.TripLister
 	TripSummaryGetter
 	TripLocationLister
 	ActiveTripsByVehicleLister
@@ -235,7 +236,7 @@ func newHandler(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimite
 	// CSRF: rejects browser cross-origin non-safe requests; clients without
 	// Sec-Fetch-Site/Origin headers (Retrofit, curl) are unaffected (spec §4.3).
 	csrf := http.NewCrossOriginProtection()
-	return csrf.Handler(refuseUnstorableURL(httpx.CompressAdminSite(mux))), nil
+	return csrf.Handler(httpx.RefuseUnstorableURL(httpx.CompressAdminSite(mux))), nil
 }
 
 // defaultDatabaseURL is the database the server and its subcommands use when

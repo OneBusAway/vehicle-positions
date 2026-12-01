@@ -5,200 +5,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
-// LocationReport is the JSON payload for incoming location data.
-type LocationReport struct {
-	VehicleID string `json:"vehicle_id"`
-	// TripID is the GTFS trip_id when the driver knows it. Empty when the
-	// driver only knows the route; it must never carry a route id.
-	TripID string `json:"trip_id"`
-	// RouteID is the GTFS route_id. Optional, but the only thing a consumer
-	// can match on when TripID is empty.
-	RouteID string `json:"route_id"`
-	// StartDate is the trip's service date, YYYYMMDD in the agency's local
-	// time. Optional; meaningful only alongside TripID or RouteID.
-	StartDate string   `json:"start_date"`
-	Latitude  float64  `json:"latitude"`
-	Longitude float64  `json:"longitude"`
-	Bearing   *float64 `json:"bearing,omitempty"`
-	Speed     *float64 `json:"speed,omitempty"`
-	Accuracy  *float64 `json:"accuracy,omitempty"`
-	Timestamp int64    `json:"timestamp"`
-	// OccupancyStatus is how full the driver says the vehicle is, one of the
-	// occupancyStatuses names. nil when the report does not say.
-	OccupancyStatus *string `json:"occupancy_status,omitempty"`
-	// Set server-side from JWT; never decoded from JSON.
-	DriverID string `json:"-"`
-	// VehicleLabel is the vehicles table's label, set server-side by
-	// AuthorizeLocation (or GetRecentLocations for the startup seed); never
-	// decoded from JSON. Empty when the admin has not given the vehicle one.
-	VehicleLabel string `json:"-"`
-	// TripStartedAt is when the driver's active trip started, set server-side
-	// by AuthorizeLocation; never decoded from JSON. Zero for the startup
-	// seed.
-	TripStartedAt time.Time `json:"-"`
-	// ReceivedAt is when the server received the report, set by
-	// GetRecentLocations for the startup seed; never decoded from JSON. Zero
-	// for a live report, which is received now.
-	ReceivedAt time.Time `json:"-"`
-}
-
-const maxVehicleIDLength = 50
-
-// maxTripFieldLength caps the trip and route ids in a location report and in
-// a trip start, in characters.
-const maxTripFieldLength = 100
-
-// validateTripField checks id, the request's field called name.
-func validateTripField(name, id string) error {
-	if err := validateStorable(name, id); err != nil {
-		return err
-	}
-	if utf8.RuneCountInString(id) > maxTripFieldLength {
-		return fmt.Errorf("%s must be at most %d characters", name, maxTripFieldLength)
-	}
-	return nil
-}
-
-var vehicleIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
-
-// occupancyStatuses are the GTFS-RT OccupancyStatus values a driver may
-// report, in the spec's order. NO_DATA_AVAILABLE is left out because leaving
-// occupancy_status out already says it, and NOT_BOARDABLE because it describes
-// a vehicle that never takes passengers, such as an engine, not how full one is.
-var occupancyStatuses = []gtfsrt.VehiclePosition_OccupancyStatus{
-	gtfsrt.VehiclePosition_EMPTY,
-	gtfsrt.VehiclePosition_MANY_SEATS_AVAILABLE,
-	gtfsrt.VehiclePosition_FEW_SEATS_AVAILABLE,
-	gtfsrt.VehiclePosition_STANDING_ROOM_ONLY,
-	gtfsrt.VehiclePosition_CRUSHED_STANDING_ROOM_ONLY,
-	gtfsrt.VehiclePosition_FULL,
-	gtfsrt.VehiclePosition_NOT_ACCEPTING_PASSENGERS,
-}
-
-// parseOccupancyStatus returns the occupancyStatuses value named name, which
-// must be spelled exactly as GTFS-RT spells it.
-func parseOccupancyStatus(name string) (gtfsrt.VehiclePosition_OccupancyStatus, bool) {
-	for _, status := range occupancyStatuses {
-		if status.String() == name {
-			return status, true
-		}
-	}
-	return 0, false
-}
-
-const maxTimestampSkew = 5 * time.Minute
-
-func (r *LocationReport) validate() error {
-	return r.validateWithin(maxTimestampSkew)
-}
-
-// validateWithin is validate with the timestamp allowed up to maxAge in the
-// past. A realtime report gets maxTimestampSkew either way; a history upload
-// (handlePostLocationHistory) is allowed to be older.
-func (r *LocationReport) validateWithin(maxAge time.Duration) error {
-	if r.VehicleID == "" {
-		return fmt.Errorf("vehicle_id is required")
-	}
-	if len(r.VehicleID) > maxVehicleIDLength {
-		return fmt.Errorf("vehicle_id must be at most %d characters", maxVehicleIDLength)
-	}
-	if !vehicleIDPattern.MatchString(r.VehicleID) {
-		return fmt.Errorf("vehicle_id must contain only alphanumeric characters, dots, hyphens, and underscores")
-	}
-	if r.Latitude == 0 && r.Longitude == 0 {
-		return fmt.Errorf("latitude and longitude cannot both be zero (likely GPS error)")
-	}
-	if r.Latitude < -90 || r.Latitude > 90 {
-		return fmt.Errorf("latitude must be between -90 and 90")
-	}
-	if r.Longitude < -180 || r.Longitude > 180 {
-		return fmt.Errorf("longitude must be between -180 and 180")
-	}
-	if r.Timestamp <= 0 {
-		return fmt.Errorf("timestamp must be positive")
-	}
-	now := time.Now().Unix()
-	if r.Timestamp > now+int64(maxTimestampSkew.Seconds()) {
-		return fmt.Errorf("timestamp must be within %d minutes of server time", int(maxTimestampSkew.Minutes()))
-	}
-	if r.Timestamp < now-int64(maxAge.Seconds()) {
-		if maxAge == maxTimestampSkew {
-			return fmt.Errorf("timestamp must be within %d minutes of server time", int(maxTimestampSkew.Minutes()))
-		}
-		return fmt.Errorf("timestamp must be within %s of server time", maxAge)
-	}
-	if r.Bearing != nil && (*r.Bearing < 0 || *r.Bearing > 360) {
-		return fmt.Errorf("bearing must be between 0 and 360 (inclusive)")
-	}
-	if r.Speed != nil && *r.Speed < 0 {
-		return fmt.Errorf("speed must be non-negative")
-	}
-	if err := validateTripField("trip_id", r.TripID); err != nil {
-		return err
-	}
-	if err := validateTripField("route_id", r.RouteID); err != nil {
-		return err
-	}
-	if r.StartDate != "" {
-		if !serviceDatePattern.MatchString(r.StartDate) {
-			return fmt.Errorf("start_date must be YYYYMMDD")
-		}
-		if _, err := time.Parse("20060102", r.StartDate); err != nil {
-			return fmt.Errorf("start_date must be a valid YYYYMMDD date")
-		}
-		if r.TripID == "" && r.RouteID == "" {
-			return fmt.Errorf("start_date requires trip_id or route_id")
-		}
-	}
-	if r.OccupancyStatus != nil {
-		if _, ok := parseOccupancyStatus(*r.OccupancyStatus); !ok {
-			names := make([]string, len(occupancyStatuses))
-			for i, status := range occupancyStatuses {
-				names[i] = status.String()
-			}
-			return fmt.Errorf("occupancy_status must be one of %s", strings.Join(names, ", "))
-		}
-	}
-	return nil
-}
-
-type LocationSaver interface {
-	SaveLocation(ctx context.Context, loc *LocationReport) error
-}
-
-// LocationAuthorizer decides whether a driver may publish a report. It returns
-// ErrNotAssigned, ErrVehicleInactive, ErrNoActiveTrip or ErrTripMismatch when
-// they may not, and sets the report's VehicleLabel when they may.
-type LocationAuthorizer interface {
-	AuthorizeLocation(ctx context.Context, loc *LocationReport) error
-}
-
-// LocationStore is what the location ingest needs: a report is authorized
-// before it is saved, so no driver can move a vehicle they are not driving.
-type LocationStore interface {
-	LocationAuthorizer
-	LocationSaver
-}
-
-func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLimiter) http.HandlerFunc {
+func handlePostLocation(store model.LocationStore, tracker *Tracker, rl *VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -209,7 +32,7 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
-		var loc LocationReport
+		var loc model.LocationReport
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&loc); err != nil {
@@ -231,7 +54,7 @@ func handlePostLocation(store LocationStore, tracker *Tracker, rl *VehicleRateLi
 		loc.TripID = strings.TrimSpace(loc.TripID)
 		loc.RouteID = strings.TrimSpace(loc.RouteID)
 
-		if err := loc.validate(); err != nil {
+		if err := loc.Validate(); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -354,8 +177,8 @@ func writeFeed(w http.ResponseWriter, r *http.Request, feed *gtfsrt.FeedMessage)
 // way in both feeds: no entity timestamp more than 60 s after the feed's own
 // time (E050), and a header timestamp no older than any entity's (E012).
 type feedClock struct {
-	// limit is the latest timestamp an entity may carry. validate() accepts
-	// reports up to maxTimestampSkew ahead so a phone with a fast clock is not
+	// limit is the latest timestamp an entity may carry. Validate() accepts
+	// reports up to model.MaxTimestampSkew ahead so a phone with a fast clock is not
 	// refused, so the feed caps them here instead.
 	limit  uint64
 	header uint64
@@ -436,7 +259,7 @@ func buildFeed(vehicles []*VehicleState, estimates []rider.TripEstimate) *gtfsrt
 			entity.Vehicle.CurrentStatus = status.Enum()
 		}
 		// Unset when the vehicle's latest report did not say how full it is.
-		if occupancy, ok := parseOccupancyStatus(v.OccupancyStatus); ok {
+		if occupancy, ok := model.ParseOccupancyStatus(v.OccupancyStatus); ok {
 			entity.Vehicle.OccupancyStatus = occupancy.Enum()
 		}
 		entities = append(entities, entity)

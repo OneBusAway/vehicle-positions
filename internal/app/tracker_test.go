@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -16,7 +17,7 @@ func TestTracker_Update(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID:    "bus-1",
 		VehicleLabel: "Bus 1",
 		TripID:       "route-5",
@@ -49,8 +50,8 @@ func TestTracker_UpdateOverwrites(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1.0, Longitude: 2.0, Timestamp: 1})
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 3.0, Longitude: 4.0, Timestamp: 2})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1.0, Longitude: 2.0, Timestamp: 1})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 3.0, Longitude: 4.0, Timestamp: 2})
 
 	active := tracker.ActiveVehicles()
 	require.Len(t, active, 1)
@@ -62,8 +63,8 @@ func TestTracker_MultipleVehicles(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
-	tracker.Update(&LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: 2})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: 2})
 
 	active := tracker.ActiveVehicles()
 	assert.Len(t, active, 2)
@@ -73,7 +74,7 @@ func TestTracker_Staleness(t *testing.T) {
 	tracker := NewTracker(1 * time.Millisecond)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
 	time.Sleep(5 * time.Millisecond)
 
 	active := tracker.ActiveVehicles()
@@ -89,7 +90,7 @@ func TestTracker_Concurrent(t *testing.T) {
 		wg.Add(2)
 		go func(id int) {
 			defer wg.Done()
-			tracker.Update(&LocationReport{
+			tracker.Update(&model.LocationReport{
 				VehicleID: "bus-1",
 				Latitude:  float64(id),
 				Longitude: float64(id),
@@ -116,7 +117,7 @@ func TestTracker_ConcurrentWithCleanup(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			tracker.Update(&LocationReport{
+			tracker.Update(&model.LocationReport{
 				VehicleID: fmt.Sprintf("bus-%d", id),
 				Timestamp: 1,
 			})
@@ -141,7 +142,7 @@ func TestTracker_Cleanup(t *testing.T) {
 	tracker := NewTracker(maxAge)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Timestamp: 1})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Timestamp: 1})
 
 	assert.Eventually(t, func() bool {
 		tracker.mu.RLock()
@@ -171,8 +172,8 @@ func TestTracker_Status_WithActiveVehicles(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 100})
-	tracker.Update(&LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: 200})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 100})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: 200})
 
 	s := tracker.Status()
 
@@ -186,12 +187,12 @@ func TestTracker_Status_WithStaleVehicles(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "old-bus", Latitude: 1, Longitude: 2, Timestamp: 100})
+	tracker.Update(&model.LocationReport{VehicleID: "old-bus", Latitude: 1, Longitude: 2, Timestamp: 100})
 	tracker.mu.Lock()
 	tracker.vehicles["old-bus"].UpdatedAt = time.Now().Add(-10 * time.Minute)
 	tracker.mu.Unlock()
 
-	tracker.Update(&LocationReport{VehicleID: "new-bus", Latitude: 3, Longitude: 4, Timestamp: 200})
+	tracker.Update(&model.LocationReport{VehicleID: "new-bus", Latitude: 3, Longitude: 4, Timestamp: 200})
 
 	s := tracker.Status()
 
@@ -204,8 +205,8 @@ func TestTracker_TotalSeen_SurvivesCleanup(t *testing.T) {
 	tracker := NewTracker(10 * time.Millisecond)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
-	tracker.Update(&LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: 2})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: 2})
 
 	// Wait for cleanup to remove stale entries
 	assert.Eventually(t, func() bool {
@@ -223,9 +224,9 @@ func TestTracker_TotalSeen_DuplicateVehicleNotCounted(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 3, Longitude: 4, Timestamp: 2})
-	tracker.Update(&LocationReport{VehicleID: "bus-1", Latitude: 5, Longitude: 6, Timestamp: 3})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: 1})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 3, Longitude: 4, Timestamp: 2})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 5, Longitude: 6, Timestamp: 3})
 
 	s := tracker.Status()
 	assert.Equal(t, 1, s.TotalVehiclesTracked, "repeated updates for same vehicle should count once")
@@ -236,9 +237,9 @@ func TestTracker_CleanupPreservesFreshVehicles(t *testing.T) {
 	tracker := NewTracker(maxAge)
 	defer tracker.Stop()
 
-	tracker.Update(&LocationReport{VehicleID: "old-bus", Timestamp: 1})
+	tracker.Update(&model.LocationReport{VehicleID: "old-bus", Timestamp: 1})
 	time.Sleep(60 * time.Millisecond)
-	tracker.Update(&LocationReport{VehicleID: "new-bus", Timestamp: 2})
+	tracker.Update(&model.LocationReport{VehicleID: "new-bus", Timestamp: 2})
 
 	assert.Eventually(t, func() bool {
 		tracker.mu.RLock()
@@ -254,7 +255,7 @@ func TestTracker_Update_PreservesNilOptionalFields(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-1",
 		Latitude:  1,
 		Longitude: 2,
@@ -275,7 +276,7 @@ func TestTracker_Update_PreservesExplicitZeroOptionalFields(t *testing.T) {
 	defer tracker.Stop()
 
 	zero := 0.0
-	loc := &LocationReport{
+	loc := &model.LocationReport{
 		VehicleID: "bus-1",
 		Latitude:  1,
 		Longitude: 2,
@@ -309,7 +310,7 @@ func TestTracker_ActiveVehicles_ReturnsDeepCopies(t *testing.T) {
 	speed := 20.0
 	accuracy := 30.0
 
-	tracker.Update(&LocationReport{
+	tracker.Update(&model.LocationReport{
 		VehicleID: "bus-1",
 		Latitude:  1,
 		Longitude: 2,
@@ -348,7 +349,7 @@ func TestTracker_ActiveVehicles_CopiesThePlaceAlongTheShape(t *testing.T) {
 	defer tracker.Stop()
 	tracker.SetTripLocator(newTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))
 	pos := alongT1(300, 0)
-	require.True(t, tracker.UpdateAuthorized(&LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, time.Time{}))
+	require.True(t, tracker.UpdateAuthorized(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, time.Time{}))
 
 	active := tracker.ActiveVehicles()
 	require.Len(t, active, 1)
@@ -366,7 +367,7 @@ func TestTracker_ActiveVehicles_CopiesThePlaceAlongTheShape(t *testing.T) {
 func TestTracker_UpdateStoresTripFields(t *testing.T) {
 	tr := NewTracker(time.Minute)
 	defer tr.Stop()
-	tr.Update(&LocationReport{VehicleID: "bus-1", TripID: "trip-0830", RouteID: "5", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: time.Now().Unix()})
+	tr.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "trip-0830", RouteID: "5", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: time.Now().Unix()})
 	v := tr.ActiveVehicles()
 	require.Len(t, v, 1)
 	assert.Equal(t, "trip-0830", v[0].TripID)
@@ -379,7 +380,7 @@ func TestTracker_UpdateStoresTripFields(t *testing.T) {
 func TestTracker_UpdateAuthorized_RemovalWins(t *testing.T) {
 	tr := NewTracker(5 * time.Minute)
 	defer tr.Stop()
-	loc := &LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := &model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 
 	authorizedAt := time.Now()
 	tr.Remove("bus-1") // deactivated mid-report
@@ -402,7 +403,7 @@ func TestTracker_UpdateAuthorized_RemovalWins(t *testing.T) {
 func TestTracker_UpdateAuthorized_NoRemoval(t *testing.T) {
 	tr := NewTracker(5 * time.Minute)
 	defer tr.Stop()
-	loc := &LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	loc := &model.LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	if !tr.UpdateAuthorized(loc, time.Now()) {
 		t.Fatal("a report for a vehicle never removed was dropped")
 	}
@@ -417,9 +418,9 @@ func TestTracker_ASeededReportCountsFromWhenItWasReceived(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	received := time.Now().Add(-4 * time.Minute)
-	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 47.6, Longitude: -122.3,
+	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 47.6, Longitude: -122.3,
 		Timestamp: received.Unix(), ReceivedAt: received})
-	tracker.Update(&LocationReport{VehicleID: "bus-gone", TripID: "T2", Latitude: 47.6, Longitude: -122.3,
+	tracker.Update(&model.LocationReport{VehicleID: "bus-gone", TripID: "T2", Latitude: 47.6, Longitude: -122.3,
 		Timestamp: received.Unix(), ReceivedAt: time.Now().Add(-6 * time.Minute)})
 
 	active := tracker.ActiveVehicles()
@@ -434,8 +435,8 @@ func TestTracker_ALiveReportCountsFromNow(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	before := time.Now()
-	tracker.Update(&LocationReport{VehicleID: "bus-live", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: before.Unix()})
-	tracker.Update(&LocationReport{VehicleID: "bus-ahead", TripID: "T2", Latitude: 47.6, Longitude: -122.3,
+	tracker.Update(&model.LocationReport{VehicleID: "bus-live", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: before.Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-ahead", TripID: "T2", Latitude: 47.6, Longitude: -122.3,
 		Timestamp: before.Unix(), ReceivedAt: before.Add(time.Hour)})
 	after := time.Now()
 
@@ -455,8 +456,8 @@ func TestTracker_UpdateAuthorized_KeepsTheNewerReport(t *testing.T) {
 	tr := NewTracker(5 * time.Minute)
 	defer tr.Stop()
 	now := time.Now()
-	newer := &LocationReport{VehicleID: "bus-1", Latitude: 3, Longitude: 4, Timestamp: now.Unix()}
-	older := &LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix() - 5}
+	newer := &model.LocationReport{VehicleID: "bus-1", Latitude: 3, Longitude: 4, Timestamp: now.Unix()}
+	older := &model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix() - 5}
 
 	tr.UpdateAuthorized(newer, now)
 	tr.UpdateAuthorized(older, now)
@@ -475,13 +476,13 @@ func TestTracker_OnlyVehicleOnTrip(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	now := time.Now()
-	tracker.Update(&LocationReport{VehicleID: "bus-a", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-a", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix()})
 
 	v, ok := tracker.OnlyVehicleOnTrip("T1")
 	require.True(t, ok)
 	assert.Equal(t, "bus-a", v.VehicleID)
 
-	tracker.Update(&LocationReport{VehicleID: "bus-b", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix()})
+	tracker.Update(&model.LocationReport{VehicleID: "bus-b", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix()})
 	_, ok = tracker.OnlyVehicleOnTrip("T1")
 	assert.False(t, ok, "two vehicles on the trip")
 	_, ok = tracker.VehicleOnTrip("T1")

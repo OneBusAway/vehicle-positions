@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -70,8 +71,8 @@ func newBlockWatcher(ix *rider.Index) *alertWatcher {
 
 // blockRun is trip id, of GTFS trip gtfsTrip on vehicleID, started at start
 // and ended at ended, or still running when ended is zero.
-func blockRun(id int64, vehicleID, gtfsTrip string, start, ended time.Time) TripSummary {
-	trip := TripSummary{
+func blockRun(id int64, vehicleID, gtfsTrip string, start, ended time.Time) model.TripSummary {
+	trip := model.TripSummary{
 		ID:           id,
 		VehicleID:    vehicleID,
 		VehicleLabel: "Van " + strings.TrimPrefix(vehicleID, "van-"),
@@ -90,7 +91,7 @@ func blockRun(id int64, vehicleID, gtfsTrip string, start, ended time.Time) Trip
 }
 
 // t1Run is van-7's run of T1, a minute late and done by 08:12.
-func t1Run() TripSummary {
+func t1Run() model.TripSummary {
 	return blockRun(7, "van-7", "T1", onBlockDay(8, 1, 0), onBlockDay(8, 12, 0))
 }
 
@@ -114,7 +115,7 @@ func TestAlerts_NotStarted(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			now := due.Add(tc.sinceDue)
-			got := w.notStarted(nil, []TripSummary{run}, now)
+			got := w.notStarted(nil, []model.TripSummary{run}, now)
 
 			if !tc.want {
 				assert.Empty(t, got)
@@ -138,12 +139,12 @@ func TestAlerts_NotStartedWhileTheVehicleRuns(t *testing.T) {
 
 	t.Run("its last trip still running", func(t *testing.T) {
 		running := blockRun(7, "van-7", "T1", onBlockDay(8, 1, 0), time.Time{})
-		assert.Empty(t, w.notStarted([]TripSummary{running}, []TripSummary{running}, late))
+		assert.Empty(t, w.notStarted([]model.TripSummary{running}, []model.TripSummary{running}, late))
 	})
 
 	t.Run("a trip off the schedule running", func(t *testing.T) {
 		other := blockRun(8, "van-7", "", onBlockDay(8, 20, 0), time.Time{})
-		assert.Empty(t, w.notStarted([]TripSummary{other}, []TripSummary{t1Run()}, late))
+		assert.Empty(t, w.notStarted([]model.TripSummary{other}, []model.TripSummary{t1Run()}, late))
 	})
 }
 
@@ -154,7 +155,7 @@ func TestAlerts_NotStartedWhileTheVehicleRuns(t *testing.T) {
 func TestAlerts_NotStartedMovesOnWithTheBlock(t *testing.T) {
 	w := newBlockWatcher(blockFixtureIndex(t))
 	relief := blockRun(8, "van-8", "T7", onBlockDay(8, 30, 0), onBlockDay(8, 41, 0))
-	recent := []TripSummary{t1Run(), relief}
+	recent := []model.TripSummary{t1Run(), relief}
 
 	assert.Empty(t, w.notStarted(nil, recent, onBlockDay(8, 36, 0)), "T7 left on time")
 
@@ -176,10 +177,10 @@ func TestAlerts_NotStartedAfterARerun(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		recent []TripSummary
+		recent []model.TripSummary
 	}{
-		{"listed by start", []TripSummary{first, again}},
-		{"listed the other way", []TripSummary{again, first}},
+		{"listed by start", []model.TripSummary{first, again}},
+		{"listed the other way", []model.TripSummary{again, first}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,14 +202,14 @@ func TestAlerts_NotStartedRerunByAnotherVehicle(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		active []TripSummary
+		active []model.TripSummary
 	}{
 		{"first vehicle idle", nil},
-		{"first vehicle busy elsewhere", []TripSummary{blockRun(9, "van-7", "", onBlockDay(8, 30, 0), time.Time{})}},
+		{"first vehicle busy elsewhere", []model.TripSummary{blockRun(9, "van-7", "", onBlockDay(8, 30, 0), time.Time{})}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := w.notStarted(tc.active, []TripSummary{brokeDown, rescue}, onBlockDay(8, 36, 0))
+			got := w.notStarted(tc.active, []model.TripSummary{brokeDown, rescue}, onBlockDay(8, 36, 0))
 			require.Len(t, got, 1)
 			assert.Equal(t, rescue, got[0].Trip)
 		})
@@ -221,7 +222,7 @@ func TestAlerts_NotStartedFollowsTheVehicle(t *testing.T) {
 	w := newBlockWatcher(blockFixtureIndex(t))
 	later := blockRun(8, "van-7", "T4", onBlockDay(8, 15, 0), onBlockDay(8, 25, 0))
 
-	assert.Empty(t, w.notStarted(nil, []TripSummary{t1Run(), later}, onBlockDay(8, 36, 0)))
+	assert.Empty(t, w.notStarted(nil, []model.TripSummary{t1Run(), later}, onBlockDay(8, 36, 0)))
 }
 
 // TestAlerts_NotStartedNeedsABlock: only a trip on a block the schedule gives,
@@ -239,7 +240,7 @@ func TestAlerts_NotStartedNeedsABlock(t *testing.T) {
 	tests := []struct {
 		name string
 		ix   *rider.Index
-		run  TripSummary
+		run  model.TripSummary
 		now  time.Time
 	}{
 		{"trip on no block, with another after it", blocks, blockRun(7, "van-7", "T4", onBlockDay(10, 0, 0), onBlockDay(10, 11, 0)), onBlockDay(10, 36, 0)},
@@ -252,13 +253,13 @@ func TestAlerts_NotStartedNeedsABlock(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newBlockWatcher(tc.ix)
-			assert.Empty(t, w.notStarted(nil, []TripSummary{tc.run}, tc.now))
+			assert.Empty(t, w.notStarted(nil, []model.TripSummary{tc.run}, tc.now))
 		})
 	}
 
 	t.Run("watcher never given a schedule", func(t *testing.T) {
 		w := newAlertWatcher(&fakeTripLister{}, notStartedSettings)
-		assert.Empty(t, w.notStarted(nil, []TripSummary{t1Run()}, onBlockDay(8, 36, 0)))
+		assert.Empty(t, w.notStarted(nil, []model.TripSummary{t1Run()}, onBlockDay(8, 36, 0)))
 	})
 }
 
@@ -266,12 +267,12 @@ func TestAlerts_NotStartedNeedsABlock(t *testing.T) {
 // started in a window from recent, noting the window it was asked for.
 type blockTripsStore struct {
 	fakeTripLister
-	recent   []TripSummary
+	recent   []model.TripSummary
 	err      error
 	from, to time.Time
 }
 
-func (s *blockTripsStore) ListTripsStartedBetween(_ context.Context, from, to time.Time) ([]TripSummary, error) {
+func (s *blockTripsStore) ListTripsStartedBetween(_ context.Context, from, to time.Time) ([]model.TripSummary, error) {
 	s.from, s.to = from, to
 	if s.err != nil {
 		return nil, s.err
@@ -288,8 +289,8 @@ func TestAlerts_ListIncludesNotStarted(t *testing.T) {
 		// van-9 has been on a trip since 09:12 without a report, so it went
 		// quiet after T8 was due.
 		quiet := blockRun(9, "van-9", "", onBlockDay(9, 12, 0), time.Time{})
-		store := &blockTripsStore{recent: []TripSummary{t1Run(), relief, quiet}}
-		store.trips = []TripSummary{quiet}
+		store := &blockTripsStore{recent: []model.TripSummary{t1Run(), relief, quiet}}
+		store.trips = []model.TripSummary{quiet}
 		w := newAlertWatcher(store, notStartedSettings)
 		w.watchingSince = onBlockDay(7, 0, 0)
 		w.watchRoutes(func() *rider.Index { return ix })
@@ -305,7 +306,7 @@ func TestAlerts_ListIncludesNotStarted(t *testing.T) {
 	})
 
 	t.Run("without", func(t *testing.T) {
-		store := &blockTripsStore{recent: []TripSummary{t1Run(), relief}}
+		store := &blockTripsStore{recent: []model.TripSummary{t1Run(), relief}}
 		w := newAlertWatcher(store, notStartedSettings)
 		w.watchRoutes(func() *rider.Index { return ix })
 
@@ -381,7 +382,7 @@ func TestAlerts_NotStartedFromStore(t *testing.T) {
 // race detector.
 func TestAlerts_NotStartedConcurrent(t *testing.T) {
 	ix := blockFixtureIndex(t)
-	store := &blockTripsStore{recent: []TripSummary{t1Run()}}
+	store := &blockTripsStore{recent: []model.TripSummary{t1Run()}}
 	w := newAlertWatcher(store, notStartedSettings)
 	w.watchRoutes(func() *rider.Index { return ix })
 	w.watchBlocks(store)
@@ -392,7 +393,7 @@ func TestAlerts_NotStartedConcurrent(t *testing.T) {
 		defer wg.Done()
 		for n := range 200 {
 			pos := alongT1(float64(n), 5)
-			w.report(&LocationReport{VehicleID: "van-7", TripID: "T7", Latitude: pos.Lat, Longitude: pos.Lon}, onBlockDay(8, 30, n))
+			w.report(&model.LocationReport{VehicleID: "van-7", TripID: "T7", Latitude: pos.Lat, Longitude: pos.Lon}, onBlockDay(8, 30, n))
 		}
 	}()
 	go func() {

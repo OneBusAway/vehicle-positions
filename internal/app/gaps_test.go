@@ -10,13 +10,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // gapLines are the gaps at the stops of one direction's trips worked out from
 // runs: a line for each, naming the stop, when the later vehicle passed it on
 // the service day's clock, and the gap and the scheduled gap, or unknown.
-func gapLines(t *testing.T, trips []*rider.TripInfo, runs []TripSummary, trails map[int64][]LocationPoint) []string {
+func gapLines(t *testing.T, trips []*rider.TripInfo, runs []model.TripSummary, trails map[int64][]model.LocationPoint) []string {
 	t.Helper()
 	byTrip, trailsByTrip := byGTFSTrip(runs, trails)
 	lines := make([]string, 0)
@@ -37,9 +38,9 @@ func gapLines(t *testing.T, trips []*rider.TripInfo, runs []TripSummary, trails 
 
 // byGTFSTrip keys runs and their trails by GTFS trip id, as
 // buildServiceReport takes them.
-func byGTFSTrip(runs []TripSummary, trails map[int64][]LocationPoint) (map[string][]TripSummary, map[string][][]LocationPoint) {
-	byTrip := make(map[string][]TripSummary)
-	trailsByTrip := make(map[string][][]LocationPoint)
+func byGTFSTrip(runs []model.TripSummary, trails map[int64][]model.LocationPoint) (map[string][]model.TripSummary, map[string][][]model.LocationPoint) {
+	byTrip := make(map[string][]model.TripSummary)
+	trailsByTrip := make(map[string][][]model.LocationPoint)
 	for _, run := range runs {
 		byTrip[run.GtfsTripID] = append(byTrip[run.GtfsTripID], run)
 		trailsByTrip[run.GtfsTripID] = append(trailsByTrip[run.GtfsTripID], trails[run.ID])
@@ -309,7 +310,7 @@ func TestRunPassing(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			run := TripSummary{StartTime: at(-30), EndTime: tc.end}
+			run := model.TripSummary{StartTime: at(-30), EndTime: tc.end}
 			got, served := runPassing(tc.fixes, 30, run, open)
 			require.Equal(t, tc.served, served)
 			assert.Equal(t, tc.want, got)

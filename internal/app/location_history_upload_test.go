@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,10 +21,10 @@ type fakeHistorySaver struct {
 	err       error
 	userID    int64
 	vehicleID string
-	saved     []*LocationReport
+	saved     []*model.LocationReport
 }
 
-func (f *fakeHistorySaver) SaveLocationHistory(_ context.Context, userID int64, vehicleID string, points []*LocationReport) (int, error) {
+func (f *fakeHistorySaver) SaveLocationHistory(_ context.Context, userID int64, vehicleID string, points []*model.LocationReport) (int, error) {
 	if f.err != nil {
 		return 0, f.err
 	}
@@ -61,8 +62,8 @@ func TestHandlePostLocationHistory_StoresOldFixes(t *testing.T) {
 	assert.Equal(t, "42", store.saved[0].DriverID)
 	assert.Equal(t, "bus-1", store.saved[0].VehicleID)
 
-	loc := LocationReport{VehicleID: "bus-1", Latitude: 47.6, Longitude: -122.33, Timestamp: historyPoint(time.Hour).Timestamp}
-	assert.Error(t, loc.validate(), "the realtime endpoint still refuses the same fix")
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 47.6, Longitude: -122.33, Timestamp: historyPoint(time.Hour).Timestamp}
+	assert.Error(t, loc.Validate(), "the realtime endpoint still refuses the same fix")
 }
 
 func TestHandlePostLocationHistory_Rejects(t *testing.T) {
@@ -170,13 +171,13 @@ func TestStore_SaveLocationHistory(t *testing.T) {
 		}
 		return out
 	}
-	point := func(lat float64, ts time.Time) *LocationReport {
-		return &LocationReport{VehicleID: "bus-off", DriverID: driverID, Latitude: lat, Longitude: lat, Timestamp: ts.Unix()}
+	point := func(lat float64, ts time.Time) *model.LocationReport {
+		return &model.LocationReport{VehicleID: "bus-off", DriverID: driverID, Latitude: lat, Longitude: lat, Timestamp: ts.Unix()}
 	}
 
 	// A live report now, then the backlog from ten minutes ago arrives after it.
 	require.NoError(t, store.SaveLocation(ctx, point(2, now)))
-	backlog := []*LocationReport{point(1, now.Add(-10*time.Minute)), point(1.5, now.Add(-9*time.Minute))}
+	backlog := []*model.LocationReport{point(1, now.Add(-10*time.Minute)), point(1.5, now.Add(-9*time.Minute))}
 	_, err = store.SaveLocationHistory(ctx, userID+999, "bus-off", backlog)
 	assert.ErrorIs(t, err, ErrNotAssigned)
 	saved, err := store.SaveLocationHistory(ctx, userID, "bus-off", backlog)
@@ -200,7 +201,7 @@ func TestStore_SaveLocationHistory(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "UPDATE trips SET status = 'completed', end_time = NOW() WHERE id = $1", trip.ID)
 	require.NoError(t, err)
 	require.NoError(t, store.SaveLocation(ctx, point(3, now.Add(time.Second))))
-	_, err = store.SaveLocationHistory(ctx, userID, "bus-off", []*LocationReport{point(1.2, now.Add(-8*time.Minute))})
+	_, err = store.SaveLocationHistory(ctx, userID, "bus-off", []*model.LocationReport{point(1.2, now.Add(-8*time.Minute))})
 	require.NoError(t, err)
 	assert.Equal(t, []float64{1, 1.5, 1.2, 2}, latitudes(trip.ID))
 
@@ -210,7 +211,7 @@ func TestStore_SaveLocationHistory(t *testing.T) {
 	next, err := store.StartTrip(ctx, userID, "bus-off", "R1", "T2")
 	require.NoError(t, err)
 	require.NoError(t, store.SaveLocation(ctx, point(4, now.Add(2*time.Second))))
-	_, err = store.SaveLocationHistory(ctx, userID, "bus-off", []*LocationReport{point(1.3, now.Add(-7*time.Minute))})
+	_, err = store.SaveLocationHistory(ctx, userID, "bus-off", []*model.LocationReport{point(1.3, now.Add(-7*time.Minute))})
 	require.NoError(t, err)
 	assert.Equal(t, []float64{1, 1.5, 1.2, 1.3, 2}, latitudes(trip.ID))
 	assert.Equal(t, []float64{4}, latitudes(next.ID), "no backlog from the trip before")
@@ -241,9 +242,9 @@ func TestStore_ListTripLocations_LiveFixFromTripBefore(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", now.Add(-2*time.Minute), next.ID)
 	require.NoError(t, err)
 
-	fromFirst := &LocationReport{VehicleID: "bus-lay", DriverID: driverID, Latitude: 1, Longitude: 1, Timestamp: now.Add(-3 * time.Minute).Unix()}
+	fromFirst := &model.LocationReport{VehicleID: "bus-lay", DriverID: driverID, Latitude: 1, Longitude: 1, Timestamp: now.Add(-3 * time.Minute).Unix()}
 	require.NoError(t, store.SaveLocation(ctx, fromFirst))
-	own := &LocationReport{VehicleID: "bus-lay", DriverID: driverID, Latitude: 2, Longitude: 2, Timestamp: now.Unix()}
+	own := &model.LocationReport{VehicleID: "bus-lay", DriverID: driverID, Latitude: 2, Longitude: 2, Timestamp: now.Unix()}
 	require.NoError(t, store.SaveLocation(ctx, own))
 
 	pts, err := store.ListTripLocations(ctx, next.ID)
@@ -282,13 +283,13 @@ func TestStore_ListTripLocations_UploadJustAfterEnd(t *testing.T) {
 		now.Add(-20*time.Minute), end, trip.ID)
 	require.NoError(t, err)
 
-	fix := func(lat float64, at int64) *LocationReport {
-		return &LocationReport{VehicleID: "bus-gap", DriverID: driverID, Latitude: lat, Longitude: lat, Timestamp: at}
+	fix := func(lat float64, at int64) *model.LocationReport {
+		return &model.LocationReport{VehicleID: "bus-gap", DriverID: driverID, Latitude: lat, Longitude: lat, Timestamp: at}
 	}
 	inDeadZone := fix(1, end.Add(-time.Minute).Unix())
 	inEndSecond := fix(2, end.Unix())
 	afterEnd := fix(3, end.Add(30*time.Second).Unix())
-	saved, err := store.SaveLocationHistory(ctx, userID, "bus-gap", []*LocationReport{inDeadZone, inEndSecond, afterEnd})
+	saved, err := store.SaveLocationHistory(ctx, userID, "bus-gap", []*model.LocationReport{inDeadZone, inEndSecond, afterEnd})
 	require.NoError(t, err)
 	require.Equal(t, 3, saved)
 
@@ -316,8 +317,8 @@ func TestStore_ListTripLocations_BacklogFixInFirstSecond(t *testing.T) {
 	_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", start, trip.ID)
 	require.NoError(t, err)
 
-	firstSecond := &LocationReport{VehicleID: "bus-fs", DriverID: driverID, Latitude: 1, Longitude: 1, Timestamp: start.Unix()}
-	saved, err := store.SaveLocationHistory(ctx, userID, "bus-fs", []*LocationReport{firstSecond})
+	firstSecond := &model.LocationReport{VehicleID: "bus-fs", DriverID: driverID, Latitude: 1, Longitude: 1, Timestamp: start.Unix()}
+	saved, err := store.SaveLocationHistory(ctx, userID, "bus-fs", []*model.LocationReport{firstSecond})
 	require.NoError(t, err)
 	require.Equal(t, 1, saved)
 
@@ -351,11 +352,11 @@ func TestStore_SaveLocationHistory_AfterReassignment(t *testing.T) {
 	run(other, "bus-other", 2*time.Hour, time.Hour)
 	require.NoError(t, store.DeleteAssignment(asTestAdmin(), userID, "bus-old"))
 
-	point := func(vehicle string, ago time.Duration) *LocationReport {
-		return &LocationReport{VehicleID: vehicle, DriverID: strconv.FormatInt(userID, 10), Latitude: 1, Longitude: 2, Timestamp: now.Add(-ago).Unix()}
+	point := func(vehicle string, ago time.Duration) *model.LocationReport {
+		return &model.LocationReport{VehicleID: vehicle, DriverID: strconv.FormatInt(userID, 10), Latitude: 1, Longitude: 2, Timestamp: now.Add(-ago).Unix()}
 	}
 	save := func(vehicle string, ago ...time.Duration) (int, error) {
-		points := make([]*LocationReport, len(ago))
+		points := make([]*model.LocationReport, len(ago))
 		for i, a := range ago {
 			points[i] = point(vehicle, a)
 		}

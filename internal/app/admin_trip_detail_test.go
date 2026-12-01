@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -31,7 +32,7 @@ func newTripDetailMux(t *testing.T, store TripTrailStore, r *serviceReporter) *h
 }
 
 // fixtureTrip is fixture trip id from the report fixture day, with its trail.
-func fixtureTrip(t *testing.T, ix *rider.Index, id int64) (TripSummary, []LocationPoint) {
+func fixtureTrip(t *testing.T, ix *rider.Index, id int64) (model.TripSummary, []model.LocationPoint) {
 	t.Helper()
 	trips, trails := reportFixtureTrips(t, ix)
 	for _, trip := range trips {
@@ -40,7 +41,7 @@ func fixtureTrip(t *testing.T, ix *rider.Index, id int64) (TripSummary, []Locati
 		}
 	}
 	t.Fatalf("no fixture trip %d", id)
-	return TripSummary{}, nil
+	return model.TripSummary{}, nil
 }
 
 var tripDataBlob = regexp.MustCompile(`<script type="application/json" id="trip-data">(.*?)</script>`)
@@ -88,7 +89,7 @@ func TestTripDetailPage_UnknownTrip(t *testing.T) {
 
 func TestTripDetailPage_StoreErrors(t *testing.T) {
 	r, _, _ := newFixtureReporter(t, reportFixtureNow)
-	trip := &TripSummary{ID: 1, VehicleID: "bus-1", Status: "completed"}
+	trip := &model.TripSummary{ID: 1, VehicleID: "bus-1", Status: "completed"}
 	for name, store := range map[string]*fakeTripTrailStore{
 		"trip":  {tripErr: errors.New("boom")},
 		"trail": {trip: trip, pointsErr: errors.New("boom")},
@@ -218,7 +219,7 @@ func TestTripDetail_UntimedStop(t *testing.T) {
 	trip := mustTrip(t, ix, "T1")
 	// Seven minutes late at ST1 and ST2, 3:34 late at ST3.
 	points := driveTrip(trip, reportDayStart, straightLegs(hms(8, 0, 0), hms(8, 7, 0), hms(8, 12, 0))(trip), nil)
-	summary := TripSummary{ID: 3, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(8, 0, 0)), Status: "completed"}
+	summary := model.TripSummary{ID: 3, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(8, 0, 0)), Status: "completed"}
 
 	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
 	require.Len(t, d.Stops, 3)
@@ -234,7 +235,7 @@ func TestTripDetail_UntimedStop(t *testing.T) {
 func TestTripDetail_RunningTripStopsAhead(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	trip, points := fixtureTrip(t, ix, 1)
-	var sofar []LocationPoint
+	var sofar []model.LocationPoint
 	for _, p := range points {
 		if p.Timestamp <= reportDayStart.Add(hms(8, 1, 0)).Unix() {
 			sofar = append(sofar, p)
@@ -291,7 +292,7 @@ func TestTripDetail_HeadwayTrip(t *testing.T) {
 	ix := frequencyFixtureIndex(t)
 	trip := mustTrip(t, ix, "T1")
 	points := driveTrip(trip, reportDayStart, straightLegs(hms(9, 17, 0), hms(9, 20, 0), hms(9, 28, 10))(trip), nil)
-	summary := TripSummary{ID: 5, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(9, 17, 0)), Status: "completed"}
+	summary := model.TripSummary{ID: 5, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(9, 17, 0)), Status: "completed"}
 
 	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
 	assert.False(t, d.Timetable)
@@ -318,7 +319,7 @@ func TestTripDetail_NoRunNearby(t *testing.T) {
 	trip := mustTrip(t, ix, "T1")
 	saturday := reportDayStart.AddDate(0, 0, 3)
 	points := driveTrip(trip, saturday, straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(trip), nil)
-	summary := TripSummary{ID: 6, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: saturday.Add(hms(7, 57, 0)), Status: "completed"}
+	summary := model.TripSummary{ID: 6, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: saturday.Add(hms(7, 57, 0)), Status: "completed"}
 
 	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
 	assert.False(t, d.Timetable)
@@ -373,7 +374,7 @@ func TestTripDetail_ShapeFromStops(t *testing.T) {
 	trip := mustTrip(t, ix, "T4")
 	require.True(t, trip.ShapeFromStops)
 	points := driveTrip(trip, reportDayStart, stopLegs(hms(9, 58, 0), hms(10, 0, 0))(trip), nil)
-	summary := TripSummary{ID: 7, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T4", StartTime: reportDayStart.Add(hms(9, 58, 0)), Status: "completed"}
+	summary := model.TripSummary{ID: 7, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T4", StartTime: reportDayStart.Add(hms(9, 58, 0)), Status: "completed"}
 
 	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
 	assert.True(t, d.Timetable)
@@ -388,7 +389,7 @@ func TestTripDetail_ShapeFromStops(t *testing.T) {
 
 func TestTripGaps(t *testing.T) {
 	start := time.Date(2026, 9, 2, 15, 0, 0, 0, time.UTC).Unix()
-	points := []LocationPoint{
+	points := []model.LocationPoint{
 		{Timestamp: start},
 		{Timestamp: start + 300}, // exactly the threshold: not a gap
 		{Timestamp: start + 601}, // a second over it
@@ -401,7 +402,7 @@ func TestTripGaps(t *testing.T) {
 	assert.Empty(t, tripGaps(nil, 5*time.Minute, time.UTC))
 
 	// A phone silent from 15:00:00 to 16:59:00 was silent for 1 h 59 min.
-	long := tripGaps([]LocationPoint{{Timestamp: start}, {Timestamp: start + 2*3600 - 60}}, 5*time.Minute, time.UTC)
+	long := tripGaps([]model.LocationPoint{{Timestamp: start}, {Timestamp: start + 2*3600 - 60}}, 5*time.Minute, time.UTC)
 	assert.Equal(t, []tripGap{{From: "15:00:00", To: "16:59:00", Length: "1 h 59 min", Index: 0}}, long)
 }
 
@@ -423,8 +424,8 @@ func csvWindow(t *testing.T, part tripCSVPart) (from, to int64) {
 
 func TestTripCSVParts(t *testing.T) {
 	start := time.Date(2026, 9, 2, 15, 0, 0, 0, time.UTC).Unix()
-	every := func(n int, timestamp func(i int) int64) []LocationPoint {
-		points := make([]LocationPoint, n)
+	every := func(n int, timestamp func(i int) int64) []model.LocationPoint {
+		points := make([]model.LocationPoint, n)
 		for i := range points {
 			points[i].Timestamp = timestamp(i)
 		}
@@ -467,7 +468,7 @@ func TestTripCSVParts(t *testing.T) {
 	// returns, however the reports fall across seconds.
 	for _, tc := range []struct {
 		name      string
-		points    []LocationPoint
+		points    []model.LocationPoint
 		wantParts int
 	}{
 		{"exactly one download", every(maxHistoryLimit, func(i int) int64 { return start + int64(i) }), 1},
@@ -611,7 +612,7 @@ func TestTripDetailPage_Gaps(t *testing.T) {
 func TestTripsPage_LinksTheTripPage(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
-	ui.trips = &fakeTripLister{trips: []TripSummary{{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", StartTime: start, Status: "active"}}}
+	ui.trips = &fakeTripLister{trips: []model.TripSummary{{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", StartTime: start, Status: "active"}}}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 

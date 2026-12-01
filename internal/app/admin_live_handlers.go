@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -130,14 +131,14 @@ const (
 // TripTrailStore is the store interface required to serve a single trip's
 // summary and location trail, for the admin trip detail/map view.
 type TripTrailStore interface {
-	GetTripSummary(ctx context.Context, id int64) (*TripSummary, error)
-	ListTripLocations(ctx context.Context, tripID int64) ([]LocationPoint, error)
+	GetTripSummary(ctx context.Context, id int64) (*model.TripSummary, error)
+	ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error)
 }
 
 type tripListResponse struct {
-	Count   int           `json:"count"`
-	HasMore bool          `json:"has_more"`
-	Trips   []TripSummary `json:"trips"`
+	Count   int                 `json:"count"`
+	HasMore bool                `json:"has_more"`
+	Trips   []model.TripSummary `json:"trips"`
 }
 
 // tripTrailPoint is the JSON representation of a single point in a trip's
@@ -153,19 +154,19 @@ type tripTrailPoint struct {
 }
 
 type tripTrailResponse struct {
-	Trip   TripSummary      `json:"trip"`
-	Points []tripTrailPoint `json:"points"`
+	Trip   model.TripSummary `json:"trip"`
+	Points []tripTrailPoint  `json:"points"`
 }
 
 // handleListTrips returns trip summaries for the admin trips list, filtered
 // by status/vehicle_id/q and paginated by limit/offset. It fetches limit+1
 // rows from the store to detect has_more without a separate count query.
-func handleListTrips(store TripLister) http.HandlerFunc {
+func handleListTrips(store model.TripLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 
 		status := q.Get("status")
-		if !validTripStatus(status) {
+		if !model.ValidTripStatus(status) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `status must be "", "active", or "completed"`})
 			return
 		}
@@ -188,7 +189,7 @@ func handleListTrips(store TripLister) http.HandlerFunc {
 			}
 		}
 
-		filter := TripFilter{
+		filter := model.TripFilter{
 			Status:    status,
 			VehicleID: q.Get("vehicle_id"),
 			UserID:    userID,
@@ -210,7 +211,7 @@ func handleListTrips(store TripLister) http.HandlerFunc {
 			trips = trips[:limit]
 		}
 		if trips == nil {
-			trips = []TripSummary{}
+			trips = []model.TripSummary{}
 		}
 
 		httpx.WriteJSON(w, http.StatusOK, tripListResponse{

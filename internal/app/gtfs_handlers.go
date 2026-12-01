@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -279,7 +280,7 @@ func (c *gtfsCatalog) currentIndex(w http.ResponseWriter) (*rider.Index, bool) {
 // day starts, answering 400 for anything else. A date that matches the
 // pattern but names no real day ("20261399") is malformed too.
 func (c *gtfsCatalog) serviceDay(w http.ResponseWriter, ix *rider.Index, date string) (time.Time, bool) {
-	if !serviceDatePattern.MatchString(date) {
+	if !model.ServiceDatePattern.MatchString(date) {
 		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "date must be YYYYMMDD"})
 		return time.Time{}, false
 	}

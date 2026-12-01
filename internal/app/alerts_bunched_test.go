@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -54,7 +55,7 @@ func newBunchTest(t *testing.T, heard time.Time) *bunchTest {
 
 // report has each car report after after: the tracker keeps it, and the
 // watcher records where it was. A car's own fix and heard are added on.
-func (b *bunchTest) report(after time.Duration, cars ...liveCar) []TripSummary {
+func (b *bunchTest) report(after time.Duration, cars ...liveCar) []model.TripSummary {
 	b.t.Helper()
 	cars = slices.Clone(cars)
 	for i := range cars {
@@ -73,7 +74,7 @@ func (b *bunchTest) report(after time.Duration, cars ...liveCar) []TripSummary {
 }
 
 // look works the alerts out after after.
-func (b *bunchTest) look(trips []TripSummary, after time.Duration) []alertEntry {
+func (b *bunchTest) look(trips []model.TripSummary, after time.Duration) []alertEntry {
 	return b.w.alerts(trips, b.heard.Add(after))
 }
 
@@ -295,7 +296,7 @@ type trackerBunchTest struct {
 	tracker *Tracker
 	ix      *rider.Index
 	w       *alertWatcher
-	trips   []TripSummary
+	trips   []model.TripSummary
 }
 
 func newTrackerBunchTest(t *testing.T, settings alertSettings) *trackerBunchTest {
@@ -308,7 +309,7 @@ func newTrackerBunchTest(t *testing.T, settings alertSettings) *trackerBunchTest
 	w.watchRoutes(func() *rider.Index { return ix })
 	w.watchBunching(tracker.ActiveVehicles)
 	start := time.Now().Add(-10 * time.Minute)
-	return &trackerBunchTest{tracker: tracker, ix: ix, w: w, trips: []TripSummary{
+	return &trackerBunchTest{tracker: tracker, ix: ix, w: w, trips: []model.TripSummary{
 		{ID: 1, VehicleID: "bus-F", VehicleLabel: "Bus F", RouteID: "R5", GtfsTripID: "GN", StartTime: start, Status: "active"},
 		{ID: 2, VehicleID: "bus-L", VehicleLabel: "Bus L", RouteID: "R5", GtfsTripID: "GN", StartTime: start, Status: "active"},
 	}}
@@ -323,7 +324,7 @@ func (b *trackerBunchTest) report() {
 		along   float64
 	}{{"bus-F", 120}, {"bus-L", 250}} {
 		pos := gn.Shape.PointAt(fix.along)
-		loc := &LocationReport{VehicleID: fix.vehicle, TripID: "GN", RouteID: "R5", StartDate: "20260902",
+		loc := &model.LocationReport{VehicleID: fix.vehicle, TripID: "GN", RouteID: "R5", StartDate: "20260902",
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: bunchClock.Unix(), TripStartedAt: b.trips[0].StartTime}
 		b.tracker.UpdateAuthorized(loc, time.Time{})
 		b.w.report(loc, time.Now())

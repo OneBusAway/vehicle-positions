@@ -346,7 +346,7 @@ signs in to the admin UI and sees every page, and its token reads every
 `GET` route under `/api/v1/admin/`, as an admin's does. Every other method is
 refused with `403 admin access required`, on the pages and in the API alike:
 `requireAdmin` and the admin UI's `requireAdminPage` let a viewer through for
-`GET` and `HEAD` only (`adminGateAllows` in `auth.go`), so a route added later
+`GET` and `HEAD` only (`model.AdminGateAllows`), so a route added later
 needs nothing of its own. The driver API (`POST /api/v1/locations`,
 `/api/v1/locations/history`, `/api/v1/trips/*`, `GET /api/v1/trips`,
 `GET /api/v1/vehicles`, `GET /api/v1/map` and `GET /api/v1/agency`) refuses a

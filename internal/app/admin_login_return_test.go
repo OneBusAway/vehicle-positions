@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -83,7 +84,7 @@ func TestRequireAdminPage_CarriesNext(t *testing.T) {
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
-	expired, err := generateJWT(&User{ID: 9, Email: "admin@test.com", Role: roleAdmin, Active: true}, testSecret, -time.Minute)
+	expired, err := generateJWT(&model.User{ID: 9, Email: "admin@test.com", Role: model.RoleAdmin, Active: true}, testSecret, -time.Minute)
 	require.NoError(t, err)
 
 	cases := []struct {
@@ -126,9 +127,9 @@ func formNext(body string) (string, bool) {
 func TestAdminLoginReturnsToNext(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
 	require.NoError(t, err)
-	admin := &User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: roleAdmin, Active: true}
+	admin := &model.User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: model.RoleAdmin, Active: true}
 	ui := newTestAdminUI(t)
-	ui.users = &fakeUserFetcher{users: map[string]*User{admin.Email: admin}}
+	ui.users = &fakeUserFetcher{users: map[string]*model.User{admin.Email: admin}}
 	ui.stats = &fakeAdminStats{vehicles: 3, drivers: 2}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -199,13 +200,13 @@ func TestAdminLoginReturnsToNext(t *testing.T) {
 	})
 
 	t.Run("already signed in goes straight to next", func(t *testing.T) {
-		w := get("/admin/login?next=%2Fadmin%2Ftrips%2F42", cookieFor(t, roleAdmin))
+		w := get("/admin/login?next=%2Fadmin%2Ftrips%2F42", cookieFor(t, model.RoleAdmin))
 		assert.Equal(t, http.StatusSeeOther, w.Code)
 		assert.Equal(t, "/admin/trips/42", w.Header().Get("Location"))
 	})
 
 	t.Run("already signed in with an unsafe next goes to the live map", func(t *testing.T) {
-		w := get("/admin/login?next=%2F%2Fevil.example", cookieFor(t, roleAdmin))
+		w := get("/admin/login?next=%2F%2Fevil.example", cookieFor(t, model.RoleAdmin))
 		assert.Equal(t, http.StatusSeeOther, w.Code)
 		assert.Equal(t, "/admin/map", w.Header().Get("Location"))
 	})
