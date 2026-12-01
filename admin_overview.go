@@ -357,9 +357,9 @@ func newOverviewView(in overviewInput) overviewView {
 		v.ReportsURL = reportsPageURL(in.today.Date, "")
 		v.OnTime = onTimeShares(in.today)
 		for _, route := range in.today.Routes {
-			v.TripsRun += route.TripsRun
 			for _, trip := range route.Trips {
 				v.TripsScheduled += trip.scheduledBy(in.now)
+				v.TripsRun += trip.runBy(in.now)
 			}
 		}
 	}
