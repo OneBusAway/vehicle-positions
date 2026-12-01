@@ -74,9 +74,9 @@ type Tracker struct {
 	removedAt map[string]time.Time
 	// tripStarted is when each vehicle started a trip, for those that have
 	// since their last report: that report is the trip's first, and is placed
-	// from the start of the shape. cleanup drops a start older than maxAge, so
-	// a first report that comes after a long silence gets no hint, like any
-	// other vehicle with no recent place.
+	// from the start of the shape. A start older than maxAge gives no hint, so
+	// a first report that comes after a long silence gets none, like any other
+	// vehicle with no recent place; cleanup drops it.
 	tripStarted map[string]time.Time
 	// locator places each accepted report on its GTFS trip; nil places none,
 	// which leaves every vehicle's stop fields unset.
@@ -191,7 +191,8 @@ func (t *Tracker) MarkTripStarted(vehicleID string) {
 // along its trip, and assuming the start would put one on the return leg of
 // an out-and-back on the outbound pass beside it.
 func (t *Tracker) hint(loc *LocationReport) *float64 {
-	if _, ok := t.tripStarted[loc.VehicleID]; ok {
+	// Checked here as well as by cleanup, which runs only once every maxAge.
+	if at, ok := t.tripStarted[loc.VehicleID]; ok && at.After(time.Now().Add(-t.maxAge)) {
 		start := 0.0
 		return &start
 	}
