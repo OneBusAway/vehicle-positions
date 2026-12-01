@@ -382,9 +382,29 @@ func (r *serviceReporter) read(ctx context.Context, read *dayRead, ix *rider.Ind
 	// none of them up.
 	if store {
 		defer r.saving.Done()
-		read.saveErr = r.saveDay(day, rep)
+		read.saveErr = r.keepDay(day, rep)
 	}
 	close(read.saved)
+}
+
+// keepDay saves rep's totals for day unless the day is kept already. A kept
+// day does not change, and a request for that one day works it out again
+// after a schedule reload or a restart: saved then, it would take in the
+// points uploaded late and the new timetable. A row kept under another
+// on-time window or totals version is not one storedDays returns, so it is
+// replaced.
+func (r *serviceReporter) keepDay(day time.Time, rep *serviceReport) error {
+	ctx, cancel := context.WithTimeout(context.Background(), reportSaveTimeout)
+	defer cancel()
+	kept, err := r.storedDays(ctx, day, day)
+	if err != nil {
+		slog.Error("analytics: read whether a service day is kept", "date", rep.Date, "error", err)
+		return err
+	}
+	if _, ok := kept[day.Format(reportDateLayout)]; ok {
+		return nil
+	}
+	return r.saveDay(day, rep)
 }
 
 // saveDay keeps rep's totals for day. It saves on a context of its own rather
