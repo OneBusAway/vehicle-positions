@@ -19,12 +19,6 @@ const (
 	// to the previous service day, so after-midnight trips keep yesterday's
 	// service date.
 	serviceDayCutoffHour = 3
-	// runningLateGrace is how long after its last scheduled arrival the day
-	// before's run still counts as one a vehicle can be on, and how long after
-	// the day before's frequencies.txt window ends a run may still leave as
-	// one of its runs. It matches the default ScheduleLate: a ride on a run
-	// later than that ends off_schedule anyway.
-	runningLateGrace = 90 * time.Minute
 	// shapeDistMaxFraction is the furthest along its shape a trip's last stop
 	// may sit for a unit to be believable. Slightly over 1 because rounding in
 	// the feed can put the final stop a hair past the end of the shape.
@@ -119,6 +113,13 @@ type Index struct {
 	services     map[string]serviceCalendar
 	tz           *time.Location
 	stats        IndexStats
+	// runningLateGrace is how long after its last scheduled arrival the day
+	// before's run still counts as one a vehicle can be on, and how long after
+	// the day before's frequencies.txt window ends a run may still leave as
+	// one of its runs. It is the ScheduleLate that Verify is given, so the two
+	// agree on the latest a run can be: a ride on a run later than that ends
+	// off_schedule anyway. BuildIndex sets the default; see WithLateGrace.
+	runningLateGrace time.Duration
 }
 
 // serviceCalendar is the calendar of one GTFS service, with dates reduced to
@@ -147,6 +148,8 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		tripsByRoute: make(map[string][]*TripInfo),
 		services:     make(map[string]serviceCalendar, len(static.Services)),
 		tz:           tz,
+
+		runningLateGrace: DefaultThresholds().ScheduleLate,
 	}
 	for i := range static.Services {
 		svc := &static.Services[i]
@@ -324,6 +327,17 @@ func (ix *Index) activeOn(trip *TripInfo, day time.Time, key int) bool {
 	return key >= svc.start && key <= svc.end && svc.days[day.Weekday()]
 }
 
+// WithLateGrace returns a copy of the index that takes `late`, the configured
+// Thresholds.ScheduleLate, as how late a run may be and still be the day
+// before's, in place of the default. A negative `late` is taken as zero: the
+// day before's run still counts until its last scheduled arrival. The copy
+// shares the schedule with ix, which is not changed.
+func (ix *Index) WithLateGrace(late time.Duration) *Index {
+	with := *ix
+	with.runningLateGrace = max(late, 0)
+	return &with
+}
+
 // ServiceDate returns the "YYYYMMDD" service date that `now` belongs to. Times
 // before 03:00 in the agency timezone belong to the previous service day.
 func (ix *Index) ServiceDate(now time.Time) string {
@@ -371,7 +385,7 @@ func (ix *Index) ServiceDateFor(trip *TripInfo, now time.Time) string {
 			continue
 		}
 		first, last := runSpan(trip, dayStart)
-		if day.Equal(dayBefore) && now.After(last.Add(runningLateGrace)) {
+		if day.Equal(dayBefore) && now.After(last.Add(ix.runningLateGrace)) {
 			continue
 		}
 		if gap := runGap(first, last, now); best == "" || gap < bestGap {
@@ -401,7 +415,7 @@ func (ix *Index) RunServiceDate(trip *TripInfo, startedAt time.Time) string {
 	if date, ok := ix.windowDate(trip, startedAt, days, 0); ok {
 		return date
 	}
-	if date, ok := ix.windowDate(trip, startedAt, days[:1], runningLateGrace); ok {
+	if date, ok := ix.windowDate(trip, startedAt, days[:1], ix.runningLateGrace); ok {
 		return date
 	}
 	return ix.ServiceDateFor(trip, startedAt)

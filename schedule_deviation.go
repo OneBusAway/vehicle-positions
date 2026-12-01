@@ -11,8 +11,9 @@ import (
 // than that it is on another run: most often the phone sent a start_date from
 // an earlier day, which the trip also runs on, and the deviation comes out in
 // days. It is the 90 minutes the rest of the server lets a run be late
-// (RIDER_SCHEDULE_LATE's default, rider's runningLateGrace, passingLateGrace),
-// held on the early side too, where a start_date from a later day lands.
+// (RIDER_SCHEDULE_LATE's default, which rider's runningLateGrace follows, and
+// passingLateGrace), held on the early side too, where a start_date from a
+// later day lands.
 const maxScheduleDeviation = 90 * time.Minute
 
 // scheduleDeviation is how far from its timetable a driver vehicle was at `at`,
