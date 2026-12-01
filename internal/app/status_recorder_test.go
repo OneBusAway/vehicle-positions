@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Every response goes through httpx.RequestLogger, and through feedHealth.count on
+// Every response goes through httpx.RequestLogger, and through feedhealth.FeedHealth.Count on
 // the report and feed routes; a handler behind them can still move its write
 // deadline.
 func TestStatusRecorder_KeepsTheWriteDeadline(t *testing.T) {
@@ -23,7 +24,7 @@ func TestStatusRecorder_KeepsTheWriteDeadline(t *testing.T) {
 	})
 	for name, h := range map[string]http.Handler{
 		"requestLogger": httpx.RequestLogger(handler),
-		"feed health":   newFeedHealth(time.Now).count(healthReports)(handler),
+		"feed health":   feedhealth.NewFeedHealth(time.Now).Count(feedhealth.HealthReports)(handler),
 	} {
 		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/", nil))

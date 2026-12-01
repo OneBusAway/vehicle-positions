@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -152,7 +153,7 @@ func (s *Store) GetVehicle(ctx context.Context, id string) (*VehicleResponse, er
 func (s *Store) UpsertVehicle(ctx context.Context, id, label, agencyTag string) (*VehicleResponse, error) {
 	var v VehicleResponse
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		change := auditChange{ObjectType: auditVehicle, ObjectID: id, Action: auditCreate}
+		change := audit.AuditChange{ObjectType: audit.AuditVehicle, ObjectID: id, Action: audit.AuditCreate}
 		// An insert racing another on the same id waits for it, so when this
 		// one inserts nothing the vehicle is there to lock and read.
 		inserted, err := q.CreateVehicle(ctx, db.CreateVehicleParams{ID: id, Label: label, AgencyTag: agencyTag})
@@ -164,7 +165,7 @@ func (s *Store) UpsertVehicle(ctx context.Context, id, label, agencyTag string) 
 			if err != nil {
 				return fmt.Errorf("upsert vehicle: %w", err)
 			}
-			change.Action, change.Before = auditUpdate, vehicleAudit(old)
+			change.Action, change.Before = audit.AuditUpdate, audit.VehicleAudit(old)
 		}
 		// On a vehicle just inserted this writes the same fields again; it is
 		// what returns the row either way.
@@ -176,7 +177,7 @@ func (s *Store) UpsertVehicle(ctx context.Context, id, label, agencyTag string) 
 		if err != nil {
 			return fmt.Errorf("upsert vehicle: %w", err)
 		}
-		change.After = vehicleAudit{Label: row.Label, AgencyTag: row.AgencyTag, Active: row.Active}
+		change.After = audit.VehicleAudit{Label: row.Label, AgencyTag: row.AgencyTag, Active: row.Active}
 		v = toVehicleResponse(row.ID, row.Label, row.AgencyTag, row.Active, row.CreatedAt, row.UpdatedAt)
 		return recordAudit(ctx, q, change)
 	})
@@ -219,9 +220,9 @@ func createVehicle(ctx context.Context, q *db.Queries, id, label, agencyTag stri
 		return false, nil
 	}
 	// A new vehicle is active: the column's default.
-	err = recordAudit(ctx, q, auditChange{
-		ObjectType: auditVehicle, ObjectID: id, Action: auditCreate,
-		After: vehicleAudit{Label: label, AgencyTag: agencyTag, Active: true},
+	err = recordAudit(ctx, q, audit.AuditChange{
+		ObjectType: audit.AuditVehicle, ObjectID: id, Action: audit.AuditCreate,
+		After: audit.VehicleAudit{Label: label, AgencyTag: agencyTag, Active: true},
 	})
 	if err != nil {
 		return false, err
@@ -258,10 +259,10 @@ func updateVehicleInfo(ctx context.Context, q *db.Queries, id, label, agencyTag 
 	if rows == 0 {
 		return fmt.Errorf("update vehicle info: %w", pgx.ErrNoRows)
 	}
-	return recordAudit(ctx, q, auditChange{
-		ObjectType: auditVehicle, ObjectID: id, Action: auditUpdate,
-		Before: vehicleAudit(old),
-		After:  vehicleAudit{Label: label, AgencyTag: agencyTag, Active: old.Active},
+	return recordAudit(ctx, q, audit.AuditChange{
+		ObjectType: audit.AuditVehicle, ObjectID: id, Action: audit.AuditUpdate,
+		Before: audit.VehicleAudit(old),
+		After:  audit.VehicleAudit{Label: label, AgencyTag: agencyTag, Active: old.Active},
 	})
 }
 
@@ -279,11 +280,11 @@ func (s *Store) SetVehicleActive(ctx context.Context, id string, active bool) er
 		if rows == 0 {
 			return fmt.Errorf("set vehicle active: %w", pgx.ErrNoRows)
 		}
-		after := vehicleAudit(old)
+		after := audit.VehicleAudit(old)
 		after.Active = active
-		return recordAudit(ctx, q, auditChange{
-			ObjectType: auditVehicle, ObjectID: id, Action: activeAction(active),
-			Before: vehicleAudit(old), After: after,
+		return recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditVehicle, ObjectID: id, Action: activeAction(active),
+			Before: audit.VehicleAudit(old), After: after,
 		})
 	})
 }
@@ -291,9 +292,9 @@ func (s *Store) SetVehicleActive(ctx context.Context, id string, active bool) er
 // activeAction is the audit action for setting an active flag to active.
 func activeAction(active bool) string {
 	if active {
-		return auditActivate
+		return audit.AuditActivate
 	}
-	return auditDeactivate
+	return audit.AuditDeactivate
 }
 
 // DriverVehicleLister lists the active vehicles assigned to a driver.

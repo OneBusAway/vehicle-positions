@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -139,7 +140,7 @@ func TestMapRoute_Wiring(t *testing.T) {
 	riderToken, err := generateRiderJWT("rider-1", testSecret, time.Hour)
 	require.NoError(t, err)
 	mapURL := testMapURL
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, &driverAppConfig{mapPMTilesURL: &mapURL}, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, &driverAppConfig{mapPMTilesURL: &mapURL}, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	tests := []struct {
 		name       string
@@ -174,7 +175,7 @@ func TestMapRoute_Wiring(t *testing.T) {
 func TestMapRoute_RegisteredWithoutAMapFile(t *testing.T) {
 	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/map", nil)
 	req.Header.Set("Authorization", "Bearer "+driverToken)
@@ -196,7 +197,7 @@ func TestNewHandler_PassesTheMapURLOn(t *testing.T) {
 	require.NoError(t, err)
 	mapURL := testMapURL
 	h, err := newHandler(&noopStore{}, tracker, nil, loginLimiter, loginLimiter, nil, testSecret, testTTLs, time.Now(),
-		adminUIConfig{stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, &driverAppConfig{mapPMTilesURL: &mapURL}, newAlertWatcher(&noopStore{}, testAlertSettings), nil, newFeedHealth(time.Now))
+		adminUIConfig{stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, &driverAppConfig{mapPMTilesURL: &mapURL}, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/map", nil)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
@@ -44,7 +45,7 @@ func (s *Store) signIn(ctx context.Context, user *model.User, write func(q *db.Q
 				return err
 			}
 		}
-		return recordSession(ctx, q, auditSignIn)
+		return recordSession(ctx, q, audit.AuditSignIn)
 	})
 	if err != nil {
 		return time.Time{}, err

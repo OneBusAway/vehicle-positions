@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
@@ -256,9 +257,9 @@ func createUser(ctx context.Context, q *db.Queries, params db.CreateUserParams) 
 	if err != nil {
 		return db.CreateUserRow{}, err
 	}
-	err = recordAudit(ctx, q, auditChange{
-		ObjectType: auditUser, ObjectID: strconv.FormatInt(row.ID, 10), Action: auditCreate,
-		After: userAudit{Name: row.Name, Email: row.Email, Role: row.Role, Active: row.Active},
+	err = recordAudit(ctx, q, audit.AuditChange{
+		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(row.ID, 10), Action: audit.AuditCreate,
+		After: audit.UserAudit{Name: row.Name, Email: row.Email, Role: row.Role, Active: row.Active},
 	})
 	if err != nil {
 		return db.CreateUserRow{}, err
@@ -319,10 +320,10 @@ func updateUser(ctx context.Context, q *db.Queries, now func() time.Time, id int
 		}
 		return db.UpdateUserRow{}, fmt.Errorf("update user: %w", err)
 	}
-	err = recordAudit(ctx, q, auditChange{
-		ObjectType: auditUser, ObjectID: strconv.FormatInt(id, 10), Action: auditUpdate,
-		Before: userAudit(old),
-		After:  userAudit{Name: row.Name, Email: row.Email, Role: row.Role, Active: row.Active},
+	err = recordAudit(ctx, q, audit.AuditChange{
+		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditUpdate,
+		Before: audit.UserAudit(old),
+		After:  audit.UserAudit{Name: row.Name, Email: row.Email, Role: row.Role, Active: row.Active},
 	})
 	if err != nil {
 		return db.UpdateUserRow{}, err
@@ -368,9 +369,9 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 			}
 			return fmt.Errorf("delete user: %w", err)
 		}
-		return recordAudit(ctx, q, auditChange{
-			ObjectType: auditUser, ObjectID: strconv.FormatInt(id, 10), Action: auditDelete,
-			Before: userAudit(old),
+		return recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditDelete,
+			Before: audit.UserAudit(old),
 		})
 	})
 }

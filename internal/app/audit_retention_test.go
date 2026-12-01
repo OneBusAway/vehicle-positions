@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -58,7 +59,7 @@ func (f *fakeAuditPruneStore) callCount() int {
 // goroutine, so a single pass can be driven and asserted with no ticker
 // firing underneath it. done starts closed because there is no goroutine for
 // Stop to wait on.
-func newUnstartedAuditLogPruner(store AuditLogPruneStore, retention time.Duration) *AuditLogPruner {
+func newUnstartedAuditLogPruner(store audit.AuditLogPruneStore, retention time.Duration) *AuditLogPruner {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	close(done)

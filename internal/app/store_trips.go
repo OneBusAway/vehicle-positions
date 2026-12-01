@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
@@ -245,9 +246,9 @@ func (s *Store) EndTripByID(ctx context.Context, tripID int64) (*model.TripSumma
 			return nil
 		}
 		// The update ends only an active trip, so that is what it was.
-		return recordAudit(ctx, q, auditChange{
-			ObjectType: auditTrip, ObjectID: strconv.FormatInt(tripID, 10), Action: auditEnd,
-			Before: tripAudit{Status: "active"}, After: tripAudit{Status: "completed"},
+		return recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditTrip, ObjectID: strconv.FormatInt(tripID, 10), Action: audit.AuditEnd,
+			Before: audit.TripAudit{Status: "active"}, After: audit.TripAudit{Status: "completed"},
 		})
 	})
 	if err != nil {

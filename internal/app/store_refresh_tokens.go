@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
@@ -261,7 +262,7 @@ func (s *Store) SetUserPasswordAndRevokeSessions(ctx context.Context, id int64, 
 
 	// No fields before or after: the log says a new password was set, never
 	// what it was.
-	if err := recordAudit(ctx, qtx, auditChange{ObjectType: auditUser, ObjectID: strconv.FormatInt(id, 10), Action: auditPassword}); err != nil {
+	if err := recordAudit(ctx, qtx, audit.AuditChange{ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditPassword}); err != nil {
 		return err
 	}
 
@@ -315,11 +316,11 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 		}
 	}
 
-	after := userAudit(old)
+	after := audit.UserAudit(old)
 	after.Active = active
-	err = recordAudit(ctx, qtx, auditChange{
-		ObjectType: auditUser, ObjectID: strconv.FormatInt(id, 10), Action: activeAction(active),
-		Before: userAudit(old), After: after,
+	err = recordAudit(ctx, qtx, audit.AuditChange{
+		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(id, 10), Action: activeAction(active),
+		Before: audit.UserAudit(old), After: after,
 	})
 	if err != nil {
 		return err

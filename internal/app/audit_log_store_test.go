@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 )
@@ -85,10 +86,10 @@ func newAuditFixture(t *testing.T, store *Store) auditFixture {
 
 // testAuditActor is the admin the tests make changes as. No account has its
 // id, so its rows keep the email its session gives.
-var testAuditActor = auditActor{UserID: 1_000_000_041, Email: "aud-admin@example.org", IP: "198.51.100.7"}
+var testAuditActor = audit.AuditActor{UserID: 1_000_000_041, Email: "aud-admin@example.org", IP: "198.51.100.7"}
 
 func asTestAdmin() context.Context {
-	return context.WithValue(context.Background(), auditActorKey, testAuditActor)
+	return context.WithValue(context.Background(), audit.AuditActorKey, testAuditActor)
 }
 
 // lastAuditID is the newest audit row's id, 0 for none: the mark a test
@@ -208,9 +209,9 @@ func idText(n int64) string { return strconv.FormatInt(n, 10) }
 // signingThrough is ctx's admin signing in or out through via rather than
 // making a change.
 func signingThrough(ctx context.Context, via string) context.Context {
-	actor, _ := ctx.Value(auditActorKey).(auditActor)
+	actor, _ := ctx.Value(audit.AuditActorKey).(audit.AuditActor)
 	actor.Via = via
-	return context.WithValue(ctx, auditActorKey, actor)
+	return context.WithValue(ctx, audit.AuditActorKey, actor)
 }
 
 const anaBefore = `{"name":"Ana","email":"aud-ana@example.org","role":"driver","active":true}`
@@ -229,7 +230,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditVehicle, "aud-new", auditCreate, "", `{"label":"New","agency_tag":"south","active":true}`}
+			return wantAuditRow{audit.AuditVehicle, "aud-new", audit.AuditCreate, "", `{"label":"New","agency_tag":"south","active":true}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) { return "vehicles", "INSERT", "NEW.id = 'aud-new'" },
 	},
@@ -240,7 +241,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditVehicle, "aud-new", auditCreate, "", `{"label":"New","agency_tag":"south","active":true}`}
+			return wantAuditRow{audit.AuditVehicle, "aud-new", audit.AuditCreate, "", `{"label":"New","agency_tag":"south","active":true}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) { return "vehicles", "INSERT", "NEW.id = 'aud-new'" },
 	},
@@ -255,7 +256,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditVehicle, "aud-v", auditUpdate,
+			return wantAuditRow{audit.AuditVehicle, "aud-v", audit.AuditUpdate,
 				`{"label":"Old","agency_tag":"north","active":false}`, `{"label":"Renamed","agency_tag":"north","active":true}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) { return "vehicles", "UPDATE", "NEW.id = 'aud-v'" },
@@ -266,7 +267,7 @@ var auditedWrites = []auditedWrite{
 			return s.UpdateVehicleInfo(ctx, "aud-v", "Renamed", "south")
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditVehicle, "aud-v", auditUpdate,
+			return wantAuditRow{audit.AuditVehicle, "aud-v", audit.AuditUpdate,
 				`{"label":"Old","agency_tag":"north","active":true}`, `{"label":"Renamed","agency_tag":"south","active":true}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) { return "vehicles", "UPDATE", "NEW.id = 'aud-v'" },
@@ -277,7 +278,7 @@ var auditedWrites = []auditedWrite{
 			return s.SetVehicleActive(ctx, "aud-v", false)
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditVehicle, "aud-v", auditDeactivate,
+			return wantAuditRow{audit.AuditVehicle, "aud-v", audit.AuditDeactivate,
 				`{"label":"Old","agency_tag":"north","active":true}`, `{"label":"Old","agency_tag":"north","active":false}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) { return "vehicles", "UPDATE", "NEW.id = 'aud-v'" },
@@ -292,7 +293,7 @@ var auditedWrites = []auditedWrite{
 			return s.SetVehicleActive(ctx, "aud-v", true)
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditVehicle, "aud-v", auditActivate,
+			return wantAuditRow{audit.AuditVehicle, "aud-v", audit.AuditActivate,
 				`{"label":"Old","agency_tag":"north","active":false}`, `{"label":"Old","agency_tag":"north","active":true}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) { return "vehicles", "UPDATE", "NEW.id = 'aud-v'" },
@@ -303,7 +304,7 @@ var auditedWrites = []auditedWrite{
 			return s.DeactivateVehicle(ctx, "aud-v")
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditVehicle, "aud-v", auditDeactivate,
+			return wantAuditRow{audit.AuditVehicle, "aud-v", audit.AuditDeactivate,
 				`{"label":"Old","agency_tag":"north","active":true}`, `{"label":"Old","agency_tag":"north","active":false}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) { return "vehicles", "UPDATE", "NEW.id = 'aud-v'" },
@@ -315,7 +316,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(t *testing.T, s *Store, _ auditFixture) wantAuditRow {
-			return wantAuditRow{auditUser, userIDByEmail(t, s, "aud-bo@example.org"), auditCreate, "",
+			return wantAuditRow{audit.AuditUser, userIDByEmail(t, s, "aud-bo@example.org"), audit.AuditCreate, "",
 				`{"name":"Bo","email":"aud-bo@example.org","role":"admin","active":true}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) {
@@ -329,7 +330,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditUser, idText(fx.userID), auditUpdate, anaBefore,
+			return wantAuditRow{audit.AuditUser, idText(fx.userID), audit.AuditUpdate, anaBefore,
 				`{"name":"Ana Maria","email":"aud-ana@example.org","role":"admin","active":true}`}
 		},
 		commitFails: func(fx auditFixture) (string, string, string) {
@@ -342,7 +343,7 @@ var auditedWrites = []auditedWrite{
 			return s.SetUserPasswordAndRevokeSessions(ctx, fx.userID, "a-new-password")
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditUser, idText(fx.userID), auditPassword, "", ""}
+			return wantAuditRow{audit.AuditUser, idText(fx.userID), audit.AuditPassword, "", ""}
 		},
 		commitFails: func(fx auditFixture) (string, string, string) {
 			return "users", "UPDATE", "NEW.id = " + idText(fx.userID)
@@ -354,7 +355,7 @@ var auditedWrites = []auditedWrite{
 			return s.SetUserActiveAndRevokeSessions(ctx, fx.userID, false)
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditUser, idText(fx.userID), auditDeactivate, anaBefore,
+			return wantAuditRow{audit.AuditUser, idText(fx.userID), audit.AuditDeactivate, anaBefore,
 				`{"name":"Ana","email":"aud-ana@example.org","role":"driver","active":false}`}
 		},
 		commitFails: func(fx auditFixture) (string, string, string) {
@@ -367,7 +368,7 @@ var auditedWrites = []auditedWrite{
 			return s.DeleteUser(ctx, fx.userID)
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditUser, idText(fx.userID), auditDelete, anaBefore, ""}
+			return wantAuditRow{audit.AuditUser, idText(fx.userID), audit.AuditDelete, anaBefore, ""}
 		},
 		commitFails: func(fx auditFixture) (string, string, string) {
 			return "users", "DELETE", "OLD.id = " + idText(fx.userID)
@@ -380,7 +381,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditUser, idText(fx.userID), auditAssign, "", `{"vehicle_id":"aud-v2"}`}
+			return wantAuditRow{audit.AuditUser, idText(fx.userID), audit.AuditAssign, "", `{"vehicle_id":"aud-v2"}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) {
 			return "user_vehicles", "INSERT", "NEW.vehicle_id = 'aud-v2'"
@@ -392,7 +393,7 @@ var auditedWrites = []auditedWrite{
 			return s.DeleteAssignment(ctx, fx.userID, "aud-v")
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditUser, idText(fx.userID), auditUnassign, `{"vehicle_id":"aud-v"}`, ""}
+			return wantAuditRow{audit.AuditUser, idText(fx.userID), audit.AuditUnassign, `{"vehicle_id":"aud-v"}`, ""}
 		},
 		commitFails: func(auditFixture) (string, string, string) {
 			return "user_vehicles", "DELETE", "OLD.vehicle_id = 'aud-v'"
@@ -410,7 +411,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditTrip, idText(fx.tripID), auditEnd, `{"status":"active"}`, `{"status":"completed"}`}
+			return wantAuditRow{audit.AuditTrip, idText(fx.tripID), audit.AuditEnd, `{"status":"active"}`, `{"status":"completed"}`}
 		},
 		commitFails: func(fx auditFixture) (string, string, string) {
 			return "trips", "UPDATE", "NEW.id = " + idText(fx.tripID)
@@ -423,7 +424,7 @@ var auditedWrites = []auditedWrite{
 			return err
 		},
 		want: func(t *testing.T, s *Store, _ auditFixture) wantAuditRow {
-			return wantAuditRow{auditAPIKey, apiKeyIDByName(t, s, "aud-new-key"), auditCreate, "", `{"name":"aud-new-key","active":true}`}
+			return wantAuditRow{audit.AuditAPIKey, apiKeyIDByName(t, s, "aud-new-key"), audit.AuditCreate, "", `{"name":"aud-new-key","active":true}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) {
 			return "api_keys", "INSERT", "NEW.name = 'aud-new-key'"
@@ -435,7 +436,7 @@ var auditedWrites = []auditedWrite{
 			return s.DeactivateAPIKey(ctx, fx.keyID)
 		},
 		want: func(_ *testing.T, _ *Store, fx auditFixture) wantAuditRow {
-			return wantAuditRow{auditAPIKey, idText(fx.keyID), auditDeactivate, `{"name":"aud-key","active":true}`, `{"name":"aud-key","active":false}`}
+			return wantAuditRow{audit.AuditAPIKey, idText(fx.keyID), audit.AuditDeactivate, `{"name":"aud-key","active":true}`, `{"name":"aud-key","active":false}`}
 		},
 		commitFails: func(fx auditFixture) (string, string, string) {
 			return "api_keys", "UPDATE", "NEW.id = " + idText(fx.keyID)
@@ -444,25 +445,25 @@ var auditedWrites = []auditedWrite{
 	{
 		name: "sign in to the admin UI",
 		act: func(ctx context.Context, s *Store, fx auditFixture) error {
-			_, err := s.RecordSignIn(signingThrough(ctx, auditViaAdmin), fx.user())
+			_, err := s.RecordSignIn(signingThrough(ctx, audit.AuditViaAdmin), fx.user())
 			return err
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditSession, idText(testAuditActor.UserID), auditSignIn, "", `{"via":"admin"}`}
+			return wantAuditRow{audit.AuditSession, idText(testAuditActor.UserID), audit.AuditSignIn, "", `{"via":"admin"}`}
 		},
 		// The row is the only write.
 		commitFails: func(auditFixture) (string, string, string) {
-			return "audit_log", "INSERT", "NEW.action = '" + auditSignIn + "'"
+			return "audit_log", "INSERT", "NEW.action = '" + audit.AuditSignIn + "'"
 		},
 	},
 	{
 		name: "sign in through the API",
 		act: func(ctx context.Context, s *Store, fx auditFixture) error {
-			_, err := s.CreateRefreshToken(signingThrough(ctx, auditViaAPI), "aud-hash", fx.user(), time.Now().Add(time.Hour))
+			_, err := s.CreateRefreshToken(signingThrough(ctx, audit.AuditViaAPI), "aud-hash", fx.user(), time.Now().Add(time.Hour))
 			return err
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditSession, idText(testAuditActor.UserID), auditSignIn, "", `{"via":"api"}`}
+			return wantAuditRow{audit.AuditSession, idText(testAuditActor.UserID), audit.AuditSignIn, "", `{"via":"api"}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) {
 			return "refresh_tokens", "INSERT", "NEW.token_hash = 'aud-hash'"
@@ -471,10 +472,10 @@ var auditedWrites = []auditedWrite{
 	{
 		name: "sign out",
 		act: func(ctx context.Context, s *Store, fx auditFixture) error {
-			return s.RevokeToken(signingThrough(ctx, auditViaAdmin), "aud-jti", fx.userID, time.Now().Add(time.Hour))
+			return s.RevokeToken(signingThrough(ctx, audit.AuditViaAdmin), "aud-jti", fx.userID, time.Now().Add(time.Hour))
 		},
 		want: func(*testing.T, *Store, auditFixture) wantAuditRow {
-			return wantAuditRow{auditSession, idText(testAuditActor.UserID), auditSignOut, "", `{"via":"admin"}`}
+			return wantAuditRow{audit.AuditSession, idText(testAuditActor.UserID), audit.AuditSignOut, "", `{"via":"admin"}`}
 		},
 		commitFails: func(auditFixture) (string, string, string) {
 			return "revoked_tokens", "INSERT", "NEW.jti = 'aud-jti'"
@@ -575,7 +576,7 @@ func TestStore_AuditLog_Imports(t *testing.T) {
 
 		rows := auditRowsAfter(t, store, mark)
 		require.Len(t, rows, 2, "the unchanged vehicle has no row")
-		assert.Equal(t, []string{"aud-new " + auditCreate, "aud-v " + auditUpdate},
+		assert.Equal(t, []string{"aud-new " + audit.AuditCreate, "aud-v " + audit.AuditUpdate},
 			[]string{rows[0].ObjectID + " " + rows[0].Action, rows[1].ObjectID + " " + rows[1].Action})
 		assert.JSONEq(t, `{"label":"Old","agency_tag":"north","active":true}`, rows[1].Before)
 		assert.JSONEq(t, `{"label":"Renamed","agency_tag":"north","active":true}`, rows[1].After)
@@ -598,10 +599,10 @@ func TestStore_AuditLog_Imports(t *testing.T) {
 		cy := idText(outcomes[0].UserID)
 
 		want := []wantAuditRow{
-			{auditUser, cy, auditCreate, "", `{"name":"Cy","email":"aud-cy@example.org","role":"driver","active":true}`},
-			{auditUser, cy, auditAssign, "", `{"vehicle_id":"aud-v2"}`},
-			{auditUser, idText(fx.userID), auditUpdate, anaBefore, `{"name":"Ana Maria","email":"aud-ana@example.org","role":"driver","active":true}`},
-			{auditUser, idText(fx.userID), auditAssign, "", `{"vehicle_id":"aud-v2"}`},
+			{audit.AuditUser, cy, audit.AuditCreate, "", `{"name":"Cy","email":"aud-cy@example.org","role":"driver","active":true}`},
+			{audit.AuditUser, cy, audit.AuditAssign, "", `{"vehicle_id":"aud-v2"}`},
+			{audit.AuditUser, idText(fx.userID), audit.AuditUpdate, anaBefore, `{"name":"Ana Maria","email":"aud-ana@example.org","role":"driver","active":true}`},
+			{audit.AuditUser, idText(fx.userID), audit.AuditAssign, "", `{"vehicle_id":"aud-v2"}`},
 		}
 		rows := auditRowsAfter(t, store, mark)
 		require.Len(t, rows, len(want))
@@ -645,8 +646,8 @@ func TestStore_AuditLog_ServerChanges(t *testing.T) {
 		assert.Empty(t, r.ActorEmail)
 		assert.Empty(t, r.ActorIP)
 	}
-	assert.Equal(t, auditPassword, rows[0].Action)
-	assert.Equal(t, auditUpdate, rows[1].Action)
+	assert.Equal(t, audit.AuditPassword, rows[0].Action)
+	assert.Equal(t, audit.AuditUpdate, rows[1].Action)
 	assert.JSONEq(t, `{"name":"Ana","email":"aud-ana@example.org","role":"admin","active":true}`, rows[1].After)
 }
 
@@ -682,7 +683,7 @@ func TestStore_AuditLog_ActorEmailAsItIsNow(t *testing.T) {
 		`INSERT INTO users (name, email, password_hash, role) VALUES ('Boss', 'aud-boss@example.org', 'not-a-real-hash', 'admin') RETURNING id`,
 	).Scan(&adminID))
 	// Signed in before the account's email was changed to aud-boss@example.org.
-	session := context.WithValue(ctx, auditActorKey, auditActor{UserID: adminID, Email: "aud-boss-old@example.org", IP: "192.0.2.20"})
+	session := context.WithValue(ctx, audit.AuditActorKey, audit.AuditActor{UserID: adminID, Email: "aud-boss-old@example.org", IP: "192.0.2.20"})
 	mark := lastAuditID(t, store)
 
 	require.NoError(t, store.UpdateVehicleInfo(session, "aud-v", "One", "north"))
@@ -943,16 +944,18 @@ func TestStore_ListAuditEntries(t *testing.T) {
 	store := newAuditTestStore(t)
 	fx := newAuditFixture(t, store)
 	// Admins no other test uses, so their rows are only these.
-	first := auditActor{UserID: 2_000_000_041, Email: "aud-first@example.org", IP: "192.0.2.10"}
-	second := auditActor{UserID: 2_000_000_042, Email: "aud-second@example.org", IP: "192.0.2.11"}
-	as := func(a auditActor) context.Context { return context.WithValue(context.Background(), auditActorKey, a) }
+	first := audit.AuditActor{UserID: 2_000_000_041, Email: "aud-first@example.org", IP: "192.0.2.10"}
+	second := audit.AuditActor{UserID: 2_000_000_042, Email: "aud-second@example.org", IP: "192.0.2.11"}
+	as := func(a audit.AuditActor) context.Context {
+		return context.WithValue(context.Background(), audit.AuditActorKey, a)
+	}
 
 	require.NoError(t, store.UpdateVehicleInfo(as(first), "aud-v", "One", "north"))
 	require.NoError(t, store.UpdateVehicleInfo(as(first), "aud-v", "Two", "north"))
 	require.NoError(t, store.SetVehicleActive(as(first), "aud-v2", false))
 	require.NoError(t, store.SetUserPasswordAndRevokeSessions(as(second), fx.userID, "a-new-password"))
 
-	list := func(f auditFilter) []auditEntry {
+	list := func(f audit.AuditFilter) []audit.AuditEntry {
 		t.Helper()
 		if f.Limit == 0 {
 			f.Limit = 10
@@ -964,7 +967,7 @@ func TestStore_ListAuditEntries(t *testing.T) {
 	firstID := first.UserID
 
 	t.Run("one admin, newest first", func(t *testing.T) {
-		entries := list(auditFilter{ActorID: &firstID})
+		entries := list(audit.AuditFilter{ActorID: &firstID})
 		require.Len(t, entries, 3)
 		assert.Equal(t, []string{"aud-v2", "aud-v", "aud-v"}, []string{entries[0].ObjectID, entries[1].ObjectID, entries[2].ObjectID})
 		assert.Greater(t, entries[0].ID, entries[1].ID)
@@ -973,22 +976,22 @@ func TestStore_ListAuditEntries(t *testing.T) {
 		assert.Equal(t, firstID, *e.ActorID)
 		assert.Equal(t, first.Email, e.ActorEmail)
 		assert.Equal(t, first.IP, e.ActorIP)
-		assert.Equal(t, auditVehicle, e.ObjectType)
-		assert.Equal(t, auditUpdate, e.Action)
+		assert.Equal(t, audit.AuditVehicle, e.ObjectType)
+		assert.Equal(t, audit.AuditUpdate, e.Action)
 		assert.JSONEq(t, `{"label":"One","agency_tag":"north","active":true}`, string(e.Before))
 		assert.JSONEq(t, `{"label":"Two","agency_tag":"north","active":true}`, string(e.After))
 		assert.WithinDuration(t, time.Now(), e.At, time.Minute)
 	})
 
 	t.Run("a page at a time", func(t *testing.T) {
-		entries := list(auditFilter{ActorID: &firstID, Limit: 2, Offset: 1})
+		entries := list(audit.AuditFilter{ActorID: &firstID, Limit: 2, Offset: 1})
 		require.Len(t, entries, 2)
 		assert.Equal(t, "Two", auditFields(entries[0].After)["label"])
 		assert.Equal(t, "One", auditFields(entries[1].After)["label"])
 	})
 
 	t.Run("one object", func(t *testing.T) {
-		entries := list(auditFilter{ObjectType: auditVehicle, ObjectID: "aud-v"})
+		entries := list(audit.AuditFilter{ObjectType: audit.AuditVehicle, ObjectID: "aud-v"})
 		require.Len(t, entries, 2)
 		for _, e := range entries {
 			assert.Equal(t, "aud-v", e.ObjectID)
@@ -997,35 +1000,35 @@ func TestStore_ListAuditEntries(t *testing.T) {
 
 	t.Run("one kind of object, from one admin", func(t *testing.T) {
 		secondID := second.UserID
-		entries := list(auditFilter{ObjectType: auditUser, ActorID: &secondID})
+		entries := list(audit.AuditFilter{ObjectType: audit.AuditUser, ActorID: &secondID})
 		require.Len(t, entries, 1)
-		assert.Equal(t, auditPassword, entries[0].Action)
+		assert.Equal(t, audit.AuditPassword, entries[0].Action)
 		assert.Nil(t, entries[0].Before, "a new password has no fields")
 		assert.Nil(t, entries[0].After)
 		assert.Equal(t, "Ana", entries[0].AccountName, "an account's row carries what it is called now")
-		assert.Empty(t, list(auditFilter{ObjectType: auditVehicle, ActorID: &secondID}))
+		assert.Empty(t, list(audit.AuditFilter{ObjectType: audit.AuditVehicle, ActorID: &secondID}))
 	})
 
 	t.Run("an account's name is now's, until it is deleted", func(t *testing.T) {
 		secondID := second.UserID
 		_, err := store.UpdateUser(context.Background(), fx.userID, "Ana Maria", "aud-ana@example.org", model.RoleDriver)
 		require.NoError(t, err)
-		entries := list(auditFilter{ActorID: &secondID})
+		entries := list(audit.AuditFilter{ActorID: &secondID})
 		require.Len(t, entries, 1)
 		assert.Equal(t, "Ana Maria", entries[0].AccountName)
 
 		require.NoError(t, store.DeleteUser(context.Background(), fx.userID))
-		entries = list(auditFilter{ActorID: &secondID})
+		entries = list(audit.AuditFilter{ActorID: &secondID})
 		require.Len(t, entries, 1)
 		assert.Empty(t, entries[0].AccountName)
-		for _, e := range list(auditFilter{ActorID: &firstID}) {
+		for _, e := range list(audit.AuditFilter{ActorID: &firstID}) {
 			assert.Empty(t, e.AccountName, "a vehicle's row has none")
 		}
 	})
 
 	t.Run("a change the server made has no actor", func(t *testing.T) {
 		require.NoError(t, store.UpdateVehicleInfo(context.Background(), "aud-v", "Three", "north"))
-		entries := list(auditFilter{ObjectType: auditVehicle, ObjectID: "aud-v", Limit: 1})
+		entries := list(audit.AuditFilter{ObjectType: audit.AuditVehicle, ObjectID: "aud-v", Limit: 1})
 		require.Len(t, entries, 1)
 		assert.Nil(t, entries[0].ActorID)
 		assert.Empty(t, entries[0].ActorEmail)

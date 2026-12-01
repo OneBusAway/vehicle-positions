@@ -15,7 +15,9 @@ import (
 	// ships no zoneinfo, so the database is compiled in.
 	_ "time/tzdata"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -80,8 +82,8 @@ type appStore interface {
 	AlertHistoryStore
 	ClearedAlertLister
 	AlertsRaisedLister
-	AuditLogLister
-	SignInRecorder
+	audit.AuditLogLister
+	audit.SignInRecorder
 	FailedSignInNoter
 }
 
@@ -96,7 +98,7 @@ type serverStore struct {
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedHealth) *http.ServeMux {
+func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	authMiddleware := requireAuth(jwtSecret, store)
@@ -113,8 +115,8 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 	mux.Handle("POST /api/v1/auth/logout", authMiddleware(handleLogout(store, store, trustProxy)))
 	mux.Handle("POST /api/v1/auth/password", driverMiddleware(handleChangePassword(store, loginLimiter, trustProxy)))
 	// Outermost, so a request the auth middleware refuses is counted too.
-	countReports := health.count(healthReports)
-	countFeed := health.count(healthFeed)
+	countReports := health.Count(feedhealth.HealthReports)
+	countFeed := health.Count(feedhealth.HealthFeed)
 	positions := handleGetFeed(tracker, riderEstimates)
 	tripUpdates := handleGetTripUpdates(tracker)
 	if feedAuthEnabled {
@@ -140,7 +142,7 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 	mux.Handle("POST /api/v1/admin/trips/{id}/end", authMiddleware(adminMiddleware(handleAdminEndTrip(store, tracker))))
 	mux.Handle("GET /api/v1/admin/alerts", authMiddleware(adminMiddleware(handleListAlerts(alerts))))
 	mux.Handle("GET /api/v1/admin/reports/service", authMiddleware(adminMiddleware(handleServiceReport(reports))))
-	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(handleFeedHealth(health))))
+	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(feedhealth.HandleFeedHealth(health))))
 	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(handleListAuditEntries(store))))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -212,7 +214,7 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 // and cross-cutting middleware come together.
 func newHandler(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter,
 	loginLimiter, adminLoginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time,
-	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedHealth) (http.Handler, error) {
+	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
 
 	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.trustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 
@@ -489,10 +491,10 @@ func Main() {
 
 	startTime := time.Now()
 	// Counted from here, so the counts and the uptime start together.
-	health := newFeedHealth(time.Now)
+	health := feedhealth.NewFeedHealth(time.Now)
 	// Deferred after the store's Close, so it runs first: the hour in
 	// progress is saved once the server below has stopped taking requests.
-	healthHours := startHealthHours(ctx, health, store, time.Minute)
+	healthHours := feedhealth.StartHealthHours(ctx, health, store, time.Minute)
 	defer healthHours.Stop()
 
 	handler, err := newHandler(serverStore{store, failedSignIns}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,

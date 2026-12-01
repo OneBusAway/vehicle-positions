@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 )
 
@@ -26,7 +27,7 @@ const auditLogPruneInterval = time.Hour
 // The server still starts, as it does on a bad LOCATION_RETENTION_PERIOD. A
 // period shorter than the hourly pass is warned about, as that setting's is:
 // rows outlive it by up to one pass.
-func startAuditLogRetention(store AuditLogPruneStore) *AuditLogPruner {
+func startAuditLogRetention(store audit.AuditLogPruneStore) *AuditLogPruner {
 	retention := config.EnvDurationOrDefault("AUDIT_LOG_RETENTION_PERIOD", 0)
 	if retention == 0 {
 		return nil
@@ -52,7 +53,7 @@ func startAuditLogRetention(store AuditLogPruneStore) *AuditLogPruner {
 // Stop aborts a delete already running on the database rather than only
 // stopping the next one.
 type AuditLogPruner struct {
-	store     AuditLogPruneStore
+	store     audit.AuditLogPruneStore
 	retention time.Duration
 	interval  time.Duration
 
@@ -68,7 +69,7 @@ type AuditLogPruner struct {
 // the cutoff at "now" or later and delete the whole log, and a non-positive
 // interval would panic time.NewTicker, so both are rejected rather than
 // defaulted.
-func NewAuditLogPruner(store AuditLogPruneStore, retention, interval time.Duration) (*AuditLogPruner, error) {
+func NewAuditLogPruner(store audit.AuditLogPruneStore, retention, interval time.Duration) (*AuditLogPruner, error) {
 	switch {
 	case retention <= 0:
 		return nil, fmt.Errorf("audit log retention period must be positive, got %s", retention)

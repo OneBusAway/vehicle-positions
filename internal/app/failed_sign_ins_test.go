@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -138,11 +140,11 @@ var (
 // once the ten minutes are over. Then it starts again.
 func TestFailedSignIns_FirstAtOnceThenCounted(t *testing.T) {
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin) }
+	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin) }
 
 	fail()
 	h.settle(t)
-	want := failedSignIn{userID: 9, ip: "198.51.100.9", via: auditViaAdmin}
+	want := failedSignIn{userID: 9, ip: "198.51.100.9", via: audit.AuditViaAdmin}
 	assert.Equal(t, []recordedFailure{{want, 1}}, h.store.recorded(), "written at once")
 
 	for range 37 {
@@ -165,7 +167,7 @@ func TestFailedSignIns_FirstAtOnceThenCounted(t *testing.T) {
 // before the sweep has looked, isn't counted in it.
 func TestFailedSignIns_WindowThatEndedUnswept(t *testing.T) {
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAPI) }
+	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAPI) }
 	fail()
 	fail()
 	fail()
@@ -182,7 +184,7 @@ func TestFailedSignIns_WindowThatEndedUnswept(t *testing.T) {
 // row when it ends.
 func TestFailedSignIns_OneFailureHasOneRow(t *testing.T) {
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	h.settle(t)
 	h.clock.advance(failedSignInWindow)
 	h.tick()
@@ -195,25 +197,25 @@ func TestFailedSignIns_OneFailureHasOneRow(t *testing.T) {
 // another window, with a first row of its own.
 func TestFailedSignIns_CountedApart(t *testing.T) {
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", auditViaAdmin)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.10", auditViaAdmin)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAPI)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
+	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.10", audit.AuditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAPI)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	h.settle(t)
 
 	assert.Equal(t, []recordedFailure{
-		{failedSignIn{9, "198.51.100.9", auditViaAdmin}, 1},
-		{failedSignIn{10, "198.51.100.9", auditViaAdmin}, 1},
-		{failedSignIn{9, "198.51.100.10", auditViaAdmin}, 1},
-		{failedSignIn{9, "198.51.100.9", auditViaAPI}, 1},
+		{failedSignIn{9, "198.51.100.9", audit.AuditViaAdmin}, 1},
+		{failedSignIn{10, "198.51.100.9", audit.AuditViaAdmin}, 1},
+		{failedSignIn{9, "198.51.100.10", audit.AuditViaAdmin}, 1},
+		{failedSignIn{9, "198.51.100.9", audit.AuditViaAPI}, 1},
 	}, h.store.recorded())
 }
 
 func TestFailedSignIns_DriversAreNotRecorded(t *testing.T) {
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
 	for _, role := range []string{model.RoleDriver, model.RoleRider, ""} {
-		h.NoteFailedSignIn(&model.User{ID: 11, Role: role}, "198.51.100.9", auditViaAPI)
+		h.NoteFailedSignIn(&model.User{ID: 11, Role: role}, "198.51.100.9", audit.AuditViaAPI)
 	}
 	h.Stop()
 	assert.Empty(t, h.store.recorded())
@@ -227,7 +229,7 @@ func TestFailedSignIns_FullQueueDoesNotWait(t *testing.T) {
 	logs := captureLogs(t)
 	store := &fakeFailedSignInStore{hold: make(chan struct{})}
 	h := newRecorderHarness(t, store)
-	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin) }
+	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin) }
 	fail()
 	require.Eventually(t, store.writing, 5*time.Second, time.Millisecond, "the worker waits on the first row")
 
@@ -258,16 +260,16 @@ func TestFailedSignIns_Bounded(t *testing.T) {
 	logs := captureLogs(t)
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
 	for i := range maxTrackedLogins - 1 {
-		h.windows[failedSignIn{userID: int64(100 + i), ip: "203.0.113.5", via: auditViaAPI}] = &failedWindow{opened: healthTestStart}
+		h.windows[failedSignIn{userID: int64(100 + i), ip: "203.0.113.5", via: audit.AuditViaAPI}] = &failedWindow{opened: healthTestStart}
 	}
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", auditViaAdmin)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
+	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	h.settle(t)
 	assert.Contains(t, logs.String(), "dropped=1")
 
 	h.Stop()
-	want := failedSignIn{9, "198.51.100.9", auditViaAdmin}
+	want := failedSignIn{9, "198.51.100.9", audit.AuditViaAdmin}
 	assert.Equal(t, []recordedFailure{{want, 1}, {want, 1}}, h.store.recorded(),
 		"the last window there was room for, and the count of the one that followed in it")
 }
@@ -278,12 +280,12 @@ func TestFailedSignIns_Bounded(t *testing.T) {
 func TestFailedSignIns_WriteThatFails(t *testing.T) {
 	logs := captureLogs(t)
 	h := newRecorderHarness(t, &fakeFailedSignInStore{errs: []error{errors.New("connection refused")}})
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", auditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
+	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
 	h.settle(t)
 
 	assert.Contains(t, logs.String(), `level=ERROR msg="audit log: failed sign-ins not recorded" sub=9 attempts=1 error="connection refused"`)
-	assert.Equal(t, []recordedFailure{{failedSignIn{10, "198.51.100.9", auditViaAdmin}, 1}}, h.store.recorded())
+	assert.Equal(t, []recordedFailure{{failedSignIn{10, "198.51.100.9", audit.AuditViaAdmin}, 1}}, h.store.recorded())
 }
 
 // TestFailedSignIns_StopFlushes: what is queued and what is counted is written
@@ -292,9 +294,9 @@ func TestFailedSignIns_StopFlushes(t *testing.T) {
 	store := &fakeFailedSignInStore{hold: make(chan struct{})}
 	h := newRecorderHarness(t, store)
 	for range 4 {
-		h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
+		h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	}
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", auditViaAPI)
+	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAPI)
 	require.Eventually(t, store.writing, 5*time.Second, time.Millisecond)
 
 	stopped := make(chan struct{})
@@ -303,7 +305,7 @@ func TestFailedSignIns_StopFlushes(t *testing.T) {
 	close(store.hold)
 	<-stopped
 
-	admin, viewer := failedSignIn{9, "198.51.100.9", auditViaAdmin}, failedSignIn{10, "198.51.100.9", auditViaAPI}
+	admin, viewer := failedSignIn{9, "198.51.100.9", audit.AuditViaAdmin}, failedSignIn{10, "198.51.100.9", audit.AuditViaAPI}
 	assert.ElementsMatch(t, []recordedFailure{{admin, 1}, {viewer, 1}, {admin, 3}}, store.recorded())
 	h.Stop()
 }
@@ -316,7 +318,7 @@ func TestFailedSignIns_StopIsBounded(t *testing.T) {
 	store := &fakeFailedSignInStore{hold: make(chan struct{})}
 	h := newRecorderHarness(t, store)
 	h.flushTimeout = 10 * time.Millisecond
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", auditViaAdmin)
+	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	require.Eventually(t, store.writing, 5*time.Second, time.Millisecond)
 
 	stopped := make(chan struct{})
@@ -337,8 +339,8 @@ func TestFailedSignIns_StopDuringASweep(t *testing.T) {
 	h := newRecorderHarness(t, store)
 	h.flushTimeout = 10 * time.Millisecond
 	for _, ip := range []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"} {
-		h.NoteFailedSignIn(failingAdmin, ip, auditViaAdmin)
-		h.NoteFailedSignIn(failingAdmin, ip, auditViaAdmin)
+		h.NoteFailedSignIn(failingAdmin, ip, audit.AuditViaAdmin)
+		h.NoteFailedSignIn(failingAdmin, ip, audit.AuditViaAdmin)
 	}
 	h.settle(t)
 	require.Equal(t, []int{1, 1, 1}, store.attempts())
@@ -362,7 +364,7 @@ var signInWays = []struct {
 	name, via string
 	try       func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int
 }{
-	{"API", auditViaAPI, func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int {
+	{"API", audit.AuditViaAPI, func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int {
 		limiter := NewLoginRateLimiter()
 		t.Cleanup(limiter.Stop)
 		handler := handleLogin(users, newFakeRefreshTokens(), failures, testSecret, testTTLs, limiter, true)
@@ -376,7 +378,7 @@ var signInWays = []struct {
 		}
 		return codes
 	}},
-	{"admin site", auditViaAdmin, func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int {
+	{"admin site", audit.AuditViaAdmin, func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int {
 		ui := newTestAdminUI(t)
 		ui.cfg.trustProxy = true
 		ui.users, ui.failedSignIns = users, failures
@@ -493,22 +495,22 @@ func TestFailedSignIns_AnswerDoesNotWaitForTheRow(t *testing.T) {
 // are by no one known, and that the server's own rows still name it.
 func TestAuditPage_FailedSignInRows(t *testing.T) {
 	at := time.Date(2026, 11, 24, 14, 5, 0, 0, time.UTC)
-	log := &fakeAuditLog{entries: []auditEntry{
+	log := &fakeAuditLog{entries: []audit.AuditEntry{
 		{
-			ID: 4, At: at, ActorIP: "198.51.100.9", ObjectType: auditSession, ObjectID: "7", Action: auditSignInFail, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, failedSignInAudit{Via: auditViaAdmin, Attempts: 37}),
+			ID: 4, At: at, ActorIP: "198.51.100.9", ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignInFail, AccountName: "Ana Diaz",
+			After: fieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAdmin, Attempts: 37}),
 		},
 		{
-			ID: 3, At: at, ActorIP: "198.51.100.9", ObjectType: auditSession, ObjectID: "7", Action: auditSignInFail, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, failedSignInAudit{Via: auditViaAdmin, Attempts: 1}),
+			ID: 3, At: at, ActorIP: "198.51.100.9", ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignInFail, AccountName: "Ana Diaz",
+			After: fieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAdmin, Attempts: 1}),
 		},
 		{
-			ID: 2, At: at, ActorIP: "198.51.100.10", ObjectType: auditSession, ObjectID: "8", Action: auditSignInFail,
-			After: fieldsJSON(t, failedSignInAudit{Via: auditViaAPI, Attempts: 2}),
+			ID: 2, At: at, ActorIP: "198.51.100.10", ObjectType: audit.AuditSession, ObjectID: "8", Action: audit.AuditSignInFail,
+			After: fieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAPI, Attempts: 2}),
 		},
 		{
-			ID: 1, At: at, ObjectType: auditUser, ObjectID: "5", Action: auditCreate,
-			After: fieldsJSON(t, userAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
+			ID: 1, At: at, ObjectType: audit.AuditUser, ObjectID: "5", Action: audit.AuditCreate,
+			After: fieldsJSON(t, audit.UserAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
 		},
 	}}
 	mux := newAuditMux(t, log)
@@ -537,16 +539,16 @@ func TestStore_RecordFailedSignIns(t *testing.T) {
 	fx := newAuditFixture(t, store)
 	mark := lastAuditID(t, store)
 
-	f := failedSignIn{userID: fx.userID, ip: "198.51.100.9", via: auditViaAdmin}
+	f := failedSignIn{userID: fx.userID, ip: "198.51.100.9", via: audit.AuditViaAdmin}
 	require.NoError(t, store.RecordFailedSignIns(context.Background(), f, 37))
 
 	rows := auditRowsAfter(t, store, mark)
 	require.Len(t, rows, 1)
 	assert.JSONEq(t, `{"via":"admin","attempts":37}`, rows[0].After)
 	rows[0].After = ""
-	assert.Equal(t, storedAuditRow{ActorIP: "198.51.100.9", ObjectType: auditSession, ObjectID: idText(fx.userID), Action: auditSignInFail}, rows[0])
+	assert.Equal(t, storedAuditRow{ActorIP: "198.51.100.9", ObjectType: audit.AuditSession, ObjectID: idText(fx.userID), Action: audit.AuditSignInFail}, rows[0])
 
-	entries, err := store.ListAuditEntries(context.Background(), auditFilter{ObjectType: auditSession, ObjectID: idText(fx.userID), Limit: 10})
+	entries, err := store.ListAuditEntries(context.Background(), audit.AuditFilter{ObjectType: audit.AuditSession, ObjectID: idText(fx.userID), Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Nil(t, entries[0].ActorID)
@@ -575,7 +577,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(serverStore{store, recorder}, tracker, nil, ll, adminLL, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	serve := func(req *http.Request) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

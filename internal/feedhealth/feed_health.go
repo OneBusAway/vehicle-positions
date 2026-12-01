@@ -1,4 +1,4 @@
-package app
+package feedhealth
 
 import (
 	"bytes"
@@ -11,27 +11,27 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
-// healthWindowMinutes is how many one-minute buckets the feed health ring
+// HealthWindowMinutes is how many one-minute buckets the feed health ring
 // keeps: the last hour, counting the minute in progress. The ring is a fixed
 // array, so memory stays the same however busy the server is.
-const healthWindowMinutes = 60
+const HealthWindowMinutes = 60
 
-// liveReportPath is the route of a live position report, the one whose
+// LiveReportPath is the route of a live position report, the one whose
 // vehicles the Health page counts. A history upload is the phone's offline
 // backlog, positions from earlier that never reach the feed, so it does not
 // make its vehicle one reporting now.
-const liveReportPath = "/api/v1/locations"
+const LiveReportPath = "/api/v1/locations"
 
-// healthEndpoint names a group of routes whose responses are counted together.
-type healthEndpoint int
+// HealthEndpoint names a group of routes whose responses are counted together.
+type HealthEndpoint int
 
 const (
-	// healthReports is a driver phone sending positions: POST
+	// HealthReports is a driver phone sending positions: POST
 	// /api/v1/locations and POST /api/v1/locations/history.
-	healthReports healthEndpoint = iota
-	// healthFeed is a consumer fetching GET /gtfs-rt/vehicle-positions or GET
+	HealthReports HealthEndpoint = iota
+	// HealthFeed is a consumer fetching GET /gtfs-rt/vehicle-positions or GET
 	// /gtfs-rt/trip-updates, in either format.
-	healthFeed
+	HealthFeed
 	numHealthEndpoints
 )
 
@@ -66,9 +66,11 @@ func classifyStatus(status int) healthOutcome {
 	}
 }
 
-type healthCounts [numHealthEndpoints][numHealthOutcomes]uint64
+// HealthCounts is how many responses each endpoint gave, by outcome.
+type HealthCounts [numHealthEndpoints][numHealthOutcomes]uint64
 
-func (c *healthCounts) add(o healthCounts) {
+// Add adds o's counts to c.
+func (c *HealthCounts) Add(o HealthCounts) {
 	for e := range c {
 		for k := range c[e] {
 			c[e][k] += o[e][k]
@@ -81,17 +83,17 @@ func (c *healthCounts) add(o healthCounts) {
 // from an hour or more ago and reads as empty.
 type healthBucket struct {
 	minute int64
-	counts healthCounts
+	counts HealthCounts
 	// vehicles is how many vehicles had a live report accepted in the minute,
 	// each counted once.
 	vehicles int
 }
 
-// feedHealth counts report and feed responses in memory, per minute for the
+// FeedHealth counts report and feed responses in memory, per minute for the
 // last hour, per hour, and in total since the server started. The minutes and
 // the total start again at a restart; each hour is saved when it closes (see
 // feed_health_hours.go).
-type feedHealth struct {
+type FeedHealth struct {
 	now   func() time.Time
 	since time.Time
 
@@ -100,8 +102,8 @@ type feedHealth struct {
 	saving sync.Mutex
 
 	mu     sync.Mutex
-	ring   [healthWindowMinutes]healthBucket
-	totals healthCounts
+	ring   [HealthWindowMinutes]healthBucket
+	totals HealthCounts
 	// lastMinute is the minute each vehicle last had a live report accepted,
 	// so a minute counts a vehicle once however often it reports. It holds one
 	// entry per vehicle that has reported since the server started, which only
@@ -112,12 +114,13 @@ type feedHealth struct {
 	hour   hourTally
 	closed []hourTally
 	// store keeps the closed hours; nil keeps them in memory only.
-	store healthHourStore
+	store HealthHourStore
 }
 
-func newFeedHealth(now func() time.Time) *feedHealth {
+// NewFeedHealth counts from now on, reading the time from now.
+func NewFeedHealth(now func() time.Time) *FeedHealth {
 	start := now()
-	return &feedHealth{
+	return &FeedHealth{
 		now:        now,
 		since:      start,
 		lastMinute: make(map[string]int64),
@@ -127,7 +130,8 @@ func newFeedHealth(now func() time.Time) *feedHealth {
 
 func unixMinute(t time.Time) int64 { return t.Unix() / 60 }
 
-func (h *feedHealth) record(endpoint healthEndpoint, status int) {
+// Record counts a response to endpoint with status, in its minute and hour.
+func (h *FeedHealth) Record(endpoint HealthEndpoint, status int) {
 	outcome := classifyStatus(status)
 
 	h.mu.Lock()
@@ -142,7 +146,7 @@ func (h *feedHealth) record(endpoint healthEndpoint, status int) {
 
 // recordVehicle counts vehicleID in the minute its live report was accepted
 // in, unless it already counts there.
-func (h *feedHealth) recordVehicle(vehicleID string) {
+func (h *FeedHealth) recordVehicle(vehicleID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// The minute is read under the lock, so two reports cannot reach the map
@@ -161,8 +165,8 @@ func (h *feedHealth) recordVehicle(vehicleID string) {
 
 // bucket is minute's bucket, emptied first when it still holds an older
 // minute. The caller holds h.mu.
-func (h *feedHealth) bucket(minute int64) *healthBucket {
-	b := &h.ring[minute%healthWindowMinutes]
+func (h *FeedHealth) bucket(minute int64) *healthBucket {
+	b := &h.ring[minute%HealthWindowMinutes]
 	if b.minute != minute {
 		*b = healthBucket{minute: minute}
 	}
@@ -177,12 +181,12 @@ func (h *feedHealth) bucket(minute int64) *healthBucket {
 // the handler reads and, when the handler accepts the report, counts the
 // vehicle_id in it. The auth middleware refuses a request before anything
 // reads its body, so a refused one costs no copy.
-func (h *feedHealth) count(endpoint healthEndpoint) func(http.Handler) http.Handler {
+func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := &httpx.StatusRecorder{ResponseWriter: w, Status: http.StatusOK}
 			var body bytes.Buffer
-			live := endpoint == healthReports && r.URL.Path == liveReportPath
+			live := endpoint == HealthReports && r.URL.Path == LiveReportPath
 			if live {
 				r.Body = struct {
 					io.Reader
@@ -190,7 +194,7 @@ func (h *feedHealth) count(endpoint healthEndpoint) func(http.Handler) http.Hand
 				}{io.TeeReader(r.Body, &body), r.Body}
 			}
 			next.ServeHTTP(rec, r)
-			h.record(endpoint, rec.Status)
+			h.Record(endpoint, rec.Status)
 			if live && classifyStatus(rec.Status) == outcomeOK {
 				var report struct {
 					VehicleID string `json:"vehicle_id"`
@@ -203,8 +207,8 @@ func (h *feedHealth) count(endpoint healthEndpoint) func(http.Handler) http.Hand
 	}
 }
 
-// reportOutcomes is what became of the position reports driver phones sent.
-type reportOutcomes struct {
+// ReportOutcomes is what became of the position reports driver phones sent.
+type ReportOutcomes struct {
 	Accepted     uint64 `json:"accepted"`
 	Invalid      uint64 `json:"invalid"`
 	Unauthorized uint64 `json:"unauthorized"`
@@ -213,15 +217,15 @@ type reportOutcomes struct {
 }
 
 // Total is every report sent, accepted or not.
-func (r reportOutcomes) Total() uint64 { return r.Accepted + r.Rejected() }
+func (r ReportOutcomes) Total() uint64 { return r.Accepted + r.Rejected() }
 
 // Rejected is every report the server did not accept, for whatever reason.
-func (r reportOutcomes) Rejected() uint64 {
+func (r ReportOutcomes) Rejected() uint64 {
 	return r.Invalid + r.Unauthorized + r.RateLimited + r.ServerError
 }
 
-// feedOutcomes is what became of consumers' fetches of the GTFS-RT feed.
-type feedOutcomes struct {
+// FeedOutcomes is what became of consumers' fetches of the GTFS-RT feed.
+type FeedOutcomes struct {
 	Served      uint64 `json:"served"`
 	Refused     uint64 `json:"refused"`
 	Invalid     uint64 `json:"invalid"`
@@ -229,25 +233,26 @@ type feedOutcomes struct {
 }
 
 // Total is every fetch, served or not.
-func (f feedOutcomes) Total() uint64 { return f.Served + f.Refused + f.Invalid + f.ServerError }
+func (f FeedOutcomes) Total() uint64 { return f.Served + f.Refused + f.Invalid + f.ServerError }
 
-// healthPeriod is the counts for one stretch of time.
-type healthPeriod struct {
-	Reports reportOutcomes `json:"reports"`
-	Feed    feedOutcomes   `json:"feed"`
+// HealthPeriod is the counts for one stretch of time.
+type HealthPeriod struct {
+	Reports ReportOutcomes `json:"reports"`
+	Feed    FeedOutcomes   `json:"feed"`
 }
 
-func newHealthPeriod(c healthCounts) healthPeriod {
-	r, f := c[healthReports], c[healthFeed]
-	return healthPeriod{
-		Reports: reportOutcomes{
+// NewHealthPeriod is c as what became of the reports and of the feed fetches.
+func NewHealthPeriod(c HealthCounts) HealthPeriod {
+	r, f := c[HealthReports], c[HealthFeed]
+	return HealthPeriod{
+		Reports: ReportOutcomes{
 			Accepted:     r[outcomeOK],
 			Invalid:      r[outcomeInvalid],
 			Unauthorized: r[outcomeDenied],
 			RateLimited:  r[outcomeRateLimited],
 			ServerError:  r[outcomeServerError],
 		},
-		Feed: feedOutcomes{
+		Feed: FeedOutcomes{
 			Served:  f[outcomeOK],
 			Refused: f[outcomeDenied],
 			// The feed has no rate limit, so a 429 there would come from
@@ -260,36 +265,37 @@ func newHealthPeriod(c healthCounts) healthPeriod {
 	}
 }
 
-// healthMinute is one minute's counts, keyed by the minute's start.
-type healthMinute struct {
+// HealthMinute is one minute's counts, keyed by the minute's start.
+type HealthMinute struct {
 	Minute  time.Time      `json:"minute"`
-	Reports reportOutcomes `json:"reports"`
-	Feed    feedOutcomes   `json:"feed"`
+	Reports ReportOutcomes `json:"reports"`
+	Feed    FeedOutcomes   `json:"feed"`
 	// Vehicles is how many vehicles had a live report accepted in the
 	// minute, each counted once.
 	Vehicles int `json:"vehicles"`
 }
 
-// feedHealthResponse is the body of GET /api/v1/admin/health, and what the
+// FeedHealthResponse is the body of GET /api/v1/admin/health, and what the
 // admin pages render.
-type feedHealthResponse struct {
+type FeedHealthResponse struct {
 	// Since is when counting started: the server's start.
 	Since time.Time `json:"since"`
 	// LastHour sums Minutes.
-	LastHour healthPeriod `json:"last_hour"`
-	Total    healthPeriod `json:"total"`
+	LastHour HealthPeriod `json:"last_hour"`
+	Total    HealthPeriod `json:"total"`
 	// Minutes is the last hour, oldest first, ending with the minute in
 	// progress. Every minute is listed, with zeros where nothing came in.
-	Minutes []healthMinute `json:"minutes"`
+	Minutes []HealthMinute `json:"minutes"`
 	// Hours is the last 24 hours, or 7 days, oldest first, ending with the
 	// hour in progress. Every hour is listed, with zeros where nothing came in
 	// or nothing was saved. It is empty when the saved hours could not be
 	// read, and HoursError says so.
-	Hours      []healthHour `json:"hours"`
+	Hours      []HealthHour `json:"hours"`
 	HoursError string       `json:"hours_error,omitempty"`
 }
 
-func (h *feedHealth) snapshot() feedHealthResponse {
+// Snapshot is the counts since start-up and for each minute of the last hour.
+func (h *FeedHealth) Snapshot() FeedHealthResponse {
 	// Read under the lock with the ring, so a report landing in the next
 	// minute cannot overwrite the oldest bucket between the two.
 	h.mu.Lock()
@@ -297,40 +303,40 @@ func (h *feedHealth) snapshot() feedHealthResponse {
 	ring, totals := h.ring, h.totals
 	h.mu.Unlock()
 
-	resp := feedHealthResponse{
+	resp := FeedHealthResponse{
 		Since:   h.since.UTC(),
-		Total:   newHealthPeriod(totals),
-		Minutes: make([]healthMinute, 0, healthWindowMinutes),
-		Hours:   make([]healthHour, 0),
+		Total:   NewHealthPeriod(totals),
+		Minutes: make([]HealthMinute, 0, HealthWindowMinutes),
+		Hours:   make([]HealthHour, 0),
 	}
-	var hour healthCounts
-	for minute := current - healthWindowMinutes + 1; minute <= current; minute++ {
+	var hour HealthCounts
+	for minute := current - HealthWindowMinutes + 1; minute <= current; minute++ {
 		var bucket healthBucket
-		if b := ring[minute%healthWindowMinutes]; b.minute == minute {
+		if b := ring[minute%HealthWindowMinutes]; b.minute == minute {
 			bucket = b
 		}
-		hour.add(bucket.counts)
-		period := newHealthPeriod(bucket.counts)
-		resp.Minutes = append(resp.Minutes, healthMinute{
+		hour.Add(bucket.counts)
+		period := NewHealthPeriod(bucket.counts)
+		resp.Minutes = append(resp.Minutes, HealthMinute{
 			Minute:   time.Unix(minute*60, 0).UTC(),
 			Reports:  period.Reports,
 			Feed:     period.Feed,
 			Vehicles: bucket.vehicles,
 		})
 	}
-	resp.LastHour = newHealthPeriod(hour)
+	resp.LastHour = NewHealthPeriod(hour)
 	return resp
 }
 
-// handleFeedHealth serves the report and feed counts as JSON, with the hours
+// HandleFeedHealth serves the report and feed counts as JSON, with the hours
 // of the day, or of the week when ?days=7.
-func handleFeedHealth(health *feedHealth) http.HandlerFunc {
+func HandleFeedHealth(health *FeedHealth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		days, ok := parseHealthDays(r)
+		days, ok := ParseHealthDays(r)
 		if !ok {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "days must be 1 or 7"})
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, health.report(r.Context(), days))
+		httpx.WriteJSON(w, http.StatusOK, health.Report(r.Context(), days))
 	}
 }

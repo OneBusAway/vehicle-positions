@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -267,7 +268,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		settings:  ui.alerts.settings,
 		today:     today,
 		yesterday: yesterday,
-		health:    ui.health.snapshot(),
+		health:    ui.health.Snapshot(),
 		rider:     riderStatus,
 	})
 	ui.renderAdminWithAlerts(w, r, http.StatusOK, "dashboard.html", map[string]interface{}{
@@ -289,7 +290,7 @@ type overviewInput struct {
 	settings  alertSettings
 	today     *serviceReport
 	yesterday *serviceReport
-	health    feedHealthResponse
+	health    feedhealth.FeedHealthResponse
 	rider     riderStatusResponse
 }
 
@@ -585,7 +586,7 @@ func overviewAttentionList(alerts []alertEntry, settings alertSettings, ix *ride
 
 // reportsPerMinuteChart is the last hour's location reports, a bar a minute
 // with the rejected ones stacked on the accepted, its minutes on loc's clock.
-func reportsPerMinuteChart(health feedHealthResponse, loc *time.Location, height int) barChartView {
+func reportsPerMinuteChart(health feedhealth.FeedHealthResponse, loc *time.Location, height int) barChartView {
 	bars := make([]chartBar, 0, len(health.Minutes))
 	for _, m := range health.Minutes {
 		bars = append(bars, chartBar{

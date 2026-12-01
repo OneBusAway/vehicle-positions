@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -130,12 +131,12 @@ var schemaStructs = map[string]string{
 	"RouteServiceReport":   "routeReport",
 	"ScheduledTripReport":  "tripReport",
 	"ServiceReportRun":     "tripRun",
-	"FeedHealth":           "feedHealthResponse",
-	"FeedHealthPeriod":     "healthPeriod",
-	"FeedHealthMinute":     "healthMinute",
-	"FeedHealthHour":       "healthHour",
-	"ReportOutcomes":       "reportOutcomes",
-	"FeedOutcomes":         "feedOutcomes",
+	"FeedHealth":           "FeedHealthResponse",
+	"FeedHealthPeriod":     "HealthPeriod",
+	"FeedHealthMinute":     "HealthMinute",
+	"FeedHealthHour":       "HealthHour",
+	"ReportOutcomes":       "ReportOutcomes",
+	"FeedOutcomes":         "FeedOutcomes",
 
 	// A service report's trips run from frequencies.txt, and the gaps
 	// between their vehicles.
@@ -854,8 +855,8 @@ func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
 }
 
 // TestOpenAPI_AuditEnumsMatchCode pins the audit log's kinds of object and
-// actions in the spec to the Go they come from: auditObjectTypes, the kinds
-// parseAuditFilter accepts for ?type=, and auditActions, which gives each
+// actions in the spec to the Go they come from: audit.AuditObjectTypes, the kinds
+// audit.ParseAuditFilter accepts for ?type=, and auditActions, which gives each
 // action the log records its words on the Audit log page. A kind or an action
 // added there fails here until the spec lists it too.
 func TestOpenAPI_AuditEnumsMatchCode(t *testing.T) {
@@ -863,9 +864,9 @@ func TestOpenAPI_AuditEnumsMatchCode(t *testing.T) {
 	spec := loadOpenAPISpec(t)
 	mappings := spec.mappings()
 
-	kinds := make([]any, 0, len(auditObjectTypes))
-	for _, k := range auditObjectTypes {
-		kinds = append(kinds, k.kind)
+	kinds := make([]any, 0, len(audit.AuditObjectTypes))
+	for _, k := range audit.AuditObjectTypes {
+		kinds = append(kinds, k.Kind)
 	}
 	seen := make(map[string]struct{})
 	actions := make([]any, 0)
@@ -890,8 +891,8 @@ func TestOpenAPI_AuditEnumsMatchCode(t *testing.T) {
 	require.NotNil(t, typeSchema, "GET /api/v1/admin/audit must document ?type=")
 
 	entry := "#/components/schemas/AuditEntry/properties/"
-	assert.ElementsMatch(t, kinds, typeSchema["enum"], "?type= must list the kinds parseAuditFilter accepts")
-	assert.ElementsMatch(t, kinds, mappings[entry+"object_type"]["enum"], "object_type must list auditObjectTypes")
+	assert.ElementsMatch(t, kinds, typeSchema["enum"], "?type= must list the kinds audit.ParseAuditFilter accepts")
+	assert.ElementsMatch(t, kinds, mappings[entry+"object_type"]["enum"], "object_type must list audit.AuditObjectTypes")
 	assert.ElementsMatch(t, actions, mappings[entry+"action"]["enum"], "action must list the actions in auditActions")
 }
 
@@ -985,9 +986,10 @@ type structJSONField struct {
 	omitEmpty bool
 }
 
-// structJSONFields returns, for every named struct in the server package and
-// in internal/model, which holds the shared records the API sends and takes
-// (TripSummary, APIKey, LocationReport), the JSON fields it marshals to.
+// structJSONFields returns, for every named struct in the server package, in
+// internal/model, which holds the shared records the API sends and takes
+// (TripSummary, APIKey, LocationReport), and in internal/feedhealth, which
+// holds GET /api/v1/admin/health's body, the JSON fields it marshals to.
 // Fields tagged `json:"-"` are skipped, and an untagged exported field
 // marshals under its Go name.
 func structJSONFields(t *testing.T) map[string][]structJSONField {
@@ -996,6 +998,7 @@ func structJSONFields(t *testing.T) map[string][]structJSONField {
 	structs := make(map[string][]structJSONField)
 	_, files := moduleFiles(t, true)
 	files = append(files, packageFiles(t, "../model")...)
+	files = append(files, packageFiles(t, "../feedhealth")...)
 	for _, parsed := range files {
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			spec, ok := node.(*ast.TypeSpec)

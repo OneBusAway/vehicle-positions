@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -110,7 +111,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, change passwordChange) er
 		return fmt.Errorf("delete other refresh tokens: %w", err)
 	}
 	// As for a reset, no fields before or after.
-	if err := recordAudit(ctx, q, auditChange{ObjectType: auditUser, ObjectID: strconv.FormatInt(change.UserID, 10), Action: auditPassword}); err != nil {
+	if err := recordAudit(ctx, q, audit.AuditChange{ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(change.UserID, 10), Action: audit.AuditPassword}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

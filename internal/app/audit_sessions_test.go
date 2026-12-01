@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -48,11 +50,11 @@ func sentThroughProxy(req *http.Request) *http.Request {
 
 // sessionActors is who a role's sign-in or sign-out is recorded against: the
 // account itself for one that may use the admin UI, and no one for a driver.
-func sessionActors(role, ip, via string) []auditActor {
+func sessionActors(role, ip, via string) []audit.AuditActor {
 	if role == model.RoleDriver {
 		return nil
 	}
-	return []auditActor{{UserID: 9, Email: role + "@test.com", IP: ip, Via: via}}
+	return []audit.AuditActor{{UserID: 9, Email: role + "@test.com", IP: ip, Via: via}}
 }
 
 // fakeSignIns is a SignInRecorder that keeps who it was told signed in, as their
@@ -60,12 +62,12 @@ func sessionActors(role, ip, via string) []auditActor {
 type fakeSignIns struct {
 	err     error
 	at      time.Time
-	actors  []auditActor
+	actors  []audit.AuditActor
 	checked []*model.User
 }
 
 func (f *fakeSignIns) RecordSignIn(ctx context.Context, user *model.User) (time.Time, error) {
-	actor, _ := sessionActor(ctx)
+	actor, _ := audit.SessionActor(ctx)
 	f.actors = append(f.actors, actor)
 	f.checked = append(f.checked, user)
 	if f.at.IsZero() {
@@ -91,7 +93,7 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				assert.Equal(t, 1, tokens.createCalls)
-				assert.Equal(t, sessionActors(role, address.want, auditViaAPI), tokens.signIns)
+				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAPI), tokens.signIns)
 			})
 
 			t.Run("API sign-out: "+name, func(t *testing.T) {
@@ -103,7 +105,7 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 
 				require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 				assert.Equal(t, 1, revocations.revokeCalls)
-				assert.Equal(t, sessionActors(role, address.want, auditViaAPI), revocations.signOuts)
+				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAPI), revocations.signOuts)
 			})
 
 			t.Run("admin sign-in: "+name, func(t *testing.T) {
@@ -116,7 +118,7 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 
 				w := postAdminLogin(t, ui, user.Email)
 
-				assert.Equal(t, sessionActors(role, address.want, auditViaAdmin), signIns.actors)
+				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAdmin), signIns.actors)
 				if role == model.RoleDriver {
 					assert.Equal(t, http.StatusForbidden, w.Code, "a driver may not sign in there")
 					return
@@ -134,7 +136,7 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 
 				require.Equal(t, http.StatusSeeOther, w.Code)
 				assert.Equal(t, 1, revocations.revokeCalls)
-				assert.Equal(t, sessionActors(role, address.want, auditViaAdmin), revocations.signOuts)
+				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAdmin), revocations.signOuts)
 			})
 		}
 	}
@@ -251,21 +253,21 @@ func TestSessions_NotRecorded(t *testing.T) {
 func TestAuditPage_SessionRows(t *testing.T) {
 	ana, gone := int64(7), int64(8)
 	at := time.Date(2026, 11, 24, 14, 5, 0, 0, time.UTC)
-	log := &fakeAuditLog{entries: []auditEntry{
+	log := &fakeAuditLog{entries: []audit.AuditEntry{
 		{
 			ID: 3, At: at, ActorID: &ana, ActorEmail: "ana@example.org", ActorIP: "198.51.100.9",
-			ObjectType: auditSession, ObjectID: "7", Action: auditSignOut, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, sessionAudit{Via: auditViaAdmin}),
+			ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignOut, AccountName: "Ana Diaz",
+			After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 		},
 		{
 			ID: 2, At: at, ActorID: &ana, ActorEmail: "ana@example.org", ActorIP: "198.51.100.9",
-			ObjectType: auditSession, ObjectID: "7", Action: auditSignIn, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, sessionAudit{Via: auditViaAdmin}),
+			ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignIn, AccountName: "Ana Diaz",
+			After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 		},
 		{
 			ID: 1, At: at, ActorID: &gone, ActorEmail: "gone@example.org", ActorIP: "198.51.100.10",
-			ObjectType: auditSession, ObjectID: "8", Action: auditSignIn,
-			After: fieldsJSON(t, sessionAudit{Via: auditViaAPI}),
+			ObjectType: audit.AuditSession, ObjectID: "8", Action: audit.AuditSignIn,
+			After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAPI}),
 		},
 	}}
 	body := getAdminPage(t, newAuditMux(t, log), "/admin/audit?type=session")
@@ -284,10 +286,10 @@ func TestAuditPage_SessionRows(t *testing.T) {
 // and which way, on the page and in the API, and never from where.
 func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 	ana := int64(7)
-	log := &fakeAuditLog{entries: []auditEntry{{
+	log := &fakeAuditLog{entries: []audit.AuditEntry{{
 		ID: 2, At: time.Now(), ActorID: &ana, ActorEmail: "ana@example.org", ActorIP: "203.0.113.24",
-		ObjectType: auditSession, ObjectID: "7", Action: auditSignIn, AccountName: "Ana Diaz",
-		After: fieldsJSON(t, sessionAudit{Via: auditViaAdmin}),
+		ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignIn, AccountName: "Ana Diaz",
+		After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 	}}}
 	mux := newAuditMux(t, log)
 	page := func(role string) string {
@@ -314,7 +316,7 @@ func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 func TestStore_AuditLog_SignOutRecordedOnce(t *testing.T) {
 	store := newAuditTestStore(t)
 	fx := newAuditFixture(t, store)
-	ctx := signingThrough(asTestAdmin(), auditViaAPI)
+	ctx := signingThrough(asTestAdmin(), audit.AuditViaAPI)
 	signOut := func(jti string) error {
 		return store.RevokeToken(ctx, jti, fx.userID, time.Now().Add(time.Hour))
 	}
@@ -325,7 +327,7 @@ func TestStore_AuditLog_SignOutRecordedOnce(t *testing.T) {
 		require.NoError(t, signOut("aud-twice"))
 		rows := auditRowsAfter(t, store, mark)
 		require.Len(t, rows, 1)
-		assert.Equal(t, auditSignOut, rows[0].Action)
+		assert.Equal(t, audit.AuditSignOut, rows[0].Action)
 	})
 
 	t.Run("at the same time", func(t *testing.T) {
@@ -350,7 +352,7 @@ func TestStore_AuditLog_OtherSessionsRecordNothing(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
 	driver := &model.User{ID: 7, Email: "aud-ana@example.org", Role: model.RoleDriver}
 	for name, ctx := range map[string]context.Context{
-		"a driver":                 withSessionActor(req, driver, auditViaAPI, false),
+		"a driver":                 audit.WithSessionActor(req, driver, audit.AuditViaAPI, false),
 		"an admin making a change": asTestAdmin(),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -374,7 +376,7 @@ func TestStore_AuditLog_OtherSessionsRecordNothing(t *testing.T) {
 func TestStore_AuditLog_RenewalRecordsNothing(t *testing.T) {
 	store := newAuditTestStore(t)
 	fx := newAuditFixture(t, store)
-	ctx := signingThrough(asTestAdmin(), auditViaAPI)
+	ctx := signingThrough(asTestAdmin(), audit.AuditViaAPI)
 	_, err := store.CreateRefreshToken(ctx, "aud-first", checkedUser(t, store, fx.userID), time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	first, err := store.GetRefreshToken(ctx, "aud-first")
@@ -408,7 +410,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, newFeedHealth(time.Now))
+		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	serve := func(method, path, body string, set func(*http.Request)) *httptest.ResponseRecorder {
 		t.Helper()
@@ -455,7 +457,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	got := make([]string, 0)
 	for _, r := range auditRowsAfter(t, store, mark) {
 		require.NotNil(t, r.ActorID)
-		assert.Equal(t, auditSession, r.ObjectType)
+		assert.Equal(t, audit.AuditSession, r.ObjectType)
 		assert.Equal(t, idText(*r.ActorID), r.ObjectID, "the row is about the account it is by")
 		assert.Equal(t, "198.51.100.41", r.ActorIP)
 		assert.Empty(t, r.Before)
@@ -491,7 +493,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	_, err = store.CreateUser(ctx, "Sam Spare", "aud-spare@example.org", sessionPassword, model.RoleAdmin)
 	require.NoError(t, err)
 	require.NoError(t, store.DeleteUser(ctx, accounts[model.RoleAdmin].ID))
-	entries, err := store.ListAuditEntries(ctx, auditFilter{ObjectType: auditSession, ObjectID: id, Limit: 10})
+	entries, err := store.ListAuditEntries(ctx, audit.AuditFilter{ObjectType: audit.AuditSession, ObjectID: id, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 4)
 	for _, e := range entries {

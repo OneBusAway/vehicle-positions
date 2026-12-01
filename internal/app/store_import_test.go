@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
@@ -246,10 +248,10 @@ func TestStore_ImportVehicles_WritesInIDOrder(t *testing.T) {
 
 	audited := auditRowsAfter(t, store, mark)
 	wantAudit := []wantAuditRow{
-		{auditVehicle, "imp-Bus", auditUpdate, `{"label":"Upper","agency_tag":"","active":true}`, `{"label":"Upper 2","agency_tag":"","active":true}`},
-		{auditVehicle, "imp-a", auditCreate, "", `{"label":"A","agency_tag":"south","active":true}`},
-		{auditVehicle, "imp-bus", auditCreate, "", `{"label":"Lower","agency_tag":"","active":true}`},
-		{auditVehicle, "imp-off", auditUpdate, `{"label":"Off","agency_tag":"","active":false}`, `{"label":"Off 2","agency_tag":"north","active":false}`},
+		{audit.AuditVehicle, "imp-Bus", audit.AuditUpdate, `{"label":"Upper","agency_tag":"","active":true}`, `{"label":"Upper 2","agency_tag":"","active":true}`},
+		{audit.AuditVehicle, "imp-a", audit.AuditCreate, "", `{"label":"A","agency_tag":"south","active":true}`},
+		{audit.AuditVehicle, "imp-bus", audit.AuditCreate, "", `{"label":"Lower","agency_tag":"","active":true}`},
+		{audit.AuditVehicle, "imp-off", audit.AuditUpdate, `{"label":"Off","agency_tag":"","active":false}`, `{"label":"Off 2","agency_tag":"north","active":false}`},
 	}
 	require.Len(t, audited, len(wantAudit), "the unchanged vehicle has no row")
 	for i, w := range wantAudit {
@@ -605,7 +607,7 @@ func TestAdminImport_DatabaseRoundTrip(t *testing.T) {
 	store := newImportTestStore(t)
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ui, err := newAdminUI(serverStore{store, &noopStore{}}, tracker, newAlertWatcher(store, testAlertSettings), nil, newFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
+	ui, err := newAdminUI(serverStore{store, &noopStore{}}, tracker, newAlertWatcher(store, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
 	require.NoError(t, err)
 	t.Cleanup(ui.loginLimiter.Stop)
 	// The test session's admin isn't in the database, which the session check
@@ -818,10 +820,10 @@ func TestStore_ImportDrivers_RenameKeepsAChangeMadeMeanwhile(t *testing.T) {
 			assert.Equal(t, "Ana Maria", u.Name)
 			assert.ElementsMatch(t, []string{"aud-v", "aud-v2"}, assignedVehicles(t, store, fx.userID))
 			require.Len(t, written, 2)
-			assert.Equal(t, auditUpdate, written[0].Action)
+			assert.Equal(t, audit.AuditUpdate, written[0].Action)
 			assert.JSONEq(t, `{"name":"Ana","email":"aud-ana2@example.org","role":"driver","active":true}`, written[0].Before)
 			assert.JSONEq(t, `{"name":"Ana Maria","email":"aud-ana2@example.org","role":"driver","active":true}`, written[0].After)
-			assert.Equal(t, auditAssign, written[1].Action)
+			assert.Equal(t, audit.AuditAssign, written[1].Action)
 		})
 	}
 }

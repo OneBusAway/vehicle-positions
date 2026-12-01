@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
@@ -143,7 +144,7 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 		err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password))
 		if err != nil {
 			if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-				failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), auditViaAPI)
+				failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), audit.AuditViaAPI)
 				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 				return
 			}
@@ -153,7 +154,7 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 		}
 
 		if !user.Active {
-			failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), auditViaAPI)
+			failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), audit.AuditViaAPI)
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 			return
 		}
@@ -169,12 +170,12 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 		// find that out only once the access token expired. Fail the login
 		// instead. An admin's or a viewer's login that cannot be recorded in
 		// the audit log fails here too: the two are one transaction.
-		ctx := withSessionActor(r, user, auditViaAPI, trustProxy)
+		ctx := audit.WithSessionActor(r, user, audit.AuditViaAPI, trustProxy)
 		refreshToken, signedInAt, err := issueRefreshToken(ctx, refreshTokens, user, ttls.refresh)
 		if errors.Is(err, ErrAccountChangedMeanwhile) {
 			// The password is no longer the account's, or the account is gone or
 			// deactivated: the answer to a login that came a moment later.
-			failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), auditViaAPI)
+			failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), audit.AuditViaAPI)
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 			return
 		}
@@ -319,7 +320,7 @@ func requireAdmin(trustProxy bool) func(http.Handler) http.Handler {
 				return
 			}
 
-			withActor, err := withAuditActor(r, claims, trustProxy)
+			withActor, err := audit.WithAuditActor(r, claims, trustProxy)
 			if err != nil {
 				// requireAuth refuses a staff token whose subject is not a
 				// user id, so this is a token that bypassed it.
@@ -584,7 +585,7 @@ func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter, trust
 			return
 		}
 
-		ctx := withSessionActor(r, sessionUser(userID, claims), auditViaAPI, trustProxy)
+		ctx := audit.WithSessionActor(r, audit.SessionUser(userID, claims), audit.AuditViaAPI, trustProxy)
 		if err := revoker.RevokeToken(ctx, jti, userID, expiresAt.Time); err != nil {
 			slog.Error("logout: failed to revoke token", "sub", sub, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})

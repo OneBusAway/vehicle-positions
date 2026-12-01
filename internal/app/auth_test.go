@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -614,7 +615,7 @@ type fakeRevocations struct {
 	revokeErr     error // fails only RevokeToken
 	// signOuts are the accounts RevokeToken was told to record signing out,
 	// as the store would for a jti not revoked before.
-	signOuts []auditActor
+	signOuts []audit.AuditActor
 }
 
 func newFakeRevocations() *fakeRevocations {
@@ -648,7 +649,7 @@ func (f *fakeRevocations) RevokeToken(ctx context.Context, jti string, userID in
 	if f.revokeErr != nil {
 		return f.revokeErr
 	}
-	if actor, ok := sessionActor(ctx); ok {
+	if actor, ok := audit.SessionActor(ctx); ok {
 		f.signOuts = append(f.signOuts, actor)
 	}
 	f.revokeCalls++

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -55,7 +56,7 @@ func (s *Store) RevokeToken(ctx context.Context, jti string, userID int64, expir
 		if added == 0 {
 			return nil
 		}
-		return recordSession(ctx, q, auditSignOut)
+		return recordSession(ctx, q, audit.AuditSignOut)
 	})
 }
 
