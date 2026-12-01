@@ -29,11 +29,13 @@ ON CONFLICT (vehicle_id, driver_id, timestamp) DO NOTHING;
 -- full staleness threshold. The latest is by the fix's own timestamp: a
 -- backlog a phone uploads after a dead zone (POST /api/v1/locations/history)
 -- is received after the live reports, and must not pass for the vehicle's
--- latest position.
+-- latest position. received_at is selected so a seeded vehicle leaves the feed
+-- a staleness threshold after that report reached the server, not after the
+-- restart.
 SELECT DISTINCT ON (lp.vehicle_id)
     lp.vehicle_id, lp.trip_id, lp.route_id, lp.start_date, lp.latitude, lp.longitude,
     lp.bearing, lp.speed, lp.accuracy, lp.timestamp, lp.driver_id, lp.occupancy_status,
-    v.label AS vehicle_label
+    v.label AS vehicle_label, lp.received_at
 FROM location_points lp
 JOIN vehicles v ON v.id = lp.vehicle_id AND v.active
 WHERE lp.received_at > $1

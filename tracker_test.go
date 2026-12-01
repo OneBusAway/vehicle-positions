@@ -407,3 +407,42 @@ func TestTracker_UpdateAuthorized_NoRemoval(t *testing.T) {
 		t.Fatal("a report for a vehicle never removed was dropped")
 	}
 }
+
+// TestTracker_ASeededReportCountsFromWhenItWasReceived: STALENESS_THRESHOLD
+// is how long a vehicle stays in the feed after its last report. A report
+// seeded at startup was received before the restart, so it stays that long
+// from then: stamped with the restart's time, a vehicle silent since just
+// before a restart stayed in the feed for nearly two thresholds.
+func TestTracker_ASeededReportCountsFromWhenItWasReceived(t *testing.T) {
+	tracker := NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	received := time.Now().Add(-4 * time.Minute)
+	tracker.Update(&LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 47.6, Longitude: -122.3,
+		Timestamp: received.Unix(), ReceivedAt: received})
+	tracker.Update(&LocationReport{VehicleID: "bus-gone", TripID: "T2", Latitude: 47.6, Longitude: -122.3,
+		Timestamp: received.Unix(), ReceivedAt: time.Now().Add(-6 * time.Minute)})
+
+	active := tracker.ActiveVehicles()
+	require.Len(t, active, 1, "the vehicle received over a threshold ago is out of the feed")
+	assert.Equal(t, "bus-1", active[0].VehicleID)
+	assert.True(t, active[0].UpdatedAt.Equal(received), "counted from when it was received, not from the restart")
+}
+
+// TestTracker_ALiveReportCountsFromNow: a live report carries no receipt
+// time, and one from a clock ahead of the server's is taken as received now.
+func TestTracker_ALiveReportCountsFromNow(t *testing.T) {
+	tracker := NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	before := time.Now()
+	tracker.Update(&LocationReport{VehicleID: "bus-live", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: before.Unix()})
+	tracker.Update(&LocationReport{VehicleID: "bus-ahead", TripID: "T2", Latitude: 47.6, Longitude: -122.3,
+		Timestamp: before.Unix(), ReceivedAt: before.Add(time.Hour)})
+	after := time.Now()
+
+	active := tracker.ActiveVehicles()
+	require.Len(t, active, 2)
+	for _, v := range active {
+		assert.False(t, v.UpdatedAt.Before(before), v.VehicleID)
+		assert.False(t, v.UpdatedAt.After(after), v.VehicleID)
+	}
+}

@@ -331,6 +331,9 @@ func (s *Store) GetRecentLocations(ctx context.Context, cutoff time.Time) ([]*Lo
 		loc.Speed = nullableFloat(row.Speed)
 		loc.Accuracy = nullableFloat(row.Accuracy)
 		loc.OccupancyStatus = nullableText(row.OccupancyStatus)
+		if row.ReceivedAt.Valid {
+			loc.ReceivedAt = row.ReceivedAt.Time
+		}
 		locations = append(locations, loc)
 	}
 

@@ -327,6 +327,8 @@ func TestStore_GetRecentLocations(t *testing.T) {
 	require.Len(t, locs, 1, "should only return 1 active vehicle")
 	assert.Equal(t, "bus-fresh", locs[0].VehicleID)
 	assert.Equal(t, float64(3), locs[0].Latitude, "should return the most recent point for the vehicle")
+	assert.WithinDuration(t, now.Add(time.Minute), locs[0].ReceivedAt, time.Millisecond,
+		"the seed carries when the point was received, which the tracker counts staleness from")
 }
 
 func TestStore_SaveLocation_CheckConstraints(t *testing.T) {

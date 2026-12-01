@@ -237,6 +237,13 @@ func (t *Tracker) update(loc *LocationReport, place tripPlace) {
 		startTime, startTimeDate, frequencyBased = t.locator.run(loc)
 	}
 
+	// A report seeded at startup was received before the restart, and the
+	// vehicle stays in the feed a staleness threshold from then, not from now.
+	received := time.Now()
+	if !loc.ReceivedAt.IsZero() && loc.ReceivedAt.Before(received) {
+		received = loc.ReceivedAt
+	}
+
 	t.vehicles[loc.VehicleID] = &VehicleState{
 		VehicleID:    loc.VehicleID,
 		VehicleLabel: loc.VehicleLabel,
@@ -249,7 +256,7 @@ func (t *Tracker) update(loc *LocationReport, place tripPlace) {
 		Speed:        speed,
 		Accuracy:     accuracy,
 		Timestamp:    loc.Timestamp,
-		UpdatedAt:    time.Now(),
+		UpdatedAt:    received,
 		StopID:       place.stopID,
 		StopSequence: place.stopSequence,
 		StoppedAt:    place.stoppedAt,
