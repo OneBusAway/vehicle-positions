@@ -62,7 +62,7 @@
     <section class="card" aria-labelledby="may-drive">
       <div class="card-head"><h3 id="may-drive">Vehicles this driver may pick</h3><span class="sub">{{len .Assignments}} assigned</span></div>
       {{range .Assignments}}
-      <div class="line-row assigned">{{template "icon" "directions_bus"}}<span style="min-width:0"><span class="clip" style="font-weight:500">{{.Name}}</span><span class="muted" style="font-size:12px">{{.VehicleID}}</span></span>{{if not $.Shell.ReadOnly}}<form method="post" action="/admin/users/{{$.Form.ID}}/vehicles/{{.VehicleID}}/remove" data-confirm="Remove this vehicle?" data-confirm-text="The driver will no longer see {{.Name}} in the app." data-confirm-ok="Remove"><button class="btn btn-sm btn-plain" type="submit">Remove</button></form>{{end}}</div>
+      <div class="line-row assigned">{{template "icon" "directions_bus"}}<span style="min-width:0"><span class="clip" style="font-weight:500">{{.Name}}</span><span class="muted" style="font-size:12px">{{.VehicleID}}{{if .Deactivated}}, deactivated, so the app does not offer it{{end}}</span></span>{{if not $.Shell.ReadOnly}}<form method="post" action="/admin/users/{{$.Form.ID}}/vehicles/{{.VehicleID}}/remove" data-confirm="Remove this vehicle?" data-confirm-text="The driver will no longer see {{.Name}} in the app." data-confirm-ok="Remove"><button class="btn btn-sm btn-plain" type="submit">Remove</button></form>{{end}}</div>
       {{else}}
       <div class="line-row assigned"><span></span><span class="muted">No vehicles assigned. The driver has nothing to pick in the app.</span></div>
       {{end}}
