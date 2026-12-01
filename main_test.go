@@ -24,7 +24,7 @@ func TestGTFSSourceFromEnv(t *testing.T) {
 		{name: "empty", value: "", set: true, wantErr: true},
 		{name: "spaces only", value: "   ", set: true, wantErr: true},
 		{name: "tabs and newlines only", value: "\t\n", set: true, wantErr: true},
-		{name: "local path", value: "rider/testdata/fixture.zip", set: true},
+		{name: "local path", value: "internal/rider/testdata/fixture.zip", set: true},
 		{name: "URL", value: "https://agency.example.org/gtfs.zip", set: true},
 	}
 

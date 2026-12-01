@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // gtfsFeedCache keeps the last GTFS static zip that loaded cleanly, so the

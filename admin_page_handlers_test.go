@@ -21,7 +21,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // fakeUserFetcher is a minimal UserFetcher backed by an in-memory map, used by

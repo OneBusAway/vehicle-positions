@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // catalogNow is a Wednesday in the fixture's calendar, mid-morning Pacific.
@@ -22,7 +22,7 @@ var catalogNow = time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
 
 func testCatalog(t *testing.T) *gtfsCatalog {
 	t.Helper()
-	ix, err := rider.LoadIndex(context.Background(), "rider/testdata/fixture.zip", nil, catalogNow)
+	ix, err := rider.LoadIndex(context.Background(), "internal/rider/testdata/fixture.zip", nil, catalogNow)
 	require.NoError(t, err)
 	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 	c.now = func() time.Time { return catalogNow }
@@ -38,7 +38,7 @@ type fixtureMember struct{ name, body string }
 // it.
 func fixtureZipEdited(t *testing.T, edit func(name string, body []byte) []byte, added ...fixtureMember) []byte {
 	t.Helper()
-	zr, err := zip.OpenReader("rider/testdata/fixture.zip")
+	zr, err := zip.OpenReader("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	defer zr.Close()
 	var buf bytes.Buffer

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

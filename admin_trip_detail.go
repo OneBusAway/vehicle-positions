@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // defaultTrailColor is the trail's colour when the schedule gives the route

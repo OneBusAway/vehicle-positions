@@ -17,7 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // adminUIConfig holds the runtime knobs for the admin UI that vary by

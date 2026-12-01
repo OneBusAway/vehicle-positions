@@ -10,7 +10,7 @@ on:
       - go.mod
       - go.sum
       - migrations/**
-      - rider/testdata/**
+      - internal/rider/testdata/**
       - .github/workflows/gtfs-rt-validator.yml
   pull_request:
     branches: [main]
@@ -19,7 +19,7 @@ on:
       - go.mod
       - go.sum
       - migrations/**
-      - rider/testdata/**
+      - internal/rider/testdata/**
       - .github/workflows/gtfs-rt-validator.yml
 
 permissions:
@@ -84,7 +84,7 @@ jobs:
       # compares each snapshot with the one before it, so two feeds cannot
       # share a run, and combined/ is both feeds in one message, the only way
       # it runs its cross-feed rules (E047). gtfs.zip is the GTFS feed the
-      # test measured them against: rider/testdata/fixture.zip with a trip
+      # test measured them against: internal/rider/testdata/fixture.zip with a trip
       # timed around the time it ran.
       - name: Run the validator
         run: |

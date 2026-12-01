@@ -64,7 +64,7 @@ docker run -d --name vt-smoke-db -p 5433:5432 \
 export JWT_SECRET=$(openssl rand -hex 32)   # the server exits below 32 bytes
 export PORT=8081
 export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/vehicle_positions?sslmode=disable"
-export GTFS_STATIC_URL=rider/testdata/fixture.zip
+export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
 export STALENESS_THRESHOLD=5m
 export ADMIN_BOOTSTRAP_EMAIL=admin@test.com
 export ADMIN_BOOTSTRAP_PASSWORD=password123
@@ -449,7 +449,7 @@ minutes from now. Do this between 03:00 and 23:30 Pacific: the service day rolls
 over at 03:00, and the times below do not wrap past midnight.
 
 ```bash
-mkdir -p /tmp/vt-fixture && (cd /tmp/vt-fixture && unzip -o -q "$OLDPWD/rider/testdata/fixture.zip")
+mkdir -p /tmp/vt-fixture && (cd /tmp/vt-fixture && unzip -o -q "$OLDPWD/internal/rider/testdata/fixture.zip")
 read ST1 ST2 ST3 < <(python3 -c 'from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 t = datetime.now(ZoneInfo("America/Los_Angeles")).replace(second=0) + timedelta(minutes=15)
@@ -1133,7 +1133,7 @@ catalog (a build from before the schedule was required) can produce it.
 3. Put the fixture back and start the server again, then tap **Try again**:
 
    ```bash
-   export GTFS_STATIC_URL=rider/testdata/fixture.zip
+   export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
    go run . > /tmp/vt-server.log 2>&1 &
    ```
 

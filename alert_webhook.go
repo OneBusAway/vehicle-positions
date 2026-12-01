@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // The two events the webhook sends for each alert.

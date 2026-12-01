@@ -7,7 +7,6 @@ RUN go mod download
 COPY migrations ./migrations
 COPY internal ./internal
 COPY web ./web
-COPY rider ./rider
 COPY *.go ./
 ARG TARGETOS
 ARG TARGETARCH

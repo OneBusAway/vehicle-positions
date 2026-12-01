@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 const (
@@ -135,7 +135,7 @@ func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.I
 
 	// http.DefaultClient carries no timeout of its own, and that is intended:
 	// the trusted-feed poller applies its own per-request timeout (see
-	// rider/trusted.go).
+	// internal/rider/trusted.go).
 	trusted := rider.NewTrustedFeed(cfg.TrustedURLs, http.DefaultClient, cfg.TrustedMaxAge)
 	agg := rider.NewAggregator(cfg.Thresholds, index().Timezone())
 	svc := newRiderService(store, agg, index, trustedSources{feed: trusted, tracker: tracker}, jwtSecret, cfg.JWTTTL, trustProxy)

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // reportFixWindow is how close in time a fix must be, on each side, to the

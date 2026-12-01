@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +22,7 @@ var defaultScheduleLate = rider.DefaultThresholds().ScheduleLate
 func TestNewGTFSRuntime_LoadsIndex(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rt, err := newGTFSRuntime(ctx, "rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
+	rt, err := newGTFSRuntime(ctx, "internal/rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
 	require.NoError(t, err)
 	defer rt.Stop()
 	assert.Equal(t, 4, rt.Index().Stats().Trips, "the shapeless T4 is indexed too")
@@ -36,7 +36,7 @@ func TestNewGTFSRuntime_FailsWhenTheFeedIsMissing(t *testing.T) {
 }
 
 func TestNewGTFSRuntime_StopReturns(t *testing.T) {
-	rt, err := newGTFSRuntime(context.Background(), "rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
+	rt, err := newGTFSRuntime(context.Background(), "internal/rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
 	require.NoError(t, err)
 	done := make(chan struct{})
 	go func() { rt.Stop(); close(done) }()
@@ -68,14 +68,14 @@ func (c *fakeGTFSCache) SaveGTFSFeed(_ context.Context, source string, body []by
 
 func TestNewGTFSRuntime_CachesTheFeedItLoads(t *testing.T) {
 	cache := &fakeGTFSCache{}
-	rt, err := newGTFSRuntime(context.Background(), "rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, cache)
+	rt, err := newGTFSRuntime(context.Background(), "internal/rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, cache)
 	require.NoError(t, err)
 	defer rt.Stop()
 
-	want, err := os.ReadFile("rider/testdata/fixture.zip")
+	want, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	require.NotNil(t, cache.feed)
-	assert.Equal(t, "rider/testdata/fixture.zip", cache.feed.Source)
+	assert.Equal(t, "internal/rider/testdata/fixture.zip", cache.feed.Source)
 	assert.Equal(t, want, cache.feed.Body)
 }
 
@@ -88,7 +88,7 @@ func TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown(t *testing.T) {
 	}))
 	defer down.Close()
 	source := down.URL + "/gtfs.zip"
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	cachedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
@@ -105,7 +105,7 @@ func TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown(t *testing.T) {
 // started on the cached copy asks for the feed again at the short wait, not a
 // whole refresh interval later, and goes back to the long one once it loads.
 func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	var up atomic.Bool
 	var asked atomic.Int32
@@ -141,7 +141,7 @@ func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
 }
 
 func TestNewGTFSRuntime_IgnoresCacheOfAnotherSource(t *testing.T) {
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: "https://old.example/gtfs.zip", Body: body}}
 
@@ -153,7 +153,7 @@ func TestNewGTFSRuntime_IgnoresCacheOfAnotherSource(t *testing.T) {
 // An agency that has just been given a new key has a cached copy of the same
 // feed under its old one, and neither key belongs in the startup log.
 func TestNewGTFSRuntime_IgnoresCacheOfAnotherKey(t *testing.T) {
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	down := httptest.NewServer(http.NotFoundHandler())
 	defer down.Close()
@@ -175,7 +175,7 @@ func TestNewGTFSRuntime_IgnoresCacheOfAnotherKey(t *testing.T) {
 // The schedule is logged by the address it is shown by, whether it loads or
 // the server starts on the cached copy.
 func TestNewGTFSRuntime_LogLeavesOutCredentials(t *testing.T) {
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	var down atomic.Bool
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +216,7 @@ func TestNewGTFSRuntime_FailsWithNoCachedCopy(t *testing.T) {
 // to 25:20, so at 04:00 on a Saturday Friday's run is 2 h 40 min past its last
 // stop: too late for the default 90 minutes, and Friday's still with 3 hours.
 func TestNewGTFSRuntime_IndexFollowsScheduleLate(t *testing.T) {
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -232,7 +232,7 @@ func TestNewGTFSRuntime_IndexFollowsScheduleLate(t *testing.T) {
 			{3 * time.Hour, "20260911"},
 		} {
 			t.Run(from+" with "+tc.late.String(), func(t *testing.T) {
-				source, cache := "rider/testdata/fixture.zip", gtfsFeedCache(nil)
+				source, cache := "internal/rider/testdata/fixture.zip", gtfsFeedCache(nil)
 				if from == "cached" {
 					source = down.URL + "/gtfs.zip"
 					cache = &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}}
@@ -267,7 +267,7 @@ func zipWithoutStopTimes(t *testing.T) []byte {
 // feed with no usable trip keeps the schedule in force and leaves the cached
 // copy alone, so a later outage still falls back on a good one.
 func TestNewGTFSRuntime_RefusesFeedWithNoUsableTrips(t *testing.T) {
-	good, err := os.ReadFile("rider/testdata/fixture.zip")
+	good, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	var empty atomic.Bool
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

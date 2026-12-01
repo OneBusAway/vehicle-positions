@@ -18,7 +18,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // metricsTokenMinLength is the shortest METRICS_TOKEN accepted, the same floor

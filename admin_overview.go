@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // overviewReportTTL is how long the Overview keeps today's service report.

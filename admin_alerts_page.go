@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // alertsPageRefresh is how often, in seconds, the Alerts page reloads itself.

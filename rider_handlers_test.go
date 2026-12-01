@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // fakeRiderStore is an in-memory riderStore for handler tests.
@@ -224,7 +224,7 @@ type riderTestEnv struct {
 
 func loadFixtureIndex(t *testing.T) *rider.Index {
 	t.Helper()
-	ix, err := rider.LoadIndex(t.Context(), "rider/testdata/fixture.zip", nil, time.Now())
+	ix, err := rider.LoadIndex(t.Context(), "internal/rider/testdata/fixture.zip", nil, time.Now())
 	require.NoError(t, err)
 	return ix
 }

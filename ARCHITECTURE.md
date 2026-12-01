@@ -547,19 +547,19 @@ spec is
 
 ### 8.1 Components
 
-The verification engine lives in its own package, `rider/`, which imports no
+The verification engine lives in its own package, `internal/rider/`, which imports no
 HTTP handler and no database driver: it is a pure function of a GTFS schedule
 and a stream of points. `package main` owns everything that touches the network
 or the database.
 
 | Piece | Where | Responsibility |
 |---|---|---|
-| `rider.Index` | `rider/index.go` | Immutable snapshot of a GTFS static feed: trips, stop times, shapes, timezone, service-day calendar. |
-| `rider.ShapeGeom` | `rider/shape.go` | Projects a fix onto a route shape (local-minimum aware, so loops behave), and interpolates position and bearing back off it. |
-| `rider.Verify` | `rider/verify.go` | Pure verdict for one point: `Ignored`, `OffRoute`, `Implausible`, `OffSchedule` or `Matched`, plus its corroboration against a trusted feed. |
-| `rider.Session` | `rider/session.go` | One ride's state machine (`Pending → Verified`, or `Rejected`) and its running counts. |
-| `rider.Aggregator` | `rider/aggregator.go` | The registry of live rides. Owns every session, serialises access to them, and turns the live ones into one estimate per trip. |
-| `rider.Refresher` / `rider.TrustedFeed` | `rider/loader.go`, `rider/trusted.go` | Reload the schedule on a timer; poll the agency's own GTFS-RT VehiclePositions feeds conditionally. |
+| `rider.Index` | `internal/rider/index.go` | Immutable snapshot of a GTFS static feed: trips, stop times, shapes, timezone, service-day calendar. |
+| `rider.ShapeGeom` | `internal/rider/shape.go` | Projects a fix onto a route shape (local-minimum aware, so loops behave), and interpolates position and bearing back off it. |
+| `rider.Verify` | `internal/rider/verify.go` | Pure verdict for one point: `Ignored`, `OffRoute`, `Implausible`, `OffSchedule` or `Matched`, plus its corroboration against a trusted feed. |
+| `rider.Session` | `internal/rider/session.go` | One ride's state machine (`Pending → Verified`, or `Rejected`) and its running counts. |
+| `rider.Aggregator` | `internal/rider/aggregator.go` | The registry of live rides. Owns every session, serialises access to them, and turns the live ones into one estimate per trip. |
+| `rider.Refresher` / `rider.TrustedFeed` | `internal/rider/loader.go`, `internal/rider/trusted.go` | Reload the schedule on a timer; poll the agency's own GTFS-RT VehiclePositions feeds conditionally. |
 | `riderService` | `rider_handlers.go` | The HTTP surface: registration, ride lifecycle, position batches, trip status. |
 | `riderRuntime` | `rider_wiring.go` | Configuration, startup and the background tickers. |
 | `Store` rider methods | `rider_store.go` | `riders`, `rides` and `ride_points` persistence, including the reputation update. |
@@ -674,7 +674,7 @@ numbers.
 stream (from the rider SDK's `CoreLocationSource`), adherence, and a throttled
 `LocationReporter` that honours the server's one-report-per-5-s limit. The
 engine (`ShapeGeometry`, `ScheduleInterpolator`, `AdherenceEvaluator`) is a
-port of `rider/shape.go` and `rider.ScheduledOffsetAt`, judged with the
+port of `internal/rider/shape.go` and `rider.ScheduledOffsetAt`, judged with the
 thresholds `GET /api/v1/gtfs/trips/{id}` returns. `Map/RouteMapViewController`
 draws the trip for both the phone and the CarPlay window; `CarPlay/` holds the
 scene delegate, a controller that observes `TripSession`, and pure template

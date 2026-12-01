@@ -5,7 +5,7 @@ import java.time.Instant
 
 /**
  * Where the schedule says a vehicle should be: a port of the server's `rider.ScheduledOffsetAt`
- * (`rider/index.go`) on absolute times, by way of `ScheduleInterpolator.swift`. The scheduled time
+ * (`internal/rider/index.go`) on absolute times, by way of `ScheduleInterpolator.swift`. The scheduled time
  * at an along-shape distance is interpolated between the bracketing stops' departure and arrival,
  * and clamped to the first stop's arrival before it and the last stop's arrival after it.
  */

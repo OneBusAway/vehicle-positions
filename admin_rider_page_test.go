@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // newRiderPageMux serves the admin UI with source as the rider service,
@@ -160,7 +160,7 @@ func TestRiderPage_OnWithNoRides(t *testing.T) {
 	assert.Contains(t, body, "Rider mode is on")
 
 	schedule := riderPageSection(t, body, "rider-schedule")
-	assert.Contains(t, schedule, "rider/testdata/fixture.zip")
+	assert.Contains(t, schedule, "internal/rider/testdata/fixture.zip")
 	zone := time.Now().In(env.index.Timezone()).Format("MST")
 	assert.Contains(t, schedule, zone+", just now", "loaded, on the agency's clock")
 	assert.Contains(t, schedule, `<dt>Trips</dt><dd>4</dd>`, "the schedule's trips")

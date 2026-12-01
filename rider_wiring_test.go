@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // riderEnvKeys is every environment variable riderConfigFromEnv reads. The
@@ -82,7 +82,7 @@ func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	gt, err := newGTFSRuntime(ctx, "rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
+	gt, err := newGTFSRuntime(ctx, "internal/rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
 	require.NoError(t, err)
 	defer gt.Stop()
 
@@ -187,7 +187,7 @@ func TestReapedRideIsRetriedWhenTheStoreFails(t *testing.T) {
 }
 
 func TestMain_GTFSFixtureExists(t *testing.T) {
-	_, err := os.Stat("rider/testdata/fixture.zip")
+	_, err := os.Stat("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 }
 

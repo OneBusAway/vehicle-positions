@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // testMetricsToken is METRICS_TOKEN for the tests that switch /metrics on.
@@ -130,7 +130,7 @@ func parseMetrics(t *testing.T, body string) parsedMetrics {
 // check the source never reaches the output.
 func fixtureCatalog(t *testing.T, source string, loadedAt time.Time) (*gtfsCatalog, *rider.Index) {
 	t.Helper()
-	body, err := os.ReadFile("rider/testdata/fixture.zip")
+	body, err := os.ReadFile("internal/rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	ix, err := rider.IndexFromBytes(body, source, loadedAt)
 	require.NoError(t, err)
@@ -363,7 +363,7 @@ func TestMetrics_Output(t *testing.T) {
 	clock.advance(time.Minute)
 
 	loadedAt := time.Date(2026, 11, 14, 4, 0, 0, 0, time.UTC)
-	catalog, ix := fixtureCatalog(t, "rider/testdata/fixture.zip", loadedAt)
+	catalog, ix := fixtureCatalog(t, "internal/rider/testdata/fixture.zip", loadedAt)
 
 	now := time.Now()
 	trips := &fakeTripLister{}

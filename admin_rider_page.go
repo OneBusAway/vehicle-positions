@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // riderPageSource is what the Rider mode page reads from the rider service:
