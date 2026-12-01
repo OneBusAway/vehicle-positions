@@ -42,6 +42,10 @@ var ErrUserNotFound = errors.New("user not found")
 var ErrDuplicateEmail = errors.New("email already exists")
 var ErrUserHasTrips = errors.New("user has trips")
 
+// ErrLastActiveAdmin is returned for a delete that would leave no active
+// admin, and so nobody who can sign in to the admin site.
+var ErrLastActiveAdmin = errors.New("last active admin")
+
 type UserLister interface {
 	ListUsers(ctx context.Context) ([]UserResponse, error)
 }
@@ -333,7 +337,8 @@ func updateUser(ctx context.Context, q *db.Queries, now func() time.Time, id int
 }
 
 // DeleteUser removes a user from the database by ID. It returns
-// ErrUserHasTrips when the user still owns trips (FK violation), and
+// ErrUserHasTrips when the user still owns trips (FK violation),
+// ErrLastActiveAdmin when the user is the only active admin, and
 // ErrUserNotFound when no matching row exists.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	return s.inTx(ctx, func(q *db.Queries) error {
@@ -343,6 +348,18 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 		}
 		if err != nil {
 			return fmt.Errorf("delete user: %w", err)
+		}
+		// The update refuses to deactivate or demote the last active admin,
+		// and a delete would do the same harm with no account left to put
+		// right. The row is locked, so the account counted is the one deleted.
+		if old.Role == roleAdmin && old.Active {
+			admins, err := q.CountActiveUsersByRole(ctx, roleAdmin)
+			if err != nil {
+				return fmt.Errorf("delete user: %w", err)
+			}
+			if admins <= 1 {
+				return ErrLastActiveAdmin
+			}
 		}
 		if _, err := q.DeleteUser(ctx, id); err != nil {
 			if isFKViolation(err) {

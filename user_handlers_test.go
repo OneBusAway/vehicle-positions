@@ -964,6 +964,19 @@ func TestHandleDeleteUser_UserHasTrips(t *testing.T) {
 	assert.Equal(t, "cannot delete a user who has trips; deactivate the user instead", decodeErrorResponse(t, w))
 }
 
+// TestHandleDeleteUser_LastActiveAdmin: the delete is refused as the update
+// refuses to deactivate or demote that account, with the same status.
+func TestHandleDeleteUser_LastActiveAdmin(t *testing.T) {
+	handler := handleDeleteUser(&mockUserDeleter{err: ErrLastActiveAdmin})
+	req := httptest.NewRequest("DELETE", "/api/v1/admin/users/1", nil)
+	req.SetPathValue("id", "1")
+	w := httptest.NewRecorder()
+	handler(w, req)
+
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	assert.Equal(t, "cannot delete the last active admin", decodeErrorResponse(t, w))
+}
+
 // TestHandleListUsers_FilterParams is the validation table for the search and
 // role filters. Every case asserts the filter the handler handed the store,
 // or the exact error message, so a case can't pass for the wrong reason. The
