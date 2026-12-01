@@ -32,7 +32,7 @@ const readOnTimeTile = `(() => {
 // to change to the other when the day does: it is left open on a dispatcher's
 // screen for hours, and across 03:00, when the share goes back to none.
 //
-// It needs CHROME_BIN (see openBrowser) and is skipped without it.
+// It runs only with VP_BROWSER_TESTS=1 (see openBrowser).
 func TestOverview_InABrowser(t *testing.T) {
 	b := openBrowser(t)
 
