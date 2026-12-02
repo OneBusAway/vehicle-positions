@@ -1028,6 +1028,9 @@
     .page-map { inset: 56px 0 64px 0; }
     .map-chips { right: 16px; max-width: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
     .map-list, .map-detail { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 62%; border-radius: 24px; }
+    /* On a short screen an open sheet reaches up past the map's buttons, and its Close button is where they are:
+       the sheet goes over them. */
+    .map-list, .map-detail { z-index: 501; }
     .map-ctl { bottom: auto; top: 64px; right: 12px; }
     .line-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px 16px; }
     .tile { min-height: 112px; padding: 12px 14px; }
