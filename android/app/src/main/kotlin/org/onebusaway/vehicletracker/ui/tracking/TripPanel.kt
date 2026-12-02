@@ -418,7 +418,8 @@ private fun StopList(
             when (row) {
                 is StopRow.Stop -> StopListRow(
                     name = row.stop.name,
-                    time = formatClock(row.stop.arrivalAt, geometry.timezone, LocalLocale.current.platformLocale),
+                    time = stopRowTime(row.stop, geometry)
+                        ?.let { formatClock(it, geometry.timezone, LocalLocale.current.platformLocale) }.orEmpty(),
                     kind = row.kind,
                     strip = strip,
                 )
