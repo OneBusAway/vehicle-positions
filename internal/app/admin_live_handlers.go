@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -36,7 +37,7 @@ type liveVehicleEntry struct {
 	RouteID    *string  `json:"route_id"`
 	DriverName *string  `json:"driver_name"`
 	// StopID, StopSequence and CurrentStatus are the stop the feed names for
-	// the vehicle (stopStatus), all null when its latest report named none.
+	// the vehicle (feeds.StopStatus), all null when its latest report named none.
 	StopID        *string `json:"stop_id"`
 	StopSequence  *int    `json:"stop_sequence"`
 	CurrentStatus *string `json:"current_status"`
@@ -94,7 +95,7 @@ func handleLiveVehicles(tracker *tracking.Tracker, vehicles VehicleManager, trip
 				UpdatedAt:  state.UpdatedAt.UTC().Format(time.RFC3339),
 			}
 
-			if status, ok := stopStatus(state); ok {
+			if status, ok := feeds.StopStatus(state); ok {
 				stopID, sequence, name := state.StopID, state.StopSequence, status.String()
 				entry.StopID, entry.StopSequence, entry.CurrentStatus = &stopID, &sequence, &name
 			}

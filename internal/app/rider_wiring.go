@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -273,7 +274,7 @@ func (riderOff) RiderStatus(context.Context) (riderStatusResponse, error) {
 // riderOrOff is the rider service, or the null object when rider mode is off.
 // It exists because passing a nil *riderService straight through would hand a
 // handler a non-nil interface holding a nil pointer.
-func riderOrOff(svc *riderService) (estimateSource, riderStatusProvider) {
+func riderOrOff(svc *riderService) (feeds.EstimateSource, riderStatusProvider) {
 	if svc == nil {
 		return riderOff{}, riderOff{}
 	}

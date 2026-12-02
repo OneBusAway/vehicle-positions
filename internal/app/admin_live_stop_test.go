@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -105,7 +106,7 @@ func TestHandleLiveVehicles_Stop(t *testing.T) {
 func TestHandleLiveVehicles_StopAgreesWithFeed(t *testing.T) {
 	tracker := liveStopTracker(t)
 	entries := liveEntries(t, tracker)
-	feed := buildFeed(tracker.ActiveVehicles(), nil)
+	feed := feeds.BuildFeed(tracker.ActiveVehicles(), nil)
 	require.Len(t, feed.Entity, len(entries))
 
 	for _, e := range feed.Entity {

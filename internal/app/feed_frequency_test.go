@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
-	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
@@ -22,7 +22,7 @@ import (
 // trip in the feed tracker publishes, "unset" where it has none.
 func feedScheduleRelationships(t *testing.T, tracker *tracking.Tracker) map[string]string {
 	t.Helper()
-	w := getFeed(handleGetFeed(tracker, riderOff{}), "")
+	w := getFeed(feeds.HandleGetFeed(tracker, riderOff{}), "")
 	require.Equal(t, http.StatusOK, w.Code)
 	var feed gtfsrt.FeedMessage
 	require.NoError(t, proto.Unmarshal(w.Body.Bytes(), &feed))
@@ -68,12 +68,4 @@ func TestFeed_SeededFrequencyBasedTripIsUnscheduled(t *testing.T) {
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()})
 
 	assert.Equal(t, map[string]string{"bus-1": "UNSCHEDULED"}, feedScheduleRelationships(t, tracker))
-}
-
-func TestBuildFeed_FrequencyBasedRiderEstimateIsUnscheduled(t *testing.T) {
-	est := sampleEstimate()
-	est.FrequencyBased = true
-	feed := buildFeed(nil, []rider.TripEstimate{est})
-	require.Len(t, feed.Entity, 1)
-	assert.Equal(t, gtfsrt.TripDescriptor_UNSCHEDULED.Enum(), feed.Entity[0].GetVehicle().GetTrip().ScheduleRelationship)
 }

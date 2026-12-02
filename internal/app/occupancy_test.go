@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
+	"github.com/OneBusAway/vehicle-positions/internal/feeds/feedstest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -132,7 +134,7 @@ func TestOccupancyStatus_FeedFollowsLatestReport(t *testing.T) {
 	limiter := NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
 	post := handlePostLocation(&mockStore{}, tracker, limiter)
-	feed := handleGetFeed(tracker, riderOff{})
+	feed := feeds.HandleGetFeed(tracker, riderOff{})
 
 	report := func(body string) {
 		t.Helper()
@@ -165,7 +167,7 @@ func TestOccupancyStatus_FeedFollowsLatestReport(t *testing.T) {
 
 func TestBuildFeed_OccupancyStatus(t *testing.T) {
 	now := time.Now().Unix()
-	est := sampleEstimate()
+	est := feedstest.SampleEstimate()
 	// Every driver is on the rider estimate's trip, so the rider entity sits
 	// beside vehicles that do carry a value.
 	vehicles := []*tracking.VehicleState{
@@ -178,8 +180,8 @@ func TestBuildFeed_OccupancyStatus(t *testing.T) {
 		})
 	}
 
-	feed := buildFeed(vehicles, []rider.TripEstimate{est})
-	assert.Empty(t, validateFeedCompliance(t, feed))
+	feed := feeds.BuildFeed(vehicles, []rider.TripEstimate{est})
+	assert.Empty(t, feedstest.ValidateFeedCompliance(t, feed))
 
 	byID := make(map[string]*gtfsrt.VehiclePosition)
 	for _, e := range feed.Entity {
@@ -192,7 +194,7 @@ func TestBuildFeed_OccupancyStatus(t *testing.T) {
 		assert.Equal(t, name, vp.GetOccupancyStatus().String())
 	}
 	assert.Nil(t, byID["unsaid"].OccupancyStatus, "a vehicle whose latest report did not say publishes none")
-	riderVP := byID[riderEntityID(est)]
+	riderVP := byID[feeds.RiderEntityID(est)]
 	require.NotNil(t, riderVP)
 	assert.Nil(t, riderVP.OccupancyStatus, "a rider-reported vehicle never carries one, even on a trip whose driver said")
 }

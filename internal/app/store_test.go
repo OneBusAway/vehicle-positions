@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -496,7 +497,7 @@ func TestStore_GetRecentLocations_ReturnsDriverID(t *testing.T) {
 	assert.Equal(t, "77", locs[0].DriverID, "driver_id must round-trip through save and GetRecentLocations")
 }
 
-// The tracker is seeded from GetRecentLocations at startup, and buildFeed turns
+// The tracker is seeded from GetRecentLocations at startup, and feeds.BuildFeed turns
 // what it holds into a TripDescriptor, so a field that does not survive this
 // round trip is a field the feed stops publishing after a restart.
 func TestStore_GetRecentLocations_ReturnsTripContext(t *testing.T) {
@@ -561,14 +562,14 @@ func TestStore_GetRecentLocations_ReturnsVehicleLabel(t *testing.T) {
 		tracker.Update(loc)
 	}
 	published := make(map[string]*string)
-	for _, e := range buildFeed(tracker.ActiveVehicles(), nil).Entity {
+	for _, e := range feeds.BuildFeed(tracker.ActiveVehicles(), nil).Entity {
 		published[e.GetId()] = e.Vehicle.Vehicle.Label
 	}
 	assert.Equal(t, map[string]*string{"bus-labelled": proto.String("Bus 42"), "bus-unlabelled": nil}, published)
 }
 
 // A driver who knows only the route is the case that degrades worst: route_id is
-// the only thing a consumer can match on, and losing it leaves buildFeed with
+// the only thing a consumer can match on, and losing it leaves feeds.BuildFeed with
 // nothing to put in a TripDescriptor at all.
 func TestStore_GetRecentLocations_ReturnsRouteOnlyTripContext(t *testing.T) {
 	store := newTestStore(t)
@@ -596,8 +597,8 @@ func TestStore_GetRecentLocations_ReturnsRouteOnlyTripContext(t *testing.T) {
 	require.Empty(t, locs[0].TripID)
 
 	// The seeded report must still produce a TripDescriptor, which is what
-	// buildFeed omits when both trip_id and route_id are empty.
-	feed := buildFeed([]*tracking.VehicleState{{
+	// feeds.BuildFeed omits when both trip_id and route_id are empty.
+	feed := feeds.BuildFeed([]*tracking.VehicleState{{
 		VehicleID: locs[0].VehicleID,
 		TripID:    locs[0].TripID,
 		RouteID:   locs[0].RouteID,
