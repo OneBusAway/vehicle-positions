@@ -16,3 +16,14 @@ func TestAdminGateAllows(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleLists_AreCopies(t *testing.T) {
+	staff := StaffRoles()
+	staff[0] = RoleRider
+	assert.Equal(t, []string{RoleDriver, RoleAdmin, RoleViewer}, StaffRoles())
+	assert.False(t, ValidUserRole(RoleRider), "changing a returned list changed who is staff")
+
+	driver := DriverAPIRoles()
+	driver[0] = RoleViewer
+	assert.Equal(t, []string{RoleDriver, RoleAdmin}, DriverAPIRoles())
+}
