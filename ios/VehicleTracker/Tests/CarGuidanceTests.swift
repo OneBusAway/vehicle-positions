@@ -1,0 +1,30 @@
+import Foundation
+import Testing
+@testable import VehicleTracker
+
+/// When the car starts turn-by-turn guidance for a trip.
+@Suite struct CarGuidanceTests {
+    let active = ActiveTrip(serverTripID: 7, vehicle: Vehicle(id: "4317", label: "Bus 4317"), trip: TripFixtures.t1,
+                            startedAt: TripFixtures.at(8, 0), driverEmail: "d@test.com")
+
+    @Test func aRunningTripStartsGuidanceOnce() {
+        #expect(CarGuidance.starts(phase: .active(active), navigatingTripID: nil, suspendedTripID: nil))
+        #expect(!CarGuidance.starts(phase: .active(active), navigatingTripID: active.trip.id, suspendedTripID: nil))
+    }
+
+    @Test func aDifferentRunStartsItAfresh() {
+        #expect(CarGuidance.starts(phase: .active(active), navigatingTripID: "the run before", suspendedTripID: nil))
+    }
+
+    /// The car's own navigation took over: the driver gets guidance back
+    /// with the Guidance button, not by itself.
+    @Test func aTripWhoseGuidanceWasGivenUpDoesNotStartIt() {
+        #expect(!CarGuidance.starts(phase: .active(active), navigatingTripID: nil, suspendedTripID: active.trip.id))
+    }
+
+    @Test func noTripOrAPausedOneStartsNone() {
+        for phase: TripSession.Phase in [.signedOut, .idle, .starting, .paused(active)] {
+            #expect(!CarGuidance.starts(phase: phase, navigatingTripID: nil, suspendedTripID: nil), "\(phase)")
+        }
+    }
+}

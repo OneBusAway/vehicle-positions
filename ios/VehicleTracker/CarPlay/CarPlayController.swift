@@ -182,7 +182,9 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
         let suspended = guidanceSuspendedForTripID == active.trip.id
         if !suspended {
             guidanceSuspendedForTripID = nil
-            if navigationTripID != active.trip.id { startGuidance(active) }
+        }
+        if CarGuidance.starts(phase: session.phase, navigatingTripID: navigationTripID, suspendedTripID: guidanceSuspendedForTripID) {
+            startGuidance(active)
         }
         updateGuidance(active, session.latest, answer: status.card.answer)
         updateOffRouteAlert(session.latest)
