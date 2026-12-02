@@ -20,6 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // textServer is the whole server on a real database, with an admin's and a
@@ -53,7 +54,7 @@ func newTextServer(t *testing.T) *textServer {
 	_, err = store.CreateAssignment(asTestAdmin(), s.driverID, "aud-v")
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	reportLimiter := NewVehicleRateLimiter()
 	t.Cleanup(reportLimiter.Stop)

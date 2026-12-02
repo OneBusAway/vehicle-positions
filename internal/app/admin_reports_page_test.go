@@ -24,6 +24,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -797,7 +798,7 @@ func TestReportsPage_MatchesJSONAndCSV(t *testing.T) {
 // reporter.
 func newReportsHandler(t *testing.T, r *serviceReporter) http.Handler {
 	t.Helper()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

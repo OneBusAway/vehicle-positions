@@ -16,12 +16,13 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
-func handlePostLocation(store model.LocationStore, tracker *Tracker, rl *VehicleRateLimiter) http.HandlerFunc {
+func handlePostLocation(store model.LocationStore, tracker *tracking.Tracker, rl *VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -118,10 +119,10 @@ type estimateSource interface {
 	Estimates(now time.Time) []rider.TripEstimate
 }
 
-func handleGetFeed(tracker *Tracker, estimates estimateSource) http.HandlerFunc {
+func handleGetFeed(tracker *tracking.Tracker, estimates estimateSource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var (
-			vehicles []*VehicleState
+			vehicles []*tracking.VehicleState
 			ests     []rider.TripEstimate
 		)
 		// source selects which half of the feed to publish; an unrecognised
@@ -192,7 +193,7 @@ func newFeedClock(now time.Time) *feedClock {
 // vehicleTimestamp is the timestamp a feed publishes for a driver vehicle:
 // its latest report's, capped at limit. ok is false, and the vehicle is left
 // out, when that timestamp is not positive.
-func (c *feedClock) vehicleTimestamp(v *VehicleState) (ts uint64, ok bool) {
+func (c *feedClock) vehicleTimestamp(v *tracking.VehicleState) (ts uint64, ok bool) {
 	if v.Timestamp <= 0 {
 		slog.Warn("skipping vehicle with non-positive timestamp", "vehicle_id", v.VehicleID, "timestamp", v.Timestamp)
 		return 0, false
@@ -220,7 +221,7 @@ func (c *feedClock) message(entities []*gtfsrt.FeedEntity) *gtfsrt.FeedMessage {
 	}
 }
 
-func buildFeed(vehicles []*VehicleState, estimates []rider.TripEstimate) *gtfsrt.FeedMessage {
+func buildFeed(vehicles []*tracking.VehicleState, estimates []rider.TripEstimate) *gtfsrt.FeedMessage {
 	clock := newFeedClock(time.Now())
 
 	var entities []*gtfsrt.FeedEntity
@@ -283,7 +284,7 @@ func buildFeed(vehicles []*VehicleState, estimates []rider.TripEstimate) *gtfsrt
 // latest report named neither a trip nor a route. Both feeds describe the
 // vehicle's trip with it, so a consumer pairing a trip update with a position
 // finds the same trip in each.
-func driverTrip(v *VehicleState) *gtfsrt.TripDescriptor {
+func driverTrip(v *tracking.VehicleState) *gtfsrt.TripDescriptor {
 	if v.TripID == "" && v.RouteID == "" {
 		return nil
 	}
@@ -313,7 +314,7 @@ func driverTrip(v *VehicleState) *gtfsrt.TripDescriptor {
 // user-visible name a rider matches against the vehicle in front of them, so a
 // vehicle the admin has not labelled leaves it unset rather than publishing an
 // empty name or repeating the id.
-func vehicleDescriptor(v *VehicleState) *gtfsrt.VehicleDescriptor {
+func vehicleDescriptor(v *tracking.VehicleState) *gtfsrt.VehicleDescriptor {
 	d := &gtfsrt.VehicleDescriptor{Id: proto.String(v.VehicleID)}
 	if label := strings.TrimSpace(v.VehicleLabel); label != "" {
 		d.Label = proto.String(label)
@@ -334,7 +335,7 @@ func scheduleRelationship(frequencyBased bool) *gtfsrt.TripDescriptor_ScheduleRe
 // stopStatus is the current_status of a driver vehicle at its stop: STOPPED_AT
 // or IN_TRANSIT_TO, and false when its latest report named no stop. The feed
 // and the admin live view both read it, so they cannot disagree.
-func stopStatus(v *VehicleState) (gtfsrt.VehiclePosition_VehicleStopStatus, bool) {
+func stopStatus(v *tracking.VehicleState) (gtfsrt.VehiclePosition_VehicleStopStatus, bool) {
 	switch {
 	case v.StopID == "":
 		return 0, false
@@ -439,7 +440,7 @@ func handleReadiness(checker HealthChecker) http.HandlerFunc {
 	}
 }
 
-func handleAdminStatus(tracker *Tracker, startTime time.Time) http.HandlerFunc {
+func handleAdminStatus(tracker *tracking.Tracker, startTime time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ts := tracker.Status()
 		httpx.WriteJSON(w, http.StatusOK, adminStatusResponse{

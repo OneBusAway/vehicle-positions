@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ import (
 // has no name there at all.
 
 func TestHandleLiveVehicles_NoLabelGoesByItsID(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-7", Latitude: -1.29, Longitude: 36.82, Timestamp: 1752566400})
 	tracker.Update(&model.LocationReport{VehicleID: "bus-8", Latitude: -1.28, Longitude: 36.81, Timestamp: 1752566400})

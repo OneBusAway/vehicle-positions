@@ -11,6 +11,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 func TestReportSettings_Verdict(t *testing.T) {
@@ -169,7 +170,7 @@ func TestEvaluateRuns_OutAndBackKeepsTheReturnLeg(t *testing.T) {
 	require.NotZero(t, returning, "the fixture's return leg must be nearer the outbound leg, or this test proves nothing")
 
 	fixes := placeFixes(ob, points, testReportSettings.maxShapeDistance)
-	assert.Greater(t, fixes[len(fixes)-1].along, ob.StopTimes[4].AlongShape-stoppedAtDistance)
+	assert.Greater(t, fixes[len(fixes)-1].along, ob.StopTimes[4].AlongShape-tracking.StoppedAtDistance)
 }
 
 func TestEvaluateRuns_Timepoints(t *testing.T) {
@@ -271,7 +272,7 @@ func TestEvaluateRuns_NoPoints(t *testing.T) {
 	assert.Equal(t, runEvaluation{counts: stopCounts{unknown: 3}}, got)
 }
 
-// TestEvaluateRuns_ShapeDrawnThroughStops: tripLocator does not place a
+// TestEvaluateRuns_ShapeDrawnThroughStops: tracking.TripLocator does not place a
 // vehicle on a shape drawn through the stops, and neither does the report, so
 // a run of T4 driven exactly along that shape is unknown everywhere.
 func TestEvaluateRuns_ShapeDrawnThroughStops(t *testing.T) {

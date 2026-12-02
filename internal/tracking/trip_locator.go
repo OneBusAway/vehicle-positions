@@ -1,4 +1,4 @@
-package app
+package tracking
 
 import (
 	"math"
@@ -8,7 +8,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
-// stoppedAtDistance is how far along the shape, either side of a stop, a
+// StoppedAtDistance is how far along the shape, either side of a stop, a
 // driver vehicle may be for the feed to say it is STOPPED_AT the stop rather
 // than IN_TRANSIT_TO it. None of the rider thresholds measures this: their
 // distances say how far a point may be from the route, from its last match or
@@ -18,21 +18,24 @@ import (
 // where two stops are closer than that, the earlier one wins. It counts behind
 // the stop as well as ahead because a bus standing at a stop reports fixes on
 // both sides of it.
-const stoppedAtDistance = 30.0
+const StoppedAtDistance = 30.0
 
-// tripLocator places a driver vehicle on its GTFS trip with the rider engine's
+// TripLocator places a driver vehicle on its GTFS trip with the rider engine's
 // projection: how far along the trip's shape it is, and the stop it is at or
-// heading to. It reads the schedule through a function, as gtfsCatalog does,
-// so a refreshed schedule is the one it places vehicles on.
-type tripLocator struct {
+// heading to. It reads the schedule through a function, as internal/app's
+// gtfsCatalog does, so a refreshed schedule is the one it places vehicles on.
+type TripLocator struct {
 	index func() *rider.Index
 	// maxShapeDistance is the rider engine's off-route distance
 	// (RIDER_MAX_SHAPE_DISTANCE), the one the catalog hands the driver apps.
 	maxShapeDistance float64
 }
 
-func newTripLocator(index func() *rider.Index, maxShapeDistance float64) *tripLocator {
-	return &tripLocator{index: index, maxShapeDistance: maxShapeDistance}
+// NewTripLocator returns a TripLocator that reads the schedule from index and
+// takes a report farther than maxShapeDistance metres from its trip's shape as
+// off the route.
+func NewTripLocator(index func() *rider.Index, maxShapeDistance float64) *TripLocator {
+	return &TripLocator{index: index, maxShapeDistance: maxShapeDistance}
 }
 
 // tripPlace is where a report put its vehicle on its trip.
@@ -70,7 +73,7 @@ type tripPlace struct {
 // (scheduleDeviation), against the run runDayStart finds, and when that run is
 // due at the stop. An unplaced one says nothing: a vehicle off its route is
 // not early or late on it.
-func (l *tripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace {
+func (l *TripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace {
 	unplaced := tripPlace{alongShape: hint}
 	ix := l.index()
 	if ix == nil {
@@ -95,12 +98,12 @@ func (l *tripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace
 
 	place := tripPlace{alongShape: &proj.AlongShape}
 	along := stopSearchPosition(trip.Shape, pos, proj.AlongShape)
-	// Looking from stoppedAtDistance back keeps a stop the vehicle has pulled
+	// Looking from StoppedAtDistance back keeps a stop the vehicle has pulled
 	// up just past as the one it is at, not the one after it.
-	stop, named := rider.NextStop(trip, along-stoppedAtDistance)
+	stop, named := rider.NextStop(trip, along-StoppedAtDistance)
 	if named {
 		place.stopID, place.stopSequence = stop.StopID, stop.Sequence
-		place.stoppedAt = stop.AlongShape-along <= stoppedAtDistance
+		place.stoppedAt = stop.AlongShape-along <= StoppedAtDistance
 	}
 	if dayStart, ok := runDayStart(ix, trip, loc); ok {
 		// scheduleDeviation judges the vehicle by the same stop, so it is
@@ -121,7 +124,7 @@ func (l *tripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace
 // when the trip does not run on that date the run gets neither, as a rider
 // could not start a ride on it. A trip the schedule lacks has no start_time
 // and is not run by headway.
-func (l *tripLocator) run(loc *model.LocationReport) (startTime, startDate string, headway bool) {
+func (l *TripLocator) run(loc *model.LocationReport) (startTime, startDate string, headway bool) {
 	ix := l.index()
 	if ix == nil {
 		return "", "", false
@@ -145,16 +148,16 @@ func (l *tripLocator) run(loc *model.LocationReport) (startTime, startDate strin
 // that projected to along. The projection clamps a fix beyond either end of
 // the shape onto that end, which would make a vehicle parked 50 m past its
 // terminal STOPPED_AT it. Such a fix is put as far past the end as it lies
-// along the line the shape takes through the stoppedAtDistance metres nearest
+// along the line the shape takes through the StoppedAtDistance metres nearest
 // that end, so the radius means the same past a terminal as between stops.
 func stopSearchPosition(shape *rider.ShapeGeom, pos rider.LatLon, along float64) float64 {
 	switch {
-	case along >= shape.Length-stoppedAtDistance:
-		if past := distancePast(shape.PointAt(shape.Length-stoppedAtDistance), shape.PointAt(shape.Length), pos); past > 0 {
+	case along >= shape.Length-StoppedAtDistance:
+		if past := distancePast(shape.PointAt(shape.Length-StoppedAtDistance), shape.PointAt(shape.Length), pos); past > 0 {
 			return shape.Length + past
 		}
-	case along <= stoppedAtDistance:
-		if before := distancePast(shape.PointAt(stoppedAtDistance), shape.PointAt(0), pos); before > 0 {
+	case along <= StoppedAtDistance:
+		if before := distancePast(shape.PointAt(StoppedAtDistance), shape.PointAt(0), pos); before > 0 {
 			return -before
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 )
 
 // TestFeed_FrequencyRunWithoutStartDateGetsOne: GTFS-RT needs a frequency
@@ -20,8 +21,8 @@ import (
 // schedule runs the trip on nearest the trip's start. A trip run by timetable
 // is still published with none.
 func TestFeed_FrequencyRunWithoutStartDateGetsOne(t *testing.T) {
-	ix := frequencyFixtureIndex(t)
-	tracker := newPlacingTracker(t, ix)
+	ix := ridertest.FrequencyFixtureIndex(t)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	rl := NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	dayStart, err := rider.ServiceDayStart("20260902", ix.Timezone())
@@ -53,8 +54,8 @@ func TestFeed_FrequencyRunWithoutStartDateGetsOne(t *testing.T) {
 // start_date nor start_time, as a rider could not start a ride on it. A
 // start_date the report sends is kept, as it always was.
 func TestFeed_FrequencyRunOnADayItDoesNotRunGetsNoStartDate(t *testing.T) {
-	ix := frequencyFixtureIndex(t)
-	tracker := newPlacingTracker(t, ix)
+	ix := ridertest.FrequencyFixtureIndex(t)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	rl := NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	saturday, err := rider.ServiceDayStart("20260905", ix.Timezone())
@@ -85,7 +86,7 @@ func TestFeed_OvernightFrequencyRunWithoutStartDate(t *testing.T) {
 	keep := func(_ string, body []byte) []byte { return body }
 	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
 		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
-	tracker := newPlacingTracker(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	rl := NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	wednesday, err := rider.ServiceDayStart("20260902", ix.Timezone())

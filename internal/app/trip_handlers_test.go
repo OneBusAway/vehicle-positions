@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // mockTripStarter implements TripStarter for tests.
@@ -167,7 +168,7 @@ func TestHandleStartTrip_MissingClaims(t *testing.T) {
 func TestHandleEndTrip_Success(t *testing.T) {
 	store := &mockTripEnder{}
 
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 	w := tripRequest(t, handler, "42", EndTripRequest{TripID: 1})
 
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -180,7 +181,7 @@ func TestHandleEndTrip_Success(t *testing.T) {
 func TestHandleEndTrip_NotFound(t *testing.T) {
 	store := &mockTripEnder{err: ErrTripNotFound}
 
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 	w := tripRequest(t, handler, "42", EndTripRequest{TripID: 999})
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -189,7 +190,7 @@ func TestHandleEndTrip_NotFound(t *testing.T) {
 
 func TestHandleEndTrip_Validation(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	tests := []struct {
 		name        string
@@ -233,7 +234,7 @@ func TestHandleEndTrip_PassesTheEndTimeToTheStore(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &mockTripEnder{}
-			handler := handleEndTrip(store, NewTracker(5*time.Minute))
+			handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 			w := tripRawRequest(t, handler, "42", []byte(tc.body))
 
@@ -264,7 +265,7 @@ func TestHandleEndTrip_RejectsAnEndTimeItCannotRead(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &mockTripEnder{}
-			handler := handleEndTrip(store, NewTracker(5*time.Minute))
+			handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 			w := tripRawRequest(t, handler, "42", []byte(tc.body))
 
@@ -277,7 +278,7 @@ func TestHandleEndTrip_RejectsAnEndTimeItCannotRead(t *testing.T) {
 
 func TestHandleEndTrip_MissingClaims(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	body, _ := json.Marshal(EndTripRequest{TripID: 1})
 	req := httptest.NewRequest("POST", "/", bytes.NewReader(body))
@@ -301,7 +302,7 @@ func TestHandleStartTrip_TrailingJSON(t *testing.T) {
 
 func TestHandleEndTrip_TrailingJSON(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	w := tripRawRequest(t, handler, "42", []byte(`{"trip_id":1}{"extra":true}`))
 
@@ -331,7 +332,7 @@ func TestHandleStartTrip_InvalidSubClaim(t *testing.T) {
 
 func TestHandleEndTrip_InvalidSubClaim(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	w := tripRawRequest(t, handler, "not-a-number", []byte(`{"trip_id":1}`))
 
@@ -365,7 +366,7 @@ func TestHandleStartTrip_WrongContentType(t *testing.T) {
 
 func TestHandleEndTrip_WrongContentType(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	body, _ := json.Marshal(EndTripRequest{TripID: 1})
 	req := httptest.NewRequest("POST", "/", bytes.NewReader(body))
@@ -379,7 +380,7 @@ func TestHandleEndTrip_WrongContentType(t *testing.T) {
 
 func TestHandleEndTrip_EmptySub(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	w := tripRawRequest(t, handler, "", []byte(`{"trip_id":1}`))
 
@@ -389,7 +390,7 @@ func TestHandleEndTrip_EmptySub(t *testing.T) {
 
 func TestHandleEndTrip_UnknownFields(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	w := tripRawRequest(t, handler, "42", []byte(`{"trip_id":1,"unknown_field":"value"}`))
 
@@ -410,7 +411,7 @@ func TestHandleStartTrip_RequestBodyTooLarge(t *testing.T) {
 
 func TestHandleEndTrip_RequestBodyTooLarge(t *testing.T) {
 	store := &mockTripEnder{}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 
 	largeBody := `{"trip_id":1,"padding":"` + strings.Repeat("x", 2048) + `"}`
 	w := tripRawRequest(t, handler, "42", []byte(largeBody))
@@ -512,7 +513,7 @@ func TestHandleStartTrip_InternalServerError(t *testing.T) {
 
 func TestHandleEndTrip_InternalServerError(t *testing.T) {
 	store := &mockTripEnder{err: assert.AnError}
-	handler := handleEndTrip(store, NewTracker(5*time.Minute))
+	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 	w := tripRequest(t, handler, "42", EndTripRequest{TripID: 1})
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
@@ -595,7 +596,7 @@ func TestScheduleSwapMidTrip_ReportsStillAccepted(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Equal(t, `gtfs_trip_id "T1" is not in the GTFS schedule`, decodeError(t, w), "the new schedule no longer has T1")
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	report := model.LocationReport{VehicleID: "bus-swap", TripID: "T1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()}
 	w = postLocationWithClaims(handlePostLocation(store, tracker, NewVehicleRateLimiter()), report, jwt.MapClaims{"sub": sub})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -619,7 +620,7 @@ func TestHandleStartTrip_VehicleBusyOrInactive(t *testing.T) {
 // of service, so it must leave the feed now, not when its last report goes
 // stale.
 func TestHandleEndTrip_RemovesVehicleFromFeed(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	now := time.Now().Unix()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 1, Longitude: 2, Timestamp: now})
@@ -635,7 +636,7 @@ func TestHandleEndTrip_RemovesVehicleFromFeed(t *testing.T) {
 }
 
 func TestHandleEndTrip_NotFoundLeavesFeedAlone(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 

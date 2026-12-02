@@ -14,17 +14,19 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 )
 
 // liveStopTracker holds four vehicles placed as accepted reports place them:
 // at ST2 on T6, heading to it 250 m back, with no trip and so no stop, and at
 // a first stop whose GTFS stop_sequence is 0. No trip in the fixture numbers
 // a stop 0, so that one is placed on a copy of the feed whose T1 does.
-func liveStopTracker(t *testing.T) *Tracker {
+func liveStopTracker(t *testing.T) *tracking.Tracker {
 	t.Helper()
 	ix := ridertest.LocatorFixtureIndex(t)
 	t6 := ridertest.MustTrip(t, ix, "T6")
-	tracker := newPlacingTracker(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	report := func(id, tripID string, pos rider.LatLon) {
 		startDate := ""
 		if tripID != "" {
@@ -44,14 +46,14 @@ func liveStopTracker(t *testing.T) *Tracker {
 		}
 		return []byte(strings.Replace(string(body), "T1,08:00:00,08:00:00,ST1,1,", "T1,08:00:00,08:00:00,ST1,0,", 1))
 	})
-	tracker.SetTripLocator(newTripLocator(func() *rider.Index { return zeroFirst }, rider.DefaultThresholds().MaxShapeDistance))
+	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return zeroFirst }, rider.DefaultThresholds().MaxShapeDistance))
 	report("first-stop", "T1", ridertest.MustTrip(t, zeroFirst, "T1").Shape.PointAt(0))
 	return tracker
 }
 
 // liveEntries serves the admin live view from tracker and returns each
 // vehicle's entry as raw JSON fields, by vehicle id.
-func liveEntries(t *testing.T, tracker *Tracker) map[string]map[string]json.RawMessage {
+func liveEntries(t *testing.T, tracker *tracking.Tracker) map[string]map[string]json.RawMessage {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil)
 	w := httptest.NewRecorder()

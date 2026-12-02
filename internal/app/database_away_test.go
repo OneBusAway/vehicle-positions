@@ -13,6 +13,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -35,7 +36,7 @@ func newAwayStore(t *testing.T) *Store {
 func TestReport_DatabaseAway(t *testing.T) {
 	token, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: model.RoleDriver}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	now := strconv.FormatInt(time.Now().Unix(), 10)
 	live := `{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":` + now + `}`
@@ -92,7 +93,7 @@ type reportStore interface {
 // tells the apps that the server has none.
 func TestServer_DatabaseAway(t *testing.T) {
 	away := newAwayStore(t)
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	limiter := NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)

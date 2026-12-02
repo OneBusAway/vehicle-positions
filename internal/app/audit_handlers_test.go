@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // getAuditAPI sends GET /api/v1/admin/audit with query to the handler over
@@ -283,7 +284,7 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 		return tok
 	}
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

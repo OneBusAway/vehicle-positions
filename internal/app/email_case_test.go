@@ -21,6 +21,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 )
 
@@ -181,7 +182,7 @@ func TestAdminLogin_EmailInAnotherCase(t *testing.T) {
 	_, err := store.CreateUser(ctx, "Ops", "Ops@Agency.org", "ops-pass-1234", model.RoleAdmin)
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ui, err := newAdminUI(serverStore{store, &noopStore{}}, tracker, newAlertWatcher(store, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
 	require.NoError(t, err)

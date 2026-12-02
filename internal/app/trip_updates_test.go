@@ -20,6 +20,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 )
 
 // fetchFeed serves path from handler in protobuf and returns the feed.
@@ -35,7 +37,7 @@ func fetchFeed(t *testing.T, handler http.Handler, path string) *gtfsrt.FeedMess
 }
 
 // tripUpdatesOf is the trip updates feed tracker publishes, by entity id.
-func tripUpdatesOf(t *testing.T, tracker *Tracker) map[string]*gtfsrt.TripUpdate {
+func tripUpdatesOf(t *testing.T, tracker *tracking.Tracker) map[string]*gtfsrt.TripUpdate {
 	t.Helper()
 	got := make(map[string]*gtfsrt.TripUpdate)
 	for _, e := range fetchFeed(t, handleGetTripUpdates(tracker), "/gtfs-rt/trip-updates").GetEntity() {
@@ -47,7 +49,7 @@ func tripUpdatesOf(t *testing.T, tracker *Tracker) map[string]*gtfsrt.TripUpdate
 }
 
 // positionsOf is the positions feed tracker publishes, by entity id.
-func positionsOf(t *testing.T, tracker *Tracker) map[string]*gtfsrt.VehiclePosition {
+func positionsOf(t *testing.T, tracker *tracking.Tracker) map[string]*gtfsrt.VehiclePosition {
 	t.Helper()
 	got := make(map[string]*gtfsrt.VehiclePosition)
 	for _, e := range fetchFeed(t, handleGetFeed(tracker, riderOff{}), "/gtfs-rt/vehicle-positions").GetEntity() {
@@ -65,13 +67,13 @@ func positionsOf(t *testing.T, tracker *Tracker) map[string]*gtfsrt.VehiclePosit
 func TestTripUpdates_MeasuredDelay(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
 	t6 := ridertest.MustTrip(t, ix, "T6")
-	day := deviationDayStart(t, ix)
-	tracker := newPlacingTracker(t, ix)
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 
 	// Halfway from ST2 (12:05) to ST3 (12:10) the timetable has T6 at 12:07:30.
-	late := deviationReport(t6, "late", deviationServiceDate, 750.5, clock(day, 12, 13, 30))
+	late := trackingtest.DeviationReport(t6, "late", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 13, 30))
 	late.RouteID, late.VehicleLabel = "R1", "Bus 7"
-	early := deviationReport(t6, "early", deviationServiceDate, 750.5, clock(day, 12, 5, 30))
+	early := trackingtest.DeviationReport(t6, "early", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 5, 30))
 	for _, loc := range []*model.LocationReport{late, early} {
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 	}
@@ -84,8 +86,8 @@ func TestTripUpdates_MeasuredDelay(t *testing.T) {
 		delay   int32
 		arrival time.Time
 	}{
-		"late":  {360, clock(day, 12, 16, 0)},
-		"early": {-120, clock(day, 12, 8, 0)},
+		"late":  {360, trackingtest.Clock(day, 12, 16, 0)},
+		"early": {-120, trackingtest.Clock(day, 12, 8, 0)},
 	} {
 		tu, vp := updates[vehicleID], positions[vehicleID]
 		require.NotNil(t, tu, vehicleID)
@@ -114,7 +116,7 @@ func TestTripUpdates_MeasuredDelay(t *testing.T) {
 	trip := updates["late"].GetTrip()
 	assert.Equal(t, "T6", trip.GetTripId())
 	assert.Equal(t, "R1", trip.GetRouteId())
-	assert.Equal(t, deviationServiceDate, trip.GetStartDate())
+	assert.Equal(t, trackingtest.DeviationServiceDate, trip.GetStartDate())
 	assert.Equal(t, gtfsrt.TripDescriptor_SCHEDULED, trip.GetScheduleRelationship())
 	assert.Equal(t, "late", updates["late"].GetVehicle().GetId())
 	assert.Equal(t, "Bus 7", updates["late"].GetVehicle().GetLabel())
@@ -140,7 +142,7 @@ func TestTripUpdates_DelayIsRoundedToTheSecond(t *testing.T) {
 		v.ScheduleDeviation = &tc.deviation
 		scheduled := v.ScheduledArrival.Add(300 * time.Millisecond)
 		v.ScheduledArrival = &scheduled
-		feed := buildTripUpdates([]*VehicleState{v})
+		feed := buildTripUpdates([]*tracking.VehicleState{v})
 		require.Len(t, feed.GetEntity(), 1)
 		tu := feed.GetEntity()[0].GetTripUpdate()
 		assert.Equal(t, tc.want, tu.GetDelay(), tc.deviation)
@@ -153,12 +155,12 @@ func TestTripUpdates_DelayIsRoundedToTheSecond(t *testing.T) {
 // measuredVehicle is a driver vehicle on a timetabled trip, placed heading to
 // its second stop, due there at 08:05 Pacific, two minutes late: one the trip
 // updates feed publishes.
-func measuredVehicle(vehicleID string) *VehicleState {
+func measuredVehicle(vehicleID string) *tracking.VehicleState {
 	scheduled := time.Date(2026, 9, 2, 15, 5, 0, 0, time.UTC)
-	return &VehicleState{
+	return &tracking.VehicleState{
 		VehicleID: vehicleID, TripID: "T1", RouteID: "R1", StartDate: "20260902",
 		Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix(),
-		StopID: "ST2", StopSequence: 2, ScheduleDeviation: dur(2 * time.Minute), ScheduledArrival: &scheduled,
+		StopID: "ST2", StopSequence: 2, ScheduleDeviation: trackingtest.Dur(2 * time.Minute), ScheduledArrival: &scheduled,
 	}
 }
 
@@ -169,20 +171,20 @@ func measuredVehicle(vehicleID string) *VehicleState {
 func TestBuildTripUpdates_Excluded(t *testing.T) {
 	tests := []struct {
 		name string
-		edit func(v *VehicleState)
+		edit func(v *tracking.VehicleState)
 	}{
-		{"unknown deviation", func(v *VehicleState) { v.ScheduleDeviation = nil }},
-		{"route only", func(v *VehicleState) { v.TripID = "" }},
-		{"a trip in frequencies.txt", func(v *VehicleState) { v.FrequencyBased, v.StartTime = true, "12:00:00" }},
-		{"no stop", func(v *VehicleState) { v.StopID, v.StopSequence = "", 0 }},
-		{"no scheduled arrival", func(v *VehicleState) { v.ScheduledArrival = nil }},
-		{"non-positive timestamp", func(v *VehicleState) { v.Timestamp = 0 }},
+		{"unknown deviation", func(v *tracking.VehicleState) { v.ScheduleDeviation = nil }},
+		{"route only", func(v *tracking.VehicleState) { v.TripID = "" }},
+		{"a trip in frequencies.txt", func(v *tracking.VehicleState) { v.FrequencyBased, v.StartTime = true, "12:00:00" }},
+		{"no stop", func(v *tracking.VehicleState) { v.StopID, v.StopSequence = "", 0 }},
+		{"no scheduled arrival", func(v *tracking.VehicleState) { v.ScheduledArrival = nil }},
+		{"non-positive timestamp", func(v *tracking.VehicleState) { v.Timestamp = 0 }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			excluded := measuredVehicle("excluded")
 			tc.edit(excluded)
-			feed := buildTripUpdates([]*VehicleState{measuredVehicle("kept"), excluded})
+			feed := buildTripUpdates([]*tracking.VehicleState{measuredVehicle("kept"), excluded})
 			require.Len(t, feed.GetEntity(), 1)
 			assert.Equal(t, "kept", feed.GetEntity()[0].GetId())
 		})
@@ -195,11 +197,11 @@ func TestBuildTripUpdates_Excluded(t *testing.T) {
 func TestTripUpdates_ExcludedThroughTheTracker(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
 	t6 := ridertest.MustTrip(t, ix, "T6")
-	day := deviationDayStart(t, ix)
-	headwayIx := frequencyFixtureIndex(t)
-	untimedIx := untimedFixtureIndex(t)
+	day := trackingtest.DeviationDayStart(t, ix)
+	headwayIx := ridertest.FrequencyFixtureIndex(t)
+	untimedIx := ridertest.UntimedFixtureIndex(t)
 
-	routeOnly := deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30))
+	routeOnly := trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 13, 30))
 	routeOnly.TripID, routeOnly.RouteID = "", "R1"
 	headwayPos := ridertest.MustTrip(t, headwayIx, "T1").Shape.PointAt(750.5)
 
@@ -208,21 +210,21 @@ func TestTripUpdates_ExcludedThroughTheTracker(t *testing.T) {
 		ix   *rider.Index
 		loc  *model.LocationReport
 	}{
-		{"a trip in frequencies.txt", headwayIx, &model.LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: deviationServiceDate,
-			Latitude: headwayPos.Lat, Longitude: headwayPos.Lon, Timestamp: clock(day, 12, 13, 30).Unix()}},
+		{"a trip in frequencies.txt", headwayIx, &model.LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: trackingtest.DeviationServiceDate,
+			Latitude: headwayPos.Lat, Longitude: headwayPos.Lon, Timestamp: trackingtest.Clock(day, 12, 13, 30).Unix()}},
 		{"route only", ix, routeOnly},
-		{"not yet left the first stop", ix, deviationReport(t6, "bus-1", deviationServiceDate, 0, clock(day, 12, 2, 0))},
-		{"a start_date the trip does not run on", ix, deviationReport(t6, "bus-1", deviationSaturday, 750.5, clock(day, 12, 13, 30))},
-		{"over 90 minutes late", ix, deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 13, 37, 31))},
-		{"over 90 minutes early", ix, deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 10, 37, 29))},
+		{"not yet left the first stop", ix, trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 0, trackingtest.Clock(day, 12, 2, 0))},
+		{"a start_date the trip does not run on", ix, trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationSaturday, 750.5, trackingtest.Clock(day, 12, 13, 30))},
+		{"over 90 minutes late", ix, trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 13, 37, 31))},
+		{"over 90 minutes early", ix, trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 10, 37, 29))},
 		// Just past ST1, which TE leaves at 12:00, where an untimed ST2 at
 		// midnight would put the vehicle under an hour late.
 		{"a stop with no time and no timed stop after it", untimedIx,
-			deviationReport(ridertest.MustTrip(t, untimedIx, "TE"), "bus-1", deviationServiceDate, 40, clock(day, 12, 0, 30))},
+			trackingtest.DeviationReport(ridertest.MustTrip(t, untimedIx, "TE"), "bus-1", trackingtest.DeviationServiceDate, 40, trackingtest.Clock(day, 12, 0, 30))},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tracker := newPlacingTracker(t, tc.ix)
+			tracker := trackingtest.NewPlacingTracker(t, tc.ix)
 			require.True(t, tracker.UpdateAuthorized(tc.loc, time.Now()))
 			require.Contains(t, positionsOf(t, tracker), "bus-1")
 			assert.Empty(t, tripUpdatesOf(t, tracker))
@@ -230,8 +232,8 @@ func TestTripUpdates_ExcludedThroughTheTracker(t *testing.T) {
 	}
 
 	t.Run("restored at startup", func(t *testing.T) {
-		tracker := newPlacingTracker(t, ix)
-		tracker.Update(deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30)))
+		tracker := trackingtest.NewPlacingTracker(t, ix)
+		tracker.Update(trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 13, 30)))
 		require.Contains(t, positionsOf(t, tracker), "bus-1")
 		assert.Empty(t, tripUpdatesOf(t, tracker), "a vehicle restored at startup is measured by its next report")
 	})
@@ -249,7 +251,7 @@ func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
 	thresholds := rider.DefaultThresholds()
 	thresholds.ScheduleEarly, thresholds.ScheduleLate = 24*time.Hour, 24*time.Hour
 	agg := rider.NewAggregator(thresholds, ix.Timezone())
-	tracker := newPlacingTracker(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	trusted := trustedSources{feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), tracker: tracker}
 	riderSvc := newRiderService(newFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, testSecret, defaultRiderJWTTTL, false)
 	t.Cleanup(riderSvc.Stop)
@@ -281,9 +283,9 @@ func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
 // (E050), and the header is never older than an entity (E012).
 func TestTripUpdates_TimestampCappedLikeThePositionsFeed(t *testing.T) {
 	ix, startDate := nowFixtureIndex(t, time.Now())
-	tracker := newPlacingTracker(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	ahead := time.Now().Add(4 * time.Minute)
-	require.True(t, tracker.UpdateAuthorized(deviationReport(ridertest.MustTrip(t, ix, "TB"), "bus-1", startDate, 100, ahead), time.Now()))
+	require.True(t, tracker.UpdateAuthorized(trackingtest.DeviationReport(ridertest.MustTrip(t, ix, "TB"), "bus-1", startDate, 100, ahead), time.Now()))
 
 	before := uint64(time.Now().Unix())
 	feed := fetchFeed(t, handleGetTripUpdates(tracker), "/gtfs-rt/trip-updates")
@@ -305,9 +307,9 @@ func TestTripUpdates_TimestampCappedLikeThePositionsFeed(t *testing.T) {
 func TestTripUpdates_StaleVehicleDropsOut(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
 	t6 := ridertest.MustTrip(t, ix, "T6")
-	day := deviationDayStart(t, ix)
-	tracker := newPlacingTracker(t, ix)
-	require.True(t, tracker.UpdateAuthorized(deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30)), time.Now()))
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
+	require.True(t, tracker.UpdateAuthorized(trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 13, 30)), time.Now()))
 	require.Len(t, tripUpdatesOf(t, tracker), 1)
 
 	tracker.SetClock(func() time.Time { return time.Now().Add(10 * time.Minute) })
@@ -321,9 +323,9 @@ func TestTripUpdates_StaleVehicleDropsOut(t *testing.T) {
 func TestTripUpdates_JSONMatchesProtobuf(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
 	t6 := ridertest.MustTrip(t, ix, "T6")
-	day := deviationDayStart(t, ix)
-	tracker := newPlacingTracker(t, ix)
-	require.True(t, tracker.UpdateAuthorized(deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30)), time.Now()))
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
+	require.True(t, tracker.UpdateAuthorized(trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 13, 30)), time.Now()))
 	handler := handleGetTripUpdates(tracker)
 
 	fromProtobuf := fetchFeed(t, handler, "/gtfs-rt/trip-updates")
@@ -366,7 +368,7 @@ func TestTripUpdates_ThroughThePostedReport(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tracker := newPlacingTracker(t, ix)
+			tracker := trackingtest.NewPlacingTracker(t, ix)
 			rl := NewVehicleRateLimiter()
 			t.Cleanup(rl.Stop)
 			post := handlePostLocation(&mockStore{}, tracker, rl)
@@ -395,17 +397,17 @@ func TestTripUpdates_ThroughThePostedReport(t *testing.T) {
 // and its arrival time is the time the GTFS parser filled in plus the delay.
 // A delay alone there would have nothing to be added to (E046).
 func TestTripUpdates_UntimedStop(t *testing.T) {
-	ix := untimedFixtureIndex(t)
+	ix := ridertest.UntimedFixtureIndex(t)
 	tb := ridertest.MustTrip(t, ix, "TB")
-	day := deviationDayStart(t, ix)
-	tracker := newPlacingTracker(t, ix)
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 
 	// The parser puts ST2, 500 m of TB's 1001 from ST1 (12:00) to ST3
 	// (12:10), at 12:04:59.7. Halfway to it, 250 m along, the timetable has
 	// TB at 12:02:29.85.
 	for _, loc := range []*model.LocationReport{
-		deviationReport(tb, "heading", deviationServiceDate, 250, clock(day, 12, 4, 0)),
-		deviationReport(tb, "at", deviationServiceDate, 500, clock(day, 12, 6, 0)),
+		trackingtest.DeviationReport(tb, "heading", trackingtest.DeviationServiceDate, 250, trackingtest.Clock(day, 12, 4, 0)),
+		trackingtest.DeviationReport(tb, "at", trackingtest.DeviationServiceDate, 500, trackingtest.Clock(day, 12, 6, 0)),
 	} {
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 	}
@@ -417,8 +419,8 @@ func TestTripUpdates_UntimedStop(t *testing.T) {
 		arrival time.Time
 		status  gtfsrt.VehiclePosition_VehicleStopStatus
 	}{
-		"heading": {90, clock(day, 12, 6, 30), gtfsrt.VehiclePosition_IN_TRANSIT_TO},
-		"at":      {60, clock(day, 12, 6, 0), gtfsrt.VehiclePosition_STOPPED_AT},
+		"heading": {90, trackingtest.Clock(day, 12, 6, 30), gtfsrt.VehiclePosition_IN_TRANSIT_TO},
+		"at":      {60, trackingtest.Clock(day, 12, 6, 0), gtfsrt.VehiclePosition_STOPPED_AT},
 	} {
 		tu, vp := updates[vehicleID], positions[vehicleID]
 		require.NotNil(t, tu, vehicleID)
@@ -439,59 +441,26 @@ func TestTripUpdates_UntimedStop(t *testing.T) {
 // the vehicle at, the arrival time is the stop's arrival plus the delay, not
 // its departure.
 func TestTripUpdates_ArrivalTimeAtAStopWithADwell(t *testing.T) {
-	ix := dwellFixtureIndex(t)
+	ix := ridertest.DwellFixtureIndex(t)
 	t7 := ridertest.MustTrip(t, ix, "T7")
-	day := deviationDayStart(t, ix)
-	tracker := newPlacingTracker(t, ix)
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 
 	// Halfway from ST1 (12:00) to ST2, where T7 is due at 12:05 and leaves at
 	// 12:07, the timetable has it at 12:02:30.
-	require.True(t, tracker.UpdateAuthorized(deviationReport(t7, "bus-1", deviationServiceDate, 250, clock(day, 12, 3, 30)), time.Now()))
+	require.True(t, tracker.UpdateAuthorized(trackingtest.DeviationReport(t7, "bus-1", trackingtest.DeviationServiceDate, 250, trackingtest.Clock(day, 12, 3, 30)), time.Now()))
 	tu := tripUpdatesOf(t, tracker)["bus-1"]
 	require.NotNil(t, tu)
 	assert.Equal(t, int32(60), tu.GetDelay())
 	require.Len(t, tu.GetStopTimeUpdate(), 1)
 	stu := tu.GetStopTimeUpdate()[0]
 	assert.Equal(t, "ST2", stu.GetStopId())
-	assert.Equal(t, clock(day, 12, 6, 0).Unix(), stu.GetArrival().GetTime())
-}
-
-// untimedFixtureIndex is the test feed with weekday trips added on T1's
-// street, timed as a feed that times only its timepoints: TB leaves ST1 at
-// 12:00 and reaches ST3 at 12:10, with ST2's times left blank, which the GTFS
-// parser fills in between the two by shape_dist_traveled. TE leaves ST3's
-// blank as well, so no timed stop follows ST1 and nothing fills either. TZ is
-// timed at every stop, ST2 at 12:00 like ST1, as a feed that rounds to the
-// minute times two stops close together.
-func untimedFixtureIndex(t *testing.T) *rider.Index {
-	t.Helper()
-	appendLines := func(body []byte, lines ...string) []byte {
-		return []byte(string(body) + strings.Join(lines, "\n") + "\n")
-	}
-	return ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
-		switch name {
-		case "trips.txt":
-			return appendLines(body, "R1,WEEKDAY,TB,S1,North,0", "R1,WEEKDAY,TE,S1,North,0", "R1,WEEKDAY,TZ,S1,North,0")
-		case "stop_times.txt":
-			return appendLines(body,
-				"TB,12:00:00,12:00:00,ST1,1,0.000000",
-				"TB,,,ST2,2,500.000000",
-				"TB,12:10:00,12:10:00,ST3,3,1001.000000",
-				"TE,12:00:00,12:00:00,ST1,1,0.000000",
-				"TE,,,ST2,2,500.000000",
-				"TE,,,ST3,3,1001.000000",
-				"TZ,12:00:00,12:00:00,ST1,1,0.000000",
-				"TZ,12:00:00,12:00:00,ST2,2,500.000000",
-				"TZ,12:10:00,12:10:00,ST3,3,1001.000000",
-			)
-		}
-		return body
-	})
+	assert.Equal(t, trackingtest.Clock(day, 12, 6, 0).Unix(), stu.GetArrival().GetTime())
 }
 
 // nowFixture is the test feed with TB added, run every day: T1's street,
 // leaving ST1 two minutes before the minute now is in and reaching ST3 ten
-// minutes later, with ST2's times left blank as in untimedFixtureIndex. A
+// minutes later, with ST2's times left blank as in ridertest.UntimedFixtureIndex. A
 // vehicle on it is minutes off its timetable whenever a test runs, where the
 // fixture's own trips are hours off at most times of day, further than
 // maxScheduleDeviation. It returns the feed and the start_date of TB's run.
@@ -536,7 +505,7 @@ func nowFixtureIndex(t *testing.T, now time.Time) (*rider.Index, string) {
 // TestFeeds_OnlyFormatJSONIsJSON: both feeds answer through writeFeed, which
 // takes only the exact string json; any other format is the protobuf feed.
 func TestFeeds_OnlyFormatJSONIsJSON(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	for path, handler := range map[string]http.Handler{
 		"/gtfs-rt/vehicle-positions": handleGetFeed(tracker, riderOff{}),

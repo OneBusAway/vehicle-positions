@@ -16,6 +16,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -605,7 +606,7 @@ func TestStore_ImportDrivers_CanceledWhileHashing(t *testing.T) {
 // driver can sign in with the password the result page shows.
 func TestAdminImport_DatabaseRoundTrip(t *testing.T) {
 	store := newImportTestStore(t)
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ui, err := newAdminUI(serverStore{store, &noopStore{}}, tracker, newAlertWatcher(store, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
 	require.NoError(t, err)

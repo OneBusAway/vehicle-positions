@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // reportFixtureNow is two days after the fixture day, when its service is
@@ -43,7 +44,7 @@ func TestRunServiceDate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := runServiceDate(ix, ridertest.MustTrip(t, ix, tc.trip), tc.start)
+			got, ok := tracking.RunServiceDate(ix, ridertest.MustTrip(t, ix, tc.trip), tc.start)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.want, got)
 		})

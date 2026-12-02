@@ -24,6 +24,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 )
 
@@ -89,7 +90,7 @@ func TestHandlePostLocation_OccupancyStatus(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tracker := NewTracker(5 * time.Minute)
+			tracker := tracking.NewTracker(5 * time.Minute)
 			t.Cleanup(tracker.Stop)
 			limiter := NewVehicleRateLimiter()
 			t.Cleanup(limiter.Stop)
@@ -126,7 +127,7 @@ func TestHandlePostLocation_OccupancyStatus(t *testing.T) {
 // protobuf feed, so the key's spelling and the wire encoding are both pinned.
 // EMPTY is the enum's zero value: it must be published, not taken for unset.
 func TestOccupancyStatus_FeedFollowsLatestReport(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	limiter := NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
@@ -162,41 +163,16 @@ func TestOccupancyStatus_FeedFollowsLatestReport(t *testing.T) {
 	assert.Nil(t, vp.OccupancyStatus, "a report that does not say clears what the last one said")
 }
 
-func TestTracker_OccupancyStatusFollowsLatestReport(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
-	t.Cleanup(tracker.Stop)
-	report := func(occupancy *string) string {
-		t.Helper()
-		loc := &model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: occupancy}
-		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
-		active := tracker.ActiveVehicles()
-		require.Len(t, active, 1)
-		return active[0].OccupancyStatus
-	}
-
-	assert.Equal(t, "STANDING_ROOM_ONLY", report(stringptr("STANDING_ROOM_ONLY")))
-	assert.Equal(t, "FULL", report(stringptr("FULL")), "a new value replaces the last")
-	assert.Empty(t, report(nil), "a report that does not say clears it")
-
-	// Update is how the tracker is seeded at startup.
-	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix(), OccupancyStatus: stringptr("FEW_SEATS_AVAILABLE")})
-	byID := make(map[string]string)
-	for _, v := range tracker.ActiveVehicles() {
-		byID[v.VehicleID] = v.OccupancyStatus
-	}
-	assert.Equal(t, "FEW_SEATS_AVAILABLE", byID["bus-2"], "a seeded vehicle publishes its latest report's value")
-}
-
 func TestBuildFeed_OccupancyStatus(t *testing.T) {
 	now := time.Now().Unix()
 	est := sampleEstimate()
 	// Every driver is on the rider estimate's trip, so the rider entity sits
 	// beside vehicles that do carry a value.
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "unsaid", TripID: est.Key.TripID, StartDate: est.Key.StartDate, Latitude: 47.6, Longitude: -122.33, Timestamp: now},
 	}
 	for i, name := range occupancyStatusNames {
-		vehicles = append(vehicles, &VehicleState{
+		vehicles = append(vehicles, &tracking.VehicleState{
 			VehicleID: "bus-" + strconv.Itoa(i), TripID: est.Key.TripID, StartDate: est.Key.StartDate,
 			Latitude: 47.6, Longitude: -122.33, Timestamp: now, OccupancyStatus: name,
 		})

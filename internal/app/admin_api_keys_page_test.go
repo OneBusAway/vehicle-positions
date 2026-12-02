@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -450,7 +451,7 @@ func (s *apiKeyCountingStore) DeactivateAPIKey(_ context.Context, _ int64) error
 func newAPIKeysHandler(t *testing.T) (http.Handler, *apiKeyCountingStore) {
 	t.Helper()
 	store := &apiKeyCountingStore{}
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -61,7 +62,7 @@ type EndTripRequest struct {
 
 // handleStartTrip also marks the trip's vehicle as starting a trip, so the
 // feed places its first report at the start of the trip.
-func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) http.HandlerFunc {
+func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -157,7 +158,7 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *Tracker) 
 // handleEndTrip also drops the trip's vehicle from the tracker, so the feed
 // stops publishing a bus that is out of service now rather than when its last
 // report goes stale.
-func handleEndTrip(store TripEnder, tracker *Tracker) http.HandlerFunc {
+func handleEndTrip(store TripEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)

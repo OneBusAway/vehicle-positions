@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // bunchedSettings are main's defaults.
@@ -38,7 +39,7 @@ type bunchTest struct {
 	w       *alertWatcher
 	heard   time.Time
 	mu      sync.Mutex
-	tracked []*VehicleState
+	tracked []*tracking.VehicleState
 }
 
 func newBunchTest(t *testing.T, heard time.Time) *bunchTest {
@@ -46,7 +47,7 @@ func newBunchTest(t *testing.T, heard time.Time) *bunchTest {
 	b.w = newAlertWatcher(&fakeTripLister{}, bunchedSettings)
 	b.w.watchingSince = heard.Add(-time.Hour)
 	b.w.watchRoutes(func() *rider.Index { return b.ix })
-	b.w.watchBunching(func() []*VehicleState {
+	b.w.watchBunching(func() []*tracking.VehicleState {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		return b.tracked
@@ -66,7 +67,7 @@ func (b *bunchTest) report(after time.Duration, cars ...liveCar) []model.TripSum
 	trips, states := liveCars(b.t, b.ix, bunchClock, b.heard, cars...)
 	for _, v := range states {
 		info := ridertest.MustTrip(b.t, b.ix, v.TripID)
-		b.w.record(v.VehicleID, info.Shape.PointAt(*v.alongShape), v.UpdatedAt)
+		b.w.record(v.VehicleID, info.Shape.PointAt(*v.AlongShape), v.UpdatedAt)
 	}
 	b.mu.Lock()
 	b.tracked = states
@@ -294,7 +295,7 @@ func TestAlertSettingsFromEnv_BunchedAfter(t *testing.T) {
 // and its trip locator, as main wires them: bus-F and bus-L report on GN,
 // placed from their positions.
 type trackerBunchTest struct {
-	tracker *Tracker
+	tracker *tracking.Tracker
 	ix      *rider.Index
 	w       *alertWatcher
 	trips   []model.TripSummary
@@ -302,9 +303,9 @@ type trackerBunchTest struct {
 
 func newTrackerBunchTest(t *testing.T, settings alertSettings) *trackerBunchTest {
 	ix := gapFixtureIndex(t)
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	tracker.SetTripLocator(newTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))
+	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))
 	w := newAlertWatcher(&fakeTripLister{}, settings)
 	w.watchingSince = time.Now().Add(-time.Hour)
 	w.watchRoutes(func() *rider.Index { return ix })
@@ -333,7 +334,7 @@ func (b *trackerBunchTest) report() {
 }
 
 // TestAlerts_BunchedFromTheTracker runs the alert over the tracker's own
-// places: what tripLocator names and ActiveVehicles copies is what the check
+// places: what tracking.TripLocator names and ActiveVehicles copies is what the check
 // reads.
 func TestAlerts_BunchedFromTheTracker(t *testing.T) {
 	settings := bunchedSettings

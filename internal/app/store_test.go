@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 func testDatabaseURL(t *testing.T) string {
@@ -554,7 +555,7 @@ func TestStore_GetRecentLocations_ReturnsVehicleLabel(t *testing.T) {
 	assert.Equal(t, map[string]string{"bus-labelled": "Bus 42", "bus-unlabelled": ""}, labels)
 
 	// main seeds the tracker by passing each of these rows to Update.
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	for _, loc := range locs {
 		tracker.Update(loc)
@@ -596,7 +597,7 @@ func TestStore_GetRecentLocations_ReturnsRouteOnlyTripContext(t *testing.T) {
 
 	// The seeded report must still produce a TripDescriptor, which is what
 	// buildFeed omits when both trip_id and route_id are empty.
-	feed := buildFeed([]*VehicleState{{
+	feed := buildFeed([]*tracking.VehicleState{{
 		VehicleID: locs[0].VehicleID,
 		TripID:    locs[0].TripID,
 		RouteID:   locs[0].RouteID,

@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 const (
@@ -72,7 +73,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	t1, tb, t3 := ridertest.MustTrip(t, ix, "T1"), ridertest.MustTrip(t, ix, "TB"), ridertest.MustTrip(t, ix, "T3")
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	limiter := NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
@@ -82,7 +83,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	thresholds := rider.DefaultThresholds()
 	thresholds.ScheduleEarly, thresholds.ScheduleLate = 24*time.Hour, 24*time.Hour
 	// As main.go wires it, so the driver on a trip carries its stop fields.
-	tracker.SetTripLocator(newTripLocator(func() *rider.Index { return ix }, thresholds.MaxShapeDistance))
+	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, thresholds.MaxShapeDistance))
 	agg := rider.NewAggregator(thresholds, ix.Timezone())
 	trusted := trustedSources{feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), tracker: tracker}
 	riderSvc := newRiderService(newFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, testSecret, defaultRiderJWTTTL, false)

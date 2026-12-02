@@ -15,6 +15,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 )
 
 // mixedFrequencyFixtureIndex is the fixture feed with T1 run every 5 minutes
@@ -42,7 +44,7 @@ func (s *tripStartStore) AuthorizeLocation(_ context.Context, loc *model.Locatio
 
 // feedTrips is the TripDescriptor of each entity in the feed tracker
 // publishes.
-func feedTrips(t *testing.T, tracker *Tracker) map[string]*gtfsrt.TripDescriptor {
+func feedTrips(t *testing.T, tracker *tracking.Tracker) map[string]*gtfsrt.TripDescriptor {
 	t.Helper()
 	w := getFeed(handleGetFeed(tracker, riderOff{}), "")
 	require.Equal(t, http.StatusOK, w.Code)
@@ -63,7 +65,7 @@ func feedTrips(t *testing.T, tracker *Tracker) map[string]*gtfsrt.TripDescriptor
 // SCHEDULED after. A trip run by timetable keeps no start_time.
 func TestFeed_FrequencyRunCarriesStartTime(t *testing.T) {
 	ix := mixedFrequencyFixtureIndex(t)
-	tracker := newPlacingTracker(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	rl := NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	dayStart, err := rider.ServiceDayStart("20260902", ix.Timezone())
@@ -98,7 +100,7 @@ func TestFeed_FrequencyRunCarriesStartTime(t *testing.T) {
 // and has no start_time.
 func TestFeed_SeededFrequencyRunGetsStartTimeWithItsNextReport(t *testing.T) {
 	ix := mixedFrequencyFixtureIndex(t)
-	tracker := newPlacingTracker(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
 	dayStart, err := rider.ServiceDayStart("20260902", ix.Timezone())
 	require.NoError(t, err)
 	pos := ridertest.MustTrip(t, ix, "T1").Shape.PointAt(250)

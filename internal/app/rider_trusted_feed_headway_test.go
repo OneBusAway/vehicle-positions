@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // TestRiderUpload_TwoFeedVehiclesOnAHeadwayTripContradictNoRider: the agency's
@@ -66,7 +67,7 @@ func TestRiderUpload_TwoFeedVehiclesOnAHeadwayTripContradictNoRider(t *testing.T
 			feed.Poll(t.Context())
 			require.Empty(t, feed.Health()[0].LastError)
 
-			tracker := NewTracker(time.Minute)
+			tracker := tracking.NewTracker(time.Minute)
 			defer tracker.Stop()
 			if tc.driver {
 				p := t1.Shape.PointAt(behind)

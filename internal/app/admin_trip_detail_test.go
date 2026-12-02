@@ -290,7 +290,7 @@ func TestTripDetail_RunningTripStopsAhead(t *testing.T) {
 }
 
 func TestTripDetail_HeadwayTrip(t *testing.T) {
-	ix := frequencyFixtureIndex(t)
+	ix := ridertest.FrequencyFixtureIndex(t)
 	trip := ridertest.MustTrip(t, ix, "T1")
 	points := driveTrip(trip, reportDayStart, straightLegs(hms(9, 17, 0), hms(9, 20, 0), hms(9, 28, 10))(trip), nil)
 	summary := model.TripSummary{ID: 5, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(9, 17, 0)), Status: "completed"}

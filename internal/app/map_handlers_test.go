@@ -10,6 +10,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -189,7 +190,7 @@ func TestMapRoute_RegisteredWithoutAMapFile(t *testing.T) {
 // TestNewHandler_PassesTheMapURLOn pins the last link before main: newHandler
 // hands the URL to the mux it builds.
 func TestNewHandler_PassesTheMapURLOn(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	loginLimiter := NewLoginRateLimiter()
 	t.Cleanup(loginLimiter.Stop)

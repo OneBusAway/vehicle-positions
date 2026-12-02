@@ -24,6 +24,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // fakeUserFetcher is a minimal UserFetcher backed by an in-memory map, used by
@@ -52,7 +53,7 @@ func (f *fakeUserFetcher) UpdateUserLastSeen(_ context.Context, id int64) error 
 // schedule loaded, as on a server that has just started.
 func newTestAdminUI(t *testing.T) *adminUI {
 	t.Helper()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	ui, err := newAdminUI(&noopStore{}, tracker, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
@@ -2007,7 +2008,7 @@ func TestTripsPageShowsTripEndedFlash(t *testing.T) {
 
 // postTripEnd submits the Trips page's End trip form for id as an admin, with
 // tracker as the feed.
-func postTripEnd(t *testing.T, ender TripByIDEnder, tracker *Tracker, id string) *httptest.ResponseRecorder {
+func postTripEnd(t *testing.T, ender TripByIDEnder, tracker *tracking.Tracker, id string) *httptest.ResponseRecorder {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.tripEnder = ender

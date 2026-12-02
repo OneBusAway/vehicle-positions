@@ -5,6 +5,7 @@ import (
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -13,7 +14,7 @@ import (
 // builds its vehicles from trip updates, shows them (proposal #491). It reads
 // the same tracker as the positions feed, with the same staleness, and is
 // mounted behind the same feed auth.
-func handleGetTripUpdates(tracker *Tracker) http.HandlerFunc {
+func handleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		writeFeed(w, r, buildTripUpdates(tracker.ActiveVehicles()))
 	}
@@ -27,7 +28,7 @@ func handleGetTripUpdates(tracker *Tracker) http.HandlerFunc {
 // Rider-derived trips are not passed in: their positions are already an
 // estimate from riders' reports, and a delay worked out from them would be a
 // guess on a guess.
-func buildTripUpdates(vehicles []*VehicleState) *gtfsrt.FeedMessage {
+func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 	clock := newFeedClock(time.Now())
 
 	var entities []*gtfsrt.FeedEntity
@@ -86,6 +87,6 @@ func buildTripUpdates(vehicles []*VehicleState) *gtfsrt.FeedMessage {
 // They are checked here as well because they are the feed's own reasons, which
 // a later change to how deviations are measured, for the admin map say, must
 // not undo.
-func measuredTrip(v *VehicleState) bool {
+func measuredTrip(v *tracking.VehicleState) bool {
 	return v.ScheduleDeviation != nil && v.TripID != "" && !v.FrequencyBased && v.StopID != "" && v.ScheduledArrival != nil
 }
