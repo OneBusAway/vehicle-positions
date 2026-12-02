@@ -176,6 +176,17 @@ class TripStateStoreTest {
         assertFalse(dataStore.data.first().contains(stringPreferencesKey("unconfirmed_ends")))
     }
 
+    @Test fun `a trip ended on this phone keeps the server it is open on with its end`() = runTest {
+        val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { endedAt })
+        store.saveActiveTrip(
+            ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, driverId = "2", serverUrl = "https://a.example.org/"),
+        )
+
+        store.endActiveTripLocally(signedInDriverId = "2")
+
+        assertEquals(listOf(UnconfirmedEnd(7L, "2", endedAt, "https://a.example.org/")), store.unconfirmedEnds.first())
+    }
+
     @Test fun `a second driver's end on this phone does not replace the first's`() = runTest {
         val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { endedAt })
 

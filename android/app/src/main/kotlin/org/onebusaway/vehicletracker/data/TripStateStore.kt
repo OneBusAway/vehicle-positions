@@ -48,22 +48,31 @@ data class ActiveTrip(
  * before that was recorded, the one signed in when it was ended. Null for an end stored before
  * drivers were recorded at all. [endedAtEpochSec] is when the driver ended it, by the phone's
  * clock, sent with the end so the trip doesn't end when the server first hears (#706). Null for
- * an end stored before it was kept.
+ * an end stored before it was kept. [serverUrl] is the server the trip is open on ([ActiveTrip.serverUrl]),
+ * null for an end stored before it was kept, or for a trip saved before its server was.
  */
 @Serializable
-data class UnconfirmedEnd(val tripDbId: Long, val driverId: String?, val endedAtEpochSec: Long? = null) {
+data class UnconfirmedEnd(
+    val tripDbId: Long,
+    val driverId: String?,
+    val endedAtEpochSec: Long? = null,
+    val serverUrl: String? = null,
+) {
     /**
-     * Only the trip's own driver can send its end: for anyone else the server answers 404, and
-     * a 404 would clear it for good while it is still open. An end stored without a driver goes
-     * out under whoever is signed in, as it did before drivers were recorded.
+     * Only the trip's own driver, on the trip's own server, can send its end: anywhere else the
+     * server answers 404, as trip and driver ids are numbered per server, and a 404 would clear it
+     * for good while it is still open. An end stored without a driver or a server goes out under
+     * whoever is signed in, as it did before either was recorded.
      */
-    fun belongsTo(signedInDriverId: String?): Boolean = driverId == null || driverId == signedInDriverId
+    fun belongsTo(signedInDriverId: String?, signedInServerUrl: String?): Boolean =
+        (driverId == null || driverId == signedInDriverId) &&
+            (serverUrl == null || sameServer(serverUrl, signedInServerUrl))
 }
 
 interface TripStateStore {
     val activeTrip: Flow<ActiveTrip?>
 
-    /** Oldest first. Each waits for its own driver's next start ([UnconfirmedEnd.belongsTo]). */
+    /** Oldest first. Each waits for its own driver's next start on its own server ([UnconfirmedEnd.belongsTo]). */
     val unconfirmedEnds: Flow<List<UnconfirmedEnd>>
     val recentRoutes: Flow<List<String>>
     suspend fun saveActiveTrip(trip: ActiveTrip)
@@ -243,9 +252,8 @@ class DataStoreTripStateStore(
             prefs[Keys.TRIP_DB_ID]?.let { tripDbId ->
                 val owner = prefs[Keys.TRIP_DRIVER_ID] ?: signedInDriverId
                 val ends = prefs.unconfirmedEnds()
-                prefs.writeUnconfirmedEnds(
-                    if (ends.any { it.tripDbId == tripDbId }) ends else ends + UnconfirmedEnd(tripDbId, owner, now()),
-                )
+                val end = UnconfirmedEnd(tripDbId, owner, now(), prefs[Keys.TRIP_SERVER_URL])
+                prefs.writeUnconfirmedEnds(if (ends.any { it.tripDbId == tripDbId }) ends else ends + end)
             }
             prefs.removeActiveTrip()
         }

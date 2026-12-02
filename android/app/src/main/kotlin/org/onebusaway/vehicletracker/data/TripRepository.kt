@@ -36,7 +36,7 @@ class TripRepository @Inject constructor(
         serviceDate: String,
     ): Result<ActiveTrip> {
         val session = sessionStore.session.first()
-        endUnconfirmedTrips(session.driverId).onFailure { return Result.failure(it) }
+        endUnconfirmedTrips(session).onFailure { return Result.failure(it) }
         return startTrip(vehicleId, routeId, gtfsTripId, serviceDate, session.driverId, session.serverUrl)
     }
 
@@ -96,7 +96,7 @@ class TripRepository @Inject constructor(
     }
 
     /** Sends this driver's pending ends while the token still works: sign-out is the last chance to. */
-    suspend fun sendUnconfirmedEnds(): Result<Unit> = endUnconfirmedTrips(sessionStore.session.first().driverId)
+    suspend fun sendUnconfirmedEnds(): Result<Unit> = endUnconfirmedTrips(sessionStore.session.first())
 
     suspend fun end(tripDbId: Long): Result<Unit> = try {
         sendEnd(tripDbId)
@@ -114,13 +114,14 @@ class TripRepository @Inject constructor(
      * Each is cleared as soon as its own end is confirmed. If one fails the start fails too, as it
      * would have been refused anyway, with [ApiError.PreviousTripNotEnded] so the driver is told
      * which trip is stuck, and the ends not yet confirmed are kept for the next start. Other
-     * drivers' ends are left for them ([UnconfirmedEnd.belongsTo]): their open trips do not block
-     * this driver's start. A 401 is passed on as [ApiError.Unauthorized], because the session is
-     * over rather than the trip stuck: the ends stay stored for that driver's next sign-in.
+     * drivers' ends, and ends of trips open on another server, are left for them
+     * ([UnconfirmedEnd.belongsTo]): their open trips do not block this driver's start here. A 401
+     * is passed on as [ApiError.Unauthorized], because the session is over rather than the trip
+     * stuck: the ends stay stored for that driver's next sign-in.
      */
-    private suspend fun endUnconfirmedTrips(signedInDriverId: String?): Result<Unit> = try {
+    private suspend fun endUnconfirmedTrips(session: Session): Result<Unit> = try {
         tripStateStore.unconfirmedEnds.first()
-            .filter { it.belongsTo(signedInDriverId) }
+            .filter { it.belongsTo(session.driverId, session.serverUrl) }
             .forEach { pending ->
                 sendEnd(pending.tripDbId, pending.endedAtEpochSec)
                 tripStateStore.clearUnconfirmedEnd(pending.tripDbId)

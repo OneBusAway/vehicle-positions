@@ -450,6 +450,38 @@ class RepositoriesTest {
         server.shutdown()
     }
 
+    // Trip ids and driver ids are numbered per server: on another server, trip 120 is not this one, and its 404 would
+    // clear the end for good while the trip stays open where it was started.
+    @Test fun `an end kept for another server waits for it, and is not sent to the one signed in`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"no active trip found"}"""))
+        val store = FakeTripStateStore()
+        store.saveActiveTrip(ActiveTrip(120L, "", "bus-1", "5", "20260804", 100L, driverId = "2", serverUrl = "https://a.example.org/"))
+        store.endActiveTripLocally("2")
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(0, server.requestCount)
+        assertEquals(listOf(120L), store.unconfirmedEnds.first().map { it.tripDbId })
+        server.shutdown()
+    }
+
+    @Test fun `an end kept for the server signed in is sent there, however its address was written`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val store = FakeTripStateStore()
+        store.saveActiveTrip(ActiveTrip(120L, "", "bus-1", "5", "20260804", 100L, driverId = "2", serverUrl = "http://localhost"))
+        store.endActiveTripLocally("2")
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, store, FakeVehiclePrefsStore(), signedInAs("2"), clock = { 0L })
+
+        assertTrue(repo.sendUnconfirmedEnds().isSuccess)
+
+        assertEquals(1, server.requestCount)
+        assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
+        server.shutdown()
+    }
+
     @Test fun `a 400 about something else is not sent again, and the end is kept`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"trip_id is required and must be positive"}"""))
