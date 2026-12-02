@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"net/http"
 	"strconv"
 	"testing"
@@ -100,8 +101,20 @@ func TestNewTripRoute_TextReadsOnTheRouteColour(t *testing.T) {
 	assert.Empty(t, bad.TextColor)
 
 	unnamed := newTripRoute(rider.RouteInfo{ID: "R7", LongName: "Thika Road"})
-	assert.Equal(t, "Thika Road", unnamed.Name)
-	assert.Empty(t, unnamed.LongName)
+	assert.Equal(t, "R7", unnamed.Name, "a route with no short name has its id in the badge, as on the live map")
+	assert.Equal(t, "Thika Road", unnamed.LongName, "and its long name beside it")
+}
+
+// TestRouteBadge_ARouteWithOnlyALongName: GTFS lets a route have a long name
+// and no short one. The whole long name in its badge ran over the Overview's
+// Line and off Analytics' route page on a phone. The badge carries the route's
+// id instead, with the long name as its title.
+func TestRouteBadge_ARouteWithOnlyALongName(t *testing.T) {
+	route := newTripRoute(rider.RouteInfo{ID: "R7", LongName: "Kencom - Kikuyu via Waiyaki Way and Westlands"})
+	ui := newTestAdminUI(t)
+	var badge bytes.Buffer
+	require.NoError(t, ui.tmpl.admin["trips.html"].ExecuteTemplate(&badge, "route-badge", route))
+	assert.Equal(t, `<span class="route" title="Kencom - Kikuyu via Waiyaki Way and Westlands">R7</span>`, badge.String())
 }
 
 func TestFormatDeviation_Signed(t *testing.T) {
