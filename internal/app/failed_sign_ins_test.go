@@ -20,6 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // recordedFailure is one row a fakeFailedSignInStore was told to write.
@@ -566,7 +567,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	_, err = store.CreateUser(ctx, "Dee Driver", "aud-dee@example.org", sessionPassword, model.RoleDriver)
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

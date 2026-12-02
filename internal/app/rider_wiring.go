@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 const (
@@ -114,7 +115,7 @@ type riderRuntime struct {
 // The returned runtime must be Stopped.
 // `index` reads the schedule in force right now (gtfsRuntime.Index), which is
 // all rider mode needs of the refresher behind it.
-func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.Index, store riderStore, jwtSecret []byte, trustProxy bool, tracker *Tracker) (*riderRuntime, error) {
+func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.Index, store riderStore, jwtSecret []byte, trustProxy bool, tracker *tracking.Tracker) (*riderRuntime, error) {
 	// Sessions live in memory only, so no ride survives a restart. Ending them
 	// here is what lets a session trust its own history (spec §4.6).
 	//
@@ -211,7 +212,7 @@ func (rt *riderRuntime) Stop() {
 // server itself.
 type trustedSources struct {
 	feed    *rider.TrustedFeed
-	tracker *Tracker // nil when there is no local driver half to consult
+	tracker *tracking.Tracker // nil when there is no local driver half to consult
 }
 
 func (t trustedSources) Configured() bool           { return t.feed.Configured() }

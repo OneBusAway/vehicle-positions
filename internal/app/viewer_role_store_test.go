@@ -23,6 +23,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/migrations"
 )
 
@@ -194,7 +195,7 @@ func TestViewer_ThroughTheServer(t *testing.T) {
 	_, err = store.CreateVehicle(ctx, "aud-v", "Bus 7", "")
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

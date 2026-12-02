@@ -1,4 +1,4 @@
-package app
+package tracking
 
 import (
 	"fmt"
@@ -348,21 +348,21 @@ func TestTracker_ActiveVehicles_CopiesThePlaceAlongTheShape(t *testing.T) {
 	ix := ridertest.PlainFixtureIndex(t)
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	tracker.SetTripLocator(newTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))
+	tracker.SetTripLocator(NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))
 	pos := ridertest.AlongT1(300, 0)
 	require.True(t, tracker.UpdateAuthorized(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, time.Time{}))
 
 	active := tracker.ActiveVehicles()
 	require.Len(t, active, 1)
-	require.NotNil(t, active[0].alongShape)
-	placed := *active[0].alongShape
+	require.NotNil(t, active[0].AlongShape)
+	placed := *active[0].AlongShape
 	require.InDelta(t, 300, placed, 2)
-	*active[0].alongShape = 900
+	*active[0].AlongShape = 900
 
 	fresh := tracker.ActiveVehicles()
 	require.Len(t, fresh, 1)
-	require.NotNil(t, fresh[0].alongShape)
-	assert.Equal(t, placed, *fresh[0].alongShape)
+	require.NotNil(t, fresh[0].AlongShape)
+	assert.Equal(t, placed, *fresh[0].AlongShape)
 }
 
 func TestTracker_UpdateStoresTripFields(t *testing.T) {
@@ -498,4 +498,12 @@ func TestTracker_OnlyVehicleOnTrip(t *testing.T) {
 
 	_, ok = tracker.OnlyVehicleOnTrip("")
 	assert.False(t, ok)
+}
+
+func float64ptr(v float64) *float64 {
+	return &v
+}
+
+func stringptr(v string) *string {
+	return &v
 }

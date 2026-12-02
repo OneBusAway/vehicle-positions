@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 type staticEstimates []rider.TripEstimate
@@ -29,8 +30,8 @@ func sampleEstimate() rider.TripEstimate {
 }
 
 func TestBuildFeed_RiderEntities(t *testing.T) {
-	driver := &VehicleState{VehicleID: "bus-1", TripID: "T9", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
-	feed := buildFeed([]*VehicleState{driver}, []rider.TripEstimate{sampleEstimate()})
+	driver := &tracking.VehicleState{VehicleID: "bus-1", TripID: "T9", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	feed := buildFeed([]*tracking.VehicleState{driver}, []rider.TripEstimate{sampleEstimate()})
 	require.Len(t, feed.Entity, 2)
 	e := feed.Entity[1]
 	assert.Equal(t, "rider:T1:20260902", e.GetId())
@@ -63,7 +64,7 @@ func TestBuildFeed_RiderEntity_NoSpeedNoStop(t *testing.T) {
 }
 
 func TestHandleGetFeed_SourceFilter(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 	h := handleGetFeed(tracker, staticEstimates{sampleEstimate()})

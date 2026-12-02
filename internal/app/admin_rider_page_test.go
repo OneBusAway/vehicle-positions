@@ -16,6 +16,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // newRiderPageMux serves the admin UI with source as the rider service,
@@ -487,7 +488,7 @@ func TestRiderPage_SidebarEntry(t *testing.T) {
 // one.
 func TestRiderPage_ServedFromTheRiderService(t *testing.T) {
 	env := newRiderTestEnv(t)
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

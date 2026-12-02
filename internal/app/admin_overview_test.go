@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 func TestOverviewHeadline(t *testing.T) {
@@ -118,8 +119,8 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 			"bus-2": {TripID: 7, RouteID: "R1", GtfsTripID: "T1"},
 			"van-9": {TripID: 9, RouteID: "X9"},
 		},
-		tracked: []*VehicleState{
-			{VehicleID: "bus-1", VehicleLabel: "Bus 1", TripID: "T1", alongShape: &quarter},
+		tracked: []*tracking.VehicleState{
+			{VehicleID: "bus-1", VehicleLabel: "Bus 1", TripID: "T1", AlongShape: &quarter},
 			{VehicleID: "van-9", VehicleLabel: "Van 9"},
 		},
 		alerts: []alertEntry{
@@ -221,7 +222,7 @@ func TestNewOverviewView_NothingWrong(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	in := overviewTestInput(t, ix)
 	in.alerts = nil
-	in.tracked = append(in.tracked, &VehicleState{VehicleID: "bus-2", TripID: "T1"})
+	in.tracked = append(in.tracked, &tracking.VehicleState{VehicleID: "bus-2", TripID: "T1"})
 
 	v := newOverviewView(in)
 
@@ -428,7 +429,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	r, _, ix := newFixtureReporter(t, reportDayStart.Add(12*time.Hour))
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = r
-	ui.tracker.SetTripLocator(newTripLocator(func() *rider.Index { return ix }, testReportSettings.maxShapeDistance))
+	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, testReportSettings.maxShapeDistance))
 	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)

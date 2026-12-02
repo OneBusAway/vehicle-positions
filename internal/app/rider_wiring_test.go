@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // riderEnvKeys is every environment variable riderConfigFromEnv reads. The
@@ -116,7 +117,7 @@ func TestRiderRoutes_NotRegisteredWhenDisabled(t *testing.T) {
 
 func TestRiderRoutes_RoleIsolation(t *testing.T) {
 	env := newRiderTestEnv(t)
-	tracker := NewTracker(time.Minute)
+	tracker := tracking.NewTracker(time.Minute)
 	defer tracker.Stop()
 	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", env.svc, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 	_, riderTok := env.register(t)
@@ -194,7 +195,7 @@ func TestMain_GTFSFixtureExists(t *testing.T) {
 }
 
 func TestTrustedSources_LocalDriverCoversItsTrip(t *testing.T) {
-	tracker := NewTracker(time.Minute)
+	tracker := tracking.NewTracker(time.Minute)
 	defer tracker.Stop()
 	now := time.Now()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: 47.6, Longitude: -122.33, Timestamp: now.Unix()})

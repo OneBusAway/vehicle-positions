@@ -12,6 +12,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // bunchClock is 07:20 on the report fixture's day, while route 5's GN runs
@@ -24,7 +25,7 @@ var bunchClock = reportDayStart.Add(hms(7, 20, 0))
 // liveCar is one vehicle of a bunching test: bus-<name>, "Bus <name>", on GTFS
 // trip trip, along metres up its shape, its fix taken fix after the test's
 // clock and heard by the server heard after it. unplaced is a latest report
-// that tripLocator did not place, off the route, so it named no stop.
+// that tracking.TripLocator did not place, off the route, so it named no stop.
 // startDate is the run's start_date, the report fixture's day unless
 // noStartDate, when the run is dated by its trip's start, startedAt after
 // the report fixture's day began.
@@ -41,25 +42,25 @@ type liveCar struct {
 }
 
 // liveCars are cars as the active trips and the tracker have them, each
-// trip numbered from 1 in order. A placed car names the stop tripLocator
-// would: the first at or past along less stoppedAtDistance. Fix times count
+// trip numbered from 1 in order. A placed car names the stop tracking.TripLocator
+// would: the first at or past along less tracking.StoppedAtDistance. Fix times count
 // from fixClock and the server's from heardClock.
-func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, cars ...liveCar) ([]model.TripSummary, []*VehicleState) {
+func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, cars ...liveCar) ([]model.TripSummary, []*tracking.VehicleState) {
 	t.Helper()
 	trips := make([]model.TripSummary, 0, len(cars))
-	states := make([]*VehicleState, 0, len(cars))
+	states := make([]*tracking.VehicleState, 0, len(cars))
 	for i, c := range cars {
 		info := ridertest.MustTrip(t, ix, c.trip)
 		along := c.along
-		v := &VehicleState{
+		v := &tracking.VehicleState{
 			VehicleID: "bus-" + c.name, VehicleLabel: "Bus " + c.name, TripID: c.trip, RouteID: info.RouteID,
 			StartDate: cmpOr(c.startDate, "20260902"), Timestamp: fixClock.Add(c.fix).Unix(),
-			UpdatedAt: heardClock.Add(c.heard), alongShape: &along,
+			UpdatedAt: heardClock.Add(c.heard), AlongShape: &along,
 		}
 		if c.noStartDate {
 			v.StartDate = ""
 		}
-		if stop, ok := rider.NextStop(info, along-stoppedAtDistance); ok && !c.unplaced {
+		if stop, ok := rider.NextStop(info, along-tracking.StoppedAtDistance); ok && !c.unplaced {
 			v.StopID, v.StopSequence = stop.StopID, stop.Sequence
 		}
 		states = append(states, v)
@@ -437,7 +438,7 @@ func TestStopSchedules_BunchedNeeds(t *testing.T) {
 	onAnother[0].GtfsTripID = "GX"
 	assert.Empty(t, (&stopSchedules{}).bunched(ix, onAnother, states, bunchClock, defaultAlertQuietAfter), "the tracker has the vehicle on another trip")
 
-	notInSchedule := []*VehicleState{ptrTo(*states[0]), states[1]}
+	notInSchedule := []*tracking.VehicleState{ptrTo(*states[0]), states[1]}
 	notInSchedule[0].TripID = "ZZ"
 	unknown := slices.Clone(trips)
 	unknown[0].GtfsTripID = "ZZ"

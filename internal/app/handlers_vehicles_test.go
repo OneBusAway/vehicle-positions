@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -703,7 +704,7 @@ func TestHandleDeactivateVehicle_HappyPath(t *testing.T) {
 	now := time.Now()
 	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
 
-	handler := handleDeactivateVehicle(store, NewTracker(5*time.Minute))
+	handler := handleDeactivateVehicle(store, tracking.NewTracker(5*time.Minute))
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/bus-1", nil)
 	req.SetPathValue("id", "bus-1")
 	w := httptest.NewRecorder()
@@ -717,7 +718,7 @@ func TestHandleDeactivateVehicle_RemovesFromFeed(t *testing.T) {
 	store := newMockVehicleStore()
 	now := time.Now()
 	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
 	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
@@ -737,7 +738,7 @@ func TestHandleDeactivateVehicle_RemovesFromFeed(t *testing.T) {
 func TestHandleDeactivateVehicle_NotFound(t *testing.T) {
 	store := newMockVehicleStore()
 
-	handler := handleDeactivateVehicle(store, NewTracker(5*time.Minute))
+	handler := handleDeactivateVehicle(store, tracking.NewTracker(5*time.Minute))
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/unknown", nil)
 	req.SetPathValue("id", "unknown")
 	w := httptest.NewRecorder()
@@ -754,7 +755,7 @@ func TestHandleDeactivateVehicle_StoreError(t *testing.T) {
 	store := newMockVehicleStore()
 	store.err = errors.New("database down")
 
-	handler := handleDeactivateVehicle(store, NewTracker(5*time.Minute))
+	handler := handleDeactivateVehicle(store, tracking.NewTracker(5*time.Minute))
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/bus-1", nil)
 	req.SetPathValue("id", "bus-1")
 	w := httptest.NewRecorder()
@@ -769,7 +770,7 @@ func TestHandleDeactivateVehicle_StoreError(t *testing.T) {
 
 func TestHandleDeactivateVehicle_InvalidID(t *testing.T) {
 	store := newMockVehicleStore()
-	handler := handleDeactivateVehicle(store, NewTracker(5*time.Minute))
+	handler := handleDeactivateVehicle(store, tracking.NewTracker(5*time.Minute))
 
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/test", nil)
 	req.SetPathValue("id", "bus@1!")

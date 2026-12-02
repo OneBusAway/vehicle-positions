@@ -21,6 +21,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // noopStore satisfies appStore with no-op method bodies.
@@ -341,7 +342,7 @@ func TestAdminRoutes_AdminTokenAllowed(t *testing.T) {
 	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
 	// With no schedule the reports handler answers 503, which is enough to
@@ -376,7 +377,7 @@ func TestLiveVehiclesRoute_DoesNotHitGetVehicle(t *testing.T) {
 	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
 	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
@@ -631,7 +632,7 @@ func TestFeedRoute_Wiring(t *testing.T) {
 	for _, path := range []string{"/gtfs-rt/vehicle-positions", "/gtfs-rt/trip-updates"} {
 		for _, tc := range tests {
 			t.Run(path+" "+tc.name, func(t *testing.T) {
-				tracker := NewTracker(5 * time.Minute)
+				tracker := tracking.NewTracker(5 * time.Minute)
 				defer tracker.Stop()
 				tracker.Update(&model.LocationReport{VehicleID: "bus-1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()})
 
@@ -779,7 +780,7 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 
 	for _, feedAuthEnabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("feed auth %t", feedAuthEnabled), func(t *testing.T) {
-			tracker := NewTracker(5 * time.Minute)
+			tracker := tracking.NewTracker(5 * time.Minute)
 			defer tracker.Stop()
 			mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, feedAuthEnabled, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
 

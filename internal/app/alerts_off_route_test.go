@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // offRouteSettings are main's defaults, with the off-route distance that
@@ -329,7 +330,7 @@ func TestAlerts_OffRouteOutranksNotMoving(t *testing.T) {
 // can be off route. Headway trips have one like any other.
 func TestAlerts_OffRouteNeedsAShape(t *testing.T) {
 	plain := ridertest.PlainFixtureIndex(t)
-	headway := frequencyFixtureIndex(t)
+	headway := ridertest.FrequencyFixtureIndex(t)
 	require.True(t, ridertest.MustTrip(t, headway, "T1").FrequencyBased)
 	require.True(t, ridertest.MustTrip(t, plain, "T4").ShapeFromStops)
 
@@ -515,7 +516,7 @@ func (s *startedAtT0Store) AuthorizeLocation(_ context.Context, loc *model.Locat
 // location route must hand the whole report to the watcher, trip, its start
 // and accuracy included, or no vehicle is ever off route.
 func TestLocationRoute_FeedsOffRoute(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	// Three reports in a row, more than a driver may send at once.
 	limiter := NewKeyedRateLimiter(time.Millisecond, 3, false)

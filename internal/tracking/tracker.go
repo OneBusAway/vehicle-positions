@@ -1,4 +1,7 @@
-package app
+// Package tracking keeps the live state of the vehicles that report: the
+// Tracker, which holds each vehicle's latest accepted report, and the
+// TripLocator, which places it on its GTFS trip and stop.
+package tracking
 
 import (
 	"sync"
@@ -28,7 +31,7 @@ type VehicleState struct {
 	OccupancyStatus string
 	// StopID and StopSequence are the stop of its trip that the vehicle's
 	// latest report put it at (StoppedAt) or heading to. StopID is "" when that
-	// report named no stop (tripLocator.locate says when), and for a vehicle
+	// report named no stop (TripLocator.locate says when), and for a vehicle
 	// seeded at startup until it next reports.
 	StopID       string
 	StopSequence int
@@ -60,10 +63,10 @@ type VehicleState struct {
 	// time the GTFS parser filled in between the timed stops either side. nil
 	// whenever ScheduleDeviation is.
 	ScheduledArrival *time.Time
-	// alongShape is how far along its trip's shape the vehicle was last
+	// AlongShape is how far along its trip's shape the vehicle was last
 	// placed, in metres: the projection hint for its next report on that trip.
 	// It is nil until the vehicle has been placed on its current trip.
-	alongShape *float64
+	AlongShape *float64
 }
 
 // Tracker maintains an in-memory map of current vehicle positions.
@@ -82,7 +85,7 @@ type Tracker struct {
 	tripStarted map[string]time.Time
 	// locator places each accepted report on its GTFS trip; nil places none,
 	// which leaves every vehicle's stop fields unset.
-	locator *tripLocator
+	locator *TripLocator
 	// now is the tracker's clock: time.Now unless SetClock replaced it.
 	now      func() time.Time
 	maxAge   time.Duration
@@ -139,7 +142,7 @@ func (t *Tracker) SetClock(now func() time.Time) {
 
 // SetTripLocator makes UpdateAuthorized place each vehicle on its GTFS trip
 // with l, which is where the feed's stop fields come from.
-func (t *Tracker) SetTripLocator(l *tripLocator) {
+func (t *Tracker) SetTripLocator(l *TripLocator) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.locator = l
@@ -225,7 +228,7 @@ func (t *Tracker) hint(loc *model.LocationReport) *float64 {
 		start := 0.0
 		return &start
 	}
-	return prev.alongShape
+	return prev.AlongShape
 }
 
 // copyOf is a pointer to a copy of what p points to, and nil for nil. What
@@ -289,7 +292,7 @@ func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 		StartTimeDate:     startTimeDate,
 		ScheduleDeviation: place.deviation,
 		ScheduledArrival:  place.scheduledArrival,
-		alongShape:        place.alongShape,
+		AlongShape:        place.alongShape,
 		// Not carried over from the vehicle's previous report: a driver app
 		// is to send it with every report while the driver has one set, so a
 		// report without it means the driver has cleared it.
@@ -321,7 +324,7 @@ func (t *Tracker) ActiveVehicles() []*VehicleState {
 			copy.Accuracy = copyOf(v.Accuracy)
 			copy.ScheduleDeviation = copyOf(v.ScheduleDeviation)
 			copy.ScheduledArrival = copyOf(v.ScheduledArrival)
-			copy.alongShape = copyOf(v.alongShape)
+			copy.AlongShape = copyOf(v.AlongShape)
 			active = append(active, &copy)
 		}
 	}

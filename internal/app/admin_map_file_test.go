@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // With a map file (MAP_PMTILES_URL) the admin's two maps draw it, and without
@@ -119,7 +120,7 @@ func TestMapFile_ThePagesTellTheirScriptWhereTheFileIs(t *testing.T) {
 // with the driver app settings app.
 func siteWith(t *testing.T, app *driverAppConfig) http.Handler {
 	t.Helper()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

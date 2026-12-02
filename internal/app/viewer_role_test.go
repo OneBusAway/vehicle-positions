@@ -23,6 +23,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // TestRequireAdmin_Viewer: a viewer's read reaches the handler with its
@@ -249,7 +250,7 @@ func (s *viewerPagesStore) ListAuditEntries(_ context.Context, _ audit.AuditFilt
 // pages, over viewerPagesStore, with the GTFS catalog registered.
 func newViewerTestHandler(t *testing.T) http.Handler {
 	t.Helper()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

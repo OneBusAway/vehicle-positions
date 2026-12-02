@@ -21,6 +21,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // appStore is the combined store interface required by newMux and newHandler.
@@ -98,7 +99,7 @@ type serverStore struct {
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
+func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	authMiddleware := requireAuth(jwtSecret, store)
@@ -212,7 +213,7 @@ func newMux(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter, j
 // optional server-rendered admin UI (mounted only when cfg.enabled), and
 // CSRF protection wrapping the whole thing. It is the single place routes
 // and cross-cutting middleware come together.
-func newHandler(store appStore, tracker *Tracker, rateLimiter *VehicleRateLimiter,
+func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateLimiter,
 	loginLimiter, adminLoginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time,
 	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *serviceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
 
@@ -358,7 +359,7 @@ func Main() {
 	failedSignIns := newFailedSignInRecorder(store, time.Now, time.Tick(failedSignInSweep))
 	defer failedSignIns.Stop()
 
-	tracker := NewTracker(maxAge)
+	tracker := tracking.NewTracker(maxAge)
 	defer tracker.Stop()
 
 	rateLimiter := NewVehicleRateLimiter()
@@ -447,7 +448,7 @@ func Main() {
 	catalog := newGTFSCatalog(schedule.Index, riderCfg.Thresholds)
 	// Driver vehicles are placed on their trips against the same schedule, and
 	// called off route at the same distance the catalog gives the driver apps.
-	tracker.SetTripLocator(newTripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance))
+	tracker.SetTripLocator(tracking.NewTripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance))
 	reports := newServiceReporter(store, schedule.Index, reportSettings{
 		onTimeEarly:      config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", defaultReportOnTimeEarly),
 		onTimeLate:       config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", defaultReportOnTimeLate),

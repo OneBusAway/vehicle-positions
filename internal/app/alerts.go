@@ -14,6 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // The default thresholds. A vehicle leaves the feed STALENESS_THRESHOLD (5m
@@ -213,7 +214,7 @@ type alertWatcher struct {
 	started TripsStartedBetweenLister
 	// vehicles is where the vehicles' places on their trips come from, the
 	// tracker's, nil until watchBunching.
-	vehicles func() []*VehicleState
+	vehicles func() []*tracking.VehicleState
 	// bunched holds each vehicle found bunched at every look since its spell
 	// began, as of the latest look. A vehicle not found bunched at a look
 	// loses it.
@@ -259,7 +260,7 @@ func (w *alertWatcher) watchBlocks(started TripsStartedBetweenLister) {
 // watchBunching makes the watcher look for vehicles bunched behind the one
 // ahead of them, from where vehicles, the tracker's, places each vehicle on
 // its trip and the schedule watchRoutes gives. Until then it does not.
-func (w *alertWatcher) watchBunching(vehicles func() []*VehicleState) {
+func (w *alertWatcher) watchBunching(vehicles func() []*tracking.VehicleState) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.vehicles = vehicles
@@ -372,7 +373,7 @@ func (w *alertWatcher) recordRoute(loc *model.LocationReport, at time.Time) {
 }
 
 // judgeReport is where loc puts its vehicle against limit, measured from the
-// shape of the trip it names, found as tripLocator finds it. It cannot tell
+// shape of the trip it names, found as tracking.TripLocator finds it. It cannot tell
 // when no schedule is loaded, the report names no trip or one the schedule
 // lacks, or the trip's shape was drawn through its stops, which cuts every
 // corner between them.

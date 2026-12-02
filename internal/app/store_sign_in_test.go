@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // signInStores are the two ways a sign-in reaches the store. Both store what
@@ -291,7 +292,7 @@ func (n *notedSignIns) NoteFailedSignIn(user *model.User, ip, via string) {
 func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 	store := newAuditTestStore(t)
 	ctx := context.Background()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 

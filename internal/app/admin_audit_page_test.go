@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // fakeAuditLog is an AuditLogLister over fixed entries that records the
@@ -351,7 +352,7 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
@@ -410,7 +411,7 @@ func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
 	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

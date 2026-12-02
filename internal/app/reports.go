@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 const (
@@ -35,11 +36,6 @@ const (
 	reportCacheSize = 31
 	// reportSaveTimeout bounds the write that keeps a day's totals.
 	reportSaveTimeout = 30 * time.Second
-	// maxRunGap is the furthest from a scheduled run of its GTFS trip that a
-	// driver may start a trip for it to count as that run. Half a day keeps a
-	// trip run every day on the nearest day's run, wherever its driver
-	// started it, and a day the trip does not run off the day after.
-	maxRunGap = 12 * time.Hour
 
 	// reportReadsAtOnce is how many days' reports are worked out at the same
 	// time, however many requests ask for them. Each holds a database
@@ -60,7 +56,7 @@ type reportSettings struct {
 	onTimeEarly time.Duration
 	onTimeLate  time.Duration
 	// maxShapeDistance is the off-route distance (RIDER_MAX_SHAPE_DISTANCE)
-	// tripLocator places reports with.
+	// tracking.TripLocator places reports with.
 	maxShapeDistance float64
 }
 
@@ -531,7 +527,7 @@ func (r *serviceReporter) compute(ctx context.Context, ix *rider.Index, day time
 		if !ok {
 			continue
 		}
-		if runDate, ok := runServiceDate(ix, trip, t.StartTime); ok && runDate == date {
+		if runDate, ok := tracking.RunServiceDate(ix, trip, t.StartTime); ok && runDate == date {
 			runs[trip.ID] = append(runs[trip.ID], t)
 			runIDs = append(runIDs, t.ID)
 		}
@@ -762,61 +758,4 @@ func durationSeconds(d *time.Duration) *int {
 	}
 	s := int(*d / time.Second)
 	return &s
-}
-
-// runServiceDate is the service date, YYYYMMDD, of the run of trip that a
-// driver who started it at start was driving: of the days around start's
-// calendar day that the trip runs on, the one whose run, from first departure
-// to last arrival, is nearest start. A run after midnight on a service day
-// that began the evening before is one; so is a driver starting the first
-// run of the day a little before midnight. ok is false when no run of the
-// trip is within maxRunGap of start: a trip driven on a holiday it does not
-// run on is not the next day's run.
-//
-// A trip in frequencies.txt runs all day from a pattern of one run, so its
-// run is dated by the window that holds its start (rider.Index.RunServiceDate)
-// rather than by the pattern: a run at 20:00 of a pattern from 06:00 to 06:10
-// is that day's, not the next morning's. ok is false when the trip does not
-// run on that date.
-func runServiceDate(ix *rider.Index, trip *rider.TripInfo, start time.Time) (string, bool) {
-	if trip.InFrequencies() {
-		date := ix.RunServiceDate(trip, start)
-		if !ix.ActiveOn(trip, date) {
-			return "", false
-		}
-		return date, true
-	}
-	y, m, d := start.In(ix.Timezone()).Date()
-	calendarDay := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-
-	best, bestGap := "", time.Duration(0)
-	for _, offset := range []int{-1, 0, 1} {
-		date := calendarDay.AddDate(0, 0, offset).Format(model.GtfsDateLayout)
-		if !ix.ActiveOn(trip, date) {
-			continue
-		}
-		dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
-		if err != nil {
-			continue
-		}
-		if gap := scheduledRunGap(trip, dayStart, start); gap <= maxRunGap && (best == "" || gap < bestGap) {
-			best, bestGap = date, gap
-		}
-	}
-	return best, best != ""
-}
-
-// scheduledRunGap is how far t is from trip's run on the service day starting
-// at dayStart: zero during it, otherwise the time to its first departure or
-// since its last arrival.
-func scheduledRunGap(trip *rider.TripInfo, dayStart, t time.Time) time.Duration {
-	first := dayStart.Add(trip.StopTimes[0].Departure)
-	last := dayStart.Add(trip.StopTimes[len(trip.StopTimes)-1].Arrival)
-	switch {
-	case t.Before(first):
-		return first.Sub(t)
-	case t.After(last):
-		return t.Sub(last)
-	}
-	return 0
 }

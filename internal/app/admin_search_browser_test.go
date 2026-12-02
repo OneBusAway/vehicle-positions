@@ -12,6 +12,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // searchTripStore is a store with two trips for the search box to find: one
@@ -40,7 +41,7 @@ type searchResult struct {
 // It runs only with VP_BROWSER_TESTS=1 (see openBrowser).
 func TestSearch_InABrowser(t *testing.T) {
 	b := openBrowser(t)
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	limiter := NewLoginRateLimiter()
 	t.Cleanup(limiter.Stop)

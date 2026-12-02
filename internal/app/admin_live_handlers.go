@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -56,7 +57,7 @@ type liveVehiclesResponse struct {
 // vehicles, joined with their DB label (falling back to the vehicle id when
 // the vehicle is unknown or has no label) and their current active trip, if
 // any.
-func handleLiveVehicles(tracker *Tracker, vehicles VehicleManager, trips ActiveTripLister) http.HandlerFunc {
+func handleLiveVehicles(tracker *tracking.Tracker, vehicles VehicleManager, trips ActiveTripLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vehicleList, err := vehicles.ListVehicles(r.Context())
 		if err != nil {
@@ -262,7 +263,7 @@ func handleGetTrip(store TripSummaryGetter) http.HandlerFunc {
 // 409 rather than a 404, so a client can tell "already done" from "wrong id".
 // An ended trip's vehicle leaves the feed now rather than when its last
 // report goes stale.
-func handleAdminEndTrip(store TripByIDEnder, tracker *Tracker) http.HandlerFunc {
+func handleAdminEndTrip(store TripByIDEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {

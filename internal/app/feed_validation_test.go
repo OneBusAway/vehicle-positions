@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // validateFeedCompliance checks a FeedMessage against applicable
@@ -165,7 +166,7 @@ func validateFeedCompliance(t *testing.T, feed *gtfsrt.FeedMessage) []string {
 
 func TestFeedValidation_E001_TimestampsInPOSIXSeconds(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
 	feed := buildFeed(vehicles, nil)
@@ -179,7 +180,7 @@ func TestFeedValidation_E001_TimestampsInPOSIXSeconds(t *testing.T) {
 
 func TestFeedValidation_E012_HeaderTimestampGEEntityTimestamps(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now - 30},
 		{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: now - 10},
 	}
@@ -196,7 +197,7 @@ func TestFeedValidation_E012_FutureEntityTimestamp(t *testing.T) {
 	// Use now+30 — within E050's 60s window — so the full compliance
 	// checker can run without triggering E050 on the header.
 	futureTs := time.Now().Unix() + 30
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: futureTs},
 	}
 	feed := buildFeed(vehicles, nil)
@@ -215,7 +216,7 @@ func TestFeedValidation_E012_AllPastEntities(t *testing.T) {
 	// All vehicles have past timestamps.
 	// Header should be approximately time.Now(), not dragged down.
 	pastTs := time.Now().Unix() - 60
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: pastTs},
 	}
 	feed := buildFeed(vehicles, nil)
@@ -231,7 +232,7 @@ func TestFeedValidation_E012_AllPastEntities(t *testing.T) {
 
 func TestFeedValidation_E026_ValidCoordinates(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "nairobi", Latitude: -1.2921, Longitude: 36.8219, Timestamp: now},
 		{VehicleID: "nyc", Latitude: 40.7128, Longitude: -74.0060, Timestamp: now},
 	}
@@ -242,7 +243,7 @@ func TestFeedValidation_E026_ValidCoordinates(t *testing.T) {
 
 func TestFeedValidation_E026_BoundaryCoordinates(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "north-pole", Latitude: 90, Longitude: 0.001, Timestamp: now},
 		{VehicleID: "south-pole", Latitude: -90, Longitude: 0.001, Timestamp: now},
 		{VehicleID: "dateline-east", Latitude: 0.001, Longitude: 180, Timestamp: now},
@@ -255,7 +256,7 @@ func TestFeedValidation_E026_BoundaryCoordinates(t *testing.T) {
 
 func TestFeedValidation_E027_ValidBearing(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(180), Timestamp: now},
 	}
 	feed := buildFeed(vehicles, nil)
@@ -265,7 +266,7 @@ func TestFeedValidation_E027_ValidBearing(t *testing.T) {
 
 func TestFeedValidation_E027_BearingBoundaries(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "north", Latitude: 1, Longitude: 2, Bearing: float64ptr(0), Timestamp: now},
 		{VehicleID: "east", Latitude: 3, Longitude: 4, Bearing: float64ptr(90), Timestamp: now},
 		{VehicleID: "south", Latitude: 5, Longitude: 6, Bearing: float64ptr(180), Timestamp: now},
@@ -286,7 +287,7 @@ func TestFeedValidation_E038_ValidVersion(t *testing.T) {
 
 func TestFeedValidation_E039_NoIsDeletedInFullDataset(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
 	feed := buildFeed(vehicles, nil)
@@ -313,7 +314,7 @@ func TestFeedValidation_E049_IncrementalityPopulated(t *testing.T) {
 func TestFeedValidation_E050_TimestampsNotFarFuture(t *testing.T) {
 	// Use current timestamps — these should never trigger E050.
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 		{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: now - 30},
 	}
@@ -324,7 +325,7 @@ func TestFeedValidation_E050_TimestampsNotFarFuture(t *testing.T) {
 
 func TestFeedValidation_E050_RejectsEntityFarInFuture(t *testing.T) {
 	now := time.Now().Unix()
-	feed := buildFeed([]*VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}, nil)
 	// buildFeed caps entity timestamps at now+60, so set this one by hand.
@@ -343,7 +344,7 @@ func TestFeedValidation_E050_IngestWindowGap(t *testing.T) {
 	onTime := &model.LocationReport{VehicleID: "on-time", Latitude: 3, Longitude: 4, Timestamp: now - 10}
 	require.NoError(t, onTime.Validate())
 
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.Update(fast)
 	tracker.Update(onTime)
@@ -370,7 +371,7 @@ func TestFeedValidation_E050_IngestWindowGap(t *testing.T) {
 
 func TestFeedValidation_E052_UniqueVehicleIDs(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 		{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: now},
 		{VehicleID: "bus-3", Latitude: 5, Longitude: 6, Timestamp: now},
@@ -382,7 +383,7 @@ func TestFeedValidation_E052_UniqueVehicleIDs(t *testing.T) {
 
 func TestFeedValidation_E052_RejectsDuplicateIDs(t *testing.T) {
 	now := time.Now().Unix()
-	feed := buildFeed([]*VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}, nil)
 	// The Tracker dedups by VehicleID upstream (tracker.go), so buildFeed
@@ -418,7 +419,7 @@ func TestFeedValidation_E052_RiderVehicleIDsUniqueAcrossStartDates(t *testing.T)
 
 func TestFeedValidation_E052_RejectsDuplicateVehicleIDs(t *testing.T) {
 	now := time.Now().Unix()
-	feed := buildFeed([]*VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}, nil)
 	// Distinct entity id, same vehicle.id: exactly what E052 forbids.
@@ -438,7 +439,7 @@ func TestFeedValidation_E052_RejectsDuplicateVehicleIDs(t *testing.T) {
 
 func TestFeedValidation_W001_TimestampsPopulated(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
 	feed := buildFeed(vehicles, nil)
@@ -452,7 +453,7 @@ func TestFeedValidation_W001_TimestampsPopulated(t *testing.T) {
 
 func TestFeedValidation_W002_VehicleIDPopulated(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
 	feed := buildFeed(vehicles, nil)
@@ -466,7 +467,7 @@ func TestFeedValidation_W002_VehicleIDPopulated(t *testing.T) {
 
 func TestFeedValidation_SpeedNonNegative(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "stationary", Latitude: 1, Longitude: 2, Speed: float64ptr(0), Timestamp: now},
 		{VehicleID: "moving", Latitude: 3, Longitude: 4, Speed: float64ptr(15.5), Timestamp: now},
 	}
@@ -538,7 +539,7 @@ func TestFeedValidation_RejectsBrokenFeed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			feed := buildFeed([]*VehicleState{
+			feed := buildFeed([]*tracking.VehicleState{
 				{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
 			}, nil)
 			require.Empty(t, validateFeedCompliance(t, feed), "the feed must be compliant before it is broken")
@@ -565,7 +566,7 @@ func TestFeedValidation_EmptyFeedValid(t *testing.T) {
 func TestFeedValidation_FullFeedCompliance(t *testing.T) {
 	// 3 realistic vehicles — mix of with/without trips, varying fields.
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{
 			VehicleID: "vehicle-042",
 			TripID:    "route_5_0830",
@@ -620,7 +621,7 @@ func TestFeedValidation_FullFeedCompliance(t *testing.T) {
 
 func TestFeedValidation_DriverStopFields(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "in-transit", TripID: "T1", RouteID: "R1", StartDate: "20260902", Latitude: 47.602, Longitude: -122.33,
 			StopID: "ST2", StopSequence: 2, Timestamp: now},
 		{VehicleID: "stopped", TripID: "T1", RouteID: "R1", StartDate: "20260902", Latitude: 47.6045, Longitude: -122.33,
@@ -652,7 +653,7 @@ func TestFeedValidation_DriverStopFields(t *testing.T) {
 
 func TestFeedValidation_ZeroTimestampVehicleSkipped(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "valid", Latitude: 1, Longitude: 2, Timestamp: now},
 		{VehicleID: "zero-ts", Latitude: 3, Longitude: 4, Timestamp: 0},
 		{VehicleID: "negative-ts", Latitude: 5, Longitude: 6, Timestamp: -100},
@@ -669,7 +670,7 @@ func TestFeedValidation_ZeroTimestampVehicleSkipped(t *testing.T) {
 
 func TestFeedValidation_FeedSerializesCleanly(t *testing.T) {
 	now := time.Now().Unix()
-	vehicles := []*VehicleState{
+	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", TripID: "trip-1", Latitude: -1.29, Longitude: 36.82,
 			Bearing: float64ptr(180), Speed: float64ptr(8.5), Timestamp: now},
 	}
@@ -695,11 +696,11 @@ func TestFeedValidation_FeedSerializesCleanly(t *testing.T) {
 
 func TestFeedValidation_TripDescriptorNeedsTripOrRoute(t *testing.T) {
 	now := time.Now().Unix()
-	good := buildFeed([]*VehicleState{{VehicleID: "a", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
+	good := buildFeed([]*tracking.VehicleState{{VehicleID: "a", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
 	assert.Empty(t, validateFeedCompliance(t, good))
 
 	// Hand-build a bad descriptor: buildFeed can no longer produce one.
-	bad := buildFeed([]*VehicleState{{VehicleID: "b", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
+	bad := buildFeed([]*tracking.VehicleState{{VehicleID: "b", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
 	bad.Entity[0].Vehicle.Trip = &gtfsrt.TripDescriptor{StartDate: proto.String("20260906")}
 	v := validateFeedCompliance(t, bad)
 	require.NotEmpty(t, v)
@@ -708,7 +709,7 @@ func TestFeedValidation_TripDescriptorNeedsTripOrRoute(t *testing.T) {
 
 func TestFeedValidation_W009_ScheduleRelationship(t *testing.T) {
 	now := time.Now().Unix()
-	feed := buildFeed([]*VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "on-trip", TripID: "T1", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now},
 		{VehicleID: "trip-only", TripID: "T1", Latitude: 1, Longitude: 1, Timestamp: now},
 		{VehicleID: "route-only", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now},

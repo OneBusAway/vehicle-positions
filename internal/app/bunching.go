@@ -7,13 +7,14 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // liveVehicle is a vehicle on an active trip as the bunched alert sees it:
 // placed on its trip's shape, past its first stop and not past its last.
 type liveVehicle struct {
 	trip  model.TripSummary
-	state *VehicleState
+	state *tracking.VehicleState
 	info  *rider.TripInfo
 	// along is how far along the shape the vehicle was last placed, and next
 	// the index in info.StopTimes of the stop it is at or heading to.
@@ -54,7 +55,7 @@ type vehicleSpacing struct {
 // the vehicle was seeded at startup and has not reported since; it has not
 // left its first stop, where a vehicle waiting to leave is not bunched; and
 // when its run has no service day the schedule runs the trip on.
-func placeLive(ix *rider.Index, trip model.TripSummary, v *VehicleState, now time.Time, quietAfter time.Duration) (liveVehicle, bool) {
+func placeLive(ix *rider.Index, trip model.TripSummary, v *tracking.VehicleState, now time.Time, quietAfter time.Duration) (liveVehicle, bool) {
 	if v.TripID != trip.GtfsTripID || now.Sub(v.UpdatedAt) > quietAfter {
 		return liveVehicle{}, false
 	}
@@ -68,9 +69,9 @@ func placeLive(ix *rider.Index, trip model.TripSummary, v *VehicleState, now tim
 	if next <= 0 {
 		return liveVehicle{}, false
 	}
-	// tripLocator names a stop only for a report it placed, so the place is
+	// tracking.TripLocator names a stop only for a report it placed, so the place is
 	// set.
-	date, ok := runDate(ix, info, v.StartDate, trip.StartTime)
+	date, ok := tracking.RunDate(ix, info, v.StartDate, trip.StartTime)
 	if !ok {
 		return liveVehicle{}, false
 	}
@@ -80,7 +81,7 @@ func placeLive(ix *rider.Index, trip model.TripSummary, v *VehicleState, now tim
 	}
 	return liveVehicle{
 		trip: trip, state: v, info: info,
-		along: *v.alongShape, next: next, keys: stopKeys(info.StopTimes),
+		along: *v.AlongShape, next: next, keys: stopKeys(info.StopTimes),
 		date: date, dayStart: dayStart,
 	}, true
 }
@@ -103,7 +104,7 @@ func inOrder(v liveVehicle, stop stopKey, s *stopSchedule) bool {
 // rather than calling them bunched.
 func spacingBehind(v, ahead liveVehicle) (time.Duration, bool) {
 	stops := v.info.StopTimes
-	if ahead.along > stops[len(stops)-1].AlongShape+stoppedAtDistance {
+	if ahead.along > stops[len(stops)-1].AlongShape+tracking.StoppedAtDistance {
 		return 0, false
 	}
 	running := rider.ScheduledOffsetAt(v.info, ahead.along) - rider.ScheduledOffsetAt(v.info, v.along)
@@ -177,12 +178,12 @@ func (c *stopSchedules) keepDates(dates map[string]struct{}) {
 // its latest report, the gap Analytics judges by. Vehicles ahead whose runs
 // are not in the order, such as one that does not stop there, are passed
 // over, as Analytics passes over their passings.
-func (c *stopSchedules) bunched(ix *rider.Index, active []model.TripSummary, tracked []*VehicleState, now time.Time, quietAfter time.Duration) map[string]vehicleSpacing {
+func (c *stopSchedules) bunched(ix *rider.Index, active []model.TripSummary, tracked []*tracking.VehicleState, now time.Time, quietAfter time.Duration) map[string]vehicleSpacing {
 	found := make(map[string]vehicleSpacing)
 	if ix == nil {
 		return found
 	}
-	byVehicle := make(map[string]*VehicleState, len(tracked))
+	byVehicle := make(map[string]*tracking.VehicleState, len(tracked))
 	for _, v := range tracked {
 		byVehicle[v.VehicleID] = v
 	}

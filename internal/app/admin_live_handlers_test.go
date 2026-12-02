@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,7 +64,7 @@ func (f *errActiveTrips) ListActiveTripsByVehicle(_ context.Context) (map[string
 }
 
 func TestHandleLiveVehicles(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	speed := 8.5
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "gtfs-77", Latitude: -1.29, Longitude: 36.82, Speed: &speed, Timestamp: 1752566400})
@@ -107,7 +110,7 @@ func TestHandleLiveVehicles(t *testing.T) {
 // TestHandleLiveVehicles_Sorted verifies vehicles are sorted by vehicle_id
 // for stable output, regardless of tracker map iteration order.
 func TestHandleLiveVehicles_Sorted(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	for _, id := range []string{"zebra", "alpha", "mike"} {
 		tracker.Update(&model.LocationReport{VehicleID: id, Latitude: 1, Longitude: 1, Timestamp: 1752566400})
@@ -135,7 +138,7 @@ func TestHandleLiveVehicles_Sorted(t *testing.T) {
 // TestHandleLiveVehicles_Empty verifies an empty tracker returns an empty
 // (non-null) vehicles array and a zero count.
 func TestHandleLiveVehicles_Empty(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
 	vehicles := &fakeVehicleLister{}
@@ -158,7 +161,7 @@ func TestHandleLiveVehicles_Empty(t *testing.T) {
 
 // TestHandleLiveVehicles_UpdatedAtFormat verifies UpdatedAt is RFC3339 UTC.
 func TestHandleLiveVehicles_UpdatedAtFormat(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
@@ -183,7 +186,7 @@ func TestHandleLiveVehicles_UpdatedAtFormat(t *testing.T) {
 // TestHandleLiveVehicles_VehicleStoreError verifies a ListVehicles error
 // produces a 500 JSON error response.
 func TestHandleLiveVehicles_VehicleStoreError(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
@@ -202,7 +205,7 @@ func TestHandleLiveVehicles_VehicleStoreError(t *testing.T) {
 // TestHandleLiveVehicles_TripStoreError verifies a ListActiveTripsByVehicle
 // error produces a 500 JSON error response.
 func TestHandleLiveVehicles_TripStoreError(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
@@ -621,9 +624,9 @@ func (f *fakeTripByIDEnder) EndTripByID(_ context.Context, id int64) (*model.Tri
 
 // newTestTracker returns a tracker in which each vehicle in reporting has just
 // reported, so it is in the feed.
-func newTestTracker(t *testing.T, reporting ...string) *Tracker {
+func newTestTracker(t *testing.T, reporting ...string) *tracking.Tracker {
 	t.Helper()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	for _, id := range reporting {
 		tracker.Update(&model.LocationReport{VehicleID: id, Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
@@ -632,7 +635,7 @@ func newTestTracker(t *testing.T, reporting ...string) *Tracker {
 }
 
 // feedVehicleIDs returns the ids of the vehicles the feed publishes, sorted.
-func feedVehicleIDs(tracker *Tracker) []string {
+func feedVehicleIDs(tracker *tracking.Tracker) []string {
 	ids := make([]string, 0)
 	for _, v := range tracker.ActiveVehicles() {
 		ids = append(ids, v.VehicleID)
@@ -769,5 +772,28 @@ func TestHandleAdminEndTrip_FailedEndLeavesFeed(t *testing.T) {
 			require.Equal(t, tc.wantStatus, w.Code)
 			assert.Equal(t, []string{"bus-1"}, feedVehicleIDs(tracker))
 		})
+	}
+}
+
+// TestHandleLiveVehicles_ScheduleDeviation: the live answer carries each
+// vehicle's deviation in whole seconds, late positive, and null, not 0, when
+// it is not known.
+func TestHandleLiveVehicles_ScheduleDeviation(t *testing.T) {
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
+	for _, loc := range []*model.LocationReport{
+		trackingtest.DeviationReport(t6, "late", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 13, 30)),
+		trackingtest.DeviationReport(t6, "early", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 5, 30)),
+		trackingtest.DeviationReport(t6, "on-time", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 7, 30)),
+		trackingtest.DeviationReport(t6, "at-first-stop", trackingtest.DeviationServiceDate, 0, trackingtest.Clock(day, 12, 2, 0)),
+	} {
+		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
+	}
+
+	entries := liveEntries(t, tracker)
+	for vehicle, want := range map[string]string{"late": "360", "early": "-120", "on-time": "0", "at-first-stop": "null"} {
+		assert.Equal(t, want, string(entries[vehicle]["schedule_deviation_s"]), vehicle)
 	}
 }

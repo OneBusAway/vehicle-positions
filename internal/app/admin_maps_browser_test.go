@@ -8,6 +8,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -99,7 +100,7 @@ type atRest struct {
 // that the view which shows them all is several levels out from one of them.
 func liveMapSite(t *testing.T) *httptest.Server {
 	t.Helper()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	now := time.Now().Unix()
 	tracker.Update(&model.LocationReport{VehicleID: "north", Latitude: -1.2400, Longitude: 36.8900, Timestamp: now})

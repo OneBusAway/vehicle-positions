@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // defaultTrailColor is the trail's colour when the schedule gives the route
@@ -279,9 +280,9 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
 		return d
 	}
-	date, ok := runServiceDate(ix, info, trip.StartTime)
+	date, ok := tracking.RunServiceDate(ix, info, trip.StartTime)
 	if !ok {
-		d.Note = fmt.Sprintf("No run of trip %s is scheduled within %s of this trip's start, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID, humanizeDuration(maxRunGap))
+		d.Note = fmt.Sprintf("No run of trip %s is scheduled within %s of this trip's start, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID, humanizeDuration(tracking.MaxRunGap))
 		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
 		return d
 	}
@@ -368,10 +369,10 @@ func tripStopRows(trip *rider.TripInfo, fixes []placedFix, reached float64, tt *
 	last := len(trip.StopTimes) - 1
 	rows := make([]tripStopRow, 0, len(trip.StopTimes))
 	for i, stop := range trip.StopTimes {
-		target := math.Min(stop.AlongShape+stoppedAtDistance, trip.Shape.Length)
+		target := math.Min(stop.AlongShape+tracking.StoppedAtDistance, trip.Shape.Length)
 		due := stop.Departure
 		if i == last {
-			target = math.Max(stop.AlongShape-stoppedAtDistance, 0)
+			target = math.Max(stop.AlongShape-tracking.StoppedAtDistance, 0)
 			due = stop.Arrival
 		}
 		_, isTimed := timed[i]

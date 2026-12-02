@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -477,7 +478,7 @@ func TestHandleListAlerts(t *testing.T) {
 // location route must save through alertFeed, or the watcher never hears of
 // a vehicle and no vehicle is ever not moving.
 func TestLocationRoute_FeedsAlerts(t *testing.T) {
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	limiter := NewVehicleRateLimiter()
 	defer limiter.Stop()

@@ -20,6 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // fakePasswordChanger is an OwnPasswordChanger for one account whose password
@@ -179,7 +180,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	require.NoError(t, err)
 	bo, err := store.CreateUser(ctx, "Bo", "aud-bo@example.org", "bo password", model.RoleDriver)
 	require.NoError(t, err)
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	newLimiter := func() *LoginRateLimiter {
 		l := NewLoginRateLimiter()

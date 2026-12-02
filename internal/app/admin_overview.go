@@ -16,6 +16,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // overviewReportTTL is how long the Overview keeps today's service report.
@@ -285,7 +286,7 @@ type overviewInput struct {
 	ix        *rider.Index
 	vehicles  int
 	trips     map[string]ActiveTripInfo
-	tracked   []*VehicleState
+	tracked   []*tracking.VehicleState
 	alerts    []alertEntry
 	settings  alertSettings
 	today     *serviceReport
@@ -296,7 +297,7 @@ type overviewInput struct {
 
 func newOverviewView(in overviewInput) overviewView {
 	loc := pageLocation(in.ix)
-	tracked := make(map[string]*VehicleState, len(in.tracked))
+	tracked := make(map[string]*tracking.VehicleState, len(in.tracked))
 	for _, v := range in.tracked {
 		tracked[v.VehicleID] = v
 	}
@@ -431,7 +432,7 @@ func onTimeShares(rep *serviceReport) onTimeSplit {
 // A vehicle is placed where the tracker last put it along its trip's shape; a
 // vehicle not yet placed, or gone from the tracker, is counted on its route
 // and not drawn.
-func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked map[string]*VehicleState, quiet map[string]alertEntry, today *serviceReport) []overviewRoute {
+func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked map[string]*tracking.VehicleState, quiet map[string]alertEntry, today *serviceReport) []overviewRoute {
 	byRoute := make(map[string][]string)
 	for vehicleID, trip := range trips {
 		byRoute[trip.RouteID] = append(byRoute[trip.RouteID], vehicleID)
@@ -503,10 +504,10 @@ func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked ma
 			if drawn == nil || (drawn.DirectionID == 1 && info.DirectionID != 1) {
 				drawn = info
 			}
-			if !isTracked || state.alongShape == nil || state.TripID != info.ID {
+			if !isTracked || state.AlongShape == nil || state.TripID != info.ID {
 				continue
 			}
-			along := min(max(*state.alongShape/info.Shape.Length, 0), 1)
+			along := min(max(*state.AlongShape/info.Shape.Length, 0), 1)
 			back := info.DirectionID == 1
 			if back {
 				along = 1 - along

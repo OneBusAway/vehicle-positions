@@ -14,6 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 func TestRiderAdminStatus_Disabled(t *testing.T) {
@@ -102,7 +103,7 @@ func TestRiderStatus_LeavesOutFeedCredentials(t *testing.T) {
 		{URL: "https://token@feed.example:8443/vehicles.pb?agency=1&api_key=feed-key#feed-fragment", LastSuccess: time.Now(), Entities: 3},
 		{URL: "https://feed.example/%zz?api_key=unparsed-key", LastError: "status 403"},
 	}
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)

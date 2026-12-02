@@ -9,6 +9,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // TestRiderUpload_TwoVehiclesOnAHeadwayTripContradictNoRider: two driver
@@ -23,7 +24,7 @@ func TestRiderUpload_TwoVehiclesOnAHeadwayTripContradictNoRider(t *testing.T) {
 	t1, ok := env.index.Trip("T1")
 	require.True(t, ok)
 
-	tracker := NewTracker(time.Minute)
+	tracker := tracking.NewTracker(time.Minute)
 	defer tracker.Stop()
 	env.svc.trusted = trustedSources{feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), tracker: tracker}
 

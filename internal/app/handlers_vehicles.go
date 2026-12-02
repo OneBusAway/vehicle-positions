@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -201,7 +202,7 @@ func handleUpsertVehicle(store VehicleManager) http.HandlerFunc {
 
 // handleDeactivateVehicle also drops the vehicle from the tracker, so the feed
 // stops publishing it now rather than when its last report goes stale.
-func handleDeactivateVehicle(store VehicleManager, tracker *Tracker) http.HandlerFunc {
+func handleDeactivateVehicle(store VehicleManager, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := validateVehicleID(id); err != nil {

@@ -1,4 +1,4 @@
-package app
+package tracking
 
 import (
 	"time"
@@ -13,7 +13,7 @@ import (
 // an earlier day, which the trip also runs on, and the deviation comes out in
 // days. It is the 90 minutes the rest of the server lets a run be late
 // (RIDER_SCHEDULE_LATE's default, which rider's runningLateGrace follows, and
-// passingLateGrace), held on the early side too, where a start_date from a
+// internal/app's passingLateGrace), held on the early side too, where a start_date from a
 // later day lands.
 const maxScheduleDeviation = 90 * time.Minute
 
@@ -28,24 +28,24 @@ const maxScheduleDeviation = 90 * time.Minute
 // departure, so a driver holding at a timepoint until it is due to leave is not
 // counted late while waiting there.
 //
-// along is where tripLocator looks for the vehicle's stop
-// (stopSearchPosition), and the stop it is at is the one tripLocator names.
+// along is where TripLocator looks for the vehicle's stop
+// (stopSearchPosition), and the stop it is at is the one TripLocator names.
 // ok is false, nothing being known, for a trip in frequencies.txt, whose stop
 // times are only the pattern of its runs; for a trip whose shape was drawn
 // through its stops, where no place is good enough to judge; before the
-// vehicle has left its first stop, the moment evaluateRuns counts as departing
+// vehicle has left its first stop, the moment internal/app's evaluateRuns counts as departing
 // it, so a driver waiting to leave is not counted early; once it is past its
-// last stop, where tripLocator names no stop either; when the stop it is at or
+// last stop, where TripLocator names no stop either; when the stop it is at or
 // heading to has no time, not even one filled in between timed stops; and when
 // it is further than maxScheduleDeviation from the timetable.
 func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, at time.Time) (time.Duration, bool) {
 	if trip.InFrequencies() || trip.ShapeFromStops || len(trip.StopTimes) == 0 {
 		return 0, false
 	}
-	if along <= trip.StopTimes[0].AlongShape+stoppedAtDistance {
+	if along <= trip.StopTimes[0].AlongShape+StoppedAtDistance {
 		return 0, false
 	}
-	stop, ok := rider.NextStop(trip, along-stoppedAtDistance)
+	stop, ok := rider.NextStop(trip, along-StoppedAtDistance)
 	// The GTFS parser fills a stop's blank times in between the timed stops
 	// either side. With no timed stop after it, where stop_times.txt leaves
 	// even the last stop blank, it leaves them at 0, before the trip's first
@@ -54,7 +54,7 @@ func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, 
 		return 0, false
 	}
 	var deviation time.Duration
-	if stop.AlongShape-along <= stoppedAtDistance {
+	if stop.AlongShape-along <= StoppedAtDistance {
 		arrival, departure := dayStart.Add(stop.Arrival), dayStart.Add(stop.Departure)
 		switch {
 		case at.Before(arrival):
@@ -73,12 +73,12 @@ func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, 
 
 // runDayStart is when the service day of the run loc's vehicle is on began:
 // the report's start_date, which the GTFS-RT feed names the run by, or when it
-// gave none, the day runServiceDate matches the trip's start to, as the trip
+// gave none, the day RunServiceDate matches the trip's start to, as the trip
 // page and the Trips list judge the trip by. ok is false when neither is
 // known, and when the trip does not run on the start_date given: there is no
 // timetable to be early or late against.
 func runDayStart(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (time.Time, bool) {
-	date, ok := runDate(ix, trip, loc.StartDate, loc.TripStartedAt)
+	date, ok := RunDate(ix, trip, loc.StartDate, loc.TripStartedAt)
 	if !ok {
 		return time.Time{}, false
 	}
@@ -86,14 +86,14 @@ func runDayStart(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationRepor
 	return dayStart, err == nil
 }
 
-// runDate is the service date of a run of trip that started at startedAt:
+// RunDate is the service date of a run of trip that started at startedAt:
 // startDate, the start_date its reports name it by, or when they gave none,
-// the day runServiceDate matches the start to. ok is false when neither is
+// the day RunServiceDate matches the start to. ok is false when neither is
 // known, and when the trip does not run on startDate.
-func runDate(ix *rider.Index, trip *rider.TripInfo, startDate string, startedAt time.Time) (string, bool) {
+func RunDate(ix *rider.Index, trip *rider.TripInfo, startDate string, startedAt time.Time) (string, bool) {
 	if startDate == "" {
 		// A trip start that is not known, the zero time, matches no run.
-		return runServiceDate(ix, trip, startedAt)
+		return RunServiceDate(ix, trip, startedAt)
 	}
 	return startDate, ix.ActiveOn(trip, startDate)
 }

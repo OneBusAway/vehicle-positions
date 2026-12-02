@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -139,7 +140,7 @@ func TestVehicleID_OnlyDotsIsRefusedEverywhere(t *testing.T) {
 // dots escaped.
 func TestVehicleID_OnlyDotsCanStillBeDeactivated(t *testing.T) {
 	store := newMockVehicleStore()
-	tracker := NewTracker(5 * time.Minute)
+	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	mux := http.NewServeMux()
 	mux.Handle("DELETE /api/v1/admin/vehicles/{id}", handleDeactivateVehicle(store, tracker))

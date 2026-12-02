@@ -8,6 +8,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // reportFixWindow is how close in time a fix must be, on each side, to the
@@ -105,7 +106,7 @@ func (s reportSettings) verdict(deviation time.Duration) stopVerdict {
 
 // evaluateRuns judges trip on the service day starting at dayStart from the
 // trails of the driver trips that ran it, one trail a run. A run leaves the first stop when it is more than
-// stoppedAtDistance past it, the distance at which the feed stops calling it
+// tracking.StoppedAtDistance past it, the distance at which the feed stops calling it
 // STOPPED_AT the stop, so a driver waiting at the first stop before departure
 // is not counted early; it reaches the last stop when it comes within that
 // distance of it. Every other stop is judged on departure too, the moment a
@@ -113,7 +114,7 @@ func (s reportSettings) verdict(deviation time.Duration) stopVerdict {
 //
 // The stops judged are the trip's timepoints, or every stop when the feed
 // marks none of them. A trip whose shape was drawn through its stops is not
-// placed at all, as tripLocator does not place one, so every stop is unknown.
+// placed at all, as tracking.TripLocator does not place one, so every stop is unknown.
 //
 // A trip run more than once is judged at each stop on the first run known to
 // have passed it. Each run is placed and followed on its own: two vehicles'
@@ -134,7 +135,7 @@ func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.Loc
 	}
 	arrival := func(i int) (time.Duration, bool) {
 		stop := trip.StopTimes[i]
-		at, ok := firstPassedAt(runs, math.Max(stop.AlongShape-stoppedAtDistance, 0))
+		at, ok := firstPassedAt(runs, math.Max(stop.AlongShape-tracking.StoppedAtDistance, 0))
 		return at.Sub(dayStart.Add(stop.Arrival)), ok
 	}
 
@@ -160,11 +161,11 @@ func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.Loc
 }
 
 // leftStopAt is how far along trip's shape a run has left its i'th stop:
-// stoppedAtDistance past it, or the end of the shape if that is nearer. On
+// tracking.StoppedAtDistance past it, or the end of the shape if that is nearer. On
 // time judges a departure there and the gaps between vehicles are measured
 // there, so the two agree on when a vehicle left a stop.
 func leftStopAt(trip *rider.TripInfo, i int) float64 {
-	return math.Min(trip.StopTimes[i].AlongShape+stoppedAtDistance, trip.Shape.Length)
+	return math.Min(trip.StopTimes[i].AlongShape+tracking.StoppedAtDistance, trip.Shape.Length)
 }
 
 // judgedStops returns the indexes of the stops a run is judged at: the
@@ -185,7 +186,7 @@ func judgedStops(stops []rider.StopTimeInfo) []int {
 	return judged
 }
 
-// placeFixes places a trip's points on its shape as tripLocator places a
+// placeFixes places a trip's points on its shape as tracking.TripLocator places a
 // driver vehicle's reports: in time order, each projected from where the one
 // before it was placed, the first from the start of the shape, and a point
 // further from the shape than the off-route distance plus its own accuracy

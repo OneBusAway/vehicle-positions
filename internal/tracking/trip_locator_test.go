@@ -1,4 +1,4 @@
-package app
+package tracking
 
 import (
 	"testing"
@@ -13,7 +13,7 @@ import (
 
 func TestTripLocator_Locate(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
-	locator := newTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance)
+	locator := NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance)
 
 	t1, t1s, t3, t4 := ridertest.MustTrip(t, ix, "T1"), ridertest.MustTrip(t, ix, "T1S"), ridertest.MustTrip(t, ix, "T3"), ridertest.MustTrip(t, ix, "T4")
 	t6 := ridertest.MustTrip(t, ix, "T6")
@@ -53,35 +53,35 @@ func TestTripLocator_Locate(t *testing.T) {
 			want{"ST2", 2, false, at(250)}},
 		{"at the first stop", report("T1", t1.Shape.PointAt(0), nil), at(0),
 			want{"ST1", 1, true, at(0)}},
-		{"just inside the radius before a stop", report("T1", t1.Shape.PointAt(st2.AlongShape-stoppedAtDistance+1), nil), at(0),
-			want{"ST2", 2, true, at(st2.AlongShape - stoppedAtDistance + 1)}},
-		{"just outside the radius before a stop", report("T1", t1.Shape.PointAt(st2.AlongShape-stoppedAtDistance-1), nil), at(0),
-			want{"ST2", 2, false, at(st2.AlongShape - stoppedAtDistance - 1)}},
-		{"just inside the radius past a stop", report("T1", t1.Shape.PointAt(st2.AlongShape+stoppedAtDistance-1), nil), at(0),
-			want{"ST2", 2, true, at(st2.AlongShape + stoppedAtDistance - 1)}},
-		{"just outside the radius past a stop", report("T1", t1.Shape.PointAt(st2.AlongShape+stoppedAtDistance+1), nil), at(0),
-			want{"ST3", 3, false, at(st2.AlongShape + stoppedAtDistance + 1)}},
-		{"just inside the radius past the last stop", report("T1S", t1s.Shape.PointAt(st2.AlongShape+stoppedAtDistance-1), nil), at(0),
-			want{"ST2", 2, true, at(st2.AlongShape + stoppedAtDistance - 1)}},
+		{"just inside the radius before a stop", report("T1", t1.Shape.PointAt(st2.AlongShape-StoppedAtDistance+1), nil), at(0),
+			want{"ST2", 2, true, at(st2.AlongShape - StoppedAtDistance + 1)}},
+		{"just outside the radius before a stop", report("T1", t1.Shape.PointAt(st2.AlongShape-StoppedAtDistance-1), nil), at(0),
+			want{"ST2", 2, false, at(st2.AlongShape - StoppedAtDistance - 1)}},
+		{"just inside the radius past a stop", report("T1", t1.Shape.PointAt(st2.AlongShape+StoppedAtDistance-1), nil), at(0),
+			want{"ST2", 2, true, at(st2.AlongShape + StoppedAtDistance - 1)}},
+		{"just outside the radius past a stop", report("T1", t1.Shape.PointAt(st2.AlongShape+StoppedAtDistance+1), nil), at(0),
+			want{"ST3", 3, false, at(st2.AlongShape + StoppedAtDistance + 1)}},
+		{"just inside the radius past the last stop", report("T1S", t1s.Shape.PointAt(st2.AlongShape+StoppedAtDistance-1), nil), at(0),
+			want{"ST2", 2, true, at(st2.AlongShape + StoppedAtDistance - 1)}},
 		// Still on the route, so the vehicle is placed and its place is the
 		// next hint, but there is no stop left to name.
-		{"past the last stop", report("T1S", t1s.Shape.PointAt(st2.AlongShape+stoppedAtDistance+1), nil), at(0),
-			want{"", 0, false, at(st2.AlongShape + stoppedAtDistance + 1)}},
+		{"past the last stop", report("T1S", t1s.Shape.PointAt(st2.AlongShape+StoppedAtDistance+1), nil), at(0),
+			want{"", 0, false, at(st2.AlongShape + StoppedAtDistance + 1)}},
 		{"well past the last stop", report("T1S", t1s.Shape.PointAt(800), nil), at(0),
 			want{"", 0, false, at(800)}},
 		// T1's shape ends at its last stop and begins at its first, and the
 		// projection clamps a fix beyond either end onto the end itself.
-		{"beyond the end of the shape, inside the radius of the terminal", report("T1", north(end, stoppedAtDistance-1), nil), at(900),
+		{"beyond the end of the shape, inside the radius of the terminal", report("T1", north(end, StoppedAtDistance-1), nil), at(900),
 			want{"ST3", 3, true, at(t1.Shape.Length)}},
-		{"beyond the end of the shape, outside the radius of the terminal", report("T1", north(end, stoppedAtDistance+1), nil), at(900),
+		{"beyond the end of the shape, outside the radius of the terminal", report("T1", north(end, StoppedAtDistance+1), nil), at(900),
 			want{"", 0, false, at(t1.Shape.Length)}},
 		{"parked well beyond the end of the shape", report("T1", north(end, 50), nil), at(900),
 			want{"", 0, false, at(t1.Shape.Length)}},
 		{"beside the terminal, not beyond it", report("T1", rider.OffsetMetres(end, 0, 50), nil), at(900),
 			want{"ST3", 3, true, at(t1.Shape.Length)}},
-		{"before the start of the shape, inside the radius of the first stop", report("T1", north(start, -stoppedAtDistance+1), nil), at(0),
+		{"before the start of the shape, inside the radius of the first stop", report("T1", north(start, -StoppedAtDistance+1), nil), at(0),
 			want{"ST1", 1, true, at(0)}},
-		{"before the start of the shape, outside the radius of the first stop", report("T1", north(start, -stoppedAtDistance-1), nil), at(0),
+		{"before the start of the shape, outside the radius of the first stop", report("T1", north(start, -StoppedAtDistance-1), nil), at(0),
 			want{"ST1", 1, false, at(0)}},
 		{"inside the off-route distance", report("T1", east(t1, 250, 59), nil), at(0),
 			want{"ST2", 2, false, at(250)}},
@@ -134,7 +134,7 @@ func TestTripLocator_Locate(t *testing.T) {
 func TestTripLocator_NoScheduleLoaded(t *testing.T) {
 	ix := ridertest.LoadFixtureIndex(t)
 	t1 := ridertest.MustTrip(t, ix, "T1")
-	locator := newTripLocator(func() *rider.Index { return nil }, rider.DefaultThresholds().MaxShapeDistance)
+	locator := NewTripLocator(func() *rider.Index { return nil }, rider.DefaultThresholds().MaxShapeDistance)
 
 	pos := t1.Shape.PointAt(250)
 	hint := 120.0
@@ -148,7 +148,7 @@ func TestTripLocator_OffRouteDistanceIsConfigured(t *testing.T) {
 	pos := rider.OffsetMetres(t1.Shape.PointAt(250), 0, 90)
 	loc := &model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon}
 
-	assert.Empty(t, newTripLocator(func() *rider.Index { return ix }, 60).locate(loc, nil).stopID)
-	assert.Equal(t, "ST2", newTripLocator(func() *rider.Index { return ix }, 100).locate(loc, nil).stopID,
+	assert.Empty(t, NewTripLocator(func() *rider.Index { return ix }, 60).locate(loc, nil).stopID)
+	assert.Equal(t, "ST2", NewTripLocator(func() *rider.Index { return ix }, 100).locate(loc, nil).stopID,
 		"RIDER_MAX_SHAPE_DISTANCE moves the line for drivers too")
 }
