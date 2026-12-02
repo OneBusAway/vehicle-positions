@@ -22,6 +22,13 @@ import Testing
         #expect(!CarGuidance.starts(phase: .active(active), navigatingTripID: nil, suspendedTripID: active.trip.id))
     }
 
+    /// End on the car, from a running trip or from a paused one: guidance
+    /// started for the length of the request would put up the first stop,
+    /// and could take over another app's guidance, only to finish again.
+    @Test func aTripBeingEndedStartsNone() {
+        #expect(!CarGuidance.starts(phase: .ending(active), navigatingTripID: nil, suspendedTripID: nil))
+    }
+
     @Test func noTripOrAPausedOneStartsNone() {
         for phase: TripSession.Phase in [.signedOut, .idle, .starting, .paused(active)] {
             #expect(!CarGuidance.starts(phase: phase, navigatingTripID: nil, suspendedTripID: nil), "\(phase)")
