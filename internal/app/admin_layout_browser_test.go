@@ -117,3 +117,48 @@ func TestLiveMap_OnAPhoneAnOpenSheetCanBeShut(t *testing.T) {
 		})
 	}
 }
+
+// TestLiveMap_TheBannerLeavesTheCardFree: when the server stops answering, a
+// banner over the map says so and since when, and stays until it answers. On
+// a phone it has to leave an open card's buttons free, and the map's buttons
+// too; on a wide screen it stays where it was, centred at the foot of the map.
+func TestLiveMap_TheBannerLeavesTheCardFree(t *testing.T) {
+	for _, width := range []int{390, 1280} {
+		t.Run(fmt.Sprintf("%d wide", width), func(t *testing.T) {
+			b := openBrowser(t)
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 844, "deviceScaleFactor": 2, "mobile": width < 768}, nil)
+			fleet := &layoutFleet{}
+			for i := range 5 {
+				fleet.vehicles = append(fleet.vehicles, layoutVehicle(i, "R1"))
+			}
+			b.open(layoutSite(t, fleet), "/admin/map", "")
+			b.until("the vehicles are listed", `document.querySelectorAll("#fleet-list .list-row").length === 5`)
+			b.eval(`document.querySelector("#fleet-list .list-row").click()`, nil)
+			b.settled("the card is open", "#map-detail")
+
+			fleet.mu.Lock()
+			fleet.failing = true
+			fleet.mu.Unlock()
+			// The page asks again at once when it is shown.
+			b.eval(`document.dispatchEvent(new Event("visibilitychange"))`, nil)
+			b.until("the page says the server does not answer", `!document.getElementById("map-stale").hidden`)
+
+			var under map[string]string
+			b.eval(`Object.fromEntries(["follow", "trip", "vehicle", "close"].map((k) => [k, `+pressedOn+`("#map-detail [data-key=" + k + "]")]))`, &under)
+			for key, got := range under {
+				assert.Equal(t, "data-key="+key, got, "a press on the card's %s button reaches it", key)
+			}
+			var banner struct {
+				OverButtons, Centred, AtFoot bool
+			}
+			b.eval(`(() => { const s = document.getElementById("map-stale").getBoundingClientRect(), c = document.querySelector(".map-ctl").getBoundingClientRect(),
+				m = document.querySelector(".page-map").getBoundingClientRect();
+				return { OverButtons: s.right > c.left && s.left < c.right && s.bottom > c.top && s.top < c.bottom,
+					Centred: Math.abs((s.left + s.right) / 2 - (m.left + m.right) / 2) < 2, AtFoot: m.bottom - s.bottom < 60 }; })()`, &banner)
+			assert.False(t, banner.OverButtons, "the banner leaves the map's buttons free")
+			if width >= 768 {
+				assert.True(t, banner.Centred && banner.AtFoot, "on a wide screen the banner is centred at the foot of the map: %+v", banner)
+			}
+		})
+	}
+}
