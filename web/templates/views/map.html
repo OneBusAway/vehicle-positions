@@ -20,7 +20,7 @@
     <p class="muted" style="margin:6px 0 14px">A vehicle appears here within seconds of its driver starting a trip.</p>
     <a class="btn btn-tonal" href="/admin/driver-setup">{{template "icon" "qr_code_2"}}Set up a driver</a>
   </div>
-  <div class="problem" id="map-stale" role="status" style="position:absolute;left:50%;bottom:40px;transform:translateX(-50%);z-index:510;box-shadow:var(--shadow-2);width:max-content;max-width:calc(100% - 32px)" hidden>{{template "icon" "signal_disconnected"}}<span id="map-stale-text">No answer from the server. Showing the last positions.</span><a href="/admin/map" id="map-retry">Try again</a></div>
+  <div class="problem map-stale" id="map-stale" role="status" hidden>{{template "icon" "signal_disconnected"}}<span id="map-stale-text">No answer from the server. Showing the last positions.</span><a href="/admin/map" id="map-retry">Try again</a></div>
   <div class="map-ctl js-only">
     <button class="map-btn" type="button" id="map-list-open" aria-label="Open the vehicle list" title="Vehicle list">{{template "icon" "table_rows"}}</button>
     <button class="map-btn" type="button" id="map-full" aria-label="Full screen" aria-pressed="false" title="Full screen">{{template "icon" "fullscreen"}}</button>

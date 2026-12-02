@@ -294,7 +294,7 @@
       if (!live.count) { var e = h("div", "empty"); e.appendChild(h("b", "", "No vehicles are reporting")); host.appendChild(e); }
       Object.keys(groups).sort().forEach(function (id) {
         var shut = folds && closed[id], head = h(folds ? "button" : "div", "list-group");
-        head.appendChild(badge(id)); head.appendChild(h("span", "", routeName(id)));
+        head.appendChild(badge(id)); var name = h("span", "list-name", routeName(id)); name.title = routeName(id); head.appendChild(name);
         var att = groups[id].filter(needs).length;
         if (att && shut) { var w = h("span", "tone-warn", att + (att === 1 ? " needs" : " need") + " attention"); w.style.fontWeight = "500"; w.style.marginLeft = "auto"; head.appendChild(w); }
         var n = h("span", "muted", String(groups[id].length)); if (!(att && shut)) n.style.marginLeft = "auto"; n.style.fontWeight = "400"; head.appendChild(n);
