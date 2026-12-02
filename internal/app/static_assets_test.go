@@ -455,7 +455,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"css/admin.css":                14_700,
 		"fonts/google-sans-flex.woff2": 35_800,
 		"icons.svg":                    7_000,
-		"js/app.js":                    8_600,
+		"js/app.js":                    8_650,
 		"js/early.js":                  1_200,
 		"js/line.js":                   1_400,
 		"js/map.js":                    12_500,

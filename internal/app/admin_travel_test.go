@@ -229,12 +229,15 @@ func TestTravel_APageShownBeforeHasNoEntrances(t *testing.T) {
 		assert.True(t, slices.Contains(quiet, selector), "%s plays again on a page shown before", selector)
 	}
 
-	// The pages that refresh themselves say so in a header, which the browser obeys with or without scripts.
+	// The pages that refresh themselves are marked for it: app.js reloads them, and a refresh does without
+	// scripts (reloadData).
 	ui := newTestAdminUI(t)
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 	for _, path := range []string{"/admin/alerts", "/admin/health"} {
-		assert.NotEmpty(t, requestAdminPage(t, mux, path).Header().Get("Refresh"), path)
+		page := requestAdminPage(t, mux, path).Body.String()
+		assert.Contains(t, page, ` data-reload="`, path)
+		assert.Contains(t, page, `<noscript><meta http-equiv="refresh" content="`, path)
 	}
 }
 

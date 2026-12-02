@@ -12,9 +12,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
-// alertsPageRefresh is how often, in seconds, the Alerts page reloads itself.
-// It is sent as a Refresh header, so the page stays current without
-// JavaScript.
+// alertsPageRefresh is how often, in seconds, the Alerts page reloads itself
+// (reloadData).
 const alertsPageRefresh = "30"
 
 // alertRow is one alert on the Alerts page.
@@ -246,6 +245,14 @@ func alertsHeadline(open int) string {
 	}
 }
 
+// alertsUnavailable answers an Alerts page the database could not list. Its
+// Refresh header has the page asked for again, so one left open recovers when
+// the outage ends: a plain error has no script to reload it (reloadData).
+func alertsUnavailable(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Refresh", alertsPageRefresh+"; url="+reloadURL(r))
+	http.Error(w, "internal server error", http.StatusInternalServerError)
+}
+
 // alertsPage renders the current alerts, longest-running first, and below
 // them a page of the cleared ones, newest first, of every kind or of the one
 // ?kind= names.
@@ -258,14 +265,11 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	page := adminPageNumber(query)
 
-	// Set before the list, so a page left open keeps reloading through a
-	// database outage and recovers when it ends.
-	w.Header().Set("Refresh", alertsPageRefresh)
 	now := time.Now()
 	alerts, err := ui.alerts.list(r.Context(), now)
 	if err != nil {
 		slog.Error("alerts: list alerts", "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		alertsUnavailable(w, r)
 		return
 	}
 	// A page of rows at a time, read newest first through an index on when
@@ -273,7 +277,7 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, adminPageSize+1, adminPageOffset(page))
 	if err != nil {
 		slog.Error("alerts: list cleared alerts", "kind", kind, "error", err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		alertsUnavailable(w, r)
 		return
 	}
 	hasMore := len(cleared) > adminPageSize
@@ -313,7 +317,7 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		webhook = &status
 	}
 
-	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", map[string]interface{}{
+	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{
 		"Title":            "Alerts",
 		"Page":             "alerts",
 		"Headline":         alertsHeadline(len(rows)),
@@ -336,5 +340,5 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"NotStartedAfter":  humanizeDuration(ui.alerts.settings.notStartedAfter),
 		"BunchedAfter":     humanizeDuration(ui.alerts.settings.bunchedAfter),
 		"Webhook":          newWebhookView(webhook, loc, now),
-	}, alerts)
+	}), alerts)
 }

@@ -262,8 +262,10 @@ func TestHealthPage_ServedPageAgreesWithTheAPI(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, healthPageRefresh, w.Header().Get("Refresh"))
+	assert.Empty(t, w.Header().Get("Refresh"))
 	page := w.Body.String()
+	assert.Contains(t, page, `data-reload="`+healthPageRefresh+`"`)
+	assert.Contains(t, page, `<noscript><meta http-equiv="refresh" content="`+healthPageRefresh+`; url=/admin/health"></noscript>`)
 	assert.Contains(t, page, "<title>Feed health")
 
 	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
