@@ -168,10 +168,12 @@
   function restyle() { Object.keys(markers).forEach(function (id) { upsert(markers[id].v, true); }); }
 
   // Markers are updated fifty to a frame, so a poll with 200 vehicles never blocks a frame for long.
-  function draw(live, firstPaint) {
+  // A jump, on the first answer and the first after the tab is shown again, puts each vehicle where it is now
+  // without the glide.
+  function draw(live, firstPaint, jump) {
     last = live;
     var vs = live.vehicles, i = 0;
-    if (firstPaint) box.classList.add("no-glide");
+    if (firstPaint || jump) box.classList.add("no-glide");
     (function step() {
       if (last !== live) return;
       var end = firstPaint ? vs.length : Math.min(vs.length, i + 50);
@@ -192,8 +194,9 @@
     chips(live);
     if (firstPaint) {
       if (live.count) fit(false); else placeOnSchedule();
-      requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.remove("no-glide"); }); });
     }
+    // A jump ends here, also when a newer answer took over from the one that started it.
+    if (box.classList.contains("no-glide")) requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.remove("no-glide"); }); });
     $("map-empty").hidden = live.count > 0;
     $("map-stale").hidden = true; box.classList.remove("stale");
     dense();
@@ -528,6 +531,9 @@
   /* Polling. This page asks for the live answer itself, so the shell's pulse takes its news from here. */
   VT.ownsPulse = true;
   var first = true, polls = 0, asked = 0, answered = 0, alertsAsked = 0, alertsAnswered = 0, alertSig = "[]";
+  // woke is whether the tab has been shown again since the last answer drawn. The vehicles went on while it
+  // was hidden, so that answer puts them where they are now, as the first one does, however long it takes.
+  var woke = false;
   // Alerts change slowly, so they are asked for on every third poll, on their own: the positions never wait for
   // them, and an older answer that comes late is dropped.
   function askAlerts(forPoll) {
@@ -554,7 +560,7 @@
     VT.getJSON(el.dataset.liveUrl).then(function (live) {
       if (mine < answered) return;
       answered = mine;
-      lastOk = Date.now(); draw(live, first); first = false;
+      lastOk = Date.now(); draw(live, first, woke); first = woke = false;
       learnHeadsigns(live);
       if (VT.heard) VT.heard(live);
     }, function (e) {
@@ -579,7 +585,6 @@
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) return;
     first = !Object.keys(markers).length;
-    box.classList.add("no-glide"); poll();
-    setTimeout(function () { box.classList.remove("no-glide"); }, 400);
+    woke = true; poll();
   });
 })();
