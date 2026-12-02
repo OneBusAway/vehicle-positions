@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 const (
@@ -69,7 +70,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "gtfs.zip"), gtfsFeed, 0o644))
 	ix, err := rider.IndexFromBytes(gtfsFeed, "gtfs.zip", time.Now())
 	require.NoError(t, err)
-	t1, tb, t3 := mustTrip(t, ix, "T1"), mustTrip(t, ix, "TB"), mustTrip(t, ix, "T3")
+	t1, tb, t3 := ridertest.MustTrip(t, ix, "T1"), ridertest.MustTrip(t, ix, "TB"), ridertest.MustTrip(t, ix, "T3")
 
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)

@@ -1,11 +1,8 @@
 package app
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,61 +12,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
-
-// catalogNow is a Wednesday in the fixture's calendar, mid-morning Pacific.
-var catalogNow = time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
 
 func testCatalog(t *testing.T) *gtfsCatalog {
 	t.Helper()
-	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, catalogNow)
+	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, ridertest.CatalogNow)
 	require.NoError(t, err)
 	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
-	c.now = func() time.Time { return catalogNow }
+	c.now = func() time.Time { return ridertest.CatalogNow }
 	return c
-}
-
-// fixtureMember is a GTFS file added to the fixture feed.
-type fixtureMember struct{ name, body string }
-
-// fixtureZipEdited returns the fixture feed with each member's body replaced
-// by what edit returns for it, and with added appended. The committed fixture
-// is left untouched, so cases that only one test needs do not have to live in
-// it.
-func fixtureZipEdited(t *testing.T, edit func(name string, body []byte) []byte, added ...fixtureMember) []byte {
-	t.Helper()
-	zr, err := zip.OpenReader("../rider/testdata/fixture.zip")
-	require.NoError(t, err)
-	defer zr.Close()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, f := range zr.File {
-		r, err := f.Open()
-		require.NoError(t, err)
-		body, err := io.ReadAll(r)
-		r.Close()
-		require.NoError(t, err)
-		w, err := zw.Create(f.Name)
-		require.NoError(t, err)
-		_, err = w.Write(edit(f.Name, body))
-		require.NoError(t, err)
-	}
-	for _, m := range added {
-		w, err := zw.Create(m.name)
-		require.NoError(t, err)
-		_, err = w.Write([]byte(m.body))
-		require.NoError(t, err)
-	}
-	require.NoError(t, zw.Close())
-	return buf.Bytes()
-}
-
-// fixtureIndexEdited builds an index over fixtureZipEdited's feed.
-func fixtureIndexEdited(t *testing.T, edit func(name string, body []byte) []byte, added ...fixtureMember) *rider.Index {
-	t.Helper()
-	ix, err := rider.IndexFromBytes(fixtureZipEdited(t, edit, added...), "edited", catalogNow)
-	require.NoError(t, err)
-	return ix
 }
 
 func catalogGet(t *testing.T, h http.Handler, path string, pathValues map[string]string) (int, map[string]any) {
@@ -122,7 +74,7 @@ func TestCatalogRouteTrips_ExplicitDateAndNullDirection(t *testing.T) {
 }
 
 func TestCatalogRouteTrips_ShortNameAndBlockID(t *testing.T) {
-	ix := fixtureIndexEdited(t, func(name string, body []byte) []byte {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		if name != "trips.txt" {
 			return body
 		}
@@ -133,7 +85,7 @@ func TestCatalogRouteTrips_ShortNameAndBlockID(t *testing.T) {
 			"R1,WEEKDAY,T4,,,North,0,\n")
 	})
 	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
-	c.now = func() time.Time { return catalogNow }
+	c.now = func() time.Time { return ridertest.CatalogNow }
 
 	code, body := catalogGet(t, c.handleRouteTrips(), "/api/v1/gtfs/routes/R1/trips?date=20260902", map[string]string{"route_id": "R1"})
 	require.Equal(t, http.StatusOK, code)
@@ -244,10 +196,10 @@ func TestCatalogTrip_DefaultsToTheTripsServiceDate(t *testing.T) {
 // says false, never leaves the field out.
 func TestCatalogTrip_SaysWhenTheTripRunsFromFrequencies(t *testing.T) {
 	keep := func(_ string, body []byte) []byte { return body }
-	ix := fixtureIndexEdited(t, keep, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,22:00:00,600,0\nT4,06:00:00,22:00:00,1200,1\n"})
+	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,22:00:00,600,0\nT4,06:00:00,22:00:00,1200,1\n"})
 	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
-	c.now = func() time.Time { return catalogNow }
+	c.now = func() time.Time { return ridertest.CatalogNow }
 	for trip, want := range map[string]bool{"T1": true, "T4": true, "T3": false} {
 		code, body := catalogGet(t, c.handleTrip(), "/api/v1/gtfs/trips/"+trip+"?date=20260902", map[string]string{"trip_id": trip})
 		require.Equal(t, http.StatusOK, code, trip)
@@ -261,8 +213,8 @@ func TestCatalogTrip_SaysWhenTheTripRunsFromFrequencies(t *testing.T) {
 // card asks with no date for the trip of a vehicle on it.
 func TestCatalogTrip_HeadwayRunAfterMidnight(t *testing.T) {
 	keep := func(_ string, body []byte) []byte { return body }
-	ix := fixtureIndexEdited(t, keep, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
+	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
 	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 
 	// 00:30 on Saturday: Friday's window, to 02:00, still runs. T1 runs on
@@ -285,8 +237,8 @@ func TestCatalogTrip_HeadwayRunAfterMidnight(t *testing.T) {
 // while that day's last run is on the road (#511).
 func TestCatalogTrip_HeadwayRunJustAfterWindowEnds(t *testing.T) {
 	keep := func(_ string, body []byte) []byte { return body }
-	ix := fixtureIndexEdited(t, keep, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,24:00:00,600,0\n"})
+	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,24:00:00,600,0\n"})
 	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 
 	// 00:10 on Saturday: Friday's 23:55 run is still out. T1 runs on

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // timetableFixtureIndex is the report fixture with two more routes north
@@ -51,8 +52,8 @@ func timetableFixtureIndex(t *testing.T) *rider.Index {
 			return append(body, strings.Join(stopTimes, "\n")+"\n"...)
 		}
 		return body
-	}, fixtureMember{"frequencies.txt", "trip_id,start_time,end_time,headway_secs,exact_times\n7F,08:00:00,09:00:00,1200,0\n"})
-	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	}, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\n7F,08:00:00,09:00:00,1200,0\n"})
+	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
 	return ix
 }

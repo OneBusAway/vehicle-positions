@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // liveStopTracker holds four vehicles placed as accepted reports place them:
@@ -20,8 +21,8 @@ import (
 // and so is recorded as the locator would place it.
 func liveStopTracker(t *testing.T) *Tracker {
 	t.Helper()
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	tracker := newPlacingTracker(t, ix)
 	report := func(id, tripID string, pos rider.LatLon) {
 		startDate := ""

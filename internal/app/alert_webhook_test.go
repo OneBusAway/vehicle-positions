@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // testWebhookTiming checks every few milliseconds and retries almost at once.
@@ -347,7 +348,7 @@ func TestAlertWebhook_Payload(t *testing.T) {
 	source := &scriptedAlerts{}
 	cfg := configFor(receiver)
 	cfg.publicURL = "https://tracker.example.org"
-	h := startWebhook(t, cfg, source, plainFixtureIndex(t), idleWebhookTiming())
+	h := startWebhook(t, cfg, source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
 	source.set(nil, webhookAlert(alertQuiet))
 	h.check(alertT0)
@@ -377,7 +378,7 @@ func TestAlertWebhook_Payload(t *testing.T) {
 func TestAlertWebhook_NoDriverOrPosition(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, plainFixtureIndex(t), idleWebhookTiming())
+	h := startWebhook(t, configFor(receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
 	alert := webhookAlert(alertOffRoute)
 	require.Equal(t, "Achieng", alert.Trip.DriverName, "the alert names a driver for the body to leave out")
@@ -394,7 +395,7 @@ func TestAlertWebhook_NoDriverOrPosition(t *testing.T) {
 func TestAlertWebhook_NoLinkWithoutPublicURL(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, plainFixtureIndex(t), idleWebhookTiming())
+	h := startWebhook(t, configFor(receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
 	source.set(nil, webhookAlert(alertQuiet))
 	h.check(alertT0)
@@ -443,7 +444,7 @@ func TestAlertWebhook_Text(t *testing.T) {
 		{"route not in the schedule", alertRaised, unknownRoute, false, "Bus 7 on route R9 has gone quiet: no report since 01:02."},
 		{"no schedule", alertRaised, webhookAlert(alertQuiet), true, "Bus 7 on route R1 has gone quiet: no report since 09:02."},
 	}
-	ix := plainFixtureIndex(t)
+	ix := ridertest.PlainFixtureIndex(t)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			index := ix
@@ -493,7 +494,7 @@ func TestAheadWords_SaysTheGapAsTheRunRowsDo(t *testing.T) {
 func TestAlertWebhook_NotStartedNamesTheTripNotStarted(t *testing.T) {
 	alert := webhookAlert(alertNotStarted)
 	alert.NextTrip = &alertNextTrip{GtfsTripID: "T5", RouteID: "R2", BlockID: "B1"}
-	ix := plainFixtureIndex(t)
+	ix := ridertest.PlainFixtureIndex(t)
 	h := &alertWebhook{settings: offRouteSettings, schedule: func() *rider.Index { return ix }, cfg: alertWebhookConfig{publicURL: "https://tracker.example.org"}}
 
 	p := h.event(alertRaised, alert).payload
@@ -509,7 +510,7 @@ func TestAlertWebhook_GoogleChatGetsTextOnly(t *testing.T) {
 	source := &scriptedAlerts{}
 	cfg := configFor(receiver)
 	cfg.textOnly = true
-	h := startWebhook(t, cfg, source, plainFixtureIndex(t), idleWebhookTiming())
+	h := startWebhook(t, cfg, source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
 	source.set(nil, webhookAlert(alertQuiet))
 	h.check(alertT0)

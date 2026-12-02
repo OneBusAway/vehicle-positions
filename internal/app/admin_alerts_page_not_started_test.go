@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // TestAlertsPage_NotStarted shows a not-started alert as the Alerts page and
@@ -29,7 +30,7 @@ func TestAlertsPage_NotStarted(t *testing.T) {
 		d := now.Sub(dayStart).Truncate(time.Second) + fromNow
 		return fmt.Sprintf("%02d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
 	}
-	ix := fixtureIndexEdited(t, func(name string, body []byte) []byte {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		switch name {
 		case "calendar.txt":
 			// SAT runs no day: its T2 is on block B1 at 09:00, so on a Saturday

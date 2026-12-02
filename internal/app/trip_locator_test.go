@@ -1,7 +1,6 @@
 package app
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,76 +8,15 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
-// locatorFixtureIndex is the test feed with three trips added: T1S, a short
-// turn on T1's shape that ends at ST2 halfway along it, T5, a second run of
-// T3's loop, and T6, an out-and-back that runs up T1's street and back down
-// the far side, 15 m east of it.
-func locatorFixtureIndex(t *testing.T) *rider.Index {
-	t.Helper()
-	appendLines := func(body []byte, lines ...string) []byte {
-		return []byte(string(body) + strings.Join(lines, "\n") + "\n")
-	}
-	return fixtureIndexEdited(t, func(name string, body []byte) []byte {
-		switch name {
-		case "trips.txt":
-			return appendLines(body, "R1,WEEKDAY,T1S,S1,North,0", "R2,WEEKDAY,T5,S2,Loop,1", "R1,WEEKDAY,T6,S3,Out and back,0")
-		case "shapes.txt":
-			return appendLines(body,
-				"S3,47.600000,-122.330000,1,0.000000",
-				"S3,47.609000,-122.330000,2,1001.000000",
-				"S3,47.609000,-122.329800,3,1016.000000",
-				"S3,47.600000,-122.329800,4,2017.000000",
-			)
-		case "stops.txt":
-			return appendLines(body, "RT2,Stop RT2,47.604500,-122.329800", "RT1,Stop RT1,47.600000,-122.329800")
-		case "stop_times.txt":
-			return appendLines(body,
-				"T1S,11:00:00,11:00:00,ST1,1,0.000000",
-				"T1S,11:05:00,11:05:00,ST2,2,500.000000",
-				"T5,26:00:00,26:00:00,LP1,1,",
-				"T5,26:10:00,26:10:00,LP2,2,",
-				"T5,26:15:00,26:15:00,LP3,3,",
-				"T5,26:20:00,26:20:00,LP1,4,",
-				"T6,12:00:00,12:00:00,ST1,1,0.000000",
-				"T6,12:05:00,12:05:00,ST2,2,500.000000",
-				"T6,12:10:00,12:10:00,ST3,3,1001.000000",
-				"T6,12:15:00,12:15:00,RT2,4,1516.500000",
-				"T6,12:20:00,12:20:00,RT1,5,2017.000000",
-			)
-		}
-		return body
-	})
-}
-
-func mustTrip(t *testing.T, ix *rider.Index, id string) *rider.TripInfo {
-	t.Helper()
-	trip, ok := ix.Trip(id)
-	require.True(t, ok, "fixture trip %s", id)
-	return trip
-}
-
-// loopClosingCorner is a fix at the terminal of T3's loop, 4 m north and 1 m
-// east of it: nearer the opening pass (1 m) than the closing one (4 m), as
-// GPS puts a bus pulling in at the end of the loop about half the time.
-func loopClosingCorner(t3 *rider.TripInfo) rider.LatLon {
-	return rider.OffsetMetres(t3.Shape.Points[0], 4, 1)
-}
-
-// loopOpeningCorner is a fix at the terminal of T3's loop, 1 m north and 4 m
-// east of it: nearer the closing pass (1 m) than the opening one (4 m), as GPS
-// puts a bus waiting to start the loop about half the time.
-func loopOpeningCorner(t3 *rider.TripInfo) rider.LatLon {
-	return rider.OffsetMetres(t3.Shape.Points[0], 1, 4)
-}
-
 func TestTripLocator_Locate(t *testing.T) {
-	ix := locatorFixtureIndex(t)
+	ix := ridertest.LocatorFixtureIndex(t)
 	locator := newTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance)
 
-	t1, t1s, t3, t4 := mustTrip(t, ix, "T1"), mustTrip(t, ix, "T1S"), mustTrip(t, ix, "T3"), mustTrip(t, ix, "T4")
-	t6 := mustTrip(t, ix, "T6")
+	t1, t1s, t3, t4 := ridertest.MustTrip(t, ix, "T1"), ridertest.MustTrip(t, ix, "T1S"), ridertest.MustTrip(t, ix, "T3"), ridertest.MustTrip(t, ix, "T4")
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	require.True(t, t4.ShapeFromStops, "T4 has no shape_id, so its shape is drawn through its stops")
 	st2 := t1.StopTimes[1]
 	require.Equal(t, "ST2", st2.StopID)
@@ -162,11 +100,11 @@ func TestTripLocator_Locate(t *testing.T) {
 		// Right on the line drawn through T4's stops, and still not placed.
 		{"a shape drawn through the stops", report("T4", t4.Shape.PointAt(250), nil), at(120),
 			want{"", 0, false, at(120)}},
-		{"a loop's closing pass, from a hint near its end", report("T3", loopClosingCorner(t3), nil), at(loopEnd - 30),
+		{"a loop's closing pass, from a hint near its end", report("T3", ridertest.LoopClosingCorner(t3), nil), at(loopEnd - 30),
 			want{"LP1", 4, true, at(loopEnd - 1)}},
-		{"a loop's opening pass, on a trip just begun", report("T3", loopClosingCorner(t3), nil), at(0),
+		{"a loop's opening pass, on a trip just begun", report("T3", ridertest.LoopClosingCorner(t3), nil), at(0),
 			want{"LP1", 1, true, at(4)}},
-		{"a loop's opening pass, on a trip just begun, nearer the closing pass", report("T3", loopOpeningCorner(t3), nil), at(0),
+		{"a loop's opening pass, on a trip just begun, nearer the closing pass", report("T3", ridertest.LoopOpeningCorner(t3), nil), at(0),
 			want{"LP1", 1, true, at(1)}},
 		// 1450 m along is on the return leg, 15 m east of 567 m along the
 		// outbound one: inside the band a hint chooses between.
@@ -194,8 +132,8 @@ func TestTripLocator_Locate(t *testing.T) {
 }
 
 func TestTripLocator_NoScheduleLoaded(t *testing.T) {
-	ix := loadFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	ix := ridertest.LoadFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	locator := newTripLocator(func() *rider.Index { return nil }, rider.DefaultThresholds().MaxShapeDistance)
 
 	pos := t1.Shape.PointAt(250)
@@ -205,8 +143,8 @@ func TestTripLocator_NoScheduleLoaded(t *testing.T) {
 }
 
 func TestTripLocator_OffRouteDistanceIsConfigured(t *testing.T) {
-	ix := loadFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	ix := ridertest.LoadFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	pos := rider.OffsetMetres(t1.Shape.PointAt(250), 0, 90)
 	loc := &model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon}
 

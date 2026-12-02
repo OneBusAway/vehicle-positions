@@ -10,6 +10,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 func TestReportSettings_Verdict(t *testing.T) {
@@ -70,7 +71,7 @@ func TestPassedAt(t *testing.T) {
 // TestLeftStopAt: a run has left a stop 30 m past it, or at the end of the
 // shape when the stop is nearer the end than that.
 func TestLeftStopAt(t *testing.T) {
-	t1 := *mustTrip(t, reportFixtureIndex(t), "T1")
+	t1 := *ridertest.MustTrip(t, reportFixtureIndex(t), "T1")
 	t1.StopTimes = slices.Clone(t1.StopTimes)
 	assert.InDelta(t, 530, leftStopAt(&t1, 1), 0.001)
 	t1.StopTimes[1].AlongShape = t1.Shape.Length - 10
@@ -93,7 +94,7 @@ func TestJudgedStops(t *testing.T) {
 
 func TestPlaceFixes_LeavesOutFixesOffTheRoute(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	maxShapeDistance := testReportSettings.maxShapeDistance
 	at := func(along, east float64) rider.LatLon {
 		return rider.OffsetMetres(t1.Shape.PointAt(along), 0, east)
@@ -136,7 +137,7 @@ func TestEvaluateRuns_FixtureDay(t *testing.T) {
 	require.Len(t, want, len(reportFixtureRuns))
 	for i, run := range reportFixtureRuns {
 		t.Run(run.tripID, func(t *testing.T) {
-			trip := mustTrip(t, ix, run.tripID)
+			trip := ridertest.MustTrip(t, ix, run.tripID)
 			got := evaluateRuns(trip, reportDayStart, [][]model.LocationPoint{trails[trips[i].ID]}, testReportSettings)
 			assert.Equal(t, want[run.tripID], got)
 		})
@@ -148,7 +149,7 @@ func TestEvaluateRuns_FixtureDay(t *testing.T) {
 // they would land there, leaving OB4 and OB5 never reached.
 func TestEvaluateRuns_OutAndBackKeepsTheReturnLeg(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	ob := mustTrip(t, ix, "OB")
+	ob := ridertest.MustTrip(t, ix, "OB")
 	trips, trails := reportFixtureTrips(t, ix)
 	var points []model.LocationPoint
 	for _, tr := range trips {
@@ -174,7 +175,7 @@ func TestEvaluateRuns_OutAndBackKeepsTheReturnLeg(t *testing.T) {
 func TestEvaluateRuns_Timepoints(t *testing.T) {
 	ix := reportFixtureIndex(t)
 	trips, trails := reportFixtureTrips(t, ix)
-	rl := mustTrip(t, ix, "RL")
+	rl := ridertest.MustTrip(t, ix, "RL")
 	var points []model.LocationPoint
 	for _, tr := range trips {
 		if tr.GtfsTripID == "RL" {
@@ -195,7 +196,7 @@ func TestEvaluateRuns_Timepoints(t *testing.T) {
 // its terminal has reached it, though it never gets to the end of the shape.
 func TestEvaluateRuns_EndsShortOfTheLastStop(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	legs := []reportLeg{
 		{hms(7, 57, 0), 0}, {hms(8, 0, 0), 0},
 		{hms(8, 1, 40), 500}, {hms(8, 8, 10), 500},
@@ -213,7 +214,7 @@ func TestEvaluateRuns_EndsShortOfTheLastStop(t *testing.T) {
 // call it known.
 func TestEvaluateRuns_DoesNotJoinTwoVehicles(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	first := driveTrip(t1, reportDayStart, []reportLeg{
 		{hms(7, 57, 0), 0}, {hms(8, 0, 0), 0}, {hms(8, 1, 20), 400},
 	}, nil)
@@ -233,7 +234,7 @@ func TestEvaluateRuns_DoesNotJoinTwoVehicles(t *testing.T) {
 // again an hour later is on time, whichever run the store lists first.
 func TestEvaluateRuns_TakesTheFirstRunToPassEachStop(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	onTime := driveTrip(t1, reportDayStart, straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(t1), nil)
 	anHourLater := driveTrip(t1, reportDayStart, straightLegs(hms(8, 57, 0), hms(9, 0, 0), hms(9, 8, 10))(t1), nil)
 
@@ -250,7 +251,7 @@ func TestEvaluateRuns_TakesTheFirstRunToPassEachStop(t *testing.T) {
 // the trip on to ST3 late. Each stop is judged on the vehicle that passed it.
 func TestEvaluateRuns_ASecondVehicleFinishesTheTrip(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	brokeDown := driveTrip(t1, reportDayStart, []reportLeg{
 		{hms(7, 57, 0), 0}, {hms(8, 0, 0), 0}, {hms(8, 1, 40), 500}, {hms(8, 5, 0), 500}, {hms(8, 5, 40), 700},
 	}, nil)
@@ -266,7 +267,7 @@ func TestEvaluateRuns_ASecondVehicleFinishesTheTrip(t *testing.T) {
 
 func TestEvaluateRuns_NoPoints(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	got := evaluateRuns(mustTrip(t, ix, "T1"), reportDayStart, nil, testReportSettings)
+	got := evaluateRuns(ridertest.MustTrip(t, ix, "T1"), reportDayStart, nil, testReportSettings)
 	assert.Equal(t, runEvaluation{counts: stopCounts{unknown: 3}}, got)
 }
 
@@ -275,7 +276,7 @@ func TestEvaluateRuns_NoPoints(t *testing.T) {
 // a run of T4 driven exactly along that shape is unknown everywhere.
 func TestEvaluateRuns_ShapeDrawnThroughStops(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t4 := mustTrip(t, ix, "T4")
+	t4 := ridertest.MustTrip(t, ix, "T4")
 	require.True(t, t4.ShapeFromStops)
 	points := driveTrip(t4, reportDayStart, stopLegs(hms(9, 58, 0), hms(10, 0, 0))(t4), nil)
 	require.NotEmpty(t, points)

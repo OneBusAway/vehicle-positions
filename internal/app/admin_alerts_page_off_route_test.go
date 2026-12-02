@@ -9,6 +9,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 func TestAlertsPage_OffRoute(t *testing.T) {
@@ -16,12 +17,12 @@ func TestAlertsPage_OffRoute(t *testing.T) {
 	trips := &fakeTripLister{}
 	w := newAlertWatcher(trips, offRouteSettings)
 	w.watchingSince = now.Add(-time.Hour)
-	ix := plainFixtureIndex(t)
+	ix := ridertest.PlainFixtureIndex(t)
 	w.watchRoutes(func() *rider.Index { return ix })
 	trip := alertTrip("bus-7", now.Add(-time.Hour))
-	w.report(onRun(routeFix("T1", alongT1(10, 3), nil), trip.StartTime), now.Add(-7*time.Minute))
-	w.report(onRun(routeFix("T1", alongT1(100, 200), nil), trip.StartTime), now.Add(-6*time.Minute))
-	w.report(onRun(routeFix("T1", alongT1(400, 200), nil), trip.StartTime), now)
+	w.report(onRun(routeFix("T1", ridertest.AlongT1(10, 3), nil), trip.StartTime), now.Add(-7*time.Minute))
+	w.report(onRun(routeFix("T1", ridertest.AlongT1(100, 200), nil), trip.StartTime), now.Add(-6*time.Minute))
+	w.report(onRun(routeFix("T1", ridertest.AlongT1(400, 200), nil), trip.StartTime), now)
 	trip.VehicleLabel = "Van 7"
 	trips.trips = []model.TripSummary{trip}
 	mux := newAlertsMux(t, w)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // mockTripStarter implements TripStarter for tests.
@@ -552,7 +553,7 @@ func TestHandleStartTrip_ChecksIDsAgainstSchedule(t *testing.T) {
 // to "to", as an agency's next feed version often regenerates its trip ids.
 func fixtureWithTripRenamed(t *testing.T, from, to string) *rider.Index {
 	t.Helper()
-	return fixtureIndexEdited(t, func(name string, body []byte) []byte {
+	return ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		if name == "trips.txt" || name == "stop_times.txt" {
 			lines := strings.Split(string(body), "\n")
 			for i, line := range lines {
@@ -584,7 +585,7 @@ func TestScheduleSwapMidTrip_ReportsStillAccepted(t *testing.T) {
 	var current atomic.Pointer[rider.Index]
 	current.Store(testCatalog(t).index())
 	catalog := newGTFSCatalog(current.Load, rider.DefaultThresholds())
-	catalog.now = func() time.Time { return catalogNow }
+	catalog.now = func() time.Time { return ridertest.CatalogNow }
 
 	w := tripRequest(t, handleStartTrip(store, catalog, newTestTracker(t)), sub, StartTripRequest{VehicleID: "bus-swap", RouteID: "R1", GtfsTripID: "T1"})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())

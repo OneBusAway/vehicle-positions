@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // bunchedSettings are main's defaults.
@@ -64,7 +65,7 @@ func (b *bunchTest) report(after time.Duration, cars ...liveCar) []model.TripSum
 	}
 	trips, states := liveCars(b.t, b.ix, bunchClock, b.heard, cars...)
 	for _, v := range states {
-		info := mustTrip(b.t, b.ix, v.TripID)
+		info := ridertest.MustTrip(b.t, b.ix, v.TripID)
 		b.w.record(v.VehicleID, info.Shape.PointAt(*v.alongShape), v.UpdatedAt)
 	}
 	b.mu.Lock()

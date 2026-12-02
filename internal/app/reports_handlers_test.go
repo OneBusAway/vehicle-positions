@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 func getServiceReport(t *testing.T, r *serviceReporter, query string) *httptest.ResponseRecorder {
@@ -105,7 +106,7 @@ func csvRow(date string, r routeReport) []string {
 }
 
 func TestHandleServiceReport_CSVEscapesFormulas(t *testing.T) {
-	ix := fixtureIndexEdited(t, func(name string, body []byte) []byte {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		if name == "routes.txt" {
 			return []byte(strings.Replace(string(body), "R1,A,1,Straight", "R1,A,=1,@Straight", 1))
 		}

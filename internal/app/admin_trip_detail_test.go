@@ -18,6 +18,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // newTripDetailMux serves the admin UI with store's trip and r's schedule.
@@ -199,7 +200,7 @@ func TestTripDetail_TimetabledTrip(t *testing.T) {
 // when the vehicle left it, but, like the Reports page, leaves it out of the
 // on-time share.
 func TestTripDetail_UntimedStop(t *testing.T) {
-	ix := fixtureIndexEdited(t, func(name string, body []byte) []byte {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		if name != "stop_times.txt" {
 			return body
 		}
@@ -216,7 +217,7 @@ func TestTripDetail_UntimedStop(t *testing.T) {
 		}
 		return []byte(strings.Join(lines, "\n") + "\n")
 	})
-	trip := mustTrip(t, ix, "T1")
+	trip := ridertest.MustTrip(t, ix, "T1")
 	// Seven minutes late at ST1 and ST2, 3:34 late at ST3.
 	points := driveTrip(trip, reportDayStart, straightLegs(hms(8, 0, 0), hms(8, 7, 0), hms(8, 12, 0))(trip), nil)
 	summary := model.TripSummary{ID: 3, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(8, 0, 0)), Status: "completed"}
@@ -290,7 +291,7 @@ func TestTripDetail_RunningTripStopsAhead(t *testing.T) {
 
 func TestTripDetail_HeadwayTrip(t *testing.T) {
 	ix := frequencyFixtureIndex(t)
-	trip := mustTrip(t, ix, "T1")
+	trip := ridertest.MustTrip(t, ix, "T1")
 	points := driveTrip(trip, reportDayStart, straightLegs(hms(9, 17, 0), hms(9, 20, 0), hms(9, 28, 10))(trip), nil)
 	summary := model.TripSummary{ID: 5, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(9, 17, 0)), Status: "completed"}
 
@@ -316,7 +317,7 @@ func TestTripDetail_HeadwayTrip(t *testing.T) {
 // run of it is near enough to judge it against.
 func TestTripDetail_NoRunNearby(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	trip := mustTrip(t, ix, "T1")
+	trip := ridertest.MustTrip(t, ix, "T1")
 	saturday := reportDayStart.AddDate(0, 0, 3)
 	points := driveTrip(trip, saturday, straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(trip), nil)
 	summary := model.TripSummary{ID: 6, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: saturday.Add(hms(7, 57, 0)), Status: "completed"}
@@ -371,7 +372,7 @@ func TestTripDetail_NoStopsToShow(t *testing.T) {
 // page, the vehicle is not placed and every stop is unknown.
 func TestTripDetail_ShapeFromStops(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	trip := mustTrip(t, ix, "T4")
+	trip := ridertest.MustTrip(t, ix, "T4")
 	require.True(t, trip.ShapeFromStops)
 	points := driveTrip(trip, reportDayStart, stopLegs(hms(9, 58, 0), hms(10, 0, 0))(trip), nil)
 	summary := model.TripSummary{ID: 7, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T4", StartTime: reportDayStart.Add(hms(9, 58, 0)), Status: "completed"}

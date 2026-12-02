@@ -22,6 +22,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // TestRequireAdmin_Viewer: a viewer's read reaches the handler with its
@@ -255,7 +256,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, time.Now())
 	require.NoError(t, err)
 	catalog := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
-	catalog.now = func() time.Time { return catalogNow }
+	catalog.now = func() time.Time { return ridertest.CatalogNow }
 	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
 	store := &viewerPagesStore{}
 	h, err := newHandler(store, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),

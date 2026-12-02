@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // TestFeed_FrequencyRunWithoutStartDateGetsOne: GTFS-RT needs a frequency
@@ -32,7 +33,7 @@ func TestFeed_FrequencyRunWithoutStartDateGetsOne(t *testing.T) {
 	post := handlePostLocation(store, tracker, rl)
 
 	for vehicleID, tripID := range map[string]string{"bus-1": "T1", "bus-2": "T3"} {
-		pos := mustTrip(t, ix, tripID).Shape.PointAt(250)
+		pos := ridertest.MustTrip(t, ix, tripID).Shape.PointAt(250)
 		w := postLocationWithClaims(post, model.LocationReport{VehicleID: vehicleID, TripID: tripID,
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-" + vehicleID})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -63,7 +64,7 @@ func TestFeed_FrequencyRunOnADayItDoesNotRunGetsNoStartDate(t *testing.T) {
 	post := handlePostLocation(store, tracker, rl)
 
 	for vehicleID, startDate := range map[string]string{"bus-1": "", "bus-2": "20260905"} {
-		pos := mustTrip(t, ix, "T1").Shape.PointAt(250)
+		pos := ridertest.MustTrip(t, ix, "T1").Shape.PointAt(250)
 		w := postLocationWithClaims(post, model.LocationReport{VehicleID: vehicleID, TripID: "T1", StartDate: startDate,
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-" + vehicleID})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -82,8 +83,8 @@ func TestFeed_FrequencyRunOnADayItDoesNotRunGetsNoStartDate(t *testing.T) {
 // before, though the trip's pattern of stop times ends at 08:10.
 func TestFeed_OvernightFrequencyRunWithoutStartDate(t *testing.T) {
 	keep := func(_ string, body []byte) []byte { return body }
-	ix := fixtureIndexEdited(t, keep, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
+	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
 	tracker := newPlacingTracker(t, ix)
 	rl := NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
@@ -92,7 +93,7 @@ func TestFeed_OvernightFrequencyRunWithoutStartDate(t *testing.T) {
 	store := &tripStartStore{started: map[string]time.Time{"bus-1": wednesday.Add(24*time.Hour + 30*time.Minute)}}
 	post := handlePostLocation(store, tracker, rl)
 
-	pos := mustTrip(t, ix, "T1").Shape.PointAt(250)
+	pos := ridertest.MustTrip(t, ix, "T1").Shape.PointAt(250)
 	w := postLocationWithClaims(post, model.LocationReport{VehicleID: "bus-1", TripID: "T1",
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-bus-1"})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())

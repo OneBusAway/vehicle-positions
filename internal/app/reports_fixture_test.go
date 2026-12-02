@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // reportDay is the service day the report fixture runs: a Wednesday in the
@@ -32,14 +33,14 @@ var (
 // arrival and departure times apart, so it tells the two apart.
 func reportFixtureIndex(t *testing.T) *rider.Index {
 	t.Helper()
-	return loadReportFixture(t, "edited", catalogNow)
+	return loadReportFixture(t, "edited", ridertest.CatalogNow)
 }
 
 // refreshedReportFixtureIndex is the report fixture as the next day's GTFS
 // refresh loads it: the same feed in a new index, loaded a day later.
 func refreshedReportFixtureIndex(t *testing.T) *rider.Index {
 	t.Helper()
-	return loadReportFixture(t, "edited", catalogNow.AddDate(0, 0, 1))
+	return loadReportFixture(t, "edited", ridertest.CatalogNow.AddDate(0, 0, 1))
 }
 
 // loadReportFixture indexes the report fixture's feed as loaded from source
@@ -53,7 +54,7 @@ func loadReportFixture(t *testing.T, source string, loadedAt time.Time) *rider.I
 
 // reportFixtureZip is the report fixture's feed, each member then passed
 // through more when it is set, with added appended.
-func reportFixtureZip(t *testing.T, more func(name string, body []byte) []byte, added ...fixtureMember) []byte {
+func reportFixtureZip(t *testing.T, more func(name string, body []byte) []byte, added ...ridertest.FixtureMember) []byte {
 	t.Helper()
 	appendLines := func(body []byte, lines ...string) []byte {
 		return []byte(string(body) + strings.Join(lines, "\n") + "\n")
@@ -66,7 +67,7 @@ func reportFixtureZip(t *testing.T, more func(name string, body []byte) []byte, 
 			trip + "," + st3 + "," + st3 + ",ST3,3,1001.000000",
 		}
 	}
-	return fixtureZipEdited(t, func(name string, body []byte) []byte {
+	return ridertest.FixtureZipEdited(t, func(name string, body []byte) []byte {
 		switch name {
 		case "routes.txt":
 			body = appendLines(body, "R3,A,3,Out and back,3,3,,")
@@ -243,7 +244,7 @@ func reportFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map
 	trips := make([]model.TripSummary, 0, len(reportFixtureRuns)+3)
 	trails := make(map[int64][]model.LocationPoint)
 	for i, run := range reportFixtureRuns {
-		trip := mustTrip(t, ix, run.tripID)
+		trip := ridertest.MustTrip(t, ix, run.tripID)
 		legs := run.legs(trip)
 		points := driveTrip(trip, reportDayStart, legs, run.nudge)
 		if run.gap != [2]time.Duration{} {
