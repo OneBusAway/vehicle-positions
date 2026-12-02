@@ -327,14 +327,17 @@
 
   /* Search: jump to a page, route, vehicle, driver or trip. "/" or Ctrl K opens it. Pages come from the
      menu, routes from the schedule (asked for once), the rest from the list endpoints as the term is typed. */
-  var pal = $("#palette"), q = $("#palette-q"), list = $("#palette-list"), shown = [], found = [], sel = 0, routes = null, asked = 0, timer = 0;
+  var pal = $("#palette"), q = $("#palette-q"), list = $("#palette-list"), shown = [], found = [], foundFor = "", sel = 0, routes = null, asked = 0, timer = 0;
   var pages = $$(".rail a.rail-item").map(function (a) {
     return { g: "Pages", i: $("use", a).getAttribute("href").split("#")[1], t: $(".rail-label", a).textContent, h: a.getAttribute("href") };
   });
   function has(it, term) { return (it.t + " " + (it.s || "")).toLowerCase().indexOf(term) !== -1; }
   function draw() {
     var term = q.value.trim().toLowerCase();
-    shown = pages.concat(routes || []).filter(function (it) { return !term || has(it, term); }).concat(term ? found : []);
+    // Until the server has been asked about this term, what it found for the last one is kept only where it
+    // still matches, so Enter does not open a result of the term before the last key.
+    shown = pages.concat(routes || []).filter(function (it) { return !term || has(it, term); })
+      .concat(term ? found.filter(function (it) { return foundFor === term || has(it, term); }) : []);
     sel = Math.min(sel, Math.max(0, shown.length - 1));
     list.textContent = "";
     var group = "";
@@ -373,6 +376,7 @@
       }), r[2].map(function (t) {
         return { g: "Trips", i: "timeline", t: "Trip " + t.id + ", " + t.gtfs_trip_id, s: (t.vehicle_label || t.vehicle_id) + ", " + (t.status === "active" ? "running" : "ended"), h: "/admin/trips/" + t.id };
       }));
+      foundFor = term.toLowerCase();
       draw();
     });
   }
