@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,8 +18,8 @@ import (
 
 // liveStopTracker holds four vehicles placed as accepted reports place them:
 // at ST2 on T6, heading to it 250 m back, with no trip and so no stop, and at
-// a first stop whose GTFS stop_sequence is 0, which the fixture has none of
-// and so is recorded as the locator would place it.
+// a first stop whose GTFS stop_sequence is 0. No trip in the fixture numbers
+// a stop 0, so that one is placed on a copy of the feed whose T1 does.
 func liveStopTracker(t *testing.T) *Tracker {
 	t.Helper()
 	ix := ridertest.LocatorFixtureIndex(t)
@@ -37,11 +38,14 @@ func liveStopTracker(t *testing.T) *Tracker {
 	report("in-transit", "T6", t6.Shape.PointAt(250))
 	report("no-stop", "", rider.LatLon{Lat: 47.7, Lon: -122.33})
 
-	tracker.mu.Lock()
-	tracker.update(&model.LocationReport{VehicleID: "first-stop", TripID: "T6", StartDate: "20260902",
-		Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()},
-		tripPlace{stopID: "ST1", stopSequence: 0, stoppedAt: true})
-	tracker.mu.Unlock()
+	zeroFirst := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name != "stop_times.txt" {
+			return body
+		}
+		return []byte(strings.Replace(string(body), "T1,08:00:00,08:00:00,ST1,1,", "T1,08:00:00,08:00:00,ST1,0,", 1))
+	})
+	tracker.SetTripLocator(newTripLocator(func() *rider.Index { return zeroFirst }, rider.DefaultThresholds().MaxShapeDistance))
+	report("first-stop", "T1", ridertest.MustTrip(t, zeroFirst, "T1").Shape.PointAt(0))
 	return tracker
 }
 

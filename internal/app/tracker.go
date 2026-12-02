@@ -82,7 +82,9 @@ type Tracker struct {
 	tripStarted map[string]time.Time
 	// locator places each accepted report on its GTFS trip; nil places none,
 	// which leaves every vehicle's stop fields unset.
-	locator  *tripLocator
+	locator *tripLocator
+	// now is the tracker's clock: time.Now unless SetClock replaced it.
+	now      func() time.Time
 	maxAge   time.Duration
 	done     chan struct{}
 	stopOnce sync.Once
@@ -99,6 +101,7 @@ func NewTracker(maxAge time.Duration) *Tracker {
 		seen:        make(map[string]struct{}),
 		removedAt:   make(map[string]time.Time),
 		tripStarted: make(map[string]time.Time),
+		now:         time.Now,
 		maxAge:      maxAge,
 		done:        make(chan struct{}),
 	}
@@ -123,6 +126,15 @@ func (t *Tracker) Stop() {
 	t.stopOnce.Do(func() {
 		close(t.done)
 	})
+}
+
+// SetClock makes the tracker read the time from now instead of the system
+// clock, for staleness, trip starts and removals. It lets a test move time on
+// without reaching into the tracker.
+func (t *Tracker) SetClock(now func() time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.now = now
 }
 
 // SetTripLocator makes UpdateAuthorized place each vehicle on its GTFS trip
@@ -189,7 +201,7 @@ func (t *Tracker) place(loc *model.LocationReport) tripPlace {
 func (t *Tracker) MarkTripStarted(vehicleID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.tripStarted[vehicleID] = time.Now()
+	t.tripStarted[vehicleID] = t.now()
 }
 
 // hint is where to project loc from, with t.mu held: the vehicle's last place
@@ -201,12 +213,12 @@ func (t *Tracker) MarkTripStarted(vehicleID string) {
 // an out-and-back on the outbound pass beside it.
 func (t *Tracker) hint(loc *model.LocationReport) *float64 {
 	// Checked here as well as by cleanup, which runs only once every maxAge.
-	if at, ok := t.tripStarted[loc.VehicleID]; ok && at.After(time.Now().Add(-t.maxAge)) {
+	if at, ok := t.tripStarted[loc.VehicleID]; ok && at.After(t.now().Add(-t.maxAge)) {
 		start := 0.0
 		return &start
 	}
 	prev, ok := t.vehicles[loc.VehicleID]
-	if !ok || !prev.UpdatedAt.After(time.Now().Add(-t.maxAge)) {
+	if !ok || !prev.UpdatedAt.After(t.now().Add(-t.maxAge)) {
 		return nil
 	}
 	if prev.TripID != loc.TripID || prev.StartDate != loc.StartDate {
@@ -248,7 +260,7 @@ func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 
 	// A report seeded at startup was received before the restart, and the
 	// vehicle stays in the feed a staleness threshold from then, not from now.
-	received := time.Now()
+	received := t.now()
 	if !loc.ReceivedAt.IsZero() && loc.ReceivedAt.Before(received) {
 		received = loc.ReceivedAt
 	}
@@ -292,14 +304,14 @@ func (t *Tracker) Remove(vehicleID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.vehicles, vehicleID)
-	t.removedAt[vehicleID] = time.Now()
+	t.removedAt[vehicleID] = t.now()
 }
 
 // ActiveVehicles returns vehicles that have reported within the staleness threshold.
 func (t *Tracker) ActiveVehicles() []*VehicleState {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	cutoff := time.Now().Add(-t.maxAge)
+	cutoff := t.now().Add(-t.maxAge)
 	var active []*VehicleState
 	for _, v := range t.vehicles {
 		if v.UpdatedAt.After(cutoff) {
@@ -325,7 +337,7 @@ func (t *Tracker) VehicleOnTrip(tripID string) (VehicleState, bool) {
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	cutoff := time.Now().Add(-t.maxAge)
+	cutoff := t.now().Add(-t.maxAge)
 	var found *VehicleState
 	for _, v := range t.vehicles {
 		if v.TripID != tripID || !v.UpdatedAt.After(cutoff) {
@@ -353,7 +365,7 @@ func (t *Tracker) OnlyVehicleOnTrip(tripID string) (VehicleState, bool) {
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	cutoff := time.Now().Add(-t.maxAge)
+	cutoff := t.now().Add(-t.maxAge)
 	var found *VehicleState
 	for _, v := range t.vehicles {
 		if v.TripID != tripID || !v.UpdatedAt.After(cutoff) {
@@ -381,7 +393,7 @@ type TrackerStatus struct {
 func (t *Tracker) Status() TrackerStatus {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	cutoff := time.Now().Add(-t.maxAge)
+	cutoff := t.now().Add(-t.maxAge)
 	var s TrackerStatus
 	s.TotalVehiclesTracked = len(t.seen)
 	var latest time.Time
@@ -403,7 +415,7 @@ func (t *Tracker) Status() TrackerStatus {
 func (t *Tracker) cleanup() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	cutoff := time.Now().Add(-t.maxAge)
+	cutoff := t.now().Add(-t.maxAge)
 	for id, v := range t.vehicles {
 		if v.UpdatedAt.Before(cutoff) {
 			delete(t.vehicles, id)

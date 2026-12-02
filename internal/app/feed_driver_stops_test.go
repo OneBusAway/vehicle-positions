@@ -154,9 +154,7 @@ func TestTracker_StaleVehicleOnReturnLegStaysOnIt(t *testing.T) {
 			outbound := reportOn(t, tracker, "T6", "20260902", t6.Shape.PointAt(300))
 			require.Equal(t, "ST2", outbound.StopID)
 
-			tracker.mu.Lock()
-			tracker.vehicles["bus-1"].UpdatedAt = time.Now().Add(-10 * time.Minute)
-			tracker.mu.Unlock()
+			tracker.SetClock(func() time.Time { return time.Now().Add(10 * time.Minute) })
 			if tc.cleanup {
 				tracker.cleanup()
 			}
