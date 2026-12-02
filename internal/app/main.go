@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -118,8 +119,8 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateL
 	// Outermost, so a request the auth middleware refuses is counted too.
 	countReports := health.Count(feedhealth.HealthReports)
 	countFeed := health.Count(feedhealth.HealthFeed)
-	positions := handleGetFeed(tracker, riderEstimates)
-	tripUpdates := handleGetTripUpdates(tracker)
+	positions := feeds.HandleGetFeed(tracker, riderEstimates)
+	tripUpdates := feeds.HandleGetTripUpdates(tracker)
 	if feedAuthEnabled {
 		// One middleware for both feeds, so a consumer polling both shares one
 		// key's grace window and last-used stamp.

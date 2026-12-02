@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
+	"github.com/OneBusAway/vehicle-positions/internal/feeds/feedstest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -38,11 +40,11 @@ func TestPostLocation_DriverStopFieldsReachFeed(t *testing.T) {
 		rider.OffsetMetres(t1.Shape.PointAt(250), 0, 300))
 	report(model.LocationReport{VehicleID: "route-only", RouteID: "R1"}, t1.Shape.PointAt(250))
 
-	w := getFeed(handleGetFeed(tracker, riderOff{}), "")
+	w := getFeed(feeds.HandleGetFeed(tracker, riderOff{}), "")
 	require.Equal(t, http.StatusOK, w.Code)
 	var feed gtfsrt.FeedMessage
 	require.NoError(t, proto.Unmarshal(w.Body.Bytes(), &feed))
-	assert.Empty(t, validateFeedCompliance(t, &feed))
+	assert.Empty(t, feedstest.ValidateFeedCompliance(t, &feed))
 
 	byID := make(map[string]*gtfsrt.VehiclePosition)
 	for _, e := range feed.GetEntity() {

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -46,7 +47,7 @@ func (s *tripStartStore) AuthorizeLocation(_ context.Context, loc *model.Locatio
 // publishes.
 func feedTrips(t *testing.T, tracker *tracking.Tracker) map[string]*gtfsrt.TripDescriptor {
 	t.Helper()
-	w := getFeed(handleGetFeed(tracker, riderOff{}), "")
+	w := getFeed(feeds.HandleGetFeed(tracker, riderOff{}), "")
 	require.Equal(t, http.StatusOK, w.Code)
 	var feed gtfsrt.FeedMessage
 	require.NoError(t, proto.Unmarshal(w.Body.Bytes(), &feed))
@@ -117,16 +118,4 @@ func TestFeed_SeededFrequencyRunGetsStartTimeWithItsNextReport(t *testing.T) {
 	reported := feedTrips(t, tracker)["bus-1"]
 	assert.Equal(t, "10:00:00", reported.GetStartTime())
 	assert.Equal(t, gtfsrt.TripDescriptor_SCHEDULED, reported.GetScheduleRelationship())
-}
-
-func TestBuildFeed_RiderEstimateStartTime(t *testing.T) {
-	headway := sampleEstimate()
-	headway.StartTime, headway.FrequencyBased = "07:59:59", true
-	timetable := sampleEstimate()
-	timetable.Key.StartDate = "20260903"
-
-	feed := buildFeed(nil, []rider.TripEstimate{headway, timetable})
-	require.Len(t, feed.Entity, 2)
-	assert.Equal(t, "07:59:59", feed.Entity[0].GetVehicle().GetTrip().GetStartTime())
-	assert.Nil(t, feed.Entity[1].GetVehicle().GetTrip().StartTime, "a trip run by timetable has no start_time")
 }

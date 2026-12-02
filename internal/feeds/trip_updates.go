@@ -1,4 +1,4 @@
-package app
+package feeds
 
 import (
 	"net/http"
@@ -9,12 +9,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// handleGetTripUpdates serves the GTFS-RT TripUpdates feed: the delay this
+// HandleGetTripUpdates serves the GTFS-RT TripUpdates feed: the delay this
 // server measured for each driver vehicle, so a OneBusAway server, which
 // builds its vehicles from trip updates, shows them (proposal #491). It reads
 // the same tracker as the positions feed, with the same staleness, and is
 // mounted behind the same feed auth.
-func handleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
+func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		writeFeed(w, r, buildTripUpdates(tracker.ActiveVehicles()))
 	}
