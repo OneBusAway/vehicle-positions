@@ -50,6 +50,14 @@ internal sealed interface StatusCardModel {
     ) : StatusCardModel
 
     /**
+     * On the route, on a run frequencies.txt runs: its stops' times are the pattern each run follows, so there are no
+     * times to judge it by or to show.
+     */
+    data class Unscheduled(val nextStop: TripStop, val distanceToNextStopM: Double) : StatusCardModel {
+        override val tone get() = StatusTone.NEUTRAL
+    }
+
+    /**
      * No fix judged yet. The first stop and its zone are null only before the trip's shape and stops have
      * loaded; [vehicleId] is null when there is no stored trip to read it from.
      */
@@ -97,6 +105,7 @@ private fun judged(adherence: Adherence, zone: ZoneId): StatusCardModel {
             distanceToNextStopM = adherence.distanceToNextStopM,
             zone = zone,
         )
+        AdherenceStatus.UNSCHEDULED -> StatusCardModel.Unscheduled(adherence.nextStop, adherence.distanceToNextStopM)
     }
 }
 

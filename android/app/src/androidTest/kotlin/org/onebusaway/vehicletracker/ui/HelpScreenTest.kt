@@ -85,6 +85,7 @@ class HelpScreenTest {
         add(StatusCardModel.OffRoute(StatusTone.NEUTRAL, 750.0, stop, 300.0, zone) to TrackingProblem.NONE)
         add(waiting to TrackingProblem.NONE)
         add(StatusCardModel.NoSchedule to TrackingProblem.NONE)
+        add(StatusCardModel.Unscheduled(stop, 300.0) to TrackingProblem.NONE)
         TrackingProblem.entries.filter { it != TrackingProblem.NONE }.forEach { add(waiting to it) }
     }
 

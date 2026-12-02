@@ -68,6 +68,16 @@ class StatusCardModelTest {
         }
     }
 
+    @Test fun `a run frequencies txt runs says no schedule, with the next stop and how far, whatever the clock`() {
+        val frequent = t1.copy(fromFrequencies = true)
+        val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6000, -122.3300, at(12, 0)), previous = null)
+
+        val model = statusCardModel(TrackingState(active = true, geometry = frequent, adherence = adherence), vehicleId = "4317")
+
+        assertEquals(StatusCardModel.Unscheduled(t1.stops[1], adherence.distanceToNextStopM), model)
+        assertEquals(StatusTone.NEUTRAL, model.tone)
+    }
+
     @Test fun `off schedule takes its tone from the direction it is off in`() {
         val farAhead = statusCardModel(atStop1(-1000), vehicleId = "4317")
         val farBehind = statusCardModel(atStop1(6000), vehicleId = "4317")

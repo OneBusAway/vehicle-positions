@@ -88,6 +88,32 @@ class AdherenceEvaluatorTest {
         assertEquals(AdherenceStatus.LATE, late.status)
     }
 
+    /** frequencies.txt runs the trip, so its stops' times are the pattern every run follows, not this run's. */
+    @Test fun `a trip run from frequencies is not judged against its pattern's times`() {
+        val frequent = requireNotNull(AdherenceEvaluator.of(TripFixtures.t1.copy(fromFrequencies = true)))
+        val fourHoursOn = fix(47.6045, -122.3300, at(12, 5))
+
+        val a = frequent.evaluate(fourHoursOn, previous = null)
+
+        assertTrue(a.isOnRoute)
+        assertEquals(AdherenceStatus.UNSCHEDULED, a.status)
+        assertEquals("ST3", a.nextStop.id)
+        assertEquals(501.0, a.distanceToNextStopM, 5.0)
+        // Nor on the pattern's own times.
+        assertEquals(AdherenceStatus.UNSCHEDULED, frequent.evaluate(fix(47.6045, -122.3300, at(8, 5)), previous = null).status)
+        // The same fix on a timetabled trip is judged as before.
+        assertEquals(AdherenceStatus.OFF_SCHEDULE, evaluator.evaluate(fourHoursOn, previous = null).status)
+    }
+
+    @Test fun `a trip run from frequencies is still off route away from its shape`() {
+        val frequent = requireNotNull(AdherenceEvaluator.of(TripFixtures.t1.copy(fromFrequencies = true)))
+
+        // The fix that is off route above, 75 m from the line.
+        val a = frequent.evaluate(fix(47.60225, -122.3290, at(12, 2, 30), accuracy = 5.0), previous = null)
+
+        assertEquals(AdherenceStatus.OFF_ROUTE, a.status)
+    }
+
     @Test fun `unknown accuracy adds nothing`() {
         val unknown = evaluator.evaluate(fix(47.60225, -122.3290, at(8, 2, 30), accuracy = null), previous = null)
         assertFalse(unknown.isOnRoute)

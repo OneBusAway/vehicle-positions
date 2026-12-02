@@ -185,7 +185,7 @@ private fun statusIcon(model: StatusCardModel): Int = when (model) {
         AdherenceStatus.EARLY -> R.drawable.ic_speed
         else -> R.drawable.ic_check_circle
     }
-    is StatusCardModel.OffSchedule, StatusCardModel.NoSchedule -> R.drawable.ic_event_busy
+    is StatusCardModel.OffSchedule, is StatusCardModel.Unscheduled, StatusCardModel.NoSchedule -> R.drawable.ic_event_busy
     is StatusCardModel.OffRoute -> R.drawable.ic_wrong_location
     is StatusCardModel.WaitingForGps -> R.drawable.ic_location_searching
 }
@@ -197,7 +197,7 @@ private fun statusAnswer(model: StatusCardModel): String = when (model) {
     is StatusCardModel.OffSchedule -> deviationText(model.deviationSec)
     is StatusCardModel.OffRoute -> stringResource(R.string.tracking_adherence_off_route, distanceText(model.distanceFromRouteM))
     is StatusCardModel.WaitingForGps -> stringResource(R.string.tracking_adherence_waiting_for_gps)
-    StatusCardModel.NoSchedule -> stringResource(R.string.tracking_adherence_no_schedule)
+    is StatusCardModel.Unscheduled, StatusCardModel.NoSchedule -> stringResource(R.string.tracking_adherence_no_schedule)
 }
 
 /** The answer as TalkBack announces it: off the route, without the distance. */
@@ -233,6 +233,12 @@ private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?) {
             line1 = stringResource(R.string.tracking_adherence_next_stop)
             line1Emphasis = model.nextStop.name
             line2 = nextStopDetail(model.nextStop, model.distanceToNextStopM, model.zone)
+        }
+        // The stop's time is the pattern's, not this run's, so only how far it is.
+        is StatusCardModel.Unscheduled -> {
+            line1 = stringResource(R.string.tracking_adherence_next_stop)
+            line1Emphasis = model.nextStop.name
+            line2 = distanceText(model.distanceToNextStopM)
         }
         is StatusCardModel.WaitingForGps -> {
             val firstStop = model.firstStop

@@ -49,7 +49,7 @@ internal fun notificationText(tracking: TrackingState, trip: ActiveTrip?, waitin
         // Without the distance, which changes with every fix.
         is StatusCardModel.OffRoute -> NotificationStatus.OffRoute
         is StatusCardModel.WaitingForGps -> NotificationStatus.WaitingForGps
-        StatusCardModel.NoSchedule -> NotificationStatus.NoSchedule
+        is StatusCardModel.Unscheduled, StatusCardModel.NoSchedule -> NotificationStatus.NoSchedule
     }
     val (nextStop, zone) = when (model) {
         is StatusCardModel.Adherence -> model.nextStop to model.zone
