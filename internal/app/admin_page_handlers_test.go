@@ -339,7 +339,7 @@ func TestMapPageLiveMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ui := newTestAdminUI(t)
 			ui.alerts.settings.quietAfter = tc.quietAfter
-			ui.reports.settings.onTimeEarly, ui.reports.settings.onTimeLate = tc.onEarly, tc.onLate
+			ui.reports.SetOnTimeWindow(tc.onEarly, tc.onLate)
 			mux := http.NewServeMux()
 			registerAdminUI(mux, ui)
 			req := httptest.NewRequest(http.MethodGet, "/admin/map", nil)

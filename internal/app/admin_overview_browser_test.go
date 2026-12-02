@@ -45,7 +45,7 @@ func TestOverview_InABrowser(t *testing.T) {
 	// it on two.
 	var clock atomic.Int64
 	clock.Store(reportDayStart.Add(12 * time.Hour).UnixNano())
-	reports.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	reports.SetClock(func() time.Time { return time.Unix(0, clock.Load()) })
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = reports
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))

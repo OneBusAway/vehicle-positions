@@ -189,7 +189,7 @@ func newHeadwayOnlyReporter(t *testing.T) *serviceReporter {
 	runs := slices.DeleteFunc(slices.Clone(gapDayRuns), func(run gapRun) bool { return run.tripID == "GX" })
 	trips, trails := gapTrips(t, ix, 200, runs)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 	return r
 }
 
@@ -231,7 +231,7 @@ func keptDayReporter(t *testing.T, day dayTotals) *serviceReporter {
 		Date: date, OnTimeEarly: testReportSettings.onTimeEarly, OnTimeLate: testReportSettings.onTimeLate, Totals: day,
 	}}}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 	return r
 }
 
@@ -474,16 +474,16 @@ func TestReportsPage_GapsFromTheStore(t *testing.T) {
 	clock := func() time.Time { return reportFixtureNow }
 
 	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, index, testReportSettings)
-	memory.now = clock
+	memory.SetClock(clock)
 	want, _ := reportsView(t, memory, "date=2026-09-02")
 
 	first := newServiceReporter(store, index, testReportSettings)
-	first.now = clock
+	first.SetClock(clock)
 	reportsView(t, first, "date=2026-09-02")
 	clearTripTestData(t, store)
 
 	kept := newServiceReporter(store, index, testReportSettings)
-	kept.now = clock
+	kept.SetClock(clock)
 	got, _ := reportsView(t, kept, "date=2026-09-02")
 
 	require.Len(t, gapsOf(t, got).Rows, 2)

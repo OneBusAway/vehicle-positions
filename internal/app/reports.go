@@ -244,6 +244,27 @@ func newServiceReporter(store serviceReportStore, index func() *rider.Index, set
 	}
 }
 
+// Now is the time by the reporter's clock: time.Now unless SetClock replaced
+// it. The pages that say which service day it is read it, so a test that
+// moves the reporter's clock moves theirs too.
+func (r *serviceReporter) Now() time.Time { return r.now() }
+
+// SetClock makes the reporter read the time from now instead of the system
+// clock: which day is yesterday, which days are settled and how far back the
+// kept days go. The server never calls it. It lets a test move time on
+// without reaching into the reporter, and is called before the reporter is
+// used.
+func (r *serviceReporter) SetClock(now func() time.Time) { r.now = now }
+
+// SetOnTimeWindow makes the reporter count a run on time from early before
+// its scheduled time to late after it. The server never calls it, as the
+// window comes from the environment. It lets a test try another window
+// without reaching into the reporter, and is called before the reporter is
+// used.
+func (r *serviceReporter) SetOnTimeWindow(early, late time.Duration) {
+	r.settings.onTimeEarly, r.settings.onTimeLate = early, late
+}
+
 // report returns the report for date, YYYY-MM-DD, or for yesterday in the
 // agency's timezone when date is empty.
 func (r *serviceReporter) report(ctx context.Context, date string) (*serviceReport, error) {

@@ -206,7 +206,7 @@ type riderUseDay struct {
 // riderUse adds up the rides of the last riderUseDays service days. Today is
 // the schedule's service day, or with no schedule the UTC calendar day.
 func (ui *adminUI) riderUse(ctx context.Context, ix *rider.Index) (riderUseView, error) {
-	now := ui.reports.now()
+	now := ui.reports.Now()
 	today := now.UTC().Format(model.GtfsDateLayout)
 	if ix != nil {
 		today = ix.ServiceDate(now)

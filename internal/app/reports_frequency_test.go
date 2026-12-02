@@ -91,7 +91,7 @@ func TestServiceReporter_DemoDayIsUnchanged(t *testing.T) {
 	trips, trails := demoDayRuns(t, ix)
 	store := &fakeReportStore{trips: trips, trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return demoReportDay.AddDate(0, 0, 3) }
+	r.SetClock(func() time.Time { return demoReportDay.AddDate(0, 0, 3) })
 
 	rep, err := r.report(context.Background(), demoReportDay.Format(reportDateLayout))
 	require.NoError(t, err)
@@ -210,7 +210,7 @@ func newHeadwayReporter(t *testing.T) (*serviceReporter, *fakeReportStore, *ride
 	trips, trails := headwayFixtureTrips(t, ix)
 	store := &fakeReportStore{trips: trips, trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 	return r, store, ix
 }
 
@@ -534,7 +534,7 @@ func TestReportsPage_KeptDaysOfAnOlderShapeAreWorkedOutAgain(t *testing.T) {
 	reads, saves := store.reads, store.saves
 
 	again := newServiceReporter(store, r.index, testReportSettings)
-	again.now = r.now
+	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportDay, reportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "an older version is not read as kept")
