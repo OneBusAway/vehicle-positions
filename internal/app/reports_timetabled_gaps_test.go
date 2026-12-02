@@ -95,7 +95,7 @@ func newTimetableReporter(t *testing.T) (*serviceReporter, *fakeReportStore) {
 	}
 	store := &fakeReportStore{trips: append(trips, more...), trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 	return r, store
 }
 
@@ -188,7 +188,7 @@ func TestReportsPage_KeptDaysBeforeTimetabledGapsAreWorkedOutAgain(t *testing.T)
 	reads, saves := store.reads, store.saves
 
 	again := newServiceReporter(store, r.index, testReportSettings)
-	again.now = r.now
+	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportDay, reportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "a day kept before timetabled gaps is not read as kept")

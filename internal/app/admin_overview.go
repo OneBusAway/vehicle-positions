@@ -62,7 +62,7 @@ type reportCache struct {
 // arrive together share one read of the day's trails.
 func (c *reportCache) get(ctx context.Context, reports *serviceReporter, ix *rider.Index, date string) (*serviceReport, error) {
 	load := loadOf(ix)
-	now := reports.now()
+	now := reports.Now()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -223,7 +223,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	now := ui.reports.now()
+	now := ui.reports.Now()
 	// The Overview's numbers are the alerts, so it does not draw itself
 	// without them as the shell does.
 	alerts, err := ui.alerts.list(ctx, now)

@@ -404,6 +404,6 @@ func newFixtureReporter(t *testing.T, now time.Time) (*serviceReporter, *fakeRep
 	trips, trails := reportFixtureTrips(t, ix)
 	store := &fakeReportStore{trips: trips, trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return now }
+	r.SetClock(func() time.Time { return now })
 	return r, store, ix
 }

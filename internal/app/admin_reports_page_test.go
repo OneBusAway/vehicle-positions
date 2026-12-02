@@ -261,7 +261,7 @@ func TestReportsPage_28Days(t *testing.T) {
 	assert.Contains(t, html, `<a class="chip" href="/admin/reports?compare=off&amp;date=2026-09-02&amp;days=28" aria-current="true">`)
 
 	restarted := newServiceReporter(store, r.index, testReportSettings)
-	restarted.now = r.now
+	restarted.SetClock(r.Now)
 	again, _ := reportsView(t, restarted, "date=2026-09-02&days=28")
 	assert.Equal(t, 56, store.reads, "a restarted server reads the kept days, not the trips again")
 	assert.Equal(t, data["Headline"], again["Headline"])
@@ -1004,7 +1004,7 @@ var weekBefore = []string{"2026-08-20", "2026-08-21", "2026-08-22", "2026-08-23"
 // settled by then and kept once read.
 func newHeldReporter(store serviceReportStore, ix *rider.Index) *serviceReporter {
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportDayStart.AddDate(0, 0, 30) }
+	r.SetClock(func() time.Time { return reportDayStart.AddDate(0, 0, 30) })
 	return r
 }
 
@@ -1279,7 +1279,7 @@ func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
 		trails: map[int64][]model.LocationPoint{1: driveTrip(d8, dayStart, legs, nil)},
 	}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return time.Date(2026, 3, 10, 19, 0, 0, 0, time.UTC) }
+	r.SetClock(func() time.Time { return time.Date(2026, 3, 10, 19, 0, 0, 0, time.UTC) })
 
 	data, status := reportsView(t, r, "date=2026-03-08&range=day")
 	require.Equal(t, http.StatusOK, status)

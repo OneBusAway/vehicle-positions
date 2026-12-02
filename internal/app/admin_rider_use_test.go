@@ -33,7 +33,7 @@ func riderUsePage(t *testing.T, days *recordingRideDays, now time.Time) string {
 	t.Helper()
 	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{}, ridertest.LoadFixtureIndex(t))
 	ui.rideDays = days
-	ui.reports.now = func() time.Time { return now }
+	ui.reports.SetClock(func() time.Time { return now })
 	return riderPageSection(t, getAdminPage(t, mux, "/admin/rider"), "rider-use")
 }
 
@@ -92,7 +92,7 @@ func TestRiderPage_UseByDayWithNoSchedule(t *testing.T) {
 	days := &recordingRideDays{}
 	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{}, nil)
 	ui.rideDays = days
-	ui.reports.now = func() time.Time { return time.Date(2026, 9, 3, 1, 0, 0, 0, time.UTC) }
+	ui.reports.SetClock(func() time.Time { return time.Date(2026, 9, 3, 1, 0, 0, 0, time.UTC) })
 
 	assert.Contains(t, getAdminPage(t, mux, "/admin/rider"), `id="rider-use"`)
 	assert.Equal(t, []string{"20260807 to 20260903"}, days.calls)

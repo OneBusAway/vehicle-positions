@@ -157,7 +157,7 @@ func TestServiceReporter_KeepsTheRunsOfOneTripApart(t *testing.T) {
 		trails: map[int64][]model.LocationPoint{1: firstTrail, 2: secondTrail},
 	}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 
 	rep, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
@@ -319,7 +319,7 @@ func TestServiceReporter_Settled(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return ix }, testReportSettings)
-			r.now = func() time.Time { return tc.now }
+			r.SetClock(func() time.Time { return tc.now })
 			assert.Equal(t, tc.want, r.settled(ix, "20260902", tc.rep))
 		})
 	}
@@ -392,7 +392,7 @@ func TestServiceReporter_LetsAReplacedScheduleGo(t *testing.T) {
 	current := reportFixtureIndex(t)
 	trips, trails := reportFixtureTrips(t, current)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return current }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	require.Len(t, r.cache, 1)

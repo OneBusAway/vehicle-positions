@@ -342,7 +342,7 @@ func TestReportCache(t *testing.T) {
 	// keeps nothing itself.
 	now := reportDayStart.Add(12 * time.Hour)
 	r := newServiceReporter(store, func() *rider.Index { return index }, testReportSettings)
-	r.now = func() time.Time { return now }
+	r.SetClock(func() time.Time { return now })
 	var cache reportCache
 	get := func(date string) *serviceReport {
 		rep, err := cache.get(context.Background(), r, index, date)

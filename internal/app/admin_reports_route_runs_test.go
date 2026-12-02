@@ -242,7 +242,7 @@ func TestReportsPage_RouteRunsInEveryState(t *testing.T) {
 	trips, trails := gapTrips(t, ix, 1, routeRunEdgeRuns)
 	slices.Reverse(trips)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)
@@ -282,7 +282,7 @@ func TestReportsPage_UnlabelledVehicles(t *testing.T) {
 		trips[i].VehicleLabel = ""
 	}
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)
@@ -333,7 +333,7 @@ func TestReportsPage_RouteRunsWithNoStopMeasured(t *testing.T) {
 	ix := gapFixtureIndexSouthUnmeasured(t)
 	trips, trails := gapFixtureTrips(t, ix)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)
@@ -373,7 +373,7 @@ func TestReportsPage_RouteRunsWithNoStopMeasuredThatDidNotLeave(t *testing.T) {
 		}},
 	})
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)

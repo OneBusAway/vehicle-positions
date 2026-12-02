@@ -56,7 +56,7 @@ func TestReportsPage_KeptDaysGiveTheLiveNumbers(t *testing.T) {
 			reads := store.reads
 
 			restarted := newServiceReporter(store, r.index, testReportSettings)
-			restarted.now = r.now
+			restarted.SetClock(r.Now)
 			kept, _ := reportsView(t, restarted, query)
 			assert.Equal(t, reads, store.reads, "the days came from the store")
 			assert.Equal(t, analyticsFigures(live), analyticsFigures(kept))
@@ -99,7 +99,7 @@ func TestReportsPage_TodayAndYesterdayStayLive(t *testing.T) {
 	assert.Equal(t, []string{"2026-08-29", "2026-08-30", "2026-08-31", "2026-09-01", "2026-09-02"}, keptDates(store))
 
 	restarted := newServiceReporter(store, r.index, testReportSettings)
-	restarted.now = r.now
+	restarted.SetClock(r.Now)
 	reads := store.reads
 	reportsView(t, restarted, "date=2026-09-04&compare=off")
 	assert.Equal(t, reads+2, store.reads, "yesterday and today, worked out again")
@@ -150,13 +150,13 @@ func TestReportsPage_ALateReportLeavesAKeptDay(t *testing.T) {
 	store.mu.Unlock()
 
 	restarted := newServiceReporter(store, r.index, testReportSettings)
-	restarted.now = r.now
+	restarted.SetClock(r.Now)
 	after, _ := reportsView(t, restarted, "date=2026-09-02&range=day")
 	assert.Equal(t, analyticsFigures(before), analyticsFigures(after))
 
 	// Worked out again, the day would count the late run.
 	fresh := newServiceReporter(&fakeReportStore{trips: store.trips, trails: store.trails}, r.index, testReportSettings)
-	fresh.now = r.now
+	fresh.SetClock(r.Now)
 	relive, _ := reportsView(t, fresh, "date=2026-09-02&range=day")
 	assert.NotEqual(t, analyticsFigures(before), analyticsFigures(relive))
 }
@@ -210,7 +210,7 @@ func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
 	store.mu.Unlock()
 
 	restarted := newServiceReporter(store, r.index, testReportSettings)
-	restarted.now = r.now
+	restarted.SetClock(r.Now)
 	again, err := restarted.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	restarted.saving.Wait()
@@ -250,7 +250,7 @@ func TestReportsPage_AnotherOnTimeWindowWorksTheDaysOutAgain(t *testing.T) {
 	strict := testReportSettings
 	strict.onTimeLate = time.Minute
 	again := newServiceReporter(store, r.index, strict)
-	again.now = r.now
+	again.SetClock(r.Now)
 	data, _ := reportsView(t, again, "date=2026-09-02&range=day")
 	assert.Equal(t, reads+1, store.reads)
 	assert.Equal(t, saves+1, store.saves)

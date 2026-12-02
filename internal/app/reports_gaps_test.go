@@ -183,7 +183,7 @@ func newGapReporter(t *testing.T) (*serviceReporter, *fakeReportStore, *rider.In
 	trips, trails := gapFixtureTrips(t, ix)
 	store := &fakeReportStore{trips: trips, trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 	return r, store, ix
 }
 
@@ -317,7 +317,7 @@ func TestReportsPage_KeptDaysBeforeGapsAreWorkedOutAgain(t *testing.T) {
 	reads, saves := store.reads, store.saves
 
 	again := newServiceReporter(store, r.index, testReportSettings)
-	again.now = r.now
+	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportDay, reportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "a day kept before gaps is not read as kept")
@@ -353,7 +353,7 @@ func newForgottenTripReporter(t *testing.T) (*serviceReporter, *fakeReportStore)
 	trips, trails := gapTrips(t, ix, 1, forgottenTripRuns)
 	store := &fakeReportStore{trips: trips, trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.now = func() time.Time { return reportFixtureNow }
+	r.SetClock(func() time.Time { return reportFixtureNow })
 	return r, store
 }
 
@@ -404,7 +404,7 @@ func TestReportsPage_KeptDaysBeforeTheLateGraceAreWorkedOutAgain(t *testing.T) {
 	reads, saves := store.reads, store.saves
 
 	again := newServiceReporter(store, r.index, testReportSettings)
-	again.now = r.now
+	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportDay, reportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "a day kept before the late grace is not read as kept")
