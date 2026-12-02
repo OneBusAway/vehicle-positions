@@ -184,6 +184,11 @@ fun LocationReportDto.toHistoryPoint() = HistoryPointDto(
     val shape: ShapeDto,
     val stops: List<TripStopDto>,
     val thresholds: AdherenceThresholdsDto,
+    /**
+     * True when frequencies.txt runs the trip: its stops' times are then the pattern each run follows, not the times
+     * of the run a vehicle is on. False from a server that predates it.
+     */
+    @SerialName("from_frequencies") val fromFrequencies: Boolean = false,
 )
 
 @Serializable data class TripRouteDto(

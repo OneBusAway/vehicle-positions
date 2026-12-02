@@ -109,6 +109,18 @@ class FileTripGeometryStoreTest {
         assertEquals(TripFixtures.t1, storeIn(dir).load())
     }
 
+    /** And for the mark on a trip frequencies.txt runs: a trip stored before it was judged by its times. */
+    @Test fun `a geometry stored before trips run from frequencies were marked still loads`() = runTest {
+        val dir = tempFolder.newFolder()
+        val file = File(dir, "active_trip_geometry.json")
+        storeIn(dir).save(TripFixtures.t1.copy(fromFrequencies = true))
+        val stored = file.readText()
+        require(""","fromFrequencies":true""" in stored) { "the fixture no longer writes the mark where this test strips it" }
+        file.writeText(stored.replace(""","fromFrequencies":true""", ""))
+
+        assertEquals(TripFixtures.t1, storeIn(dir).load())
+    }
+
     @Test fun `a geometry is loaded only for the trip it was saved for`() = runTest {
         val store = storeIn(tempFolder.newFolder())
         store.save(TripFixtures.t1)
