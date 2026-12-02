@@ -31,6 +31,8 @@
       var doc = new DOMParser().parseFromString(html, "text/html");
       // A signed-out session gets the sign-in page, which has none of these.
       if (!doc.querySelector("[data-live]")) return;
+      // The page has drawn: what is swapped in is not drawn again from nothing, as on a page seen before (early.js).
+      document.documentElement.dataset.seen = "1";
       var routes = document.querySelector("[data-live-routes]"), freshRoutes = doc.querySelector("[data-live-routes]");
       if (keys(routes) !== keys(freshRoutes)) {
         routes.replaceWith(document.importNode(freshRoutes, true));
