@@ -218,6 +218,10 @@
     });
   }
 
+  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server). */
+  var reloads = $("main[data-reload]");
+  if (reloads) setTimeout(function () { location.reload(); }, reloads.dataset.reload * 1000);
+
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
      is kept for the tab. A kind with no open alert says so, and one kept from before the reload goes back
      to All, which is then kept: a later alert of that kind does not pick its chip again by itself. */

@@ -160,7 +160,7 @@ func TestAlertsPage_ClearedListError(t *testing.T) {
 	w := requestAdminPage(t, mux, "/admin/alerts")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
-	assert.Equal(t, "30", w.Header().Get("Refresh"), "a page left open keeps reloading through the outage")
+	assert.Equal(t, "30; url=/admin/alerts", w.Header().Get("Refresh"), "a page left open keeps reloading through the outage")
 }
 
 func TestClearedAlertsURL(t *testing.T) {

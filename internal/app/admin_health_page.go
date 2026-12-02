@@ -9,8 +9,8 @@ import (
 )
 
 // healthPageRefresh is how often, in seconds, the Feed health page reloads
-// itself. It is sent as a Refresh header, so the page stays current without
-// JavaScript. The counts are per minute, so reloading faster shows nothing new.
+// itself (reloadData). The counts are per minute, so reloading faster shows
+// nothing new.
 const healthPageRefresh = "60"
 
 // healthChartHeight is the height the page's two bar charts are drawn at.
@@ -171,10 +171,9 @@ func healthPageData(snap feedhealth.FeedHealthResponse, days int) map[string]int
 // ?days but 7 is the day, as the Analytics page opens on its default for a
 // period it does not know.
 func (ui *adminUI) healthPage(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Refresh", healthPageRefresh)
 	days, ok := feedhealth.ParseHealthDays(r)
 	if !ok {
 		days = 1
 	}
-	ui.renderAdmin(w, r, http.StatusOK, "health.html", healthPageData(ui.health.Report(r.Context(), days), days))
+	ui.renderAdmin(w, r, http.StatusOK, "health.html", reloadData(r, healthPageRefresh, healthPageData(ui.health.Report(r.Context(), days), days)))
 }

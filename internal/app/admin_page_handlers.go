@@ -393,6 +393,28 @@ func (ui *adminUI) renderAdminWithAlerts(w http.ResponseWriter, r *http.Request,
 	renderInto(w, status, ui.tmpl.admin, view, "base.html", data)
 }
 
+// reloadData has the page data renders reload itself every seconds. The
+// browser keeps an address's fragment (the Alerts page's #cleared), and told
+// by a Refresh header to reload such an address it only scrolls to it, so the
+// page goes on unchanged. So the page is marked instead: app.js reloads it
+// with location.reload(), which asks for it again and keeps the reader's
+// place, and without scripts a <noscript> refresh asks for the address
+// without its fragment.
+func reloadData(r *http.Request, seconds string, data map[string]interface{}) map[string]interface{} {
+	data["Reload"] = seconds
+	data["ReloadURL"] = reloadURL(r)
+	return data
+}
+
+// reloadURL is the address r asked for, its query encoded anew, so it can go
+// in a header or a refresh as it is.
+func reloadURL(r *http.Request) string {
+	if q := r.URL.Query().Encode(); q != "" {
+		return r.URL.Path + "?" + q
+	}
+	return r.URL.Path
+}
+
 // mapPage renders the live map. A trip's trail was once drawn here with
 // ?trip_id=N; it has its own page now, so an old link is sent there. A
 // trip_id that is not a positive number can't name a trip and is a 404.

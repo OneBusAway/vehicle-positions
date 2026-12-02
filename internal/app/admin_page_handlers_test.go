@@ -2429,3 +2429,13 @@ func TestAdminUI_DeactivateFailureIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), serverErrorTitle)
 }
+
+func TestReloadURL(t *testing.T) {
+	for _, tc := range []struct{ target, want string }{
+		{"/admin/alerts", "/admin/alerts"},
+		{"/admin/alerts?page=2&kind=off_route", "/admin/alerts?kind=off_route&page=2"},
+		{"/admin/alerts?kind=a'b", "/admin/alerts?kind=a%27b"},
+	} {
+		assert.Equal(t, tc.want, reloadURL(httptest.NewRequest(http.MethodGet, tc.target, nil)), tc.target)
+	}
+}

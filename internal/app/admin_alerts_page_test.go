@@ -57,8 +57,10 @@ func TestAlertsPage_Empty(t *testing.T) {
 	w := requestAdminPage(t, mux, "/admin/alerts")
 
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "30", w.Header().Get("Refresh"), "the page reloads itself without JavaScript")
+	assert.Empty(t, w.Header().Get("Refresh"), "a Refresh header would not reload the page at #cleared (reloadData)")
 	body := w.Body.String()
+	assert.Contains(t, body, `<main class="main" id="main" tabindex="-1" data-reload="30">`, "app.js reloads the page")
+	assert.Contains(t, body, `<noscript><meta http-equiv="refresh" content="30; url=/admin/alerts"></noscript>`, "and a refresh does without scripts")
 	assert.Contains(t, body, `<h2 class="h1">No alerts are open</h2>`)
 	assert.Contains(t, body, `<div class="empty-title">All clear</div>`)
 	assert.Contains(t, body, "No vehicle on a running trip has gone quiet, left its route, stopped moving or bunched behind the one ahead, and no block's next trip is late to start.")
@@ -107,7 +109,7 @@ func TestAlertsPage_ListError(t *testing.T) {
 	w := requestAdminPage(t, mux, "/admin/alerts")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
-	assert.Equal(t, alertsPageRefresh, w.Header().Get("Refresh"), "the error page keeps reloading")
+	assert.Equal(t, alertsPageRefresh+"; url=/admin/alerts", w.Header().Get("Refresh"), "the error page keeps reloading")
 	assert.Contains(t, logs.String(), "database down")
 }
 
