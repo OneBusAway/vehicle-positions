@@ -481,6 +481,7 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, 1, run([]string{"check", "-root", fixture(t), "-release"}, &out, &errOut), "Hindi is under 95%")
 	assert.NotContains(t, out.String(), "::", "annotations only with -annotate")
 	assert.Equal(t, 2, run([]string{"lint"}, &out, &errOut), "an unknown command")
+	assert.Equal(t, 2, run([]string{"check", "-root", fixture(t), "hi"}, &out, &errOut), "check takes no language")
 }
 
 // TestReadAndroid_RepoEscapesUndone: each of the app's own strings.xml files

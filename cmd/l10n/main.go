@@ -70,6 +70,10 @@ func runCheckCommand(args []string, stdout, stderr io.Writer) int {
 	if ok, code := parse(fs, args); !ok {
 		return code
 	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
 
 	r, err := runCheck(*root, options{release: *release})
 	if err != nil {
