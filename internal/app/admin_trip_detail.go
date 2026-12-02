@@ -436,15 +436,16 @@ func routeBadge(ix *rider.Index, routeID string) tripRoute {
 	return tripRoute{ID: routeID, Name: routeID}
 }
 
-// newTripRoute is route's badge. A route with no route_color keeps the page's
-// own badge colours: GTFS would have it white, which vanishes into the page.
-// The text is black or white, whichever reads better on the route's colour,
-// so the badge stays readable whatever the feed's route_text_color says.
+// newTripRoute is route's badge. It carries the short name, or the route's id
+// when there is none, as the live map's badges do: a long name in a badge runs
+// over what is beside it. The long name stays the text the pages put beside
+// the badge, and the badge's title. A route with no route_color keeps the
+// page's own badge colours: GTFS would have it white, which vanishes into the
+// page. The text is black or white, whichever reads better on the route's
+// colour, so the badge stays readable whatever the feed's route_text_color
+// says.
 func newTripRoute(route rider.RouteInfo) tripRoute {
 	r := tripRoute{ID: route.ID, Name: route.ShortName, LongName: route.LongName}
-	if r.Name == "" {
-		r.Name, r.LongName = route.LongName, ""
-	}
 	if r.Name == "" {
 		r.Name = route.ID
 	}
