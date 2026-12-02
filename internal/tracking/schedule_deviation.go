@@ -13,8 +13,8 @@ import (
 // an earlier day, which the trip also runs on, and the deviation comes out in
 // days. It is the 90 minutes the rest of the server lets a run be late
 // (RIDER_SCHEDULE_LATE's default, which rider's runningLateGrace follows, and
-// internal/app's passingLateGrace), held on the early side too, where a start_date from a
-// later day lands.
+// internal/app's passingLateGrace), held on the early side too, where a
+// start_date from a later day lands.
 const maxScheduleDeviation = 90 * time.Minute
 
 // scheduleDeviation is how far from its timetable a driver vehicle was at `at`,
@@ -33,11 +33,12 @@ const maxScheduleDeviation = 90 * time.Minute
 // ok is false, nothing being known, for a trip in frequencies.txt, whose stop
 // times are only the pattern of its runs; for a trip whose shape was drawn
 // through its stops, where no place is good enough to judge; before the
-// vehicle has left its first stop, the moment internal/app's evaluateRuns counts as departing
-// it, so a driver waiting to leave is not counted early; once it is past its
-// last stop, where TripLocator names no stop either; when the stop it is at or
-// heading to has no time, not even one filled in between timed stops; and when
-// it is further than maxScheduleDeviation from the timetable.
+// vehicle has left its first stop, the moment internal/app's evaluateRuns
+// counts as departing it, so a driver waiting to leave is not counted early;
+// once it is past its last stop, where TripLocator names no stop either; when
+// the stop it is at or heading to has no time, not even one filled in between
+// timed stops; and when it is further than maxScheduleDeviation from the
+// timetable.
 func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, at time.Time) (time.Duration, bool) {
 	if trip.InFrequencies() || trip.ShapeFromStops || len(trip.StopTimes) == 0 {
 		return 0, false
