@@ -39,7 +39,7 @@
     <tbody>
       {{range .Cleared}}
       <tr>
-        <td class="c-main strong nowrap" title="{{.VehicleID}}">{{.VehicleLabel}}</td>
+        <td class="c-main strong nowrap" title="{{.VehicleID}}"><a class="row-link" href="/admin/trips/{{.TripID}}">{{.VehicleLabel}}</a></td>
         <td class="c-side"><span class="pill plain">{{.Title}}</span></td>
         <td class="nowrap" data-label="Route"><span class="route-to">{{template "route-badge" .Route}}{{with .GtfsTripID}}<span class="muted">trip {{.}}</span>{{end}}</span></td>
         <td class="nowrap" data-label="Raised">{{.Raised}}<span class="sub">{{.RaisedDay}}</span></td>

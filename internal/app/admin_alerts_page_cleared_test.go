@@ -59,8 +59,8 @@ func clearedAt(kind, vehicleID string, raised time.Time, lasted time.Duration) c
 }
 
 // clearedRowPattern matches a cleared alert's row and captures its vehicle
-// and kind.
-var clearedRowPattern = regexp.MustCompile(`<td class="c-main strong nowrap" title="([^"]+)">[^<]*</td>\s*<td class="c-side"><span class="pill plain">([^<]+)</span>`)
+// and kind. The vehicle is the row's link to its trip, as in the other lists.
+var clearedRowPattern = regexp.MustCompile(`<td class="c-main strong nowrap" title="([^"]+)"><a class="row-link" href="/admin/trips/\d+">[^<]*</a></td>\s*<td class="c-side"><span class="pill plain">([^<]+)</span>`)
 
 // clearedRows are the cleared alerts' rows on a page, in order: vehicle and
 // kind.
@@ -88,7 +88,7 @@ func TestAlertsPage_ListsClearedAlerts(t *testing.T) {
 	assert.Contains(t, body, `<section class="card" id="cleared"`)
 	assert.Contains(t, body, "Newest first. Times are UTC time.")
 	assert.Equal(t, [][2]string{{"bus-12", "Off route"}, {"bus-4", "Not started"}}, clearedRows(body), "in the store's order")
-	assert.Contains(t, body, ">Bus 12</td>")
+	assert.Contains(t, body, `<a class="row-link" href="/admin/trips/7">Bus 12</a></td>`)
 	assert.Contains(t, body, `<span class="route">R1</span>`)
 	assert.Contains(t, body, "trip T1")
 	assert.Contains(t, body, `data-label="Raised">09:02<span class="sub">`+today.Format("2 Jan")+`</span>`)
