@@ -327,14 +327,17 @@
 
   /* Search: jump to a page, route, vehicle, driver or trip. "/" or Ctrl K opens it. Pages come from the
      menu, routes from the schedule (asked for once), the rest from the list endpoints as the term is typed. */
-  var pal = $("#palette"), q = $("#palette-q"), list = $("#palette-list"), shown = [], found = [], sel = 0, routes = null, asked = 0, timer = 0;
+  var pal = $("#palette"), q = $("#palette-q"), list = $("#palette-list"), shown = [], found = [], foundFor = "", failed = null, sel = 0, routes = null, asked = 0, timer = 0;
   var pages = $$(".rail a.rail-item").map(function (a) {
     return { g: "Pages", i: $("use", a).getAttribute("href").split("#")[1], t: $(".rail-label", a).textContent, h: a.getAttribute("href") };
   });
   function has(it, term) { return (it.t + " " + (it.s || "")).toLowerCase().indexOf(term) !== -1; }
   function draw() {
     var term = q.value.trim().toLowerCase();
-    shown = pages.concat(routes || []).filter(function (it) { return !term || has(it, term); }).concat(term ? found : []);
+    // Until the server has been asked about this term, what it found for the last one is kept only where it
+    // still matches, so Enter does not open a result of the term before the last key.
+    shown = pages.concat(routes || []).filter(function (it) { return !term || has(it, term); })
+      .concat(term ? found.filter(function (it) { return foundFor === term || has(it, term); }) : []);
     sel = Math.min(sel, Math.max(0, shown.length - 1));
     list.textContent = "";
     var group = "";
@@ -352,7 +355,14 @@
       sub.className = "sub"; sub.style.display = "block"; sub.textContent = it.s || "";
       text.appendChild(sub); a.appendChild(text); list.appendChild(a);
     });
-    if (!shown.length) {
+    // A search the server did not answer has not found nothing: it says so, and when the session has ended,
+    // where to sign in again.
+    if (term && failed) {
+      var f = document.createElement("div"); f.className = "empty";
+      f.textContent = VT.signedOut(failed) ? "You are signed out, so vehicles, drivers and trips are not searched. " : "No answer from the server, so vehicles, drivers and trips are not searched.";
+      if (VT.signedOut(failed)) { var a = document.createElement("a"); a.href = VT.signIn(); a.textContent = "Sign in again"; f.appendChild(a); }
+      list.appendChild(f);
+    } else if (!shown.length) {
       var e = document.createElement("div"); e.className = "empty";
       e.textContent = "Nothing matches. Try a vehicle label, a driver's name or a trip id."; list.appendChild(e);
     }
@@ -361,11 +371,12 @@
   function ask() {
     var term = q.value.trim(), mine = ++asked;
     if (!term) return;
-    var p = "?limit=5&q=" + encodeURIComponent(term);
+    var p = "?limit=5&q=" + encodeURIComponent(term), lost = null;
     Promise.all(["vehicles", "users", "trips"].map(function (k) {
-      return VT.getJSON("/api/v1/admin/" + k + p).then(function (d) { return d[k]; }, function () { return []; });
+      return VT.getJSON("/api/v1/admin/" + k + p).then(function (d) { return d[k]; }, function (e) { lost = VT.signedOut(lost) ? lost : e; return []; });
     })).then(function (r) {
       if (mine !== asked) return;
+      failed = lost;
       found = r[0].map(function (v) {
         return { g: "Vehicles", i: "directions_bus", t: v.label || v.id, s: v.id, h: "/admin/vehicles/" + encodeURIComponent(v.id) + "/edit" };
       }).concat(r[1].map(function (u) {
@@ -373,6 +384,7 @@
       }), r[2].map(function (t) {
         return { g: "Trips", i: "timeline", t: "Trip " + t.id + ", " + t.gtfs_trip_id, s: (t.vehicle_label || t.vehicle_id) + ", " + (t.status === "active" ? "running" : "ended"), h: "/admin/trips/" + t.id };
       }));
+      foundFor = term.toLowerCase();
       draw();
     });
   }
@@ -387,7 +399,7 @@
         draw();
       }, function () {});
     }
-    sel = 0; q.value = ""; found = []; draw(); pal.showModal(); q.focus();
+    sel = 0; q.value = ""; found = []; failed = null; draw(); pal.showModal(); q.focus();
   }
   if (pal) {
     $$("[data-palette-open]").forEach(function (b) { b.addEventListener("click", openPalette); });
