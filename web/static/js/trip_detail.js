@@ -70,6 +70,10 @@
   let speed = 60;
   let playing = false;
   let lastFrame = 0;
+  // fitted is whether the view has been fitted to the trail or the shape. A
+  // page opened before a trip's first report has nothing to fit to, and
+  // starts on the whole world.
+  let fitted = false;
 
   function latLng(p) {
     return [p.latitude, p.longitude];
@@ -304,6 +308,7 @@
     slider.disabled = empty;
     playButton.disabled = empty;
     if (empty) return;
+    if (!fitted) fitView();
     drawTimeline();
     slider.max = String(points.length - 1);
     if (!map.hasLayer(marker)) marker.addTo(map);
@@ -395,12 +400,19 @@
     }
   }
 
+  // fitView shows the whole trail and the route's shape, when there is either.
+  function fitView() {
+    const bounds = points.map(latLng).concat(cfg.shape);
+    if (!bounds.length) return;
+    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16, animate: false });
+    fitted = true;
+  }
+
   async function load() {
     try {
       const data = await fetchTrail();
       setPoints(data.points || []);
-      const bounds = points.map(latLng).concat(cfg.shape);
-      if (bounds.length) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16, animate: false });
+      if (!fitted) fitView();
     } catch (e) {
       console.error("trail load failed", e);
     }
