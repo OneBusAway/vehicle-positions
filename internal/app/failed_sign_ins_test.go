@@ -18,6 +18,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -91,14 +92,14 @@ func (f *fakeFailedSignInStore) writing() bool { return f.tries() > 0 }
 type recorderHarness struct {
 	*failedSignInRecorder
 	store *fakeFailedSignInStore
-	clock *healthTestClock
+	clock *feedhealthtest.HealthTestClock
 	sweep chan time.Time
 }
 
 func newRecorderHarness(t *testing.T, store *fakeFailedSignInStore) *recorderHarness {
 	t.Helper()
-	h := &recorderHarness{store: store, clock: newHealthTestClock(healthTestStart), sweep: make(chan time.Time)}
-	h.failedSignInRecorder = newFailedSignInRecorder(store, h.clock.now, h.sweep)
+	h := &recorderHarness{store: store, clock: feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart), sweep: make(chan time.Time)}
+	h.failedSignInRecorder = newFailedSignInRecorder(store, h.clock.Now, h.sweep)
 	t.Cleanup(h.Stop)
 	return h
 }
@@ -150,11 +151,11 @@ func TestFailedSignIns_FirstAtOnceThenCounted(t *testing.T) {
 	for range 37 {
 		fail()
 	}
-	h.clock.advance(failedSignInWindow - time.Second)
+	h.clock.Advance(failedSignInWindow - time.Second)
 	h.settle(t)
 	assert.Equal(t, []int{1}, h.store.attempts(), "counted until the window ends")
 
-	h.clock.advance(time.Second)
+	h.clock.Advance(time.Second)
 	h.tick()
 	assert.Equal(t, []recordedFailure{{want, 1}, {want, 37}}, h.store.recorded())
 
@@ -173,7 +174,7 @@ func TestFailedSignIns_WindowThatEndedUnswept(t *testing.T) {
 	fail()
 	h.settle(t)
 
-	h.clock.advance(failedSignInWindow)
+	h.clock.Advance(failedSignInWindow)
 	fail()
 	h.settle(t)
 
@@ -186,7 +187,7 @@ func TestFailedSignIns_OneFailureHasOneRow(t *testing.T) {
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
 	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	h.settle(t)
-	h.clock.advance(failedSignInWindow)
+	h.clock.Advance(failedSignInWindow)
 	h.tick()
 	h.Stop()
 	assert.Equal(t, []int{1}, h.store.attempts())
@@ -260,7 +261,7 @@ func TestFailedSignIns_Bounded(t *testing.T) {
 	logs := captureLogs(t)
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
 	for i := range maxTrackedLogins - 1 {
-		h.windows[failedSignIn{userID: int64(100 + i), ip: "203.0.113.5", via: audit.AuditViaAPI}] = &failedWindow{opened: healthTestStart}
+		h.windows[failedSignIn{userID: int64(100 + i), ip: "203.0.113.5", via: audit.AuditViaAPI}] = &failedWindow{opened: feedhealthtest.HealthTestStart}
 	}
 	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
@@ -347,7 +348,7 @@ func TestFailedSignIns_StopDuringASweep(t *testing.T) {
 
 	// The worker is idle until the tick, and takes these with it.
 	store.hold = make(chan struct{})
-	h.clock.advance(failedSignInWindow)
+	h.clock.Advance(failedSignInWindow)
 	h.sweep <- time.Time{}
 	require.Eventually(t, func() bool { return store.tries() == 4 }, 5*time.Second, time.Millisecond)
 	h.Stop()

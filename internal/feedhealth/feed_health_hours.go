@@ -12,8 +12,8 @@ import (
 // The hours the Feed health page and GET /api/v1/admin/health list: the last
 // day, or with ?days=7 the last week.
 const (
-	HealthDayHours  = 24
-	HealthWeekHours = 7 * HealthDayHours
+	healthDayHours  = 24
+	healthWeekHours = 7 * healthDayHours
 )
 
 // healthHourSaveTimeout bounds the save of the hours left at shutdown, so a
@@ -78,7 +78,7 @@ func (h *FeedHealth) tally(hour int64) *hourTally {
 	if hour > h.hour.hour {
 		// Bounded however long the store is away: the oldest hour waiting
 		// gives way, as the minute ring's oldest minute does.
-		if over := len(h.closed) - HealthWeekHours + 1; over > 0 {
+		if over := len(h.closed) - healthWeekHours + 1; over > 0 {
 			slog.Warn("feed health hours dropped before they were saved", "hours", over, "oldest", hourStart(h.closed[0].hour))
 			h.closed = h.closed[over:]
 		}
@@ -88,11 +88,11 @@ func (h *FeedHealth) tally(hour int64) *hourTally {
 	return &h.hour
 }
 
-// RestoreHours keeps the closed hours in store from now on, and carries on
+// restoreHours keeps the closed hours in store from now on, and carries on
 // the hour in progress from its row, when a server stopped in this hour saved
 // one. On an error the hour starts from what this server counts, and the row
 // is replaced when the hour closes.
-func (h *FeedHealth) RestoreHours(ctx context.Context, store HealthHourStore) error {
+func (h *FeedHealth) restoreHours(ctx context.Context, store HealthHourStore) error {
 	h.mu.Lock()
 	h.store = store
 	current := h.tally(unixHour(h.now())).hour
@@ -122,11 +122,11 @@ func (h *FeedHealth) RestoreHours(ctx context.Context, store HealthHourStore) er
 	return nil
 }
 
-// SaveClosedHours saves the hours that have closed, closing the hour in
+// saveClosedHours saves the hours that have closed, closing the hour in
 // progress first when the clock has left it. Each stays in closed, where
 // hourly reads it, until the store has it. An hour the store refuses waits for
 // the next call, with the ones after it.
-func (h *FeedHealth) SaveClosedHours(ctx context.Context) {
+func (h *FeedHealth) saveClosedHours(ctx context.Context) {
 	h.saving.Lock()
 	defer h.saving.Unlock()
 	for {
@@ -169,7 +169,7 @@ func (h *FeedHealth) saveHourInProgress(ctx context.Context) {
 // progress, with every hour listed. The hours still in memory, the one in
 // progress and any closed and not saved yet, are read there; the rest from
 // the store.
-func (h *FeedHealth) Hourly(ctx context.Context, days int) ([]HealthHour, error) {
+func (h *FeedHealth) hourly(ctx context.Context, days int) ([]HealthHour, error) {
 	h.mu.Lock()
 	current := h.tally(unixHour(h.now())).hour
 	inMemory := make(map[int64]HealthHour, len(h.closed)+1)
@@ -180,7 +180,7 @@ func (h *FeedHealth) Hourly(ctx context.Context, days int) ([]HealthHour, error)
 	store := h.store
 	h.mu.Unlock()
 
-	first := current - int64(days*HealthDayHours) + 1
+	first := current - int64(days*healthDayHours) + 1
 	if store != nil {
 		rows, err := store.ListFeedHealthHours(ctx, hourStart(first), hourStart(current))
 		if err != nil {
@@ -206,7 +206,7 @@ func (h *FeedHealth) Hourly(ctx context.Context, days int) ([]HealthHour, error)
 // report is the snapshot with the last days' hours.
 func (h *FeedHealth) Report(ctx context.Context, days int) FeedHealthResponse {
 	resp := h.Snapshot()
-	hours, err := h.Hourly(ctx, days)
+	hours, err := h.hourly(ctx, days)
 	if err != nil {
 		slog.Error("feed health hours unreadable", "error", err)
 		resp.HoursError = "the hourly counts could not be read from the database"
@@ -243,7 +243,7 @@ type HealthHourWriter struct {
 // StartHealthHours has h keep its hours in store: it carries on the hour in
 // progress from store, then starts saving each hour as it closes.
 func StartHealthHours(ctx context.Context, h *FeedHealth, store HealthHourStore, interval time.Duration) *HealthHourWriter {
-	if err := h.RestoreHours(ctx, store); err != nil {
+	if err := h.restoreHours(ctx, store); err != nil {
 		slog.Warn("feed health hour in progress not carried on", "error", err)
 	}
 	// A background job outlives any request, so it owns its context.
@@ -259,7 +259,7 @@ func (w *HealthHourWriter) run() {
 	for {
 		select {
 		case <-ticker.C:
-			w.health.SaveClosedHours(w.ctx)
+			w.health.saveClosedHours(w.ctx)
 		case <-w.ctx.Done():
 			return
 		}
@@ -275,7 +275,7 @@ func (w *HealthHourWriter) Stop() {
 		w.wg.Wait()
 		ctx, cancel := context.WithTimeout(context.Background(), healthHourSaveTimeout)
 		defer cancel()
-		w.health.SaveClosedHours(ctx)
+		w.health.saveClosedHours(ctx)
 		w.health.saveHourInProgress(ctx)
 	})
 }

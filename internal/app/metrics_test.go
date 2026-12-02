@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -331,8 +332,8 @@ func TestMetricsRoute_RequiresTheToken(t *testing.T) {
 }
 
 func TestMetrics_Output(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	health := feedhealth.NewFeedHealth(clock.now)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	health := feedhealth.NewFeedHealth(clock.Now)
 	statuses := []struct {
 		endpoint feedhealth.HealthEndpoint
 		status   int
@@ -350,19 +351,19 @@ func TestMetrics_Output(t *testing.T) {
 	}
 	for _, s := range statuses {
 		for range s.times {
-			health.Record(s.endpoint, s.status)
+			feedhealthtest.Record(health, s.endpoint, s.status)
 		}
 	}
 	for _, vehicle := range []string{"bus-1", "bus-2"} {
-		sendReport(t, health, feedhealth.LiveReportPath, vehicle, http.StatusCreated)
+		feedhealthtest.SendReport(t, health, "/api/v1/locations", vehicle, http.StatusCreated)
 	}
 	// An hour and more later the first minute's counts have left the hour but
 	// stay in the totals, so the two families must differ.
-	clock.advance(feedhealth.HealthWindowMinutes * time.Minute)
-	health.Record(feedhealth.HealthReports, http.StatusCreated)
-	health.Record(feedhealth.HealthFeed, http.StatusUnauthorized)
-	sendReport(t, health, feedhealth.LiveReportPath, "bus-3", http.StatusCreated)
-	clock.advance(time.Minute)
+	clock.Advance(time.Hour)
+	feedhealthtest.Record(health, feedhealth.HealthReports, http.StatusCreated)
+	feedhealthtest.Record(health, feedhealth.HealthFeed, http.StatusUnauthorized)
+	feedhealthtest.SendReport(t, health, "/api/v1/locations", "bus-3", http.StatusCreated)
+	clock.Advance(time.Minute)
 
 	loadedAt := time.Date(2026, 11, 14, 4, 0, 0, 0, time.UTC)
 	catalog, ix := fixtureCatalog(t, "../rider/testdata/fixture.zip", loadedAt)
@@ -471,7 +472,7 @@ func TestMetrics_NoSchedule(t *testing.T) {
 func TestMetrics_AlertsUnreadable(t *testing.T) {
 	logs := captureLogs(t)
 	health := feedhealth.NewFeedHealth(time.Now)
-	health.Record(feedhealth.HealthReports, http.StatusCreated)
+	feedhealthtest.Record(health, feedhealth.HealthReports, http.StatusCreated)
 	alerts := newAlertWatcher(&fakeTripLister{err: errors.New("database down")}, testAlertSettings)
 
 	m := scrape(t, metricsMux(t, health, nil, alerts))
@@ -486,8 +487,8 @@ func TestMetrics_AlertsUnreadable(t *testing.T) {
 // TestMetrics_AgreeWithTheHealthPage reads the same counts through the Health
 // page and /metrics on one server, so the two cannot drift apart.
 func TestMetrics_AgreeWithTheHealthPage(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	health := feedhealth.NewFeedHealth(clock.now)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	health := feedhealth.NewFeedHealth(clock.Now)
 	// Distinct counts per outcome, so a label swapped in /metrics shows.
 	statuses := []struct {
 		endpoint feedhealth.HealthEndpoint
@@ -506,20 +507,20 @@ func TestMetrics_AgreeWithTheHealthPage(t *testing.T) {
 	}
 	for _, s := range statuses {
 		for range s.times {
-			health.Record(s.endpoint, s.status)
+			feedhealthtest.Record(health, s.endpoint, s.status)
 		}
 	}
 	for _, vehicle := range []string{"bus-1", "bus-2", "bus-3"} {
-		sendReport(t, health, feedhealth.LiveReportPath, vehicle, http.StatusCreated)
+		feedhealthtest.SendReport(t, health, "/api/v1/locations", vehicle, http.StatusCreated)
 	}
 	// Push the first minute out of the hour, so the hour and the total differ.
-	clock.advance(feedhealth.HealthWindowMinutes * time.Minute)
+	clock.Advance(time.Hour)
 	for range 2 {
-		health.Record(feedhealth.HealthReports, http.StatusCreated)
+		feedhealthtest.Record(health, feedhealth.HealthReports, http.StatusCreated)
 	}
-	health.Record(feedhealth.HealthFeed, http.StatusOK)
-	sendReport(t, health, feedhealth.LiveReportPath, "bus-1", http.StatusCreated)
-	clock.advance(time.Minute)
+	feedhealthtest.Record(health, feedhealth.HealthFeed, http.StatusOK)
+	feedhealthtest.SendReport(t, health, "/api/v1/locations", "bus-1", http.StatusCreated)
+	clock.Advance(time.Minute)
 
 	h := newHealthTestHandler(t, health)
 	req := httptest.NewRequest(http.MethodGet, "/admin/health", nil)
@@ -574,7 +575,7 @@ func TestMetrics_NoSecrets(t *testing.T) {
 	trips.trips = []model.TripSummary{trip}
 
 	health := feedhealth.NewFeedHealth(time.Now)
-	sendReport(t, health, feedhealth.LiveReportPath, "bus-quiet", http.StatusCreated)
+	feedhealthtest.SendReport(t, health, "/api/v1/locations", "bus-quiet", http.StatusCreated)
 
 	m := scrape(t, metricsMux(t, health, catalog, alerts))
 	require.Equal(t, "1", m.value(t, `vehicle_positions_alerts{kind="quiet"}`), "the alert holding the driver's address must be counted")
@@ -620,8 +621,8 @@ func TestMetricsRoute_RefusalsAreNotLoggedEachTime(t *testing.T) {
 
 func TestMetricsRefusalLog(t *testing.T) {
 	logs := captureLogs(t)
-	clock := newHealthTestClock(healthTestStart)
-	log := newMetricsRefusalLog(time.Minute, clock.now)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	log := newMetricsRefusalLog(time.Minute, clock.Now)
 	lines := func() []string {
 		var out []string
 		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
@@ -637,21 +638,21 @@ func TestMetricsRefusalLog(t *testing.T) {
 	assert.Contains(t, lines()[0], `level=WARN msg="metrics request refused" reason="no bearer token" ip=198.51.100.1 suppressed=0`)
 
 	for range 3 {
-		clock.advance(10 * time.Second)
+		clock.Advance(10 * time.Second)
 		log.refused("wrong token", "198.51.100.2")
 	}
-	clock.advance(29 * time.Second)
+	clock.Advance(29 * time.Second)
 	log.refused("wrong token", "198.51.100.3")
 	assert.Len(t, lines(), 1, "nothing more within the minute")
 
-	clock.advance(time.Second)
+	clock.Advance(time.Second)
 	log.refused("wrong token", "198.51.100.4")
 	require.Len(t, lines(), 2, "a minute after the last line, the next refusal is logged")
 	assert.Contains(t, lines()[1], `reason="wrong token" ip=198.51.100.4 suppressed=4`, "with the count of those left out")
 
-	clock.advance(59 * time.Second)
+	clock.Advance(59 * time.Second)
 	log.refused("wrong token", "198.51.100.5")
-	clock.advance(time.Second)
+	clock.Advance(time.Second)
 	log.refused("wrong token", "198.51.100.6")
 	require.Len(t, lines(), 3)
 	assert.Contains(t, lines()[2], `ip=198.51.100.6 suppressed=1`, "the count starts again after each line")
@@ -661,8 +662,8 @@ func TestMetricsRefusalLog(t *testing.T) {
 // or left out, when scrapes arrive together. Run with -race.
 func TestMetricsRefusalLog_Concurrent(t *testing.T) {
 	logs := captureLogs(t)
-	clock := newHealthTestClock(healthTestStart)
-	log := newMetricsRefusalLog(time.Minute, clock.now)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	log := newMetricsRefusalLog(time.Minute, clock.Now)
 	h := requireMetricsTokenWith(testMetricsToken, false, log)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 
 	var wg sync.WaitGroup
@@ -674,7 +675,7 @@ func TestMetricsRefusalLog_Concurrent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	clock.advance(time.Minute)
+	clock.Advance(time.Minute)
 	log.refused("wrong token", "198.51.100.9")
 
 	out := logs.String()

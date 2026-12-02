@@ -11,16 +11,16 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
-// HealthWindowMinutes is how many one-minute buckets the feed health ring
+// healthWindowMinutes is how many one-minute buckets the feed health ring
 // keeps: the last hour, counting the minute in progress. The ring is a fixed
 // array, so memory stays the same however busy the server is.
-const HealthWindowMinutes = 60
+const healthWindowMinutes = 60
 
-// LiveReportPath is the route of a live position report, the one whose
+// liveReportPath is the route of a live position report, the one whose
 // vehicles the Health page counts. A history upload is the phone's offline
 // backlog, positions from earlier that never reach the feed, so it does not
 // make its vehicle one reporting now.
-const LiveReportPath = "/api/v1/locations"
+const liveReportPath = "/api/v1/locations"
 
 // HealthEndpoint names a group of routes whose responses are counted together.
 type HealthEndpoint int
@@ -102,7 +102,7 @@ type FeedHealth struct {
 	saving sync.Mutex
 
 	mu     sync.Mutex
-	ring   [HealthWindowMinutes]healthBucket
+	ring   [healthWindowMinutes]healthBucket
 	totals HealthCounts
 	// lastMinute is the minute each vehicle last had a live report accepted,
 	// so a minute counts a vehicle once however often it reports. It holds one
@@ -130,8 +130,8 @@ func NewFeedHealth(now func() time.Time) *FeedHealth {
 
 func unixMinute(t time.Time) int64 { return t.Unix() / 60 }
 
-// Record counts a response to endpoint with status, in its minute and hour.
-func (h *FeedHealth) Record(endpoint HealthEndpoint, status int) {
+// record counts a response to endpoint with status, in its minute and hour.
+func (h *FeedHealth) record(endpoint HealthEndpoint, status int) {
 	outcome := classifyStatus(status)
 
 	h.mu.Lock()
@@ -166,7 +166,7 @@ func (h *FeedHealth) recordVehicle(vehicleID string) {
 // bucket is minute's bucket, emptied first when it still holds an older
 // minute. The caller holds h.mu.
 func (h *FeedHealth) bucket(minute int64) *healthBucket {
-	b := &h.ring[minute%HealthWindowMinutes]
+	b := &h.ring[minute%healthWindowMinutes]
 	if b.minute != minute {
 		*b = healthBucket{minute: minute}
 	}
@@ -186,7 +186,7 @@ func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Hand
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rec := &httpx.StatusRecorder{ResponseWriter: w, Status: http.StatusOK}
 			var body bytes.Buffer
-			live := endpoint == HealthReports && r.URL.Path == LiveReportPath
+			live := endpoint == HealthReports && r.URL.Path == liveReportPath
 			if live {
 				r.Body = struct {
 					io.Reader
@@ -194,7 +194,7 @@ func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Hand
 				}{io.TeeReader(r.Body, &body), r.Body}
 			}
 			next.ServeHTTP(rec, r)
-			h.Record(endpoint, rec.Status)
+			h.record(endpoint, rec.Status)
 			if live && classifyStatus(rec.Status) == outcomeOK {
 				var report struct {
 					VehicleID string `json:"vehicle_id"`
@@ -306,13 +306,13 @@ func (h *FeedHealth) Snapshot() FeedHealthResponse {
 	resp := FeedHealthResponse{
 		Since:   h.since.UTC(),
 		Total:   NewHealthPeriod(totals),
-		Minutes: make([]HealthMinute, 0, HealthWindowMinutes),
+		Minutes: make([]HealthMinute, 0, healthWindowMinutes),
 		Hours:   make([]HealthHour, 0),
 	}
 	var hour HealthCounts
-	for minute := current - HealthWindowMinutes + 1; minute <= current; minute++ {
+	for minute := current - healthWindowMinutes + 1; minute <= current; minute++ {
 		var bucket healthBucket
-		if b := ring[minute%HealthWindowMinutes]; b.minute == minute {
+		if b := ring[minute%healthWindowMinutes]; b.minute == minute {
 			bucket = b
 		}
 		hour.Add(bucket.counts)

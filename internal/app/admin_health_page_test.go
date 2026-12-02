@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
@@ -44,22 +45,22 @@ func TestHealthHeadline(t *testing.T) {
 }
 
 func TestHealthPageData_NewestMinuteFirst(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	h := feedhealth.NewFeedHealth(clock.now)
-	h.Record(feedhealth.HealthReports, http.StatusCreated)
-	clock.advance(2 * time.Minute)
-	h.Record(feedhealth.HealthReports, http.StatusBadRequest)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	h := feedhealth.NewFeedHealth(clock.Now)
+	feedhealthtest.Record(h, feedhealth.HealthReports, http.StatusCreated)
+	clock.Advance(2 * time.Minute)
+	feedhealthtest.Record(h, feedhealth.HealthReports, http.StatusBadRequest)
 
 	data := healthPageData(h.Snapshot(), 1)
 	rows, ok := data["Minutes"].([]healthMinuteRow)
 	require.True(t, ok)
-	require.Len(t, rows, feedhealth.HealthWindowMinutes)
+	require.Len(t, rows, 60)
 	assert.Equal(t, "09:17", rows[0].Minute)
 	assert.Equal(t, feedhealth.ReportOutcomes{Invalid: 1}, rows[0].Reports)
 	assert.Equal(t, "09:16", rows[1].Minute)
 	assert.Equal(t, "09:15", rows[2].Minute)
 	assert.Equal(t, feedhealth.ReportOutcomes{Accepted: 1}, rows[2].Reports)
-	assert.Equal(t, "08:18", rows[feedhealth.HealthWindowMinutes-1].Minute)
+	assert.Equal(t, "08:18", rows[59].Minute)
 	assert.Equal(t, "2026-11-14 09:15 UTC", data["Since"])
 }
 
@@ -124,8 +125,8 @@ func healthColumn(rows [][]healthCell, i int) []string {
 }
 
 func TestHealthPage_AgreesWithTheJSON(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	h := feedhealth.NewFeedHealth(clock.now)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	h := feedhealth.NewFeedHealth(clock.Now)
 	// Distinct counts per outcome, so a column swapped in the template shows.
 	statuses := []struct {
 		endpoint feedhealth.HealthEndpoint
@@ -144,13 +145,13 @@ func TestHealthPage_AgreesWithTheJSON(t *testing.T) {
 	}
 	for _, s := range statuses {
 		for range s.times {
-			h.Record(s.endpoint, s.status)
+			feedhealthtest.Record(h, s.endpoint, s.status)
 		}
 	}
 	// One more report in the next minute, so the hour and the total differ
 	// from any single minute.
-	clock.advance(time.Minute)
-	h.Record(feedhealth.HealthReports, http.StatusCreated)
+	clock.Advance(time.Minute)
+	feedhealthtest.Record(h, feedhealth.HealthReports, http.StatusCreated)
 
 	snap := h.Report(context.Background(), 1)
 	page := renderHealthContent(t, snap)
@@ -169,7 +170,7 @@ func TestHealthPage_AgreesWithTheJSON(t *testing.T) {
 	assert.Equal(t, want, healthColumn(summary, 2), "the server started within the hour, so the total is the hour")
 
 	rows := healthTableRows(t, page, "health-minutes")
-	require.Len(t, rows, feedhealth.HealthWindowMinutes)
+	require.Len(t, rows, 60)
 	assert.Equal(t, []string{"09:16", "1", "0", "0", "0", "0", "0", "0", "0", "0"}, healthCellTexts(rows[0]))
 	assert.Equal(t, []string{"09:15", "9", "1", "2", "3", "4", "8", "5", "6", "7"}, healthCellTexts(rows[1]))
 
@@ -194,26 +195,26 @@ func TestHealthPage_AgreesWithTheJSON(t *testing.T) {
 func healthCountText(n uint64) string { return strconv.FormatUint(n, 10) }
 
 func TestHealthPage_NoReports(t *testing.T) {
-	page := renderHealthContent(t, feedhealth.NewFeedHealth(newHealthTestClock(healthTestStart).now).Snapshot())
+	page := renderHealthContent(t, feedhealth.NewFeedHealth(feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart).Now).Snapshot())
 	assert.Contains(t, page, `<h2 class="h1">Nothing has come in during the last hour</h2>`)
 	assert.Contains(t, page, `<span class="tile-label">Vehicles reporting</span><span class="tile-value"><span class="count-up" data-count="0">0</span></span><span class="tile-note">None in the last hour</span>`)
 	assert.Contains(t, page, `aria-label="Vehicles reporting a minute over the last hour: 60 bars, the highest 0"`, "an empty hour still draws the chart")
 	assert.Contains(t, page, `<span class="tile-value"><span class="count-up" data-count="0">0</span></span><span class="tile-note">No reports in the last hour</span>`, "nothing rejected is not amber")
 	assert.Contains(t, page, `<span class="tile-note">None in the last hour</span>`)
-	assert.Len(t, healthTableRows(t, page, "health-minutes"), feedhealth.HealthWindowMinutes)
+	assert.Len(t, healthTableRows(t, page, "health-minutes"), 60)
 }
 
 // TestHealthPage_VehiclesReporting: the tile is the last full minute's count
 // and the chart the hour's, both from the vehicles whose reports were
 // accepted. A restarted server starts the minutes again.
 func TestHealthPage_VehiclesReporting(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	health := feedhealth.NewFeedHealth(clock.now)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	health := feedhealth.NewFeedHealth(clock.Now)
 	for _, vehicle := range []string{"bus-1", "bus-2", "bus-3", "bus-1"} {
-		sendReport(t, health, feedhealth.LiveReportPath, vehicle, http.StatusCreated)
+		feedhealthtest.SendReport(t, health, "/api/v1/locations", vehicle, http.StatusCreated)
 	}
-	clock.advance(time.Minute)
-	sendReport(t, health, feedhealth.LiveReportPath, "bus-1", http.StatusCreated)
+	clock.Advance(time.Minute)
+	feedhealthtest.SendReport(t, health, "/api/v1/locations", "bus-1", http.StatusCreated)
 
 	page := renderHealthContent(t, health.Snapshot())
 	assert.Contains(t, page, `<span class="tile-label">Vehicles reporting</span><span class="tile-value"><span class="count-up" data-count="3">3</span></span><span class="tile-note">Last full minute, at 09:15 UTC</span>`)
@@ -226,7 +227,7 @@ func TestHealthPage_VehiclesReporting(t *testing.T) {
 	assert.Contains(t, page, "Each hour is saved when it closes, so the last day is kept through a restart; the totals count from the server's start at")
 	assert.NotContains(t, page, "A restart starts the counts again.")
 
-	restarted := renderHealthContent(t, feedhealth.NewFeedHealth(clock.now).Snapshot())
+	restarted := renderHealthContent(t, feedhealth.NewFeedHealth(clock.Now).Snapshot())
 	assert.Contains(t, restarted, `<span class="tile-label">Vehicles reporting</span><span class="tile-value"><span class="count-up" data-count="0">0</span></span><span class="tile-note">None in the last hour</span>`)
 	assert.NotContains(t, restarted, `|1 reporting"`)
 }
@@ -247,14 +248,14 @@ func newHealthTestHandler(t *testing.T, health *feedhealth.FeedHealth) http.Hand
 }
 
 func TestHealthPage_ServedPageAgreesWithTheAPI(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	health := feedhealth.NewFeedHealth(clock.now)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	health := feedhealth.NewFeedHealth(clock.Now)
 	for range 7 {
-		health.Record(feedhealth.HealthReports, http.StatusCreated)
+		feedhealthtest.Record(health, feedhealth.HealthReports, http.StatusCreated)
 	}
-	health.Record(feedhealth.HealthReports, http.StatusConflict)
-	health.Record(feedhealth.HealthReports, http.StatusInternalServerError)
-	health.Record(feedhealth.HealthFeed, http.StatusUnauthorized)
+	feedhealthtest.Record(health, feedhealth.HealthReports, http.StatusConflict)
+	feedhealthtest.Record(health, feedhealth.HealthReports, http.StatusInternalServerError)
+	feedhealthtest.Record(health, feedhealth.HealthFeed, http.StatusUnauthorized)
 	h := newHealthTestHandler(t, health)
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/health", nil)
@@ -291,7 +292,7 @@ func TestHealthPage_ServedPageAgreesWithTheAPI(t *testing.T) {
 }
 
 func TestHealthPage_SignedOutIsRefused(t *testing.T) {
-	health := feedhealth.NewFeedHealth(newHealthTestClock(healthTestStart).now)
+	health := feedhealth.NewFeedHealth(feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart).Now)
 	h := newHealthTestHandler(t, health)
 
 	w := httptest.NewRecorder()
@@ -327,19 +328,19 @@ func TestDashboard_FeedHealth(t *testing.T) {
 			name: "rejections and refused fetches",
 			record: func(h *feedhealth.FeedHealth) {
 				for range 3 {
-					h.Record(feedhealth.HealthReports, http.StatusCreated)
+					feedhealthtest.Record(h, feedhealth.HealthReports, http.StatusCreated)
 				}
-				h.Record(feedhealth.HealthReports, http.StatusTooManyRequests)
-				h.Record(feedhealth.HealthFeed, http.StatusOK)
-				h.Record(feedhealth.HealthFeed, http.StatusUnauthorized)
-				h.Record(feedhealth.HealthFeed, http.StatusInternalServerError)
+				feedhealthtest.Record(h, feedhealth.HealthReports, http.StatusTooManyRequests)
+				feedhealthtest.Record(h, feedhealth.HealthFeed, http.StatusOK)
+				feedhealthtest.Record(h, feedhealth.HealthFeed, http.StatusUnauthorized)
+				feedhealthtest.Record(h, feedhealth.HealthFeed, http.StatusInternalServerError)
 			},
 			contains: []string{
 				`</i>3 accepted</span>`,
 				`</i>1 rejected</span>`,
 				`Most in a minute: 4`,
-				`data-tip="` + healthTestStart.UTC().Format("15:04") + `|3 accepted, 1 rejected"`,
-				`1 fetch served in the last hour, last at ` + healthTestStart.UTC().Format("15:04"),
+				`data-tip="` + feedhealthtest.HealthTestStart.UTC().Format("15:04") + `|3 accepted, 1 rejected"`,
+				`1 fetch served in the last hour, last at ` + feedhealthtest.HealthTestStart.UTC().Format("15:04"),
 				`<span class="pill pill-warn">Errors</span>`,
 			},
 		},
@@ -348,7 +349,7 @@ func TestDashboard_FeedHealth(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ui := newTestAdminUI(t)
 			ui.stats = &fakeAdminStats{vehicles: 1, drivers: 1}
-			ui.health = feedhealth.NewFeedHealth(newHealthTestClock(healthTestStart).now)
+			ui.health = feedhealth.NewFeedHealth(feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart).Now)
 			tc.record(ui.health)
 			mux := http.NewServeMux()
 			registerAdminUI(mux, ui)
@@ -370,16 +371,16 @@ func TestDashboard_FeedHealth(t *testing.T) {
 
 // The report card is the last hour, not the total since the server started.
 func TestDashboard_FeedHealthIsTheLastHour(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
 	ui := newTestAdminUI(t)
 	ui.stats = &fakeAdminStats{vehicles: 1, drivers: 1}
-	ui.health = feedhealth.NewFeedHealth(clock.now)
+	ui.health = feedhealth.NewFeedHealth(clock.Now)
 	for range 5 {
-		ui.health.Record(feedhealth.HealthReports, http.StatusCreated)
+		feedhealthtest.Record(ui.health, feedhealth.HealthReports, http.StatusCreated)
 	}
-	clock.advance(feedhealth.HealthWindowMinutes * time.Minute)
-	ui.health.Record(feedhealth.HealthReports, http.StatusCreated)
-	ui.health.Record(feedhealth.HealthReports, http.StatusBadRequest)
+	clock.Advance(time.Hour)
+	feedhealthtest.Record(ui.health, feedhealth.HealthReports, http.StatusCreated)
+	feedhealthtest.Record(ui.health, feedhealth.HealthReports, http.StatusBadRequest)
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -398,18 +399,18 @@ func TestDashboard_FeedHealthIsTheLastHour(t *testing.T) {
 // saved rows and the hour in progress from memory, every hour with a bar and
 // a row, an hour with nothing saved at zero.
 func TestHealthPage_LastDay(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	store := newFakeHourStore()
-	earlier := healthTestHour.Add(-2 * time.Hour)
-	store.rows[earlier] = feedhealth.HealthHour{
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	store := feedhealthtest.NewFakeHourStore()
+	earlier := feedhealthtest.HealthTestHour.Add(-2 * time.Hour)
+	store.Rows[earlier] = feedhealth.HealthHour{
 		Hour:     earlier,
 		Reports:  feedhealth.ReportOutcomes{Accepted: 300, Invalid: 4, Unauthorized: 1},
 		Feed:     feedhealth.FeedOutcomes{Served: 120, Refused: 2},
 		Vehicles: 6,
 	}
-	h := newStoredFeedHealth(t, clock, store)
-	sendReport(t, h, feedhealth.LiveReportPath, "bus-1", http.StatusCreated)
-	h.Record(feedhealth.HealthFeed, http.StatusOK)
+	h := feedhealthtest.NewStoredFeedHealth(t, clock, store)
+	feedhealthtest.SendReport(t, h, "/api/v1/locations", "bus-1", http.StatusCreated)
+	feedhealthtest.Record(h, feedhealth.HealthFeed, http.StatusOK)
 
 	page := renderHealthContent(t, h.Report(context.Background(), 1))
 
@@ -426,12 +427,12 @@ func TestHealthPage_LastDay(t *testing.T) {
 	assert.Contains(t, page, "Show the last 24 hours hour by hour")
 
 	rows := healthTableRows(t, page, "health-hours-table")
-	require.Len(t, rows, feedhealth.HealthDayHours)
+	require.Len(t, rows, 24)
 	assert.Equal(t, []string{"09:00", "1", "1", "0", "0", "0", "0", "1", "0", "0", "0"}, healthCellTexts(rows[0]), "newest first")
 	assert.Equal(t, []string{"08:00", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"}, healthCellTexts(rows[1]))
 	assert.Equal(t, []string{"07:00", "6", "300", "4", "1", "0", "0", "120", "2", "0", "0"}, healthCellTexts(rows[2]))
 	assert.Equal(t, "num right tone-warn strong", rows[2][3].class, "a rejection stands out in its hour")
-	assert.Equal(t, "10:00", healthCellTexts(rows[feedhealth.HealthDayHours-1])[0])
+	assert.Equal(t, "10:00", healthCellTexts(rows[23])[0])
 
 	summary := healthTableRows(t, page, "health-summary")
 	assert.Equal(t, []string{"301", "4", "1", "0", "0", "121", "2", "0", "0"}, healthColumn(summary, 1), "the day's outcomes")
@@ -439,11 +440,11 @@ func TestHealthPage_LastDay(t *testing.T) {
 }
 
 func TestHealthPage_LastWeek(t *testing.T) {
-	clock := newHealthTestClock(healthTestStart)
-	store := newFakeHourStore()
-	daysAgo := healthTestHour.Add(-3 * 24 * time.Hour)
-	store.rows[daysAgo] = feedhealth.HealthHour{Hour: daysAgo, Reports: feedhealth.ReportOutcomes{Accepted: 50}}
-	h := newStoredFeedHealth(t, clock, store)
+	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
+	store := feedhealthtest.NewFakeHourStore()
+	daysAgo := feedhealthtest.HealthTestHour.Add(-3 * 24 * time.Hour)
+	store.Rows[daysAgo] = feedhealth.HealthHour{Hour: daysAgo, Reports: feedhealth.ReportOutcomes{Accepted: 50}}
+	h := feedhealthtest.NewStoredFeedHealth(t, clock, store)
 
 	tmpl, err := template.New("").Funcs(template.FuncMap{"asset": embeddedAssets(t).url}).ParseFS(web.Files, "templates/layout/parts.html", "templates/views/health.html")
 	require.NoError(t, err)
@@ -455,15 +456,15 @@ func TestHealthPage_LastWeek(t *testing.T) {
 	assert.Contains(t, page, `<a href="/admin/health">24 hours</a><a href="/admin/health?days=7" aria-current="true">7 days</a>`)
 	assert.Contains(t, page, `aria-label="Location reports an hour over the last 7 days: 168 bars, the highest 50"`)
 	assert.Contains(t, page, `data-tip="Nov 11 09:00|50 accepted"`, "a week's hours name their day")
-	assert.Len(t, healthTableRows(t, page, "health-hours-table"), feedhealth.HealthWeekHours)
+	assert.Len(t, healthTableRows(t, page, "health-hours-table"), 7*24)
 	assert.Contains(t, page, `<th class="right">Last 7 days</th>`)
 }
 
 func TestHealthPage_HoursUnreadable(t *testing.T) {
-	store := newFakeHourStore()
-	h := newStoredFeedHealth(t, newHealthTestClock(healthTestStart), store)
-	h.Record(feedhealth.HealthReports, http.StatusCreated)
-	store.listErr = errors.New("connection refused")
+	store := feedhealthtest.NewFakeHourStore()
+	h := feedhealthtest.NewStoredFeedHealth(t, feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart), store)
+	feedhealthtest.Record(h, feedhealth.HealthReports, http.StatusCreated)
+	store.ListErr = errors.New("connection refused")
 
 	page := renderHealthContent(t, h.Report(context.Background(), 1))
 
@@ -474,7 +475,7 @@ func TestHealthPage_HoursUnreadable(t *testing.T) {
 }
 
 func TestHealthPage_DaysFromTheQuery(t *testing.T) {
-	health := feedhealth.NewFeedHealth(newHealthTestClock(healthTestStart).now)
+	health := feedhealth.NewFeedHealth(feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart).Now)
 	h := newHealthTestHandler(t, health)
 
 	for query, want := range map[string]string{

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 )
 
 // TestOverview_AChartDrawsOnce: a chart grows into place when the page is
@@ -21,7 +22,7 @@ func TestOverview_AChartDrawsOnce(t *testing.T) {
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 	site := httptest.NewServer(mux)
 	defer site.Close()
-	ui.health.Record(feedhealth.HealthReports, http.StatusCreated)
+	feedhealthtest.Record(ui.health, feedhealth.HealthReports, http.StatusCreated)
 
 	b.open(site, "/admin/dashboard", "")
 	const bars = `[...document.querySelectorAll('[data-live="reports"] .grow-y > *')]`
@@ -31,7 +32,7 @@ func TestOverview_AChartDrawsOnce(t *testing.T) {
 	require.NotZero(t, running, "on a tab's first visit the chart grows into place")
 
 	for range 4 {
-		ui.health.Record(feedhealth.HealthReports, http.StatusCreated)
+		feedhealthtest.Record(ui.health, feedhealth.HealthReports, http.StatusCreated)
 	}
 	// What the page does every 10 seconds, done now.
 	b.eval(`document.dispatchEvent(new Event("visibilitychange"))`, nil)
