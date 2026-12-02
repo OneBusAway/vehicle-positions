@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,43 +75,44 @@ func TestFeedHealthHours_RestartReadsHistoryBack(t *testing.T) {
 	store := newTestStore(t)
 	clearFeedHealthHours(t, store)
 	ctx := context.Background()
-	clock := newHealthTestClock(feedHealthTestHour.Add(20 * time.Minute))
+	clock := feedhealthtest.NewHealthTestClock(feedHealthTestHour.Add(20 * time.Minute))
 
-	first := feedhealth.NewFeedHealth(clock.now)
+	first := feedhealth.NewFeedHealth(clock.Now)
 	writer := feedhealth.StartHealthHours(ctx, first, store, time.Hour)
 	for range 5 {
-		first.Record(feedhealth.HealthReports, http.StatusCreated)
+		feedhealthtest.Record(first, feedhealth.HealthReports, http.StatusCreated)
 	}
-	first.Record(feedhealth.HealthFeed, http.StatusUnauthorized)
-	sendReport(t, first, feedhealth.LiveReportPath, "bus-1", http.StatusCreated)
-	clock.advance(time.Hour)
-	first.Record(feedhealth.HealthReports, http.StatusInternalServerError)
+	feedhealthtest.Record(first, feedhealth.HealthFeed, http.StatusUnauthorized)
+	feedhealthtest.SendReport(t, first, "/api/v1/locations", "bus-1", http.StatusCreated)
+	clock.Advance(time.Hour)
+	feedhealthtest.Record(first, feedhealth.HealthReports, http.StatusInternalServerError)
 	writer.Stop()
 
-	clock.advance(5 * time.Minute)
-	second := feedhealth.NewFeedHealth(clock.now)
+	clock.Advance(5 * time.Minute)
+	second := feedhealth.NewFeedHealth(clock.Now)
 	writer = feedhealth.StartHealthHours(ctx, second, store, time.Hour)
 	t.Cleanup(writer.Stop)
-	second.Record(feedhealth.HealthReports, http.StatusCreated)
+	feedhealthtest.Record(second, feedhealth.HealthReports, http.StatusCreated)
 
-	hours, err := second.Hourly(ctx, 1)
-	require.NoError(t, err)
-	require.Len(t, hours, feedhealth.HealthDayHours)
+	report := second.Report(ctx, 1)
+	require.Empty(t, report.HoursError)
+	hours := report.Hours
+	require.Len(t, hours, 24)
 	assert.Equal(t, feedhealth.HealthHour{
 		Hour:     feedHealthTestHour,
 		Reports:  feedhealth.ReportOutcomes{Accepted: 6},
 		Feed:     feedhealth.FeedOutcomes{Refused: 1},
 		Vehicles: 1,
-	}, hours[feedhealth.HealthDayHours-2], "the hour the first server closed")
+	}, hours[22], "the hour the first server closed")
 	assert.Equal(t, feedhealth.HealthHour{
 		Hour:    feedHealthTestHour.Add(time.Hour),
 		Reports: feedhealth.ReportOutcomes{Accepted: 1, ServerError: 1},
-	}, hours[feedhealth.HealthDayHours-1], "the hour it stopped in, carried on")
-	assert.Equal(t, feedhealth.HealthHour{Hour: feedHealthTestHour.Add(-time.Hour)}, hours[feedhealth.HealthDayHours-3])
+	}, hours[23], "the hour it stopped in, carried on")
+	assert.Equal(t, feedhealth.HealthHour{Hour: feedHealthTestHour.Add(-time.Hour)}, hours[21])
 
-	clock.advance(time.Hour)
-	second.SaveClosedHours(ctx)
+	clock.Advance(time.Hour)
+	writer.Stop()
 	got, err := store.ListFeedHealthHours(ctx, feedHealthTestHour.Add(time.Hour), feedHealthTestHour.Add(time.Hour))
 	require.NoError(t, err)
-	assert.Equal(t, []feedhealth.HealthHour{hours[feedhealth.HealthDayHours-1]}, got, "saved at its close with both servers' counts")
+	assert.Equal(t, []feedhealth.HealthHour{hours[23]}, got, "saved at its close with both servers' counts")
 }

@@ -41,7 +41,7 @@ func NewHealthSummary(snap FeedHealthResponse) HealthSummary {
 		FeedServed:      p.Feed.Served,
 		FeedRefused:     p.Feed.Refused,
 	}
-	switch perMinute := (p.Reports.Accepted + HealthWindowMinutes/2) / HealthWindowMinutes; {
+	switch perMinute := (p.Reports.Accepted + healthWindowMinutes/2) / healthWindowMinutes; {
 	case perMinute > 0:
 		s.PerMinute = fmt.Sprintf("About %d a minute", perMinute)
 	case p.Reports.Accepted > 0:
