@@ -203,6 +203,21 @@
     if (!t.hasAttribute("data-toast-stay")) setTimeout(close, 6000);
   });
 
+  /* Alerts and Feed health reload themselves, which would shut a table someone opened to look into a problem.
+     The ones that are open are kept for the tab, by name, and opened again. */
+  var keeps = $$("details[data-keep-open]"), keptOpen = "open " + location.pathname;
+  if (keeps.length) {
+    var named = [];
+    try { named = JSON.parse(sessionStorage.getItem(keptOpen)) || []; } catch (e) {}
+    keeps.forEach(function (d) {
+      if (named.indexOf(d.dataset.keepOpen) !== -1) d.open = true;
+      d.addEventListener("toggle", function () {
+        var open = keeps.filter(function (k) { return k.open; }).map(function (k) { return k.dataset.keepOpen; });
+        try { sessionStorage.setItem(keptOpen, JSON.stringify(open)); } catch (e) {}
+      });
+    });
+  }
+
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
      is kept for the tab. A kind with no open alert says so, and one kept from before the reload goes back
      to All, which is then kept: a later alert of that kind does not pick its chip again by itself. */

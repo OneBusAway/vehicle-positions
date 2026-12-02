@@ -50,7 +50,7 @@
   </section>
 </div>
 <section class="card" aria-label="The last {{.Period}} hour by hour" style="margin-bottom:16px">
-  <details class="an-table">
+  <details class="an-table" data-keep-open="hours">
     <summary class="card-foot">Show the last {{.Period}} hour by hour</summary>
     <p class="card-note" style="padding-top:4px">Newest first. Times are UTC; the top row is the hour in progress. An hour the server was not running in shows zeros.</p>
     <div class="table-wrap">
@@ -89,7 +89,7 @@
       </tbody>
     </table>
   </div>
-  <details class="an-table">
+  <details class="an-table" data-keep-open="minutes">
     <summary class="card-foot">Show the last hour minute by minute</summary>
     <p class="card-note" style="padding-top:4px">Newest first. Times are UTC; the top row is the minute in progress. The same counts are in <code>GET /api/v1/admin/health</code>.</p>
     <div class="table-wrap">
