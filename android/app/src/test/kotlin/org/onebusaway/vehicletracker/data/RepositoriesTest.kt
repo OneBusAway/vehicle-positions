@@ -712,6 +712,26 @@ class RepositoriesTest {
         server.shutdown()
     }
 
+    @Test fun `a trip the phone can't save is ended on the server, so the driver's retry isn't refused`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(201).setBody(
+            """{"id":9,"user_id":1,"vehicle_id":"bus-1","route_id":"5","gtfs_trip_id":"","start_time":"2026-08-04T08:30:00Z","status":"active"}"""))
+        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        val unsaved = object : TripStateStore by FakeTripStateStore() {
+            override suspend fun saveActiveTrip(trip: ActiveTrip): Unit = throw IOException("disk full")
+        }
+        val repo = TripRepository(TrackerApiProvider { apiFor(server) }, unsaved, FakeVehiclePrefsStore(), FakeSessionStore(), clock = { 500L })
+
+        assertTrue(repo.start("bus-1", "5", "", "20260804").isFailure)
+
+        assertEquals(2, server.requestCount)
+        assertEquals("/api/v1/trips/start", server.takeRequest().path)
+        val end = server.takeRequest()
+        assertEquals("/api/v1/trips/end", end.path)
+        assertEquals("9", Json.parseToJsonElement(end.body.readUtf8()).jsonObject["trip_id"]!!.jsonPrimitive.content)
+        server.shutdown()
+    }
+
     @Test fun `recent routes dedupe and cap at five`() = runTest {
         val store = FakeTripStateStore()
         for (r in listOf("1", "2", "3", "1", "4", "5", "6")) store.addRecentRoute(r)

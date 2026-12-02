@@ -62,7 +62,14 @@ class TripRepository @Inject constructor(
             driverId = driverId,
             serverUrl = serverUrl,
         )
-        tripStateStore.saveActiveTrip(activeTrip)
+        try {
+            tripStateStore.saveActiveTrip(activeTrip)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            endUnsavedTrip(trip.id)
+            throw e
+        }
         recordLocally("recent route") { tripStateStore.addRecentRoute(cleanedRouteId) }
         // Recorded here rather than when the driver taps a vehicle: a tap they back out of
         // is not a use, and recents full of abandoned taps make the picker worse.
@@ -72,6 +79,20 @@ class TripRepository @Inject constructor(
         throw e
     } catch (e: Exception) {
         Result.failure(mapStartTripError(e))
+    }
+
+    /**
+     * Ends trip [tripDbId], which the server started but the phone could not save, as far as it can. Left open, it
+     * would have the server refuse every start of the driver's with a 409 for a trip the phone knows nothing of.
+     */
+    private suspend fun endUnsavedTrip(tripDbId: Long) {
+        try {
+            sendEnd(tripDbId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w(TAG, "Could not end trip $tripDbId, which the phone could not save", e)
+        }
     }
 
     /** Sends this driver's pending ends while the token still works: sign-out is the last chance to. */
