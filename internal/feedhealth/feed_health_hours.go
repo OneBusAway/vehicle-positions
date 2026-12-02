@@ -228,9 +228,9 @@ func ParseHealthDays(r *http.Request) (days int, ok bool) {
 	return 0, false
 }
 
-// healthHourWriter saves each hour of h as it closes, checking every interval,
+// HealthHourWriter saves each hour of h as it closes, checking every interval,
 // and the hour in progress when it stops.
-type healthHourWriter struct {
+type HealthHourWriter struct {
 	health   *FeedHealth
 	interval time.Duration
 
@@ -242,18 +242,18 @@ type healthHourWriter struct {
 
 // StartHealthHours has h keep its hours in store: it carries on the hour in
 // progress from store, then starts saving each hour as it closes.
-func StartHealthHours(ctx context.Context, h *FeedHealth, store HealthHourStore, interval time.Duration) *healthHourWriter {
+func StartHealthHours(ctx context.Context, h *FeedHealth, store HealthHourStore, interval time.Duration) *HealthHourWriter {
 	if err := h.RestoreHours(ctx, store); err != nil {
 		slog.Warn("feed health hour in progress not carried on", "error", err)
 	}
 	// A background job outlives any request, so it owns its context.
 	jobCtx, cancel := context.WithCancel(context.Background())
-	w := &healthHourWriter{health: h, interval: interval, ctx: jobCtx, cancel: cancel}
+	w := &HealthHourWriter{health: h, interval: interval, ctx: jobCtx, cancel: cancel}
 	w.wg.Go(w.run)
 	return w
 }
 
-func (w *healthHourWriter) run() {
+func (w *HealthHourWriter) run() {
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
 	for {
@@ -269,7 +269,7 @@ func (w *healthHourWriter) run() {
 // Stop ends the checks, then saves the hours closed and the one in progress,
 // so a restart keeps them. The server has stopped taking requests by then, so
 // nothing more is counted in the hour. Safe to call more than once.
-func (w *healthHourWriter) Stop() {
+func (w *HealthHourWriter) Stop() {
 	w.once.Do(func() {
 		w.cancel()
 		w.wg.Wait()
