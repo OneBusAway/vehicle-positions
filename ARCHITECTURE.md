@@ -232,7 +232,7 @@ graph TD
 
 ### 4.2 Core System Components
 
-The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
+The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
 
 #### 4.2.1 `main.go` — Entry Point & Wiring
 
@@ -240,7 +240,7 @@ Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENE
 
 #### 4.2.2 `handlers.go` — HTTP Handlers
 
-Contains the three handler factories (`handlePostLocation`, `handleGetFeed`, `handleAdminStatus`) plus an internal `buildFeed()` helper used by the feed endpoint. The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
+Contains the handler factories `handlePostLocation` and `handleAdminStatus`. The feed endpoint's `HandleGetFeed`, with the `BuildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
 
 #### 4.2.3 `store.go` — PostgreSQL Persistence
 
@@ -277,7 +277,7 @@ When a driver application reports a vehicle position, the following sequence occ
 
 1. Consumer sends `GET /gtfs-rt/vehicle-positions` (optionally `?format=json`).
 2. Handler calls `tracker.ActiveVehicles()`, which reads the in-memory map and returns only vehicles whose `UpdatedAt` is newer than `time.Now().Add(-maxAge)`.
-3. `buildFeed()` constructs a `gtfs.FeedMessage` with a `FULL_DATASET` header and one `VehiclePosition` entity per active vehicle. `TripDescriptor` carries `trip_id`, `route_id` and `start_date` as sent, and is omitted when both `trip_id` and `route_id` are empty.
+3. `feeds.BuildFeed()` constructs a `gtfs.FeedMessage` with a `FULL_DATASET` header and one `VehiclePosition` entity per active vehicle. `TripDescriptor` carries `trip_id`, `route_id` and `start_date` as sent, and is omitted when both `trip_id` and `route_id` are empty.
 4. Response is serialized with `proto.Marshal` (protobuf, default) or `protojson.Marshal` (`?format=json`) and written with the appropriate `Content-Type`.
 
 ### 5.3 Sequence Diagrams
@@ -326,7 +326,7 @@ sequenceDiagram
   C->>H: GET /gtfs-rt/vehicle-positions[?format=json]
   H->>T: tracker.ActiveVehicles()
   T-->>H: []*VehicleState (non-stale only)
-  H->>H: buildFeed(vehicles)
+  H->>H: feeds.BuildFeed(vehicles)
   alt format=json
     H->>H: protojson.Marshal(feed)
     H-->>C: 200 OK JSON feed
@@ -424,7 +424,7 @@ Authentication is per endpoint, not global:
 
 The feed is generated on every request entirely from memory: the Tracker's driver vehicles and, with rider mode on, the rider aggregator's trip estimates (§8.5). The database is **not** read during feed generation. This keeps feed latency low and independent of database load.
 
-`buildFeed()` uses `github.com/OneBusAway/go-gtfs/proto` types together with `google.golang.org/protobuf/proto` and `protojson` to construct a `FeedMessage` with:
+`feeds.BuildFeed()` uses `github.com/OneBusAway/go-gtfs/proto` types together with `google.golang.org/protobuf/proto` and `protojson` to construct a `FeedMessage` with:
 
 (Those are the same generated GTFS-RT bindings as MobilityData's `gtfs-realtime-bindings`; only one of the two may be linked into the binary, because both register the same protobuf file names and the second registration panics at init. The rider engine already depends on `go-gtfs` for static GTFS, so that copy is the one the server uses.)
 
@@ -444,7 +444,7 @@ A rider-reported entity differs: its `id` and `vehicle.id` are both `rider:<trip
 
 Consumers can request JSON encoding by appending `?format=json` to the URL. The default response is binary protobuf (`application/x-protobuf`). Any other `format` value falls back to protobuf because only the exact string `json` is checked.
 
-`GET /gtfs-rt/trip-updates` (`trip_updates.go`) is a second feed from the same Tracker, with the same staleness, header, timestamp cap, `?format=json` and feed auth (`writeFeed`, `feedClock`). The Java OneBusAway server builds its vehicles only from trip updates, so it needs this feed beside the positions feed. `buildTripUpdates()` publishes one `TripUpdate` per driver vehicle whose `ScheduleDeviation` is known: `tracking.TripLocator` measures it as each report is accepted (`scheduleDeviation`, `internal/tracking/schedule_deviation.go`), as the vehicle's place along its trip's shape against the timetable's time for that point, interpolated between the stops either side. The entity `id` is the `vehicle_id`, and it carries `trip` and `vehicle` exactly as the vehicle's `VehiclePosition` has them (`driverTrip`, `vehicleDescriptor`), the capped `timestamp`, `delay` in whole seconds (positive late), and one `stop_time_update` for the stop the positions feed names, with `stop_sequence`, `stop_id`, the same delay as `arrival.delay` and `arrival.time`, the stop's scheduled arrival (`VehicleState.ScheduledArrival`) plus the delay. The time is there because a stop between timepoints often has blank times in `stop_times.txt`, which leave a delay alone nothing to be added to (validator E046); the GTFS parser fills such a stop's time in between the timed stops either side. A vehicle is left out, not published as on time, when the delay is not known or the vehicle has no `trip_id`, is on a trip in `frequencies.txt`, or has no stop; rider-reported trips are never in this feed. `scheduleDeviation` leaves the delay unknown beyond `maxScheduleDeviation`, 90 minutes either way, the lateness the rest of the server allows a run: a vehicle that far off is on another run than the one it names, usually from a phone that sent another day's `start_date`. The admin live map reads the same deviation, so the two agree.
+`GET /gtfs-rt/trip-updates` (`internal/feeds/trip_updates.go`) is a second feed from the same Tracker, with the same staleness, header, timestamp cap, `?format=json` and feed auth (`writeFeed`, `feedClock`). The Java OneBusAway server builds its vehicles only from trip updates, so it needs this feed beside the positions feed. `buildTripUpdates()` publishes one `TripUpdate` per driver vehicle whose `ScheduleDeviation` is known: `tracking.TripLocator` measures it as each report is accepted (`scheduleDeviation`, `internal/tracking/schedule_deviation.go`), as the vehicle's place along its trip's shape against the timetable's time for that point, interpolated between the stops either side. The entity `id` is the `vehicle_id`, and it carries `trip` and `vehicle` exactly as the vehicle's `VehiclePosition` has them (`driverTrip`, `vehicleDescriptor`), the capped `timestamp`, `delay` in whole seconds (positive late), and one `stop_time_update` for the stop the positions feed names, with `stop_sequence`, `stop_id`, the same delay as `arrival.delay` and `arrival.time`, the stop's scheduled arrival (`VehicleState.ScheduledArrival`) plus the delay. The time is there because a stop between timepoints often has blank times in `stop_times.txt`, which leave a delay alone nothing to be added to (validator E046); the GTFS parser fills such a stop's time in between the timed stops either side. A vehicle is left out, not published as on time, when the delay is not known or the vehicle has no `trip_id`, is on a trip in `frequencies.txt`, or has no stop; rider-reported trips are never in this feed. `scheduleDeviation` leaves the delay unknown beyond `maxScheduleDeviation`, 90 minutes either way, the lateness the rest of the server allows a run: a vehicle that far off is on another run than the one it names, usually from a phone that sent another day's `start_date`. The admin live map reads the same deviation, so the two agree.
 
 ### 6.4 Staleness & In-Memory Lifecycle
 
@@ -504,7 +504,7 @@ The repository contains three test files covering the main components:
 
 All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. A `mockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
 
-- `buildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`).
+- `feeds.BuildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`).
 - `GET /gtfs-rt/vehicle-positions`: protobuf and JSON serialization, empty feed behavior, stale vehicle exclusion.
 - `POST /api/v1/locations`: all validation error paths, happy path, DB failure isolation, `Content-Type` enforcement, `application/json; charset=utf-8` acceptance, unknown field rejection, malformed JSON rejection, and trailing data handling.
 - `GET /api/v1/admin/status`: empty and populated tracker behavior, uptime calculation, and zero-count JSON fields.
@@ -571,7 +571,7 @@ or the database.
 `main.go` grows by one block for all of it: read `riderConfigFromEnv()`, and if
 enabled build a `riderRuntime`, defer its `Stop`, and hand its `*riderService`
 to `newHandler`. A nil service is rider mode being off, and both places that
-consume it — the feed's `estimateSource` and the admin status provider — go
+consume it — the feed's `feeds.EstimateSource` and the admin status provider — go
 through helpers (`estimatesOrNil`, `statusOrNil`) that return a true nil
 interface rather than an interface holding a nil pointer.
 
@@ -637,8 +637,8 @@ independently agrees within 100 m.
 
 ### 8.5 Feed merge
 
-`handleGetFeed` asks the tracker for driver entities and the aggregator for
-rider entities, and `buildFeed` emits both into one `FeedMessage`. Rider
+`feeds.HandleGetFeed` asks the tracker for driver entities and the aggregator
+for rider entities, and `feeds.BuildFeed` emits both into one `FeedMessage`. Rider
 entities take the id `rider:<trip_id>:<start_date>`, with `:<start_time>` added
 for a run of a trip in `frequencies.txt` — repeated as `vehicle.id`, so the same
 trip on two service dates, or twice on one, is two vehicles (E052) — and the vehicle
