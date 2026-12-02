@@ -310,9 +310,7 @@ func TestTripUpdates_StaleVehicleDropsOut(t *testing.T) {
 	require.True(t, tracker.UpdateAuthorized(deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30)), time.Now()))
 	require.Len(t, tripUpdatesOf(t, tracker), 1)
 
-	tracker.mu.Lock()
-	tracker.vehicles["bus-1"].UpdatedAt = time.Now().Add(-10 * time.Minute)
-	tracker.mu.Unlock()
+	tracker.SetClock(func() time.Time { return time.Now().Add(10 * time.Minute) })
 
 	assert.Empty(t, tripUpdatesOf(t, tracker))
 	assert.Empty(t, positionsOf(t, tracker))
