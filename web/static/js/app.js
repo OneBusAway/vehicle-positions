@@ -244,7 +244,7 @@
     $("p", dlg).textContent = f.dataset.confirmText || "";
     var yes = $("[data-yes]", dlg);
     yes.textContent = f.dataset.confirmOk || "OK";
-    yes.onclick = function () { dlg.close(); VT.going(); f.submit(); };
+    yes.onclick = function () { dlg.close(); sending(f); VT.going(); f.submit(); };
     dlg.showModal();
   });
 
@@ -277,10 +277,14 @@
      other browsers load it at the click, as before). Chrome would keep that copy for five minutes, and a page
      here shows what was true when it was fetched, so every ten seconds the rule comes out, which drops a copy
      not yet used, and goes back in a moment later: put back at once, Chrome never sees it gone and keeps the
-     copy. The CSV template is a download, not a page. */
+     copy. The CSV template is a download, not a page. A form that changes something ends on a page that the
+     change has made stale, often the very list a link beside its button goes to, so the rule comes out for
+     good as it is sent. */
+  var sending = function () {};
   if (HTMLScriptElement.supports && HTMLScriptElement.supports("speculationrules")) {
-    var ahead = null;
+    var ahead = null, sent = false;
     var fetchAhead = function () {
+      if (sent) return;
       ahead = document.createElement("script");
       ahead.type = "speculationrules";
       ahead.textContent = '{"prefetch":[{"where":{"and":[{"href_matches":"/admin/*"},{"not":{"href_matches":"/admin/*.csv"}}]},"eagerness":"moderate"}]}';
@@ -288,6 +292,7 @@
     };
     fetchAhead();
     setInterval(function () { ahead.remove(); setTimeout(fetchAhead, 100); }, 10000);
+    sending = function (f) { if (f.method === "post") { sent = true; ahead.remove(); } };
   }
 
   /* A click on a link or a form's button is answered at once: it looks pressed, and a line runs along the top
@@ -317,7 +322,7 @@
     if (a.hash && a.pathname === location.pathname && a.search === location.search) return;
     VT.going(a);
   });
-  document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) VT.going(ev.submitter); });
+  document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) { sending(ev.target); VT.going(ev.submitter); } });
   window.addEventListener("pageshow", arrived);
 
   /* Search: jump to a page, route, vehicle, driver or trip. "/" or Ctrl K opens it. Pages come from the
