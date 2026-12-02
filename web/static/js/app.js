@@ -248,15 +248,17 @@
     dlg.showModal();
   });
 
-  /* Copy buttons take the text of the element they name, so a key or a password is on the page once. */
+  /* Copy buttons take the text of the element they name, so a key or a password is on the page once. A second
+     press while one says Copied starts its 1.5 s again, and the button goes back to what it said first. */
   document.addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-copy-from]");
     if (!b || !navigator.clipboard) return;
     navigator.clipboard.writeText(document.getElementById(b.dataset.copyFrom).textContent).then(function () {
-      var old = b.innerHTML;
+      if (!b._label) b._label = b.innerHTML;
       b.setAttribute("aria-live", "polite");
       b.textContent = "Copied";
-      setTimeout(function () { b.innerHTML = old; }, 1500);
+      clearTimeout(b._copied);
+      b._copied = setTimeout(function () { b.innerHTML = b._label; b._label = ""; }, 1500);
     }, function () {});
   });
 
