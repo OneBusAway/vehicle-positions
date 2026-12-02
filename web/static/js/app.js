@@ -205,7 +205,7 @@
 
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
      is kept for the tab. A kind with no open alert says so, and one kept from before the reload goes back
-     to All. */
+     to All, which is then kept: a later alert of that kind does not pick its chip again by itself. */
   var chips = $$("[data-filter]"), rows = $$("[data-kind]");
   function hasKind(kind) { return kind === "all" || rows.some(function (row) { return row.dataset.kind === kind; }); }
   function showKind(kind) {
@@ -223,7 +223,8 @@
   if (chips.length) {
     var kept = null;
     try { kept = sessionStorage.getItem("alert-kind"); } catch (e) {}
-    showKind(kept && hasKind(kept) ? kept : "all");
+    if (kept && !hasKind(kept)) { kept = null; try { sessionStorage.removeItem("alert-kind"); } catch (e) {} }
+    showKind(kept || "all");
   }
 
   /* A real dialog in place of confirm(). Without JS the form posts as it is. */
