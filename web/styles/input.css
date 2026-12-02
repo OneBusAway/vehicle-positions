@@ -865,6 +865,9 @@
   .list-head { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 8px 0 16px; font: 500 16px/20px var(--font-sans); flex: none; }
   .list-body { overflow-y: auto; overscroll-behavior: contain; padding-bottom: 8px; }
   .list-group { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 16px; font: 500 13px/20px var(--font-sans); color: var(--ink-2); border: 0; border-top: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 1; text-align: left; }
+  /* A route's heading keeps to its one line: a long name is cut short, and how many need attention never is. */
+  .list-group > * { flex: none; white-space: nowrap; }
+  .list-group .list-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   button.list-group { cursor: pointer; }
   button.list-group:hover { background: var(--surface-2); }
   button.list-group .icon { transition: transform var(--t-move) var(--spring); }

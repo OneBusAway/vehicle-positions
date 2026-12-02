@@ -162,3 +162,42 @@ func TestLiveMap_TheBannerLeavesTheCardFree(t *testing.T) {
 		})
 	}
 }
+
+// TestLiveMap_ARouteHeadingKeepsToItsRow: in the vehicle list each route has
+// a heading one row high. With over 40 vehicles every route is folded, and a
+// folded route says how many of its vehicles need attention. A long route name
+// beside that has to be cut short on that one row, not run into the headings
+// above and below it, and the count of those needing attention has to show
+// whole.
+func TestLiveMap_ARouteHeadingKeepsToItsRow(t *testing.T) {
+	b := openBrowser(t)
+	fleet := &layoutFleet{routes: []map[string]any{
+		{"id": "R1", "short_name": "46", "long_name": "Kawangware – Kencom – Embakasi", "color": "1565C0"},
+		{"id": "R2", "short_name": "48", "long_name": "Downtown Seattle – University District – Northgate", "color": "C62828"},
+		{"id": "R3", "short_name": "111", "long_name": "Ngong Road – Karen – Kencom", "color": "2E7D32"},
+	}}
+	quiet := time.Now().Add(-200 * time.Second)
+	for i := range 45 {
+		v := layoutVehicle(i, []string{"R1", "R2", "R3"}[i%3])
+		if i < 6 {
+			v["reported_at"], v["updated_at"] = quiet.Unix(), quiet.UTC().Format(time.RFC3339)
+		}
+		fleet.vehicles = append(fleet.vehicles, v)
+	}
+	b.open(layoutSite(t, fleet), "/admin/map", "")
+	b.until("every route is folded, under its name", `document.querySelectorAll("#fleet-list button.list-group").length === 3 && document.querySelector("#fleet-list").textContent.includes("Northgate")`)
+
+	var heads []struct {
+		Text                 string
+		WithinRow, Attention bool
+	}
+	b.eval(`[...document.querySelectorAll("#fleet-list .list-group")].map((g) => { const row = g.getBoundingClientRect();
+		const inRow = [...g.children].every((c) => { const r = c.getBoundingClientRect(); return r.top >= row.top - 1 && r.bottom <= row.bottom + 1; });
+		const att = [...g.children].find((c) => / need/.test(c.textContent));
+		return { Text: g.textContent, WithinRow: inRow, Attention: !!att && att.scrollWidth <= att.clientWidth && att.getClientRects().length === 1 }; })`, &heads)
+	assert.Len(t, heads, 3)
+	for _, h := range heads {
+		assert.True(t, h.WithinRow, "%s: the heading's text stays on its row", h.Text)
+		assert.True(t, h.Attention, "%s: how many need attention shows whole on one line", h.Text)
+	}
+}
