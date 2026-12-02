@@ -1581,10 +1581,13 @@ class ViewModelsTest {
      * Builds a [RunsViewModel] over a `MockWebServer` answering the trips call with [tripsBody],
      * every geometry fetch with [geometry], each start with the next of [startResponses], and
      * every end with [endResponse], loads route R1 at wall-clock time [now] (or on [wallClock], for a test that moves
-     * the time on), and runs [block] against it.
+     * the time on), and runs [block] against it. With [holdRuns], each trips call waits for it, and [block] runs while
+     * the first is still loading.
      */
     private fun withRunsViewModel(
         tripsBody: String = twoRunsJson,
+        tripsReply: () -> MockResponse = { MockResponse().setBody(tripsBody) },
+        holdRuns: CountDownLatch? = null,
         now: String = "2026-09-22T08:05:00-07:00",
         geometry: () -> MockResponse = { MockResponse().setBody(t1GeometryJson) },
         startResponses: List<MockResponse> = emptyList(),
@@ -1604,7 +1607,10 @@ class ViewModelsTest {
                 request.path == "/api/v1/trips/start" -> starts.poll() ?: MockResponse().setResponseCode(500)
                 request.path == "/api/v1/trips/end" -> endResponse()
                 request.path.orEmpty().startsWith("/api/v1/gtfs/trips/") -> geometry()
-                else -> MockResponse().setBody(tripsBody)
+                else -> {
+                    holdRuns?.await(5, TimeUnit.SECONDS)
+                    tripsReply()
+                }
             }
         }
         try {
@@ -1620,7 +1626,7 @@ class ViewModelsTest {
             val vm = RunsViewModel(
                 args, CatalogRepository(provider), tripRepository, geometryStore, serviceController, authOver(sessionStore), clock,
             )
-            awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
+            if (holdRuns == null) awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
             block(vm, server, serviceController, tripState)
         } finally {
             server.shutdown()
@@ -1784,6 +1790,49 @@ class ViewModelsTest {
             // The whole point of the picker: real ids from the schedule, not typed ones.
             assertEquals("R1", body["route_id"]!!.jsonPrimitive.content)
             assertEquals("T1", body["gtfs_trip_id"]!!.jsonPrimitive.content)
+        }
+    }
+
+    // The checklist, back after Android closed the app while one of its settings pages was open, can say the run is
+    // ready before the step has loaded its runs again.
+    @Test fun `a run confirmed while the runs load starts once they have`() = runTest(dispatcher) {
+        val runs = CountDownLatch(1)
+        withRunsViewModel(startResponses = listOf(t1Started), holdRuns = runs) { vm, _, serviceController, _ ->
+            assertEquals(RunsUiState.Loading, vm.uiState.value)
+            vm.onStartRun("T1")
+
+            runs.countDown()
+            awaitCondition(description = "trip started") { tripStarted(vm) }
+            assertEquals(1, serviceController.startCount)
+        }
+    }
+
+    @Test fun `a run confirmed while the runs load is not started if the list no longer has it`() = runTest(dispatcher) {
+        val runs = CountDownLatch(1)
+        withRunsViewModel(startResponses = listOf(t1Started), holdRuns = runs) { vm, server, serviceController, _ ->
+            vm.onStartRun("T9")
+
+            runs.countDown()
+            awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
+            assertNull(loadedRuns(vm).startingRunId)
+            assertEquals("the trips call only", 1, server.requestCount)
+            assertEquals(0, serviceController.startCount)
+        }
+    }
+
+    @Test fun `a run confirmed while the runs load is not started if they fail to load, nor once they do`() = runTest(dispatcher) {
+        val runs = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val reply = { if (calls.getAndIncrement() == 0) MockResponse().setResponseCode(500) else MockResponse().setBody(twoRunsJson) }
+        withRunsViewModel(tripsReply = reply, startResponses = listOf(t1Started), holdRuns = runs) { vm, server, serviceController, _ ->
+            vm.onStartRun("T1")
+
+            runs.countDown()
+            awaitCondition(description = "the load failed") { vm.uiState.value == RunsUiState.Error }
+            vm.retry()
+            awaitCondition(description = "runs loaded on the retry") { vm.uiState.value is RunsUiState.Loaded }
+            assertEquals("the two trips calls only", 2, server.requestCount)
+            assertEquals(0, serviceController.startCount)
         }
     }
 
