@@ -129,3 +129,44 @@ func TestSearch_KeepsATripFoundByWhatItDoesNotShow(t *testing.T) {
 	b.searchFor("Wanjiru")
 	b.until("the trip its driver drives is found", `document.querySelector('#palette-list a[href="/admin/trips/43"]')`)
 }
+
+// TestSearch_SaysWhenItCannotSearch: a search the server did not answer has
+// not found nothing. When the session has ended (it lasts a day, and Sign out
+// in another tab ends it), the search box says so and links to signing in
+// again, which comes back to the page; when the server fails, it says that.
+func TestSearch_SaysWhenItCannotSearch(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		says   string
+		signIn string
+	}{
+		{name: "signed out", status: http.StatusUnauthorized, says: "You are signed out", signIn: "/admin/login?next=%2Fadmin%2Ftrips"},
+		{name: "a server error", status: http.StatusInternalServerError, says: "No answer from the server"},
+	}
+	b := openBrowser(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := b.in(t)
+			site := searchSite(t, func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+				http.Error(w, http.StatusText(tc.status), tc.status)
+			}, nil)
+
+			// Counts the search's requests that have come back, so the test reads
+			// the box after the answers, not the moment the term is typed.
+			b.open(site, "/admin/trips", `window.answered = 0;
+				const fetched = window.fetch;
+				window.fetch = (url, init) => fetched(url, init).finally(() => { if (String(url).includes("&q=")) window.answered++; });`)
+			b.searchFor("t-41")
+			b.until("the server has answered all three lists", `window.answered === 3`)
+			var said struct {
+				Text, Link string
+			}
+			b.eval(`(() => { const e = document.querySelector("#palette-list .empty"), a = e.querySelector("a");
+				return { Text: e.textContent, Link: a ? a.getAttribute("href") : "" }; })()`, &said)
+			assert.Contains(t, said.Text, tc.says)
+			assert.NotContains(t, said.Text, "Nothing matches")
+			assert.Equal(t, tc.signIn, said.Link)
+		})
+	}
+}
