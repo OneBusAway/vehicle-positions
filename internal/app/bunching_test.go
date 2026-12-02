@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // bunchClock is 07:20 on the report fixture's day, while route 5's GN runs
@@ -48,7 +49,7 @@ func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, car
 	trips := make([]model.TripSummary, 0, len(cars))
 	states := make([]*VehicleState, 0, len(cars))
 	for i, c := range cars {
-		info := mustTrip(t, ix, c.trip)
+		info := ridertest.MustTrip(t, ix, c.trip)
 		along := c.along
 		v := &VehicleState{
 			VehicleID: "bus-" + c.name, VehicleLabel: "Bus " + c.name, TripID: c.trip, RouteID: info.RouteID,
@@ -119,8 +120,8 @@ func shortTurnFixtureIndex(t *testing.T) *rider.Index {
 			}, "\n")+"\n"...)
 		}
 		return body
-	}, fixtureMember{"frequencies.txt", "trip_id,start_time,end_time,headway_secs,exact_times\nLN,07:00:00,08:00:00,600,0\nSH,07:00:00,08:00:00,1800,0\n"})
-	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	}, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nLN,07:00:00,08:00:00,600,0\nSH,07:00:00,08:00:00,1800,0\n"})
+	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
 	return ix
 }
@@ -147,8 +148,8 @@ func twoShapesFixtureIndex(t *testing.T) *rider.Index {
 			return append(body, strings.Join(lines, "\n")+"\n"...)
 		}
 		return body
-	}, fixtureMember{"frequencies.txt", "trip_id,start_time,end_time,headway_secs,exact_times\nNA,07:00:00,08:00:00,600,0\nNB,07:00:00,08:00:00,600,0\n"})
-	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	}, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nNA,07:00:00,08:00:00,600,0\nNB,07:00:00,08:00:00,600,0\n"})
+	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
 	return ix
 }
@@ -520,10 +521,10 @@ func TestScheduleStops_OneStop(t *testing.T) {
 // report fixture's loop T3 (LP1, LP2, LP3, then LP1 again) runs every 10
 // minutes here from 07:00 to 08:00.
 func TestStopSchedules_BunchedOnALoop(t *testing.T) {
-	zip := reportFixtureZip(t, nil, fixtureMember{"frequencies.txt", "trip_id,start_time,end_time,headway_secs,exact_times\nT3,07:00:00,08:00:00,600,0\n"})
-	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	zip := reportFixtureZip(t, nil, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT3,07:00:00,08:00:00,600,0\n"})
+	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
-	stops := mustTrip(t, ix, "T3").StopTimes
+	stops := ridertest.MustTrip(t, ix, "T3").StopTimes
 	require.Len(t, stops, 4)
 	require.Equal(t, stops[0].StopID, stops[3].StopID, "the loop closes where it opens")
 	between := func(i int, share float64) float64 {

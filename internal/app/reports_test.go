@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // reportFixtureNow is two days after the fixture day, when its service is
@@ -42,7 +43,7 @@ func TestRunServiceDate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := runServiceDate(ix, mustTrip(t, ix, tc.trip), tc.start)
+			got, ok := runServiceDate(ix, ridertest.MustTrip(t, ix, tc.trip), tc.start)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.want, got)
 		})
@@ -141,7 +142,7 @@ func TestServiceReporter_CalendarDates(t *testing.T) {
 // which neither was seen passing.
 func TestServiceReporter_KeepsTheRunsOfOneTripApart(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	run := func(id int64, legs []reportLeg) (model.TripSummary, []model.LocationPoint) {
 		return model.TripSummary{
 			ID: id, VehicleID: "bus-" + strconv.FormatInt(id, 10), RouteID: t1.RouteID, GtfsTripID: "T1",
@@ -394,7 +395,7 @@ func TestServiceReporter_LetsAReplacedScheduleGo(t *testing.T) {
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	require.Len(t, r.cache, 1)
-	replaced, replacedTrip := weak.Make(current), weak.Make(mustTrip(t, current, "T1"))
+	replaced, replacedTrip := weak.Make(current), weak.Make(ridertest.MustTrip(t, current, "T1"))
 
 	current = refreshedReportFixtureIndex(t)
 	runtime.GC()

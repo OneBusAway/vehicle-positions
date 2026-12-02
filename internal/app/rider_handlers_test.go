@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // fakeRiderStore is an in-memory riderStore for handler tests.
@@ -222,16 +223,9 @@ type riderTestEnv struct {
 	now     time.Time
 }
 
-func loadFixtureIndex(t *testing.T) *rider.Index {
-	t.Helper()
-	ix, err := rider.LoadIndex(t.Context(), "../rider/testdata/fixture.zip", nil, time.Now())
-	require.NoError(t, err)
-	return ix
-}
-
 func newRiderTestEnv(t *testing.T) *riderTestEnv {
 	t.Helper()
-	ix := loadFixtureIndex(t)
+	ix := ridertest.LoadFixtureIndex(t)
 	env := &riderTestEnv{store: newFakeRiderStore(), trusted: newFakeTrusted(), index: ix}
 	env.now = time.Date(2026, 9, 2, 8, 0, 0, 0, ix.Timezone())
 	agg := rider.NewAggregator(rider.DefaultThresholds(), ix.Timezone())
@@ -491,8 +485,8 @@ func TestStartRide_NoStartDateRefusesFridaysRunOnSaturday(t *testing.T) {
 func TestStartRide_HeadwayRunAfterMidnightIsDatedByItsWindow(t *testing.T) {
 	env := newRiderTestEnv(t)
 	keep := func(_ string, body []byte) []byte { return body }
-	ix := fixtureIndexEdited(t, keep, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
+	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
 	env.index = ix
 	env.svc.index = func() *rider.Index { return ix }
 	_, tok := env.register(t)
@@ -524,8 +518,8 @@ func headwayStartEnv(t *testing.T, window string) *riderTestEnv {
 		).Replace(string(body)))
 	}
 	env := newRiderTestEnv(t)
-	ix := fixtureIndexEdited(t, stretch, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\n" + window + "\n"})
+	ix := ridertest.FixtureIndexEdited(t, stretch, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\n" + window + "\n"})
 	env.index = ix
 	env.svc.index = func() *rider.Index { return ix }
 	return env
@@ -635,7 +629,7 @@ func midnightTimetableEnv(t *testing.T) *riderTestEnv {
 		return body
 	}
 	env := newRiderTestEnv(t)
-	ix := fixtureIndexEdited(t, edit)
+	ix := ridertest.FixtureIndexEdited(t, edit)
 	env.index = ix
 	env.svc.index = func() *rider.Index { return ix }
 	return env

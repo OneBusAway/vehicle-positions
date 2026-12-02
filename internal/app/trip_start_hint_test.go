@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // startNextTrip ends bus-1's trip and starts its next one, tripID, through the
@@ -35,17 +36,17 @@ func startNextTrip(t *testing.T, tracker *Tracker, tripID string) {
 // no place to start from; nearer the closing pass, it would be STOPPED_AT the
 // last stop, and the hint would keep it there through the layover.
 func TestTracker_NewTripAfterEndTripStartsAtItsFirstStop(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t3 := mustTrip(t, ix, "T3")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t3 := ridertest.MustTrip(t, ix, "T3")
 	tracker := newPlacingTracker(t, ix)
 
 	reportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(t3.Shape.Length-30))
-	finished := reportOn(t, tracker, "T3", "20260902", loopClosingCorner(t3))
+	finished := reportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3))
 	require.Equal(t, 4, finished.StopSequence, "the run ends at its last stop")
 
 	startNextTrip(t, tracker, "T5")
 
-	started := reportOn(t, tracker, "T5", "20260902", loopOpeningCorner(t3))
+	started := reportOn(t, tracker, "T5", "20260902", ridertest.LoopOpeningCorner(t3))
 	assert.Equal(t, "LP1", started.StopID)
 	assert.Equal(t, 1, started.StopSequence, "a new trip starts at its first stop, not its last")
 	assert.True(t, started.StoppedAt)
@@ -53,11 +54,11 @@ func TestTracker_NewTripAfterEndTripStartsAtItsFirstStop(t *testing.T) {
 	// Only the first report starts from the start of the shape: after it the
 	// vehicle's own place is the hint, and it drives the loop round to the
 	// last stop.
-	sequences := []int{reportOn(t, tracker, "T5", "20260902", loopClosingCorner(t3)).StopSequence}
+	sequences := []int{reportOn(t, tracker, "T5", "20260902", ridertest.LoopClosingCorner(t3)).StopSequence}
 	for _, along := range []float64{300, 700, 1100, 1500, 1800, 1950} {
 		sequences = append(sequences, reportOn(t, tracker, "T5", "20260902", t3.Shape.PointAt(along)).StopSequence)
 	}
-	sequences = append(sequences, reportOn(t, tracker, "T5", "20260902", loopClosingCorner(t3)).StopSequence)
+	sequences = append(sequences, reportOn(t, tracker, "T5", "20260902", ridertest.LoopClosingCorner(t3)).StopSequence)
 	assert.Equal(t, []int{1, 2, 2, 3, 3, 4, 4, 4}, sequences)
 }
 
@@ -67,8 +68,8 @@ func TestTracker_NewTripAfterEndTripStartsAtItsFirstStop(t *testing.T) {
 // hint, the vehicle was put at RT1, the trip's last stop, and kept on the
 // return leg while it drove the outbound one.
 func TestTracker_NewOutAndBackRunAfterEndTripStaysOutbound(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	tracker := newPlacingTracker(t, ix)
 
 	finished := reportOn(t, tracker, "T6", "20260902", t6.Shape.PointAt(t6.Shape.Length))
@@ -91,8 +92,8 @@ func TestTracker_NewOutAndBackRunAfterEndTripStaysOutbound(t *testing.T) {
 // starts no trip: the running trip's next fix at the loop's terminal is still
 // at its last stop, not sent back to its first.
 func TestHandleStartTrip_RefusedStartKeepsTheRunningTripsPlace(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t3 := mustTrip(t, ix, "T3")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t3 := ridertest.MustTrip(t, ix, "T3")
 	tracker := newPlacingTracker(t, ix)
 
 	require.Equal(t, 4, reportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(t3.Shape.Length-30)).StopSequence)
@@ -100,7 +101,7 @@ func TestHandleStartTrip_RefusedStartKeepsTheRunningTripsPlace(t *testing.T) {
 	start := handleStartTrip(&mockTripStarter{err: ErrVehicleBusy}, nil, tracker)
 	require.Equal(t, http.StatusConflict, tripRequest(t, start, "43", StartTripRequest{VehicleID: "bus-1"}).Code)
 
-	assert.Equal(t, 4, reportOn(t, tracker, "T3", "20260902", loopClosingCorner(t3)).StopSequence)
+	assert.Equal(t, 4, reportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3)).StopSequence)
 }
 
 // tripsOnBus1 is a store whose driver starts and ends every trip on bus-1.
@@ -118,8 +119,8 @@ func (*tripsOnBus1) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string
 // through the real mux: the start route must mark the vehicle on the same
 // tracker the location route places its reports with.
 func TestTripRoutes_NewTripStartsAtItsFirstStop(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t3 := mustTrip(t, ix, "T3")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t3 := ridertest.MustTrip(t, ix, "T3")
 	tracker := newPlacingTracker(t, ix)
 	limiter := NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
@@ -138,13 +139,13 @@ func TestTripRoutes_NewTripStartsAtItsFirstStop(t *testing.T) {
 	}
 
 	reportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(t3.Shape.Length-30))
-	require.Equal(t, 4, reportOn(t, tracker, "T3", "20260902", loopClosingCorner(t3)).StopSequence)
+	require.Equal(t, 4, reportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3)).StopSequence)
 
 	rec := post("/api/v1/trips/end", EndTripRequest{TripID: 1})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	rec = post("/api/v1/trips/start", StartTripRequest{VehicleID: "bus-1", RouteID: "R2", GtfsTripID: "T5"})
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	pos := loopOpeningCorner(t3)
+	pos := ridertest.LoopOpeningCorner(t3)
 	rec = post("/api/v1/locations", map[string]any{
 		"vehicle_id": "bus-1", "trip_id": "T5", "start_date": "20260902",
 		"latitude": pos.Lat, "longitude": pos.Lon, "timestamp": time.Now().Unix(),

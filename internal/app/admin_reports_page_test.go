@@ -23,6 +23,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -1259,7 +1260,7 @@ func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
 		}
 		return body
 	})
-	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
 
 	dayStart, err := rider.ServiceDayStart("20260308", ix.Timezone())
@@ -1267,7 +1268,7 @@ func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
 	require.Equal(t, "2026-03-07 23:00", dayStart.In(ix.Timezone()).Format("2006-01-02 15:04"), "the service day starts an hour before midnight")
 
 	// D8 is driven on time, so the day has stops judged and the chart is drawn.
-	d8 := mustTrip(t, ix, "D8")
+	d8 := ridertest.MustTrip(t, ix, "D8")
 	legs := straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(d8)
 	store := &fakeReportStore{
 		trips: []model.TripSummary{{

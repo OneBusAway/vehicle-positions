@@ -10,6 +10,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // deviationServiceDate is a Wednesday, so the fixture's WEEKDAY trips run on
@@ -27,7 +28,7 @@ func dwellFixtureIndex(t *testing.T) *rider.Index {
 	appendLines := func(body []byte, lines ...string) []byte {
 		return []byte(string(body) + strings.Join(lines, "\n") + "\n")
 	}
-	return fixtureIndexEdited(t, func(name string, body []byte) []byte {
+	return ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		switch name {
 		case "trips.txt":
 			return appendLines(body, "R1,WEEKDAY,T7,S1,North,0")
@@ -59,14 +60,14 @@ func clock(dayStart time.Time, hour, minute, second int) time.Time {
 }
 
 func TestScheduleDeviation(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6, t4 := mustTrip(t, ix, "T6"), mustTrip(t, ix, "T4")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6, t4 := ridertest.MustTrip(t, ix, "T6"), ridertest.MustTrip(t, ix, "T4")
 	require.True(t, t4.ShapeFromStops, "T4 has no shape_id, so its shape is drawn through its stops")
-	t7 := mustTrip(t, dwellFixtureIndex(t), "T7")
-	headway := mustTrip(t, frequencyFixtureIndex(t), "T1")
+	t7 := ridertest.MustTrip(t, dwellFixtureIndex(t), "T7")
+	headway := ridertest.MustTrip(t, frequencyFixtureIndex(t), "T1")
 	require.True(t, headway.InFrequencies())
 	untimed := untimedFixtureIndex(t)
-	tb, te, tz := mustTrip(t, untimed, "TB"), mustTrip(t, untimed, "TE"), mustTrip(t, untimed, "TZ")
+	tb, te, tz := ridertest.MustTrip(t, untimed, "TB"), ridertest.MustTrip(t, untimed, "TE"), ridertest.MustTrip(t, untimed, "TZ")
 	day := deviationDayStart(t, ix)
 
 	// T6 leaves ST2, 500 m along, at 12:05 and reaches ST3, 1001 m along, at
@@ -160,8 +161,8 @@ func heldVehicle(t *testing.T, tracker *Tracker, vehicleID string) *VehicleState
 // answer nor the trip updates feed has to read the trail; and a report that
 // says nothing clears both rather than leaving the last ones standing.
 func TestTracker_ScheduleDeviationMovesWithEachReport(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
 	report := func(loc *model.LocationReport) *VehicleState {
@@ -195,8 +196,8 @@ func TestTracker_ScheduleDeviationMovesWithEachReport(t *testing.T) {
 }
 
 func TestTracker_ScheduleDeviationRun(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	at := clock(day, 12, 13, 30)
 
@@ -258,8 +259,8 @@ func TestTracker_ScheduleDeviationRun(t *testing.T) {
 // vehicle's deviation in whole seconds, late positive, and null, not 0, when
 // it is not known.
 func TestHandleLiveVehicles_ScheduleDeviation(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
 	for _, loc := range []*model.LocationReport{

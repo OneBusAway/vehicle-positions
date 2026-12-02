@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // notStartedSettings are main's defaults.
@@ -59,7 +60,7 @@ func blockEdit(name string, body []byte) []byte {
 
 func blockFixtureIndex(t *testing.T) *rider.Index {
 	t.Helper()
-	return fixtureIndexEdited(t, blockEdit)
+	return ridertest.FixtureIndexEdited(t, blockEdit)
 }
 
 // newBlockWatcher is a watcher with main's defaults, reading the schedule ix.
@@ -229,13 +230,13 @@ func TestAlerts_NotStartedFollowsTheVehicle(t *testing.T) {
 // with a next trip that day, has a next trip to be late with.
 func TestAlerts_NotStartedNeedsABlock(t *testing.T) {
 	blocks := blockFixtureIndex(t)
-	headway := fixtureIndexEdited(t, blockEdit, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,22:00:00,600,0\n"})
-	require.True(t, mustTrip(t, headway, "T1").FrequencyBased)
-	require.Equal(t, "B1", mustTrip(t, headway, "T1").BlockID)
-	headwayNext := fixtureIndexEdited(t, blockEdit, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\nT7,08:30:00,09:00:00,600,0\n"})
-	require.True(t, mustTrip(t, headwayNext, "T7").FrequencyBased)
+	headway := ridertest.FixtureIndexEdited(t, blockEdit, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,22:00:00,600,0\n"})
+	require.True(t, ridertest.MustTrip(t, headway, "T1").FrequencyBased)
+	require.Equal(t, "B1", ridertest.MustTrip(t, headway, "T1").BlockID)
+	headwayNext := ridertest.FixtureIndexEdited(t, blockEdit, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT7,08:30:00,09:00:00,600,0\n"})
+	require.True(t, ridertest.MustTrip(t, headwayNext, "T7").FrequencyBased)
 
 	tests := []struct {
 		name string
@@ -392,7 +393,7 @@ func TestAlerts_NotStartedConcurrent(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for n := range 200 {
-			pos := alongT1(float64(n), 5)
+			pos := ridertest.AlongT1(float64(n), 5)
 			w.report(&model.LocationReport{VehicleID: "van-7", TripID: "T7", Latitude: pos.Lat, Longitude: pos.Lon}, onBlockDay(8, 30, n))
 		}
 	}()

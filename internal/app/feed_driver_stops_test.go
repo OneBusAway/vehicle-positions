@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // newPlacingTracker returns a tracker that places accepted reports on ix's
@@ -38,15 +39,15 @@ func reportOn(t *testing.T, tracker *Tracker, tripID, startDate string, pos ride
 }
 
 func TestTracker_LoopDoesNotJumpPasses(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t3 := mustTrip(t, ix, "T3")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t3 := ridertest.MustTrip(t, ix, "T3")
 	tracker := newPlacingTracker(t, ix)
 
 	var sequences []int
 	for _, along := range []float64{0, 300, 700, 1100, 1500, 1800, 1950} {
 		sequences = append(sequences, reportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(along)).StopSequence)
 	}
-	end := reportOn(t, tracker, "T3", "20260902", loopClosingCorner(t3))
+	end := reportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3))
 	sequences = append(sequences, end.StopSequence)
 
 	assert.Equal(t, []int{1, 2, 2, 3, 3, 4, 4, 4}, sequences,
@@ -56,8 +57,8 @@ func TestTracker_LoopDoesNotJumpPasses(t *testing.T) {
 }
 
 func TestTracker_OffRouteReportKeepsTheHint(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t3 := mustTrip(t, ix, "T3")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t3 := ridertest.MustTrip(t, ix, "T3")
 	tracker := newPlacingTracker(t, ix)
 
 	require.Equal(t, 4, reportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(t3.Shape.Length-30)).StopSequence)
@@ -67,13 +68,13 @@ func TestTracker_OffRouteReportKeepsTheHint(t *testing.T) {
 	assert.Zero(t, detour.StopSequence)
 	assert.False(t, detour.StoppedAt)
 
-	back := reportOn(t, tracker, "T3", "20260902", loopClosingCorner(t3))
+	back := reportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3))
 	assert.Equal(t, 4, back.StopSequence, "the place before the detour is still the hint")
 }
 
 func TestTracker_TripChangeResetsTheHint(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t3 := mustTrip(t, ix, "T3")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t3 := ridertest.MustTrip(t, ix, "T3")
 
 	cases := []struct {
 		name, tripID, startDate string
@@ -85,12 +86,12 @@ func TestTracker_TripChangeResetsTheHint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker := newPlacingTracker(t, ix)
 			reportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(t3.Shape.Length-30))
-			finished := reportOn(t, tracker, "T3", "20260902", loopClosingCorner(t3))
+			finished := reportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3))
 			require.Equal(t, 4, finished.StopSequence, "the run ends at its last stop")
 
 			// The next run starts where the last one ended, from a fix nearer
 			// the closing pass than the opening one.
-			started := reportOn(t, tracker, tc.tripID, tc.startDate, loopOpeningCorner(t3))
+			started := reportOn(t, tracker, tc.tripID, tc.startDate, ridertest.LoopOpeningCorner(t3))
 			assert.Equal(t, "LP1", started.StopID)
 			assert.Equal(t, 1, started.StopSequence, "a new trip starts at its first stop, not the old trip's last")
 			assert.True(t, started.StoppedAt)
@@ -99,8 +100,8 @@ func TestTracker_TripChangeResetsTheHint(t *testing.T) {
 }
 
 func TestTracker_SeedLeavesStopFieldsUnsetUntilNextReport(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	tracker := newPlacingTracker(t, ix)
 
 	pos := t1.Shape.PointAt(250)
@@ -119,8 +120,8 @@ func TestTracker_SeedLeavesStopFieldsUnsetUntilNextReport(t *testing.T) {
 // the shape there lands on the outbound pass, heading for ST3, and the hint
 // keeps it there.
 func TestTracker_SeededVehicleOnReturnLegStaysOnIt(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	tracker := newPlacingTracker(t, ix)
 
 	pos := t6.Shape.PointAt(1400)
@@ -137,8 +138,8 @@ func TestTracker_SeededVehicleOnReturnLegStaysOnIt(t *testing.T) {
 }
 
 func TestTracker_StaleVehicleOnReturnLegStaysOnIt(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 
 	cases := []struct {
 		name    string
@@ -168,7 +169,7 @@ func TestTracker_StaleVehicleOnReturnLegStaysOnIt(t *testing.T) {
 }
 
 func TestTracker_NoLocatorLeavesStopFieldsUnset(t *testing.T) {
-	t1 := mustTrip(t, loadFixtureIndex(t), "T1")
+	t1 := ridertest.MustTrip(t, ridertest.LoadFixtureIndex(t), "T1")
 	tracker := NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 
@@ -177,8 +178,8 @@ func TestTracker_NoLocatorLeavesStopFieldsUnset(t *testing.T) {
 }
 
 func TestPostLocation_DriverStopFieldsReachFeed(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	tracker := newPlacingTracker(t, ix)
 	rl := NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)

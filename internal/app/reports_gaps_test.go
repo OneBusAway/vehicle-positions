@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // gapFixtureIndex is the report fixture with route 5, run from frequencies.txt
@@ -59,10 +60,10 @@ func gapFixtureIndexEdited(t *testing.T, edit func(name string, body []byte) []b
 			return edit(name, body)
 		}
 		return body
-	}, fixtureMember{"frequencies.txt", "trip_id,start_time,end_time,headway_secs,exact_times\n" +
+	}, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\n" +
 		"GN,07:00:00,08:00:00,600,0\nGN,19:00:00,20:00:00,600,0\nGN,23:30:00,24:30:00,1800,0\n" +
 		"GT,19:05:00,20:05:00,600,0\nGS,07:00:00,08:00:00,900,0\n"})
-	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
 	return ix
 }
@@ -99,7 +100,7 @@ func gapTrips(t *testing.T, ix *rider.Index, first int64, runs []gapRun) ([]mode
 	trips := make([]model.TripSummary, 0, len(runs))
 	trails := make(map[int64][]model.LocationPoint, len(runs))
 	for i, run := range runs {
-		trip := mustTrip(t, ix, run.tripID)
+		trip := ridertest.MustTrip(t, ix, run.tripID)
 		legs := run.legs(trip)
 		id := first + int64(i)
 		summary := model.TripSummary{

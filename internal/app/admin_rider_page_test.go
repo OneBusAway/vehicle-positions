@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // newRiderPageMux serves the admin UI with source as the rider service,
@@ -356,7 +357,7 @@ func TestRiderPage_DefaultsToEveryRide(t *testing.T) {
 // fixture's T1 leaves at 08:00 and T4 at 10:00, Pacific time; T3 is its
 // overnight loop, at 25:00, which is 01:00 the next morning.
 func TestRiderPage_DriverTripLink(t *testing.T) {
-	ix := loadFixtureIndex(t)
+	ix := ridertest.LoadFixtureIndex(t)
 	pacific := ix.Timezone()
 	now := time.Now()
 	store := &recordingRideLister{rides: []Ride{

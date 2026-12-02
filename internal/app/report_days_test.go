@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // keptDates are the dates the store keeps, oldest first.
@@ -134,7 +135,7 @@ func TestReportsPage_ALateReportLeavesAKeptDay(t *testing.T) {
 	for _, route := range rep.Routes {
 		for _, trip := range route.Trips {
 			if len(trip.Runs) == 0 && notRun == nil {
-				notRun = mustTrip(t, ix, trip.GtfsTripID)
+				notRun = ridertest.MustTrip(t, ix, trip.GtfsTripID)
 			}
 		}
 	}
@@ -194,7 +195,7 @@ func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
 	for _, route := range rep.Routes {
 		for _, trip := range route.Trips {
 			if len(trip.Runs) == 0 && notRun == nil {
-				notRun = mustTrip(t, ix, trip.GtfsTripID)
+				notRun = ridertest.MustTrip(t, ix, trip.GtfsTripID)
 			}
 		}
 	}

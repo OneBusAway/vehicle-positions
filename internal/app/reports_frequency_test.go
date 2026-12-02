@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // demoReportDay is a Wednesday of the demo feed (docs/demo.md), whose three
@@ -84,7 +85,7 @@ func demoDayRuns(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64]
 func TestServiceReporter_DemoDayIsUnchanged(t *testing.T) {
 	zip, err := os.ReadFile("../../demo/gtfs.zip")
 	require.NoError(t, err)
-	ix, err := rider.IndexFromBytes(zip, "demo", catalogNow)
+	ix, err := rider.IndexFromBytes(zip, "demo", ridertest.CatalogNow)
 	require.NoError(t, err)
 	trips, trails := demoDayRuns(t, ix)
 	store := &fakeReportStore{trips: trips, trails: trails}
@@ -166,10 +167,10 @@ func headwayFixtureIndex(t *testing.T) *rider.Index {
 			return append(body, pattern("HW", "06:00:00", "06:05:00", "06:10:00")+"\n"+pattern("HX", "08:00:00", "08:05:00", "08:10:00")+"\n"...)
 		}
 		return body
-	}, fixtureMember{"frequencies.txt", "trip_id,start_time,end_time,headway_secs,exact_times\n" +
+	}, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\n" +
 		"HW,06:00:00,08:00:00,600,0\nHW,19:00:00,21:00:00,900,0\nHW,23:30:00,26:00:00,1800,0\n" +
 		"HX,09:00:00,10:00:00,1200,1\n"})
-	ix, err := rider.IndexFromBytes(zip, "edited", catalogNow)
+	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
 	return ix
 }
@@ -184,7 +185,7 @@ func headwayFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, ma
 	t.Helper()
 	trips, trails := reportFixtureTrips(t, ix)
 	run := func(tripID string, dayStart time.Time, start time.Duration) {
-		trip := mustTrip(t, ix, tripID)
+		trip := ridertest.MustTrip(t, ix, tripID)
 		id := int64(100 + len(trips))
 		legs := straightLegs(start, start+time.Minute, start+4*time.Minute)(trip)
 		trips = append(trips, model.TripSummary{
@@ -321,7 +322,7 @@ func TestRunServiceDate_Frequencies(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := runServiceDate(ix, mustTrip(t, ix, tc.trip), tc.start)
+			got, ok := runServiceDate(ix, ridertest.MustTrip(t, ix, tc.trip), tc.start)
 			assert.Equal(t, tc.wantOK, ok)
 			assert.Equal(t, tc.want, got)
 		})

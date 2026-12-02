@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // mixedFrequencyFixtureIndex is the fixture feed with T1 run every 5 minutes
@@ -21,8 +22,8 @@ import (
 func mixedFrequencyFixtureIndex(t *testing.T) *rider.Index {
 	t.Helper()
 	keep := func(_ string, body []byte) []byte { return body }
-	return fixtureIndexEdited(t, keep, fixtureMember{"frequencies.txt",
-		"trip_id,start_time,end_time,headway_secs,exact_times\n" +
+	return ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\n" +
 			"T1,06:00:00,09:00:00,300,0\n" +
 			"T1,09:00:00,22:00:00,600,1\n"})
 }
@@ -75,7 +76,7 @@ func TestFeed_FrequencyRunCarriesStartTime(t *testing.T) {
 	post := handlePostLocation(store, tracker, rl)
 
 	for vehicleID, tripID := range map[string]string{"bus-1": "T1", "bus-2": "T1", "bus-3": "T3"} {
-		pos := mustTrip(t, ix, tripID).Shape.PointAt(250)
+		pos := ridertest.MustTrip(t, ix, tripID).Shape.PointAt(250)
 		w := postLocationWithClaims(post, model.LocationReport{VehicleID: vehicleID, TripID: tripID, StartDate: "20260902",
 			Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, jwt.MapClaims{"sub": "driver-" + vehicleID})
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -100,7 +101,7 @@ func TestFeed_SeededFrequencyRunGetsStartTimeWithItsNextReport(t *testing.T) {
 	tracker := newPlacingTracker(t, ix)
 	dayStart, err := rider.ServiceDayStart("20260902", ix.Timezone())
 	require.NoError(t, err)
-	pos := mustTrip(t, ix, "T1").Shape.PointAt(250)
+	pos := ridertest.MustTrip(t, ix, "T1").Shape.PointAt(250)
 	loc := &model.LocationReport{VehicleID: "bus-1", TripID: "T1", StartDate: "20260902",
 		Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}
 

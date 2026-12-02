@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // routeRunsOf is the cards of a route's day with frequent service.
@@ -499,7 +500,7 @@ func TestRouteGaps_RunsAddUpToTheDirection(t *testing.T) {
 // untimedST1 is the gap fixture's trip id with ST1 no timepoint.
 func untimedST1(t *testing.T, ix *rider.Index, id string) *rider.TripInfo {
 	t.Helper()
-	trip := *mustTrip(t, ix, id)
+	trip := *ridertest.MustTrip(t, ix, id)
 	trip.StopTimes = slices.Clone(trip.StopTimes)
 	trip.StopTimes[0].Timepoint = false
 	return &trip

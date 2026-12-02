@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -255,7 +256,7 @@ func TestNewGTFSRuntime_IndexFollowsScheduleLate(t *testing.T) {
 // so it parses but has no trip a driver could pick.
 func zipWithoutStopTimes(t *testing.T) []byte {
 	t.Helper()
-	return fixtureZipEdited(t, func(name string, body []byte) []byte {
+	return ridertest.FixtureZipEdited(t, func(name string, body []byte) []byte {
 		if name == "stop_times.txt" {
 			return []byte("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
 		}

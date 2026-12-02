@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 func TestTracker_Update(t *testing.T) {
@@ -344,11 +345,11 @@ func TestTracker_ActiveVehicles_ReturnsDeepCopies(t *testing.T) {
 // reads each vehicle's place from these copies, and a copy changed must not
 // move the vehicle's next projection hint.
 func TestTracker_ActiveVehicles_CopiesThePlaceAlongTheShape(t *testing.T) {
-	ix := plainFixtureIndex(t)
+	ix := ridertest.PlainFixtureIndex(t)
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	tracker.SetTripLocator(newTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))
-	pos := alongT1(300, 0)
+	pos := ridertest.AlongT1(300, 0)
 	require.True(t, tracker.UpdateAuthorized(&model.LocationReport{VehicleID: "bus-1", TripID: "T1", Latitude: pos.Lat, Longitude: pos.Lon, Timestamp: time.Now().Unix()}, time.Time{}))
 
 	active := tracker.ActiveVehicles()

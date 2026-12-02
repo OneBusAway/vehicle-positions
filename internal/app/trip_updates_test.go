@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // fetchFeed serves path from handler in protobuf and returns the feed.
@@ -62,8 +63,8 @@ func positionsOf(t *testing.T, tracker *Tracker) map[string]*gtfsrt.VehiclePosit
 // the trip and the vehicle is what the positions feed says, since that is how
 // the Java OneBusAway server pairs the two (E047).
 func TestTripUpdates_MeasuredDelay(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
 
@@ -192,15 +193,15 @@ func TestBuildTripUpdates_Excluded(t *testing.T) {
 // each sent as a report through the accepted-report path. Every one is in the
 // positions feed and none is in the trip updates feed.
 func TestTripUpdates_ExcludedThroughTheTracker(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	headwayIx := frequencyFixtureIndex(t)
 	untimedIx := untimedFixtureIndex(t)
 
 	routeOnly := deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30))
 	routeOnly.TripID, routeOnly.RouteID = "", "R1"
-	headwayPos := mustTrip(t, headwayIx, "T1").Shape.PointAt(750.5)
+	headwayPos := ridertest.MustTrip(t, headwayIx, "T1").Shape.PointAt(750.5)
 
 	tests := []struct {
 		name string
@@ -217,7 +218,7 @@ func TestTripUpdates_ExcludedThroughTheTracker(t *testing.T) {
 		// Just past ST1, which TE leaves at 12:00, where an untimed ST2 at
 		// midnight would put the vehicle under an hour late.
 		{"a stop with no time and no timed stop after it", untimedIx,
-			deviationReport(mustTrip(t, untimedIx, "TE"), "bus-1", deviationServiceDate, 40, clock(day, 12, 0, 30))},
+			deviationReport(ridertest.MustTrip(t, untimedIx, "TE"), "bus-1", deviationServiceDate, 40, clock(day, 12, 0, 30))},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -240,8 +241,8 @@ func TestTripUpdates_ExcludedThroughTheTracker(t *testing.T) {
 // trip is in the positions feed and never in the trip updates feed, served
 // from the production mux.
 func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
-	ix := loadFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	ix := ridertest.LoadFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	now := time.Now()
 	startDate := ix.ServiceDate(now)
 
@@ -282,7 +283,7 @@ func TestTripUpdates_TimestampCappedLikeThePositionsFeed(t *testing.T) {
 	ix, startDate := nowFixtureIndex(t, time.Now())
 	tracker := newPlacingTracker(t, ix)
 	ahead := time.Now().Add(4 * time.Minute)
-	require.True(t, tracker.UpdateAuthorized(deviationReport(mustTrip(t, ix, "TB"), "bus-1", startDate, 100, ahead), time.Now()))
+	require.True(t, tracker.UpdateAuthorized(deviationReport(ridertest.MustTrip(t, ix, "TB"), "bus-1", startDate, 100, ahead), time.Now()))
 
 	before := uint64(time.Now().Unix())
 	feed := fetchFeed(t, handleGetTripUpdates(tracker), "/gtfs-rt/trip-updates")
@@ -302,8 +303,8 @@ func TestTripUpdates_TimestampCappedLikeThePositionsFeed(t *testing.T) {
 // the staleness threshold leaves the trip updates feed, as it leaves the
 // positions feed, though its last delay was known.
 func TestTripUpdates_StaleVehicleDropsOut(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
 	require.True(t, tracker.UpdateAuthorized(deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30)), time.Now()))
@@ -320,8 +321,8 @@ func TestTripUpdates_StaleVehicleDropsOut(t *testing.T) {
 // TestTripUpdates_JSONMatchesProtobuf: ?format=json is the same feed as the
 // protobuf, protojson-encoded, as on the positions feed.
 func TestTripUpdates_JSONMatchesProtobuf(t *testing.T) {
-	ix := locatorFixtureIndex(t)
-	t6 := mustTrip(t, ix, "T6")
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
 	require.True(t, tracker.UpdateAuthorized(deviationReport(t6, "bus-1", deviationServiceDate, 750.5, clock(day, 12, 13, 30)), time.Now()))
@@ -354,7 +355,7 @@ func TestTripUpdates_ThroughThePostedReport(t *testing.T) {
 	require.NoError(t, err)
 	// TB left ST1 two to three minutes ago, and is timetabled to be 100 m on
 	// a minute after that.
-	pos := mustTrip(t, ix, "TB").Shape.PointAt(100)
+	pos := ridertest.MustTrip(t, ix, "TB").Shape.PointAt(100)
 
 	tests := []struct {
 		name      string
@@ -397,7 +398,7 @@ func TestTripUpdates_ThroughThePostedReport(t *testing.T) {
 // A delay alone there would have nothing to be added to (E046).
 func TestTripUpdates_UntimedStop(t *testing.T) {
 	ix := untimedFixtureIndex(t)
-	tb := mustTrip(t, ix, "TB")
+	tb := ridertest.MustTrip(t, ix, "TB")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
 
@@ -441,7 +442,7 @@ func TestTripUpdates_UntimedStop(t *testing.T) {
 // its departure.
 func TestTripUpdates_ArrivalTimeAtAStopWithADwell(t *testing.T) {
 	ix := dwellFixtureIndex(t)
-	t7 := mustTrip(t, ix, "T7")
+	t7 := ridertest.MustTrip(t, ix, "T7")
 	day := deviationDayStart(t, ix)
 	tracker := newPlacingTracker(t, ix)
 
@@ -469,7 +470,7 @@ func untimedFixtureIndex(t *testing.T) *rider.Index {
 	appendLines := func(body []byte, lines ...string) []byte {
 		return []byte(string(body) + strings.Join(lines, "\n") + "\n")
 	}
-	return fixtureIndexEdited(t, func(name string, body []byte) []byte {
+	return ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		switch name {
 		case "trips.txt":
 			return appendLines(body, "R1,WEEKDAY,TB,S1,North,0", "R1,WEEKDAY,TE,S1,North,0", "R1,WEEKDAY,TZ,S1,North,0")
@@ -498,7 +499,7 @@ func untimedFixtureIndex(t *testing.T) *rider.Index {
 // maxScheduleDeviation. It returns the feed and the start_date of TB's run.
 func nowFixture(t *testing.T, now time.Time) ([]byte, string) {
 	t.Helper()
-	ix := loadFixtureIndex(t)
+	ix := ridertest.LoadFixtureIndex(t)
 	startDate := ix.ServiceDate(now)
 	dayStart, err := rider.ServiceDayStart(startDate, ix.Timezone())
 	require.NoError(t, err)
@@ -507,7 +508,7 @@ func nowFixture(t *testing.T, now time.Time) ([]byte, string) {
 	appendLines := func(body []byte, lines ...string) []byte {
 		return []byte(string(body) + strings.Join(lines, "\n") + "\n")
 	}
-	feed := fixtureZipEdited(t, func(name string, body []byte) []byte {
+	feed := ridertest.FixtureZipEdited(t, func(name string, body []byte) []byte {
 		switch name {
 		case "calendar.txt":
 			return appendLines(body, "DAILY,1,1,1,1,1,1,1,20260101,20351231")

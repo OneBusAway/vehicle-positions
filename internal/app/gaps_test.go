@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // gapLines are the gaps at the stops of one direction's trips worked out from
@@ -55,7 +56,7 @@ func byGTFSTrip(runs []model.TripSummary, trails map[int64][]model.LocationPoint
 // after leaving it.
 func TestDirectionStops_Gaps(t *testing.T) {
 	ix := gapFixtureIndex(t)
-	gn := mustTrip(t, ix, "GN")
+	gn := ridertest.MustTrip(t, ix, "GN")
 	run := func(name string, leave, leaveST2 time.Duration) gapRun {
 		return gapRun{name: name, tripID: "GN", legs: north(leave, leaveST2)}
 	}
@@ -169,7 +170,7 @@ func TestDirectionStops_Gaps(t *testing.T) {
 // to D.
 func TestDirectionStops_ForgottenTrip(t *testing.T) {
 	ix := gapFixtureIndex(t)
-	gn := mustTrip(t, ix, "GN")
+	gn := ridertest.MustTrip(t, ix, "GN")
 	evening := []gapRun{
 		{name: "P", tripID: "GN", legs: north(hms(18, 59, 0), hms(19, 4, 54))},
 		{name: "C", tripID: "GN", legs: north(hms(19, 0, 0), hms(19, 5, 54))},
@@ -226,7 +227,7 @@ func TestDirectionStops_PatternsShareAStop(t *testing.T) {
 		{name: "R", tripID: "GN", legs: north(hms(19, 10, 0), hms(19, 15, 0))},
 	})
 	assert.Equal(t, []string{"ST1 19:06:06 6m0s of 5m0s", "ST1 19:10:06 4m0s of 5m0s", "ST2 19:15:06 10m0s of 10m0s"},
-		gapLines(t, []*rider.TripInfo{mustTrip(t, ix, "GN"), mustTrip(t, ix, "GT")}, runs, trails))
+		gapLines(t, []*rider.TripInfo{ridertest.MustTrip(t, ix, "GN"), ridertest.MustTrip(t, ix, "GT")}, runs, trails))
 }
 
 // TestDirectionStops_MeasuredStops: where the feed marks timepoints only
@@ -240,20 +241,20 @@ func TestDirectionStops_MeasuredStops(t *testing.T) {
 		{name: "C", tripID: "GN", legs: north(hms(7, 20, 0), hms(7, 25, 0))},
 	})
 
-	timepoints := *mustTrip(t, ix, "GN")
+	timepoints := *ridertest.MustTrip(t, ix, "GN")
 	timepoints.StopTimes = slices.Clone(timepoints.StopTimes)
 	timepoints.StopTimes[1].Timepoint = false
 	assert.Equal(t, []string{"ST1 07:10:06 10m0s of 10m0s", "ST1 07:20:06 10m0s of 10m0s"},
 		gapLines(t, []*rider.TripInfo{&timepoints}, runs, trails), "ST2 is not a timepoint and ST3 is the last stop")
 	assert.Equal(t, []string{"ST1 07:10:06 10m0s of 10m0s", "ST1 07:20:06 10m0s of 10m0s"},
-		gapLines(t, []*rider.TripInfo{&timepoints, mustTrip(t, ix, "GT")}, runs, trails),
+		gapLines(t, []*rider.TripInfo{&timepoints, ridertest.MustTrip(t, ix, "GT")}, runs, trails),
 		"GT judges ST2, but as its last stop, which is not measured")
 
-	drawn := *mustTrip(t, ix, "GN")
+	drawn := *ridertest.MustTrip(t, ix, "GN")
 	drawn.ID, drawn.ShapeFromStops = "GN-drawn", true
 	runs[1].GtfsTripID = drawn.ID
 	assert.Equal(t, []string{"ST1 07:20:06 unknown", "ST2 07:25:06 unknown"},
-		gapLines(t, []*rider.TripInfo{mustTrip(t, ix, "GN"), &drawn}, runs, trails), "B ran the trip drawn through its stops")
+		gapLines(t, []*rider.TripInfo{ridertest.MustTrip(t, ix, "GN"), &drawn}, runs, trails), "B ran the trip drawn through its stops")
 }
 
 // TestRouteGaps_HoursInOrder: a direction's hours come out in order however
@@ -264,7 +265,7 @@ func TestRouteGaps_HoursInOrder(t *testing.T) {
 	runs, trails := gapTrips(t, ix, 1, gapDayRuns)
 	byTrip, trailsByTrip := byGTFSTrip(runs, trails)
 	for range 20 {
-		gaps := routeGaps(rep, []*rider.TripInfo{mustTrip(t, ix, "GN")}, reportDayStart, byTrip, trailsByTrip, testReportSettings)
+		gaps := routeGaps(rep, []*rider.TripInfo{ridertest.MustTrip(t, ix, "GN")}, reportDayStart, byTrip, trailsByTrip, testReportSettings)
 		require.Len(t, gaps, 1)
 		hours := make([]int, 0, len(gaps[0].hours))
 		for _, h := range gaps[0].hours {
@@ -276,9 +277,9 @@ func TestRouteGaps_HoursInOrder(t *testing.T) {
 
 func TestStopKeys(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	assert.Equal(t, []stopKey{{"LP1", 0}, {"LP2", 0}, {"LP3", 0}, {"LP1", 1}}, stopKeys(mustTrip(t, ix, "T3").StopTimes),
+	assert.Equal(t, []stopKey{{"LP1", 0}, {"LP2", 0}, {"LP3", 0}, {"LP1", 1}}, stopKeys(ridertest.MustTrip(t, ix, "T3").StopTimes),
 		"the loop's last stop is its first visited again")
-	assert.Equal(t, []stopKey{{"ST1", 0}, {"ST2", 0}, {"ST3", 0}}, stopKeys(mustTrip(t, ix, "T1").StopTimes))
+	assert.Equal(t, []stopKey{{"ST1", 0}, {"ST2", 0}, {"ST3", 0}}, stopKeys(ridertest.MustTrip(t, ix, "T1").StopTimes))
 }
 
 func TestRunPassing(t *testing.T) {
@@ -440,17 +441,17 @@ func TestRouteGaps_Directions(t *testing.T) {
 	ix := gapFixtureIndex(t)
 	rep := &serviceReport{Date: "2026-09-02", location: ix.Timezone()}
 	headsign := func(id, sign string, direction int) *rider.TripInfo {
-		trip := *mustTrip(t, ix, "GN")
+		trip := *ridertest.MustTrip(t, ix, "GN")
 		trip.ID, trip.Headsign, trip.DirectionID = id, sign, direction
 		return &trip
 	}
 	trips := []*rider.TripInfo{
-		mustTrip(t, ix, "GS"),
+		ridertest.MustTrip(t, ix, "GS"),
 		headsign("GD", "Downtown", -1),
-		mustTrip(t, ix, "GN"),
+		ridertest.MustTrip(t, ix, "GN"),
 		headsign("GV", "Northgate", 0),
 		headsign("GA", "Airport", -1),
-		mustTrip(t, ix, "GX"),
+		ridertest.MustTrip(t, ix, "GX"),
 	}
 	none := `"gaps_judged":0,"bunched":0,"long_gaps":0,"unknown":0,"extra_wait_s":null,"scheduled_gap_s":null`
 	// The directions are grouped in a map, so the order is worked out many
@@ -470,7 +471,7 @@ func TestRouteGaps_Directions(t *testing.T) {
 		}
 	}
 
-	assert.Empty(t, routeGaps(rep, []*rider.TripInfo{mustTrip(t, ix, "GX")}, reportDayStart, nil, nil, testReportSettings),
+	assert.Empty(t, routeGaps(rep, []*rider.TripInfo{ridertest.MustTrip(t, ix, "GX")}, reportDayStart, nil, nil, testReportSettings),
 		"a route run only by a timetable less often than every 12 minutes")
 }
 
@@ -483,7 +484,7 @@ func TestDirectionStops_Timetable(t *testing.T) {
 	ix := timetableFixtureIndex(t)
 	route6 := make([]*rider.TripInfo, 0, 7)
 	for _, id := range []string{"6A", "6B", "6C", "6D", "6E", "6F", "6G"} {
-		route6 = append(route6, mustTrip(t, ix, id))
+		route6 = append(route6, ridertest.MustTrip(t, ix, id))
 	}
 	run := func(tripID string, leave time.Duration) gapRun {
 		return gapRun{name: tripID, tripID: tripID, legs: north(leave, leave+5*time.Minute)}
@@ -535,7 +536,7 @@ func TestDirectionStops_Timetable(t *testing.T) {
 // alone is due.
 func TestDirectionStops_MixedGroup(t *testing.T) {
 	ix := timetableFixtureIndex(t)
-	route7 := []*rider.TripInfo{mustTrip(t, ix, "7F"), mustTrip(t, ix, "7B"), mustTrip(t, ix, "7C"), mustTrip(t, ix, "7D")}
+	route7 := []*rider.TripInfo{ridertest.MustTrip(t, ix, "7F"), ridertest.MustTrip(t, ix, "7B"), ridertest.MustTrip(t, ix, "7C"), ridertest.MustTrip(t, ix, "7D")}
 	runs, trails := gapTrips(t, ix, 1, slices.DeleteFunc(slices.Clone(timetableDayRuns), func(run gapRun) bool { return run.tripID[0] == '6' }))
 	assert.Equal(t, []string{
 		"ST1 08:05:06 5m0s of 6m40s", "ST1 08:16:06 11m0s of 6m40s", "ST1 08:20:06 4m0s of 6m40s", "ST1 08:25:06 5m0s of 6m40s", "ST1 08:40:06 15m0s of 20m0s",
@@ -550,10 +551,10 @@ func TestRouteGaps_FrequentTimetable(t *testing.T) {
 	ix := timetableFixtureIndex(t)
 	rep := &serviceReport{Date: "2026-09-02", location: ix.Timezone()}
 	none := `"gaps_judged":0,"bunched":0,"long_gaps":0,"unknown":0,"extra_wait_s":null,"scheduled_gap_s":null`
-	gaps := routeGaps(rep, []*rider.TripInfo{mustTrip(t, ix, "6E"), mustTrip(t, ix, "6F")}, reportDayStart, nil, nil, testReportSettings)
+	gaps := routeGaps(rep, []*rider.TripInfo{ridertest.MustTrip(t, ix, "6E"), ridertest.MustTrip(t, ix, "6F")}, reportDayStart, nil, nil, testReportSettings)
 	encoded, err := json.Marshal(gaps)
 	require.NoError(t, err)
 	assert.JSONEq(t, `[{"direction_id":0,"headsign":"North",`+none+`}]`, string(encoded), "07:30 and 07:42")
-	assert.Empty(t, routeGaps(rep, []*rider.TripInfo{mustTrip(t, ix, "6F"), mustTrip(t, ix, "6G")}, reportDayStart, nil, nil, testReportSettings),
+	assert.Empty(t, routeGaps(rep, []*rider.TripInfo{ridertest.MustTrip(t, ix, "6F"), ridertest.MustTrip(t, ix, "6G")}, reportDayStart, nil, nil, testReportSettings),
 		"07:42 and 07:55")
 }

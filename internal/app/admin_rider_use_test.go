@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // recordingRideDays serves days as the store adds them up and remembers the
@@ -29,7 +31,7 @@ func (f *recordingRideDays) CountRidesByDay(_ context.Context, first, last strin
 // the time.
 func riderUsePage(t *testing.T, days *recordingRideDays, now time.Time) string {
 	t.Helper()
-	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{}, loadFixtureIndex(t))
+	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{}, ridertest.LoadFixtureIndex(t))
 	ui.rideDays = days
 	ui.reports.now = func() time.Time { return now }
 	return riderPageSection(t, getAdminPage(t, mux, "/admin/rider"), "rider-use")

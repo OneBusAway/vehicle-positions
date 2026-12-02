@@ -14,6 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 func TestOverviewHeadline(t *testing.T) {
@@ -101,7 +102,7 @@ func TestStepLine(t *testing.T) {
 // and gone from the tracker, van-9 reporting on a trip with no GTFS trip.
 func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 	t.Helper()
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	quarter := t1.Shape.Length / 4
 	now := reportFixtureNow
 	quietTrip := alertTrip("bus-2", now.Add(-time.Hour))
@@ -278,7 +279,7 @@ func TestNewOverviewView_ManyVehicles(t *testing.T) {
 
 func TestLineStops(t *testing.T) {
 	ix := reportFixtureIndex(t)
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	assert.Equal(t, []string{"0.0", "50.0", "100.0"}, lineStops(t1))
 
 	back := *t1
@@ -429,7 +430,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	ui.reports = r
 	ui.tracker.SetTripLocator(newTripLocator(func() *rider.Index { return ix }, testReportSettings.maxShapeDistance))
 	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
-	t1 := mustTrip(t, ix, "T1")
+	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
 	ui.tracker.MarkTripStarted("bus-1")
 	require.True(t, ui.tracker.UpdateAuthorized(&model.LocationReport{VehicleID: "bus-1", VehicleLabel: "Bus <1>", TripID: "T1", RouteID: "R1", Latitude: mid.Lat, Longitude: mid.Lon, Timestamp: time.Now().Unix()}, time.Now()))
