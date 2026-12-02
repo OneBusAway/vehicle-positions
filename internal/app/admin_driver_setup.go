@@ -203,7 +203,7 @@ func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 		}
 		// The sheet tells its reader to sign in to the app, which a deactivated
 		// user cannot do, nor a viewer, whom the driver API refuses.
-		if !user.Active || !slices.Contains(model.DriverAPIRoles, user.Role) {
+		if !user.Active || !slices.Contains(model.DriverAPIRoles(), user.Role) {
 			http.NotFound(w, r)
 			return
 		}

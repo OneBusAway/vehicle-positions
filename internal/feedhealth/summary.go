@@ -4,8 +4,8 @@ import (
 	"fmt"
 )
 
-// healthSummary is the last hour as the Feed health page's tiles show it.
-type healthSummary struct {
+// HealthSummary is the last hour as the Feed health page's tiles show it.
+type HealthSummary struct {
 	// Vehicles is how many vehicles reported in the last full minute, the
 	// one before the minute in progress, which is still filling up.
 	Vehicles int
@@ -30,9 +30,9 @@ type healthSummary struct {
 }
 
 // NewHealthSummary is snap's last hour as the Feed health page's tiles show it.
-func NewHealthSummary(snap FeedHealthResponse) healthSummary {
+func NewHealthSummary(snap FeedHealthResponse) HealthSummary {
 	p := snap.LastHour
-	s := healthSummary{
+	s := HealthSummary{
 		ReportsAccepted: p.Reports.Accepted,
 		PerMinute:       "None in the last hour",
 		ReportsRejected: p.Reports.Rejected(),

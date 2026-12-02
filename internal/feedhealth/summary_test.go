@@ -59,7 +59,7 @@ func TestNewHealthSummary(t *testing.T) {
 			{Minute: at(2), Feed: FeedOutcomes{Refused: 5}, Vehicles: 2},
 		},
 	})
-	assert.Equal(t, healthSummary{
+	assert.Equal(t, HealthSummary{
 		Vehicles:        8,
 		VehiclesNote:    "Last full minute, at 09:16 UTC",
 		ReportsAccepted: 1490,

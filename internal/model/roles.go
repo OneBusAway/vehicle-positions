@@ -15,16 +15,24 @@ const (
 	RoleRider  = "rider"
 )
 
-// StaffRoles are the roles a member of staff may hold: the ones the user form
+// staffRoles are the roles a member of staff may hold: the ones the user form
 // offers, and the ones the staff API admits. A rider is deliberately not one
 // of them — a rider token is signed with the same secret and would otherwise
 // validate on staff routes.
-var StaffRoles = []string{RoleDriver, RoleAdmin, RoleViewer}
+var staffRoles = []string{RoleDriver, RoleAdmin, RoleViewer}
 
-// DriverAPIRoles are the staff roles the driver API admits: the drivers it is
+// driverAPIRoles are the staff roles the driver API admits: the drivers it is
 // for, and admins, as it always has. A viewer can sign in to the admin but
 // must not start a trip or report a position, so it is refused at the door.
-var DriverAPIRoles = []string{RoleDriver, RoleAdmin}
+var driverAPIRoles = []string{RoleDriver, RoleAdmin}
+
+// StaffRoles returns the roles a member of staff may hold (staffRoles). It
+// returns a copy, so no caller can change who the staff API admits.
+func StaffRoles() []string { return slices.Clone(staffRoles) }
+
+// DriverAPIRoles returns the roles the driver API admits (driverAPIRoles). It
+// returns a copy, so no caller can change who the driver API admits.
+func DriverAPIRoles() []string { return slices.Clone(driverAPIRoles) }
 
 // AdminGateAllows is the one rule requireAdmin and requireAdminPage share: an
 // admin may do anything, and a viewer may only read. GET and HEAD are the
@@ -45,7 +53,7 @@ func AdminGateAllows(role, method string) bool {
 // Anything else (including empty) is rejected server-side even though the
 // <select> only ever submits one of these values, since form submissions
 // aren't trustworthy.
-func ValidUserRole(role string) bool { return slices.Contains(StaffRoles, role) }
+func ValidUserRole(role string) bool { return slices.Contains(staffRoles, role) }
 
 // ValidUserRoleFilter reports whether role is a usable role *filter* value:
 // either empty, meaning "all roles", or a role a user may actually hold. It

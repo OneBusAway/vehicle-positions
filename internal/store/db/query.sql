@@ -346,14 +346,14 @@ WHERE t.id = $1;
 -- the second the trip ended in may be from after the end, so it counts only if
 -- it was received before the end. A backlog point, one
 -- received more than five minutes after the phone recorded it
--- (maxTimestampSkew: a live report that late is refused, so only
+-- (model.MaxTimestampSkew: a live report that late is refused, so only
 -- POST /api/v1/locations/history stores one), is placed only by when it was
 -- recorded, so a dead zone uploaded later, even during the next trip, lands in
 -- the trail where it was driven and in no other. The start is floored
 -- because timestamp is whole seconds and a fix from the trip's first second
 -- must still count. The upper bound is five minutes past the second the trip
 -- ended in, or now for a trip still running: a report dated more than
--- maxTimestampSkew ahead of the server's clock is refused, and received_at is
+-- model.MaxTimestampSkew ahead of the server's clock is refused, and received_at is
 -- stamped after that check, so a live point received by the end is dated no
 -- later unless the database's clock runs behind the server's, and a fix dated
 -- later was not driven on this trip either way. Both bounds stand outside the

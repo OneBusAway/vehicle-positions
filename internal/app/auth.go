@@ -434,13 +434,13 @@ func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChe
 // checker is consulted for every validated token so a logged-out one is
 // rejected for the rest of its lifetime.
 func requireAuth(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, true, false, model.StaffRoles...)
+	return requireRoles(secret, checker, true, false, model.StaffRoles()...)
 }
 
 // requireDriverAPI is requireAuth for the driver app's own routes, which a
 // viewer is refused with the 403 a rider token gets.
 func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, true, false, model.DriverAPIRoles...)
+	return requireRoles(secret, checker, true, false, model.DriverAPIRoles()...)
 }
 
 // requireDriverReports is requireDriverAPI for the routes a driver's reports
@@ -448,7 +448,7 @@ func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) ht
 // so that the apps keep them (httpx.WriteReportFailure). Any other route's 503 would
 // mean something else to the apps: the schedule's says the server has none.
 func requireDriverReports(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
-	return requireRoles(secret, checker, true, true, model.DriverAPIRoles...)
+	return requireRoles(secret, checker, true, true, model.DriverAPIRoles()...)
 }
 
 // requireRoles returns middleware that validates the Bearer JWT and admits
