@@ -143,11 +143,11 @@ class FakeTripStateStore : TripStateStore {
         if (tripState.value?.tripDbId == tripDbId) sentState = tripDbId to count
     }
 
-    /** Keeps the end under the trip's own driver, as [DataStoreTripStateStore] does. */
+    /** Keeps the end under the trip's own driver and server, as [DataStoreTripStateStore] does. */
     override suspend fun endActiveTripLocally(signedInDriverId: String?) {
         tripState.value?.let { trip ->
             if (unconfirmedEndsState.value.none { it.tripDbId == trip.tripDbId }) {
-                unconfirmedEndsState.value += UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId)
+                unconfirmedEndsState.value += UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId, serverUrl = trip.serverUrl)
             }
         }
         tripState.value = null
