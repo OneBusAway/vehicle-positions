@@ -81,9 +81,9 @@ func TestRiderConfigFromEnv_RejectsNonPositiveValues(t *testing.T) {
 }
 
 func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
-	store := newFakeRiderStore()
-	r, _, _ := store.RegisterRider(context.Background(), "inst", "ios", "x", "1")
-	require.NoError(t, store.StartRide(context.Background(), &Ride{ID: "stale", RiderID: r.ID, TripID: "T1", StartDate: "20260902"}))
+	st := newFakeRiderStore()
+	r, _, _ := st.RegisterRider(context.Background(), "inst", "ios", "x", "1")
+	require.NoError(t, st.StartRide(context.Background(), &Ride{ID: "stale", RiderID: r.ID, TripID: "T1", StartDate: "20260902"}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -93,11 +93,11 @@ func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
 
 	cfg := riderConfig{Enabled: true, GTFSRefresh: time.Hour, TrustedPoll: time.Hour,
 		TrustedMaxAge: 5 * time.Minute, JWTTTL: time.Hour, PointRetention: time.Hour, Thresholds: rider.DefaultThresholds()}
-	rt, err := newRiderRuntime(ctx, cfg, gt.Index, store, testSecret, false, nil)
+	rt, err := newRiderRuntime(ctx, cfg, gt.Index, st, testSecret, false, nil)
 	require.NoError(t, err)
 	defer rt.Stop()
-	assert.Equal(t, "ended", store.rides["stale"].Status)
-	assert.Equal(t, "server_restart", store.rides["stale"].EndReason)
+	assert.Equal(t, "ended", st.rides["stale"].Status)
+	assert.Equal(t, "server_restart", st.rides["stale"].EndReason)
 	assert.Same(t, gt.Index(), rt.svc.index(), "rider mode serves the shared index")
 	assert.False(t, rt.trusted.Configured())
 }

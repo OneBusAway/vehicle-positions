@@ -47,12 +47,12 @@ func countRefreshRows(t *testing.T, store *Store, tokenHash string) int {
 
 // newStoredRefreshToken creates a token for userID and returns the plaintext
 // alongside its hash.
-func newStoredRefreshToken(t *testing.T, store *Store, userID int64, expiresAt time.Time) (string, string) {
+func newStoredRefreshToken(t *testing.T, st *Store, userID int64, expiresAt time.Time) (string, string) {
 	t.Helper()
 	token, err := newRefreshTokenValue()
 	require.NoError(t, err)
 	hash := hashRefreshToken(token)
-	_, err = store.CreateRefreshToken(context.Background(), hash, checkedUser(t, store, userID), expiresAt)
+	_, err = st.CreateRefreshToken(context.Background(), hash, checkedUser(t, st, userID), expiresAt)
 	require.NoError(t, err)
 	return token, hash
 }

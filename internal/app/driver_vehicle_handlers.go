@@ -10,7 +10,7 @@ import (
 // handleListMyVehicles returns the calling driver's assigned, active vehicles.
 // Unlike the admin listing (handleListUserVehicles), the user ID comes from the
 // JWT claims, so any authenticated driver can call it — no admin role required.
-func handleListMyVehicles(store DriverVehicleLister) http.HandlerFunc {
+func handleListMyVehicles(st DriverVehicleLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
@@ -19,7 +19,7 @@ func handleListMyVehicles(store DriverVehicleLister) http.HandlerFunc {
 			return
 		}
 
-		vehicles, err := store.ListActiveVehiclesByUser(r.Context(), userID)
+		vehicles, err := st.ListActiveVehiclesByUser(r.Context(), userID)
 		if err != nil {
 			slog.Error("failed to list driver vehicles", "user_id", userID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})

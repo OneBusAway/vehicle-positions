@@ -31,16 +31,16 @@ type resetAdminStore interface {
 // cannot be renewed; but an access token or admin session cookie already
 // issued keeps working until it expires. Signing everyone out at once takes
 // rotating JWT_SECRET (docs/operator-manual.md, "Deactivate an account").
-func resetAdmin(ctx context.Context, store resetAdminStore, email, password string) error {
+func resetAdmin(ctx context.Context, st resetAdminStore, email, password string) error {
 	if !validEmail(email) {
 		return fmt.Errorf("email %q is not valid", email)
 	}
 	if err := validatePassword(password); err != nil {
 		return err
 	}
-	user, err := store.GetUserByEmail(ctx, email)
+	user, err := st.GetUserByEmail(ctx, email)
 	if errors.Is(err, ErrUserNotFound) {
-		if _, err := store.CreateUser(ctx, "Administrator", email, password, model.RoleAdmin); err != nil {
+		if _, err := st.CreateUser(ctx, "Administrator", email, password, model.RoleAdmin); err != nil {
 			return fmt.Errorf("create admin: %w", err)
 		}
 		slog.Info("reset-admin: created admin account", "email", email)
@@ -51,16 +51,16 @@ func resetAdmin(ctx context.Context, store resetAdminStore, email, password stri
 	}
 	// The password goes first: each write is its own transaction, and one that
 	// fails after the others would leave an active admin with the old password.
-	if err := store.SetUserPasswordAndRevokeSessions(ctx, user.ID, password); err != nil {
+	if err := st.SetUserPasswordAndRevokeSessions(ctx, user.ID, password); err != nil {
 		return fmt.Errorf("set password for %s: %w", email, err)
 	}
 	if user.Role != model.RoleAdmin {
-		if _, err := store.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleAdmin); err != nil {
+		if _, err := st.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleAdmin); err != nil {
 			return fmt.Errorf("make %s an admin: %w", email, err)
 		}
 	}
 	if !user.Active {
-		if err := store.SetUserActiveAndRevokeSessions(ctx, user.ID, true); err != nil {
+		if err := st.SetUserActiveAndRevokeSessions(ctx, user.ID, true); err != nil {
 			return fmt.Errorf("reactivate %s: %w", email, err)
 		}
 	}

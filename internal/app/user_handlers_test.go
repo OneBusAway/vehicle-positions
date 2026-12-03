@@ -1103,26 +1103,26 @@ func TestHandleUpdateUser_PasswordResetUnknownUserIs404(t *testing.T) {
 // --- Update User: active field ---
 
 func TestHandleUpdateUser_ActiveDeactivate(t *testing.T) {
-	store := &mockUserUpdater{
+	st := &mockUserUpdater{
 		user:        &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
 		getUserResp: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
 	}
-	rr := putUser(t, store, 1, `{"name":"N","email":"n@test.com","role":"driver","active":false}`)
+	rr := putUser(t, st, 1, `{"name":"N","email":"n@test.com","role":"driver","active":false}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.Equal(t, false, store.activeUpdates[1])
+	assert.Equal(t, false, st.activeUpdates[1])
 	var resp UserResponse
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
 	assert.False(t, resp.Active)
 }
 
 func TestHandleUpdateUser_ActiveReactivate(t *testing.T) {
-	store := &mockUserUpdater{
+	st := &mockUserUpdater{
 		user:        &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: false},
 		getUserResp: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: false},
 	}
-	rr := putUser(t, store, 1, `{"name":"N","email":"n@test.com","role":"driver","active":true}`)
+	rr := putUser(t, st, 1, `{"name":"N","email":"n@test.com","role":"driver","active":true}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.Equal(t, true, store.activeUpdates[1])
+	assert.Equal(t, true, st.activeUpdates[1])
 	var resp UserResponse
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
 	assert.True(t, resp.Active)
@@ -1150,22 +1150,22 @@ func TestHandleUpdateUser_ActiveErrorIs500(t *testing.T) {
 }
 
 func TestHandleUpdateUser_ActiveUnknownUserIs404(t *testing.T) {
-	store := &mockUserUpdater{user: newSampleUser(), activeErr: ErrUserNotFound}
+	st := &mockUserUpdater{user: newSampleUser(), activeErr: ErrUserNotFound}
 	// getUserResp must still succeed for the guard check to reach the store call.
-	store.getUserResp = &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true}
-	store.countAdmins = 2
-	rr := putUser(t, store, 1, `{"name":"Alice","email":"alice@example.com","role":"admin","active":false}`)
+	st.getUserResp = &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true}
+	st.countAdmins = 2
+	rr := putUser(t, st, 1, `{"name":"Alice","email":"alice@example.com","role":"admin","active":false}`)
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 	assert.Equal(t, "user not found", decodeErrorResponse(t, rr))
 }
 
 func TestHandleUpdateUser_ActiveWithPasswordOrdering(t *testing.T) {
-	store := &mockUserUpdater{user: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}}
+	st := &mockUserUpdater{user: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}}
 	// Guard: target is a driver, so the admin-count branch is skipped.
-	store.getUserResp = &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}
-	rr := putUser(t, store, 1, `{"name":"N","email":"n@test.com","role":"driver","password":"newlongpassword","active":false}`)
+	st.getUserResp = &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}
+	rr := putUser(t, st, 1, `{"name":"N","email":"n@test.com","role":"driver","password":"newlongpassword","active":false}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	assert.Equal(t, []string{"getUser", "profile", "password", "active"}, store.calls, "getUser -> profile -> password -> active ordering")
+	assert.Equal(t, []string{"getUser", "profile", "password", "active"}, st.calls, "getUser -> profile -> password -> active ordering")
 }
 
 // --- Update User: last-admin deactivation guard ---

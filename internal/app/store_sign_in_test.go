@@ -42,12 +42,12 @@ var signInStores = []struct {
 
 // ownPasswordChange is the account with userID changing its password, keeping a
 // sign-in of its own.
-func ownPasswordChange(t *testing.T, store *Store, userID int64) func() error {
+func ownPasswordChange(t *testing.T, st *Store, userID int64) func() error {
 	t.Helper()
-	_, kept := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
-	checked := checkedUser(t, store, userID).PasswordHash
+	_, kept := newStoredRefreshToken(t, st, userID, time.Now().Add(time.Hour))
+	checked := checkedUser(t, st, userID).PasswordHash
 	return func() error {
-		return store.ChangeOwnPassword(context.Background(), passwordChange{
+		return st.ChangeOwnPassword(context.Background(), passwordChange{
 			UserID: userID, CheckedHash: checked, NewPassword: "new password", KeepTokenHash: kept,
 		})
 	}
@@ -294,7 +294,7 @@ func (n *notedSignIns) NoteFailedSignIn(user *model.User, ip, via string) {
 // wrong password, hands out nothing, and is noted as failed. The next one, with
 // the new password, signs in, and its token is good at once.
 func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
-	store := newAuditTestStore(t)
+	st := newAuditTestStore(t)
 	ctx := context.Background()
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
@@ -347,19 +347,19 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 	}
 	for _, way := range ways {
 		t.Run(way.name, func(t *testing.T) {
-			clearAuditFixture(t, store)
-			ana, err := store.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", model.RoleAdmin)
+			clearAuditFixture(t, st)
+			ana, err := st.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", model.RoleAdmin)
 			require.NoError(t, err)
 			noter := &notedSignIns{}
-			racing := &changingStore{serverStore: serverStore{store, noter}}
+			racing := &changingStore{serverStore: serverStore{st, noter}}
 			limiter := NewLoginRateLimiter()
 			t.Cleanup(limiter.Stop)
 			h, err := newHandler(racing, tracker, nil, limiter, limiter, nil, testSecret, testTTLs, time.Now(),
 				adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-				alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+				alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 			require.NoError(t, err)
-			racing.meanwhile = ownPasswordChange(t, store, ana.ID)
-			mark := lastAuditID(t, store)
+			racing.meanwhile = ownPasswordChange(t, st, ana.ID)
+			mark := lastAuditID(t, st)
 
 			w := way.send(h, "old password")
 
@@ -367,13 +367,13 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			assert.Contains(t, w.Body.String(), way.refusal)
 			assert.Empty(t, way.credential(t, w))
 			assert.Equal(t, []failedSignIn{{userID: ana.ID, ip: "192.0.2.1", via: way.via}}, noter.noted)
-			rows := auditRowsAfter(t, store, mark)
+			rows := auditRowsAfter(t, st, mark)
 			require.Len(t, rows, 1)
 			assert.Equal(t, audit.AuditPassword, rows[0].Action, "the change, and no sign-in")
 			var kept, seen int
-			require.NoError(t, store.Pool().QueryRow(ctx, "SELECT count(*) FROM refresh_tokens WHERE user_id = $1", ana.ID).Scan(&kept))
+			require.NoError(t, st.Pool().QueryRow(ctx, "SELECT count(*) FROM refresh_tokens WHERE user_id = $1", ana.ID).Scan(&kept))
 			assert.Equal(t, 1, kept, "only the other phone's")
-			require.NoError(t, store.Pool().QueryRow(ctx, "SELECT count(last_seen_at) FROM users WHERE id = $1", ana.ID).Scan(&seen))
+			require.NoError(t, st.Pool().QueryRow(ctx, "SELECT count(last_seen_at) FROM users WHERE id = $1", ana.ID).Scan(&seen))
 			assert.Zero(t, seen, "not a sign-in")
 
 			racing.meanwhile = nil

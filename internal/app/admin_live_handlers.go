@@ -229,7 +229,7 @@ func handleListTrips(store model.TripLister) http.HandlerFunc {
 // that only need trip metadata do not pay for up to 10k location points. A
 // non-numeric or unknown {id} both produce 404, since neither identifies a
 // real trip.
-func handleGetTrip(store TripSummaryGetter) http.HandlerFunc {
+func handleGetTrip(st TripSummaryGetter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
@@ -237,7 +237,7 @@ func handleGetTrip(store TripSummaryGetter) http.HandlerFunc {
 			return
 		}
 
-		trip, err := store.GetTripSummary(r.Context(), id)
+		trip, err := st.GetTripSummary(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
@@ -264,7 +264,7 @@ func handleGetTrip(store TripSummaryGetter) http.HandlerFunc {
 // 409 rather than a 404, so a client can tell "already done" from "wrong id".
 // An ended trip's vehicle leaves the feed now rather than when its last
 // report goes stale.
-func handleAdminEndTrip(store TripByIDEnder, tracker *tracking.Tracker) http.HandlerFunc {
+func handleAdminEndTrip(st TripByIDEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {
@@ -273,7 +273,7 @@ func handleAdminEndTrip(store TripByIDEnder, tracker *tracking.Tracker) http.Han
 		}
 
 		sub := adminSub(r)
-		trip, err := store.EndTripByID(r.Context(), id)
+		trip, err := st.EndTripByID(r.Context(), id)
 		if err != nil {
 			switch {
 			case errors.Is(err, ErrTripNotFound):
@@ -307,7 +307,7 @@ func adminSub(r *http.Request) string {
 // handleTripLocations returns a single trip's summary joined with its
 // location trail, for the admin trip detail/map view. A non-numeric or
 // unknown {id} both produce 404, since neither identifies a real trip.
-func handleTripLocations(store TripTrailStore) http.HandlerFunc {
+func handleTripLocations(st TripTrailStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
@@ -315,7 +315,7 @@ func handleTripLocations(store TripTrailStore) http.HandlerFunc {
 			return
 		}
 
-		trip, err := store.GetTripSummary(r.Context(), id)
+		trip, err := st.GetTripSummary(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
@@ -332,7 +332,7 @@ func handleTripLocations(store TripTrailStore) http.HandlerFunc {
 			return
 		}
 
-		points, err := store.ListTripLocations(r.Context(), id)
+		points, err := st.ListTripLocations(r.Context(), id)
 		if err != nil {
 			slog.Error("failed to list trip locations", "trip_id", id, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})

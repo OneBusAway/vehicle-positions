@@ -227,8 +227,8 @@ func TestAdminSidebar_LinksToAPIKeys(t *testing.T) {
 // a cookie or a log, and not on the list page afterwards.
 // Not safe for t.Parallel(); uses global logger.
 func TestAPIKeyCreate_ShowsKeyOnce(t *testing.T) {
-	store := &fakeAPIKeyManager{}
-	mux := newAPIKeysMux(t, store)
+	st := &fakeAPIKeyManager{}
+	mux := newAPIKeysMux(t, st)
 	logs := captureLogs(t)
 
 	w := postAdminForm(t, mux, "/admin/api-keys", url.Values{"name": {"OneBusAway"}}.Encode())
@@ -239,10 +239,10 @@ func TestAPIKeyCreate_ShowsKeyOnce(t *testing.T) {
 	require.Len(t, found, 1, "the page must show the new key, and show it in one place")
 	rawKey := found[0]
 
-	require.Len(t, store.keys, 1)
-	assert.Equal(t, "OneBusAway", store.keys[0].Name)
-	assert.Equal(t, hashAPIKey(rawKey), store.keys[0].KeyHash, "the key on the page must be the one whose hash was stored")
-	assert.NotContains(t, body, store.keys[0].KeyHash)
+	require.Len(t, st.keys, 1)
+	assert.Equal(t, "OneBusAway", st.keys[0].Name)
+	assert.Equal(t, hashAPIKey(rawKey), st.keys[0].KeyHash, "the key on the page must be the one whose hash was stored")
+	assert.NotContains(t, body, st.keys[0].KeyHash)
 
 	assert.Contains(t, body, `<h2 class="h1">1 key is active</h2>`, "the headline counts the key just made")
 	assert.Contains(t, body, `<tr class="tone-in">`, "the new key's row is marked")

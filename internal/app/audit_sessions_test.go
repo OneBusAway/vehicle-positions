@@ -399,11 +399,11 @@ func TestStore_AuditLog_RenewalRecordsNothing(t *testing.T) {
 // database: an admin, a viewer and a driver sign in and out every way they
 // can, and the log has a row for each time the first two did.
 func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
-	store := newAuditTestStore(t)
+	st := newAuditTestStore(t)
 	ctx := context.Background()
 	accounts := make(map[string]*UserResponse)
 	for role, name := range map[string]string{model.RoleAdmin: "Ana Diaz", model.RoleViewer: "Vic Viewer", model.RoleDriver: "Dee Driver"} {
-		u, err := store.CreateUser(ctx, name, "aud-"+role+"@example.org", sessionPassword, role)
+		u, err := st.CreateUser(ctx, name, "aud-"+role+"@example.org", sessionPassword, role)
 		require.NoError(t, err)
 		accounts[role] = u
 	}
@@ -413,9 +413,9 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	serve := func(method, path, body string, set func(*http.Request)) *httptest.ResponseRecorder {
 		t.Helper()
@@ -432,7 +432,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 		return w
 	}
 
-	mark := lastAuditID(t, store)
+	mark := lastAuditID(t, st)
 	for _, role := range []string{model.RoleAdmin, model.RoleViewer, model.RoleDriver} {
 		// The API: sign in, and out twice with the same token. The second is
 		// refused, as a revoked token always is.
@@ -460,7 +460,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	}
 
 	got := make([]string, 0)
-	for _, r := range auditRowsAfter(t, store, mark) {
+	for _, r := range auditRowsAfter(t, st, mark) {
 		require.NotNil(t, r.ActorID)
 		assert.Equal(t, audit.AuditSession, r.ObjectType)
 		assert.Equal(t, idText(*r.ActorID), r.ObjectID, "the row is about the account it is by")
@@ -480,7 +480,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	}, got)
 
 	// The Audit log names the account, as it is called now.
-	_, err = store.UpdateUser(ctx, accounts[model.RoleAdmin].ID, "Ana Maria Diaz", "aud-admin@example.org", model.RoleAdmin)
+	_, err = st.UpdateUser(ctx, accounts[model.RoleAdmin].ID, "Ana Maria Diaz", "aud-admin@example.org", model.RoleAdmin)
 	require.NoError(t, err)
 	id := idText(accounts[model.RoleAdmin].ID)
 	session, err := generateJWT(&model.User{ID: accounts[model.RoleAdmin].ID, Email: "aud-admin@example.org", Role: model.RoleAdmin}, testSecret, sessionLifetime)
@@ -495,10 +495,10 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 
 	// Deleted, its rows stay and no longer have a name to show. Another admin
 	// is made first: the last active one is not deleted.
-	_, err = store.CreateUser(ctx, "Sam Spare", "aud-spare@example.org", sessionPassword, model.RoleAdmin)
+	_, err = st.CreateUser(ctx, "Sam Spare", "aud-spare@example.org", sessionPassword, model.RoleAdmin)
 	require.NoError(t, err)
-	require.NoError(t, store.DeleteUser(ctx, accounts[model.RoleAdmin].ID))
-	entries, err := store.ListAuditEntries(ctx, audit.AuditFilter{ObjectType: audit.AuditSession, ObjectID: id, Limit: 10})
+	require.NoError(t, st.DeleteUser(ctx, accounts[model.RoleAdmin].ID))
+	entries, err := st.ListAuditEntries(ctx, audit.AuditFilter{ObjectType: audit.AuditSession, ObjectID: id, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 4)
 	for _, e := range entries {

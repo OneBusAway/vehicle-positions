@@ -108,7 +108,7 @@ func requireAPIKey(store APIKeyStore, trustProxy bool) func(http.Handler) http.H
 	return requireAPIKeyWith(store, trustProxy, newValidatedAPIKeys(apiKeyGrace), newStampedAPIKeys(apiKeyStampInterval))
 }
 
-func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedAPIKeys, stamped *stampedAPIKeys) func(http.Handler) http.Handler {
+func requireAPIKeyWith(st APIKeyStore, trustProxy bool, validated *validatedAPIKeys, stamped *stampedAPIKeys) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rawKey := r.Header.Get(apiKeyHeader)
@@ -120,7 +120,7 @@ func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedA
 
 			hash := hashAPIKey(rawKey)
 			lookupCtx, cancel := context.WithTimeout(r.Context(), apiKeyLookupTimeout)
-			apiKey, err := store.GetAPIKeyByHash(lookupCtx, hash)
+			apiKey, err := st.GetAPIKeyByHash(lookupCtx, hash)
 			cancel()
 			if err != nil {
 				if errors.Is(err, ErrAPIKeyNotFound) {
@@ -153,7 +153,7 @@ func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedA
 			// validated, on the system's hottest endpoint.
 			if stamped.claim(apiKey.ID) {
 				updateCtx, cancel := context.WithTimeout(r.Context(), apiKeyLookupTimeout)
-				if err := store.UpdateAPIKeyLastUsed(updateCtx, apiKey.ID); err != nil {
+				if err := st.UpdateAPIKeyLastUsed(updateCtx, apiKey.ID); err != nil {
 					slog.Error("failed to update api key last_used_at", "api_key_id", apiKey.ID, "error", err)
 				}
 				cancel()

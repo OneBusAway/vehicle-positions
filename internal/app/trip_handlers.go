@@ -62,7 +62,7 @@ type EndTripRequest struct {
 
 // handleStartTrip also marks the trip's vehicle as starting a trip, so the
 // feed places its first report at the start of the trip.
-func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *tracking.Tracker) http.HandlerFunc {
+func handleStartTrip(st TripStarter, catalog *gtfsCatalog, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -127,7 +127,7 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *tracking.
 			return
 		}
 
-		trip, err := store.StartTrip(r.Context(), userID, req.VehicleID, req.RouteID, req.GtfsTripID)
+		trip, err := st.StartTrip(r.Context(), userID, req.VehicleID, req.RouteID, req.GtfsTripID)
 		if err != nil {
 			if errors.Is(err, ErrNotAssigned) {
 				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
@@ -158,7 +158,7 @@ func handleStartTrip(store TripStarter, catalog *gtfsCatalog, tracker *tracking.
 // handleEndTrip also drops the trip's vehicle from the tracker, so the feed
 // stops publishing a bus that is out of service now rather than when its last
 // report goes stale.
-func handleEndTrip(store TripEnder, tracker *tracking.Tracker) http.HandlerFunc {
+func handleEndTrip(st TripEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -210,7 +210,7 @@ func handleEndTrip(store TripEnder, tracker *tracking.Tracker) http.HandlerFunc 
 			endTime = &at
 		}
 
-		vehicleID, err := store.EndTrip(r.Context(), req.TripID, userID, endTime)
+		vehicleID, err := st.EndTrip(r.Context(), req.TripID, userID, endTime)
 		if err != nil {
 			if errors.Is(err, ErrTripNotFound) {
 				slog.Warn("end trip: no matching active trip", "trip_id", req.TripID, "user_id", userID)

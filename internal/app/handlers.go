@@ -17,7 +17,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func handlePostLocation(store model.LocationStore, tracker *tracking.Tracker, rl *VehicleRateLimiter) http.HandlerFunc {
+func handlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -76,7 +76,7 @@ func handlePostLocation(store model.LocationStore, tracker *tracking.Tracker, rl
 		// Taken before the check, so a deactivation that lands while this
 		// report is being authorized and saved still keeps it out of the feed.
 		authorizedAt := time.Now()
-		if err := store.AuthorizeLocation(r.Context(), &loc); err != nil {
+		if err := st.AuthorizeLocation(r.Context(), &loc); err != nil {
 			switch {
 			case errors.Is(err, ErrNotAssigned):
 				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
@@ -93,7 +93,7 @@ func handlePostLocation(store model.LocationStore, tracker *tracking.Tracker, rl
 			return
 		}
 
-		if err := store.SaveLocation(r.Context(), &loc); err != nil {
+		if err := st.SaveLocation(r.Context(), &loc); err != nil {
 			slog.Error("failed to save location", "vehicle_id", loc.VehicleID, "error", err)
 			httpx.WriteReportFailure(w, err, "failed to save location")
 			return

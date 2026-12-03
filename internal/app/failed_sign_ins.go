@@ -80,12 +80,12 @@ var _ FailedSignInNoter = (*failedSignInRecorder)(nil)
 
 // newFailedSignInRecorder starts the worker. now is its clock, and sweep ticks
 // when it should look for ended windows.
-func newFailedSignInRecorder(store FailedSignInStore, now func() time.Time, sweep <-chan time.Time) *failedSignInRecorder {
+func newFailedSignInRecorder(st FailedSignInStore, now func() time.Time, sweep <-chan time.Time) *failedSignInRecorder {
 	// A background job outlives any single request, so it owns its context
 	// rather than borrowing a request's.
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &failedSignInRecorder{
-		store:        store,
+		store:        st,
 		now:          now,
 		queue:        make(chan failedSignIn, failedSignInQueue),
 		windows:      make(map[failedSignIn]*failedWindow),

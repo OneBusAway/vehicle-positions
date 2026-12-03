@@ -73,7 +73,7 @@ type historyUploadResponse struct {
 // into coverage after dispatch has moved its driver to another. A point that
 // fails validation, or that neither allows, is skipped rather than costing the
 // rest of the batch, which the phone deletes once it gets 201.
-func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimiter) http.HandlerFunc {
+func handlePostLocationHistory(st LocationHistorySaver, rl *VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
@@ -139,7 +139,7 @@ func handlePostLocationHistory(store LocationHistorySaver, rl *VehicleRateLimite
 			httpx.WriteJSON(w, http.StatusCreated, historyUploadResponse{Invalid: invalid})
 			return
 		}
-		saved, err := store.SaveLocationHistory(r.Context(), userID, req.VehicleID, reports)
+		saved, err := st.SaveLocationHistory(r.Context(), userID, req.VehicleID, reports)
 		if err != nil {
 			if errors.Is(err, ErrNotAssigned) {
 				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})

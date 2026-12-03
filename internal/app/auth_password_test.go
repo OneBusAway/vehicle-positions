@@ -71,14 +71,14 @@ func changePassword(handler http.HandlerFunc, sub, contentType, body string) *ht
 }
 
 func TestHandleChangePassword(t *testing.T) {
-	store := newFakePasswordChanger(t)
-	w := changePassword(handleChangePassword(store, nil, false), "42", "application/json; charset=utf-8", changeBody)
+	st := newFakePasswordChanger(t)
+	w := changePassword(handleChangePassword(st, nil, false), "42", "application/json; charset=utf-8", changeBody)
 
 	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	assert.Empty(t, w.Body.String())
-	require.Len(t, store.changes, 1)
-	assert.Equal(t, passwordChange{UserID: 42, CheckedHash: store.hash, NewPassword: "new password", KeepTokenHash: hashRefreshToken("r1")}, store.changes[0])
-	assert.Equal(t, audit.AuditActor{UserID: 42, Email: "ana@test.com", IP: "203.0.113.9"}, store.actors[0])
+	require.Len(t, st.changes, 1)
+	assert.Equal(t, passwordChange{UserID: 42, CheckedHash: st.hash, NewPassword: "new password", KeepTokenHash: hashRefreshToken("r1")}, st.changes[0])
+	assert.Equal(t, audit.AuditActor{UserID: 42, Email: "ana@test.com", IP: "203.0.113.9"}, st.actors[0])
 }
 
 func TestHandleChangePassword_Refuses(t *testing.T) {
@@ -178,11 +178,11 @@ type signedIn struct{ access, refresh string }
 // works in the same second. The new password signs in and the old one doesn't.
 // Not safe for t.Parallel(); uses global logger.
 func TestChangePassword_ThroughTheServer(t *testing.T) {
-	store := newAuditTestStore(t)
+	st := newAuditTestStore(t)
 	ctx := context.Background()
-	ana, err := store.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", model.RoleDriver)
+	ana, err := st.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", model.RoleDriver)
 	require.NoError(t, err)
-	bo, err := store.CreateUser(ctx, "Bo", "aud-bo@example.org", "bo password", model.RoleDriver)
+	bo, err := st.CreateUser(ctx, "Bo", "aud-bo@example.org", "bo password", model.RoleDriver)
 	require.NoError(t, err)
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
@@ -194,9 +194,9 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	refreshLimiter := NewRefreshRateLimiter()
 	t.Cleanup(refreshLimiter.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, newLimiter(), newLimiter(), refreshLimiter, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, newLimiter(), newLimiter(), refreshLimiter, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	logs := captureLogs(t)
 	send := func(method, path, access, body string) *httptest.ResponseRecorder {
@@ -226,13 +226,13 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 		return token
 	}
 	refreshToken := func(user *UserResponse) string {
-		token, _ := newStoredRefreshToken(t, store, user.ID, time.Now().Add(time.Hour))
+		token, _ := newStoredRefreshToken(t, st, user.ID, time.Now().Add(time.Hour))
 		return token
 	}
 	first, second := signedIn{issued(ana), refreshToken(ana)}, signedIn{issued(ana), refreshToken(ana)}
 	third := older(ana)
 	boPhone := signedIn{issued(bo), refreshToken(bo)}
-	mark := lastAuditID(t, store)
+	mark := lastAuditID(t, st)
 	change := func(access, current, next, refresh string) *httptest.ResponseRecorder {
 		body, err := json.Marshal(ChangePasswordRequest{CurrentPassword: current, NewPassword: next, RefreshToken: refresh})
 		require.NoError(t, err)
@@ -251,7 +251,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, change(first.access, "old password", "new password", "no such token").Code)
 	assert.Equal(t, http.StatusConflict, change(first.access, "old password", "new password", boPhone.refresh).Code, "another account's")
 	assert.Equal(t, http.StatusUnauthorized, change("", "old password", "new password", first.refresh).Code)
-	assert.Empty(t, auditRowsAfter(t, store, mark))
+	assert.Empty(t, auditRowsAfter(t, st, mark))
 	require.Equal(t, http.StatusOK, vehicles(second.access))
 	require.Equal(t, http.StatusOK, vehicles(third))
 
@@ -272,7 +272,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, login("old password"))
 	assert.Equal(t, http.StatusOK, login("new password"))
 
-	rows := auditRowsAfter(t, store, mark)
+	rows := auditRowsAfter(t, st, mark)
 	require.Len(t, rows, 1)
 	assert.Equal(t, storedAuditRow{
 		ActorID: &ana.ID, ActorEmail: "aud-ana@example.org", ActorIP: "198.51.100.40",

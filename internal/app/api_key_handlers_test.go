@@ -202,9 +202,9 @@ func TestHandleCreateAPIKey_Validation(t *testing.T) {
 // TestHandleCreateAPIKey_ReturnsRawKeyOnce checks the one moment the raw key
 // is visible: the 201 body carries it, and only its hash is persisted.
 func TestHandleCreateAPIKey_ReturnsRawKeyOnce(t *testing.T) {
-	store := &fakeAPIKeyManager{}
+	st := &fakeAPIKeyManager{}
 
-	w := createAPIKeyRequestWith(store, "application/json", `{"name":"transit-app"}`)
+	w := createAPIKeyRequestWith(st, "application/json", `{"name":"transit-app"}`)
 	require.Equal(t, http.StatusCreated, w.Code)
 
 	var resp createAPIKeyResponse
@@ -215,9 +215,9 @@ func TestHandleCreateAPIKey_ReturnsRawKeyOnce(t *testing.T) {
 	assert.True(t, resp.Active)
 	assert.Nil(t, resp.LastUsedAt, "a new key has never been used")
 
-	require.Len(t, store.keys, 1)
-	assert.Equal(t, hashAPIKey(resp.Key), store.keys[0].KeyHash, "only the hash is stored")
-	assert.NotContains(t, store.keys[0].KeyHash, resp.Key)
+	require.Len(t, st.keys, 1)
+	assert.Equal(t, hashAPIKey(resp.Key), st.keys[0].KeyHash, "only the hash is stored")
+	assert.NotContains(t, st.keys[0].KeyHash, resp.Key)
 }
 
 func TestHandleCreateAPIKey_StoreError(t *testing.T) {

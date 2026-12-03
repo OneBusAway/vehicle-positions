@@ -45,13 +45,13 @@ type createAPIKeyResponse struct {
 // and the admin page both make keys through it, so a key is generated, hashed
 // and logged the same way whichever one an admin uses. The raw key is returned
 // for the caller to show once: it is not stored, and it is not logged here.
-func issueAPIKey(ctx context.Context, store APIKeyManager, name string) (*model.APIKey, string, error) {
+func issueAPIKey(ctx context.Context, st APIKeyManager, name string) (*model.APIKey, string, error) {
 	rawKey, err := generateAPIKey()
 	if err != nil {
 		return nil, "", err
 	}
 
-	key, err := store.CreateAPIKey(ctx, name, hashAPIKey(rawKey))
+	key, err := st.CreateAPIKey(ctx, name, hashAPIKey(rawKey))
 	if err != nil {
 		return nil, "", err
 	}
@@ -145,7 +145,7 @@ func handleCreateAPIKey(store APIKeyManager) http.HandlerFunc {
 	}
 }
 
-func handleDeactivateAPIKey(store APIKeyManager) http.HandlerFunc {
+func handleDeactivateAPIKey(st APIKeyManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {
@@ -153,7 +153,7 @@ func handleDeactivateAPIKey(store APIKeyManager) http.HandlerFunc {
 			return
 		}
 
-		if err := store.DeactivateAPIKey(r.Context(), id); err != nil {
+		if err := st.DeactivateAPIKey(r.Context(), id); err != nil {
 			if errors.Is(err, ErrAPIKeyNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "api key not found"})
 				return

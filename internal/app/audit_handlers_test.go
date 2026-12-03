@@ -275,11 +275,11 @@ func TestAuditAPI_Gates(t *testing.T) {
 // the admin and without it for a viewer, and an admin who made no change has
 // an empty list.
 func TestAuditAPI_ThroughTheServer(t *testing.T) {
-	store := newAuditTestStore(t)
+	st := newAuditTestStore(t)
 	ctx := context.Background()
-	admin, err := store.CreateUser(ctx, "Ops", "aud-api-ops@example.org", "a-password", model.RoleAdmin)
+	admin, err := st.CreateUser(ctx, "Ops", "aud-api-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
-	viewer, err := store.CreateUser(ctx, "Watcher", "aud-api-viewer@example.org", "a-password", model.RoleViewer)
+	viewer, err := st.CreateUser(ctx, "Watcher", "aud-api-viewer@example.org", "a-password", model.RoleViewer)
 	require.NoError(t, err)
 	token := func(u *UserResponse) string {
 		t.Helper()
@@ -293,9 +293,9 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	send := func(method, path, body, tok string) *httptest.ResponseRecorder {
 		t.Helper()
