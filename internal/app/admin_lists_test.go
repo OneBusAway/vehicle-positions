@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
@@ -251,7 +252,7 @@ func TestUserForm_MarksTheFieldThatFailed(t *testing.T) {
 	blank := getAdminPage(t, mux, "/admin/users/new")
 	assert.Contains(t, blank, `<h1 class="topbar-title">New user</h1>`)
 	assert.Contains(t, blank, "At least 8 characters.", "the help states the minimum validatePassword enforces")
-	assert.Equal(t, 8, minPasswordLength)
+	assert.Equal(t, 8, auth.MinPasswordLength)
 	assert.NotContains(t, blank, "aria-invalid")
 
 	valid := url.Values{"name": {"New Guy"}, "email": {"newguy@test.com"}, "password": {"password123"}, "role": {model.RoleDriver}}

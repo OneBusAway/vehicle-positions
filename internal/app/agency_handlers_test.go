@@ -8,6 +8,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -74,15 +76,15 @@ func TestParsePrivacyPolicyURL_KeepsCredentialsOutOfTheError(t *testing.T) {
 // given, or null, never leaving the field out.
 func TestAgencyRoute_Wiring(t *testing.T) {
 	token := func(role string) string {
-		signed, err := generateJWT(&model.User{ID: 1, Email: "x@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
+		signed, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "x@test.com", Role: role}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 		require.NoError(t, err)
 		return "Bearer " + signed
 	}
-	riderToken, err := generateRiderJWT("rider-1", testSecret, time.Hour)
+	riderToken, err := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
 	require.NoError(t, err)
 	policyURL := testPolicyURL
 	ask := func(config *driverAppConfig, auth string) *httptest.ResponseRecorder {
-		mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, config, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+		mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, config, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/agency", nil)
 		if auth != "" {
 			req.Header.Set("Authorization", auth)

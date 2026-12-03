@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
@@ -39,9 +40,9 @@ func postHistory(t *testing.T, store LocationHistorySaver, body any) *httptest.R
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/locations/history", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": "42"}))
+	req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "42"}))
 	w := httptest.NewRecorder()
-	handlePostLocationHistory(store, NewKeyedRateLimiter(historyUploadInterval, historyUploadBurst, false))(w, req)
+	handlePostLocationHistory(store, auth.NewKeyedRateLimiter(historyUploadInterval, historyUploadBurst, false))(w, req)
 	return w
 }
 

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -297,10 +298,10 @@ func handleAdminEndTrip(st store.TripByIDEnder, tracker *tracking.Tracker) http.
 }
 
 // adminSub returns the sub claim of the admin making the request, so a log
-// line can say who changed something. requireAuth and requireAdminPage both
+// line can say who changed something. auth.RequireAuth and requireAdminPage both
 // put the claims on the context before an admin handler runs.
 func adminSub(r *http.Request) string {
-	claims, _ := r.Context().Value(claimsKey).(jwt.MapClaims)
+	claims, _ := r.Context().Value(auth.ClaimsKey).(jwt.MapClaims)
 	sub, _ := claims.GetSubject()
 	return sub
 }

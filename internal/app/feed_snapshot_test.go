@@ -17,6 +17,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -80,7 +82,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	limiter := NewKeyedRateLimiter(feedSnapshotEvery, 2, false)
+	limiter := auth.NewKeyedRateLimiter(feedSnapshotEvery, 2, false)
 	t.Cleanup(limiter.Stop)
 
 	// The schedule window is a full day either way, as in the rider smoke
@@ -91,7 +93,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, thresholds.MaxShapeDistance))
 	agg := rider.NewAggregator(thresholds, ix.Timezone())
 	trusted := trustedSources{feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), tracker: tracker}
-	riderSvc := newRiderService(newFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, testSecret, defaultRiderJWTTTL, false)
+	riderSvc := newRiderService(newFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, authtest.TestSecret, defaultRiderJWTTTL, false)
 	t.Cleanup(riderSvc.Stop)
 
 	// The ride is opened on the aggregator rather than over HTTP: the HTTP
@@ -101,13 +103,13 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	const rideID = "snapshot-ride"
 	agg.Add(rider.NewSession(rideID, "snapshot-rider", rider.TripKey{TripID: t1.ID, StartDate: startDate}, t1, rider.TierTrusted, time.Now()))
 
-	srv := httptest.NewServer(newMux(&noopStore{}, tracker, limiter, testSecret, testTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now)))
+	srv := httptest.NewServer(newMux(&noopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now)))
 	t.Cleanup(srv.Close)
 
 	// One driver per vehicle: the report limiter is keyed on the token's subject.
 	tokens := make(map[string]string)
 	for i, vehicleID := range []string{"bus-101", "bus-102", "bus-103"} {
-		token, err := generateJWT(&model.User{ID: int64(101 + i), Email: vehicleID + "@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+		token, err := authtest.GenerateJWT(&model.User{ID: int64(101 + i), Email: vehicleID + "@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 		require.NoError(t, err)
 		tokens[vehicleID] = token
 	}

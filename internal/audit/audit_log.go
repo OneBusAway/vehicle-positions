@@ -104,10 +104,10 @@ type contextKey string
 const AuditActorKey contextKey = "audit_actor"
 
 // WithAuditActor returns r with the admin its claims name as the actor of
-// every change it makes. The admin middleware in internal/app (requireAdmin
-// and requireAdminPage) calls it, so every admin route has one, and the store
-// reads it inside the transaction that makes the change. The address is read
-// as the login rate limiter reads it.
+// every change it makes. The admin middleware (auth.RequireAdmin, and
+// requireAdminPage in internal/app) calls it, so every admin route has one,
+// and the store reads it inside the transaction that makes the change. The
+// address is read as the login rate limiter reads it.
 func WithAuditActor(r *http.Request, claims jwt.MapClaims, trustProxy bool) (*http.Request, error) {
 	sub, _ := claims["sub"].(string)
 	id, err := strconv.ParseInt(sub, 10, 64)

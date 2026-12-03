@@ -1,4 +1,4 @@
-package app
+package auth
 
 import (
 	"encoding/json"
@@ -26,7 +26,7 @@ type ChangePasswordRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// handleChangePassword lets a driver set a new password, given the current one.
+// HandleChangePassword lets a driver set a new password, given the current one.
 // Every other sign-in of theirs ends at once; the one whose refresh token they
 // send goes on, with the same refresh token, so an answer lost on the way does
 // not sign it out.
@@ -34,17 +34,17 @@ type ChangePasswordRequest struct {
 // A wrong current password is a 422: the apps read a 401 as a sign-in that is
 // over. Guesses at it use up the account's and the address's login budget, so a
 // phone left signed in is no way round the login's limit.
-func handleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
+func HandleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
 			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
-		userID, claimsErr := userIDFromClaims(r)
+		userID, claimsErr := UserIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleChangePassword: invalid claims", "error", claimsErr)
-			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.Status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
@@ -72,7 +72,7 @@ func handleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "current_password, new_password and refresh_token are required"})
 			return
 		}
-		if err := validatePassword(req.NewPassword); err != nil {
+		if err := ValidatePassword(req.NewPassword); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "new_" + err.Error()})
 			return
 		}
@@ -106,7 +106,7 @@ func handleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter
 			limiter.RecordSuccess(ip, email)
 		}
 
-		claims, _ := r.Context().Value(claimsKey).(jwt.MapClaims)
+		claims, _ := r.Context().Value(ClaimsKey).(jwt.MapClaims)
 		r, err = audit.WithAuditActor(r, claims, trustProxy)
 		if err != nil {
 			slog.Error("change password: audit actor", "sub", userID, "error", err)
@@ -140,23 +140,23 @@ func writeWrongCurrentPassword(w http.ResponseWriter, userID int64, ip string) {
 	httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "current password is wrong"})
 }
 
-// minPasswordLength is the minimum number of characters in a password, and
+// MinPasswordLength is the minimum number of characters in a password, and
 // maxPasswordBytes is bcrypt's input limit: bcrypt.GenerateFromPassword
 // rejects anything longer. Both are enforced everywhere passwords are set —
 // the users API, the admin UI forms, and the bootstrap admin path — via
-// validatePassword. The maximum has to be checked here, before any write:
+// ValidatePassword. The maximum has to be checked here, before any write:
 // handleUpdateUser saves the profile before it hashes the new password, so a
 // password bcrypt rejects later would leave the profile changed and the
 // password not.
 const (
-	minPasswordLength = 8
+	MinPasswordLength = 8
 	maxPasswordBytes  = 72
 )
 
-// validatePassword enforces the shared password-length policy.
-func validatePassword(password string) error {
-	if utf8.RuneCountInString(password) < minPasswordLength {
-		return fmt.Errorf("password must be at least %d characters", minPasswordLength)
+// ValidatePassword enforces the shared password-length policy.
+func ValidatePassword(password string) error {
+	if utf8.RuneCountInString(password) < MinPasswordLength {
+		return fmt.Errorf("password must be at least %d characters", MinPasswordLength)
 	}
 	if len(password) > maxPasswordBytes {
 		return fmt.Errorf("password must be at most %d bytes", maxPasswordBytes)

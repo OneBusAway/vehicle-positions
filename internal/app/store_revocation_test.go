@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
@@ -24,7 +26,7 @@ func TestDemotedAdmin_LosesAdminAccessAtOnce(t *testing.T) {
 	t.Cleanup(func() { storetest.CleanupTestUsers(t, store, email) })
 	user, err := store.CreateUser(ctx, "Demoted Admin", email, "password123", model.RoleAdmin)
 	require.NoError(t, err)
-	token, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
+	token, err := authtest.GenerateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleDriver)
@@ -36,7 +38,7 @@ func TestDemotedAdmin_LosesAdminAccessAtOnce(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		requireAuth(testSecret, store)(requireAdmin(false)(next)).ServeHTTP(w, req)
+		auth.RequireAuth(authtest.TestSecret, store)(auth.RequireAdmin(false)(next)).ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
 		assert.Equal(t, "invalid token", decodeError(t, w))
@@ -47,9 +49,9 @@ func TestDemotedAdmin_LosesAdminAccessAtOnce(t *testing.T) {
 		reached := false
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })
 		req := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
-		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
 		w := httptest.NewRecorder()
-		requireAdminPage(testSecret, store, false)(next).ServeHTTP(w, req)
+		requireAdminPage(authtest.TestSecret, store, false)(next).ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusSeeOther, w.Code)
 		assert.Equal(t, loginLocation(http.MethodGet, "/admin/users"), w.Header().Get("Location"))
@@ -64,19 +66,20 @@ func adminPageReached(t *testing.T, store *store.Store, token string) bool {
 	reached := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })
 	req := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
-	requireAdminPage(testSecret, store, false)(next).ServeHTTP(httptest.NewRecorder(), req)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
+	requireAdminPage(authtest.TestSecret, store, false)(next).ServeHTTP(httptest.NewRecorder(), req)
 	return reached
 }
 
-// staffBearerStatus returns the status requireAuth answers a bearer token with.
+// staffBearerStatus returns the status auth.RequireAuth answers a bearer token
+// with.
 func staffBearerStatus(t *testing.T, store *store.Store, token string) int {
 	t.Helper()
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
-	requireAuth(testSecret, store)(next).ServeHTTP(w, req)
+	auth.RequireAuth(authtest.TestSecret, store)(next).ServeHTTP(w, req)
 	return w.Code
 }
 
@@ -95,9 +98,9 @@ func TestReactivation_DoesNotReviveEndedSessions(t *testing.T) {
 
 	// A browser session and an API token issued before the deactivation: the
 	// copies a thief holds.
-	cookie, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
+	cookie, err := authtest.GenerateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.SessionLifetime)
 	require.NoError(t, err)
-	bearer, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
+	bearer, err := authtest.GenerateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	require.True(t, adminPageReached(t, store, cookie))
 	require.Equal(t, http.StatusOK, staffBearerStatus(t, store, bearer))
@@ -126,7 +129,7 @@ func TestRepromotion_DoesNotReviveDemotedAdminCookie(t *testing.T) {
 	t.Cleanup(func() { storetest.CleanupTestUsers(t, store, email) })
 	user, err := store.CreateUser(ctx, "Demoted Then Promoted", email, "password123", model.RoleAdmin)
 	require.NoError(t, err)
-	cookie, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
+	cookie, err := authtest.GenerateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.SessionLifetime)
 	require.NoError(t, err)
 
 	_, err = store.UpdateUser(ctx, user.ID, user.Name, user.Email, model.RoleDriver)

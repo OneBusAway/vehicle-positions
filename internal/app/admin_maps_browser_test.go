@@ -7,6 +7,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -110,10 +112,10 @@ func liveMapSite(t *testing.T) *httptest.Server {
 	tracker.Update(&model.LocationReport{VehicleID: "north", Latitude: -1.2400, Longitude: 36.8900, Timestamp: now})
 	tracker.Update(&model.LocationReport{VehicleID: "centre", Latitude: -1.2921, Longitude: 36.8219, Timestamp: now})
 	tracker.Update(&model.LocationReport{VehicleID: "south", Latitude: -1.3300, Longitude: 36.7600, Timestamp: now})
-	limiter := NewLoginRateLimiter()
+	limiter := auth.NewLoginRateLimiter()
 	t.Cleanup(limiter.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	site, err := newHandler(&noopStore{}, tracker, nil, limiter, limiter, nil, testSecret, testTTLs, time.Now(),
+	site, err := newHandler(&noopStore{}, tracker, nil, limiter, limiter, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, &driverAppConfig{},
 		alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)

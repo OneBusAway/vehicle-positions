@@ -14,6 +14,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -94,7 +96,7 @@ func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
 
 	cfg := riderConfig{Enabled: true, GTFSRefresh: time.Hour, TrustedPoll: time.Hour,
 		TrustedMaxAge: 5 * time.Minute, JWTTTL: time.Hour, PointRetention: time.Hour, Thresholds: rider.DefaultThresholds()}
-	rt, err := newRiderRuntime(ctx, cfg, gt.Index, st, testSecret, false, nil)
+	rt, err := newRiderRuntime(ctx, cfg, gt.Index, st, authtest.TestSecret, false, nil)
 	require.NoError(t, err)
 	defer rt.Stop()
 	assert.Equal(t, "ended", st.rides["stale"].Status)
@@ -104,12 +106,12 @@ func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
 }
 
 func TestRiderRoutes_NotRegisteredWhenDisabled(t *testing.T) {
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/rider/register", nil))
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
-	adminTok, _ := generateJWT(&model.User{ID: 1, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	adminTok, _ := authtest.GenerateJWT(&model.User{ID: 1, Email: "a@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	req := httptest.NewRequest("GET", "/api/v1/admin/rider/status", nil)
 	req.Header.Set("Authorization", "Bearer "+adminTok)
 	w = httptest.NewRecorder()
@@ -122,10 +124,10 @@ func TestRiderRoutes_RoleIsolation(t *testing.T) {
 	env := newRiderTestEnv(t)
 	tracker := tracking.NewTracker(time.Minute)
 	defer tracker.Stop()
-	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", env.svc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", env.svc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	_, riderTok := env.register(t)
-	driverTok, _ := generateJWT(&model.User{ID: 1, Email: "d@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
-	adminTok, _ := generateJWT(&model.User{ID: 2, Email: "a@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	driverTok, _ := authtest.GenerateJWT(&model.User{ID: 1, Email: "d@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
+	adminTok, _ := authtest.GenerateJWT(&model.User{ID: 2, Email: "a@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 
 	call := func(method, path, tok string) int {
 		req := httptest.NewRequest(method, path, nil)

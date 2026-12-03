@@ -1,10 +1,12 @@
-package app
+package auth_test
 
 import (
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,22 +20,22 @@ func TestRefresh_ReplayRevokesEveryToken(t *testing.T) {
 	store := storetest.New(t)
 	userID := storetest.InsertRefreshTestUser(t, store)
 	otherUserID := storetest.InsertRefreshTestUser(t, store)
-	original, _ := storetest.NewStoredRefreshToken(t, store, userID, time.Now().Add(defaultRefreshTokenTTL))
-	storetest.NewStoredRefreshToken(t, store, userID, time.Now().Add(defaultRefreshTokenTTL))
-	_, otherUsersHash := storetest.NewStoredRefreshToken(t, store, otherUserID, time.Now().Add(defaultRefreshTokenTTL))
-	handler := handleRefreshToken(store, testSecret, testTTLs, nil, false)
+	original, _ := storetest.NewStoredRefreshToken(t, store, userID, time.Now().Add(auth.DefaultRefreshTokenTTL))
+	storetest.NewStoredRefreshToken(t, store, userID, time.Now().Add(auth.DefaultRefreshTokenTTL))
+	_, otherUsersHash := storetest.NewStoredRefreshToken(t, store, otherUserID, time.Now().Add(auth.DefaultRefreshTokenTTL))
+	handler := auth.HandleRefreshToken(store, authtest.TestSecret, authtest.TestTTLs, nil, false)
 
-	first := postRefresh(handler, original)
+	first := authtest.PostRefresh(handler, original)
 	require.Equal(t, http.StatusOK, first.Code)
-	replacement := decodeTokens(t, first).RefreshToken
+	replacement := authtest.DecodeTokens(t, first).RefreshToken
 	require.Equal(t, 3, storetest.CountUserRefreshRows(t, store, userID),
 		"the used original, its replacement, and the second login's token")
 
-	replay := postRefresh(handler, original)
+	replay := authtest.PostRefresh(handler, original)
 	assert.Equal(t, http.StatusUnauthorized, replay.Code)
-	assert.Equal(t, invalidRefreshTokenMessage, errorBody(t, replay))
+	assert.Equal(t, auth.InvalidRefreshTokenMessage, errorBody(t, replay))
 	assert.Equal(t, 0, storetest.CountUserRefreshRows(t, store, userID), "a replay must revoke every refresh token the user holds")
 	assert.Equal(t, 1, storetest.CountRefreshRows(t, store, otherUsersHash), "another user's token must survive")
 
-	assert.Equal(t, http.StatusUnauthorized, postRefresh(handler, replacement).Code)
+	assert.Equal(t, http.StatusUnauthorized, authtest.PostRefresh(handler, replacement).Code)
 }

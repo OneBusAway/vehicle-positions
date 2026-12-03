@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
@@ -134,11 +135,11 @@ func (ui *adminUI) shell(r *http.Request, alerts []alerting.AlertEntry) shellDat
 }
 
 // isViewer reports whether the request was made by a viewer, from the role
-// requireAdminPage, or requireAuth for the API, put on the context. A
+// requireAdminPage, or auth.RequireAuth for the API, put on the context. A
 // viewer's request can only be a read: the guard has refused anything else
 // before a page or handler sees it.
 func isViewer(r *http.Request) bool {
-	claims, _ := r.Context().Value(claimsKey).(jwt.MapClaims)
+	claims, _ := r.Context().Value(auth.ClaimsKey).(jwt.MapClaims)
 	role, _ := claims["role"].(string)
 	return role == model.RoleViewer
 }
@@ -147,7 +148,7 @@ func isViewer(r *http.Request) bool {
 // the email; the name is read from the user's row. A menu label is not worth
 // failing a page over, so a failed read is logged and the email shown alone.
 func (ui *adminUI) account(r *http.Request) shellAccount {
-	claims, _ := r.Context().Value(claimsKey).(jwt.MapClaims)
+	claims, _ := r.Context().Value(auth.ClaimsKey).(jwt.MapClaims)
 	email, _ := claims["email"].(string)
 	acct := shellAccount{Email: email}
 

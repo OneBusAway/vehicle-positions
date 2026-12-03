@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -82,7 +83,7 @@ func TestHandlePostLocation_OccupancyStatus(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker := tracking.NewTracker(5 * time.Minute)
 			t.Cleanup(tracker.Stop)
-			limiter := NewVehicleRateLimiter()
+			limiter := auth.NewVehicleRateLimiter()
 			t.Cleanup(limiter.Stop)
 			store := &savingStore{}
 			handler := handlePostLocation(store, tracker, limiter)
@@ -119,7 +120,7 @@ func TestHandlePostLocation_OccupancyStatus(t *testing.T) {
 func TestOccupancyStatus_FeedFollowsLatestReport(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	limiter := NewVehicleRateLimiter()
+	limiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
 	post := handlePostLocation(&mockStore{}, tracker, limiter)
 	feed := feeds.HandleGetFeed(tracker, riderOff{})
@@ -128,7 +129,7 @@ func TestOccupancyStatus_FeedFollowsLatestReport(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/locations", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		req = req.WithContext(context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": "driver-1"}))
+		req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "driver-1"}))
 		w := httptest.NewRecorder()
 		post(w, req)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())

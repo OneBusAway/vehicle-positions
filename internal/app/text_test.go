@@ -19,6 +19,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -48,7 +50,7 @@ func newTextServer(t *testing.T) *textServer {
 	session := func(name, email, role string) (string, int64) {
 		user, err := store.CreateUser(ctx, name, email, "a-password", role)
 		require.NoError(t, err)
-		token, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: role}, testSecret, sessionLifetime)
+		token, err := authtest.GenerateJWT(&model.User{ID: user.ID, Email: user.Email, Role: role}, authtest.TestSecret, auth.SessionLifetime)
 		require.NoError(t, err)
 		return token, user.ID
 	}
@@ -62,15 +64,15 @@ func newTextServer(t *testing.T) *textServer {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	reportLimiter := NewVehicleRateLimiter()
+	reportLimiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(reportLimiter.Stop)
-	newLimiter := func() *LoginRateLimiter {
-		l := NewLoginRateLimiter()
+	newLimiter := func() *auth.LoginRateLimiter {
+		l := auth.NewLoginRateLimiter()
 		t.Cleanup(l.Stop)
 		return l
 	}
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	s.Handler, err = newHandler(serverStore{store, &noopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, testSecret, testTTLs, time.Now(),
+	s.Handler, err = newHandler(serverStore{store, &noopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
@@ -86,7 +88,7 @@ func (s *textServer) send(method, target, contentType, body, session string) *ht
 	}
 	if session != "" {
 		req.Header.Set("Authorization", "Bearer "+session)
-		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
 	}
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, req)
@@ -117,7 +119,7 @@ func TestServer_TextPostgresCannotHold(t *testing.T) {
 		}
 	}
 
-	body, err := json.Marshal(LoginRequest{Email: "nobody\x00@example.org", Password: "a password"})
+	body, err := json.Marshal(auth.LoginRequest{Email: "nobody\x00@example.org", Password: "a password"})
 	require.NoError(t, err)
 	w := s.send(http.MethodPost, "/api/v1/auth/login", jsonType, string(body), "")
 	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())

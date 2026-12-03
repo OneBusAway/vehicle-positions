@@ -1,4 +1,4 @@
-package app
+package auth
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeAPIKeyStore is the read path requireAPIKey depends on. It recognizes at
+// fakeAPIKeyStore is the read path RequireAPIKey depends on. It recognizes at
 // most one key and records the last_used_at writes it receives.
 type fakeAPIKeyStore struct {
 	key           *model.APIKey
@@ -48,7 +48,7 @@ func storeWithKey(rawKey string, active bool) *fakeAPIKeyStore {
 	return &fakeAPIKeyStore{key: &model.APIKey{ID: 7, Name: "consumer", KeyHash: store.HashAPIKey(rawKey), Active: active}}
 }
 
-// serveFeedAuth runs a request through requireAPIKey and reports whether the
+// serveFeedAuth runs a request through RequireAPIKey and reports whether the
 // wrapped handler ran.
 func serveFeedAuth(store store.APIKeyStore, req *http.Request) (*httptest.ResponseRecorder, bool) {
 	return serveFeedAuthTrusting(store, req, false)
@@ -56,7 +56,7 @@ func serveFeedAuth(store store.APIKeyStore, req *http.Request) (*httptest.Respon
 
 func serveFeedAuthTrusting(store store.APIKeyStore, req *http.Request, trustProxy bool) (*httptest.ResponseRecorder, bool) {
 	reached := false
-	handler := requireAPIKey(store, trustProxy)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := RequireAPIKey(store, trustProxy)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		reached = true
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -158,7 +158,7 @@ func TestRequireAPIKey_UpdateLastUsedFailure(t *testing.T) {
 }
 
 // serveWithStampClock returns a function that sends one feed request with the
-// given key through a single requireAPIKey middleware whose last_used_at
+// given key through a single RequireAPIKey middleware whose last_used_at
 // throttle reads the time from clock. It reports whether the feed handler
 // ran, and is safe to call from several goroutines at once.
 func serveWithStampClock(store store.APIKeyStore, clock *time.Time) func(key string) bool {

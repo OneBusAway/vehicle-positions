@@ -34,11 +34,11 @@ func StaffRoles() []string { return slices.Clone(staffRoles) }
 // returns a copy, so no caller can change who the driver API admits.
 func DriverAPIRoles() []string { return slices.Clone(driverAPIRoles) }
 
-// AdminGateAllows is the one rule requireAdmin and requireAdminPage share: an
-// admin may do anything, and a viewer may only read. GET and HEAD are the
-// only methods an admin route serves without changing anything, so a viewer
-// is refused every other method on every admin route, including one added
-// later, without the route having to say so.
+// AdminGateAllows is the one rule auth.RequireAdmin and requireAdminPage share:
+// an admin may do anything, and a viewer may only read. GET and HEAD are the
+// only methods an admin route serves without changing anything, so a viewer is
+// refused every other method on every admin route, including one added later,
+// without the route having to say so.
 func AdminGateAllows(role, method string) bool {
 	switch role {
 	case RoleAdmin:

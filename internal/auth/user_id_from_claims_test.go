@@ -1,4 +1,4 @@
-package app
+package auth
 
 import (
 	"context"
@@ -32,10 +32,10 @@ func TestUserIDFromClaims(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tt.claims != nil {
-				r = r.WithContext(context.WithValue(r.Context(), claimsKey, tt.claims))
+				r = r.WithContext(context.WithValue(r.Context(), ClaimsKey, tt.claims))
 			}
 
-			id, err := userIDFromClaims(r)
+			id, err := UserIDFromClaims(r)
 
 			if tt.msg == "" {
 				require.Nil(t, err)
@@ -44,7 +44,7 @@ func TestUserIDFromClaims(t *testing.T) {
 			}
 			require.NotNil(t, err)
 			assert.Zero(t, id)
-			assert.Equal(t, tt.status, err.status)
+			assert.Equal(t, tt.status, err.Status)
 			assert.Equal(t, tt.msg, err.Error())
 		})
 	}

@@ -36,7 +36,7 @@ type RevocationPruneStore interface {
 //
 // A revocation row deliberately outlives the user it belongs to. user_id is
 // ON DELETE SET NULL rather than CASCADE so a revoked jti stays revoked on
-// its own terms, whatever happens to the account: checkRevoked also refuses
+// its own terms, whatever happens to the account: auth.CheckRevoked also refuses
 // a deleted user's tokens, but the blocklist must not depend on that. The
 // row's job is to block a jti until it expires, and that job does not end
 // when the account does.

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
@@ -85,7 +87,7 @@ func TestRequireAdminPage_CarriesNext(t *testing.T) {
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
-	expired, err := generateJWT(&model.User{ID: 9, Email: "admin@test.com", Role: model.RoleAdmin, Active: true}, testSecret, -time.Minute)
+	expired, err := authtest.GenerateJWT(&model.User{ID: 9, Email: "admin@test.com", Role: model.RoleAdmin, Active: true}, authtest.TestSecret, -time.Minute)
 	require.NoError(t, err)
 
 	cases := []struct {
@@ -96,7 +98,7 @@ func TestRequireAdminPage_CarriesNext(t *testing.T) {
 		want   string
 	}{
 		{"signed out", http.MethodGet, "/admin/trips?status=active", nil, "/admin/login?next=%2Fadmin%2Ftrips%3Fstatus%3Dactive"},
-		{"expired session", http.MethodGet, "/admin/users/7/edit", &http.Cookie{Name: sessionCookieName, Value: expired}, "/admin/login?next=%2Fadmin%2Fusers%2F7%2Fedit"},
+		{"expired session", http.MethodGet, "/admin/users/7/edit", &http.Cookie{Name: auth.SessionCookieName, Value: expired}, "/admin/login?next=%2Fadmin%2Fusers%2F7%2Fedit"},
 		{"a POST does not carry next", http.MethodPost, "/admin/vehicles", nil, "/admin/login"},
 	}
 	for _, tc := range cases {
@@ -167,7 +169,7 @@ func TestAdminLoginReturnsToNext(t *testing.T) {
 		assert.Equal(t, http.StatusSeeOther, signIn.Code)
 		assert.Equal(t, "/admin/trips?status=active&page=2", signIn.Header().Get("Location"))
 		require.NotEmpty(t, signIn.Result().Cookies())
-		assert.Equal(t, sessionCookieName, signIn.Result().Cookies()[0].Name)
+		assert.Equal(t, auth.SessionCookieName, signIn.Result().Cookies()[0].Name)
 	})
 
 	t.Run("login page leaves an unsafe next out of the form", func(t *testing.T) {

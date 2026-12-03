@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds/feedstest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -22,7 +23,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/time/rate"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -141,7 +141,7 @@ func TestHandlePostLocation_Validation(t *testing.T) {
 	// ever touched, so a real store and driver claims are harmless for those
 	// rows and required for the one row that reaches 201.
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	tests := []struct {
 		name       string
@@ -326,7 +326,7 @@ func TestHandlePostLocation_TripFieldsReachTracker(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{
 		VehicleID: "bus-1",
@@ -352,7 +352,7 @@ func TestHandlePostLocation_TrimsTripFields(t *testing.T) {
 	newHandler := func(t *testing.T) (http.HandlerFunc, *tracking.Tracker) {
 		tracker := tracking.NewTracker(5 * time.Minute)
 		t.Cleanup(tracker.Stop)
-		return handlePostLocation(&mockStore{}, tracker, NewVehicleRateLimiter()), tracker
+		return handlePostLocation(&mockStore{}, tracker, auth.NewVehicleRateLimiter()), tracker
 	}
 	claims := jwt.MapClaims{"sub": "driver-1"}
 
@@ -479,7 +479,7 @@ func TestHandlePostLocation_ValidVehicleIDBoundary(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	// Exactly 50 chars with hyphens and underscores
 	loc := model.LocationReport{VehicleID: "abcdefghij-klmnopqrst_uvwxyz-1234567890_abcdefghij", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
@@ -524,7 +524,7 @@ func postLocationWithClaims(handler http.HandlerFunc, loc model.LocationReport, 
 	body, _ := json.Marshal(loc)
 	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	ctx := context.WithValue(req.Context(), claimsKey, claims)
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, claims)
 	w := httptest.NewRecorder()
 	handler(w, req.WithContext(ctx))
 	return w
@@ -533,7 +533,7 @@ func postLocationWithClaims(handler http.HandlerFunc, loc model.LocationReport, 
 func TestHandlePostLocation_HappyPath(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
@@ -578,7 +578,7 @@ func TestHandleReadiness_DBUnavailable(t *testing.T) {
 func TestHandlePostLocation_StoreFailure(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	mStore := &mockStore{err: fmt.Errorf("database down")}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
@@ -604,7 +604,7 @@ func TestHandlePostLocation_AuthorizationRejected(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker := tracking.NewTracker(5 * time.Minute)
 			mStore := &mockStore{authErr: tc.authErr}
-			handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+			handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 			loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 			w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "42"})
@@ -621,7 +621,7 @@ func TestHandlePostLocation_AuthorizationRejected(t *testing.T) {
 
 func TestHandlePostLocation_InvalidJSON(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
-	handler := handlePostLocation(nil, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
 
 	w := postLocationWithBody(handler, []byte("{bad json"), "application/json")
 
@@ -635,7 +635,7 @@ func TestHandlePostLocation_InvalidJSON(t *testing.T) {
 
 func TestHandlePostLocation_ContentTypeRequired(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
-	handler := handlePostLocation(nil, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
 	body := []byte(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":100}`)
 
 	w := postLocationWithBody(handler, body, "")
@@ -655,12 +655,12 @@ func TestHandlePostLocation_ContentTypeRequired(t *testing.T) {
 func TestHandlePostLocation_ContentTypeWithCharsetAccepted(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(fmt.Sprintf(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":%d}`, time.Now().Unix()))
 	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	ctx := context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": "driver-1"})
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "driver-1"})
 	w := httptest.NewRecorder()
 	handler(w, req.WithContext(ctx))
 
@@ -670,7 +670,7 @@ func TestHandlePostLocation_ContentTypeWithCharsetAccepted(t *testing.T) {
 
 func TestHandlePostLocation_UnknownFieldRejected(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
-	handler := handlePostLocation(nil, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":100,"extra":"x"}`)
 	w := postLocationWithBody(handler, body, "application/json")
@@ -684,7 +684,7 @@ func TestHandlePostLocation_UnknownFieldRejected(t *testing.T) {
 
 func TestHandlePostLocation_TrailingJSONRejected(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
-	handler := handlePostLocation(nil, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":100}{"x":1}`)
 	w := postLocationWithBody(handler, body, "application/json")
@@ -698,7 +698,7 @@ func TestHandlePostLocation_TrailingJSONRejected(t *testing.T) {
 
 func TestHandlePostLocation_TrailingEmptyJSONObjectRejected(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
-	handler := handlePostLocation(nil, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":100}{}`)
 	w := postLocationWithBody(handler, body, "application/json")
@@ -712,7 +712,7 @@ func TestHandlePostLocation_TrailingEmptyJSONObjectRejected(t *testing.T) {
 
 func TestHandlePostLocation_TrailingGarbageRejected(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
-	handler := handlePostLocation(nil, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":100}GARBAGE`)
 	w := postLocationWithBody(handler, body, "application/json")
@@ -727,12 +727,12 @@ func TestHandlePostLocation_TrailingGarbageRejected(t *testing.T) {
 func TestHandlePostLocation_TrailingWhitespaceAccepted(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(fmt.Sprintf("{\"vehicle_id\":\"bus-1\",\"latitude\":1,\"longitude\":2,\"timestamp\":%d}   \n", time.Now().Unix()))
 	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	ctx := context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": "driver-1"})
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "driver-1"})
 	w := httptest.NewRecorder()
 	handler(w, req.WithContext(ctx))
 
@@ -744,7 +744,7 @@ func TestHandlePostLocation_DriverIDExtractedFromClaims(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	claims := jwt.MapClaims{"sub": "42", "email": "driver@test.com", "role": "driver"}
@@ -757,13 +757,13 @@ func TestHandlePostLocation_DriverIDExtractedFromClaims(t *testing.T) {
 
 // TestHandlePostLocation_MissingJWTContext replaces the old
 // TestHandlePostLocation_DriverIDEmptyWithoutJWTContext.
-// Missing claims now means requireAuth middleware did not run — a server
+// Missing claims now means auth.RequireAuth middleware did not run — a server
 // misconfiguration — so the handler must return 500 and must not save.
 func TestHandlePostLocation_MissingJWTContext(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocation(handler, loc)
@@ -783,7 +783,7 @@ func TestHandlePostLocation_MissingSubClaim(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"email": "driver@test.com"})
@@ -803,7 +803,7 @@ func TestHandlePostLocation_EmptySubClaim(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": ""})
@@ -816,7 +816,7 @@ func TestHandlePostLocation_DriverIDNotAcceptedFromClient(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(fmt.Sprintf(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":%d,"driver_id":"spoofed"}`, time.Now().Unix()))
 	w := postLocationWithBody(handler, body, "application/json")
@@ -828,7 +828,7 @@ func TestHandlePostLocation_VehicleLabelNotAcceptedFromClient(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(fmt.Sprintf(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":%d,"VehicleLabel":"Spoofed"}`, time.Now().Unix()))
 	w := postLocationWithBody(handler, body, "application/json")
@@ -854,7 +854,7 @@ func TestPostLocation_VehicleLabelReachesFeed(t *testing.T) {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	rl := NewKeyedRateLimiter(time.Millisecond, 10, false)
+	rl := auth.NewKeyedRateLimiter(time.Millisecond, 10, false)
 	defer rl.Stop()
 	post := handlePostLocation(store, tracker, rl)
 	claims := jwt.MapClaims{"sub": strconv.FormatInt(driver, 10)}
@@ -895,7 +895,7 @@ func TestHandlePostLocation_RateLimitBlocksARequestBeyondTheBurst(t *testing.T) 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	handler := handlePostLocation(mStore, tracker, rl)
 
 	loc := model.LocationReport{VehicleID: "bus-rl", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
@@ -922,7 +922,7 @@ func TestHandlePostLocation_RateLimitNotSavedOnExcess(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	handler := handlePostLocation(mStore, tracker, rl)
 
 	loc := model.LocationReport{VehicleID: "bus-flood", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
@@ -942,7 +942,7 @@ func TestHandlePostLocation_RateLimitDifferentVehiclesAreIndependent(t *testing.
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	mStore := &mockStore{}
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	handler := handlePostLocation(mStore, tracker, rl)
 
 	now := time.Now().Unix()
@@ -966,7 +966,7 @@ func TestHandlePostLocation_ExplicitZeroOptionalFieldsPreserved(t *testing.T) {
 	defer tracker.Stop()
 
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(fmt.Sprintf(`{
 		"vehicle_id":"bus-1",
@@ -980,7 +980,7 @@ func TestHandlePostLocation_ExplicitZeroOptionalFieldsPreserved(t *testing.T) {
 
 	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	ctx := context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": "driver-zero"})
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "driver-zero"})
 	w := httptest.NewRecorder()
 
 	handler(w, req.WithContext(ctx))
@@ -1005,7 +1005,7 @@ func TestHandlePostLocation_MissingOptionalFieldsRemainNil(t *testing.T) {
 	defer tracker.Stop()
 
 	mStore := &mockStore{}
-	handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(fmt.Sprintf(`{
 		"vehicle_id":"bus-1",
@@ -1016,7 +1016,7 @@ func TestHandlePostLocation_MissingOptionalFieldsRemainNil(t *testing.T) {
 
 	req := httptest.NewRequest("POST", "/api/v1/locations", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	ctx := context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": "driver-nil"})
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "driver-nil"})
 	w := httptest.NewRecorder()
 
 	handler(w, req.WithContext(ctx))
@@ -1062,25 +1062,11 @@ func TestHandlePostLocation_BearingSpeedBoundaries(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			mStore := &mockStore{}
-			handler := handlePostLocation(mStore, tracker, NewVehicleRateLimiter())
+			handler := handlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 			w := postLocationWithClaims(handler, tc.loc, jwt.MapClaims{"sub": tc.sub})
 			assert.Equal(t, http.StatusCreated, w.Code, "boundary value should be accepted")
 			assert.True(t, mStore.saved, "boundary value should have been saved")
 		})
-	}
-}
-
-// TestVehicleRateLimiter_ToleratesJitter replays the gaps a client reporting
-// every 5 s by its own clock produces once network delay is added: one gap
-// short, the next long by the same amount. None may be refused.
-func TestVehicleRateLimiter_ToleratesJitter(t *testing.T) {
-	// The same bucket NewVehicleRateLimiter gives each driver, driven by
-	// explicit times so the test needs no sleeps.
-	limiter := rate.NewLimiter(rate.Every(rateInterval), rateBurst)
-	at := time.Now()
-	for i, gap := range []time.Duration{0, 4500 * time.Millisecond, 5500 * time.Millisecond, 4200 * time.Millisecond, 5800 * time.Millisecond, 5 * time.Second} {
-		at = at.Add(gap)
-		assert.True(t, limiter.AllowN(at, 1), "report %d after a %s gap was refused", i, gap)
 	}
 }
 
@@ -1103,7 +1089,7 @@ func TestHandlePostLocation_DeactivationDuringReportKeepsVehicleOut(t *testing.T
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	store := &raceStore{tracker: tracker}
-	handler := handlePostLocation(store, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(store, tracker, auth.NewVehicleRateLimiter())
 
 	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "42"})
@@ -1119,7 +1105,7 @@ func TestHandlePostLocation_DeactivationDuringReportKeepsVehicleOut(t *testing.T
 func TestHandlePostLocation_TypeMismatchSanitized(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	handler := handlePostLocation(&mockStore{}, tracker, NewVehicleRateLimiter())
+	handler := handlePostLocation(&mockStore{}, tracker, auth.NewVehicleRateLimiter())
 
 	body := []byte(`{"vehicle_id":"bus-1","latitude":"north","longitude":2,"timestamp":100}`)
 	w := postLocationWithBody(handler, body, "application/json")

@@ -1,4 +1,4 @@
-package app
+package auth
 
 import (
 	"context"
@@ -12,9 +12,9 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// generateRiderJWT signs a rider session token. The subject is the rider's
+// GenerateRiderJWT signs a rider session token. The subject is the rider's
 // store id; there is no email claim because riders are anonymous.
-func generateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string, error) {
+func GenerateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string, error) {
 	now := time.Now()
 
 	claims := jwt.MapClaims{
@@ -28,21 +28,21 @@ func generateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string,
 	return token.SignedString(secret)
 }
 
-// requireRider is middleware that validates the Bearer rider JWT on the rider
-// API. Unlike requireAuth there is no cookie fallback — rider tokens belong to
+// RequireRider is middleware that validates the Bearer rider JWT on the rider
+// API. Unlike RequireAuth there is no cookie fallback — rider tokens belong to
 // a mobile client, never to a browser session, so a cookie is never accepted.
 // checker is threaded through so the rider path cannot diverge from the staff
-// one if rider tokens ever gain a jti; see checkRevoked for why it is inert
+// one if rider tokens ever gain a jti; see CheckRevoked for why it is inert
 // for them today.
-func requireRider(secret []byte, checker store.TokenChecker) func(http.Handler) http.Handler {
+func RequireRider(secret []byte, checker store.TokenChecker) func(http.Handler) http.Handler {
 	return requireRoles(secret, checker, false, false, model.RoleRider)
 }
 
-// riderIDFromContext returns the rider id from claims stored by requireRider.
+// RiderIDFromContext returns the rider id from claims stored by RequireRider.
 // It reports false unless the claims carry the rider role, so a driver or
 // admin token can never be mistaken for a rider.
-func riderIDFromContext(ctx context.Context) (string, bool) {
-	claims, ok := ctx.Value(claimsKey).(jwt.MapClaims)
+func RiderIDFromContext(ctx context.Context) (string, bool) {
+	claims, ok := ctx.Value(ClaimsKey).(jwt.MapClaims)
 	if !ok {
 		return "", false
 	}

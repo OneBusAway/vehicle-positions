@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -74,16 +75,16 @@ type historyUploadResponse struct {
 // into coverage after dispatch has moved its driver to another. A point that
 // fails validation, or that neither allows, is skipped rather than costing the
 // rest of the batch, which the phone deletes once it gets 201.
-func handlePostLocationHistory(st LocationHistorySaver, rl *VehicleRateLimiter) http.HandlerFunc {
+func handlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
 			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
 			return
 		}
-		userID, claimsErr := userIDFromClaims(r)
+		userID, claimsErr := auth.UserIDFromClaims(r)
 		if claimsErr != nil {
-			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.Status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 

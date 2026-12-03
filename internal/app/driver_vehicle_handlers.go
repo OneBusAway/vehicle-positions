@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
@@ -13,10 +14,10 @@ import (
 // JWT claims, so any authenticated driver can call it — no admin role required.
 func handleListMyVehicles(st store.DriverVehicleLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, claimsErr := userIDFromClaims(r)
+		userID, claimsErr := auth.UserIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleListMyVehicles: invalid claims", "error", claimsErr)
-			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.Status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 

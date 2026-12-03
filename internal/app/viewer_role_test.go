@@ -21,6 +21,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -30,74 +32,6 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
-
-// TestRequireAdmin_Viewer: a viewer's read reaches the handler with its
-// claims and an actor on the context, and every other method is refused
-// before the handler runs.
-func TestRequireAdmin_Viewer(t *testing.T) {
-	token, err := generateJWT(&model.User{ID: 7, Email: "viewer@test.com", Role: model.RoleViewer}, testSecret, defaultAccessTokenTTL)
-	require.NoError(t, err)
-
-	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		t.Run(method, func(t *testing.T) {
-			var reached *http.Request
-			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = r; w.WriteHeader(http.StatusOK) })
-			req := httptest.NewRequest(method, "/api/v1/admin/vehicles", nil)
-			req.Header.Set("Authorization", "Bearer "+token)
-			w := httptest.NewRecorder()
-			requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(next)).ServeHTTP(w, req)
-
-			if method == http.MethodGet || method == http.MethodHead {
-				require.Equal(t, http.StatusOK, w.Code)
-				require.NotNil(t, reached)
-				claims, _ := reached.Context().Value(claimsKey).(jwt.MapClaims)
-				assert.Equal(t, model.RoleViewer, claims["role"])
-				actor, ok := reached.Context().Value(audit.AuditActorKey).(audit.AuditActor)
-				require.True(t, ok)
-				assert.Equal(t, int64(7), actor.UserID)
-				return
-			}
-			assert.Equal(t, http.StatusForbidden, w.Code)
-			assert.Equal(t, "admin access required", errorBody(t, w))
-			assert.Nil(t, reached, "a viewer's change must not reach the handler")
-		})
-	}
-}
-
-// TestRequireDriverAPI_RefusesAViewer: the driver app's door admits drivers
-// and admins, as requireAuth always has, and refuses a viewer and a rider.
-func TestRequireDriverAPI_RefusesAViewer(t *testing.T) {
-	riderTok, err := generateRiderJWT("rider-1", testSecret, time.Hour)
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		name  string
-		token string
-		want  int
-	}{
-		{"driver", tokenFor(t, model.RoleDriver), http.StatusOK},
-		{"admin", tokenFor(t, model.RoleAdmin), http.StatusOK},
-		{"viewer", tokenFor(t, model.RoleViewer), http.StatusForbidden},
-		{"rider", riderTok, http.StatusForbidden},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/trips/start", nil)
-			req.Header.Set("Authorization", "Bearer "+tc.token)
-			w := httptest.NewRecorder()
-			requireDriverAPI(testSecret, newFakeRevocations())(dummyHandler()).ServeHTTP(w, req)
-			assert.Equal(t, tc.want, w.Code)
-			if tc.want == http.StatusForbidden {
-				assert.Equal(t, "forbidden", errorBody(t, w))
-			}
-		})
-	}
-}
-
-func tokenFor(t *testing.T, role string) string {
-	t.Helper()
-	tok, err := generateJWT(&model.User{ID: 9, Email: role + "@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
-	require.NoError(t, err)
-	return tok
-}
 
 // TestRequireAdminPage_Viewer: a viewer's session opens a page, and a form
 // post from it is refused with a 403 before the handler runs. A driver's
@@ -117,14 +51,14 @@ func TestRequireAdminPage_Viewer(t *testing.T) {
 			reached := false
 			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reached = true
-				claims, _ := r.Context().Value(claimsKey).(jwt.MapClaims)
+				claims, _ := r.Context().Value(auth.ClaimsKey).(jwt.MapClaims)
 				assert.Equal(t, tc.role, claims["role"])
 				w.WriteHeader(http.StatusOK)
 			})
 			req := httptest.NewRequest(tc.method, "/admin/vehicles", nil)
 			req.AddCookie(cookieFor(t, tc.role))
 			w := httptest.NewRecorder()
-			requireAdminPage(testSecret, newFakeRevocations(), false)(next).ServeHTTP(w, req)
+			requireAdminPage(authtest.TestSecret, authtest.NewFakeRevocations(), false)(next).ServeHTTP(w, req)
 			assert.Equal(t, tc.want, w.Code)
 			assert.Equal(t, tc.want == http.StatusOK, reached)
 		})
@@ -155,7 +89,7 @@ func TestAdminLogin_Viewer(t *testing.T) {
 	assert.Equal(t, "/admin/map", w.Header().Get("Location"))
 	cookies := w.Result().Cookies()
 	require.Len(t, cookies, 1)
-	claims, err := parseSessionToken(cookies[0].Value, testSecret)
+	claims, err := auth.ParseSessionToken(cookies[0].Value, authtest.TestSecret)
 	require.NoError(t, err)
 	assert.Equal(t, model.RoleViewer, claims["role"], "the session carries the viewer role, not an admin's")
 
@@ -257,7 +191,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	t.Helper()
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ll := NewLoginRateLimiter()
+	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, time.Now())
 	require.NoError(t, err)
@@ -265,7 +199,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	catalog.now = func() time.Time { return ridertest.CatalogNow }
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	store := &viewerPagesStore{}
-	h, err := newHandler(store, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(store, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil,
 		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
@@ -303,10 +237,10 @@ var publicPages = map[string]struct{}{
 	"POST /admin/logout": {}, "GET /static/": {},
 }
 
-// viewerStaffRoutes are the routes behind requireAuth alone, which a viewer
+// viewerStaffRoutes are the routes behind auth.RequireAuth alone, which a viewer
 // may use: signing out, and the GTFS catalog the admin's map and search read.
-// A new route behind requireAuth alone fails TestViewer_EveryRoute until it
-// is put behind requireDriverAPI or added here.
+// A new route behind auth.RequireAuth alone fails TestViewer_EveryRoute until it
+// is put behind auth.RequireDriverAPI or added here.
 var viewerStaffRoutes = map[string]struct{}{
 	"POST /api/v1/auth/logout":                 {},
 	"GET /api/v1/gtfs/routes":                  {},
@@ -322,7 +256,7 @@ func serveAs(t *testing.T, h http.Handler, role, method, path string) *httptest.
 	if strings.HasPrefix(path, "/admin") {
 		req.AddCookie(cookieFor(t, role))
 	} else {
-		req.Header.Set("Authorization", "Bearer "+tokenFor(t, role))
+		req.Header.Set("Authorization", "Bearer "+authtest.TokenFor(t, role))
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
@@ -332,10 +266,11 @@ func serveAs(t *testing.T, h http.Handler, role, method, path string) *httptest.
 // TestViewer_EveryRoute walks every route the server's source registers and
 // sends it through the real handler as a viewer, so a route added later is
 // held to the rule without anyone adding it to a table:
-//   - behind requireAdmin, a read answers the viewer exactly as it answers an
-//     admin, and every other method is refused with requireAdmin's 403;
-//   - behind requireDriverAPI, the viewer is refused at the door;
-//   - behind requireAuth alone, only the routes in viewerStaffRoutes, each
+//   - behind auth.RequireAdmin, a read answers the viewer exactly as it
+//     answers an admin, and every other method is refused with
+//     auth.RequireAdmin's 403;
+//   - behind auth.RequireDriverAPI, the viewer is refused at the door;
+//   - behind auth.RequireAuth alone, only the routes in viewerStaffRoutes, each
 //     answering the viewer as it answers an admin;
 //   - an admin page answers a viewer's GET as it answers an admin's, and
 //     refuses its form post with the page that says why.
@@ -367,7 +302,7 @@ func TestViewer_EveryRoute(t *testing.T) {
 		t.Run(kind+" "+route.String(), func(t *testing.T) {
 			if kind == "staff API" {
 				_, ok := viewerStaffRoutes[route.String()]
-				require.Truef(t, ok, "%s is behind requireAuth alone, so a viewer can use it: put it behind requireDriverAPI, or add it to viewerStaffRoutes", route)
+				require.Truef(t, ok, "%s is behind auth.RequireAuth alone, so a viewer can use it: put it behind auth.RequireDriverAPI, or add it to viewerStaffRoutes", route)
 			}
 			viewer := serveAs(t, h, model.RoleViewer, route.method, path)
 			switch {

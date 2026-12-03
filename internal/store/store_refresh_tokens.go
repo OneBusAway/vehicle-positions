@@ -307,7 +307,7 @@ func (s *Store) SetUserActiveAndRevokeSessions(ctx context.Context, id int64, ac
 		return fmt.Errorf("set user active: %w", err)
 	}
 
-	// Only deactivation revokes. handleRefreshToken already refuses an
+	// Only deactivation revokes. auth.HandleRefreshToken already refuses an
 	// inactive user, so this is not what blocks them today. It matters on
 	// reactivation, which would otherwise hand a months-old token back its
 	// original seven-day window.

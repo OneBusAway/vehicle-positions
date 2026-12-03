@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -226,19 +228,19 @@ func newRiderTestEnv(t *testing.T) *riderTestEnv {
 	env := &riderTestEnv{store: newFakeRiderStore(), trusted: newFakeTrusted(), index: ix}
 	env.now = time.Date(2026, 9, 2, 8, 0, 0, 0, ix.Timezone())
 	agg := rider.NewAggregator(rider.DefaultThresholds(), ix.Timezone())
-	env.svc = newRiderService(env.store, agg, func() *rider.Index { return ix }, env.trusted, testSecret, time.Hour, false)
+	env.svc = newRiderService(env.store, agg, func() *rider.Index { return ix }, env.trusted, authtest.TestSecret, time.Hour, false)
 	env.svc.now = func() time.Time { return env.now }
 	// Permissive limiters by default so unrelated tests never trip them; the
 	// rate-limit tests install strict ones explicitly.
 	env.svc.regLimiter.Stop()
 	env.svc.batchLimiter.Stop()
 	env.svc.regLimiter = permissiveRegistrationLimiter{}
-	env.svc.batchLimiter = NewKeyedRateLimiter(time.Millisecond, 1_000, true)
+	env.svc.batchLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
 	env.svc.rideLimiter.Stop()
-	env.svc.rideLimiter = NewKeyedRateLimiter(time.Millisecond, 1_000, true)
+	env.svc.rideLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
 	t.Cleanup(env.svc.Stop)
 	env.mux = http.NewServeMux()
-	registerRiderRoutes(env.mux, env.svc, newFakeRevocations())
+	registerRiderRoutes(env.mux, env.svc, authtest.NewFakeRevocations())
 	return env
 }
 
@@ -289,7 +291,7 @@ func TestRiderRegister(t *testing.T) {
 	assert.NotEmpty(t, first.RiderID)
 	assert.Equal(t, 5, first.ReportIntervalSeconds)
 	assert.Equal(t, 12, first.MaxBatchSize)
-	claims, err := parseSessionToken(first.Token, testSecret)
+	claims, err := auth.ParseSessionToken(first.Token, authtest.TestSecret)
 	require.NoError(t, err)
 	assert.Equal(t, "rider", claims["role"])
 	assert.Equal(t, first.RiderID, claims["sub"])
@@ -340,7 +342,7 @@ func TestRiderRegister(t *testing.T) {
 
 func TestRiderRegister_RateLimited(t *testing.T) {
 	env := newRiderTestEnv(t)
-	env.svc.regLimiter = NewRegistrationRateLimiter()
+	env.svc.regLimiter = auth.NewRegistrationRateLimiter()
 	// Five registrations from one address fit in a window; the limiter's own
 	// test pins the number.
 	for i := 0; i < 5; i++ {
@@ -909,7 +911,7 @@ func TestPositions_Validation(t *testing.T) {
 
 func TestPositions_RateLimitedPerRider(t *testing.T) {
 	env := newRiderTestEnv(t)
-	env.svc.batchLimiter = NewKeyedRateLimiter(2*time.Second, 2, true)
+	env.svc.batchLimiter = auth.NewKeyedRateLimiter(2*time.Second, 2, true)
 	_, tok := env.register(t)
 	ride := env.startRide(t, tok, map[string]any{"trip_id": "T1"})
 	_, c1 := env.upload(t, tok, ride.RideID, env.walkPoints(0, 1))

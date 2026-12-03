@@ -232,7 +232,7 @@ graph TD
 
 ### 4.2 Core System Components
 
-The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`, which also has the reporter that reads the day's trips and trails, caches its report and keeps its totals. The alerts the Alerts page and `GET /api/v1/admin/alerts` list are worked out by the `alerting` package in `internal/alerting/`, which also has the recorder that keeps each in `alert_history` and the webhook that posts each to `ALERT_WEBHOOK_URL`. PostgreSQL is the `store` package in `internal/store/` (§4.2.3), the only package that uses the generated code in `internal/store/db/`. The jobs that delete old data, the location, audit log and token pruners, are the `retention` package in `internal/retention/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
+The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`, which also has the reporter that reads the day's trips and trails, caches its report and keeps its totals. The alerts the Alerts page and `GET /api/v1/admin/alerts` list are worked out by the `alerting` package in `internal/alerting/`, which also has the recorder that keeps each in `alert_history` and the webhook that posts each to `ALERT_WEBHOOK_URL`. PostgreSQL is the `store` package in `internal/store/` (§4.2.3), the only package that uses the generated code in `internal/store/db/`. Who may use the server is the `auth` package in `internal/auth/`: the sign-in, refresh, sign-out and password handlers, the session tokens and the middleware that checks them, API keys, rider tokens, the rate limiters and the record of failed sign-ins. The jobs that delete old data, the location, audit log and token pruners, are the `retention` package in `internal/retention/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
 
 #### 4.2.1 `main.go` — Entry Point & Wiring
 
@@ -359,7 +359,7 @@ Authentication is per endpoint, not global:
 | `/health`, `/ready`, `GET /gtfs-rt/vehicle-positions`, `GET /gtfs-rt/trip-updates` | None, unless `FEED_AUTH_ENABLED` puts both feeds behind an `X-API-Key`. |
 | `POST /api/v1/auth/login` | None, but rate limited per client. |
 | `GET /metrics` | The `METRICS_TOKEN` bearer token. Registered only when `METRICS_ENABLED` is `true`. |
-| `POST /api/v1/locations`, `/api/v1/trips/*`, `GET /api/v1/vehicles`, `GET /api/v1/map` | A driver's or an admin's JWT, never a viewer's (`driverMiddleware`, `requireDriverAPI`). |
+| `POST /api/v1/locations`, `/api/v1/trips/*`, `GET /api/v1/vehicles`, `GET /api/v1/map` | A driver's or an admin's JWT, never a viewer's (`driverMiddleware`, `auth.RequireDriverAPI`). |
 | `/api/v1/admin/*` — including `/api/v1/admin/rider/status` | A JWT whose user is an admin, or a viewer for `GET` and `HEAD` (`authMiddleware` + `adminMiddleware`, whose rule `model.AdminGateAllows` the admin UI's `requireAdminPage` shares). |
 | `/api/v1/rider/*` | A rider JWT, issued by `POST /api/v1/rider/register`; see §8. |
 
@@ -665,7 +665,7 @@ The schedule index (`rider.Index`) is loaded by `gtfs_wiring.go` from
 without it, before opening the database. Rider mode borrows the refresher.
 `gtfs_handlers.go` serves the index to drivers as `GET /api/v1/gtfs/routes`,
 `GET /api/v1/gtfs/routes/{route_id}/trips` and `GET /api/v1/gtfs/trips/{trip_id}`
-behind `requireAuth`. Absolute stop times are `rider.ServiceDayStart(date, tz)`
+behind `auth.RequireAuth`. Absolute stop times are `rider.ServiceDayStart(date, tz)`
 plus the `stop_times.txt` offsets, so after-midnight trips land on the next
 calendar day. The trip payload carries the server's `RIDER_MAX_SHAPE_DISTANCE`
 and schedule window so a client computing adherence locally applies the same

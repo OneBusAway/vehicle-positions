@@ -17,6 +17,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -29,11 +31,11 @@ import (
 )
 
 // getAuditAPI sends GET /api/v1/admin/audit with query to the handler over
-// log, as role: the claims requireAuth would have put on the context.
+// log, as role: the claims auth.RequireAuth would have put on the context.
 func getAuditAPI(t *testing.T, log audit.AuditLogLister, role, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/audit"+query, nil)
-	req = req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "9", "role": role}))
+	req = req.WithContext(auth.ContextWithClaims(req.Context(), jwt.MapClaims{"sub": "9", "role": role}))
 	w := httptest.NewRecorder()
 	handleListAuditEntries(log)(w, req)
 	return w
@@ -285,17 +287,17 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	require.NoError(t, err)
 	token := func(u *store.UserResponse) string {
 		t.Helper()
-		tok, err := generateJWT(&model.User{ID: u.ID, Email: u.Email, Role: u.Role}, testSecret, defaultAccessTokenTTL)
+		tok, err := authtest.GenerateJWT(&model.User{ID: u.ID, Email: u.Email, Role: u.Role}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 		require.NoError(t, err)
 		return tok
 	}
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ll := NewLoginRateLimiter()
+	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)

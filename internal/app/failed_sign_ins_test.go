@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,8 +18,9 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
-	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
@@ -30,355 +30,20 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
-// recordedFailure is one row a fakeFailedSignInStore was told to write.
-type recordedFailure struct {
-	store.FailedSignIn
-	attempts int
-}
-
-// fakeFailedSignInStore keeps the rows it was told to write. While hold is
-// not nil, a write waits for it to close or for its context to end; errs are
-// what the first writes return, one each.
-type fakeFailedSignInStore struct {
-	hold chan struct{}
-
-	mu      sync.Mutex
-	started int
-	rows    []recordedFailure
-	errs    []error
-}
-
-func (f *fakeFailedSignInStore) RecordFailedSignIns(ctx context.Context, s store.FailedSignIn, attempts int) error {
-	f.mu.Lock()
-	f.started++
-	f.mu.Unlock()
-	if f.hold != nil {
-		select {
-		case <-f.hold:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.errs) > 0 {
-		err := f.errs[0]
-		f.errs = f.errs[1:]
-		return err
-	}
-	f.rows = append(f.rows, recordedFailure{s, attempts})
-	return nil
-}
-
-func (f *fakeFailedSignInStore) recorded() []recordedFailure {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]recordedFailure{}, f.rows...)
-}
-
-// attempts is what each row says happened how many times, in order.
-func (f *fakeFailedSignInStore) attempts() []int {
-	counts := make([]int, 0)
-	for _, row := range f.recorded() {
-		counts = append(counts, row.attempts)
-	}
-	return counts
-}
-
-// tries is how many writes have been started.
-func (f *fakeFailedSignInStore) tries() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.started
-}
-
-func (f *fakeFailedSignInStore) writing() bool { return f.tries() > 0 }
-
-// recorderHarness is a recorder over a fake store, with its clock and its
-// sweep in the test's hands.
-type recorderHarness struct {
-	*failedSignInRecorder
-	store *fakeFailedSignInStore
-	clock *feedhealthtest.HealthTestClock
-	sweep chan time.Time
-}
-
-func newRecorderHarness(t *testing.T, store *fakeFailedSignInStore) *recorderHarness {
-	t.Helper()
-	h := &recorderHarness{store: store, clock: feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart), sweep: make(chan time.Time)}
-	h.failedSignInRecorder = newFailedSignInRecorder(store, h.clock.Now, h.sweep)
-	t.Cleanup(h.Stop)
-	return h
-}
-
-// settle returns once the worker has dealt with everything noted so far. The
-// sweep channel has no buffer, so the worker takes a tick only between jobs.
-func (h *recorderHarness) settle(t *testing.T) {
-	t.Helper()
-	require.Eventually(t, func() bool { return h.Pending() == 0 }, 5*time.Second, time.Millisecond)
-	h.tick()
-}
-
-// tick runs one sweep and returns once it is over: the worker takes the second
-// tick only then.
-func (h *recorderHarness) tick() {
-	h.sweep <- time.Time{}
-	h.sweep <- time.Time{}
-}
-
-// closed reports whether ch is closed.
-func closed(ch <-chan struct{}) func() bool {
-	return func() bool {
-		select {
-		case <-ch:
-			return true
-		default:
-			return false
-		}
-	}
-}
-
-var (
-	failingAdmin  = &model.User{ID: 9, Role: model.RoleAdmin}
-	failingViewer = &model.User{ID: 10, Role: model.RoleViewer}
-)
-
-// TestFailedSignIns_FirstAtOnceThenCounted: the first failure has a row
-// straight away, and those in the ten minutes after it one row between them,
-// once the ten minutes are over. Then it starts again.
-func TestFailedSignIns_FirstAtOnceThenCounted(t *testing.T) {
-	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin) }
-
-	fail()
-	h.settle(t)
-	want := store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}
-	assert.Equal(t, []recordedFailure{{want, 1}}, h.store.recorded(), "written at once")
-
-	for range 37 {
-		fail()
-	}
-	h.clock.Advance(failedSignInWindow - time.Second)
-	h.settle(t)
-	assert.Equal(t, []int{1}, h.store.attempts(), "counted until the window ends")
-
-	h.clock.Advance(time.Second)
-	h.tick()
-	assert.Equal(t, []recordedFailure{{want, 1}, {want, 37}}, h.store.recorded())
-
-	fail()
-	h.settle(t)
-	assert.Equal(t, []int{1, 37, 1}, h.store.attempts(), "the next has a row of its own")
-}
-
-// TestFailedSignIns_WindowThatEndedUnswept: a failure after the window ended,
-// before the sweep has looked, isn't counted in it.
-func TestFailedSignIns_WindowThatEndedUnswept(t *testing.T) {
-	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAPI) }
-	fail()
-	fail()
-	fail()
-	h.settle(t)
-
-	h.clock.Advance(failedSignInWindow)
-	fail()
-	h.settle(t)
-
-	assert.Equal(t, []int{1, 2, 1}, h.store.attempts())
-}
-
-// TestFailedSignIns_OneFailureHasOneRow: a window nothing followed adds no
-// row when it ends.
-func TestFailedSignIns_OneFailureHasOneRow(t *testing.T) {
-	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	h.settle(t)
-	h.clock.Advance(failedSignInWindow)
-	h.tick()
-	h.Stop()
-	assert.Equal(t, []int{1}, h.store.attempts())
-	assert.Empty(t, h.windows, "the window is let go")
-}
-
-// TestFailedSignIns_CountedApart: another account, address or way in is
-// another window, with a first row of its own.
-func TestFailedSignIns_CountedApart(t *testing.T) {
-	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.10", audit.AuditViaAdmin)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAPI)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	h.settle(t)
-
-	assert.Equal(t, []recordedFailure{
-		{store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, 1},
-		{store.FailedSignIn{UserID: 10, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, 1},
-		{store.FailedSignIn{UserID: 9, IP: "198.51.100.10", Via: audit.AuditViaAdmin}, 1},
-		{store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAPI}, 1},
-	}, h.store.recorded())
-}
-
-func TestFailedSignIns_DriversAreNotRecorded(t *testing.T) {
-	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	for _, role := range []string{model.RoleDriver, model.RoleRider, ""} {
-		h.NoteFailedSignIn(&model.User{ID: 11, Role: role}, "198.51.100.9", audit.AuditViaAPI)
-	}
-	h.Stop()
-	assert.Empty(t, h.store.recorded())
-}
-
-// TestFailedSignIns_FullQueueDoesNotWait: with the database not answering and
-// the queue full, noting another failure returns at once, and the log says
-// once how many were dropped.
-// Not safe for t.Parallel(); uses global logger.
-func TestFailedSignIns_FullQueueDoesNotWait(t *testing.T) {
-	logs := captureLogs(t)
-	store := &fakeFailedSignInStore{hold: make(chan struct{})}
-	h := newRecorderHarness(t, store)
-	fail := func() { h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin) }
-	fail()
-	require.Eventually(t, store.writing, 5*time.Second, time.Millisecond, "the worker waits on the first row")
-
-	noted := make(chan struct{})
-	go func() {
-		defer close(noted)
-		for range failedSignInQueue + 5 {
-			fail()
-		}
-	}()
-	require.Eventually(t, closed(noted), 5*time.Second, time.Millisecond, "noting a failure waited for the store")
-
-	close(store.hold)
-	h.settle(t)
-	h.settle(t)
-	assert.Equal(t, 1, strings.Count(logs.String(), "failed sign-ins dropped"), logs.String())
-	assert.Contains(t, logs.String(), "dropped=5")
-
-	h.Stop()
-	assert.Equal(t, []int{1, failedSignInQueue}, store.attempts(), "what was queued is counted")
-}
-
-// TestFailedSignIns_Bounded: with as many windows open as the sign-in
-// limiters track, a failure that would open another is dropped, and one whose
-// window is open is still counted.
-// Not safe for t.Parallel(); uses global logger.
-func TestFailedSignIns_Bounded(t *testing.T) {
-	logs := captureLogs(t)
-	h := newRecorderHarness(t, &fakeFailedSignInStore{})
-	for i := range maxTrackedLogins - 1 {
-		h.windows[store.FailedSignIn{UserID: int64(100 + i), IP: "203.0.113.5", Via: audit.AuditViaAPI}] = &failedWindow{opened: feedhealthtest.HealthTestStart}
-	}
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	h.settle(t)
-	assert.Contains(t, logs.String(), "dropped=1")
-
-	h.Stop()
-	want := store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}
-	assert.Equal(t, []recordedFailure{{want, 1}, {want, 1}}, h.store.recorded(),
-		"the last window there was room for, and the count of the one that followed in it")
-}
-
-// TestFailedSignIns_WriteThatFails: a row the store refuses is logged with the
-// account and the count, and the worker goes on to the next.
-// Not safe for t.Parallel(); uses global logger.
-func TestFailedSignIns_WriteThatFails(t *testing.T) {
-	logs := captureLogs(t)
-	h := newRecorderHarness(t, &fakeFailedSignInStore{errs: []error{errors.New("connection refused")}})
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
-	h.settle(t)
-
-	assert.Contains(t, logs.String(), `level=ERROR msg="audit log: failed sign-ins not recorded" sub=9 attempts=1 error="connection refused"`)
-	assert.Equal(t, []recordedFailure{{store.FailedSignIn{UserID: 10, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, 1}}, h.store.recorded())
-}
-
-// TestFailedSignIns_StopFlushes: what is queued and what is counted is written
-// before Stop returns.
-func TestFailedSignIns_StopFlushes(t *testing.T) {
-	st := &fakeFailedSignInStore{hold: make(chan struct{})}
-	h := newRecorderHarness(t, st)
-	for range 4 {
-		h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	}
-	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAPI)
-	require.Eventually(t, st.writing, 5*time.Second, time.Millisecond)
-
-	stopped := make(chan struct{})
-	go func() { h.Stop(); close(stopped) }()
-	require.Eventually(t, closed(h.stop), 5*time.Second, time.Millisecond)
-	close(st.hold)
-	<-stopped
-
-	admin, viewer := store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, store.FailedSignIn{UserID: 10, IP: "198.51.100.9", Via: audit.AuditViaAPI}
-	assert.ElementsMatch(t, []recordedFailure{{admin, 1}, {viewer, 1}, {admin, 3}}, st.recorded())
-	h.Stop()
-}
-
-// TestFailedSignIns_StopIsBounded: Stop gives up on a database that does not
-// answer, so it can't hold up the shutdown, and says rows were lost.
-// Not safe for t.Parallel(); uses global logger.
-func TestFailedSignIns_StopIsBounded(t *testing.T) {
-	logs := captureLogs(t)
-	store := &fakeFailedSignInStore{hold: make(chan struct{})}
-	h := newRecorderHarness(t, store)
-	h.flushTimeout = 10 * time.Millisecond
-	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
-	require.Eventually(t, store.writing, 5*time.Second, time.Millisecond)
-
-	stopped := make(chan struct{})
-	go func() { h.Stop(); close(stopped) }()
-
-	require.Eventually(t, closed(stopped), failedSignInWriteTimeout-time.Second, time.Millisecond, "Stop waited for the write")
-	assert.Empty(t, store.recorded())
-	assert.Contains(t, logs.String(), "failed sign-ins lost")
-}
-
-// TestFailedSignIns_StopDuringASweep: once Stop's deadline has passed, a sweep
-// under way tries no more writes, which would each fail and be logged, and the
-// rows it had left are said to be lost once.
-// Not safe for t.Parallel(); uses global logger.
-func TestFailedSignIns_StopDuringASweep(t *testing.T) {
-	logs := captureLogs(t)
-	store := &fakeFailedSignInStore{}
-	h := newRecorderHarness(t, store)
-	h.flushTimeout = 10 * time.Millisecond
-	for _, ip := range []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"} {
-		h.NoteFailedSignIn(failingAdmin, ip, audit.AuditViaAdmin)
-		h.NoteFailedSignIn(failingAdmin, ip, audit.AuditViaAdmin)
-	}
-	h.settle(t)
-	require.Equal(t, []int{1, 1, 1}, store.attempts())
-
-	// The worker is idle until the tick, and takes these with it.
-	store.hold = make(chan struct{})
-	h.clock.Advance(failedSignInWindow)
-	h.sweep <- time.Time{}
-	require.Eventually(t, func() bool { return store.tries() == 4 }, 5*time.Second, time.Millisecond)
-	h.Stop()
-
-	assert.Equal(t, 4, store.tries(), "the write in hand is the last")
-	assert.Equal(t, 1, strings.Count(logs.String(), "failed sign-ins not recorded"))
-	assert.Equal(t, 1, strings.Count(logs.String(), "failed sign-ins lost"))
-}
-
 // signInWays are the two ways in, each as a function that tries email and
 // password on a server whose accounts are users, tries times, and returns the
 // status of each answer.
 var signInWays = []struct {
 	name, via string
-	try       func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int
+	try       func(t *testing.T, users auth.UserFetcher, failures auth.FailedSignInNoter, tries int, email, password string) []int
 }{
-	{"API", audit.AuditViaAPI, func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int {
-		limiter := NewLoginRateLimiter()
+	{"API", audit.AuditViaAPI, func(t *testing.T, users auth.UserFetcher, failures auth.FailedSignInNoter, tries int, email, password string) []int {
+		limiter := auth.NewLoginRateLimiter()
 		t.Cleanup(limiter.Stop)
-		handler := handleLogin(users, newFakeRefreshTokens(), failures, testSecret, testTTLs, limiter, true)
+		handler := auth.HandleLogin(users, authtest.NewFakeRefreshTokens(), failures, authtest.TestSecret, authtest.TestTTLs, limiter, true)
 		codes := make([]int, 0, tries)
 		for range tries {
-			body, err := json.Marshal(LoginRequest{Email: email, Password: password})
+			body, err := json.Marshal(auth.LoginRequest{Email: email, Password: password})
 			require.NoError(t, err)
 			w := httptest.NewRecorder()
 			handler(w, sentThroughProxy(httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(body))))
@@ -386,7 +51,7 @@ var signInWays = []struct {
 		}
 		return codes
 	}},
-	{"admin site", audit.AuditViaAdmin, func(t *testing.T, users UserFetcher, failures FailedSignInNoter, tries int, email, password string) []int {
+	{"admin site", audit.AuditViaAdmin, func(t *testing.T, users auth.UserFetcher, failures auth.FailedSignInNoter, tries int, email, password string) []int {
 		ui := newTestAdminUI(t)
 		ui.cfg.trustProxy = true
 		ui.users, ui.failedSignIns = users, failures
@@ -448,7 +113,7 @@ func TestFailedSignIns_WhichAreRecorded(t *testing.T) {
 	for _, way := range signInWays {
 		for _, tc := range tests {
 			t.Run(way.name+": "+tc.name, func(t *testing.T) {
-				h := newRecorderHarness(t, &fakeFailedSignInStore{})
+				h := authtest.NewRecorderHarness(t, &authtest.FakeFailedSignInStore{})
 				users := &fakeUserFetcher{users: map[string]*model.User{tc.user.Email: tc.user}}
 
 				codes := way.try(t, users, h, tc.tries, tc.email, tc.password)
@@ -460,19 +125,19 @@ func TestFailedSignIns_WhichAreRecorded(t *testing.T) {
 					require.Equal(t, http.StatusTooManyRequests, codes[len(codes)-1], "the limit was reached")
 				}
 				h.Stop()
-				assert.Equal(t, tc.want, h.store.attempts())
-				for _, row := range h.store.recorded() {
+				assert.Equal(t, tc.want, h.Store.Attempts())
+				for _, row := range h.Store.Recorded() {
 					assert.Equal(t, store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: way.via}, row.FailedSignIn)
 				}
 			})
 		}
 
 		t.Run(way.name+": the database can't be read", func(t *testing.T) {
-			h := newRecorderHarness(t, &fakeFailedSignInStore{})
+			h := authtest.NewRecorderHarness(t, &authtest.FakeFailedSignInStore{})
 			codes := way.try(t, &failingUsers{}, h, 1, "admin@test.com", "nope")
 			require.Equal(t, []int{http.StatusInternalServerError}, codes)
 			h.Stop()
-			assert.Empty(t, h.store.recorded())
+			assert.Empty(t, h.Store.Recorded())
 		})
 	}
 }
@@ -483,8 +148,8 @@ func TestFailedSignIns_WhichAreRecorded(t *testing.T) {
 func TestFailedSignIns_AnswerDoesNotWaitForTheRow(t *testing.T) {
 	for _, way := range signInWays {
 		t.Run(way.name, func(t *testing.T) {
-			store := &fakeFailedSignInStore{hold: make(chan struct{})}
-			h := newRecorderHarness(t, store)
+			store := &authtest.FakeFailedSignInStore{Hold: make(chan struct{})}
+			h := authtest.NewRecorderHarness(t, store)
 			user := sessionAccount(t, model.RoleAdmin)
 			users := &fakeUserFetcher{users: map[string]*model.User{user.Email: user}}
 
@@ -493,11 +158,11 @@ func TestFailedSignIns_AnswerDoesNotWaitForTheRow(t *testing.T) {
 
 			require.Eventually(t, func() bool { return len(answered) == 1 }, 5*time.Second, time.Millisecond, "the answer waited")
 			assert.Equal(t, []int{http.StatusUnauthorized, http.StatusUnauthorized, http.StatusUnauthorized}, <-answered)
-			assert.Empty(t, store.recorded(), "no row is written yet")
-			require.Eventually(t, store.writing, 5*time.Second, time.Millisecond)
-			close(store.hold)
+			assert.Empty(t, store.Recorded(), "no row is written yet")
+			require.Eventually(t, store.Writing, 5*time.Second, time.Millisecond)
+			close(store.Hold)
 			h.Stop()
-			assert.Equal(t, []int{1, 2}, store.attempts())
+			assert.Equal(t, []int{1, 2}, store.Attempts())
 		})
 	}
 }
@@ -556,14 +221,14 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ll := NewLoginRateLimiter()
+	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	adminLL := NewLoginRateLimiter()
+	adminLL := auth.NewLoginRateLimiter()
 	t.Cleanup(adminLL.Stop)
-	recorder := newFailedSignInRecorder(store, time.Now, nil)
+	recorder := auth.NewFailedSignInRecorder(store, time.Now, nil)
 	t.Cleanup(recorder.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{store, recorder}, tracker, nil, ll, adminLL, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{store, recorder}, tracker, nil, ll, adminLL, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
@@ -614,12 +279,12 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT count(*) FROM audit_log a WHERE a::text ILIKE '%Tr0ub4dor%'`).Scan(&kept))
 	assert.Zero(t, kept, "nothing typed is kept")
 
-	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
+	session, err := authtest.GenerateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.SessionLifetime)
 	require.NoError(t, err)
 	read := func(path string) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
 		w := serve(req)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		return w.Body.String()

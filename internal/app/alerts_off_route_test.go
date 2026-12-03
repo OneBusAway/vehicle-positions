@@ -14,6 +14,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -37,7 +39,7 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 	// Five reports in a row, more than a driver may send at once.
-	limiter := NewKeyedRateLimiter(time.Millisecond, 5, false)
+	limiter := auth.NewKeyedRateLimiter(time.Millisecond, 5, false)
 	defer limiter.Stop()
 	// Any two reports from off the route, however close together, raise the
 	// alert, so the test need not wait out ALERT_OFF_ROUTE_AFTER.
@@ -47,8 +49,8 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	alerts := alerting.NewAlertWatcher(&alertingtest.TripLister{Trips: []model.TripSummary{alertingtest.AlertTrip("bus-7", alertingtest.AlertT0)}}, settings)
 	alerts.SetWatchingSince(alertingtest.AlertT0.Add(-time.Hour))
 	alerts.WatchRoutes(func() *rider.Index { return ix })
-	mux := newMux(&startedAtT0Store{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
-	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	mux := newMux(&startedAtT0Store{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
+	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	post := func(pos rider.LatLon, accuracy float64) {

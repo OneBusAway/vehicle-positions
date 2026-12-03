@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -18,7 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func handlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *VehicleRateLimiter) http.HandlerFunc {
+func handlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *auth.VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -56,7 +57,7 @@ func handlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *V
 			return
 		}
 
-		claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
+		claims, ok := r.Context().Value(auth.ClaimsKey).(jwt.MapClaims)
 		if !ok {
 			slog.Warn("handlePostLocation: JWT claims missing from context")
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
