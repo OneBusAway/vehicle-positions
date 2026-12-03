@@ -150,6 +150,28 @@ func (r *serviceReporter) SetOnTimeWindow(early, late time.Duration) {
 	r.settings.OnTimeEarly, r.settings.OnTimeLate = early, late
 }
 
+// Settings is what the reports are worked out under: the on-time window, and
+// how far from its trip's shape a fix still counts. The pages that judge a
+// trip themselves read it, so they judge it as its report does.
+func (r *serviceReporter) Settings() reporting.ReportSettings { return r.settings }
+
+// Index is the schedule the reports are worked out against now, nil while
+// none is loaded.
+func (r *serviceReporter) Index() *rider.Index { return r.index() }
+
+// SetRetention tells the reporter how long location points are kept, which
+// is LOCATION_RETENTION_PERIOD while the location pruner runs. The warmer
+// then works out no day the pruner has deleted the trails of. It is called
+// before the warmer starts.
+func (r *serviceReporter) SetRetention(retention time.Duration) { r.retention = retention }
+
+// Trails is the trail of each of tripIDs, by trip id, read from the store
+// the reports read their trails from. The Trips list judges its running
+// trips on them.
+func (r *serviceReporter) Trails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error) {
+	return r.store.ListTrails(ctx, tripIDs)
+}
+
 // report returns the report for date, YYYY-MM-DD, or for yesterday in the
 // agency's timezone when date is empty.
 func (r *serviceReporter) report(ctx context.Context, date string) (*reporting.ServiceReport, error) {

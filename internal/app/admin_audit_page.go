@@ -289,7 +289,7 @@ func (ui *adminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 		entries = entries[:adminPageSize]
 	}
 
-	loc := pageLocation(ui.reports.index())
+	loc := pageLocation(ui.reports.Index())
 	now := time.Now()
 	// A viewer sees who each row is by but not the address they were at,
 	// which says where an admin was. It is left out of the page, not just

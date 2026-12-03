@@ -262,7 +262,7 @@ func TestReportsPage_28Days(t *testing.T) {
 	assert.Contains(t, html, `role="img" aria-label="On time by day, 6 Aug to 2 Sep"`)
 	assert.Contains(t, html, `<a class="chip" href="/admin/reports?compare=off&amp;date=2026-09-02&amp;days=28" aria-current="true">`)
 
-	restarted := newServiceReporter(store, r.index, testReportSettings)
+	restarted := newServiceReporter(store, r.Index, testReportSettings)
 	restarted.SetClock(r.Now)
 	again, _ := reportsView(t, restarted, "date=2026-09-02&days=28")
 	assert.Equal(t, 56, store.reads, "a restarted server reads the kept days, not the trips again")
