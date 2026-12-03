@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// DayTotalsVersion is the shape of the totals NewDayTotals adds up. A kept
+// dayTotalsVersion is the shape of the totals NewDayTotals adds up. A kept
 // day of another version is worked out again and replaced, as one judged by
 // another on-time window is; a day kept before the totals had a version reads
 // as 0. Raise it whenever what the totals count changes.
@@ -22,7 +22,7 @@ import (
 // the rest of the day.
 // 4: the gaps are also measured where a route's timetable runs every
 // FrequentSpacing or more often at a stop.
-const DayTotalsVersion = 4
+const dayTotalsVersion = 4
 
 // DayTotals is one service day as the Analytics page adds it up over a
 // period: each route's counts by the hour its trips leave in, and when the
@@ -135,7 +135,7 @@ func (d DayTotals) counts() ReportCounts {
 func NewDayTotals(rep *ServiceReport, s ReportSettings) DayTotals {
 	day := DayTotals{
 		Date:      rep.Date,
-		Version:   DayTotalsVersion,
+		Version:   dayTotalsVersion,
 		Routes:    make([]RouteDayTotals, 0, len(rep.Routes)),
 		Arrivals:  make([]ArrivalMinute, 0),
 		GapRatios: make([]GapRatioCount, 0),

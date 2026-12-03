@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,7 +70,7 @@ func TestTravel_ARowAndItsPageMarkTheSameThing(t *testing.T) {
 		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
 		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
 	), newFakeAssignmentStore())
-	reporter, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	reporter, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	ui.reports = reporter
 	ui.trips = &fakeTripLister{trips: []model.TripSummary{

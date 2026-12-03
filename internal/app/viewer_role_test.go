@@ -21,6 +21,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -259,7 +260,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	require.NoError(t, err)
 	catalog := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 	catalog.now = func() time.Time { return ridertest.CatalogNow }
-	reports := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	store := &viewerPagesStore{}
 	h, err := newHandler(store, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil,

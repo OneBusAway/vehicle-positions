@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -40,7 +41,7 @@ var mapFileScripts = []string{"vendor/pmtiles/pmtiles.js", "vendor/protomaps-lea
 // each page ends with.
 func mapPages(t *testing.T, fileURL string) map[string]string {
 	t.Helper()
-	reporter, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	reporter, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	ui := newTestAdminUI(t)
 	ui.tripTrails = &fakeTripTrailStore{trip: &trip, points: points}
@@ -126,7 +127,7 @@ func siteWith(t *testing.T, app *driverAppConfig) http.Handler {
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	reports := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, app, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	return h

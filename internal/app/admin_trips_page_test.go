@@ -132,7 +132,7 @@ func TestFormatDeviation_Signed(t *testing.T) {
 // schedule: the route as a badge in its colours with the trip's headsign, and
 // times on the agency's clock.
 func TestTripsPage_WithSchedule(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	ui := newTestAdminUI(t)
 	ui.reports = r
 	ui.stats = &fakeAdminStats{trips: 1}
@@ -177,7 +177,7 @@ func TestTripsPage_StatusLinksKeepTheSearch(t *testing.T) {
 // TestTripDetailPage_Tones: early is red and late is blue, as in the driver
 // apps, and a stop inside the on-time window is never called late.
 func TestTripDetailPage_Tones(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	page := func(id int64) string {
 		trip, points := fixtureTrip(t, ix, id)
 		mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
@@ -208,7 +208,7 @@ func TestTripDetailPage_Tones(t *testing.T) {
 // and the gaps are the server's; only the replay needs JavaScript, and says
 // so by its class.
 func TestTripDetailPage_WorksWithoutTheScript(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
 

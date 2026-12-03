@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/web"
@@ -96,7 +97,7 @@ func newSiteHandler(t *testing.T) http.Handler {
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	catalog := testCatalog(t)
-	reports := newServiceReporter(&reportertest.Store{}, catalog.index, reportertest.Settings)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, catalog.index, reportertest.Settings)
 	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	return h

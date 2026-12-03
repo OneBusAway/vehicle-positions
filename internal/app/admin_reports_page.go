@@ -105,19 +105,13 @@ func gapMetric(metric string) bool {
 	return false
 }
 
-// analyticsPeriods are the periods, in days, the page covers besides a
-// single day; it opens on the first. Days older than yesterday are read from
-// the totals the reporter keeps, so a period and the one before it cost two
-// reads of the database and the work of at most yesterday and today.
-var analyticsPeriods = []int{7, 28}
-
 // analyticsQuery is what the Analytics page was asked for. All of it is in
 // the address, so a bookmark is a saved report.
 type analyticsQuery struct {
 	// Date is the last day shown, YYYY-MM-DD; "" is yesterday.
 	Date    string
 	RouteID string
-	// Days is 1 or one of analyticsPeriods.
+	// Days is 1 or one of reporting.AnalyticsPeriods.
 	Days   int
 	Metric string
 	// Compare draws the period before behind a trend.
@@ -128,13 +122,13 @@ func parseAnalyticsQuery(q url.Values) analyticsQuery {
 	a := analyticsQuery{
 		Date:    q.Get("date"),
 		RouteID: q.Get("route_id"),
-		Days:    analyticsPeriods[0],
+		Days:    reporting.AnalyticsPeriods[0],
 		Metric:  reporting.MetricOnTime,
 		Compare: q.Get("compare") != "off",
 	}
 	// Any other days is the period the page opens on, as an unknown metric
 	// is on time.
-	for _, days := range analyticsPeriods {
+	for _, days := range reporting.AnalyticsPeriods {
 		if q.Get("days") == strconv.Itoa(days) {
 			a.Days = days
 		}
@@ -182,7 +176,7 @@ func (q analyticsQuery) URL() string {
 // daysParam is the days the address names for q: none for a day, which range
 // names, or for the period the page opens on.
 func (q analyticsQuery) daysParam() string {
-	if q.RouteID != "" || q.Days == 1 || q.Days == analyticsPeriods[0] {
+	if q.RouteID != "" || q.Days == 1 || q.Days == reporting.AnalyticsPeriods[0] {
 		return ""
 	}
 	return strconv.Itoa(q.Days)
@@ -279,9 +273,9 @@ func dayCounts(rep *reporting.ServiceReport) reporting.ReportCounts {
 // analyticsTotals adds up each of the days that end on last, oldest first.
 // The days the reporter keeps totals for are read in one go; the others,
 // yesterday and today and any day not kept yet, are worked out.
-func analyticsTotals(ctx context.Context, reports *serviceReporter, recent *overviewReports, ix *rider.Index, today, last time.Time, days int) ([]reporting.DayTotals, error) {
+func analyticsTotals(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, ix *rider.Index, today, last time.Time, days int) ([]reporting.DayTotals, error) {
 	first := last.AddDate(0, 0, 1-days)
-	stored, err := reports.storedDays(ctx, first, last)
+	stored, err := reports.StoredDays(ctx, first, last)
 	if err != nil {
 		return nil, err
 	}
@@ -308,16 +302,16 @@ func analyticsTotals(ctx context.Context, reports *serviceReporter, recent *over
 }
 
 // analyticsDays works out the service report of each of days, in their
-// order. Days are asked for reportReadsAtOnce at a time, so a cold cache costs
-// a few days' reads rather than all of them in a row, the first days are read
-// first, and two requests' days take turns at the reporter's slots. The first
-// day that fails, or the request ending, stops the days not started yet and
-// gives up those under way, whose reads stop unless another request waits for
-// them.
-func analyticsDays(ctx context.Context, reports *serviceReporter, recent *overviewReports, ix *rider.Index, today time.Time, days []time.Time) ([]*reporting.ServiceReport, error) {
+// order. Days are asked for reporting.ReportReadsAtOnce at a time, so a cold
+// cache costs a few days' reads rather than all of them in a row, the first
+// days are read first, and two requests' days take turns at the reporter's
+// slots. The first day that fails, or the request ending, stops the days not
+// started yet and gives up those under way, whose reads stop unless another
+// request waits for them.
+func analyticsDays(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, ix *rider.Index, today time.Time, days []time.Time) ([]*reporting.ServiceReport, error) {
 	out := make([]*reporting.ServiceReport, len(days))
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(reportReadsAtOnce)
+	g.SetLimit(reporting.ReportReadsAtOnce)
 	for i, day := range days {
 		g.Go(func() error {
 			if err := ctx.Err(); err != nil {
@@ -339,7 +333,7 @@ func analyticsDays(ctx context.Context, reports *serviceReporter, recent *overvi
 // A date the page cannot read, or no schedule to report against, is a
 // message on the page under the status it is sent with; any other error is
 // the caller's to report.
-func reportsPageView(ctx context.Context, reports *serviceReporter, recent *overviewReports, q url.Values) (map[string]interface{}, int, error) {
+func reportsPageView(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, q url.Values) (map[string]interface{}, int, error) {
 	query := parseAnalyticsQuery(q)
 	data := map[string]interface{}{
 		"Title":   "Analytics",
@@ -364,7 +358,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 	if ix == nil {
 		return noSchedule()
 	}
-	day, err := reports.reportDay(ix, query.Date)
+	day, err := reports.ReportDay(ix, query.Date)
 	if err != nil {
 		data["Headline"] = "That date could not be read"
 		data["Error"] = "Date must be YYYY-MM-DD."
@@ -386,7 +380,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 		}
 	}
 	switch {
-	case errors.Is(err, errNoSchedule):
+	case errors.Is(err, reporting.ErrNoSchedule):
 		return noSchedule()
 	case err != nil:
 		return nil, 0, err
@@ -410,7 +404,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 	oneDay := query
 	oneDay.RouteID, oneDay.Days = "", 1
 	periods := []analyticsLink{{Label: "Day", URL: oneDay.URL(), Current: query.Days == 1}}
-	for _, days := range analyticsPeriods {
+	for _, days := range reporting.AnalyticsPeriods {
 		period := query
 		period.RouteID, period.Days = "", days
 		periods = append(periods, analyticsLink{Label: strconv.Itoa(days) + " days", URL: period.URL(), Current: query.Days == days})

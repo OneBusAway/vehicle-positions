@@ -39,7 +39,7 @@ func totalsOf(reps ...*reporting.ServiceReport) []reporting.DayTotals {
 	return out
 }
 
-func reportsView(t *testing.T, r *serviceReporter, query string) (map[string]interface{}, int) {
+func reportsView(t *testing.T, r *reporting.ServiceReporter, query string) (map[string]interface{}, int) {
 	t.Helper()
 	q, err := url.ParseQuery(query)
 	require.NoError(t, err)
@@ -100,7 +100,7 @@ func TestParseAnalyticsQuery(t *testing.T) {
 }
 
 func TestReportsPage_Day(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&range=day")
 	require.Equal(t, http.StatusOK, status)
@@ -156,7 +156,7 @@ func TestReportsPage_Day(t *testing.T) {
 // report of its own. The fixture has one day of trips, a Wednesday, in a
 // feed whose weekday trips are scheduled on the days around it too.
 func TestReportsPage_Period(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02")
 	require.Equal(t, http.StatusOK, status)
@@ -225,7 +225,7 @@ func TestReportsPage_Period(t *testing.T) {
 // report each, and Compare with the 28 before them. The 56 days are worked
 // out once and kept in the store, so a restarted server reads none again.
 func TestReportsPage_28Days(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&days=28")
 	require.Equal(t, http.StatusOK, status)
@@ -262,7 +262,7 @@ func TestReportsPage_28Days(t *testing.T) {
 	assert.Contains(t, html, `role="img" aria-label="On time by day, 6 Aug to 2 Sep"`)
 	assert.Contains(t, html, `<a class="chip" href="/admin/reports?compare=off&amp;date=2026-09-02&amp;days=28" aria-current="true">`)
 
-	restarted := newServiceReporter(store, r.Index, reportertest.Settings)
+	restarted := reporting.NewServiceReporter(store, r.Index, reportertest.Settings)
 	restarted.SetClock(r.Now)
 	again, _ := reportsView(t, restarted, "date=2026-09-02&days=28")
 	assert.Equal(t, 56, store.Reads, "a restarted server reads the kept days, not the trips again")
@@ -277,7 +277,7 @@ func TestReportsPage_28Days(t *testing.T) {
 // TestReportsPage_BadDays: a days the page has no period for is the 7 days it
 // opens on, as an unknown metric or range is.
 func TestReportsPage_BadDays(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	for _, bad := range []string{"14", "1", "0", "-28", "month", "28days"} {
 		data, status := reportsView(t, r, "date=2026-09-02&days="+bad)
@@ -291,7 +291,7 @@ func TestReportsPage_BadDays(t *testing.T) {
 // TestReportsPage_Default: with no date the page ends on yesterday, as the
 // API's report does, so every day it reads is one the reporter keeps.
 func TestReportsPage_Default(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "")
 	require.Equal(t, http.StatusOK, status)
@@ -314,7 +314,7 @@ func TestReportsPage_Default(t *testing.T) {
 // reporter keeps, so the page reads it through the Overview's, and the two
 // pages share one read of the day's trails a minute.
 func TestReportsPage_TodayIsKeptForAMinute(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
 	recent := &overviewReports{}
 	view := func() map[string]interface{} {
 		data, _, err := reportsPageView(context.Background(), r, recent, url.Values{"date": {"2026-09-02"}, "range": {"day"}})
@@ -334,7 +334,7 @@ func TestReportsPage_TodayIsKeptForAMinute(t *testing.T) {
 }
 
 func TestReportsPage_RouteTrips(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&route_id=R1")
 	require.Equal(t, http.StatusOK, status)
@@ -389,7 +389,7 @@ func TestReportsPage_RouteTrips(t *testing.T) {
 }
 
 func TestReportsPage_RouteWithNoServiceThatDay(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&route_id=R9")
 	require.Equal(t, http.StatusOK, status)
@@ -401,7 +401,7 @@ func TestReportsPage_RouteWithNoServiceThatDay(t *testing.T) {
 }
 
 func TestReportsPage_EmptyDay(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
 
 	data, status := reportsView(t, r, "date=2026-09-06&range=day")
 	require.Equal(t, http.StatusOK, status)
@@ -415,7 +415,7 @@ func TestReportsPage_EmptyDay(t *testing.T) {
 }
 
 func TestReportsPage_Errors(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2-9-2026&metric=late&compare=off")
 	assert.Equal(t, http.StatusBadRequest, status)
@@ -427,7 +427,7 @@ func TestReportsPage_Errors(t *testing.T) {
 	assert.Contains(t, html, `<input type="hidden" name="metric" value="late"><input type="hidden" name="compare" value="off">`, "and so does the rest of the address")
 	assert.NotContains(t, html, "Download CSV")
 
-	noSchedule := newServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings)
+	noSchedule := reporting.NewServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings)
 	data, status = reportsView(t, noSchedule, "")
 	assert.Equal(t, http.StatusServiceUnavailable, status)
 	html = renderReportsContent(t, data)
@@ -444,7 +444,7 @@ func TestReportsPage_Errors(t *testing.T) {
 // agency's feed and a vehicle's from an admin; none reaches the page as
 // markup.
 func TestReportsPage_EscapesNames(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R1")
 	route := data["Route"].(reportRouteRow)
@@ -754,7 +754,7 @@ func TestNewAnalyticsTrend_Bounds(t *testing.T) {
 // TestReportsPage_MatchesJSONAndCSV: the page, the JSON and the CSV are one
 // report, so every route's numbers are the same in all three.
 func TestReportsPage_MatchesJSONAndCSV(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	var rep reporting.ServiceReport
 	jsonRec := getServiceReport(t, r, "?date=2026-09-02")
@@ -800,7 +800,7 @@ func TestReportsPage_MatchesJSONAndCSV(t *testing.T) {
 
 // newReportsHandler is the server's whole handler, admin UI on, with r as its
 // reporter.
-func newReportsHandler(t *testing.T, r *serviceReporter) http.Handler {
+func newReportsHandler(t *testing.T, r *reporting.ServiceReporter) http.Handler {
 	t.Helper()
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
@@ -824,7 +824,7 @@ func serve(h http.Handler, path string, cookie *http.Cookie) *httptest.ResponseR
 }
 
 func TestReportsPage_SignedOut(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	h := newReportsHandler(t, r)
 
 	page := serve(h, "/admin/reports?date=2026-09-02", nil)
@@ -837,7 +837,7 @@ func TestReportsPage_SignedOut(t *testing.T) {
 }
 
 func TestReportsPage_SignedIn(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	h := newReportsHandler(t, r)
 	admin := cookieFor(t, "admin")
 
@@ -868,7 +868,7 @@ func TestReportsPage_SignedIn(t *testing.T) {
 }
 
 func TestReportsPage_DriverSession(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	h := newReportsHandler(t, r)
 
 	page := serve(h, "/admin/reports", cookieFor(t, "driver"))
@@ -890,22 +890,14 @@ var heldWeek = []string{"2026-08-27", "2026-08-28", "2026-08-29", "2026-08-30", 
 // weekBefore is the week before heldWeek, oldest first.
 var weekBefore = []string{"2026-08-20", "2026-08-21", "2026-08-22", "2026-08-23", "2026-08-24", "2026-08-25", "2026-08-26"}
 
-// newHeldReporter is a reporter over store a month after heldWeek, which is
-// settled by then and kept once read.
-func newHeldReporter(store serviceReportStore, ix *rider.Index) *serviceReporter {
-	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
-	r.SetClock(func() time.Time { return reportingtest.ReportDayStart.AddDate(0, 0, 30) })
-	return r
-}
-
 // startAnalyticsDays works out heldWeek against store in the background.
-func startAnalyticsDays(ctx context.Context, store serviceReportStore, ix *rider.Index) <-chan analyticsDaysResult {
-	return startAnalyticsWeek(ctx, newHeldReporter(store, ix), ix, reportingtest.ReportDay)
+func startAnalyticsDays(ctx context.Context, store reporting.ServiceReportStore, ix *rider.Index) <-chan analyticsDaysResult {
+	return startAnalyticsWeek(ctx, reportertest.NewHeldReporter(store, ix), ix, reportingtest.ReportDay)
 }
 
 // startAnalyticsWeek works out the seven days ending on last with r in the
 // background, as one request for the Analytics page does.
-func startAnalyticsWeek(ctx context.Context, r *serviceReporter, ix *rider.Index, last time.Time) <-chan analyticsDaysResult {
+func startAnalyticsWeek(ctx context.Context, r *reporting.ServiceReporter, ix *rider.Index, last time.Time) <-chan analyticsDaysResult {
 	today := reportingtest.ReportDay.AddDate(0, 0, 30)
 	done := make(chan analyticsDaysResult, 1)
 	go func() {
@@ -936,10 +928,10 @@ func TestAnalyticsDays_WorksOutAFewAtOnceOldestFirst(t *testing.T) {
 	done := startAnalyticsDays(context.Background(), store, ix)
 
 	for left := heldWeek; len(left) > 0; {
-		batch := left[:min(reportReadsAtOnce, len(left))]
+		batch := left[:min(reporting.ReportReadsAtOnce, len(left))]
 		require.Eventually(t, func() bool { return slices.Equal(batch, store.HeldDays()) }, 5*time.Second, time.Millisecond,
 			"the oldest days not yet read are read at the same time")
-		assert.Never(t, func() bool { return len(store.HeldDays()) > reportReadsAtOnce }, 100*time.Millisecond, time.Millisecond,
+		assert.Never(t, func() bool { return len(store.HeldDays()) > reporting.ReportReadsAtOnce }, 100*time.Millisecond, time.Millisecond,
 			"no more days start while those are read")
 
 		// Let them go newest first, so they finish out of order.
@@ -956,7 +948,7 @@ func TestAnalyticsDays_WorksOutAFewAtOnceOldestFirst(t *testing.T) {
 		dates = append(dates, rep.Date)
 	}
 	assert.Equal(t, heldWeek, dates, "oldest first, as before")
-	assert.Equal(t, reportReadsAtOnce, store.MostHeld)
+	assert.Equal(t, reporting.ReportReadsAtOnce, store.MostHeld)
 }
 
 func TestAnalyticsDays_AFailedDayStopsTheRest(t *testing.T) {
@@ -970,7 +962,7 @@ func TestAnalyticsDays_AFailedDayStopsTheRest(t *testing.T) {
 	res := awaitAnalyticsDays(t, done)
 	require.ErrorIs(t, res.err, store.Err)
 	assert.Nil(t, res.reps)
-	assert.Subset(t, heldWeek[:reportReadsAtOnce], store.ReadDays(), "no day starts after the failure")
+	assert.Subset(t, heldWeek[:reporting.ReportReadsAtOnce], store.ReadDays(), "no day starts after the failure")
 }
 
 func TestAnalyticsDays_ACancelledRequestStopsTheRest(t *testing.T) {
@@ -979,27 +971,28 @@ func TestAnalyticsDays_ACancelledRequestStopsTheRest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := startAnalyticsDays(ctx, store, ix)
 
-	require.Eventually(t, func() bool { return len(store.HeldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(store.HeldDays()) == reporting.ReportReadsAtOnce }, 5*time.Second, time.Millisecond)
 	cancel()
 
 	res := awaitAnalyticsDays(t, done)
 	require.ErrorIs(t, res.err, context.Canceled)
 	assert.Nil(t, res.reps)
-	assert.ElementsMatch(t, heldWeek[:reportReadsAtOnce], store.ReadDays(), "no day starts after the request ends")
+	assert.ElementsMatch(t, heldWeek[:reporting.ReportReadsAtOnce], store.ReadDays(), "no day starts after the request ends")
 	assert.Eventually(t, func() bool { return len(store.HeldDays()) == 0 }, 5*time.Second, time.Millisecond,
 		"the reads nobody waits for any more are cancelled")
 }
 
 // releaseAsHeld lets each day go once its read is held, checking that no more
-// than reportReadsAtOnce are held at a time, until n days have been let go.
+// than reporting.ReportReadsAtOnce are held at a time, until n days have been
+// let go.
 func releaseAsHeld(t *testing.T, store *reportertest.HeldStore, n int) {
 	t.Helper()
 	for released := make(map[string]bool); len(released) < n; {
-		want := min(reportReadsAtOnce, n-len(released))
+		want := min(reporting.ReportReadsAtOnce, n-len(released))
 		require.Eventually(t, func() bool { return len(store.HeldDays()) == want }, 5*time.Second, time.Millisecond,
 			"the slots are used while days are left; held %v", store.HeldDays())
-		assert.Never(t, func() bool { return len(store.HeldDays()) > reportReadsAtOnce }, 50*time.Millisecond, time.Millisecond,
-			"no more than %d reads at once", reportReadsAtOnce)
+		assert.Never(t, func() bool { return len(store.HeldDays()) > reporting.ReportReadsAtOnce }, 50*time.Millisecond, time.Millisecond,
+			"no more than %d reads at once", reporting.ReportReadsAtOnce)
 		for _, d := range store.HeldDays() {
 			released[d] = true
 			store.Release(d)
@@ -1020,10 +1013,10 @@ func reportDates(reps []*reporting.ServiceReport) []string {
 func TestAnalyticsDays_TwoRequestsForTheSameWeekShareItsReads(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	store := reportertest.NewHeldStore(ix)
-	r := newHeldReporter(store, ix)
+	r := reportertest.NewHeldReporter(store, ix)
 
 	first := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
-	require.Eventually(t, func() bool { return len(store.HeldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(store.HeldDays()) == reporting.ReportReadsAtOnce }, 5*time.Second, time.Millisecond)
 	second := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
 	releaseAsHeld(t, store, len(heldWeek))
 
@@ -1041,10 +1034,10 @@ func TestAnalyticsDays_TwoRequestsForTheSameWeekShareItsReads(t *testing.T) {
 func TestAnalyticsDays_TwoRequestsForDifferentWeeksShareTheSlots(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	store := reportertest.NewHeldStore(ix)
-	r := newHeldReporter(store, ix)
+	r := reportertest.NewHeldReporter(store, ix)
 
 	first := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
-	require.Eventually(t, func() bool { return len(store.HeldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(store.HeldDays()) == reporting.ReportReadsAtOnce }, 5*time.Second, time.Millisecond)
 	second := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay.AddDate(0, 0, -len(heldWeek)))
 	releaseAsHeld(t, store, len(heldWeek)+len(weekBefore))
 
@@ -1063,13 +1056,13 @@ func TestAnalyticsDays_TwoRequestsForDifferentWeeksShareTheSlots(t *testing.T) {
 func TestAnalyticsDays_ACancelledRequestWaitingForASlotReadsNothing(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	store := reportertest.NewHeldStore(ix)
-	r := newHeldReporter(store, ix)
+	r := reportertest.NewHeldReporter(store, ix)
 
 	first := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
-	require.Eventually(t, func() bool { return len(store.HeldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(store.HeldDays()) == reporting.ReportReadsAtOnce }, 5*time.Second, time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	second := startAnalyticsWeek(ctx, r, ix, reportingtest.ReportDay.AddDate(0, 0, -len(heldWeek)))
-	assert.Never(t, func() bool { return len(store.HeldDays()) > reportReadsAtOnce }, 100*time.Millisecond, time.Millisecond)
+	assert.Never(t, func() bool { return len(store.HeldDays()) > reporting.ReportReadsAtOnce }, 100*time.Millisecond, time.Millisecond)
 	cancel()
 
 	// The first request's reads are still held, so the second can only have
@@ -1090,11 +1083,11 @@ func TestAnalyticsDays_ACancelledRequestWaitingForASlotReadsNothing(t *testing.T
 func TestAnalyticsDays_ASharedReadOutlivesTheRequestThatStartedIt(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	store := reportertest.NewHeldStore(ix)
-	r := newHeldReporter(store, ix)
+	r := reportertest.NewHeldReporter(store, ix)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	first := startAnalyticsWeek(ctx, r, ix, reportingtest.ReportDay)
-	require.Eventually(t, func() bool { return len(store.HeldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(store.HeldDays()) == reporting.ReportReadsAtOnce }, 5*time.Second, time.Millisecond)
 	second := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
 	require.Eventually(t, func() bool { return r.Waiting(heldWeek[0]) == 2 && r.Waiting(heldWeek[1]) == 2 }, 5*time.Second, time.Millisecond,
 		"the second request waits for the first one's reads")
@@ -1102,7 +1095,7 @@ func TestAnalyticsDays_ASharedReadOutlivesTheRequestThatStartedIt(t *testing.T) 
 
 	res := awaitAnalyticsDays(t, first)
 	require.ErrorIs(t, res.err, context.Canceled)
-	assert.Never(t, func() bool { return !slices.Equal(heldWeek[:reportReadsAtOnce], store.HeldDays()) }, 100*time.Millisecond, time.Millisecond,
+	assert.Never(t, func() bool { return !slices.Equal(heldWeek[:reporting.ReportReadsAtOnce], store.HeldDays()) }, 100*time.Millisecond, time.Millisecond,
 		"the reads go on for the second request")
 
 	releaseAsHeld(t, store, len(heldWeek))
@@ -1157,7 +1150,7 @@ func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
 		}},
 		Trails: map[int64][]model.LocationPoint{1: reportingtest.DriveTrip(d8, dayStart, legs, nil)},
 	}
-	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return time.Date(2026, 3, 10, 19, 0, 0, 0, time.UTC) })
 
 	data, status := reportsView(t, r, "date=2026-03-08&range=day")

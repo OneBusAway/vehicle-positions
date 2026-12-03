@@ -21,7 +21,7 @@ var serviceReportCSVHeader = []string{
 
 // handleServiceReport serves one service day's report: as JSON, or with
 // format=csv its route rows as a CSV download.
-func handleServiceReport(reports *serviceReporter) http.HandlerFunc {
+func handleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		format := q.Get("format")
@@ -33,12 +33,12 @@ func handleServiceReport(reports *serviceReporter) http.HandlerFunc {
 			return
 		}
 
-		rep, err := reports.report(r.Context(), q.Get("date"))
+		rep, err := reports.Report(r.Context(), q.Get("date"))
 		switch {
-		case errors.Is(err, errBadReportDate):
+		case errors.Is(err, reporting.ErrBadReportDate):
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
-		case errors.Is(err, errNoSchedule):
+		case errors.Is(err, reporting.ErrNoSchedule):
 			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return
 		case err != nil:

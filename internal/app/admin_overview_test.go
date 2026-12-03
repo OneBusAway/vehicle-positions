@@ -142,16 +142,19 @@ func ptrFloat(v float64) *float64 { return &v }
 // it, with a run started at each of starts into the fixture day.
 func headwayTripReport(t *testing.T, starts ...time.Duration) reporting.TripReport {
 	t.Helper()
-	runs := make([]model.TripSummary, 0, len(starts))
+	ix := reportingtest.HeadwayFixtureIndex(t)
+	// The runs have no trails: the gaps are measured on them, not the runs.
+	store := &reportertest.Store{}
 	for i, start := range starts {
-		runs = append(runs, model.TripSummary{
+		store.Trips = append(store.Trips, model.TripSummary{
 			ID: int64(i + 1), VehicleID: "bus-hw", RouteID: "R4", GtfsTripID: "HW",
 			StartTime: reportingtest.ReportDayStart.Add(start), Status: "completed",
 		})
 	}
-	// Each run has a trail, here an empty one: the gaps are measured on them.
-	trails := map[string][][]model.LocationPoint{"HW": make([][]model.LocationPoint, len(runs))}
-	rep, err := reporting.BuildServiceReport(reportingtest.HeadwayFixtureIndex(t), reportingtest.ReportDay, map[string][]model.TripSummary{"HW": runs}, trails, reportertest.Settings)
+	r := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	// The fixture day is today, so the report is neither kept nor saved.
+	r.SetClock(func() time.Time { return reportingtest.ReportDayStart.Add(reportingtest.HMS(12, 0, 0)) })
+	rep, err := r.Report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	return reportertest.Trip(t, reportertest.Route(t, rep, "R4"), "HW")
 }
@@ -361,7 +364,7 @@ func TestReportCache(t *testing.T) {
 	// Noon on the fixture day: its service is not over, so the reporter
 	// keeps nothing itself.
 	now := reportingtest.ReportDayStart.Add(12 * time.Hour)
-	r := newServiceReporter(store, func() *rider.Index { return index }, reportertest.Settings)
+	r := reporting.NewServiceReporter(store, func() *rider.Index { return index }, reportertest.Settings)
 	r.SetClock(func() time.Time { return now })
 	var cache reportCache
 	get := func(date string) *reporting.ServiceReport {
@@ -446,7 +449,7 @@ func TestDashboardPage_WelcomeUntilThereIsAVehicleAndADriver(t *testing.T) {
 // it.
 func TestDashboardPage_Overview(t *testing.T) {
 	// Noon on the fixture day, so that day is today.
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = r
 	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, reportertest.Settings.MaxShapeDistance))
@@ -486,7 +489,7 @@ func TestDashboardPage_Errors(t *testing.T) {
 		assert.NotContains(t, w.Body.String(), "database down")
 	})
 	t.Run("the report", func(t *testing.T) {
-		r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+		r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 		store.Err = errors.New("database down")
 		ui, mux := newOverviewMux(t, 1, 1)
 		ui.reports = r

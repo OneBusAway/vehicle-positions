@@ -39,7 +39,7 @@ func gapLines(t *testing.T, trips []*rider.TripInfo, runs []model.TripSummary, t
 }
 
 // byGTFSTrip keys runs and their trails by GTFS trip id, as
-// BuildServiceReport takes them.
+// buildServiceReport takes them.
 func byGTFSTrip(runs []model.TripSummary, trails map[int64][]model.LocationPoint) (map[string][]model.TripSummary, map[string][][]model.LocationPoint) {
 	byTrip := make(map[string][]model.TripSummary)
 	trailsByTrip := make(map[string][][]model.LocationPoint)

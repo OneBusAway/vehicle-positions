@@ -106,11 +106,11 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	trips, trails = renumbered(trips, trails, storeReportDay(t, store, trips, trails))
 
-	memory := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
-	want, err := memory.report(ctx, "2026-09-02")
+	memory := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	want, err := memory.Report(ctx, "2026-09-02")
 	require.NoError(t, err)
-	fromStore := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
-	got, err := fromStore.report(ctx, "2026-09-02")
+	fromStore := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	got, err := fromStore.Report(ctx, "2026-09-02")
 	require.NoError(t, err)
 
 	require.NotZero(t, want.Routes[1].TripsRun)
@@ -140,11 +140,11 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
 	trips, trails = renumbered(trips, trails, storeReportDay(t, store, trips, trails))
 
-	memory := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
-	want, err := memory.report(ctx, "2026-09-02")
+	memory := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	want, err := memory.Report(ctx, "2026-09-02")
 	require.NoError(t, err)
-	fromStore := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
-	got, err := fromStore.report(ctx, "2026-09-02")
+	fromStore := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	got, err := fromStore.Report(ctx, "2026-09-02")
 	require.NoError(t, err)
 
 	assert.Contains(t, reportertest.RouteGapsJSON(t, reportertest.Route(t, got, "R5")), `"gaps_judged":13`)

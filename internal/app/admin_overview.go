@@ -36,7 +36,7 @@ type overviewReports struct {
 // report is the service report for day, where today is today's service date.
 // Today's and yesterday's are the kept ones; an older day is the reporter's
 // to keep.
-func (o *overviewReports) report(ctx context.Context, reports *serviceReporter, ix *rider.Index, today, day time.Time) (*reporting.ServiceReport, error) {
+func (o *overviewReports) report(ctx context.Context, reports *reporting.ServiceReporter, ix *rider.Index, today, day time.Time) (*reporting.ServiceReport, error) {
 	date := day.Format(reporting.ReportDateLayout)
 	switch {
 	case day.Equal(today):
@@ -44,7 +44,7 @@ func (o *overviewReports) report(ctx context.Context, reports *serviceReporter, 
 	case day.Equal(today.AddDate(0, 0, -1)):
 		return o.yesterday.get(ctx, reports, ix, date)
 	}
-	return reports.report(ctx, date)
+	return reports.Report(ctx, date)
 }
 
 // reportCache keeps one day's service report for overviewReportTTL. The zero
@@ -52,7 +52,7 @@ func (o *overviewReports) report(ctx context.Context, reports *serviceReporter, 
 type reportCache struct {
 	mu   sync.Mutex
 	date string
-	load scheduleLoad
+	load reporting.ScheduleLoad
 	at   time.Time
 	rep  *reporting.ServiceReport
 }
@@ -61,16 +61,16 @@ type reportCache struct {
 // kept is for another day or another load of the schedule, or is older than
 // overviewReportTTL. The lock is held while it is worked out, so requests that
 // arrive together share one read of the day's trails.
-func (c *reportCache) get(ctx context.Context, reports *serviceReporter, ix *rider.Index, date string) (*reporting.ServiceReport, error) {
-	load := loadOf(ix)
+func (c *reportCache) get(ctx context.Context, reports *reporting.ServiceReporter, ix *rider.Index, date string) (*reporting.ServiceReport, error) {
+	load := reporting.LoadOf(ix)
 	now := reports.Now()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.rep != nil && c.date == date && c.load.same(load) && now.Sub(c.at) < overviewReportTTL {
+	if c.rep != nil && c.date == date && c.load.Same(load) && now.Sub(c.at) < overviewReportTTL {
 		return c.rep, nil
 	}
-	rep, err := reports.report(ctx, date)
+	rep, err := reports.Report(ctx, date)
 	if err != nil {
 		return nil, err
 	}

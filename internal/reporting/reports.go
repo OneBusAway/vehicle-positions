@@ -38,8 +38,8 @@ type ServiceReport struct {
 	OnTimeLateS  int           `json:"on_time_late_s"`
 	Routes       []RouteReport `json:"routes"`
 
-	// ServiceEnds is the day's last scheduled arrival.
-	ServiceEnds time.Time `json:"-"`
+	// serviceEnds is the day's last scheduled arrival.
+	serviceEnds time.Time
 	// Location is the agency timezone the page shows times in.
 	Location *time.Location `json:"-"`
 }
@@ -125,10 +125,10 @@ type TripRun struct {
 	DriverName   string `json:"driver_name"`
 }
 
-// BuildServiceReport is a day's report from the driver trips that ran its
+// buildServiceReport is a day's report from the driver trips that ran its
 // scheduled trips and the trail of each, both keyed by GTFS trip id, a trip's
 // trails in the order of its runs.
-func BuildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.TripSummary, trails map[string][][]model.LocationPoint, s ReportSettings) (*ServiceReport, error) {
+func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.TripSummary, trails map[string][][]model.LocationPoint, s ReportSettings) (*ServiceReport, error) {
 	date := day.Format(model.GtfsDateLayout)
 	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
 	if err != nil {
@@ -140,7 +140,7 @@ func BuildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 		OnTimeEarlyS: int(s.OnTimeEarly / time.Second),
 		OnTimeLateS:  int(s.OnTimeLate / time.Second),
 		Routes:       make([]RouteReport, 0),
-		ServiceEnds:  dayStart,
+		serviceEnds:  dayStart,
 		Location:     ix.Timezone(),
 	}
 
@@ -159,8 +159,8 @@ func BuildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 		for _, trip := range scheduled {
 			if trip.InFrequencies() {
 				tr := newFrequencyTripReport(trip, dayStart, runs[trip.ID])
-				if ends := tr.ScheduledArrival; ends.After(rep.ServiceEnds) {
-					rep.ServiceEnds = ends
+				if ends := tr.ScheduledArrival; ends.After(rep.serviceEnds) {
+					rep.serviceEnds = ends
 				}
 				row.TripsScheduled += tr.Frequencies.RunsScheduled
 				row.TripsRun += tr.Frequencies.RunsRun
@@ -168,8 +168,8 @@ func BuildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 				continue
 			}
 			tr := NewTripReport(trip, dayStart, runs[trip.ID])
-			if ends := tr.ScheduledArrival; ends.After(rep.ServiceEnds) {
-				rep.ServiceEnds = ends
+			if ends := tr.ScheduledArrival; ends.After(rep.serviceEnds) {
+				rep.serviceEnds = ends
 			}
 			row.TripsScheduled++
 			if len(tr.Runs) > 0 {
