@@ -290,7 +290,7 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	rows := make([]alertRow, 0, len(alerts))
 	byKind := make(map[string]int, len(alertKinds))
 	for _, a := range alerts {
-		rows = append(rows, newAlertRow(a, ui.alerts.settings, ix, loc))
+		rows = append(rows, newAlertRow(a, ui.alerts.Settings(), ix, loc))
 		byKind[a.Kind]++
 	}
 	kinds := make([]alertKindCount, 0, len(alertKinds)+1)
@@ -309,13 +309,7 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURL(k.kind, 1), Current: kind == k.kind})
 	}
 
-	// Read in one go under the webhook's lock, so the card never shows a
-	// post half way through being settled.
-	var webhook *alertWebhookStatus
-	if ui.alerts.webhook != nil {
-		status := ui.alerts.webhook.status()
-		webhook = &status
-	}
+	webhook := ui.alerts.WebhookStatus()
 
 	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{
 		"Title":            "Alerts",
@@ -332,13 +326,13 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"HasMore":          hasMore,
 		"PrevURL":          clearedAlertsURL(kind, page-1),
 		"NextURL":          clearedAlertsURL(kind, page+1),
-		"QuietAfter":       humanizeDuration(ui.alerts.settings.quietAfter),
-		"StoppedAfter":     humanizeDuration(ui.alerts.settings.stoppedAfter),
+		"QuietAfter":       humanizeDuration(ui.alerts.Settings().quietAfter),
+		"StoppedAfter":     humanizeDuration(ui.alerts.Settings().stoppedAfter),
 		"StoppedRadius":    fmt.Sprintf("%.0f m", stoppedRadius),
-		"OffRouteDistance": fmt.Sprintf("%.0f m", ui.alerts.settings.offRouteDistance),
-		"OffRouteAfter":    humanizeDuration(ui.alerts.settings.offRouteAfter),
-		"NotStartedAfter":  humanizeDuration(ui.alerts.settings.notStartedAfter),
-		"BunchedAfter":     humanizeDuration(ui.alerts.settings.bunchedAfter),
+		"OffRouteDistance": fmt.Sprintf("%.0f m", ui.alerts.Settings().offRouteDistance),
+		"OffRouteAfter":    humanizeDuration(ui.alerts.Settings().offRouteAfter),
+		"NotStartedAfter":  humanizeDuration(ui.alerts.Settings().notStartedAfter),
+		"BunchedAfter":     humanizeDuration(ui.alerts.Settings().bunchedAfter),
 		"Webhook":          newWebhookView(webhook, loc, now),
 	}), alerts)
 }

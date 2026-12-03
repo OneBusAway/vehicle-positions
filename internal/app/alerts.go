@@ -232,6 +232,22 @@ func newAlertWatcher(trips model.TripLister, settings alertSettings) *alertWatch
 	}
 }
 
+// Settings are the thresholds the watcher judges by. The pages that word an
+// alert, or say what the thresholds are, read them.
+func (w *alertWatcher) Settings() alertSettings { return w.settings }
+
+// WebhookStatus is how the posts to ALERT_WEBHOOK_URL have gone, for the
+// Alerts page, read in one go under the webhook's lock so the page never
+// shows a post half way through being settled. It is nil when the setting is
+// unset.
+func (w *alertWatcher) WebhookStatus() *alertWebhookStatus {
+	if w.webhook == nil {
+		return nil
+	}
+	status := w.webhook.status()
+	return &status
+}
+
 // watchRoutes makes the watcher judge each report against its trip's shape in
 // the schedule index returns, which the off-route alert needs. Until then no
 // vehicle is off route.
