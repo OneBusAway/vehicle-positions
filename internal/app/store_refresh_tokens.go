@@ -17,7 +17,7 @@ import (
 
 // A refresh token is the same kind of value as a feed API key: 32 random
 // bytes from crypto/rand, presented as a bearer secret and looked up by
-// digest. Both therefore share one implementation (api_key_auth.go) rather
+// digest. Both therefore share one implementation (store_api_keys.go) rather
 // than two that must never diverge — see hashAPIKey there for why SHA-256
 // and not bcrypt. These wrappers exist only so the refresh-token call sites
 // read in their own vocabulary.

@@ -23,7 +23,7 @@ func insertRefreshTestUser(t *testing.T, store *Store) int64 {
 	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
 
 	var id int64
-	err := store.pool.QueryRow(ctx,
+	err := store.Pool().QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id`,
 		"Refresh Test User",
 		email,
@@ -39,7 +39,7 @@ func insertRefreshTestUser(t *testing.T, store *Store) int64 {
 func countRefreshRows(t *testing.T, store *Store, tokenHash string) int {
 	t.Helper()
 	var n int
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		"SELECT COUNT(*) FROM refresh_tokens WHERE token_hash = $1", tokenHash).Scan(&n)
 	require.NoError(t, err)
 	return n
@@ -47,12 +47,12 @@ func countRefreshRows(t *testing.T, store *Store, tokenHash string) int {
 
 // newStoredRefreshToken creates a token for userID and returns the plaintext
 // alongside its hash.
-func newStoredRefreshToken(t *testing.T, store *Store, userID int64, expiresAt time.Time) (string, string) {
+func newStoredRefreshToken(t *testing.T, st *Store, userID int64, expiresAt time.Time) (string, string) {
 	t.Helper()
 	token, err := newRefreshTokenValue()
 	require.NoError(t, err)
 	hash := hashRefreshToken(token)
-	_, err = store.CreateRefreshToken(context.Background(), hash, checkedUser(t, store, userID), expiresAt)
+	_, err = st.CreateRefreshToken(context.Background(), hash, checkedUser(t, st, userID), expiresAt)
 	require.NoError(t, err)
 	return token, hash
 }
@@ -189,7 +189,7 @@ func TestStore_RotateRefreshToken_DeletedUser(t *testing.T) {
 	_, oldHash := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
 	old, err := store.GetRefreshToken(ctx, oldHash)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+	_, err = store.Pool().Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
 	require.NoError(t, err)
 
 	newToken, err := newRefreshTokenValue()
@@ -293,7 +293,7 @@ func TestStore_RefreshTokens_CascadeOnUserDelete(t *testing.T) {
 	_, hash := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
 	require.Equal(t, 1, countRefreshRows(t, store, hash))
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+	_, err := store.Pool().Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
 	require.NoError(t, err)
 
 	assert.Equal(t, 0, countRefreshRows(t, store, hash),
@@ -336,7 +336,7 @@ func TestStore_RotateRefreshToken_ConcurrentRotationsIssueOneToken(t *testing.T)
 	assert.Equal(t, 1, winners, "exactly one concurrent rotation may consume the token")
 
 	var issued int
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM refresh_tokens WHERE user_id = $1", userID).Scan(&issued)
 	require.NoError(t, err)
 	assert.Equal(t, 2, issued, "the original token plus exactly one replacement")
@@ -346,7 +346,7 @@ func TestStore_RotateRefreshToken_ConcurrentRotationsIssueOneToken(t *testing.T)
 func countUserRefreshRows(t *testing.T, store *Store, userID int64) int {
 	t.Helper()
 	var n int
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		"SELECT COUNT(*) FROM refresh_tokens WHERE user_id = $1", userID).Scan(&n)
 	require.NoError(t, err)
 	return n
@@ -376,7 +376,7 @@ func revokeDuringRotation(t *testing.T, store *Store, userID int64, revoke func(
 	require.NoError(t, err)
 	newHash := hashRefreshToken(newToken)
 
-	blocker, err := store.pool.Begin(ctx)
+	blocker, err := store.Pool().Begin(ctx)
 	require.NoError(t, err)
 	defer blocker.Rollback(context.Background())
 	_, err = blocker.Exec(ctx,
@@ -399,7 +399,7 @@ func revokeDuringRotation(t *testing.T, store *Store, userID int64, revoke func(
 		}
 		return func() bool {
 			var waiting bool
-			err := store.pool.QueryRow(ctx, query, blockerPID).Scan(&waiting)
+			err := store.Pool().QueryRow(ctx, query, blockerPID).Scan(&waiting)
 			return err == nil && waiting
 		}
 	}
@@ -508,7 +508,7 @@ func TestRefresh_ReplayRevokesEveryToken(t *testing.T) {
 func refuseRefreshTokenDeletes(t *testing.T, store *Store, userID int64) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, `
+	_, err := store.Pool().Exec(ctx, `
 		CREATE OR REPLACE FUNCTION test_refuse_refresh_token_delete() RETURNS trigger AS $$
 		BEGIN
 			IF OLD.user_id = TG_ARGV[0]::bigint THEN
@@ -519,17 +519,17 @@ func refuseRefreshTokenDeletes(t *testing.T, store *Store, userID int64) {
 		$$ LANGUAGE plpgsql`)
 	require.NoError(t, err)
 	// Trigger arguments are literals, so the id cannot be a bind parameter.
-	_, err = store.pool.Exec(ctx, fmt.Sprintf(`
+	_, err = store.Pool().Exec(ctx, fmt.Sprintf(`
 		CREATE OR REPLACE TRIGGER test_refuse_refresh_token_delete
 		BEFORE DELETE ON refresh_tokens
 		FOR EACH ROW EXECUTE FUNCTION test_refuse_refresh_token_delete('%d')`, userID))
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(context.Background(),
+		_, err := store.Pool().Exec(context.Background(),
 			"DROP TRIGGER IF EXISTS test_refuse_refresh_token_delete ON refresh_tokens")
 		require.NoError(t, err)
-		_, err = store.pool.Exec(context.Background(),
+		_, err = store.Pool().Exec(context.Background(),
 			"DROP FUNCTION IF EXISTS test_refuse_refresh_token_delete()")
 		require.NoError(t, err)
 	})
@@ -550,7 +550,7 @@ func createPasswordTestUser(t *testing.T, store *Store, password string) *UserRe
 func storedPasswordHash(t *testing.T, store *Store, userID int64) string {
 	t.Helper()
 	var hash string
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		"SELECT password_hash FROM users WHERE id = $1", userID).Scan(&hash)
 	require.NoError(t, err)
 	return hash
@@ -633,7 +633,7 @@ func TestStore_SetUserActiveAndRevokeSessions_Reactivate(t *testing.T) {
 	ctx := context.Background()
 	userID := insertRefreshTestUser(t, store)
 	_, token := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
-	_, err := store.pool.Exec(ctx, "UPDATE users SET active = false WHERE id = $1", userID)
+	_, err := store.Pool().Exec(ctx, "UPDATE users SET active = false WHERE id = $1", userID)
 	require.NoError(t, err)
 
 	require.NoError(t, store.SetUserActiveAndRevokeSessions(ctx, userID, true))
@@ -671,7 +671,7 @@ func TestStore_SetUserActiveAndRevokeSessions_RollsBackOnRevokeFailure(t *testin
 // only the rows the calling test created.
 func clearRefreshTokens(t *testing.T, store *Store) {
 	t.Helper()
-	_, err := store.pool.Exec(context.Background(), "DELETE FROM refresh_tokens")
+	_, err := store.Pool().Exec(context.Background(), "DELETE FROM refresh_tokens")
 	require.NoError(t, err)
 }
 
@@ -679,7 +679,7 @@ func clearRefreshTokens(t *testing.T, store *Store) {
 // RotateRefreshToken would add, so prune tests control exactly what is stored.
 func markRefreshTokenUsed(t *testing.T, store *Store, tokenHash string, usedAt time.Time) {
 	t.Helper()
-	tag, err := store.pool.Exec(context.Background(),
+	tag, err := store.Pool().Exec(context.Background(),
 		"UPDATE refresh_tokens SET used_at = $1 WHERE token_hash = $2", usedAt, tokenHash)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), tag.RowsAffected(), "the token to mark used must exist")
@@ -818,7 +818,7 @@ func TestStore_RefreshTokensExpiryIndexExists(t *testing.T) {
 	store := newTestStore(t)
 
 	var indexDef string
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		`SELECT indexdef FROM pg_indexes
 		 WHERE schemaname = current_schema() AND tablename = 'refresh_tokens' AND indexname = 'idx_refresh_tokens_expires_at'`,
 	).Scan(&indexDef)

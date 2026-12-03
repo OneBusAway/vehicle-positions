@@ -37,10 +37,10 @@ func TestMigration_EmailLowerUpAndDown(t *testing.T) {
 	ctx := context.Background()
 
 	name := fmt.Sprintf("email_lower_migration_%d", time.Now().UnixNano())
-	_, err := store.pool.Exec(ctx, "CREATE DATABASE "+name)
+	_, err := store.Pool().Exec(ctx, "CREATE DATABASE "+name)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
+		_, err := store.Pool().Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
 		assert.NoError(t, err)
 	})
 	dbURL, err := url.Parse(testDatabaseURL(t))
@@ -128,7 +128,7 @@ func TestStore_EmailsStoredLowerCase(t *testing.T) {
 	assert.ErrorIs(t, err, ErrDuplicateEmail)
 
 	var stored string
-	require.NoError(t, store.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, jane.ID).Scan(&stored))
+	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, jane.ID).Scan(&stored))
 	assert.Equal(t, "jd@agency.org", stored)
 }
 
@@ -139,7 +139,7 @@ func TestStore_GetUserByEmail_AnyCase(t *testing.T) {
 	ctx := context.Background()
 	cleanupTestUsers(t, store, "raw.case@example.org")
 	t.Cleanup(func() { cleanupTestUsers(t, store, "raw.case@example.org") })
-	_, err := store.pool.Exec(ctx, `INSERT INTO users (name, email, password_hash) VALUES ('Raw', 'Raw.Case@Example.org', 'hash')`)
+	_, err := store.Pool().Exec(ctx, `INSERT INTO users (name, email, password_hash) VALUES ('Raw', 'Raw.Case@Example.org', 'hash')`)
 	require.NoError(t, err)
 
 	for _, email := range []string{"raw.case@example.org", "RAW.CASE@EXAMPLE.ORG", "Raw.Case@Example.org"} {

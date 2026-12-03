@@ -16,7 +16,7 @@ func createTestUserForAssignment(t *testing.T, store *Store, email string) int64
 	t.Helper()
 	ctx := context.Background()
 	var id int64
-	err := store.pool.QueryRow(ctx,
+	err := store.Pool().QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id`,
 		"Test User", email,
 		"$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi",
@@ -30,7 +30,7 @@ func createTestUserForAssignment(t *testing.T, store *Store, email string) int64
 func createTestVehicleForAssignment(t *testing.T, store *Store, vehicleID string) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, `INSERT INTO vehicles (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`, vehicleID)
+	_, err := store.Pool().Exec(ctx, `INSERT INTO vehicles (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`, vehicleID)
 	require.NoError(t, err)
 }
 
@@ -38,13 +38,13 @@ func createTestVehicleForAssignment(t *testing.T, store *Store, vehicleID string
 func cleanupAssignmentTestData(t *testing.T, store *Store) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, "DELETE FROM user_vehicles")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM user_vehicles")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM users")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM users")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 }
 
@@ -95,7 +95,7 @@ func TestStore_CreateAssignment_Duplicate(t *testing.T) {
 
 	// Verify only one row exists (no partial insert)
 	var count int
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM user_vehicles WHERE user_id = $1 AND vehicle_id = $2",
 		userID, "bus-dup",
 	).Scan(&count)
@@ -195,7 +195,7 @@ func TestStore_CreateAssignment_UserFKViolation(t *testing.T) {
 
 	// Rollback verification: no stale rows
 	var count int
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM user_vehicles WHERE user_id = $1", int64(99999),
 	).Scan(&count)
 	require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestStore_CreateAssignment_VehicleFKViolation(t *testing.T) {
 
 	// Rollback verification: no stale rows
 	var count int
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM user_vehicles WHERE vehicle_id = $1", "nonexistent-vehicle",
 	).Scan(&count)
 	require.NoError(t, err)
@@ -255,15 +255,15 @@ func TestStore_ListAssignmentsByUser_MultipleVehicles(t *testing.T) {
 
 	// Insert with explicit created_at offsets to guarantee ordering without time.Sleep
 	now := time.Now()
-	_, err := store.pool.Exec(ctx,
+	_, err := store.Pool().Exec(ctx,
 		"INSERT INTO user_vehicles (user_id, vehicle_id, created_at) VALUES ($1, $2, $3)",
 		userID, "bus-m1", now.Add(-2*time.Second))
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO user_vehicles (user_id, vehicle_id, created_at) VALUES ($1, $2, $3)",
 		userID, "bus-m2", now.Add(-1*time.Second))
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO user_vehicles (user_id, vehicle_id, created_at) VALUES ($1, $2, $3)",
 		userID, "bus-m3", now)
 	require.NoError(t, err)
@@ -291,15 +291,15 @@ func TestStore_ListAssignmentsByVehicle_MultipleUsers(t *testing.T) {
 
 	// Insert with explicit created_at offsets to guarantee ordering without time.Sleep
 	now := time.Now()
-	_, err := store.pool.Exec(ctx,
+	_, err := store.Pool().Exec(ctx,
 		"INSERT INTO user_vehicles (user_id, vehicle_id, created_at) VALUES ($1, $2, $3)",
 		user1, "bus-shared", now.Add(-2*time.Second))
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO user_vehicles (user_id, vehicle_id, created_at) VALUES ($1, $2, $3)",
 		user2, "bus-shared", now.Add(-1*time.Second))
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO user_vehicles (user_id, vehicle_id, created_at) VALUES ($1, $2, $3)",
 		user3, "bus-shared", now)
 	require.NoError(t, err)
@@ -327,12 +327,12 @@ func TestStore_CascadeDeleteUser(t *testing.T) {
 	require.NoError(t, err)
 
 	// Delete the user — CASCADE should remove assignment
-	_, err = store.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+	_, err = store.Pool().Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
 	require.NoError(t, err)
 
 	// Verify assignment is gone
 	var count int
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM user_vehicles WHERE user_id = $1", userID,
 	).Scan(&count)
 	require.NoError(t, err)
@@ -352,12 +352,12 @@ func TestStore_CascadeDeleteVehicle(t *testing.T) {
 	require.NoError(t, err)
 
 	// Delete the vehicle — CASCADE should remove assignment
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles WHERE id = $1", "bus-cascade-v")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles WHERE id = $1", "bus-cascade-v")
 	require.NoError(t, err)
 
 	// Verify assignment is gone
 	var count int
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM user_vehicles WHERE vehicle_id = $1", "bus-cascade-v",
 	).Scan(&count)
 	require.NoError(t, err)
@@ -514,7 +514,7 @@ func TestStore_CreateAssignment_InactiveVehicle(t *testing.T) {
 	assert.ErrorIs(t, err, ErrVehicleInactive)
 
 	var count int
-	require.NoError(t, store.pool.QueryRow(ctx,
+	require.NoError(t, store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM user_vehicles WHERE vehicle_id = $1", "bus-retired").Scan(&count))
 	assert.Zero(t, count)
 }

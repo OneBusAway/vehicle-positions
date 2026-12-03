@@ -19,7 +19,7 @@ type AssignmentRequest struct {
 	VehicleID string `json:"vehicle_id"`
 }
 
-func handleCreateAssignment(store AssignmentCreator) http.HandlerFunc {
+func handleCreateAssignment(st AssignmentCreator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -59,7 +59,7 @@ func handleCreateAssignment(store AssignmentCreator) http.HandlerFunc {
 			return
 		}
 
-		assignment, err := store.CreateAssignment(r.Context(), req.UserID, req.VehicleID)
+		assignment, err := st.CreateAssignment(r.Context(), req.UserID, req.VehicleID)
 		if err != nil {
 			if errors.Is(err, ErrAssignmentExists) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "assignment already exists"})
@@ -90,7 +90,7 @@ func handleCreateAssignment(store AssignmentCreator) http.HandlerFunc {
 	}
 }
 
-func handleDeleteAssignment(store AssignmentDeleter) http.HandlerFunc {
+func handleDeleteAssignment(st AssignmentDeleter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userIDStr := r.PathValue("userID")
 		userID, err := strconv.ParseInt(userIDStr, 10, 64)
@@ -105,7 +105,7 @@ func handleDeleteAssignment(store AssignmentDeleter) http.HandlerFunc {
 			return
 		}
 
-		err = store.DeleteAssignment(r.Context(), userID, vehicleID)
+		err = st.DeleteAssignment(r.Context(), userID, vehicleID)
 		if err != nil {
 			if errors.Is(err, ErrAssignmentNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "assignment not found"})
@@ -124,7 +124,7 @@ func handleDeleteAssignment(store AssignmentDeleter) http.HandlerFunc {
 	}
 }
 
-func handleListUserVehicles(store AssignmentListerByUser) http.HandlerFunc {
+func handleListUserVehicles(st AssignmentListerByUser) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		idStr := r.PathValue("id")
 		userID, err := strconv.ParseInt(idStr, 10, 64)
@@ -133,7 +133,7 @@ func handleListUserVehicles(store AssignmentListerByUser) http.HandlerFunc {
 			return
 		}
 
-		assignments, err := store.ListAssignmentsByUser(r.Context(), userID)
+		assignments, err := st.ListAssignmentsByUser(r.Context(), userID)
 		if err != nil {
 			slog.Error("failed to list assignments by user", "user_id", userID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -147,7 +147,7 @@ func handleListUserVehicles(store AssignmentListerByUser) http.HandlerFunc {
 	}
 }
 
-func handleListVehicleUsers(store AssignmentListerByVehicle) http.HandlerFunc {
+func handleListVehicleUsers(st AssignmentListerByVehicle) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vehicleID := r.PathValue("id")
 		if err := validateVehicleID(vehicleID); err != nil {
@@ -155,7 +155,7 @@ func handleListVehicleUsers(store AssignmentListerByVehicle) http.HandlerFunc {
 			return
 		}
 
-		assignments, err := store.ListAssignmentsByVehicle(r.Context(), vehicleID)
+		assignments, err := st.ListAssignmentsByVehicle(r.Context(), vehicleID)
 		if err != nil {
 			slog.Error("failed to list assignments by vehicle", "vehicle_id", vehicleID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})

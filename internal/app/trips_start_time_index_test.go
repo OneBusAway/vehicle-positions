@@ -15,7 +15,7 @@ func TestStore_TripsStartTimeIndexExists(t *testing.T) {
 	store := newTestStore(t)
 
 	var indexDef string
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		`SELECT indexdef FROM pg_indexes
 		 WHERE schemaname = current_schema() AND tablename = 'trips' AND indexname = 'idx_trips_start_time'`,
 	).Scan(&indexDef)

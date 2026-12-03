@@ -11,7 +11,7 @@ import (
 func TestStore_GTFSFeedCache_RoundTrip(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, "DELETE FROM gtfs_feed_cache")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM gtfs_feed_cache")
 	require.NoError(t, err)
 
 	_, err = store.LoadGTFSFeed(ctx)
@@ -37,6 +37,6 @@ func TestStore_GTFSFeedCache_RoundTrip(t *testing.T) {
 	assert.Equal(t, []byte("zip-2"), feed.Body)
 
 	var rows int
-	require.NoError(t, store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM gtfs_feed_cache").Scan(&rows))
+	require.NoError(t, store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM gtfs_feed_cache").Scan(&rows))
 	assert.Equal(t, 1, rows, "only one feed is ever cached")
 }

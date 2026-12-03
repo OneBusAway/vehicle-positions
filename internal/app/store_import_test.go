@@ -17,7 +17,6 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
-	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -34,14 +33,14 @@ func newImportTestStore(t *testing.T) *Store {
 	store := newTestStore(t)
 	cleanup := func() {
 		ctx := context.Background()
-		_, err := store.pool.Exec(ctx, `DELETE FROM user_vehicles WHERE vehicle_id LIKE 'imp-%'
+		_, err := store.Pool().Exec(ctx, `DELETE FROM user_vehicles WHERE vehicle_id LIKE 'imp-%'
 			OR user_id IN (SELECT id FROM users WHERE lower(email) LIKE 'imp-%@example.org')`)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(ctx, `DELETE FROM users WHERE lower(email) LIKE 'imp-%@example.org'`)
+		_, err = store.Pool().Exec(ctx, `DELETE FROM users WHERE lower(email) LIKE 'imp-%@example.org'`)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(ctx, `DELETE FROM vehicles WHERE id LIKE 'imp-%'`)
+		_, err = store.Pool().Exec(ctx, `DELETE FROM vehicles WHERE id LIKE 'imp-%'`)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(ctx, `DELETE FROM import_confirmations`)
+		_, err = store.Pool().Exec(ctx, `DELETE FROM import_confirmations`)
 		require.NoError(t, err)
 	}
 	cleanup()
@@ -75,7 +74,7 @@ type importedUser struct {
 func readImportedUser(t *testing.T, store *Store, id int64) importedUser {
 	t.Helper()
 	var u importedUser
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		`SELECT name, email, role, password_hash, active, sessions_valid_after FROM users WHERE id = $1`, id,
 	).Scan(&u.Name, &u.Email, &u.Role, &u.Hash, &u.Active, &u.SessionsValidAfter)
 	require.NoError(t, err)
@@ -96,9 +95,9 @@ func assignedVehicles(t *testing.T, store *Store, userID int64) []string {
 func countImportRows(t *testing.T, store *Store) (vehicles, users, assignments int) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM vehicles WHERE id LIKE 'imp-%'`).Scan(&vehicles))
-	require.NoError(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE lower(email) LIKE 'imp-%@example.org'`).Scan(&users))
-	require.NoError(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM user_vehicles WHERE vehicle_id LIKE 'imp-%'`).Scan(&assignments))
+	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT count(*) FROM vehicles WHERE id LIKE 'imp-%'`).Scan(&vehicles))
+	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT count(*) FROM users WHERE lower(email) LIKE 'imp-%@example.org'`).Scan(&users))
+	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT count(*) FROM user_vehicles WHERE vehicle_id LIKE 'imp-%'`).Scan(&assignments))
 	return vehicles, users, assignments
 }
 
@@ -107,14 +106,14 @@ func countImportRows(t *testing.T, store *Store) (vehicles, users, assignments i
 func failWrites(t *testing.T, store *Store, timing, table, when, body string) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, `CREATE OR REPLACE FUNCTION imp_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN `+body+` END $$`)
+	_, err := store.Pool().Exec(ctx, `CREATE OR REPLACE FUNCTION imp_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN `+body+` END $$`)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, fmt.Sprintf(`CREATE TRIGGER imp_test_fail %s ON %s FOR EACH ROW WHEN (%s) EXECUTE FUNCTION imp_test_fail()`, timing, table, when))
+	_, err = store.Pool().Exec(ctx, fmt.Sprintf(`CREATE TRIGGER imp_test_fail %s ON %s FOR EACH ROW WHEN (%s) EXECUTE FUNCTION imp_test_fail()`, timing, table, when))
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS imp_test_fail ON `+table)
+		_, err := store.Pool().Exec(context.Background(), `DROP TRIGGER IF EXISTS imp_test_fail ON `+table)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS imp_test_fail()`)
+		_, err = store.Pool().Exec(context.Background(), `DROP FUNCTION IF EXISTS imp_test_fail()`)
 		require.NoError(t, err)
 	})
 }
@@ -507,13 +506,13 @@ func TestStore_ImportDrivers_RowErrors(t *testing.T) {
 }
 
 func TestStore_ImportDrivers_AllOrNothing(t *testing.T) {
-	store := newImportTestStore(t)
+	st := newImportTestStore(t)
 	ctx := context.Background()
-	addImportVehicle(t, store, "imp-v1", "V1", true)
-	addImportVehicle(t, store, "imp-v2", "V2", true)
-	addImportVehicle(t, store, "imp-off", "Off", false)
-	bo := addImportUser(t, store, "Bo", "imp-bo@example.org", model.RoleDriver)
-	before := readImportedUser(t, store, bo)
+	addImportVehicle(t, st, "imp-v1", "V1", true)
+	addImportVehicle(t, st, "imp-v2", "V2", true)
+	addImportVehicle(t, st, "imp-off", "Off", false)
+	bo := addImportUser(t, st, "Bo", "imp-bo@example.org", model.RoleDriver)
+	before := readImportedUser(t, st, bo)
 	rows := func(last driverImportRow) []driverImportRow {
 		return []driverImportRow{
 			{Line: 2, Email: "imp-ana@example.org", Name: "Ana", VehicleIDs: []string{"imp-v1"}},
@@ -523,48 +522,48 @@ func TestStore_ImportDrivers_AllOrNothing(t *testing.T) {
 	}
 	nothingWritten := func(t *testing.T) {
 		t.Helper()
-		_, users, assignments := countImportRows(t, store)
+		_, users, assignments := countImportRows(t, st)
 		assert.Equal(t, 1, users, "no account created")
 		assert.Equal(t, 0, assignments, "no vehicle assigned")
-		assert.Equal(t, before, readImportedUser(t, store, bo), "no account changed")
+		assert.Equal(t, before, readImportedUser(t, st, bo), "no account changed")
 	}
 
 	t.Run("a bad last row", func(t *testing.T) {
-		got, err := store.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy", VehicleIDs: []string{"imp-off"}}), noPassword)
+		got, err := st.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy", VehicleIDs: []string{"imp-off"}}), noPassword)
 		require.NoError(t, err)
 		assert.Equal(t, []importStatus{importNew, importUpdate, importError}, statuses(got))
 		nothingWritten(t)
 	})
 
 	t.Run("the last write fails", func(t *testing.T) {
-		failWrites(t, store, "BEFORE INSERT", "user_vehicles", "NEW.vehicle_id = 'imp-v2'", `RAISE EXCEPTION 'test failure';`)
-		_, err := store.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy", VehicleIDs: []string{"imp-v2"}}), generateDriverPassword)
+		failWrites(t, st, "BEFORE INSERT", "user_vehicles", "NEW.vehicle_id = 'imp-v2'", `RAISE EXCEPTION 'test failure';`)
+		_, err := st.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy", VehicleIDs: []string{"imp-v2"}}), generateDriverPassword)
 		require.Error(t, err)
 		nothingWritten(t)
 	})
 
 	t.Run("the last email was taken meanwhile", func(t *testing.T) {
-		failWrites(t, store, "BEFORE INSERT", "users", "NEW.email = 'imp-cy@example.org'",
+		failWrites(t, st, "BEFORE INSERT", "users", "NEW.email = 'imp-cy@example.org'",
 			`RAISE unique_violation USING CONSTRAINT = 'users_email_lower_key';`)
-		got, err := store.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy"}), generateDriverPassword)
+		got, err := st.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy"}), generateDriverPassword)
 		require.NoError(t, err)
 		assert.Equal(t, importOutcome{Status: importError, Reason: "email already exists"}, got[2])
 		nothingWritten(t)
 	})
 
 	t.Run("the last vehicle was assigned meanwhile", func(t *testing.T) {
-		failWrites(t, store, "BEFORE INSERT", "user_vehicles", "NEW.vehicle_id = 'imp-v2'",
+		failWrites(t, st, "BEFORE INSERT", "user_vehicles", "NEW.vehicle_id = 'imp-v2'",
 			`RAISE unique_violation USING CONSTRAINT = 'user_vehicles_pkey';`)
-		got, err := store.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy", VehicleIDs: []string{"imp-v2"}}), generateDriverPassword)
+		got, err := st.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy", VehicleIDs: []string{"imp-v2"}}), generateDriverPassword)
 		require.NoError(t, err)
 		assert.Equal(t, importOutcome{Status: importError, Reason: "vehicle imp-v2 was assigned meanwhile; preview the file again"}, got[2])
 		nothingWritten(t)
 	})
 
 	t.Run("an account was removed between the two plans", func(t *testing.T) {
-		gone := addImportUser(t, store, "Gone", "imp-gone@example.org", model.RoleDriver)
-		got, err := store.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-gone@example.org", Name: "Gone"}), func() string {
-			_, err := store.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, gone)
+		gone := addImportUser(t, st, "Gone", "imp-gone@example.org", model.RoleDriver)
+		got, err := st.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-gone@example.org", Name: "Gone"}), func() string {
+			_, err := st.Pool().Exec(ctx, `DELETE FROM users WHERE id = $1`, gone)
 			require.NoError(t, err)
 			return "abcd-efgh-jkmn"
 		})
@@ -575,17 +574,17 @@ func TestStore_ImportDrivers_AllOrNothing(t *testing.T) {
 
 	// Last, since it leaves Bo an admin.
 	t.Run("an account became an admin between the two plans", func(t *testing.T) {
-		got, err := store.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy"}), func() string {
-			_, err := store.pool.Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, bo)
+		got, err := st.ImportDrivers(ctx, newTestPreview(t), rows(driverImportRow{Line: 4, Email: "imp-cy@example.org", Name: "Cy"}), func() string {
+			_, err := st.Pool().Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, bo)
 			require.NoError(t, err)
 			return "abcd-efgh-jkmn"
 		})
 		require.NoError(t, err)
 		assert.Equal(t, importOutcome{Status: importError, Reason: "this email belongs to an admin account"}, got[1])
-		_, users, assignments := countImportRows(t, store)
+		_, users, assignments := countImportRows(t, st)
 		assert.Equal(t, 1, users, "no account created")
 		assert.Equal(t, 0, assignments, "no vehicle assigned")
-		assert.Equal(t, "Bo", readImportedUser(t, store, bo).Name)
+		assert.Equal(t, "Bo", readImportedUser(t, st, bo).Name)
 	})
 }
 
@@ -663,35 +662,35 @@ func newTestPreview(t *testing.T) importPreview {
 // A preview imports once: confirming it again within its hour doesn't bring
 // back a driver or a vehicle deleted since the first import.
 func TestStore_Import_PreviewImportedOnce(t *testing.T) {
-	store := newImportTestStore(t)
+	st := newImportTestStore(t)
 	ctx := context.Background()
-	addImportVehicle(t, store, "imp-v1", "V1", true)
+	addImportVehicle(t, st, "imp-v1", "V1", true)
 
 	preview := newTestPreview(t)
 	drivers := []driverImportRow{{Line: 2, Email: "imp-ana@example.org", Name: "Ana", VehicleIDs: []string{"imp-v1"}}}
-	got, err := store.ImportDrivers(ctx, preview, drivers, generateDriverPassword)
+	got, err := st.ImportDrivers(ctx, preview, drivers, generateDriverPassword)
 	require.NoError(t, err)
 	require.Equal(t, importNew, got[0].Status)
-	_, err = store.pool.Exec(ctx, `DELETE FROM user_vehicles WHERE user_id = $1`, got[0].UserID)
+	_, err = st.Pool().Exec(ctx, `DELETE FROM user_vehicles WHERE user_id = $1`, got[0].UserID)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, got[0].UserID)
+	_, err = st.Pool().Exec(ctx, `DELETE FROM users WHERE id = $1`, got[0].UserID)
 	require.NoError(t, err)
 
-	_, err = store.ImportDrivers(ctx, preview, drivers, generateDriverPassword)
+	_, err = st.ImportDrivers(ctx, preview, drivers, generateDriverPassword)
 	assert.ErrorIs(t, err, ErrPreviewImported)
-	_, users, assignments := countImportRows(t, store)
+	_, users, assignments := countImportRows(t, st)
 	assert.Equal(t, 0, users, "the deleted driver isn't made again")
 	assert.Equal(t, 0, assignments)
 
 	preview = newTestPreview(t)
 	vehicles := []vehicleImportRow{{Line: 2, ID: "imp-new", Label: "New"}}
-	_, err = store.ImportVehicles(ctx, preview, vehicles)
+	_, err = st.ImportVehicles(ctx, preview, vehicles)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, `DELETE FROM vehicles WHERE id = 'imp-new'`)
+	_, err = st.Pool().Exec(ctx, `DELETE FROM vehicles WHERE id = 'imp-new'`)
 	require.NoError(t, err)
-	_, err = store.ImportVehicles(ctx, preview, vehicles)
+	_, err = st.ImportVehicles(ctx, preview, vehicles)
 	assert.ErrorIs(t, err, ErrPreviewImported)
-	n, _, _ := countImportRows(t, store)
+	n, _, _ := countImportRows(t, st)
 	assert.Equal(t, 1, n, "only imp-v1; the deleted vehicle isn't made again")
 }
 
@@ -734,7 +733,7 @@ func TestStore_Import_OldConfirmationsDropped(t *testing.T) {
 		{stale.Signature, time.Now().Add(-importPreviewLifetime - time.Minute)},
 		{kept.Signature, time.Now().Add(-importPreviewLifetime + time.Minute)},
 	} {
-		_, err := store.pool.Exec(ctx, `INSERT INTO import_confirmations (signature, expires_at) VALUES ($1, $2)`, c.sig, c.expires)
+		_, err := store.Pool().Exec(ctx, `INSERT INTO import_confirmations (signature, expires_at) VALUES ($1, $2)`, c.sig, c.expires)
 		require.NoError(t, err)
 	}
 
@@ -742,7 +741,7 @@ func TestStore_Import_OldConfirmationsDropped(t *testing.T) {
 	require.NoError(t, err)
 	recorded := func(sig []byte) bool {
 		var n int
-		require.NoError(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM import_confirmations WHERE signature = $1`, sig).Scan(&n))
+		require.NoError(t, store.Pool().QueryRow(ctx, `SELECT count(*) FROM import_confirmations WHERE signature = $1`, sig).Scan(&n))
 		return n == 1
 	}
 	assert.False(t, recorded(stale.Signature))
@@ -1050,11 +1049,11 @@ func TestStore_ImportDrivers_PastTheListBound(t *testing.T) {
 	addImportVehicle(t, store, "imp-new", "New", true)
 	_, err := store.CreateAssignment(asTestAdmin(), ana, "imp-old")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, `UPDATE user_vehicles SET created_at = NOW() - interval '1 hour' WHERE user_id = $1`, ana)
+	_, err = store.Pool().Exec(ctx, `UPDATE user_vehicles SET created_at = NOW() - interval '1 hour' WHERE user_id = $1`, ana)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, `INSERT INTO vehicles (id, label, agency_tag) SELECT 'imp-many-' || i, '', '' FROM generate_series(1, 1000) i`)
+	_, err = store.Pool().Exec(ctx, `INSERT INTO vehicles (id, label, agency_tag) SELECT 'imp-many-' || i, '', '' FROM generate_series(1, 1000) i`)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, `INSERT INTO user_vehicles (user_id, vehicle_id) SELECT $1, 'imp-many-' || i FROM generate_series(1, 1000) i`, ana)
+	_, err = store.Pool().Exec(ctx, `INSERT INTO user_vehicles (user_id, vehicle_id) SELECT $1, 'imp-many-' || i FROM generate_series(1, 1000) i`, ana)
 	require.NoError(t, err)
 	row := func(ids ...string) []driverImportRow {
 		return []driverImportRow{{Line: 2, Email: "imp-ana@example.org", Name: "Ana", VehicleIDs: ids}}
@@ -1118,7 +1117,7 @@ func newCountedStore(t *testing.T) (*Store, *queryCounter) {
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return &Store{pool: pool, queries: db.New(pool)}, counter
+	return newStoreOn(pool), counter
 }
 
 // TestStore_ImportDrivers_AsksAboutEachVehicleOnce: drivers who share a pool of

@@ -42,10 +42,10 @@ func TestMigration_ViewerRoleUpAndDown(t *testing.T) {
 	ctx := context.Background()
 
 	name := fmt.Sprintf("viewer_role_migration_%d", time.Now().UnixNano())
-	_, err := store.pool.Exec(ctx, "CREATE DATABASE "+name)
+	_, err := store.Pool().Exec(ctx, "CREATE DATABASE "+name)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
+		_, err := store.Pool().Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
 		assert.NoError(t, err)
 	})
 	dbURL, err := url.Parse(testDatabaseURL(t))
@@ -299,9 +299,9 @@ func TestStore_ChangeToViewer_DropsVehicles(t *testing.T) {
 	for _, from := range []string{model.RoleDriver, model.RoleAdmin} {
 		t.Run("from "+from, func(t *testing.T) {
 			fx := newAuditFixture(t, store)
-			_, err := store.pool.Exec(context.Background(), `UPDATE users SET role = $2 WHERE id = $1`, fx.userID, from)
+			_, err := store.Pool().Exec(context.Background(), `UPDATE users SET role = $2 WHERE id = $1`, fx.userID, from)
 			require.NoError(t, err)
-			_, err = store.pool.Exec(context.Background(), `INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'aud-v2')`, fx.userID)
+			_, err = store.Pool().Exec(context.Background(), `INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'aud-v2')`, fx.userID)
 			require.NoError(t, err)
 			mark := lastAuditID(t, store)
 
@@ -364,11 +364,11 @@ func TestStore_ChangeToViewer_PastTheListBound(t *testing.T) {
 	// ListVehiclesByUser, newest first, would leave out, and returns all 1001.
 	assignMany := func(t *testing.T, userID int64) []string {
 		t.Helper()
-		_, err := store.pool.Exec(bg, `UPDATE user_vehicles SET created_at = NOW() - interval '1 hour' WHERE user_id = $1`, userID)
+		_, err := store.Pool().Exec(bg, `UPDATE user_vehicles SET created_at = NOW() - interval '1 hour' WHERE user_id = $1`, userID)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(bg, `INSERT INTO vehicles (id, label, agency_tag) SELECT 'aud-many-' || i, '', '' FROM generate_series(1, 1000) i`)
+		_, err = store.Pool().Exec(bg, `INSERT INTO vehicles (id, label, agency_tag) SELECT 'aud-many-' || i, '', '' FROM generate_series(1, 1000) i`)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(bg, `INSERT INTO user_vehicles (user_id, vehicle_id) SELECT $1, 'aud-many-' || i FROM generate_series(1, 1000) i`, userID)
+		_, err = store.Pool().Exec(bg, `INSERT INTO user_vehicles (user_id, vehicle_id) SELECT $1, 'aud-many-' || i FROM generate_series(1, 1000) i`, userID)
 		require.NoError(t, err)
 		ids := []string{"aud-v"}
 		for i := 1; i <= 1000; i++ {
@@ -379,7 +379,7 @@ func TestStore_ChangeToViewer_PastTheListBound(t *testing.T) {
 	assignments := func(t *testing.T, userID int64) int {
 		t.Helper()
 		var n int
-		require.NoError(t, store.pool.QueryRow(bg, `SELECT count(*) FROM user_vehicles WHERE user_id = $1`, userID).Scan(&n))
+		require.NoError(t, store.Pool().QueryRow(bg, `SELECT count(*) FROM user_vehicles WHERE user_id = $1`, userID).Scan(&n))
 		return n
 	}
 
@@ -432,10 +432,10 @@ func TestStore_ChangeToViewer_AnotherDriversTrip(t *testing.T) {
 	fx := newAuditFixture(t, store)
 	bg := context.Background()
 	var bo int64
-	require.NoError(t, store.pool.QueryRow(bg,
+	require.NoError(t, store.Pool().QueryRow(bg,
 		`INSERT INTO users (name, email, password_hash, role) VALUES ('Bo', 'aud-bo@example.org', 'not-a-real-hash', 'driver') RETURNING id`,
 	).Scan(&bo))
-	_, err := store.pool.Exec(bg, `INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'aud-v')`, bo)
+	_, err := store.Pool().Exec(bg, `INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'aud-v')`, bo)
 	require.NoError(t, err)
 	_, err = store.StartTrip(bg, bo, "aud-v", "route-1", "")
 	require.NoError(t, err)

@@ -3,12 +3,10 @@ package app
 import (
 	"context"
 	"log/slog"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
@@ -30,14 +28,6 @@ const (
 	failedSignInFlushTimeout = 5 * time.Second
 )
 
-// failedSignIn is an account that could not be signed in to, the address that
-// tried and the way in it tried. Repeats of one are counted together.
-type failedSignIn struct {
-	userID int64
-	ip     string
-	via    string
-}
-
 // FailedSignInNoter notes a failed sign-in for the audit log without waiting
 // for its row to be written.
 type FailedSignInNoter interface {
@@ -50,16 +40,6 @@ type FailedSignInStore interface {
 }
 
 var _ FailedSignInStore = (*Store)(nil)
-
-// RecordFailedSignIns records attempts failed sign-ins against the address
-// they came from. Who was at it is unknown, so the row has no actor.
-func (s *Store) RecordFailedSignIns(ctx context.Context, f failedSignIn, attempts int) error {
-	ctx = context.WithValue(ctx, audit.AuditActorKey, audit.AuditActor{IP: f.ip})
-	return recordAudit(ctx, s.queries, audit.AuditChange{
-		ObjectType: audit.AuditSession, ObjectID: strconv.FormatInt(f.userID, 10), Action: audit.AuditSignInFail,
-		After: audit.FailedSignInAudit{Via: f.via, Attempts: attempts},
-	})
-}
 
 // failedWindow is a window still counting: when its first failure was, which
 // has its row already, and how many have followed.
@@ -100,12 +80,12 @@ var _ FailedSignInNoter = (*failedSignInRecorder)(nil)
 
 // newFailedSignInRecorder starts the worker. now is its clock, and sweep ticks
 // when it should look for ended windows.
-func newFailedSignInRecorder(store FailedSignInStore, now func() time.Time, sweep <-chan time.Time) *failedSignInRecorder {
+func newFailedSignInRecorder(st FailedSignInStore, now func() time.Time, sweep <-chan time.Time) *failedSignInRecorder {
 	// A background job outlives any single request, so it owns its context
 	// rather than borrowing a request's.
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &failedSignInRecorder{
-		store:        store,
+		store:        st,
 		now:          now,
 		queue:        make(chan failedSignIn, failedSignInQueue),
 		windows:      make(map[failedSignIn]*failedWindow),

@@ -202,34 +202,34 @@ func serveWithStampClock(store APIKeyStore, clock *time.Time) func(key string) b
 // seconds used to write the same row on every request. It now writes once a
 // minute, and each key keeps its own minute.
 func TestRequireAPIKey_StampsLastUsedOncePerMinute(t *testing.T) {
-	store := storeWithKey("key-a", true)
-	keyA := store.key
+	st := storeWithKey("key-a", true)
+	keyA := st.key
 	start := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	clock := start
-	serve := serveWithStampClock(store, &clock)
+	serve := serveWithStampClock(st, &clock)
 
 	for i := range 10 {
 		clock = start.Add(time.Duration(i) * 5 * time.Second)
 		require.True(t, serve("key-a"), "every request in the burst is served")
 	}
-	assert.Equal(t, 1, store.lastUsedCalls, "a burst of requests writes once")
+	assert.Equal(t, 1, st.lastUsedCalls, "a burst of requests writes once")
 
 	clock = start.Add(59 * time.Second)
 	require.True(t, serve("key-a"))
-	assert.Equal(t, 1, store.lastUsedCalls, "59s after the last write is still inside the minute")
+	assert.Equal(t, 1, st.lastUsedCalls, "59s after the last write is still inside the minute")
 
 	clock = start.Add(time.Minute)
 	require.True(t, serve("key-a"))
-	assert.Equal(t, 2, store.lastUsedCalls, "a request a minute after the last write writes again")
+	assert.Equal(t, 2, st.lastUsedCalls, "a request a minute after the last write writes again")
 
-	store.key = &model.APIKey{ID: 8, Name: "other-consumer", KeyHash: hashAPIKey("key-b"), Active: true}
+	st.key = &model.APIKey{ID: 8, Name: "other-consumer", KeyHash: hashAPIKey("key-b"), Active: true}
 	require.True(t, serve("key-b"))
-	assert.Equal(t, 3, store.lastUsedCalls, "another key is not held back by key-a's minute")
-	assert.Equal(t, int64(8), store.lastUsedID)
+	assert.Equal(t, 3, st.lastUsedCalls, "another key is not held back by key-a's minute")
+	assert.Equal(t, int64(8), st.lastUsedID)
 
-	store.key = keyA
+	st.key = keyA
 	require.True(t, serve("key-a"))
-	assert.Equal(t, 3, store.lastUsedCalls, "nor does key-b's write reset key-a's minute")
+	assert.Equal(t, 3, st.lastUsedCalls, "nor does key-b's write reset key-a's minute")
 }
 
 // stallingStampStore holds its first last_used_at write until release is

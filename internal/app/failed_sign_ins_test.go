@@ -297,22 +297,22 @@ func TestFailedSignIns_WriteThatFails(t *testing.T) {
 // TestFailedSignIns_StopFlushes: what is queued and what is counted is written
 // before Stop returns.
 func TestFailedSignIns_StopFlushes(t *testing.T) {
-	store := &fakeFailedSignInStore{hold: make(chan struct{})}
-	h := newRecorderHarness(t, store)
+	st := &fakeFailedSignInStore{hold: make(chan struct{})}
+	h := newRecorderHarness(t, st)
 	for range 4 {
 		h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	}
 	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAPI)
-	require.Eventually(t, store.writing, 5*time.Second, time.Millisecond)
+	require.Eventually(t, st.writing, 5*time.Second, time.Millisecond)
 
 	stopped := make(chan struct{})
 	go func() { h.Stop(); close(stopped) }()
 	require.Eventually(t, closed(h.stop), 5*time.Second, time.Millisecond)
-	close(store.hold)
+	close(st.hold)
 	<-stopped
 
 	admin, viewer := failedSignIn{9, "198.51.100.9", audit.AuditViaAdmin}, failedSignIn{10, "198.51.100.9", audit.AuditViaAPI}
-	assert.ElementsMatch(t, []recordedFailure{{admin, 1}, {viewer, 1}, {admin, 3}}, store.recorded())
+	assert.ElementsMatch(t, []recordedFailure{{admin, 1}, {viewer, 1}, {admin, 3}}, st.recorded())
 	h.Stop()
 }
 
@@ -629,7 +629,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 		`198.51.100.52 sign_in_failed {"via": "admin", "attempts": 2}`,
 	}, got)
 	var kept int
-	require.NoError(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log a WHERE a::text ILIKE '%Tr0ub4dor%'`).Scan(&kept))
+	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT count(*) FROM audit_log a WHERE a::text ILIKE '%Tr0ub4dor%'`).Scan(&kept))
 	assert.Zero(t, kept, "nothing typed is kept")
 
 	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)

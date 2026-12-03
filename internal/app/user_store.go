@@ -17,6 +17,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+const bcryptCost = bcrypt.DefaultCost
+
 // UserResponse is the API representation of a user (never includes password_hash).
 type UserResponse struct {
 	ID        int64     `json:"id"`

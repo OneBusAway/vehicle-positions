@@ -79,7 +79,7 @@ func decodeError(t *testing.T, w *httptest.ResponseRecorder) string {
 }
 
 func TestHandleStartTrip_Success(t *testing.T) {
-	store := &mockTripStarter{trip: &TripResponse{
+	st := &mockTripStarter{trip: &TripResponse{
 		ID:        1,
 		UserID:    42,
 		VehicleID: "bus-1",
@@ -87,7 +87,7 @@ func TestHandleStartTrip_Success(t *testing.T) {
 		Status:    "active",
 	}}
 
-	handler := handleStartTrip(store, nil, newTestTracker(t))
+	handler := handleStartTrip(st, nil, newTestTracker(t))
 	w := tripRequest(t, handler, "42", StartTripRequest{
 		VehicleID: "bus-1",
 		RouteID:   "route-5",

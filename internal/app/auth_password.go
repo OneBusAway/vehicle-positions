@@ -31,7 +31,7 @@ type ChangePasswordRequest struct {
 // A wrong current password is a 422: the apps read a 401 as a sign-in that is
 // over. Guesses at it use up the account's and the address's login budget, so a
 // phone left signed in is no way round the login's limit.
-func handleChangePassword(store OwnPasswordChanger, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
+func handleChangePassword(st OwnPasswordChanger, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
@@ -74,7 +74,7 @@ func handleChangePassword(store OwnPasswordChanger, limiter *LoginRateLimiter, t
 			return
 		}
 
-		email, hash, err := store.GetUserCredentials(r.Context(), userID)
+		email, hash, err := st.GetUserCredentials(r.Context(), userID)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
@@ -110,7 +110,7 @@ func handleChangePassword(store OwnPasswordChanger, limiter *LoginRateLimiter, t
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
-		err = store.ChangeOwnPassword(r.Context(), passwordChange{
+		err = st.ChangeOwnPassword(r.Context(), passwordChange{
 			UserID: userID, CheckedHash: hash, NewPassword: req.NewPassword,
 			KeepTokenHash: hashRefreshToken(req.RefreshToken),
 		})

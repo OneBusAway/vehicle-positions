@@ -86,7 +86,7 @@ type vehicleListResponse struct {
 // agency_tag filters. Deactivated vehicles are included, as they always have
 // been. It fetches limit+1 rows from the store to detect has_more without a
 // separate count query, as handleListTrips does.
-func handleListVehicles(store VehiclePager) http.HandlerFunc {
+func handleListVehicles(st VehiclePager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
@@ -100,7 +100,7 @@ func handleListVehicles(store VehiclePager) http.HandlerFunc {
 			return
 		}
 
-		vehicles, err := store.ListVehiclesPage(r.Context(), VehicleFilter{
+		vehicles, err := st.ListVehiclesPage(r.Context(), VehicleFilter{
 			IncludeInactive: true,
 			AgencyTag:       query.Get("agency_tag"),
 			Q:               q,

@@ -197,7 +197,7 @@ func TestRiderStore_EndAllActiveRides_AndCascade(t *testing.T) {
 	assert.GreaterOrEqual(t, tiers["new"], 1)
 
 	// Deleting the rider cascades to rides and points.
-	_, err = store.pool.Exec(context.Background(), "DELETE FROM riders WHERE id = $1", r.ID)
+	_, err = store.Pool().Exec(context.Background(), "DELETE FROM riders WHERE id = $1", r.ID)
 	require.NoError(t, err)
 	_, err = store.queries.GetRide(context.Background(), a.ID)
 	assert.ErrorIs(t, err, pgx.ErrNoRows)
@@ -294,7 +294,7 @@ func TestRiderStore_CountRidesByDay(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	clear := func() {
-		_, err := store.pool.Exec(ctx, `DELETE FROM rides WHERE start_date BETWEEN '20310301' AND '20310311'`)
+		_, err := store.Pool().Exec(ctx, `DELETE FROM rides WHERE start_date BETWEEN '20310301' AND '20310311'`)
 		require.NoError(t, err)
 	}
 	clear()
@@ -303,7 +303,7 @@ func TestRiderStore_CountRidesByDay(t *testing.T) {
 	r := registerTestRider(t, store)
 	seed := func(tripID, startDate, status string, matched, total int) {
 		t.Helper()
-		_, err := store.pool.Exec(ctx,
+		_, err := store.Pool().Exec(ctx,
 			`INSERT INTO rides (id, rider_id, trip_id, start_date, status, points_matched, points_total) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			uuid.NewString(), r.ID, tripID, startDate, status, matched, total)
 		require.NoError(t, err)
@@ -339,7 +339,7 @@ func TestStore_RidesStartDateIndexExists(t *testing.T) {
 	store := newTestStore(t)
 
 	var indexDef string
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		`SELECT indexdef FROM pg_indexes
 		 WHERE schemaname = current_schema() AND tablename = 'rides' AND indexname = 'idx_rides_start_date'`,
 	).Scan(&indexDef)

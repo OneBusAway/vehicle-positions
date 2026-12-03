@@ -211,7 +211,7 @@ func TestStore_OccupancyStatusRoundTrip(t *testing.T) {
 	assert.Nil(t, byID["bus-cleared"].OccupancyStatus, "the latest report's value, not the last one that said")
 
 	var stored *string
-	require.NoError(t, store.pool.QueryRow(ctx,
+	require.NoError(t, store.Pool().QueryRow(ctx,
 		"SELECT occupancy_status FROM location_points WHERE vehicle_id = 'bus-unsaid'").Scan(&stored))
 	assert.Nil(t, stored, "a report that did not say is stored as NULL, not as an empty string")
 }
@@ -232,7 +232,7 @@ func TestStore_SaveLocation_RejectsUnknownOccupancyStatus(t *testing.T) {
 	assert.Equal(t, "location_points_occupancy_status_check", pgErr.ConstraintName)
 
 	var vehicles int
-	require.NoError(t, store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = 'bus-lower'").Scan(&vehicles))
+	require.NoError(t, store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = 'bus-lower'").Scan(&vehicles))
 	assert.Zero(t, vehicles, "the vehicle upsert rolled back with the point")
 }
 
@@ -254,7 +254,7 @@ func TestStore_SaveLocationHistory_KeepsOccupancyStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, saved)
 
-	rows, err := store.pool.Query(ctx, "SELECT occupancy_status FROM location_points WHERE vehicle_id = 'bus-off' ORDER BY timestamp")
+	rows, err := store.Pool().Query(ctx, "SELECT occupancy_status FROM location_points WHERE vehicle_id = 'bus-off' ORDER BY timestamp")
 	require.NoError(t, err)
 	stored, err := pgx.CollectRows(rows, pgx.RowTo[*string])
 	require.NoError(t, err)
@@ -272,10 +272,10 @@ func TestMigration_OccupancyStatusUpAndDown(t *testing.T) {
 	ctx := context.Background()
 
 	name := fmt.Sprintf("occupancy_migration_%d", time.Now().UnixNano())
-	_, err := store.pool.Exec(ctx, "CREATE DATABASE "+name)
+	_, err := store.Pool().Exec(ctx, "CREATE DATABASE "+name)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
+		_, err := store.Pool().Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
 		assert.NoError(t, err)
 	})
 	dbURL, err := url.Parse(testDatabaseURL(t))

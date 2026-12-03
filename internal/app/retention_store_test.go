@@ -15,7 +15,7 @@ import (
 // Each point gets its own timestamp, so each is a distinct fix.
 func insertLocationPointAt(t *testing.T, store *Store, vehicleID string, receivedAt time.Time) {
 	t.Helper()
-	_, err := store.pool.Exec(context.Background(),
+	_, err := store.Pool().Exec(context.Background(),
 		"INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp, received_at) VALUES ($1, '', $2, $3, $4, $5)",
 		vehicleID, -1.29, 36.82, time.Now().Unix()+fixSeq.Add(1), receivedAt)
 	require.NoError(t, err)
@@ -26,7 +26,7 @@ var fixSeq atomic.Int64
 func countLocationPoints(t *testing.T, store *Store) int64 {
 	t.Helper()
 	var count int64
-	err := store.pool.QueryRow(context.Background(), "SELECT COUNT(*) FROM location_points").Scan(&count)
+	err := store.Pool().QueryRow(context.Background(), "SELECT COUNT(*) FROM location_points").Scan(&count)
 	require.NoError(t, err)
 	return count
 }
@@ -36,7 +36,7 @@ func countLocationPoints(t *testing.T, store *Store) int64 {
 func setupRetentionTest(t *testing.T, store *Store, vehicleID string) {
 	t.Helper()
 	clearVehicleData(t, store)
-	_, err := store.pool.Exec(context.Background(), "INSERT INTO vehicles (id) VALUES ($1)", vehicleID)
+	_, err := store.Pool().Exec(context.Background(), "INSERT INTO vehicles (id) VALUES ($1)", vehicleID)
 	require.NoError(t, err)
 }
 
@@ -75,7 +75,7 @@ func TestStore_PruneLocationPoints_PreservesRecent(t *testing.T) {
 	assert.Equal(t, int64(2), deleted)
 
 	var survivorsOlderThanCutoff int64
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT COUNT(*) FROM location_points WHERE received_at < $1", cutoff).Scan(&survivorsOlderThanCutoff)
 	require.NoError(t, err)
 
@@ -151,7 +151,7 @@ func TestStore_PruneLocationPoints_BoundaryExact(t *testing.T) {
 	require.Equal(t, int64(1), countLocationPoints(t, store))
 
 	var survivor time.Time
-	err = store.pool.QueryRow(ctx, "SELECT received_at FROM location_points").Scan(&survivor)
+	err = store.Pool().QueryRow(ctx, "SELECT received_at FROM location_points").Scan(&survivor)
 	require.NoError(t, err)
 	assert.True(t, survivor.Equal(cutoff), "the row exactly at the cutoff must be retained")
 }

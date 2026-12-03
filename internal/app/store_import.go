@@ -18,6 +18,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// importPreviewLifetime is how long a preview can be confirmed.
+const importPreviewLifetime = time.Hour
+
 // importStatus is what a CSV import does, or would do, with one row.
 type importStatus string
 

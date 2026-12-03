@@ -2,11 +2,7 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -102,26 +98,6 @@ func (s *stampedAPIKeys) claim(id int64) bool {
 	return true
 }
 
-// hashAPIKey returns the hex-encoded SHA-256 of a raw key. Keys are
-// high-entropy values from crypto/rand, not user-chosen passwords: bcrypt's
-// work factor exists to slow brute force against low-entropy secrets and
-// would only add latency to the feed, the hottest endpoint in the system.
-// Because lookup is by hash there is no secret-dependent comparison, so the
-// timing side-channel that handleLogin guards against does not arise here.
-func hashAPIKey(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
-}
-
-// generateAPIKey returns a new 256-bit random key, hex-encoded.
-func generateAPIKey() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("generate api key: %w", err)
-	}
-	return hex.EncodeToString(buf), nil
-}
-
 // requireAPIKey is middleware that gates the GTFS-RT feed on a valid, active
 // API key sent in the X-API-Key header. trustProxy selects which address the
 // denial logs attribute a request to, matching the rest of the server. When
@@ -132,7 +108,7 @@ func requireAPIKey(store APIKeyStore, trustProxy bool) func(http.Handler) http.H
 	return requireAPIKeyWith(store, trustProxy, newValidatedAPIKeys(apiKeyGrace), newStampedAPIKeys(apiKeyStampInterval))
 }
 
-func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedAPIKeys, stamped *stampedAPIKeys) func(http.Handler) http.Handler {
+func requireAPIKeyWith(st APIKeyStore, trustProxy bool, validated *validatedAPIKeys, stamped *stampedAPIKeys) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rawKey := r.Header.Get(apiKeyHeader)
@@ -144,7 +120,7 @@ func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedA
 
 			hash := hashAPIKey(rawKey)
 			lookupCtx, cancel := context.WithTimeout(r.Context(), apiKeyLookupTimeout)
-			apiKey, err := store.GetAPIKeyByHash(lookupCtx, hash)
+			apiKey, err := st.GetAPIKeyByHash(lookupCtx, hash)
 			cancel()
 			if err != nil {
 				if errors.Is(err, ErrAPIKeyNotFound) {
@@ -177,7 +153,7 @@ func requireAPIKeyWith(store APIKeyStore, trustProxy bool, validated *validatedA
 			// validated, on the system's hottest endpoint.
 			if stamped.claim(apiKey.ID) {
 				updateCtx, cancel := context.WithTimeout(r.Context(), apiKeyLookupTimeout)
-				if err := store.UpdateAPIKeyLastUsed(updateCtx, apiKey.ID); err != nil {
+				if err := st.UpdateAPIKeyLastUsed(updateCtx, apiKey.ID); err != nil {
 					slog.Error("failed to update api key last_used_at", "api_key_id", apiKey.ID, "error", err)
 				}
 				cancel()

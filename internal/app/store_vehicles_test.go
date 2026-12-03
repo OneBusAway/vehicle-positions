@@ -24,9 +24,9 @@ func cleanupVehicleID(t *testing.T, store *Store, id string) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx := context.Background()
-		_, err := store.pool.Exec(ctx, "DELETE FROM location_points WHERE vehicle_id = $1", id)
+		_, err := store.Pool().Exec(ctx, "DELETE FROM location_points WHERE vehicle_id = $1", id)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(ctx, "DELETE FROM vehicles WHERE id = $1", id)
+		_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles WHERE id = $1", id)
 		require.NoError(t, err)
 	})
 }
@@ -37,15 +37,15 @@ func cleanupVehicles(t *testing.T, store *Store) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx := context.Background()
-		_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+		_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 		require.NoError(t, err)
-		_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+		_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 		require.NoError(t, err)
 	})
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 }
 
@@ -226,7 +226,7 @@ func cleanupDriverVehicles(t *testing.T, store *Store) {
 	clean := func() {
 		ctx := context.Background()
 		for _, table := range []string{"location_points", "user_vehicles", "trips", "vehicles", "users"} {
-			_, err := store.pool.Exec(ctx, "DELETE FROM "+table)
+			_, err := store.Pool().Exec(ctx, "DELETE FROM "+table)
 			require.NoError(t, err)
 		}
 	}
@@ -406,7 +406,7 @@ func TestStore_ListVehicles_SafetyBound(t *testing.T) {
 	cleanupVehicles(t, store)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx,
+	_, err := store.Pool().Exec(ctx,
 		`INSERT INTO vehicles (id, label) SELECT 'bound-' || g, 'Bound ' || g FROM generate_series(1, 1001) AS g`)
 	require.NoError(t, err)
 

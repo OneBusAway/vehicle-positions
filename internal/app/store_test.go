@@ -80,9 +80,9 @@ func TestStore_SaveLocation(t *testing.T) {
 	defer store.Close()
 
 	// Clean up from prior runs
-	_, err = store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -101,14 +101,14 @@ func TestStore_SaveLocation(t *testing.T) {
 
 	// Verify vehicle was created
 	var vehicleID string
-	err = store.pool.QueryRow(ctx, "SELECT id FROM vehicles WHERE id = $1", "test-bus-1").Scan(&vehicleID)
+	err = store.Pool().QueryRow(ctx, "SELECT id FROM vehicles WHERE id = $1", "test-bus-1").Scan(&vehicleID)
 	require.NoError(t, err)
 	assert.Equal(t, "test-bus-1", vehicleID)
 
 	// Verify location was inserted
 	var lat, lon float64
 	var tripID string
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT latitude, longitude, trip_id FROM location_points WHERE vehicle_id = $1",
 		"test-bus-1",
 	).Scan(&lat, &lon, &tripID)
@@ -128,9 +128,9 @@ func TestStore_SaveLocation_CreatesVehicleOnce(t *testing.T) {
 	defer store.Close()
 
 	// Clean up
-	_, err = store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{VehicleID: "test-bus-2", Latitude: 1, Longitude: 2, Timestamp: 100}
@@ -141,12 +141,12 @@ func TestStore_SaveLocation_CreatesVehicleOnce(t *testing.T) {
 
 	// Should still be one vehicle
 	var count int
-	err = store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = $1", "test-bus-2").Scan(&count)
+	err = store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = $1", "test-bus-2").Scan(&count)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
 	// And one location point: the same fix sent again is stored once
-	err = store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM location_points WHERE vehicle_id = $1", "test-bus-2").Scan(&count)
+	err = store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM location_points WHERE vehicle_id = $1", "test-bus-2").Scan(&count)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }
@@ -161,13 +161,13 @@ func reportingVehicle(t *testing.T, store *Store, id string) {
 			"DELETE FROM location_points WHERE vehicle_id = $1",
 			"DELETE FROM vehicles WHERE id = $1",
 		} {
-			_, err := store.pool.Exec(ctx, stmt, id)
+			_, err := store.Pool().Exec(ctx, stmt, id)
 			require.NoError(t, err)
 		}
 	}
 	remove()
 	t.Cleanup(remove)
-	_, err := store.pool.Exec(ctx, `INSERT INTO vehicles (id, label, agency_tag, created_at, updated_at)
+	_, err := store.Pool().Exec(ctx, `INSERT INTO vehicles (id, label, agency_tag, created_at, updated_at)
 		VALUES ($1, 'V9', 'north', NOW() - interval '1 hour', NOW() - interval '1 hour')`, id)
 	require.NoError(t, err)
 }
@@ -189,7 +189,7 @@ func TestStore_SaveLocation_LeavesTheVehicleRowAlone(t *testing.T) {
 	}
 	read := func() vehicleRow {
 		var r vehicleRow
-		require.NoError(t, store.pool.QueryRow(ctx, "SELECT xmin::text, label, updated_at FROM vehicles WHERE id = $1", id).
+		require.NoError(t, store.Pool().QueryRow(ctx, "SELECT xmin::text, label, updated_at FROM vehicles WHERE id = $1", id).
 			Scan(&r.xmin, &r.label, &r.updatedAt))
 		return r
 	}
@@ -201,7 +201,7 @@ func TestStore_SaveLocation_LeavesTheVehicleRowAlone(t *testing.T) {
 	}
 
 	var points int
-	require.NoError(t, store.pool.QueryRow(ctx, "SELECT count(*) FROM location_points WHERE vehicle_id = $1", id).Scan(&points))
+	require.NoError(t, store.Pool().QueryRow(ctx, "SELECT count(*) FROM location_points WHERE vehicle_id = $1", id).Scan(&points))
 	require.Equal(t, 2, points, "both reports were stored")
 	assert.Equal(t, before, read())
 }
@@ -262,16 +262,16 @@ func TestStore_SaveLocation_DoesNotWaitOnTheVehicleRow(t *testing.T) {
 func onActiveTrips(t *testing.T, store *Store) {
 	t.Helper()
 	ctx := context.Background()
-	rows, err := store.pool.Query(ctx, "SELECT id FROM vehicles WHERE id NOT IN (SELECT vehicle_id FROM trips WHERE status = 'active')")
+	rows, err := store.Pool().Query(ctx, "SELECT id FROM vehicles WHERE id NOT IN (SELECT vehicle_id FROM trips WHERE status = 'active')")
 	require.NoError(t, err)
 	vehicleIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	for _, vehicleID := range vehicleIDs {
 		var userID int64
 		email := fmt.Sprintf("seed-%s-%d@test.com", vehicleID, time.Now().UnixNano())
-		require.NoError(t, store.pool.QueryRow(ctx,
+		require.NoError(t, store.Pool().QueryRow(ctx,
 			"INSERT INTO users (name, email, password_hash) VALUES ('Seed Driver', $1, 'x') RETURNING id", email).Scan(&userID))
-		_, err := store.pool.Exec(ctx, "INSERT INTO trips (user_id, vehicle_id) VALUES ($1, $2)", userID, vehicleID)
+		_, err := store.Pool().Exec(ctx, "INSERT INTO trips (user_id, vehicle_id) VALUES ($1, $2)", userID, vehicleID)
 		require.NoError(t, err)
 		// Its own connection: some callers close their store before cleanups run.
 		url := testDatabaseURL(t)
@@ -297,27 +297,27 @@ func TestStore_GetRecentLocations(t *testing.T) {
 	defer store.Close()
 
 	// Clean up
-	_, err = store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	now := time.Now()
 
 	// Insert an old location that should be filtered out
-	_, err = store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('bus-stale')")
+	_, err = store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('bus-stale')")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp, received_at) VALUES ('bus-stale', '', 1, 1, 1, $1)", now.Add(-10*time.Minute))
+	_, err = store.Pool().Exec(ctx, "INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp, received_at) VALUES ('bus-stale', '', 1, 1, 1, $1)", now.Add(-10*time.Minute))
 	require.NoError(t, err)
 
 	// Insert a recent location that should be included
-	_, err = store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('bus-fresh')")
+	_, err = store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('bus-fresh')")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp, received_at) VALUES ('bus-fresh', 'route-1', 2, 2, 2, $1)", now)
+	_, err = store.Pool().Exec(ctx, "INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp, received_at) VALUES ('bus-fresh', 'route-1', 2, 2, 2, $1)", now)
 	require.NoError(t, err)
 
 	// Insert an even more recent location for the same vehicle to test DISTINCT ON
-	_, err = store.pool.Exec(ctx, "INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp, received_at) VALUES ('bus-fresh', 'route-1', 3, 3, 3, $1)", now.Add(1*time.Minute))
+	_, err = store.Pool().Exec(ctx, "INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp, received_at) VALUES ('bus-fresh', 'route-1', 3, 3, 3, $1)", now.Add(1*time.Minute))
 	require.NoError(t, err)
 
 	// Query with a 5-minute staleness threshold
@@ -357,7 +357,7 @@ func TestStore_SaveLocation_CheckConstraints(t *testing.T) {
 			// Verify rollback: no stale vehicle or location rows were left behind
 			if tt.vehicleID != "" {
 				var count int
-				err = store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = $1", tt.vehicleID).Scan(&count)
+				err = store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = $1", tt.vehicleID).Scan(&count)
 				require.NoError(t, err)
 				assert.Equal(t, 0, count, "transaction should have rolled back, no vehicle row expected")
 			}
@@ -369,9 +369,9 @@ func TestStore_SaveLocation_NullableFieldRoundTrip(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -415,9 +415,9 @@ func TestStore_SaveLocation_DriverIDPersisted(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -432,7 +432,7 @@ func TestStore_SaveLocation_DriverIDPersisted(t *testing.T) {
 	require.NoError(t, err)
 
 	var driverID string
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT driver_id FROM location_points WHERE vehicle_id = $1",
 		"bus-driver-test",
 	).Scan(&driverID)
@@ -444,9 +444,9 @@ func TestStore_SaveLocation_DriverIDDefaultsToEmpty(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -461,7 +461,7 @@ func TestStore_SaveLocation_DriverIDDefaultsToEmpty(t *testing.T) {
 	require.NoError(t, err)
 
 	var driverID string
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT driver_id FROM location_points WHERE vehicle_id = $1",
 		"bus-no-driver",
 	).Scan(&driverID)
@@ -473,9 +473,9 @@ func TestStore_GetRecentLocations_ReturnsDriverID(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -503,9 +503,9 @@ func TestStore_GetRecentLocations_ReturnsTripContext(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -574,9 +574,9 @@ func TestStore_GetRecentLocations_ReturnsRouteOnlyTripContext(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -613,10 +613,10 @@ func TestStore_SaveLocation_MissingOptionalFieldsStoredAsNull(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
 
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	loc := &model.LocationReport{
@@ -644,10 +644,10 @@ func TestStore_SaveLocation_ExplicitZeroOptionalFieldsPreserved(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM location_points")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM location_points")
 	require.NoError(t, err)
 
-	_, err = store.pool.Exec(ctx, "DELETE FROM vehicles")
+	_, err = store.Pool().Exec(ctx, "DELETE FROM vehicles")
 	require.NoError(t, err)
 
 	zero := 0.0

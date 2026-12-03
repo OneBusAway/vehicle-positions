@@ -43,7 +43,7 @@ func clearAuditFixture(t *testing.T, store *Store) {
 		// reuses, but every test uses these names.
 		`DELETE FROM audit_log WHERE actor_email LIKE 'aud-%' OR (object_type = 'vehicle' AND object_id LIKE 'aud-%')`,
 	} {
-		_, err := store.pool.Exec(context.Background(), stmt)
+		_, err := store.Pool().Exec(context.Background(), stmt)
 		require.NoError(t, err)
 	}
 }
@@ -71,14 +71,14 @@ func newAuditFixture(t *testing.T, store *Store) auditFixture {
 	clearAuditFixture(t, store)
 	ctx := context.Background()
 	var fx auditFixture
-	_, err := store.pool.Exec(ctx, `INSERT INTO vehicles (id, label, agency_tag) VALUES ('aud-v', 'Old', 'north'), ('aud-v2', 'Spare', '')`)
+	_, err := store.Pool().Exec(ctx, `INSERT INTO vehicles (id, label, agency_tag) VALUES ('aud-v', 'Old', 'north'), ('aud-v2', 'Spare', '')`)
 	require.NoError(t, err)
-	require.NoError(t, store.pool.QueryRow(ctx,
+	require.NoError(t, store.Pool().QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash, role) VALUES ('Ana', 'aud-ana@example.org', $1, 'driver') RETURNING id`, auditFixtureHash,
 	).Scan(&fx.userID))
-	_, err = store.pool.Exec(ctx, `INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'aud-v')`, fx.userID)
+	_, err = store.Pool().Exec(ctx, `INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'aud-v')`, fx.userID)
 	require.NoError(t, err)
-	require.NoError(t, store.pool.QueryRow(ctx,
+	require.NoError(t, store.Pool().QueryRow(ctx,
 		`INSERT INTO api_keys (name, key_hash) VALUES ('aud-key', md5(random()::text)) RETURNING id`,
 	).Scan(&fx.keyID))
 	return fx
@@ -97,7 +97,7 @@ func asTestAdmin() context.Context {
 func lastAuditID(t *testing.T, store *Store) int64 {
 	t.Helper()
 	var id int64
-	require.NoError(t, store.pool.QueryRow(context.Background(), `SELECT COALESCE(max(id), 0) FROM audit_log`).Scan(&id))
+	require.NoError(t, store.Pool().QueryRow(context.Background(), `SELECT COALESCE(max(id), 0) FROM audit_log`).Scan(&id))
 	return id
 }
 
@@ -117,7 +117,7 @@ type storedAuditRow struct {
 // auditRowsAfter reads the audit rows written after mark, oldest first.
 func auditRowsAfter(t *testing.T, store *Store, mark int64) []storedAuditRow {
 	t.Helper()
-	rows, err := store.pool.Query(context.Background(),
+	rows, err := store.Pool().Query(context.Background(),
 		`SELECT actor_id, actor_email, actor_ip, object_type, object_id, action,
 		        COALESCE(before::text, ''), COALESCE(after::text, '')
 		 FROM audit_log WHERE id > $1 ORDER BY id`, mark)
@@ -139,7 +139,7 @@ func auditRowsAfter(t *testing.T, store *Store, mark int64) []storedAuditRow {
 func auditFixtureState(t *testing.T, store *Store) string {
 	t.Helper()
 	var state string
-	require.NoError(t, store.pool.QueryRow(context.Background(), `SELECT json_build_object(
+	require.NoError(t, store.Pool().QueryRow(context.Background(), `SELECT json_build_object(
 		'vehicles', (SELECT json_agg(v ORDER BY v.id) FROM (SELECT id, label, agency_tag, active FROM vehicles WHERE id LIKE 'aud-%') v),
 		'users', (SELECT json_agg(u ORDER BY u.email) FROM (SELECT email, name, role, active, password_hash, sessions_valid_after FROM users WHERE email LIKE 'aud-%@example.org') u),
 		'assignments', (SELECT json_agg(a ORDER BY a.user_id, a.vehicle_id) FROM (SELECT user_id, vehicle_id FROM user_vehicles WHERE vehicle_id LIKE 'aud-%') a),
@@ -158,14 +158,14 @@ func auditFixtureState(t *testing.T, store *Store) string {
 func failAtCommit(t *testing.T, store *Store, table, event, when string) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, `CREATE OR REPLACE FUNCTION aud_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure at commit'; END $$`)
+	_, err := store.Pool().Exec(ctx, `CREATE OR REPLACE FUNCTION aud_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure at commit'; END $$`)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, fmt.Sprintf(`CREATE CONSTRAINT TRIGGER aud_test_fail AFTER %s ON %s DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (%s) EXECUTE FUNCTION aud_test_fail()`, event, table, when))
+	_, err = store.Pool().Exec(ctx, fmt.Sprintf(`CREATE CONSTRAINT TRIGGER aud_test_fail AFTER %s ON %s DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (%s) EXECUTE FUNCTION aud_test_fail()`, event, table, when))
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS aud_test_fail ON `+table)
+		_, err := store.Pool().Exec(context.Background(), `DROP TRIGGER IF EXISTS aud_test_fail ON `+table)
 		require.NoError(t, err)
-		_, err = store.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS aud_test_fail()`)
+		_, err = store.Pool().Exec(context.Background(), `DROP FUNCTION IF EXISTS aud_test_fail()`)
 		require.NoError(t, err)
 	})
 }
@@ -193,14 +193,14 @@ type auditedWrite struct {
 func userIDByEmail(t *testing.T, store *Store, email string) string {
 	t.Helper()
 	var id int64
-	require.NoError(t, store.pool.QueryRow(context.Background(), `SELECT id FROM users WHERE email = $1`, email).Scan(&id))
+	require.NoError(t, store.Pool().QueryRow(context.Background(), `SELECT id FROM users WHERE email = $1`, email).Scan(&id))
 	return strconv.FormatInt(id, 10)
 }
 
 func apiKeyIDByName(t *testing.T, store *Store, name string) string {
 	t.Helper()
 	var id int64
-	require.NoError(t, store.pool.QueryRow(context.Background(), `SELECT id FROM api_keys WHERE name = $1`, name).Scan(&id))
+	require.NoError(t, store.Pool().QueryRow(context.Background(), `SELECT id FROM api_keys WHERE name = $1`, name).Scan(&id))
 	return strconv.FormatInt(id, 10)
 }
 
@@ -248,7 +248,7 @@ var auditedWrites = []auditedWrite{
 	{
 		name: "edit and reactivate a vehicle through the API",
 		setup: func(t *testing.T, s *Store, _ *auditFixture) {
-			_, err := s.pool.Exec(context.Background(), `UPDATE vehicles SET active = false WHERE id = 'aud-v'`)
+			_, err := s.Pool().Exec(context.Background(), `UPDATE vehicles SET active = false WHERE id = 'aud-v'`)
 			require.NoError(t, err)
 		},
 		act: func(ctx context.Context, s *Store, _ auditFixture) error {
@@ -286,7 +286,7 @@ var auditedWrites = []auditedWrite{
 	{
 		name: "activate a vehicle",
 		setup: func(t *testing.T, s *Store, _ *auditFixture) {
-			_, err := s.pool.Exec(context.Background(), `UPDATE vehicles SET active = false WHERE id = 'aud-v'`)
+			_, err := s.Pool().Exec(context.Background(), `UPDATE vehicles SET active = false WHERE id = 'aud-v'`)
 			require.NoError(t, err)
 		},
 		act: func(ctx context.Context, s *Store, _ auditFixture) error {
@@ -679,7 +679,7 @@ func TestStore_AuditLog_ActorEmailAsItIsNow(t *testing.T) {
 	newAuditFixture(t, store)
 	ctx := context.Background()
 	var adminID int64
-	require.NoError(t, store.pool.QueryRow(ctx,
+	require.NoError(t, store.Pool().QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash, role) VALUES ('Boss', 'aud-boss@example.org', 'not-a-real-hash', 'admin') RETURNING id`,
 	).Scan(&adminID))
 	// Signed in before the account's email was changed to aud-boss@example.org.
@@ -687,7 +687,7 @@ func TestStore_AuditLog_ActorEmailAsItIsNow(t *testing.T) {
 	mark := lastAuditID(t, store)
 
 	require.NoError(t, store.UpdateVehicleInfo(session, "aud-v", "One", "north"))
-	_, err := store.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, adminID)
+	_, err := store.Pool().Exec(ctx, `DELETE FROM users WHERE id = $1`, adminID)
 	require.NoError(t, err)
 	require.NoError(t, store.UpdateVehicleInfo(session, "aud-v", "Two", "north"))
 
@@ -716,7 +716,7 @@ func TestStore_AuditLog_RefusedChangeRecordsNothing(t *testing.T) {
 		{
 			name: "an email another account has",
 			setup: func(t *testing.T, _ *auditFixture) {
-				_, err := store.pool.Exec(context.Background(), `INSERT INTO users (name, email, password_hash) VALUES ('Bo', 'aud-bo@example.org', 'x')`)
+				_, err := store.Pool().Exec(context.Background(), `INSERT INTO users (name, email, password_hash) VALUES ('Bo', 'aud-bo@example.org', 'x')`)
 				require.NoError(t, err)
 			},
 			act: func(fx auditFixture) error {
@@ -793,7 +793,7 @@ func TestStore_AuditLog_RowsCannotBeChanged(t *testing.T) {
 	require.NoError(t, err)
 	last := lastAuditID(t, store)
 
-	_, err = store.pool.Exec(context.Background(), `UPDATE audit_log SET actor_email = 'someone-else@example.org' WHERE id = $1`, last)
+	_, err = store.Pool().Exec(context.Background(), `UPDATE audit_log SET actor_email = 'someone-else@example.org' WHERE id = $1`, last)
 	require.ErrorContains(t, err, "audit_log rows cannot be changed")
 
 	rows := auditRowsAfter(t, store, last-1)

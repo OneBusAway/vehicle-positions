@@ -46,7 +46,7 @@ type userListResponse struct {
 // Deactivated users are included, as they always have been. It fetches
 // limit+1 rows from the store to detect has_more without a separate count
 // query, as handleListTrips does.
-func handleListUsers(store UserPager) http.HandlerFunc {
+func handleListUsers(st UserPager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
@@ -65,7 +65,7 @@ func handleListUsers(store UserPager) http.HandlerFunc {
 			return
 		}
 
-		users, err := store.ListUsersPage(r.Context(), UserFilter{
+		users, err := st.ListUsersPage(r.Context(), UserFilter{
 			Role: role,
 			Q:    q,
 			// Fetch one extra row to detect whether results were truncated at limit.
@@ -94,7 +94,7 @@ func handleListUsers(store UserPager) http.HandlerFunc {
 	}
 }
 
-func handleGetUser(store UserGetter) http.HandlerFunc {
+func handleGetUser(st UserGetter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := parseUserID(r)
 		if err != nil {
@@ -102,7 +102,7 @@ func handleGetUser(store UserGetter) http.HandlerFunc {
 			return
 		}
 
-		user, err := store.GetUser(r.Context(), id)
+		user, err := st.GetUser(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
@@ -116,7 +116,7 @@ func handleGetUser(store UserGetter) http.HandlerFunc {
 	}
 }
 
-func handleCreateUser(store UserCreator) http.HandlerFunc {
+func handleCreateUser(st UserCreator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -167,7 +167,7 @@ func handleCreateUser(store UserCreator) http.HandlerFunc {
 			return
 		}
 
-		user, err := store.CreateUser(r.Context(), req.Name, req.Email, req.Password, req.Role)
+		user, err := st.CreateUser(r.Context(), req.Name, req.Email, req.Password, req.Role)
 		if err != nil {
 			if errors.Is(err, ErrDuplicateEmail) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "email already exists"})
@@ -181,7 +181,7 @@ func handleCreateUser(store UserCreator) http.HandlerFunc {
 	}
 }
 
-func handleUpdateUser(store UserUpdater) http.HandlerFunc {
+func handleUpdateUser(st UserUpdater) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -242,7 +242,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		// themselves to driver AND deactivate in the same request —
 		// bypassing the guard entirely. A 422 returned after UpdateUser
 		// would also leave behind partial profile/password changes.
-		original, err := store.GetUser(r.Context(), id)
+		original, err := st.GetUser(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
@@ -267,7 +267,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		wasActiveAdmin := original.Role == model.RoleAdmin && original.Active
 		willBeActiveAdmin := newRole == model.RoleAdmin && newActive
 		if wasActiveAdmin && !willBeActiveAdmin {
-			admins, err := store.CountActiveUsersByRole(r.Context(), model.RoleAdmin)
+			admins, err := st.CountActiveUsersByRole(r.Context(), model.RoleAdmin)
 			if err != nil {
 				slog.Error("failed to count active admins", "error", err)
 				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -288,7 +288,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		}
 
 		// ── All validation passed — now commit writes ──────────────────
-		user, err := store.UpdateUser(r.Context(), id, req.Name, req.Email, req.Role)
+		user, err := st.UpdateUser(r.Context(), id, req.Name, req.Email, req.Role)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
@@ -315,7 +315,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 			// nothing. Reported as a failure rather than logged and ignored:
 			// an admin who sees success must not be left believing the
 			// account is secured when it is not.
-			if err := store.SetUserPasswordAndRevokeSessions(r.Context(), id, req.Password); err != nil {
+			if err := st.SetUserPasswordAndRevokeSessions(r.Context(), id, req.Password); err != nil {
 				if errors.Is(err, ErrUserNotFound) {
 					httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 					return
@@ -327,7 +327,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 		}
 
 		if req.Active != nil {
-			if err := store.SetUserActiveAndRevokeSessions(r.Context(), id, *req.Active); err != nil {
+			if err := st.SetUserActiveAndRevokeSessions(r.Context(), id, *req.Active); err != nil {
 				if errors.Is(err, ErrUserNotFound) {
 					httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 					return
@@ -343,7 +343,7 @@ func handleUpdateUser(store UserUpdater) http.HandlerFunc {
 	}
 }
 
-func handleDeleteUser(store UserDeleter) http.HandlerFunc {
+func handleDeleteUser(st UserDeleter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := parseUserID(r)
 		if err != nil {
@@ -351,7 +351,7 @@ func handleDeleteUser(store UserDeleter) http.HandlerFunc {
 			return
 		}
 
-		if err := store.DeleteUser(r.Context(), id); err != nil {
+		if err := st.DeleteUser(r.Context(), id); err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 				return

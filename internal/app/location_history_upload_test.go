@@ -159,7 +159,7 @@ func TestStore_SaveLocationHistory(t *testing.T) {
 	driverID := strconv.FormatInt(userID, 10)
 	// The trip began before the backlog's timestamps.
 	now := time.Now()
-	_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", now.Add(-15*time.Minute), trip.ID)
+	_, err = store.Pool().Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", now.Add(-15*time.Minute), trip.ID)
 	require.NoError(t, err)
 	latitudes := func(tripID int64) []float64 {
 		t.Helper()
@@ -198,7 +198,7 @@ func TestStore_SaveLocationHistory(t *testing.T) {
 
 	// The trip ends. A live report received afterwards stays out of its
 	// trail; a backlog recorded during it but uploaded afterwards goes in.
-	_, err = store.pool.Exec(ctx, "UPDATE trips SET status = 'completed', end_time = NOW() WHERE id = $1", trip.ID)
+	_, err = store.Pool().Exec(ctx, "UPDATE trips SET status = 'completed', end_time = NOW() WHERE id = $1", trip.ID)
 	require.NoError(t, err)
 	require.NoError(t, store.SaveLocation(ctx, point(3, now.Add(time.Second))))
 	_, err = store.SaveLocationHistory(ctx, userID, "bus-off", []*model.LocationReport{point(1.2, now.Add(-8*time.Minute))})
@@ -234,12 +234,12 @@ func TestStore_ListTripLocations_LiveFixFromTripBefore(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.EndTrip(ctx, first.ID, userID, nil)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $1, end_time = $2 WHERE id = $3",
+	_, err = store.Pool().Exec(ctx, "UPDATE trips SET start_time = $1, end_time = $2 WHERE id = $3",
 		now.Add(-10*time.Minute), now.Add(-150*time.Second), first.ID)
 	require.NoError(t, err)
 	next, err := store.StartTrip(ctx, userID, "bus-lay", "R1", "T2")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", now.Add(-2*time.Minute), next.ID)
+	_, err = store.Pool().Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", now.Add(-2*time.Minute), next.ID)
 	require.NoError(t, err)
 
 	fromFirst := &model.LocationReport{VehicleID: "bus-lay", DriverID: driverID, Latitude: 1, Longitude: 1, Timestamp: now.Add(-3 * time.Minute).Unix()}
@@ -279,7 +279,7 @@ func TestStore_ListTripLocations_UploadJustAfterEnd(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $1, end_time = $2 WHERE id = $3",
+	_, err = store.Pool().Exec(ctx, "UPDATE trips SET start_time = $1, end_time = $2 WHERE id = $3",
 		now.Add(-20*time.Minute), end, trip.ID)
 	require.NoError(t, err)
 
@@ -314,7 +314,7 @@ func TestStore_ListTripLocations_BacklogFixInFirstSecond(t *testing.T) {
 
 	trip, err := store.StartTrip(ctx, userID, "bus-fs", "R1", "T1")
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", start, trip.ID)
+	_, err = store.Pool().Exec(ctx, "UPDATE trips SET start_time = $1 WHERE id = $2", start, trip.ID)
 	require.NoError(t, err)
 
 	firstSecond := &model.LocationReport{VehicleID: "bus-fs", DriverID: driverID, Latitude: 1, Longitude: 1, Timestamp: start.Unix()}
@@ -344,7 +344,7 @@ func TestStore_SaveLocationHistory_AfterReassignment(t *testing.T) {
 		t.Helper()
 		trip, err := store.StartTrip(ctx, driver, vehicle, "R1", "T1")
 		require.NoError(t, err)
-		_, err = store.pool.Exec(ctx, "UPDATE trips SET start_time = $2, end_time = $3, status = 'completed' WHERE id = $1", trip.ID, now.Add(-from), now.Add(-to))
+		_, err = store.Pool().Exec(ctx, "UPDATE trips SET start_time = $2, end_time = $3, status = 'completed' WHERE id = $1", trip.ID, now.Add(-from), now.Add(-to))
 		require.NoError(t, err)
 	}
 	run(userID, "bus-old", 4*time.Hour, 3*time.Hour)

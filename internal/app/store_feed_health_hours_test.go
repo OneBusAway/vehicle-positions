@@ -19,7 +19,7 @@ var feedHealthTestHour = time.Date(2031, 4, 10, 12, 0, 0, 0, time.UTC)
 func clearFeedHealthHours(t *testing.T, store *Store) {
 	t.Helper()
 	clear := func() {
-		_, err := store.pool.Exec(context.Background(), `DELETE FROM feed_health_hours WHERE hour BETWEEN $1 AND $2`,
+		_, err := store.Pool().Exec(context.Background(), `DELETE FROM feed_health_hours WHERE hour BETWEEN $1 AND $2`,
 			feedHealthTestHour.Add(-30*24*time.Hour), feedHealthTestHour.Add(30*24*time.Hour))
 		require.NoError(t, err)
 	}

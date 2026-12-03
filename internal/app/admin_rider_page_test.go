@@ -365,7 +365,7 @@ func TestRiderPage_DriverTripLink(t *testing.T) {
 	ix := ridertest.LoadFixtureIndex(t)
 	pacific := ix.Timezone()
 	now := time.Now()
-	store := &recordingRideLister{rides: []Ride{
+	st := &recordingRideLister{rides: []Ride{
 		{ID: "a", TripID: "T1", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 		{ID: "b", TripID: "T4", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 		{ID: "c", TripID: "T2", StartDate: "20260905", Status: "active", State: "pending", StartedAt: now},
@@ -374,7 +374,7 @@ func TestRiderPage_DriverTripLink(t *testing.T) {
 		{ID: "e", TripID: "T3", StartDate: "20260901", Status: "active", State: "verified", StartedAt: now},
 		{ID: "f", TripID: "T3", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 	}}
-	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, store, ix)
+	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, st, ix)
 	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{
 		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 7, 58, 0, 0, pacific)},
 		"veh-2": {TripID: 43, GtfsTripID: "T4", StartTime: time.Date(2026, 9, 2, 9, 57, 0, 0, pacific)},
@@ -411,10 +411,10 @@ func TestRiderPage_DriverTripLink(t *testing.T) {
 // driver trip's run cannot be dated, so no ride is linked to one.
 func TestRiderPage_DriverTripLinkWithoutASchedule(t *testing.T) {
 	now := time.Now()
-	store := &recordingRideLister{rides: []Ride{
+	st := &recordingRideLister{rides: []Ride{
 		{ID: "a", TripID: "T1", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 	}}
-	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, store, nil)
+	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, st, nil)
 	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{
 		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 14, 58, 0, 0, time.UTC)},
 	}}

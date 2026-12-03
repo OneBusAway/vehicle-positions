@@ -78,7 +78,7 @@ type RefreshStore interface {
 // legitimate client refreshes. Presenting a token that is already spent
 // revokes every refresh token its user holds, because the server cannot tell
 // a client retrying a lost response from a thief replaying a stolen token.
-func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limiter *RefreshRateLimiter, trustProxy bool) http.HandlerFunc {
+func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter *RefreshRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
@@ -120,7 +120,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			return
 		}
 
-		stored, err := store.GetRefreshToken(r.Context(), hashRefreshToken(req.RefreshToken))
+		stored, err := st.GetRefreshToken(r.Context(), hashRefreshToken(req.RefreshToken))
 		if err != nil {
 			if errors.Is(err, ErrRefreshTokenNotFound) {
 				slog.Warn("refresh: unknown token presented", "ip", ip)
@@ -144,7 +144,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			// legitimate client to log in again while the thief's copy
 			// survived. A 500 invites a retry, and retrying with this same
 			// spent token attempts the revocation again.
-			if err := store.DeleteRefreshTokensForUser(r.Context(), stored.UserID); err != nil {
+			if err := st.DeleteRefreshTokensForUser(r.Context(), stored.UserID); err != nil {
 				slog.Error("refresh: revoking refresh tokens after reuse failed",
 					"sub", stored.UserID, "ip", ip, "error", err)
 				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -162,7 +162,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			return
 		}
 
-		user, err := store.GetUser(r.Context(), stored.UserID)
+		user, err := st.GetUser(r.Context(), stored.UserID)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
 				slog.Warn("refresh: token belongs to a deleted user", "sub", stored.UserID)
@@ -189,7 +189,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			return
 		}
 
-		rotatedAt, rotated, err := store.RotateRefreshToken(r.Context(), stored.ID, hashRefreshToken(newRefresh),
+		rotatedAt, rotated, err := st.RotateRefreshToken(r.Context(), stored.ID, hashRefreshToken(newRefresh),
 			stored.UserID, time.Now().Add(ttls.refresh))
 		if err != nil {
 			slog.Error("refresh: rotation failed", "sub", stored.UserID, "error", err)
@@ -204,7 +204,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 			// nobody ever replays the thief's new token, and it is never
 			// revoked. RotateRefreshToken waited on the winner's user lock, so
 			// the winner's replacement is committed and this delete removes it.
-			if err := store.DeleteRefreshTokensForUser(r.Context(), stored.UserID); err != nil {
+			if err := st.DeleteRefreshTokensForUser(r.Context(), stored.UserID); err != nil {
 				slog.Error("refresh: revoking refresh tokens after a concurrent consume failed",
 					"sub", stored.UserID, "ip", ip, "error", err)
 				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -227,7 +227,7 @@ func handleRefreshToken(store RefreshStore, secret []byte, ttls tokenTTLs, limit
 		}
 
 		slog.Info("refresh token rotated", "sub", stored.UserID)
-		recordLastSeen(r.Context(), store, stored.UserID, "refresh")
+		recordLastSeen(r.Context(), st, stored.UserID, "refresh")
 		httpx.WriteJSON(w, http.StatusOK, newLoginResponse(accessToken, newRefresh, ttls.access))
 	}
 }

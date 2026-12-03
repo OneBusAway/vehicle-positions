@@ -32,8 +32,6 @@ func contextWithClaims(ctx context.Context, claims jwt.MapClaims) context.Contex
 	return context.WithValue(ctx, claimsKey, claims)
 }
 
-const bcryptCost = bcrypt.DefaultCost
-
 // sessionCookieName is the cookie holding the admin UI's browser session
 // JWT. requireAuth falls back to it only when the Authorization header is
 // entirely absent (see requireAuth). Task 7's session helpers reuse it.

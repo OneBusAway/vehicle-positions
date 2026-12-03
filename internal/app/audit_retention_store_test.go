@@ -16,7 +16,7 @@ import (
 // method can: the log dates each row itself.
 func insertOldAuditRow(t *testing.T, store *Store, vehicleID string, at time.Time) {
 	t.Helper()
-	_, err := store.pool.Exec(context.Background(),
+	_, err := store.Pool().Exec(context.Background(),
 		`INSERT INTO audit_log (at, actor_email, actor_ip, object_type, object_id, action, after)
 		 VALUES ($1, '', '', 'vehicle', $2, 'create', '{}')`, at, vehicleID)
 	require.NoError(t, err)
@@ -26,7 +26,7 @@ func insertOldAuditRow(t *testing.T, store *Store, vehicleID string, at time.Tim
 // oldest first.
 func oldAuditRows(t *testing.T, store *Store) []string {
 	t.Helper()
-	rows, err := store.pool.Query(context.Background(),
+	rows, err := store.Pool().Query(context.Background(),
 		`SELECT object_id FROM audit_log WHERE object_id LIKE 'aud-%' AND at < '2001-01-01' ORDER BY at`)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -48,7 +48,7 @@ func TestStore_PruneAuditLog(t *testing.T) {
 	ctx := context.Background()
 
 	var triggers int
-	require.NoError(t, store.pool.QueryRow(ctx,
+	require.NoError(t, store.Pool().QueryRow(ctx,
 		`SELECT count(*) FROM pg_trigger WHERE tgrelid = 'audit_log'::regclass AND tgname = 'audit_log_refuse_update'`).Scan(&triggers))
 	require.Equal(t, 1, triggers, "the delete must run against the table as migrated, trigger and all")
 
@@ -83,7 +83,7 @@ func TestAuditLogPruner_AgainstTheDatabase(t *testing.T) {
 	// not stop the test, so the poll only counts.
 	require.Eventually(t, func() bool {
 		var left int
-		err := store.pool.QueryRow(context.Background(),
+		err := store.Pool().QueryRow(context.Background(),
 			`SELECT count(*) FROM audit_log WHERE object_id LIKE 'aud-%' AND at < '2001-01-01'`).Scan(&left)
 		return err == nil && left == 1
 	}, 5*time.Second, 10*time.Millisecond, "the row older than the retention period must be deleted")

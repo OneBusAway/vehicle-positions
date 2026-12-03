@@ -150,12 +150,12 @@ func postVehicle(handler http.HandlerFunc, body []byte) *httptest.ResponseRecord
 }
 
 func TestHandleListVehicles_WithVehicles(t *testing.T) {
-	store := newMockVehicleStore()
+	st := newMockVehicleStore()
 	now := time.Now()
-	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
-	store.vehicles["bus-2"] = &VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-2"] = &VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: true, CreatedAt: now, UpdatedAt: now}
 
-	handler := handleListVehicles(store)
+	handler := handleListVehicles(st)
 	req := httptest.NewRequest("GET", "/api/v1/admin/vehicles", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
@@ -213,20 +213,20 @@ func TestHandleListVehicles_HasMore(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := newMockVehicleStore()
+			st := newMockVehicleStore()
 			now := time.Now()
 			for i := 1; i <= tt.rows; i++ {
 				id := fmt.Sprintf("bus-%d", i)
-				store.vehicles[id] = &VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
+				st.vehicles[id] = &VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
 			}
 
-			handler := handleListVehicles(store)
+			handler := handleListVehicles(st)
 			req := httptest.NewRequest("GET", "/api/v1/admin/vehicles?limit=2", nil)
 			w := httptest.NewRecorder()
 			handler(w, req)
 
 			require.Equal(t, http.StatusOK, w.Code)
-			assert.Equal(t, int32(3), store.gotFilter.Limit, "store must be called with limit+1")
+			assert.Equal(t, int32(3), st.gotFilter.Limit, "store must be called with limit+1")
 
 			var resp vehicleListResponse
 			require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
@@ -295,13 +295,13 @@ func TestHandleListVehicles_PagingParams(t *testing.T) {
 // TestHandleListVehicles_PagesResults verifies limit/offset actually narrow
 // the response rather than only being validated.
 func TestHandleListVehicles_PagesResults(t *testing.T) {
-	store := newMockVehicleStore()
+	st := newMockVehicleStore()
 	now := time.Now()
 	for _, id := range []string{"bus-1", "bus-2", "bus-3"} {
-		store.vehicles[id] = &VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
+		st.vehicles[id] = &VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
 	}
 
-	handler := handleListVehicles(store)
+	handler := handleListVehicles(st)
 	req := httptest.NewRequest("GET", "/api/v1/admin/vehicles?limit=2&offset=1", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
@@ -318,18 +318,18 @@ func TestHandleListVehicles_PagesResults(t *testing.T) {
 // deactivated vehicles, which it has always done — the admin page's
 // active-only filter must not leak into the API.
 func TestHandleListVehicles_IncludesInactive(t *testing.T) {
-	store := newMockVehicleStore()
+	st := newMockVehicleStore()
 	now := time.Now()
-	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
-	store.vehicles["bus-2"] = &VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: false, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-2"] = &VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: false, CreatedAt: now, UpdatedAt: now}
 
-	handler := handleListVehicles(store)
+	handler := handleListVehicles(st)
 	req := httptest.NewRequest("GET", "/api/v1/admin/vehicles", nil)
 	w := httptest.NewRecorder()
 	handler(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, store.gotFilter.IncludeInactive, "the API must ask for deactivated vehicles too")
+	assert.True(t, st.gotFilter.IncludeInactive, "the API must ask for deactivated vehicles too")
 	var resp vehicleListResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.Len(t, resp.Vehicles, 2)
@@ -352,11 +352,11 @@ func TestHandleListVehicles_StoreError(t *testing.T) {
 }
 
 func TestHandleGetVehicle_Found(t *testing.T) {
-	store := newMockVehicleStore()
+	st := newMockVehicleStore()
 	now := time.Now()
-	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", AgencyTag: "nairobi", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", AgencyTag: "nairobi", Active: true, CreatedAt: now, UpdatedAt: now}
 
-	handler := handleGetVehicle(store)
+	handler := handleGetVehicle(st)
 	req := httptest.NewRequest("GET", "/api/v1/admin/vehicles/bus-1", nil)
 	req.SetPathValue("id", "bus-1")
 	w := httptest.NewRecorder()
@@ -444,8 +444,8 @@ func TestHandleGetVehicle_InvalidID(t *testing.T) {
 }
 
 func TestHandleUpsertVehicle_CreateNew(t *testing.T) {
-	store := newMockVehicleStore()
-	handler := handleUpsertVehicle(store)
+	st := newMockVehicleStore()
+	handler := handleUpsertVehicle(st)
 
 	body := []byte(`{"id":"bus-1","label":"Bus 1","agency_tag":"nairobi"}`)
 	w := postVehicle(handler, body)
@@ -462,11 +462,11 @@ func TestHandleUpsertVehicle_CreateNew(t *testing.T) {
 }
 
 func TestHandleUpsertVehicle_UpdateExisting(t *testing.T) {
-	store := newMockVehicleStore()
+	st := newMockVehicleStore()
 	now := time.Now()
-	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Old Label", AgencyTag: "old-tag", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Old Label", AgencyTag: "old-tag", Active: true, CreatedAt: now, UpdatedAt: now}
 
-	handler := handleUpsertVehicle(store)
+	handler := handleUpsertVehicle(st)
 	body := []byte(`{"id":"bus-1","label":"New Label","agency_tag":"new-tag"}`)
 	w := postVehicle(handler, body)
 
@@ -615,8 +615,8 @@ func TestHandleUpsertVehicle_ContentTypeRequired(t *testing.T) {
 }
 
 func TestHandleUpsertVehicle_MinimalFields(t *testing.T) {
-	store := newMockVehicleStore()
-	handler := handleUpsertVehicle(store)
+	st := newMockVehicleStore()
+	handler := handleUpsertVehicle(st)
 
 	// Only required field is id
 	body := []byte(`{"id":"bus-1"}`)
@@ -700,30 +700,30 @@ func TestHandleUpsertVehicle_TypeMismatchSanitized(t *testing.T) {
 }
 
 func TestHandleDeactivateVehicle_HappyPath(t *testing.T) {
-	store := newMockVehicleStore()
+	st := newMockVehicleStore()
 	now := time.Now()
-	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
 
-	handler := handleDeactivateVehicle(store, tracking.NewTracker(5*time.Minute))
+	handler := handleDeactivateVehicle(st, tracking.NewTracker(5*time.Minute))
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/bus-1", nil)
 	req.SetPathValue("id", "bus-1")
 	w := httptest.NewRecorder()
 	handler(w, req)
 
 	assert.Equal(t, http.StatusNoContent, w.Code)
-	assert.False(t, store.vehicles["bus-1"].Active)
+	assert.False(t, st.vehicles["bus-1"].Active)
 }
 
 func TestHandleDeactivateVehicle_RemovesFromFeed(t *testing.T) {
-	store := newMockVehicleStore()
+	st := newMockVehicleStore()
 	now := time.Now()
-	store.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
 	tracker.Update(&model.LocationReport{VehicleID: "bus-2", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})
 
-	handler := handleDeactivateVehicle(store, tracker)
+	handler := handleDeactivateVehicle(st, tracker)
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/bus-1", nil)
 	req.SetPathValue("id", "bus-1")
 	w := httptest.NewRecorder()

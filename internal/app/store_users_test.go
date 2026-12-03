@@ -39,11 +39,11 @@ func TestStore_GetUserByEmail_Found(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "DELETE FROM users WHERE email = 'testuser@example.com'")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM users WHERE email = 'testuser@example.com'")
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupTestUsers(t, store, "testuser@example.com") })
 
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		`INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4)`,
 		"Test User",
 		"testuser@example.com",
@@ -80,7 +80,7 @@ func cleanupTestUsers(t *testing.T, store *Store, emails ...string) {
 	t.Helper()
 	ctx := context.Background()
 	for _, email := range emails {
-		_, err := store.pool.Exec(ctx, "DELETE FROM users WHERE lower(email) = lower($1)", email)
+		_, err := store.Pool().Exec(ctx, "DELETE FROM users WHERE lower(email) = lower($1)", email)
 		require.NoError(t, err)
 	}
 }
@@ -123,7 +123,7 @@ func TestStore_CreateUser_PasswordHashValid(t *testing.T) {
 
 	// Verify bcrypt hash is stored and valid
 	var hash string
-	err = store.pool.QueryRow(ctx, "SELECT password_hash FROM users WHERE id = $1", created.ID).Scan(&hash)
+	err = store.Pool().QueryRow(ctx, "SELECT password_hash FROM users WHERE id = $1", created.ID).Scan(&hash)
 	require.NoError(t, err)
 	assert.NoError(t, bcrypt.CompareHashAndPassword([]byte(hash), []byte("mypassword")))
 	assert.Error(t, bcrypt.CompareHashAndPassword([]byte(hash), []byte("wrongpassword")))
@@ -143,7 +143,7 @@ func TestStore_CreateUser_DuplicateEmail(t *testing.T) {
 
 	// Verify no stale second row was left behind
 	var count int
-	err = store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM users WHERE email = $1", "crud-dup@example.com").Scan(&count)
+	err = store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM users WHERE email = $1", "crud-dup@example.com").Scan(&count)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count, "duplicate email must not leave a stale row")
 }
@@ -282,13 +282,13 @@ func TestGetUserByEmailIncludesActive(t *testing.T) {
 func onlyActiveAdmin(t *testing.T, store *Store, id int64) {
 	t.Helper()
 	ctx := context.Background()
-	rows, err := store.pool.Query(ctx,
+	rows, err := store.Pool().Query(ctx,
 		"UPDATE users SET active = false WHERE role = 'admin' AND active AND id <> $1 RETURNING id", id)
 	require.NoError(t, err)
 	others, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(ctx, "UPDATE users SET active = true WHERE id = ANY($1)", others)
+		_, err := store.Pool().Exec(ctx, "UPDATE users SET active = true WHERE id = ANY($1)", others)
 		require.NoError(t, err)
 	})
 }
@@ -313,7 +313,7 @@ func TestStore_DeleteUser_LastActiveAdmin(t *testing.T) {
 	require.NoError(t, err, "a refused delete must leave the admin in place")
 	assert.True(t, kept.Active)
 	var deletes int
-	require.NoError(t, store.pool.QueryRow(ctx,
+	require.NoError(t, store.Pool().QueryRow(ctx,
 		"SELECT count(*) FROM audit_log WHERE object_type = 'user' AND object_id = $1 AND action = 'delete'",
 		strconv.FormatInt(only.ID, 10)).Scan(&deletes))
 	assert.Zero(t, deletes, "a refused delete is not on the audit log")
@@ -412,7 +412,7 @@ func TestStore_ListUsers_SafetyBound(t *testing.T) {
 	ctx := context.Background()
 
 	deleteBoundUsers := func() {
-		_, err := store.pool.Exec(ctx, "DELETE FROM users WHERE email LIKE 'bound-%@example.com'")
+		_, err := store.Pool().Exec(ctx, "DELETE FROM users WHERE email LIKE 'bound-%@example.com'")
 		require.NoError(t, err)
 	}
 	deleteBoundUsers()
@@ -420,7 +420,7 @@ func TestStore_ListUsers_SafetyBound(t *testing.T) {
 
 	// A syntactically valid bcrypt hash; these rows are never logged in as.
 	const hash = "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi"
-	_, err := store.pool.Exec(ctx,
+	_, err := store.Pool().Exec(ctx,
 		`INSERT INTO users (name, email, password_hash, role)
 		 SELECT 'Bound ' || g, 'bound-' || g || '@example.com', $1, 'driver'
 		 FROM generate_series(1, 1001) AS g`, hash)
