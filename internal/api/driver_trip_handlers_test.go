@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
@@ -69,7 +70,7 @@ func TestHandleListMyTrips(t *testing.T) {
 			store := &apitest.FakeTripLister{Trips: []model.TripSummary{tt.trip}}
 			got := decodeMyTrips(t, listMyTrips(HandleListMyTrips(store, tt.catalog), "42", ""))
 
-			assert.Equal(t, model.TripFilter{UserID: 42, Limit: defaultTripListLimit + 1}, store.Captured, "only the caller's own")
+			assert.Equal(t, model.TripFilter{UserID: 42, Limit: httpx.DefaultListLimit + 1}, store.Captured, "only the caller's own")
 			assert.Equal(t, myTripListResponse{Count: 1, Trips: []myTrip{{
 				ID: 7, VehicleID: "bus-1", VehicleLabel: "Bus One", RouteID: tt.trip.RouteID, Route: tt.route,
 				GtfsTripID: tt.trip.GtfsTripID, Headsign: tt.headsign, StartTime: start, EndTime: &end, Status: "completed",

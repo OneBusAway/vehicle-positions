@@ -49,7 +49,7 @@ func HandleListMyTrips(store model.TripLister, catalog *GTFSCatalog) http.Handle
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token: invalid subject"})
 			return
 		}
-		limit, offset, err := parsePage(r.URL.Query(), defaultTripListLimit, maxTripListLimit)
+		limit, offset, err := parsePage(r.URL.Query(), httpx.DefaultListLimit, httpx.MaxListLimit)
 		if err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
