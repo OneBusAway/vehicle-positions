@@ -4,11 +4,14 @@ import androidx.compose.runtime.Immutable
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
-/** One run as the departure board draws it, its start already on the agency's clock in [time]. */
+/**
+ * One run as the departure board draws it, its start already on the agency's clock in [time]. [time] is null on a run
+ * frequencies.txt runs, whose start is only its pattern's.
+ */
 @Immutable
 data class BoardRun(
     val id: String,
-    val time: String,
+    val time: String?,
     val headsign: String,
     val label: RunLabel,
     val past: Boolean,
@@ -56,7 +59,7 @@ private fun boardOf(direction: RunDirection?, runs: List<TripRun>, page: RunPage
     val gone = if (highlighted == null) timetabled.size else timetabled.indexOf(highlighted)
     fun boardRun(run: TripRun, past: Boolean) = BoardRun(
         id = run.id,
-        time = timeFormat.format(clockTime(run.startsAt, page.timezone)),
+        time = if (run.fromFrequencies) null else timeFormat.format(clockTime(run.startsAt, page.timezone)),
         headsign = run.headsign,
         label = run.label,
         past = past,

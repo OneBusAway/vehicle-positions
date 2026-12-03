@@ -1656,7 +1656,7 @@ class ViewModelsTest {
 
     @Test fun `the board writes run times in the language the screen sets`() = runTest(dispatcher) {
         withRunsViewModel { vm, _, _, _ ->
-            fun t4() = loadedRuns(vm).boards.flatMap { it.runs }.single { it.id == "T4" }.time
+            fun t4() = requireNotNull(loadedRuns(vm).boards.flatMap { it.runs }.single { it.id == "T4" }.time)
 
             // A change of language rebuilds the screen but keeps this ViewModel and the runs it loaded.
             vm.showIn(Locale.GERMAN)

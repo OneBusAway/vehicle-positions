@@ -65,6 +65,7 @@ class DepartureBoardTest {
         ).boards.single()
 
         assertEquals(listOf("f1", "f2", "a", "b", "c", "d"), board.runs.map { it.id })
+        assertEquals("no start of their own", listOf(null, null, "6:28", "6:43", "6:58", "7:13"), board.runs.map { it.time })
         assertEquals(listOf(false, false, true, true, false, false), board.runs.map { it.past })
         assertEquals(listOf(null, null, null, null, RunHighlight.NOW, null), board.runs.map { it.highlight })
         assertEquals("the line before c", 4, board.nowAt)
