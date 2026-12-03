@@ -19,7 +19,7 @@ func TestScheduleStops_OneStop(t *testing.T) {
 	var north []*rider.TripInfo
 	var keys [][]StopKey
 	for _, trip := range ix.TripsOnRoute("R5", "20260902") {
-		if DirectionOf(trip) == (DirectionKey{ID: 0}) {
+		if DirectionOf(trip) == (DirectionKey{id: 0}) {
 			north = append(north, trip)
 			keys = append(keys, StopKeys(trip.StopTimes))
 		}

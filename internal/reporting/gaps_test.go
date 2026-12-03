@@ -25,7 +25,7 @@ func gapLines(t *testing.T, trips []*rider.TripInfo, runs []model.TripSummary, t
 	lines := make([]string, 0)
 	for key, stop := range directionStops(trips, reportingtest.ReportDayStart, byTrip, trailsByTrip, testReportSettings.MaxShapeDistance) {
 		for _, g := range stop.gaps() {
-			line := key.StopID + " " + reportingtest.ServiceClock(g.at.Sub(reportingtest.ReportDayStart))
+			line := key.stopID + " " + reportingtest.ServiceClock(g.at.Sub(reportingtest.ReportDayStart))
 			if g.Unknown {
 				line += " unknown"
 			} else {

@@ -103,7 +103,7 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 
 	ix := reportingtest.ReportFixtureIndex(t)
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
-	storeReportDay(t, store, trips, trails)
+	trips, trails = renumbered(trips, trails, storeReportDay(t, store, trips, trails))
 
 	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
 	want, err := memory.report(ctx, "2026-09-02")
@@ -137,7 +137,7 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 
 	ix := reportingtest.GapFixtureIndex(t)
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
-	storeReportDay(t, store, trips, trails)
+	trips, trails = renumbered(trips, trails, storeReportDay(t, store, trips, trails))
 
 	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
 	want, err := memory.report(ctx, "2026-09-02")
@@ -161,11 +161,13 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 
 // storeReportDay stores trips with their points, each received a second
 // after the phone took it. A trip that has no end time ends a minute after
-// its last point, or an hour after it started when it has none.
-func storeReportDay(t *testing.T, store *Store, trips []model.TripSummary, trails map[int64][]model.LocationPoint) {
+// its last point, or an hour after it started when it has none. It returns
+// the id the database gave each trip, by the id it had.
+func storeReportDay(t *testing.T, store *Store, trips []model.TripSummary, trails map[int64][]model.LocationPoint) map[int64]int64 {
 	t.Helper()
 	ctx := context.Background()
 	users := make(map[string]int64)
+	ids := make(map[int64]int64, len(trips))
 	for _, tr := range trips {
 		if _, ok := users[tr.VehicleID]; !ok {
 			users[tr.VehicleID] = setupTripUser(t, store, tr.DriverName, tr.VehicleID+"@test.com", tr.VehicleID, tr.VehicleLabel)
@@ -179,6 +181,7 @@ func storeReportDay(t *testing.T, store *Store, trips []model.TripSummary, trail
 			end = time.Unix(points[len(points)-1].Timestamp, 0).Add(time.Minute)
 		}
 		id := insertReportTrip(t, store, users[tr.VehicleID], tr.VehicleID, tr.RouteID, tr.GtfsTripID, tr.StartTime, &end)
+		ids[tr.ID] = id
 
 		batch := &pgx.Batch{}
 		for _, p := range points {
@@ -193,6 +196,21 @@ func storeReportDay(t *testing.T, store *Store, trips []model.TripSummary, trail
 		require.NoError(t, err)
 		require.Len(t, stored, len(points), "trip %s's trail", tr.GtfsTripID)
 	}
+	return ids
+}
+
+// renumbered is trips and their trails under the ids the database gave them
+// (storeReportDay), which numbers its trips its own way. A report worked out
+// from them in memory then names each run as the one from the database does.
+func renumbered(trips []model.TripSummary, trails map[int64][]model.LocationPoint, ids map[int64]int64) ([]model.TripSummary, map[int64][]model.LocationPoint) {
+	outTrips := make([]model.TripSummary, 0, len(trips))
+	outTrails := make(map[int64][]model.LocationPoint, len(trails))
+	for _, tr := range trips {
+		outTrails[ids[tr.ID]] = trails[tr.ID]
+		tr.ID = ids[tr.ID]
+		outTrips = append(outTrips, tr)
+	}
+	return outTrips, outTrails
 }
 
 // assertSameReport holds a report worked out from the database to the one
@@ -203,25 +221,8 @@ func assertSameReport(t *testing.T, want, got *reporting.ServiceReport) {
 	for i := range want.Routes {
 		wantRoute, gotRoute := want.Routes[i], got.Routes[i]
 		require.Len(t, gotRoute.Trips, len(wantRoute.Trips))
-		// The database numbers its trips its own way; the vehicle says which
-		// run is which.
-		ids := make(map[int64]int64)
 		for j := range wantRoute.Trips {
 			require.Len(t, gotRoute.Trips[j].Runs, len(wantRoute.Trips[j].Runs))
-			for k := range wantRoute.Trips[j].Runs {
-				assert.Equal(t, wantRoute.Trips[j].Runs[k].VehicleID, gotRoute.Trips[j].Runs[k].VehicleID)
-				ids[gotRoute.Trips[j].Runs[k].ID] = wantRoute.Trips[j].Runs[k].ID
-				gotRoute.Trips[j].Runs[k].ID = wantRoute.Trips[j].Runs[k].ID
-			}
-		}
-		for _, d := range gotRoute.Gaps {
-			for r := range d.Runs {
-				run := &d.Runs[r]
-				run.ID = ids[run.ID]
-				if run.Gap != nil {
-					run.Gap.Run, run.Gap.Ahead = ids[run.Gap.Run], ids[run.Gap.Ahead]
-				}
-			}
 		}
 		assert.Equal(t, wantRoute, gotRoute, "route %s", wantRoute.RouteID)
 	}

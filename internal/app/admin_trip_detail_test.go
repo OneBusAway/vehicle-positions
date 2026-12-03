@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -134,21 +135,26 @@ func TestTripDetail_AgreesWithTheReportsPage(t *testing.T) {
 			assert.Equal(t, want.Departure, d.Stops[0].Deviation, "first stop")
 			assert.Equal(t, want.Arrival, d.Stops[len(d.Stops)-1].Deviation, "last stop")
 
-			var counts reporting.StopCounts
+			var counts reporting.ReportCounts
 			for _, row := range d.Stops {
 				require.True(t, row.Timed, "the fixture marks no timepoints, so every stop counts")
 				switch row.Deviation.Tone {
 				case "on-time":
-					counts.Add(reporting.StopOnTime)
+					counts.OnTime++
 				case "early":
-					counts.Add(reporting.StopEarly)
+					counts.Early++
 				case "late":
-					counts.Add(reporting.StopLate)
+					counts.Late++
 				default:
-					counts.Add(reporting.StopUnknown)
+					counts.Unknown++
 				}
 			}
-			assert.Equal(t, want.OnTime, formatPercent(counts.OnTimePercent()), "on time")
+			// To a tenth, as the report rounds a trip's share.
+			var onTime *float64
+			if judged := counts.Judged(); judged > 0 {
+				onTime = ptrFloat(math.Round(1000*float64(counts.OnTime)/float64(judged)) / 10)
+			}
+			assert.Equal(t, want.OnTime, formatPercent(onTime), "on time")
 			assert.Equal(t, want.NoReport, counts.Unknown, "stops with no report")
 		})
 	}

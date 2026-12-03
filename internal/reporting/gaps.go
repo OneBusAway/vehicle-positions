@@ -191,15 +191,15 @@ func mostOften(seen map[time.Duration]int) *int {
 // when the feed gives none its headsign, which then nearly always names the
 // destination.
 type DirectionKey struct {
-	ID       int
+	id       int
 	headsign string
 }
 
 func DirectionOf(trip *rider.TripInfo) DirectionKey {
 	if trip.DirectionID >= 0 {
-		return DirectionKey{ID: trip.DirectionID}
+		return DirectionKey{id: trip.DirectionID}
 	}
-	return DirectionKey{ID: -1, headsign: trip.Headsign}
+	return DirectionKey{id: -1, headsign: trip.Headsign}
 }
 
 // routeGaps is the gaps between vehicles on a route's frequent service on
@@ -216,7 +216,7 @@ func routeGaps(rep *ServiceReport, trips []*rider.TripInfo, dayStart time.Time, 
 		groups[key] = append(groups[key], trip)
 	}
 	keys := slices.SortedFunc(maps.Keys(groups), func(a, b DirectionKey) int {
-		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.headsign, b.headsign))
+		return cmp.Or(cmp.Compare(a.id, b.id), cmp.Compare(a.headsign, b.headsign))
 	})
 	out := make([]DirectionGaps, 0, len(keys))
 	for _, key := range keys {
@@ -226,8 +226,8 @@ func routeGaps(rep *ServiceReport, trips []*rider.TripInfo, dayStart time.Time, 
 			continue
 		}
 		d := DirectionGaps{Headsign: group[0].Headsign}
-		if key.ID >= 0 {
-			id := key.ID
+		if key.id >= 0 {
+			id := key.id
 			d.DirectionID = &id
 		}
 		var total GapCounts
@@ -270,7 +270,7 @@ func routeGaps(rep *ServiceReport, trips []*rider.TripInfo, dayStart time.Time, 
 				}
 				h.add(g)
 				total.add(g)
-				run := listed[g.Run]
+				run := listed[g.run]
 				if !g.Unknown {
 					d.ratios[gapRatioTenth(g)]++
 					scheduled[g.Scheduled]++
@@ -279,7 +279,7 @@ func routeGaps(rep *ServiceReport, trips []*rider.TripInfo, dayStart time.Time, 
 						run.Bunched++
 					}
 				}
-				if first[g.Run] == key {
+				if first[g.run] == key {
 					run.Gap = &g
 				}
 			}
@@ -311,8 +311,8 @@ func routeGaps(rep *ServiceReport, trips []*rider.TripInfo, dayStart time.Time, 
 // StopKey names a stop of a trip by its stop_id and which visit to it it is,
 // so a loop's first stop and its last, the same stop again, are apart.
 type StopKey struct {
-	StopID string
-	Visit  int
+	stopID string
+	visit  int
 }
 
 func StopKeys(stops []rider.StopTimeInfo) []StopKey {
@@ -503,8 +503,8 @@ type StopGap struct {
 	at             time.Time
 	Gap, Scheduled time.Duration
 	Unknown        bool
-	// Run made the later passing and ahead the earlier.
-	Run, Ahead int64
+	// run made the later passing and ahead the earlier.
+	run, Ahead int64
 }
 
 // gaps are the gaps between the known passings at the stop, ordered by time
@@ -529,7 +529,7 @@ func (s *stopService) gaps() []StopGap {
 		if n := stretchAt(stretches, b); n < 0 || n != stretchAt(stretches, a) {
 			continue
 		}
-		g := StopGap{at: b, Run: known[i].run, Ahead: known[i-1].run}
+		g := StopGap{at: b, run: known[i].run, Ahead: known[i-1].run}
 		if slices.ContainsFunc(unknown, func(p stopPassing) bool { return p.between(a, b) }) {
 			g.Unknown = true
 		} else {

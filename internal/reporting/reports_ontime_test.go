@@ -21,11 +21,11 @@ func TestReportSettings_Verdict(t *testing.T) {
 		deviation time.Duration
 		want      StopVerdict
 	}{
-		{"one second past a minute early", -61 * time.Second, StopEarly},
-		{"exactly a minute early", -60 * time.Second, StopOnTime},
-		{"on schedule", 0, StopOnTime},
-		{"exactly five minutes late", 300 * time.Second, StopOnTime},
-		{"one second past five minutes late", 301 * time.Second, StopLate},
+		{"one second past a minute early", -61 * time.Second, stopEarly},
+		{"exactly a minute early", -60 * time.Second, stopOnTime},
+		{"on schedule", 0, stopOnTime},
+		{"exactly five minutes late", 300 * time.Second, stopOnTime},
+		{"one second past five minutes late", 301 * time.Second, stopLate},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -34,8 +34,8 @@ func TestReportSettings_Verdict(t *testing.T) {
 	}
 
 	strict := ReportSettings{OnTimeEarly: 0, OnTimeLate: time.Minute}
-	assert.Equal(t, StopEarly, strict.Verdict(-time.Second), "a zero early margin leaves no early tolerance")
-	assert.Equal(t, StopOnTime, strict.Verdict(0))
+	assert.Equal(t, stopEarly, strict.Verdict(-time.Second), "a zero early margin leaves no early tolerance")
+	assert.Equal(t, stopOnTime, strict.Verdict(0))
 }
 
 func TestPassedAt(t *testing.T) {
@@ -127,14 +127,14 @@ func TestEvaluateRuns_FixtureDay(t *testing.T) {
 	seconds := func(s int) *time.Duration { d := time.Duration(s) * time.Second; return &d }
 	want := map[string]RunEvaluation{
 		// Waiting at the first stop before leaving on time is not early.
-		"T1": {departure: seconds(6), arrival: seconds(-16), counts: StopCounts{onTime: 3}},
-		"RE": {departure: seconds(-174), arrival: seconds(-586), counts: StopCounts{early: 3}},
-		"RL": {departure: seconds(426), arrival: seconds(214), counts: StopCounts{late: 2, onTime: 1}},
+		"T1": {departure: seconds(6), arrival: seconds(-16), counts: stopCounts{onTime: 3}},
+		"RE": {departure: seconds(-174), arrival: seconds(-586), counts: stopCounts{early: 3}},
+		"RL": {departure: seconds(426), arrival: seconds(214), counts: stopCounts{late: 2, onTime: 1}},
 		// Interpolated across the silence, ST2 would be on time at 13:07:03.
-		"RG": {departure: seconds(6), arrival: seconds(-16), counts: StopCounts{onTime: 2, Unknown: 1}},
-		"RM": {departure: seconds(6), arrival: seconds(-16), counts: StopCounts{onTime: 3}},
-		"T3": {departure: seconds(3), arrival: seconds(-6), counts: StopCounts{onTime: 4}},
-		"OB": {departure: seconds(6), arrival: seconds(-6), counts: StopCounts{onTime: 5}},
+		"RG": {departure: seconds(6), arrival: seconds(-16), counts: stopCounts{onTime: 2, unknown: 1}},
+		"RM": {departure: seconds(6), arrival: seconds(-16), counts: stopCounts{onTime: 3}},
+		"T3": {departure: seconds(3), arrival: seconds(-6), counts: stopCounts{onTime: 4}},
+		"OB": {departure: seconds(6), arrival: seconds(-6), counts: stopCounts{onTime: 5}},
 	}
 	require.Len(t, want, len(reportingtest.ReportFixtureRuns))
 	for i, run := range reportingtest.ReportFixtureRuns {
@@ -191,7 +191,7 @@ func TestEvaluateRuns_Timepoints(t *testing.T) {
 	marked.StopTimes = slices.Clone(rl.StopTimes)
 	marked.StopTimes[1].Timepoint = false
 	got := EvaluateRuns(&marked, reportingtest.ReportDayStart, [][]model.LocationPoint{points}, testReportSettings)
-	assert.Equal(t, StopCounts{late: 1, onTime: 1}, got.counts)
+	assert.Equal(t, stopCounts{late: 1, onTime: 1}, got.counts)
 }
 
 // TestEvaluateRuns_EndsShortOfTheLastStop: a bus that pulls in 15 m short of
@@ -207,7 +207,7 @@ func TestEvaluateRuns_EndsShortOfTheLastStop(t *testing.T) {
 
 	got := EvaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, legs, nil)}, testReportSettings)
 	require.NotNil(t, got.arrival)
-	assert.Equal(t, StopCounts{onTime: 3}, got.counts)
+	assert.Equal(t, stopCounts{onTime: 3}, got.counts)
 }
 
 // TestEvaluateRuns_DoesNotJoinTwoVehicles: one vehicle stops reporting 400 m
@@ -229,7 +229,7 @@ func TestEvaluateRuns_DoesNotJoinTwoVehicles(t *testing.T) {
 	require.NotNil(t, got.arrival, "the second vehicle reached ST3")
 	// ST1 on time from the first vehicle, ST3 early from the second, and ST2
 	// unknown.
-	assert.Equal(t, StopCounts{onTime: 1, early: 1, Unknown: 1}, got.counts)
+	assert.Equal(t, stopCounts{onTime: 1, early: 1, unknown: 1}, got.counts)
 }
 
 // TestEvaluateRuns_TakesTheFirstRunToPassEachStop: T1 run on time and run
@@ -244,7 +244,7 @@ func TestEvaluateRuns_TakesTheFirstRunToPassEachStop(t *testing.T) {
 		got := EvaluateRuns(t1, reportingtest.ReportDayStart, trails, testReportSettings)
 		require.NotNil(t, got.departure)
 		assert.Equal(t, 6*time.Second, *got.departure)
-		assert.Equal(t, StopCounts{onTime: 3}, got.counts)
+		assert.Equal(t, stopCounts{onTime: 3}, got.counts)
 	}
 }
 
@@ -264,13 +264,13 @@ func TestEvaluateRuns_ASecondVehicleFinishesTheTrip(t *testing.T) {
 	got := EvaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{brokeDown, replacement}, testReportSettings)
 	require.NotNil(t, got.arrival)
 	assert.Greater(t, *got.arrival, 10*time.Minute)
-	assert.Equal(t, StopCounts{onTime: 2, late: 1}, got.counts)
+	assert.Equal(t, stopCounts{onTime: 2, late: 1}, got.counts)
 }
 
 func TestEvaluateRuns_NoPoints(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	got := EvaluateRuns(ridertest.MustTrip(t, ix, "T1"), reportingtest.ReportDayStart, nil, testReportSettings)
-	assert.Equal(t, RunEvaluation{counts: StopCounts{Unknown: 3}}, got)
+	assert.Equal(t, RunEvaluation{counts: stopCounts{unknown: 3}}, got)
 }
 
 // TestEvaluateRuns_ShapeDrawnThroughStops: tracking.TripLocator does not place a
@@ -284,19 +284,19 @@ func TestEvaluateRuns_ShapeDrawnThroughStops(t *testing.T) {
 	require.NotEmpty(t, points)
 
 	got := EvaluateRuns(t4, reportingtest.ReportDayStart, [][]model.LocationPoint{points}, testReportSettings)
-	assert.Equal(t, RunEvaluation{counts: StopCounts{Unknown: 2}}, got)
+	assert.Equal(t, RunEvaluation{counts: stopCounts{unknown: 2}}, got)
 }
 
 func TestStopCounts_Percentages(t *testing.T) {
-	c := StopCounts{onTime: 9, early: 3, late: 2, Unknown: 1}
-	require.NotNil(t, c.OnTimePercent())
-	assert.Equal(t, 64.3, *c.OnTimePercent(), "9 of the 14 known stops")
+	c := stopCounts{onTime: 9, early: 3, late: 2, unknown: 1}
+	require.NotNil(t, c.onTimePercent())
+	assert.Equal(t, 64.3, *c.onTimePercent(), "9 of the 14 known stops")
 	require.NotNil(t, c.unknownPercent())
 	assert.Equal(t, 6.7, *c.unknownPercent(), "1 of the 15 stops")
 
-	allUnknown := StopCounts{Unknown: 2}
-	assert.Nil(t, allUnknown.OnTimePercent(), "no stop known: no on-time share")
+	allUnknown := stopCounts{unknown: 2}
+	assert.Nil(t, allUnknown.onTimePercent(), "no stop known: no on-time share")
 	assert.Equal(t, 100.0, *allUnknown.unknownPercent())
 
-	assert.Nil(t, StopCounts{}.unknownPercent(), "nothing judged: no unknown share")
+	assert.Nil(t, stopCounts{}.unknownPercent(), "nothing judged: no unknown share")
 }

@@ -137,6 +137,24 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 
 func ptrFloat(v float64) *float64 { return &v }
 
+// headwayTripReport is trip HW of the headway fixture as a day's report has
+// it, with a run started at each of starts into the fixture day.
+func headwayTripReport(t *testing.T, starts ...time.Duration) reporting.TripReport {
+	t.Helper()
+	runs := make([]model.TripSummary, 0, len(starts))
+	for i, start := range starts {
+		runs = append(runs, model.TripSummary{
+			ID: int64(i + 1), VehicleID: "bus-hw", RouteID: "R4", GtfsTripID: "HW",
+			StartTime: reportingtest.ReportDayStart.Add(start), Status: "completed",
+		})
+	}
+	// Each run has a trail, here an empty one: the gaps are measured on them.
+	trails := map[string][][]model.LocationPoint{"HW": make([][]model.LocationPoint, len(runs))}
+	rep, err := reporting.BuildServiceReport(headwayFixtureIndex(t), reportingtest.ReportDay, map[string][]model.TripSummary{"HW": runs}, trails, testReportSettings)
+	require.NoError(t, err)
+	return reportTrip(t, reportRoute(t, rep, "R4"), "HW")
+}
+
 // TestNewOverviewView_TripsStartedEarly: Trips today is the trips a driver
 // has run "of those due to have left by now". A driver often starts a trip a
 // few minutes before it leaves. That trip is counted as run once it is due, so
@@ -144,7 +162,9 @@ func ptrFloat(v float64) *float64 { return &v }
 func TestNewOverviewView_TripsStartedEarly(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	in := overviewTestInput(t, ix)
-	now := in.now
+	// HW runs every ten minutes from 06:00 (headwayFixtureIndex).
+	now := reportingtest.ReportDayStart.Add(reportingtest.HMS(6, 8, 0))
+	in.now = now
 	run := []reporting.TripRun{{ID: 1, VehicleID: "bus-1"}}
 	in.today = &reporting.ServiceReport{Date: "2026-09-02", Routes: []reporting.RouteReport{{
 		RouteID:  "R1",
@@ -155,12 +175,9 @@ func TestNewOverviewView_TripsStartedEarly(t *testing.T) {
 			// Due in three minutes, and its driver has started it already.
 			{ScheduledDeparture: now.Add(3 * time.Minute), Runs: run},
 			{ScheduledDeparture: now.Add(time.Hour)},
-			// In frequencies.txt: one run due and run, and the next run
-			// started two minutes before its slot.
-			{
-				Frequencies: &reporting.TripFrequencies{RunsScheduled: 3, RunsRun: 2},
-				Slots:       []reporting.RunSlot{{At: now.Add(-10 * time.Minute), Run: true}, {At: now.Add(2 * time.Minute), Run: true}, {At: now.Add(20 * time.Minute)}},
-			},
+			// In frequencies.txt: the 06:00 run due and run, and the 06:10
+			// run started two minutes before its slot.
+			headwayTripReport(t, reportingtest.HMS(6, 1, 0), reportingtest.HMS(6, 8, 0)),
 		},
 	}}}
 
@@ -488,7 +505,7 @@ func TestDashboardPage_Errors(t *testing.T) {
 // rounded to a tenth already, and must not be rounded up again to 46.
 func TestNewOverviewView_RouteShareIsTheTiles(t *testing.T) {
 	in := overviewTestInput(t, reportingtest.ReportFixtureIndex(t))
-	route := reporting.RouteReport{RouteID: "R1", StopsOnTime: 5, StopsLate: 6, OnTimePercent: reporting.Percent(5, 11)}
+	route := reporting.RouteReport{RouteID: "R1", StopsOnTime: 5, StopsLate: 6, OnTimePercent: ptrFloat(45.5)}
 	in.today = &reporting.ServiceReport{Date: "2026-09-02", Routes: []reporting.RouteReport{route}}
 
 	v := newOverviewView(in)

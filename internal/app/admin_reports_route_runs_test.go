@@ -447,7 +447,7 @@ func TestRunsTitle(t *testing.T) {
 func TestNewReportRunGap(t *testing.T) {
 	runs := map[int64]routeRun{7: {gtfsTripID: "GN", TripRun: reporting.TripRun{ID: 7, VehicleLabel: "Bus 7"}}}
 	judged := func(gap, scheduled time.Duration) *reporting.StopGap {
-		return &reporting.StopGap{Gap: gap, Scheduled: scheduled, Run: 8, Ahead: 7}
+		return &reporting.StopGap{Gap: gap, Scheduled: scheduled, Ahead: 7}
 	}
 	for _, tc := range []struct {
 		name string
@@ -455,7 +455,7 @@ func TestNewReportRunGap(t *testing.T) {
 		want reportRunGap
 	}{
 		{"none", nil, reportRunGap{Text: "no gap"}},
-		{"unknown", &reporting.StopGap{Unknown: true, Run: 8, Ahead: 7}, reportRunGap{Text: "unknown"}},
+		{"unknown", &reporting.StopGap{Unknown: true, Ahead: 7}, reportRunGap{Text: "unknown"}},
 		{"under a quarter is bunched", judged(149*time.Second, 10*time.Minute), reportRunGap{Text: "2 min 29 s after Bus 7", Every: "every 10 min", Tone: "bunched"}},
 		{"exactly a quarter is not", judged(150*time.Second, 10*time.Minute), reportRunGap{Text: "2 min 30 s after Bus 7", Every: "every 10 min"}},
 		{"exactly half again is not long", judged(15*time.Minute, 10*time.Minute), reportRunGap{Text: "15 min after Bus 7", Every: "every 10 min"}},
