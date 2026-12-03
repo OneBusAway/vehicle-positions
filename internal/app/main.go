@@ -24,6 +24,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -31,61 +32,61 @@ import (
 // *Store implements all embedded interfaces.
 type appStore interface {
 	UserFetcher
-	UserLister
-	UserPager
-	UserGetter
-	UserCreator
-	UserUpdater
-	UserDeleter
-	UserActivator
-	UserPasswordUpdater
-	OwnPasswordChanger
-	UserRoleCounter
-	VehicleManager
-	VehiclePager
-	VehicleInfoUpdater
-	VehicleActivator
-	VehicleCreator
+	store.UserLister
+	store.UserPager
+	store.UserGetter
+	store.UserCreator
+	store.UserUpdater
+	store.UserDeleter
+	store.UserActivator
+	store.UserPasswordUpdater
+	store.OwnPasswordChanger
+	store.UserRoleCounter
+	store.VehicleManager
+	store.VehiclePager
+	store.VehicleInfoUpdater
+	store.VehicleActivator
+	store.VehicleCreator
 	model.LocationStore
 	LocationHistorySaver
-	AssignmentCreator
-	AssignmentDeleter
-	AssignmentListerByUser
-	AssignmentListerByVehicle
-	CSVImporter
-	TripStarter
-	TripEnder
-	TripByIDEnder
+	store.AssignmentCreator
+	store.AssignmentDeleter
+	store.AssignmentListerByUser
+	store.AssignmentListerByVehicle
+	store.CSVImporter
+	store.TripStarter
+	store.TripEnder
+	store.TripByIDEnder
 	model.TripLister
-	TripSummaryGetter
-	TripLocationLister
-	ActiveTripsByVehicleLister
+	store.TripSummaryGetter
+	store.TripLocationLister
+	store.ActiveTripsByVehicleLister
 	HealthChecker
-	LocationHistoryLister
-	VehicleChecker
-	DriverVehicleLister
-	AdminStatsCounter
-	RiderRegistrar
-	RiderReader
-	RideStarter
-	RidePointRecorder
-	RideFinisher
-	RideLister
-	RideDayCounter
-	RiderStatsReader
-	RidePointPruner
-	APIKeyStore
-	APIKeyManager
-	APIKeyCounter
-	TokenRevoker
-	TokenChecker
-	RefreshTokenCreator
-	RefreshTokenGetter
-	RefreshTokenRotator
-	RefreshTokenDeleter
+	store.LocationHistoryLister
+	store.VehicleChecker
+	store.DriverVehicleLister
+	store.AdminStatsCounter
+	store.RiderRegistrar
+	store.RiderReader
+	store.RideStarter
+	store.RidePointRecorder
+	store.RideFinisher
+	store.RideLister
+	store.RideDayCounter
+	store.RiderStatsReader
+	store.RidePointPruner
+	store.APIKeyStore
+	store.APIKeyManager
+	store.APIKeyCounter
+	store.TokenRevoker
+	store.TokenChecker
+	store.RefreshTokenCreator
+	store.RefreshTokenGetter
+	store.RefreshTokenRotator
+	store.RefreshTokenDeleter
 	alerting.AlertHistoryStore
 	alerting.ClearedAlertLister
-	AlertsRaisedLister
+	store.AlertsRaisedLister
 	audit.AuditLogLister
 	audit.SignInRecorder
 	FailedSignInNoter
@@ -94,7 +95,7 @@ type appStore interface {
 // serverStore is what the server runs on: the database, with the failed
 // sign-ins noted for the recorder that writes them to it in the background.
 type serverStore struct {
-	*Store
+	*store.Store
 	FailedSignInNoter
 }
 
@@ -336,7 +337,7 @@ func Main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	store, err := NewStore(ctx, databaseURL)
+	store, err := store.NewStore(ctx, databaseURL)
 	if err != nil {
 		slog.Error("failed to initialize store", "error", err)
 		os.Exit(1)

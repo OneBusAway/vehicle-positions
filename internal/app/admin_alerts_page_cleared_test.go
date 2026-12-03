@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 )
 
 // fakeClearedAlerts is a ClearedAlertLister that returns alerts as they are
@@ -185,8 +186,8 @@ func TestNewClearedAlertRow_VehicleWithNoLabel(t *testing.T) {
 }
 
 func TestAlertsPage_ClearedFromTheStore(t *testing.T) {
-	store := newTestStore(t)
-	trip := startAlertTrip(t, store)
+	store := storetest.New(t)
+	trip := storetest.StartAlertTrip(t, store)
 	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	for i, kind := range []string{alerting.AlertQuiet, alerting.AlertOffRoute, alerting.AlertNotMoving, alerting.AlertQuiet} {
 		a := alertingtest.Alert(kind, at.Add(time.Duration(i)*time.Minute), trip, at)

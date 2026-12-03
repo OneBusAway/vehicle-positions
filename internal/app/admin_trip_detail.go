@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -152,7 +153,7 @@ func (ui *adminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	}
 	trip, err := ui.tripTrails.GetTripSummary(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, ErrTripNotFound) {
+		if errors.Is(err, store.ErrTripNotFound) {
 			http.NotFound(w, r)
 			return
 		}

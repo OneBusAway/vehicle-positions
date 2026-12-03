@@ -18,24 +18,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // noopStore's imports plan and write nothing; the wiring tests never get as
 // far as them with a file.
-func (n *noopStore) PlanVehicleImport(_ context.Context, rows []vehicleImportRow) ([]importOutcome, error) {
-	return make([]importOutcome, len(rows)), nil
+func (n *noopStore) PlanVehicleImport(_ context.Context, rows []store.VehicleImportRow) ([]store.ImportOutcome, error) {
+	return make([]store.ImportOutcome, len(rows)), nil
 }
-func (n *noopStore) ImportVehicles(_ context.Context, _ importPreview, rows []vehicleImportRow) ([]importOutcome, error) {
-	return make([]importOutcome, len(rows)), nil
+func (n *noopStore) ImportVehicles(_ context.Context, _ store.ImportPreview, rows []store.VehicleImportRow) ([]store.ImportOutcome, error) {
+	return make([]store.ImportOutcome, len(rows)), nil
 }
-func (n *noopStore) PlanDriverImport(_ context.Context, rows []driverImportRow) ([]importOutcome, error) {
-	return make([]importOutcome, len(rows)), nil
+func (n *noopStore) PlanDriverImport(_ context.Context, rows []store.DriverImportRow) ([]store.ImportOutcome, error) {
+	return make([]store.ImportOutcome, len(rows)), nil
 }
-func (n *noopStore) ImportDrivers(_ context.Context, _ importPreview, rows []driverImportRow, _ func() string) ([]importOutcome, error) {
-	return make([]importOutcome, len(rows)), nil
+func (n *noopStore) ImportDrivers(_ context.Context, _ store.ImportPreview, rows []store.DriverImportRow, _ func() string) ([]store.ImportOutcome, error) {
+	return make([]store.ImportOutcome, len(rows)), nil
 }
 
 // fakeImporter records the rows and the preview each import call gets. A
@@ -43,35 +43,35 @@ func (n *noopStore) ImportDrivers(_ context.Context, _ importPreview, rows []dri
 // plan, with a password and an account id for each new driver, unless
 // imported is set.
 type fakeImporter struct {
-	planned  []importOutcome
-	imported []importOutcome
+	planned  []store.ImportOutcome
+	imported []store.ImportOutcome
 	err      error
 	delay    time.Duration
 
-	vehiclePlans   [][]vehicleImportRow
-	vehicleImports [][]vehicleImportRow
-	driverPlans    [][]driverImportRow
-	driverImports  [][]driverImportRow
-	previews       []importPreview
+	vehiclePlans   [][]store.VehicleImportRow
+	vehicleImports [][]store.VehicleImportRow
+	driverPlans    [][]store.DriverImportRow
+	driverImports  [][]store.DriverImportRow
+	previews       []store.ImportPreview
 }
 
-func (f *fakeImporter) plan(n int) []importOutcome {
+func (f *fakeImporter) plan(n int) []store.ImportOutcome {
 	if f.planned != nil {
 		return f.planned
 	}
-	out := make([]importOutcome, n)
+	out := make([]store.ImportOutcome, n)
 	for i := range out {
-		out[i] = importOutcome{Status: importNew}
+		out[i] = store.ImportOutcome{Status: store.ImportNew}
 	}
 	return out
 }
 
-func (f *fakeImporter) PlanVehicleImport(_ context.Context, rows []vehicleImportRow) ([]importOutcome, error) {
+func (f *fakeImporter) PlanVehicleImport(_ context.Context, rows []store.VehicleImportRow) ([]store.ImportOutcome, error) {
 	f.vehiclePlans = append(f.vehiclePlans, rows)
 	return f.plan(len(rows)), f.err
 }
 
-func (f *fakeImporter) ImportVehicles(_ context.Context, preview importPreview, rows []vehicleImportRow) ([]importOutcome, error) {
+func (f *fakeImporter) ImportVehicles(_ context.Context, preview store.ImportPreview, rows []store.VehicleImportRow) ([]store.ImportOutcome, error) {
 	f.vehicleImports = append(f.vehicleImports, rows)
 	f.previews = append(f.previews, preview)
 	time.Sleep(f.delay) // stands in for a slow import
@@ -81,12 +81,12 @@ func (f *fakeImporter) ImportVehicles(_ context.Context, preview importPreview, 
 	return f.plan(len(rows)), f.err
 }
 
-func (f *fakeImporter) PlanDriverImport(_ context.Context, rows []driverImportRow) ([]importOutcome, error) {
+func (f *fakeImporter) PlanDriverImport(_ context.Context, rows []store.DriverImportRow) ([]store.ImportOutcome, error) {
 	f.driverPlans = append(f.driverPlans, rows)
 	return f.plan(len(rows)), f.err
 }
 
-func (f *fakeImporter) ImportDrivers(_ context.Context, preview importPreview, rows []driverImportRow, newPassword func() string) ([]importOutcome, error) {
+func (f *fakeImporter) ImportDrivers(_ context.Context, preview store.ImportPreview, rows []store.DriverImportRow, newPassword func() string) ([]store.ImportOutcome, error) {
 	f.driverImports = append(f.driverImports, rows)
 	f.previews = append(f.previews, preview)
 	if f.imported != nil {
@@ -95,14 +95,14 @@ func (f *fakeImporter) ImportDrivers(_ context.Context, preview importPreview, r
 	out := f.plan(len(rows))
 	for i := range out {
 		out[i].UserID = int64(100 + i)
-		if out[i].Status == importNew {
+		if out[i].Status == store.ImportNew {
 			out[i].Password = newPassword()
 		}
 	}
 	return out, f.err
 }
 
-func newImportTestUI(t *testing.T, imp CSVImporter) *adminUI {
+func newImportTestUI(t *testing.T, imp store.CSVImporter) *adminUI {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.importer = imp
@@ -298,7 +298,7 @@ func TestImportUpload_VehicleRowErrors(t *testing.T) {
 			assert.Contains(t, body, "Fix the 1 row marked below in your file and upload it again.")
 			assert.NotContains(t, body, `name="sig"`, "a file with an error can't be confirmed")
 			require.Len(t, imp.vehiclePlans, 1)
-			assert.Equal(t, []vehicleImportRow{{Line: 2, ID: "ok-1", Label: "Fine"}}, imp.vehiclePlans[0], "only the rows that pass are planned")
+			assert.Equal(t, []store.VehicleImportRow{{Line: 2, ID: "ok-1", Label: "Fine"}}, imp.vehiclePlans[0], "only the rows that pass are planned")
 		})
 	}
 }
@@ -310,7 +310,7 @@ func TestImportUpload_VehicleLimitsAccepted(t *testing.T) {
 	w := uploadImport(t, ui, "vehicles", vehiclesHeader+id+","+label+","+tag+"\n")
 	require.Equal(t, http.StatusOK, w.Code, pageText(w))
 	require.Len(t, imp.vehiclePlans, 1)
-	assert.Equal(t, []vehicleImportRow{{Line: 2, ID: id, Label: label, AgencyTag: tag}}, imp.vehiclePlans[0])
+	assert.Equal(t, []store.VehicleImportRow{{Line: 2, ID: id, Label: label, AgencyTag: tag}}, imp.vehiclePlans[0])
 }
 
 func TestImportUpload_DriverRowErrors(t *testing.T) {
@@ -343,7 +343,7 @@ func TestImportUpload_DriverRowsNormalized(t *testing.T) {
 	w := uploadImport(t, ui, "drivers", driversHeader+" Ana@Example.ORG ,  Ana Pérez ,  101   102 101 \nbo@example.org,Bo,\n")
 	require.Equal(t, http.StatusOK, w.Code, pageText(w))
 	require.Len(t, imp.driverPlans, 1)
-	assert.Equal(t, []driverImportRow{
+	assert.Equal(t, []store.DriverImportRow{
 		{Line: 2, Email: "ana@example.org", Name: "Ana Pérez", VehicleIDs: []string{"101", "102"}},
 		{Line: 3, Email: "bo@example.org", Name: "Bo"},
 	}, imp.driverPlans[0])
@@ -402,7 +402,7 @@ func TestImportUpload_SizeCap(t *testing.T) {
 			require.Equal(t, tc.want, w.Code)
 			if tc.want == http.StatusOK {
 				require.Len(t, imp.vehiclePlans, 1)
-				assert.Equal(t, []vehicleImportRow{{Line: 2, ID: "bus-1", Label: "Bus 1"}}, imp.vehiclePlans[0])
+				assert.Equal(t, []store.VehicleImportRow{{Line: 2, ID: "bus-1", Label: "Bus 1"}}, imp.vehiclePlans[0])
 				return
 			}
 			assert.Contains(t, pageText(w), "the file is larger than 256 KB: split it into smaller files")
@@ -460,7 +460,7 @@ func TestImportUpload_ByteOrderMarkAndCRLF(t *testing.T) {
 	w := uploadImport(t, ui, "vehicles", "\xef\xbb\xbfid,label,agency_tag\r\nbus-1,Bus 1,north\r\nbus-2,\"Bus\r\n2\",\r\nbus-3,Bus 3,south\r\n")
 	require.Equal(t, http.StatusOK, w.Code, pageText(w))
 	require.Len(t, imp.vehiclePlans, 1)
-	assert.Equal(t, []vehicleImportRow{
+	assert.Equal(t, []store.VehicleImportRow{
 		{Line: 2, ID: "bus-1", Label: "Bus 1", AgencyTag: "north"},
 		{Line: 3, ID: "bus-2", Label: "Bus\n2"},
 		{Line: 5, ID: "bus-3", Label: "Bus 3", AgencyTag: "south"},
@@ -473,7 +473,7 @@ func TestImportUpload_HeaderAndCells(t *testing.T) {
 	w := uploadImport(t, ui, "vehicles", " Agency_Tag ,ID,label\n  north , bus-1 ,  Bus 1  \n")
 	require.Equal(t, http.StatusOK, w.Code, pageText(w))
 	require.Len(t, imp.vehiclePlans, 1)
-	assert.Equal(t, []vehicleImportRow{{Line: 2, ID: "bus-1", Label: "Bus 1", AgencyTag: "north"}}, imp.vehiclePlans[0],
+	assert.Equal(t, []store.VehicleImportRow{{Line: 2, ID: "bus-1", Label: "Bus 1", AgencyTag: "north"}}, imp.vehiclePlans[0],
 		"columns in any order and case, cells trimmed")
 }
 
@@ -534,10 +534,10 @@ func TestImportUpload_NotAFile(t *testing.T) {
 }
 
 func TestImportUpload_PreviewStatuses(t *testing.T) {
-	imp := &fakeImporter{planned: []importOutcome{
-		{Status: importNew},
-		{Status: importUpdate, Changes: []string{"label was Old", "agency tag was empty"}},
-		{Status: importUnchanged, Note: "stays deactivated"},
+	imp := &fakeImporter{planned: []store.ImportOutcome{
+		{Status: store.ImportNew},
+		{Status: store.ImportUpdate, Changes: []string{"label was Old", "agency tag was empty"}},
+		{Status: store.ImportUnchanged, Note: "stays deactivated"},
 	}}
 	ui := newImportTestUI(t, imp)
 	w := uploadImport(t, ui, "vehicles", vehiclesHeader+"bus-1,A,\nbus-2,B,north\nbus-3,C,\n")
@@ -553,7 +553,7 @@ func TestImportUpload_PreviewStatuses(t *testing.T) {
 }
 
 func TestImportUpload_NothingToImport(t *testing.T) {
-	imp := &fakeImporter{planned: []importOutcome{{Status: importUnchanged}}}
+	imp := &fakeImporter{planned: []store.ImportOutcome{{Status: store.ImportUnchanged}}}
 	ui := newImportTestUI(t, imp)
 	w := uploadImport(t, ui, "vehicles", vehiclesHeader+"bus-1,A,\n")
 	require.Equal(t, http.StatusOK, w.Code)
@@ -585,10 +585,10 @@ func TestImportConfirm_ImportsWhatWasPreviewed(t *testing.T) {
 }
 
 func TestImportConfirm_DriversResult(t *testing.T) {
-	imp := &fakeImporter{planned: []importOutcome{
-		{Status: importNew},
-		{Status: importUpdate, Changes: []string{"adds 102"}},
-		{Status: importUnchanged},
+	imp := &fakeImporter{planned: []store.ImportOutcome{
+		{Status: store.ImportNew},
+		{Status: store.ImportUpdate, Changes: []string{"adds 102"}},
+		{Status: store.ImportUnchanged},
 	}}
 	ui := newImportTestUI(t, imp)
 	file := driversHeader + "ana@example.org,Ana,101\nbo@example.org,Bo,102\ncy@example.org,Cy,\n"
@@ -617,7 +617,7 @@ func TestImportConfirm_RefusesAChangedOrStalePreview(t *testing.T) {
 		"other data":       {"data": signedForm("vehicles", other, time.Now())["data"], "issued": good["issued"], "sig": good["sig"]},
 		"other time":       {"data": good["data"], "issued": {strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)}, "sig": good["sig"]},
 		"other kind":       signedForm("drivers", file, time.Now()),
-		"expired":          signedForm("vehicles", file, time.Now().Add(-importPreviewLifetime-time.Minute)),
+		"expired":          signedForm("vehicles", file, time.Now().Add(-store.ImportPreviewLifetime-time.Minute)),
 		"no signature":     {"data": good["data"], "issued": good["issued"]},
 		"nothing":          {},
 		"wrong secret key": {"data": {otherKey.Data}, "issued": {otherKey.Issued}, "sig": {otherKey.Sig}},
@@ -648,8 +648,8 @@ func TestOpenImport(t *testing.T) {
 		ok   bool
 	}{
 		{"fresh", form(tok.Issued, tok.Data, tok.Sig), now, true},
-		{"at the lifetime", form(tok.Issued, tok.Data, tok.Sig), now.Add(importPreviewLifetime), true},
-		{"past the lifetime", form(tok.Issued, tok.Data, tok.Sig), now.Add(importPreviewLifetime + time.Second), false},
+		{"at the lifetime", form(tok.Issued, tok.Data, tok.Sig), now.Add(store.ImportPreviewLifetime), true},
+		{"past the lifetime", form(tok.Issued, tok.Data, tok.Sig), now.Add(store.ImportPreviewLifetime + time.Second), false},
 		{"issued not a number", form("soon", tok.Data, tok.Sig), now, false},
 		{"data not base64", form(tok.Issued, "%%%", tok.Sig), now, false},
 		{"signature not base64", form(tok.Issued, tok.Data, "%%%"), now, false},
@@ -663,7 +663,7 @@ func TestOpenImport(t *testing.T) {
 				assert.Equal(t, data, got)
 				sig, err := base64.RawURLEncoding.DecodeString(tok.Sig)
 				require.NoError(t, err)
-				assert.Equal(t, importPreview{Signature: sig, Expires: now.Add(importPreviewLifetime)}, preview)
+				assert.Equal(t, store.ImportPreview{Signature: sig, Expires: now.Add(store.ImportPreviewLifetime)}, preview)
 				return
 			}
 			assert.ErrorIs(t, err, errImportToken)
@@ -694,9 +694,9 @@ func TestImportConfirm_ChecksTheFileAgain(t *testing.T) {
 // A row the store refuses at the confirm (the database changed since the
 // preview) brings the preview back with its reason.
 func TestImportConfirm_StoreRefusesARow(t *testing.T) {
-	imp := &fakeImporter{imported: []importOutcome{
-		{Status: importNew},
-		{Status: importError, Reason: "vehicle 102 is inactive"},
+	imp := &fakeImporter{imported: []store.ImportOutcome{
+		{Status: store.ImportNew},
+		{Status: store.ImportError, Reason: "vehicle 102 is inactive"},
 	}}
 	ui := newImportTestUI(t, imp)
 	w := confirmImport(t, ui, "drivers", signedForm("drivers", driversHeader+"ana@example.org,Ana,101\nbo@example.org,Bo,102\n", time.Now()))
@@ -771,24 +771,6 @@ func TestGenerateDriverPassword(t *testing.T) {
 	}
 }
 
-func TestHashPasswords(t *testing.T) {
-	hashes, err := hashPasswords(context.Background(), map[int]string{0: "abcd-efgh-jkmn", 3: "pqrs-tuvw-xyz2"})
-	require.NoError(t, err)
-	require.Len(t, hashes, 2)
-	require.NoError(t, bcrypt.CompareHashAndPassword(hashes[3], []byte("pqrs-tuvw-xyz2")))
-	cost, err := bcrypt.Cost(hashes[0])
-	require.NoError(t, err)
-	assert.Equal(t, bcryptCost, cost)
-
-	_, err = hashPasswords(context.Background(), map[int]string{0: strings.Repeat("x", 73)})
-	assert.ErrorIs(t, err, bcrypt.ErrPasswordTooLong)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err = hashPasswords(ctx, map[int]string{0: "abcd-efgh-jkmn"})
-	assert.ErrorIs(t, err, context.Canceled)
-}
-
 // The confirm hands the store the preview's own signature and the end of its
 // lifetime, which the store records so the preview is imported only once.
 func TestImportConfirm_PassesThePreview(t *testing.T) {
@@ -803,11 +785,11 @@ func TestImportConfirm_PassesThePreview(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, imp.previews, 1)
 	assert.Equal(t, sig, imp.previews[0].Signature)
-	assert.Equal(t, time.Unix(issued.Unix(), 0).Add(importPreviewLifetime), imp.previews[0].Expires)
+	assert.Equal(t, time.Unix(issued.Unix(), 0).Add(store.ImportPreviewLifetime), imp.previews[0].Expires)
 }
 
 func TestImportConfirm_AlreadyImported(t *testing.T) {
-	ui := newImportTestUI(t, &fakeImporter{err: ErrPreviewImported})
+	ui := newImportTestUI(t, &fakeImporter{err: store.ErrPreviewImported})
 	w := confirmImport(t, ui, "vehicles", signedForm("vehicles", vehiclesHeader+"bus-1,Bus 1,\n", time.Now()))
 	require.Equal(t, http.StatusConflict, w.Code)
 	assert.Contains(t, pageText(w), "this preview was already imported: to import the file again, upload it again")

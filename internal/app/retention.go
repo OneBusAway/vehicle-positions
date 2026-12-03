@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // LocationPruner periodically deletes location points older than the configured
@@ -16,7 +18,7 @@ import (
 // worker owns a cancellable context, so Stop aborts a delete already running on
 // the database rather than only stopping the next one.
 type LocationPruner struct {
-	store     LocationPruneStore
+	store     store.LocationPruneStore
 	retention time.Duration
 	interval  time.Duration
 	batchSize int32
@@ -32,7 +34,7 @@ type LocationPruner struct {
 // Retention and interval must be positive and batchSize must be at least one.
 // A non-positive retention would put the cutoff at "now" and delete every stored
 // location point, so invalid settings are rejected rather than defaulted.
-func NewLocationPruner(store LocationPruneStore, retention, interval time.Duration, batchSize int32) (*LocationPruner, error) {
+func NewLocationPruner(store store.LocationPruneStore, retention, interval time.Duration, batchSize int32) (*LocationPruner, error) {
 	switch {
 	case retention <= 0:
 		return nil, fmt.Errorf("retention period must be positive, got %s", retention)

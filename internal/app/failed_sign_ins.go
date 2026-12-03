@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 const (
@@ -36,10 +37,10 @@ type FailedSignInNoter interface {
 
 // FailedSignInStore writes the row for attempts failed sign-ins.
 type FailedSignInStore interface {
-	RecordFailedSignIns(ctx context.Context, f failedSignIn, attempts int) error
+	RecordFailedSignIns(ctx context.Context, f store.FailedSignIn, attempts int) error
 }
 
-var _ FailedSignInStore = (*Store)(nil)
+var _ FailedSignInStore = (*store.Store)(nil)
 
 // failedWindow is a window still counting: when its first failure was, which
 // has its row already, and how many have followed.
@@ -63,9 +64,9 @@ type failedWindow struct {
 type failedSignInRecorder struct {
 	store   FailedSignInStore
 	now     func() time.Time
-	queue   chan failedSignIn
+	queue   chan store.FailedSignIn
 	dropped atomic.Int64
-	windows map[failedSignIn]*failedWindow
+	windows map[store.FailedSignIn]*failedWindow
 
 	flushTimeout time.Duration
 
@@ -87,8 +88,8 @@ func newFailedSignInRecorder(st FailedSignInStore, now func() time.Time, sweep <
 	r := &failedSignInRecorder{
 		store:        st,
 		now:          now,
-		queue:        make(chan failedSignIn, failedSignInQueue),
-		windows:      make(map[failedSignIn]*failedWindow),
+		queue:        make(chan store.FailedSignIn, failedSignInQueue),
+		windows:      make(map[store.FailedSignIn]*failedWindow),
 		flushTimeout: failedSignInFlushTimeout,
 		ctx:          ctx,
 		cancel:       cancel,
@@ -108,7 +109,7 @@ func (r *failedSignInRecorder) NoteFailedSignIn(user *model.User, ip, via string
 		return
 	}
 	select {
-	case r.queue <- failedSignIn{userID: user.ID, ip: ip, via: via}:
+	case r.queue <- store.FailedSignIn{UserID: user.ID, IP: ip, Via: via}:
 	default:
 		r.dropped.Add(1)
 	}
@@ -146,7 +147,7 @@ func (r *failedSignInRecorder) run(sweep <-chan time.Time) {
 
 // count adds one failure: to its window when one is open, and as a row of its
 // own, opening one, when none is.
-func (r *failedSignInRecorder) count(f failedSignIn) {
+func (r *failedSignInRecorder) count(f store.FailedSignIn) {
 	now := r.now()
 	if w, ok := r.windows[f]; ok {
 		if now.Sub(w.opened) < failedSignInWindow {
@@ -165,7 +166,7 @@ func (r *failedSignInRecorder) count(f failedSignIn) {
 }
 
 // close ends a window, writing the failures that followed its first.
-func (r *failedSignInRecorder) close(f failedSignIn, w *failedWindow) {
+func (r *failedSignInRecorder) close(f store.FailedSignIn, w *failedWindow) {
 	delete(r.windows, f)
 	if w.more > 0 {
 		r.write(f, w.more)
@@ -210,10 +211,10 @@ func (r *failedSignInRecorder) logDropped() {
 	}
 }
 
-func (r *failedSignInRecorder) write(f failedSignIn, attempts int) {
+func (r *failedSignInRecorder) write(f store.FailedSignIn, attempts int) {
 	ctx, cancel := context.WithTimeout(r.ctx, failedSignInWriteTimeout)
 	defer cancel()
 	if err := r.store.RecordFailedSignIns(ctx, f, attempts); err != nil {
-		slog.Error("audit log: failed sign-ins not recorded", "sub", f.userID, "attempts", attempts, "error", err)
+		slog.Error("audit log: failed sign-ins not recorded", "sub", f.UserID, "attempts", attempts, "error", err)
 	}
 }

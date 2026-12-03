@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // apiKeyHeader carries the raw feed API key.
@@ -104,11 +105,11 @@ func (s *stampedAPIKeys) claim(id int64) bool {
 // the key lookup fails, a key that validated within apiKeyGrace is still
 // served. Every request is checked against the database, but last_used_at is
 // written at most once per apiKeyStampInterval per key.
-func requireAPIKey(store APIKeyStore, trustProxy bool) func(http.Handler) http.Handler {
+func requireAPIKey(store store.APIKeyStore, trustProxy bool) func(http.Handler) http.Handler {
 	return requireAPIKeyWith(store, trustProxy, newValidatedAPIKeys(apiKeyGrace), newStampedAPIKeys(apiKeyStampInterval))
 }
 
-func requireAPIKeyWith(st APIKeyStore, trustProxy bool, validated *validatedAPIKeys, stamped *stampedAPIKeys) func(http.Handler) http.Handler {
+func requireAPIKeyWith(st store.APIKeyStore, trustProxy bool, validated *validatedAPIKeys, stamped *stampedAPIKeys) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rawKey := r.Header.Get(apiKeyHeader)
@@ -118,12 +119,12 @@ func requireAPIKeyWith(st APIKeyStore, trustProxy bool, validated *validatedAPIK
 				return
 			}
 
-			hash := hashAPIKey(rawKey)
+			hash := store.HashAPIKey(rawKey)
 			lookupCtx, cancel := context.WithTimeout(r.Context(), apiKeyLookupTimeout)
 			apiKey, err := st.GetAPIKeyByHash(lookupCtx, hash)
 			cancel()
 			if err != nil {
-				if errors.Is(err, ErrAPIKeyNotFound) {
+				if errors.Is(err, store.ErrAPIKeyNotFound) {
 					validated.forget(hash)
 					slog.Warn("feed access denied: invalid api key", "path", r.URL.Path, "client_ip", httpx.ClientIP(r, trustProxy))
 					httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid API key"})

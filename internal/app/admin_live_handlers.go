@@ -13,6 +13,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -20,7 +21,7 @@ import (
 // ActiveTripLister returns the current active trip for each vehicle that
 // has one, keyed by vehicle ID.
 type ActiveTripLister interface {
-	ListActiveTripsByVehicle(ctx context.Context) (map[string]ActiveTripInfo, error)
+	ListActiveTripsByVehicle(ctx context.Context) (map[string]store.ActiveTripInfo, error)
 }
 
 // liveVehicleEntry is the JSON representation of a single vehicle's live
@@ -58,7 +59,7 @@ type liveVehiclesResponse struct {
 // vehicles, joined with their DB label (falling back to the vehicle id when
 // the vehicle is unknown or has no label) and their current active trip, if
 // any.
-func handleLiveVehicles(tracker *tracking.Tracker, vehicles VehicleManager, trips ActiveTripLister) http.HandlerFunc {
+func handleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager, trips ActiveTripLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vehicleList, err := vehicles.ListVehicles(r.Context())
 		if err != nil {
@@ -229,7 +230,7 @@ func handleListTrips(store model.TripLister) http.HandlerFunc {
 // that only need trip metadata do not pay for up to 10k location points. A
 // non-numeric or unknown {id} both produce 404, since neither identifies a
 // real trip.
-func handleGetTrip(st TripSummaryGetter) http.HandlerFunc {
+func handleGetTrip(st store.TripSummaryGetter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil {
@@ -239,7 +240,7 @@ func handleGetTrip(st TripSummaryGetter) http.HandlerFunc {
 
 		trip, err := st.GetTripSummary(r.Context(), id)
 		if err != nil {
-			if errors.Is(err, ErrTripNotFound) {
+			if errors.Is(err, store.ErrTripNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 				return
 			}
@@ -264,7 +265,7 @@ func handleGetTrip(st TripSummaryGetter) http.HandlerFunc {
 // 409 rather than a 404, so a client can tell "already done" from "wrong id".
 // An ended trip's vehicle leaves the feed now rather than when its last
 // report goes stale.
-func handleAdminEndTrip(st TripByIDEnder, tracker *tracking.Tracker) http.HandlerFunc {
+func handleAdminEndTrip(st store.TripByIDEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {
@@ -276,10 +277,10 @@ func handleAdminEndTrip(st TripByIDEnder, tracker *tracking.Tracker) http.Handle
 		trip, err := st.EndTripByID(r.Context(), id)
 		if err != nil {
 			switch {
-			case errors.Is(err, ErrTripNotFound):
+			case errors.Is(err, store.ErrTripNotFound):
 				slog.Warn("admin end trip: no trip with this id", "trip_id", id, "admin_sub", sub)
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
-			case errors.Is(err, ErrTripNotActive):
+			case errors.Is(err, store.ErrTripNotActive):
 				slog.Warn("admin end trip: trip already ended", "trip_id", id, "admin_sub", sub)
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "trip is not active"})
 			default:
@@ -317,7 +318,7 @@ func handleTripLocations(st TripTrailStore) http.HandlerFunc {
 
 		trip, err := st.GetTripSummary(r.Context(), id)
 		if err != nil {
-			if errors.Is(err, ErrTripNotFound) {
+			if errors.Is(err, store.ErrTripNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 				return
 			}

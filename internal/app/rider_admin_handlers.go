@@ -8,6 +8,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 const (
@@ -114,7 +115,7 @@ func handleRiderAdminStatus(p riderStatusProvider) http.HandlerFunc {
 
 // handleRiderAdminRides lists rides by status, newest first. It fetches
 // limit+1 rows so has_more is known without a second count query.
-func handleRiderAdminRides(store RideLister) http.HandlerFunc {
+func handleRiderAdminRides(store store.RideLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 
@@ -158,7 +159,7 @@ func handleRiderAdminRides(store RideLister) http.HandlerFunc {
 }
 
 // adminRideEntryOf is one stored ride as the admin list reports it.
-func adminRideEntryOf(ride Ride) adminRideEntry {
+func adminRideEntryOf(ride store.Ride) adminRideEntry {
 	entry := adminRideEntry{
 		ID:                 ride.ID,
 		RiderID:            ride.RiderID,

@@ -14,6 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,13 +30,13 @@ func TestHandleLiveVehicles_NoLabelGoesByItsID(t *testing.T) {
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-7", Latitude: -1.29, Longitude: 36.82, Timestamp: 1752566400})
 	tracker.Update(&model.LocationReport{VehicleID: "bus-8", Latitude: -1.28, Longitude: 36.81, Timestamp: 1752566400})
-	vehicles := &fakeVehicleLister{vehicles: []VehicleResponse{
+	vehicles := &fakeVehicleLister{vehicles: []store.VehicleResponse{
 		{ID: "bus-7", Label: "", Active: true},
 		{ID: "bus-8", Label: "Bus Eight", Active: true},
 	}}
 
 	w := httptest.NewRecorder()
-	handleLiveVehicles(tracker, vehicles, &fakeActiveTrips{m: map[string]ActiveTripInfo{}}).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil))
+	handleLiveVehicles(tracker, vehicles, &fakeActiveTrips{m: map[string]store.ActiveTripInfo{}}).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp liveVehiclesResponse
@@ -64,7 +65,7 @@ func TestTripsPage_NoLabelGoesByItsID(t *testing.T) {
 	ui.trips = &fakeTripLister{trips: []model.TripSummary{
 		{ID: 7, VehicleID: "bus-9", UserID: 2, DriverName: "Asha Patel", RouteID: "12", GtfsTripID: "t-1", StartTime: time.Now().Add(-20 * time.Minute), Status: "active"},
 	}}
-	wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-9", Active: true}))
+	wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-9", Active: true}))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 

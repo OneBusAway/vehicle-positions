@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // gtfsFeedCache keeps the last GTFS static zip that loaded cleanly, so the
 // server can start on it while the agency's GTFS host is down.
 type gtfsFeedCache interface {
-	LoadGTFSFeed(ctx context.Context) (*CachedGTFSFeed, error)
+	LoadGTFSFeed(ctx context.Context) (*store.CachedGTFSFeed, error)
 	SaveGTFSFeed(ctx context.Context, source string, body []byte) error
 }
 
@@ -133,7 +134,7 @@ func reloadUntilLoaded(ctx context.Context, refresher *rider.Refresher, every ti
 // for. The index's LoadedAt is when the cached copy was downloaded.
 func loadCachedGTFS(ctx context.Context, cache gtfsFeedCache, source string, scheduleLate time.Duration) (*rider.Index, error) {
 	if cache == nil {
-		return nil, ErrNoCachedGTFSFeed
+		return nil, store.ErrNoCachedGTFSFeed
 	}
 	feed, err := cache.LoadGTFSFeed(ctx)
 	if err != nil {

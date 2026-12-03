@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 type createAPIKeyRequest struct {
@@ -45,13 +46,13 @@ type createAPIKeyResponse struct {
 // and the admin page both make keys through it, so a key is generated, hashed
 // and logged the same way whichever one an admin uses. The raw key is returned
 // for the caller to show once: it is not stored, and it is not logged here.
-func issueAPIKey(ctx context.Context, st APIKeyManager, name string) (*model.APIKey, string, error) {
-	rawKey, err := generateAPIKey()
+func issueAPIKey(ctx context.Context, st store.APIKeyManager, name string) (*model.APIKey, string, error) {
+	rawKey, err := store.GenerateAPIKey()
 	if err != nil {
 		return nil, "", err
 	}
 
-	key, err := st.CreateAPIKey(ctx, name, hashAPIKey(rawKey))
+	key, err := st.CreateAPIKey(ctx, name, store.HashAPIKey(rawKey))
 	if err != nil {
 		return nil, "", err
 	}
@@ -70,7 +71,7 @@ type apiKeyListResponse struct {
 // handleListAPIKeys returns one page of keys, newest first, bounded by the
 // limit/offset query params. It fetches limit+1 rows from the store to detect
 // has_more without a separate count query, as handleListUsers does.
-func handleListAPIKeys(store APIKeyManager) http.HandlerFunc {
+func handleListAPIKeys(store store.APIKeyManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
@@ -96,7 +97,7 @@ func handleListAPIKeys(store APIKeyManager) http.HandlerFunc {
 	}
 }
 
-func handleCreateAPIKey(store APIKeyManager) http.HandlerFunc {
+func handleCreateAPIKey(store store.APIKeyManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -145,7 +146,7 @@ func handleCreateAPIKey(store APIKeyManager) http.HandlerFunc {
 	}
 }
 
-func handleDeactivateAPIKey(st APIKeyManager) http.HandlerFunc {
+func handleDeactivateAPIKey(st store.APIKeyManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {
@@ -154,7 +155,7 @@ func handleDeactivateAPIKey(st APIKeyManager) http.HandlerFunc {
 		}
 
 		if err := st.DeactivateAPIKey(r.Context(), id); err != nil {
-			if errors.Is(err, ErrAPIKeyNotFound) {
+			if errors.Is(err, store.ErrAPIKeyNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "api key not found"})
 				return
 			}

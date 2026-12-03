@@ -19,16 +19,18 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // mockTripStarter implements TripStarter for tests.
 type mockTripStarter struct {
-	trip *TripResponse
+	trip *store.TripResponse
 	err  error
 }
 
-func (m *mockTripStarter) StartTrip(ctx context.Context, userID int64, vehicleID, routeID, gtfsTripID string) (*TripResponse, error) {
+func (m *mockTripStarter) StartTrip(ctx context.Context, userID int64, vehicleID, routeID, gtfsTripID string) (*store.TripResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -79,7 +81,7 @@ func decodeError(t *testing.T, w *httptest.ResponseRecorder) string {
 }
 
 func TestHandleStartTrip_Success(t *testing.T) {
-	st := &mockTripStarter{trip: &TripResponse{
+	st := &mockTripStarter{trip: &store.TripResponse{
 		ID:        1,
 		UserID:    42,
 		VehicleID: "bus-1",
@@ -95,7 +97,7 @@ func TestHandleStartTrip_Success(t *testing.T) {
 
 	assert.Equal(t, http.StatusCreated, w.Code)
 
-	var resp TripResponse
+	var resp store.TripResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.Equal(t, int64(1), resp.ID)
 	assert.Equal(t, "bus-1", resp.VehicleID)
@@ -103,7 +105,7 @@ func TestHandleStartTrip_Success(t *testing.T) {
 }
 
 func TestHandleStartTrip_NotAssigned(t *testing.T) {
-	store := &mockTripStarter{err: ErrNotAssigned}
+	store := &mockTripStarter{err: store.ErrNotAssigned}
 
 	handler := handleStartTrip(store, nil, newTestTracker(t))
 	w := tripRequest(t, handler, "42", StartTripRequest{VehicleID: "bus-1"})
@@ -113,7 +115,7 @@ func TestHandleStartTrip_NotAssigned(t *testing.T) {
 }
 
 func TestHandleStartTrip_AlreadyActive(t *testing.T) {
-	store := &mockTripStarter{err: ErrActiveTripExists}
+	store := &mockTripStarter{err: store.ErrActiveTripExists}
 
 	handler := handleStartTrip(store, nil, newTestTracker(t))
 	w := tripRequest(t, handler, "42", StartTripRequest{VehicleID: "bus-1"})
@@ -179,7 +181,7 @@ func TestHandleEndTrip_Success(t *testing.T) {
 }
 
 func TestHandleEndTrip_NotFound(t *testing.T) {
-	store := &mockTripEnder{err: ErrTripNotFound}
+	store := &mockTripEnder{err: store.ErrTripNotFound}
 
 	handler := handleEndTrip(store, tracking.NewTracker(5*time.Minute))
 	w := tripRequest(t, handler, "42", EndTripRequest{TripID: 999})
@@ -421,7 +423,7 @@ func TestHandleEndTrip_RequestBodyTooLarge(t *testing.T) {
 }
 
 func TestHandleStartTrip_VehicleIDFormat(t *testing.T) {
-	store := &mockTripStarter{trip: &TripResponse{
+	store := &mockTripStarter{trip: &store.TripResponse{
 		ID:        1,
 		VehicleID: strings.Repeat("a", 50),
 		Status:    "active",
@@ -488,7 +490,7 @@ func TestHandleStartTrip_IDLengthIsCharacters(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			handler := handleStartTrip(&mockTripStarter{trip: &TripResponse{ID: 1}}, nil, newTestTracker(t))
+			handler := handleStartTrip(&mockTripStarter{trip: &store.TripResponse{ID: 1}}, nil, newTestTracker(t))
 			body := `{"vehicle_id":"` + strings.Repeat("v", model.MaxVehicleIDLength) + `","route_id":"` + tt.route + `","gtfs_trip_id":"` + tt.trip + `"}`
 			w := tripRawRequest(t, handler, "42", []byte(body))
 
@@ -539,7 +541,7 @@ func TestHandleStartTrip_ChecksIDsAgainstSchedule(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &mockTripStarter{trip: &TripResponse{ID: 1, UserID: 42, VehicleID: "bus-1", Status: "active"}}
+			store := &mockTripStarter{trip: &store.TripResponse{ID: 1, UserID: 42, VehicleID: "bus-1", Status: "active"}}
 			w := tripRequest(t, handleStartTrip(store, catalog, newTestTracker(t)), "42",
 				StartTripRequest{VehicleID: "bus-1", RouteID: tc.routeID, GtfsTripID: tc.tripID})
 			assert.Equal(t, tc.status, w.Code)
@@ -577,11 +579,11 @@ func fixtureWithTripRenamed(t *testing.T, from, to string) *rider.Index {
 // must not get their reports refused; the vehicle stays in the feed with the
 // ids it started with until the trip ends.
 func TestScheduleSwapMidTrip_ReportsStillAccepted(t *testing.T) {
-	store := newTestStore(t)
-	clearTripTestData(t, store)
-	t.Cleanup(func() { clearTripTestData(t, store) })
+	store := storetest.New(t)
+	storetest.ClearTripTestData(t, store)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, store) })
 
-	userID := setupTripUser(t, store, "Swap Driver", "swap@test.com", "bus-swap", "Bus Swap")
+	userID := storetest.SetupTripUser(t, store, "Swap Driver", "swap@test.com", "bus-swap", "Bus Swap")
 	sub := strconv.FormatInt(userID, 10)
 	var current atomic.Pointer[rider.Index]
 	current.Store(testCatalog(t).index())
@@ -607,8 +609,8 @@ func TestScheduleSwapMidTrip_ReportsStillAccepted(t *testing.T) {
 
 func TestHandleStartTrip_VehicleBusyOrInactive(t *testing.T) {
 	for err, message := range map[error]string{
-		ErrVehicleBusy:     "vehicle already has an active trip",
-		ErrVehicleInactive: "vehicle is inactive",
+		store.ErrVehicleBusy:     "vehicle already has an active trip",
+		store.ErrVehicleInactive: "vehicle is inactive",
 	} {
 		w := tripRequest(t, handleStartTrip(&mockTripStarter{err: err}, nil, newTestTracker(t)), "42", StartTripRequest{VehicleID: "bus-1"})
 		assert.Equal(t, http.StatusConflict, w.Code)
@@ -640,7 +642,7 @@ func TestHandleEndTrip_NotFoundLeavesFeedAlone(t *testing.T) {
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
 
-	handler := handleEndTrip(&mockTripEnder{err: ErrTripNotFound}, tracker)
+	handler := handleEndTrip(&mockTripEnder{err: store.ErrTripNotFound}, tracker)
 	w := tripRequest(t, handler, "42", EndTripRequest{TripID: 1})
 
 	assert.Equal(t, http.StatusNotFound, w.Code)

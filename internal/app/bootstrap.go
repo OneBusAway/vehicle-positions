@@ -7,12 +7,13 @@ import (
 	"log/slog"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // adminBootstrapStore is the narrow store interface bootstrapAdmin needs.
 type adminBootstrapStore interface {
 	CountUsersByRole(ctx context.Context, role string) (int, error)
-	CreateUser(ctx context.Context, name, email, password, role string) (*UserResponse, error)
+	CreateUser(ctx context.Context, name, email, password, role string) (*store.UserResponse, error)
 }
 
 // bootstrapAdmin creates the first admin account from ADMIN_BOOTSTRAP_* env
@@ -40,7 +41,7 @@ func bootstrapAdmin(ctx context.Context, st adminBootstrapStore, email, password
 		// the users.email unique index makes the INSERT the arbiter. The
 		// loser sees a duplicate-email error and must treat it as "already
 		// bootstrapped" rather than fail startup.
-		if errors.Is(err, ErrDuplicateEmail) {
+		if errors.Is(err, store.ErrDuplicateEmail) {
 			slog.Info("admin bootstrap skipped: bootstrap email already exists", "email", email)
 			return nil
 		}

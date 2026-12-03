@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 const (
@@ -141,7 +142,7 @@ func handlePostLocationHistory(st LocationHistorySaver, rl *VehicleRateLimiter) 
 		}
 		saved, err := st.SaveLocationHistory(r.Context(), userID, req.VehicleID, reports)
 		if err != nil {
-			if errors.Is(err, ErrNotAssigned) {
+			if errors.Is(err, store.ErrNotAssigned) {
 				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
 				return
 			}

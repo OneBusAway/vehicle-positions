@@ -23,6 +23,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -275,13 +277,13 @@ func TestAuditAPI_Gates(t *testing.T) {
 // the admin and without it for a viewer, and an admin who made no change has
 // an empty list.
 func TestAuditAPI_ThroughTheServer(t *testing.T) {
-	st := newAuditTestStore(t)
+	st := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
 	admin, err := st.CreateUser(ctx, "Ops", "aud-api-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
 	viewer, err := st.CreateUser(ctx, "Watcher", "aud-api-viewer@example.org", "a-password", model.RoleViewer)
 	require.NoError(t, err)
-	token := func(u *UserResponse) string {
+	token := func(u *store.UserResponse) string {
 		t.Helper()
 		tok, err := generateJWT(&model.User{ID: u.ID, Email: u.Email, Role: u.Role}, testSecret, defaultAccessTokenTTL)
 		require.NoError(t, err)
@@ -339,7 +341,7 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	assert.Nil(t, asViewer.Entries[0].ActorIP)
 	assert.Equal(t, e.ID, asViewer.Entries[0].ID)
 
-	w = send(http.MethodGet, "/api/v1/admin/audit?actor="+idText(viewer.ID), "", token(admin))
+	w = send(http.MethodGet, "/api/v1/admin/audit?actor="+storetest.IDText(viewer.ID), "", token(admin))
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"count":0,"has_more":false,"entries":[]}`, w.Body.String(), "a viewer made no change")
 }

@@ -24,6 +24,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -32,7 +34,7 @@ import (
 // logs from then on.
 type textServer struct {
 	http.Handler
-	store         *Store
+	store         *store.Store
 	admin, driver string
 	driverID      int64
 	logs          *bytes.Buffer
@@ -41,7 +43,7 @@ type textServer struct {
 // newTextServer is not safe for t.Parallel(); it captures the global logger.
 func newTextServer(t *testing.T) *textServer {
 	t.Helper()
-	store := newAuditTestStore(t)
+	store := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
 	session := func(name, email, role string) (string, int64) {
 		user, err := store.CreateUser(ctx, name, email, "a-password", role)
@@ -55,7 +57,7 @@ func newTextServer(t *testing.T) *textServer {
 	s.driver, s.driverID = session("Ana", "aud-ana@example.org", model.RoleDriver)
 	_, err := store.CreateVehicle(ctx, "aud-v", "Label", "")
 	require.NoError(t, err)
-	_, err = store.CreateAssignment(asTestAdmin(), s.driverID, "aud-v")
+	_, err = store.CreateAssignment(storetest.AsTestAdmin(), s.driverID, "aud-v")
 	require.NoError(t, err)
 
 	tracker := tracking.NewTracker(5 * time.Minute)

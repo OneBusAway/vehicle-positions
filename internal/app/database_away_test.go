@@ -12,8 +12,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
-	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,12 +23,12 @@ import (
 
 // newAwayStore is a store whose database is not there: nothing listens on port
 // 1. A pool connects only when it is first asked for something.
-func newAwayStore(t *testing.T) *Store {
+func newAwayStore(t *testing.T) *store.Store {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/db?sslmode=disable&connect_timeout=2")
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return newStoreOn(pool)
+	return store.NewStoreOn(pool)
 }
 
 // TestReport_DatabaseAway: a report while the database is away is answered 503,
@@ -42,7 +42,7 @@ func TestReport_DatabaseAway(t *testing.T) {
 	now := strconv.FormatInt(time.Now().Unix(), 10)
 	live := `{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":` + now + `}`
 	kept := `{"vehicle_id":"bus-1","points":[{"latitude":1,"longitude":2,"timestamp":` + now + `}]}`
-	serve := func(store reportStore, checker TokenChecker, body string) (int, string) {
+	serve := func(store reportStore, checker store.TokenChecker, body string) (int, string) {
 		limiter := NewVehicleRateLimiter()
 		defer limiter.Stop()
 		handler := handlePostLocation(store, tracker, limiter)
@@ -61,7 +61,7 @@ func TestReport_DatabaseAway(t *testing.T) {
 	tests := []struct {
 		name    string
 		store   reportStore
-		checker TokenChecker
+		checker store.TokenChecker
 		body    string
 		code    int
 		message string
@@ -123,7 +123,7 @@ func TestServer_DatabaseAway(t *testing.T) {
 }
 
 // saveAway authorizes every report and saves none, as its database is away.
-type saveAway struct{ *Store }
+type saveAway struct{ *store.Store }
 
 func (saveAway) AuthorizeLocation(context.Context, *model.LocationReport) error { return nil }
 
@@ -136,26 +136,4 @@ func (saveFails) SaveLocation(context.Context, *model.LocationReport) error {
 }
 func (saveFails) SaveLocationHistory(context.Context, int64, string, []*model.LocationReport) (int, error) {
 	return 0, &pgconn.PgError{Code: "23514"}
-}
-
-// TestDatabaseAway_FromPostgres: the errors a real server gives, through the
-// pool, when it ends a connection, gives up on a query, or refuses one.
-func TestDatabaseAway_FromPostgres(t *testing.T) {
-	store := newTestStore(t)
-	ctx := context.Background()
-
-	_, err := store.Pool().Exec(ctx, "SELECT pg_terminate_backend(pg_backend_pid())")
-	require.Error(t, err)
-	assert.True(t, httpx.DatabaseAway(err), "a connection the server ended: %v", err)
-
-	conn := dedicatedConn(t)
-	_, err = conn.Exec(ctx, "SET statement_timeout = '10ms'")
-	require.NoError(t, err)
-	_, err = conn.Exec(ctx, "SELECT pg_sleep(5)")
-	require.Error(t, err)
-	assert.True(t, httpx.DatabaseAway(err), "a query that took too long: %v", err)
-
-	_, err = store.Pool().Exec(ctx, "SELECT 1/0")
-	require.Error(t, err)
-	assert.False(t, httpx.DatabaseAway(err), "a query it refuses: %v", err)
 }

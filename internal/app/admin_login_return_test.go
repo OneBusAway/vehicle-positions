@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -125,7 +126,7 @@ func formNext(body string) (string, bool) {
 }
 
 func TestAdminLoginReturnsToNext(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), store.BcryptCost)
 	require.NoError(t, err)
 	admin := &model.User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: model.RoleAdmin, Active: true}
 	ui := newTestAdminUI(t)

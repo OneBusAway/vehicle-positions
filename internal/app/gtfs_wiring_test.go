@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,20 +51,20 @@ func TestNewGTFSRuntime_StopReturns(t *testing.T) {
 
 // fakeGTFSCache is an in-memory gtfsFeedCache.
 type fakeGTFSCache struct {
-	feed  *CachedGTFSFeed
+	feed  *store.CachedGTFSFeed
 	saves int
 }
 
-func (c *fakeGTFSCache) LoadGTFSFeed(context.Context) (*CachedGTFSFeed, error) {
+func (c *fakeGTFSCache) LoadGTFSFeed(context.Context) (*store.CachedGTFSFeed, error) {
 	if c.feed == nil {
-		return nil, ErrNoCachedGTFSFeed
+		return nil, store.ErrNoCachedGTFSFeed
 	}
 	return c.feed, nil
 }
 
 func (c *fakeGTFSCache) SaveGTFSFeed(_ context.Context, source string, body []byte) error {
 	c.saves++
-	c.feed = &CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}
+	c.feed = &store.CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}
 	return nil
 }
 
@@ -92,7 +93,7 @@ func TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown(t *testing.T) {
 	body, err := os.ReadFile("../rider/testdata/fixture.zip")
 	require.NoError(t, err)
 	cachedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
+	cache := &fakeGTFSCache{feed: &store.CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
 
 	rt, err := newGTFSRuntime(context.Background(), source, time.Hour, defaultScheduleLate, cache)
 	require.NoError(t, err)
@@ -121,7 +122,7 @@ func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
 	defer host.Close()
 	source := host.URL + "/gtfs.zip"
 	cachedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
+	cache := &fakeGTFSCache{feed: &store.CachedGTFSFeed{Source: source, Body: body, FetchedAt: cachedAt}}
 
 	rt, err := newGTFSRuntimeRetrying(context.Background(), source, time.Hour, 5*time.Millisecond, defaultScheduleLate, cache)
 	require.NoError(t, err)
@@ -144,7 +145,7 @@ func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
 func TestNewGTFSRuntime_IgnoresCacheOfAnotherSource(t *testing.T) {
 	body, err := os.ReadFile("../rider/testdata/fixture.zip")
 	require.NoError(t, err)
-	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: "https://old.example/gtfs.zip", Body: body}}
+	cache := &fakeGTFSCache{feed: &store.CachedGTFSFeed{Source: "https://old.example/gtfs.zip", Body: body}}
 
 	_, err = newGTFSRuntime(context.Background(), "does/not/exist.zip", time.Hour, defaultScheduleLate, cache)
 	require.Error(t, err)
@@ -159,7 +160,7 @@ func TestNewGTFSRuntime_IgnoresCacheOfAnotherKey(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	defer down.Close()
 	source := down.URL + "/gtfs.zip?api_key="
-	cache := &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source + "old-secret", Body: body}}
+	cache := &fakeGTFSCache{feed: &store.CachedGTFSFeed{Source: source + "old-secret", Body: body}}
 
 	_, err = newGTFSRuntime(context.Background(), source+"new-secret", time.Hour, defaultScheduleLate, cache)
 	require.Error(t, err)
@@ -236,7 +237,7 @@ func TestNewGTFSRuntime_IndexFollowsScheduleLate(t *testing.T) {
 				source, cache := "../rider/testdata/fixture.zip", gtfsFeedCache(nil)
 				if from == "cached" {
 					source = down.URL + "/gtfs.zip"
-					cache = &fakeGTFSCache{feed: &CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}}
+					cache = &fakeGTFSCache{feed: &store.CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}}
 				}
 				rt, err := newGTFSRuntime(context.Background(), source, time.Hour, tc.late, cache)
 				require.NoError(t, err)

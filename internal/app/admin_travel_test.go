@@ -13,6 +13,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -63,12 +64,12 @@ func rowLinkingTo(t *testing.T, page, path string) string {
 func TestTravel_ARowAndItsPageMarkTheSameThing(t *testing.T) {
 	ui := newTestAdminUI(t)
 	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		VehicleResponse{ID: "bus-1", Label: "Bus <One>", Active: true},
-		VehicleResponse{ID: "bus-2", Label: "Bus Two", Active: true},
+		store.VehicleResponse{ID: "bus-1", Label: "Bus <One>", Active: true},
+		store.VehicleResponse{ID: "bus-2", Label: "Bus Two", Active: true},
 	))
 	wireFakeUserStore(ui, newFakeUserStore(
-		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
-		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
+		store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
+		store.UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
 	), newFakeAssignmentStore())
 	reporter, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)

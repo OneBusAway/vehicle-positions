@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -43,7 +44,7 @@ func init() {
 	// Generate a valid hash at startup using the central cost.
 	// This ensures our timing side-channel prevention always matches the real hashing time.
 	var err error
-	dummyHash, err = bcrypt.GenerateFromPassword([]byte("dummy"), bcryptCost)
+	dummyHash, err = bcrypt.GenerateFromPassword([]byte("dummy"), store.BcryptCost)
 	if err != nil {
 		panic("failed to generate dummy hash at startup: " + err.Error())
 	}
@@ -107,7 +108,7 @@ func recordLastSeen(ctx context.Context, recorder UserSeenRecorder, userID int64
 // ones for it without waiting for a write, so a wrong password for such an
 // account answers as fast as one for an unknown email. When present, the
 // rate-limit check runs before the store is touched.
-func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failures FailedSignInNoter, secret []byte, ttls tokenTTLs, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
+func handleLogin(fetcher UserFetcher, refreshTokens store.RefreshTokenCreator, failures FailedSignInNoter, secret []byte, ttls tokenTTLs, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 
@@ -129,7 +130,7 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 
 		user, err := fetcher.GetUserByEmail(r.Context(), req.Email)
 		if err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+			if errors.Is(err, store.ErrUserNotFound) {
 				_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password)) // timing side-channel prevention
 				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
 				return
@@ -170,7 +171,7 @@ func handleLogin(fetcher UserFetcher, refreshTokens RefreshTokenCreator, failure
 		// the audit log fails here too: the two are one transaction.
 		ctx := audit.WithSessionActor(r, user, audit.AuditViaAPI, trustProxy)
 		refreshToken, signedInAt, err := issueRefreshToken(ctx, refreshTokens, user, ttls.refresh)
-		if errors.Is(err, ErrAccountChangedMeanwhile) {
+		if errors.Is(err, store.ErrAccountChangedMeanwhile) {
 			// The password is no longer the account's, or the account is gone or
 			// deactivated: the answer to a login that came a moment later.
 			failures.NoteFailedSignIn(user, httpx.ClientIP(r, trustProxy), audit.AuditViaAPI)
@@ -380,7 +381,7 @@ func parseSessionToken(tokenString string, secret []byte) (jwt.MapClaims, error)
 // function stays pure; both token paths (the API's Authorization header and
 // the admin UI's vp_session cookie) must call it, and
 // TestAdminCookiePath_RejectsRevokedToken pins that they do.
-func checkRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChecker) (bool, error) {
+func checkRevoked(ctx context.Context, claims jwt.MapClaims, checker store.TokenChecker) (bool, error) {
 	revoked, err := checkJTIRevoked(ctx, claims, checker)
 	if err != nil || revoked {
 		return revoked, err
@@ -410,7 +411,7 @@ func checkRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChecke
 // checkJTIRevoked reports whether the token's jti is on the revocation list.
 // Every staff token this server issues carries a jti, so a staff token
 // without one could never be revoked and is rejected as if it had been.
-func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChecker) (bool, error) {
+func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker store.TokenChecker) (bool, error) {
 	jti, _ := claims["jti"].(string)
 	if jti != "" {
 		return checker.IsTokenRevoked(ctx, jti)
@@ -431,13 +432,13 @@ func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker TokenChe
 // here, so the role is checked at the door rather than at each handler.
 // checker is consulted for every validated token so a logged-out one is
 // rejected for the rest of its lifetime.
-func requireAuth(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
+func requireAuth(secret []byte, checker store.TokenChecker) func(http.Handler) http.Handler {
 	return requireRoles(secret, checker, true, false, model.StaffRoles()...)
 }
 
 // requireDriverAPI is requireAuth for the driver app's own routes, which a
 // viewer is refused with the 403 a rider token gets.
-func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
+func requireDriverAPI(secret []byte, checker store.TokenChecker) func(http.Handler) http.Handler {
 	return requireRoles(secret, checker, true, false, model.DriverAPIRoles()...)
 }
 
@@ -445,7 +446,7 @@ func requireDriverAPI(secret []byte, checker TokenChecker) func(http.Handler) ht
 // come in by. While the database is away it answers them as their handlers do,
 // so that the apps keep them (httpx.WriteReportFailure). Any other route's 503 would
 // mean something else to the apps: the schedule's says the server has none.
-func requireDriverReports(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
+func requireDriverReports(secret []byte, checker store.TokenChecker) func(http.Handler) http.Handler {
 	return requireRoles(secret, checker, true, true, model.DriverAPIRoles()...)
 }
 
@@ -456,7 +457,7 @@ func requireDriverReports(secret []byte, checker TokenChecker) func(http.Handler
 // header never falls back, and a client that has no browser session — the
 // rider API — never accepts a cookie at all. reports is set for the routes
 // reports come in by (requireDriverReports).
-func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool, roles ...string) func(http.Handler) http.Handler {
+func requireRoles(secret []byte, checker store.TokenChecker, allowCookie, reports bool, roles ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
@@ -537,7 +538,7 @@ func requireRoles(secret []byte, checker TokenChecker, allowCookie, reports bool
 //
 // An admin's or a viewer's logout is recorded in the audit log with the
 // revocation, against the address trustProxy says it came from.
-func handleLogout(revoker TokenRevoker, refreshTokens RefreshTokenDeleter, trustProxy bool) http.HandlerFunc {
+func handleLogout(revoker store.TokenRevoker, refreshTokens store.RefreshTokenDeleter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
 		if !ok {

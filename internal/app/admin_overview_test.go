@@ -20,6 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -119,7 +120,7 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 		now:      now,
 		ix:       ix,
 		vehicles: 14,
-		trips: map[string]ActiveTripInfo{
+		trips: map[string]store.ActiveTripInfo{
 			"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1"},
 			"bus-2": {TripID: 7, RouteID: "R1", GtfsTripID: "T1"},
 			"van-9": {TripID: 9, RouteID: "X9"},
@@ -292,9 +293,9 @@ func TestNewOverviewView_NoSchedule(t *testing.T) {
 // TestNewOverviewView_ManyVehicles: past overviewMaxUnits the first tile
 // draws the two counts in proportion, not a mark for each vehicle.
 func TestNewOverviewView_ManyVehicles(t *testing.T) {
-	in := overviewInput{now: reportingtest.ReportFixtureNow, trips: map[string]ActiveTripInfo{}}
+	in := overviewInput{now: reportingtest.ReportFixtureNow, trips: map[string]store.ActiveTripInfo{}}
 	for i := 0; i <= overviewMaxUnits; i++ {
-		in.trips["bus-"+string(rune('a'+i))] = ActiveTripInfo{RouteID: "R1"}
+		in.trips["bus-"+string(rune('a'+i))] = store.ActiveTripInfo{RouteID: "R1"}
 	}
 
 	assert.Empty(t, newOverviewView(in).Units)
@@ -455,7 +456,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = r
 	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, reportertest.Settings.MaxShapeDistance))
-	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
+	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
 	ui.tracker.MarkTripStarted("bus-1")

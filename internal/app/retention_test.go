@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -102,7 +103,7 @@ func (f *fakeLocationPruneStore) firstCall(t *testing.T) pruneCall {
 // batch loop in pruneAll can be asserted exactly with no ticker firing extra
 // passes underneath the assertions. done starts closed because there is no
 // goroutine for Stop to wait on.
-func newUnstartedPruner(store LocationPruneStore, retention time.Duration, batchSize int32) *LocationPruner {
+func newUnstartedPruner(store store.LocationPruneStore, retention time.Duration, batchSize int32) *LocationPruner {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	close(done)

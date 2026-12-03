@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -78,13 +79,13 @@ func handlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *V
 		authorizedAt := time.Now()
 		if err := st.AuthorizeLocation(r.Context(), &loc); err != nil {
 			switch {
-			case errors.Is(err, ErrNotAssigned):
+			case errors.Is(err, store.ErrNotAssigned):
 				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
-			case errors.Is(err, ErrVehicleInactive):
+			case errors.Is(err, store.ErrVehicleInactive):
 				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "vehicle is inactive"})
-			case errors.Is(err, ErrNoActiveTrip):
+			case errors.Is(err, store.ErrNoActiveTrip):
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "driver has no active trip on this vehicle"})
-			case errors.Is(err, ErrTripMismatch):
+			case errors.Is(err, store.ErrTripMismatch):
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "trip_id or route_id does not match the driver's active trip"})
 			default:
 				slog.Error("failed to authorize location", "vehicle_id", loc.VehicleID, "error", err)

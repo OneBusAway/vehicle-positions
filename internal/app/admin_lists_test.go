@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -82,14 +83,14 @@ func TestVehiclesPage_HeadlineAndLastReport(t *testing.T) {
 	now := time.Now()
 	ui := newTestAdminUI(t)
 	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		VehicleResponse{ID: "bus-live", Label: "Live bus", Active: true},
-		VehicleResponse{ID: "bus-quiet", Label: "Quiet bus", Active: true},
-		VehicleResponse{ID: "bus-waiting", Label: "Waiting bus", Active: true},
-		VehicleResponse{ID: "bus-off", Label: "Parked bus", Active: true},
+		store.VehicleResponse{ID: "bus-live", Label: "Live bus", Active: true},
+		store.VehicleResponse{ID: "bus-quiet", Label: "Quiet bus", Active: true},
+		store.VehicleResponse{ID: "bus-waiting", Label: "Waiting bus", Active: true},
+		store.VehicleResponse{ID: "bus-off", Label: "Parked bus", Active: true},
 	))
 	ui.stats = &fakeAdminStats{vehicles: 4}
 	ui.alerts = twoAlerts(now)
-	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{
+	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{
 		"bus-live":    {DriverName: "Amina"},
 		"bus-quiet":   {DriverName: "Achieng"},
 		"bus-waiting": {DriverName: "Baraka"},
@@ -144,7 +145,7 @@ func TestVehiclesPage_EmptyStates(t *testing.T) {
 // a title and inside the confirm dialog's sentence, each escaped.
 func TestVehiclesPage_EscapesWhatWasTyped(t *testing.T) {
 	ui := newTestAdminUI(t)
-	wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: `<img src=x onerror="alert(1)">`, AgencyTag: `"><script>x</script>`, Active: true}))
+	wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: `<img src=x onerror="alert(1)">`, AgencyTag: `"><script>x</script>`, Active: true}))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -182,8 +183,8 @@ func TestVehicleForm_MarksTheFieldThatFailed(t *testing.T) {
 func TestVehicleEditPage_Actions(t *testing.T) {
 	ui := newTestAdminUI(t)
 	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true},
-		VehicleResponse{ID: "bus-2", Label: "", Active: false},
+		store.VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true},
+		store.VehicleResponse{ID: "bus-2", Label: "", Active: false},
 	))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -205,8 +206,8 @@ func TestVehicleEditPage_Actions(t *testing.T) {
 func TestUsersPage_HeadlineAndRows(t *testing.T) {
 	ui := newTestAdminUI(t)
 	users := newFakeUserStore(
-		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
-		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
+		store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
+		store.UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
 	)
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.stats = &fakeAdminStats{drivers: 11, admins: 1}
@@ -242,7 +243,7 @@ func TestUsersPage_NothingMatches(t *testing.T) {
 
 func TestUserForm_MarksTheFieldThatFailed(t *testing.T) {
 	ui := newTestAdminUI(t)
-	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
+	wireFakeUserStore(ui, newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 	ui.stats = &fakeAdminStats{admins: 1}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -290,9 +291,9 @@ func TestUserForm_MarksTheFieldThatFailed(t *testing.T) {
 func TestUserEditPage_Actions(t *testing.T) {
 	ui := newTestAdminUI(t)
 	wireFakeUserStore(ui, newFakeUserStore(
-		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
-		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
-		UserResponse{ID: 3, Name: "Gone Driver", Email: "gone@test.com", Role: model.RoleDriver, Active: false},
+		store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: model.RoleAdmin, Active: true},
+		store.UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true},
+		store.UserResponse{ID: 3, Name: "Gone Driver", Email: "gone@test.com", Role: model.RoleDriver, Active: false},
 	), newFakeAssignmentStore())
 	wireFakeVehicleStore(ui, newFakeVehicleStore())
 	mux := http.NewServeMux()
@@ -324,7 +325,7 @@ func TestUserEditPage_Actions(t *testing.T) {
 // does not hold is not called deactivated: its state is not known.
 func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: model.RoleDriver, Active: true})
 	assignments := newFakeAssignmentStore()
 	for _, id := range []string{"bus-6", "bus-7", "bus-8"} {
 		_, err := assignments.CreateAssignment(context.Background(), 2, id)
@@ -332,8 +333,8 @@ func TestUserEditPage_DeactivatedAssignedVehicle(t *testing.T) {
 	}
 	wireFakeUserStore(ui, users, assignments)
 	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		VehicleResponse{ID: "bus-6", Label: "Bus Six", Active: true},
-		VehicleResponse{ID: "bus-7", Label: "Bus Seven", Active: false},
+		store.VehicleResponse{ID: "bus-6", Label: "Bus Six", Active: true},
+		store.VehicleResponse{ID: "bus-7", Label: "Bus Seven", Active: false},
 	))
 
 	// The fake store gives the assignments in no set order.

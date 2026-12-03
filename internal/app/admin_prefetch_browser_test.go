@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,10 +20,10 @@ import (
 type changingFleet struct {
 	noopStore
 	mu  sync.Mutex
-	all []VehicleResponse
+	all []store.VehicleResponse
 }
 
-func (s *changingFleet) GetVehicle(_ context.Context, id string) (*VehicleResponse, error) {
+func (s *changingFleet) GetVehicle(_ context.Context, id string) (*store.VehicleResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, v := range s.all {
@@ -55,10 +56,10 @@ func (s *changingFleet) SetVehicleActive(_ context.Context, id string, active bo
 	return nil
 }
 
-func (s *changingFleet) ListVehiclesPage(_ context.Context, f VehicleFilter) ([]VehicleResponse, error) {
+func (s *changingFleet) ListVehiclesPage(_ context.Context, f store.VehicleFilter) ([]store.VehicleResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]VehicleResponse, 0, len(s.all))
+	out := make([]store.VehicleResponse, 0, len(s.all))
 	for _, v := range s.all {
 		if v.Active || f.IncludeInactive {
 			out = append(out, v)
@@ -122,7 +123,7 @@ func TestShell_AChangeEndsOnAFreshList(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b := b.in(t)
-			fleet := &changingFleet{all: []VehicleResponse{{ID: "v-1", Label: "Old label", Active: true}}}
+			fleet := &changingFleet{all: []store.VehicleResponse{{ID: "v-1", Label: "Old label", Active: true}}}
 			ui := newTestAdminUI(t)
 			ui.vehicles, ui.vehicleEditor, ui.vehiclePager = fleet, fleet, fleet
 			requests := &pageRequests{}

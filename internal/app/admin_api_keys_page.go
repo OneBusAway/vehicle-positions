@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // apiKeyRow is a single row in the API keys table. There is no key column:
@@ -178,7 +179,7 @@ func (ui *adminUI) apiKeyDeactivate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := ui.apiKeys.DeactivateAPIKey(r.Context(), id); err != nil {
-		if errors.Is(err, ErrAPIKeyNotFound) {
+		if errors.Is(err, store.ErrAPIKeyNotFound) {
 			http.NotFound(w, r)
 			return
 		}

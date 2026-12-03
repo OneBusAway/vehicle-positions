@@ -28,6 +28,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -43,7 +44,7 @@ type fakeUserFetcher struct {
 func (f *fakeUserFetcher) GetUserByEmail(_ context.Context, email string) (*model.User, error) {
 	u, ok := f.users[email]
 	if !ok {
-		return nil, ErrUserNotFound
+		return nil, store.ErrUserNotFound
 	}
 	return u, nil
 }
@@ -122,7 +123,7 @@ func TestAdminLoginPageRenders(t *testing.T) {
 }
 
 func TestAdminLoginFlow(t *testing.T) {
-	hash, _ := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
+	hash, _ := bcrypt.GenerateFromPassword([]byte("password123"), store.BcryptCost)
 	admin := &model.User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: "admin", Active: true}
 	driver := &model.User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: "driver", Active: true}
 	ui := newTestAdminUI(t)
@@ -438,7 +439,7 @@ func TestAdminLoginPageRedirectsWhenAlreadyAuthenticated(t *testing.T) {
 // signed in. Each opens the live map, or the welcome while the server has no
 // vehicle or no driver yet.
 func TestAdminLandsOnMapOrWelcome(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), store.BcryptCost)
 	require.NoError(t, err)
 	admin := &model.User{ID: 1, Email: "boss@test.com", PasswordHash: string(hash), Role: model.RoleAdmin, Active: true}
 	ways := map[string]func(t *testing.T) *http.Request{
@@ -554,15 +555,15 @@ func (erroringAdminStats) CountActiveTrips(_ context.Context) (int, error) {
 // (CreateVehicle), covering everything the vehicle pages need without a
 // database.
 type fakeVehicleStore struct {
-	vehicles map[string]*VehicleResponse
+	vehicles map[string]*store.VehicleResponse
 
 	// Recorded by ListVehiclesPage so the page tests can assert which filter
 	// the handler built from the query string.
-	gotFilter VehicleFilter
+	gotFilter store.VehicleFilter
 }
 
-func newFakeVehicleStore(vehicles ...VehicleResponse) *fakeVehicleStore {
-	m := make(map[string]*VehicleResponse, len(vehicles))
+func newFakeVehicleStore(vehicles ...store.VehicleResponse) *fakeVehicleStore {
+	m := make(map[string]*store.VehicleResponse, len(vehicles))
 	for i := range vehicles {
 		v := vehicles[i]
 		m[v.ID] = &v
@@ -570,8 +571,8 @@ func newFakeVehicleStore(vehicles ...VehicleResponse) *fakeVehicleStore {
 	return &fakeVehicleStore{vehicles: m}
 }
 
-func (f *fakeVehicleStore) ListVehicles(_ context.Context) ([]VehicleResponse, error) {
-	out := make([]VehicleResponse, 0, len(f.vehicles))
+func (f *fakeVehicleStore) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
+	out := make([]store.VehicleResponse, 0, len(f.vehicles))
 	for _, v := range f.vehicles {
 		out = append(out, *v)
 	}
@@ -582,7 +583,7 @@ func (f *fakeVehicleStore) ListVehicles(_ context.Context) ([]VehicleResponse, e
 // orders by created_at DESC with an id tiebreaker. Only the totality of the
 // order matters to the page handler. Q and AgencyTag are recorded rather
 // than applied — matching them is the store's job, tested against Postgres.
-func (f *fakeVehicleStore) ListVehiclesPage(_ context.Context, filter VehicleFilter) ([]VehicleResponse, error) {
+func (f *fakeVehicleStore) ListVehiclesPage(_ context.Context, filter store.VehicleFilter) ([]store.VehicleResponse, error) {
 	f.gotFilter = filter
 
 	ids := make([]string, 0, len(f.vehicles))
@@ -591,7 +592,7 @@ func (f *fakeVehicleStore) ListVehiclesPage(_ context.Context, filter VehicleFil
 	}
 	sort.Strings(ids)
 
-	all := make([]VehicleResponse, 0, len(ids))
+	all := make([]store.VehicleResponse, 0, len(ids))
 	for _, id := range ids {
 		v := f.vehicles[id]
 		if !filter.IncludeInactive && !v.Active {
@@ -602,7 +603,7 @@ func (f *fakeVehicleStore) ListVehiclesPage(_ context.Context, filter VehicleFil
 	return pageSlice(all, filter.Limit, filter.Offset), nil
 }
 
-func (f *fakeVehicleStore) GetVehicle(_ context.Context, id string) (*VehicleResponse, error) {
+func (f *fakeVehicleStore) GetVehicle(_ context.Context, id string) (*store.VehicleResponse, error) {
 	v, ok := f.vehicles[id]
 	if !ok {
 		return nil, pgx.ErrNoRows
@@ -611,8 +612,8 @@ func (f *fakeVehicleStore) GetVehicle(_ context.Context, id string) (*VehicleRes
 	return &cp, nil
 }
 
-func (f *fakeVehicleStore) UpsertVehicle(_ context.Context, id, label, agencyTag string) (*VehicleResponse, error) {
-	v := &VehicleResponse{ID: id, Label: label, AgencyTag: agencyTag, Active: true}
+func (f *fakeVehicleStore) UpsertVehicle(_ context.Context, id, label, agencyTag string) (*store.VehicleResponse, error) {
+	v := &store.VehicleResponse{ID: id, Label: label, AgencyTag: agencyTag, Active: true}
 	f.vehicles[id] = v
 	cp := *v
 	return &cp, nil
@@ -652,7 +653,7 @@ func (f *fakeVehicleStore) CreateVehicle(_ context.Context, id, label, agencyTag
 	if _, ok := f.vehicles[id]; ok {
 		return false, nil
 	}
-	f.vehicles[id] = &VehicleResponse{ID: id, Label: label, AgencyTag: agencyTag, Active: true}
+	f.vehicles[id] = &store.VehicleResponse{ID: id, Label: label, AgencyTag: agencyTag, Active: true}
 	return true, nil
 }
 
@@ -670,7 +671,7 @@ func wireFakeVehicleStore(ui *adminUI, f *fakeVehicleStore) {
 // is gone.
 func TestVehiclesPageListsRealVehicles(t *testing.T) {
 	ui := newTestAdminUI(t)
-	wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Bus One", AgencyTag: "metro", Active: true}))
+	wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Bus One", AgencyTag: "metro", Active: true}))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -691,8 +692,8 @@ func TestVehiclesPageListsRealVehicles(t *testing.T) {
 func TestVehiclesPageInactiveFilter(t *testing.T) {
 	ui := newTestAdminUI(t)
 	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		VehicleResponse{ID: "active-1", Label: "Active Bus", Active: true},
-		VehicleResponse{ID: "inactive-1", Label: "Retired Bus", Active: false},
+		store.VehicleResponse{ID: "active-1", Label: "Active Bus", Active: true},
+		store.VehicleResponse{ID: "inactive-1", Label: "Retired Bus", Active: false},
 	))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -741,10 +742,10 @@ func requestAdminPage(t *testing.T, mux *http.ServeMux, path string) *httptest.R
 
 // seedVehicles builds n active vehicles with zero-padded ids so a label like
 // "Bus 050" can't be a substring of another row's label.
-func seedVehicles(n int) []VehicleResponse {
-	vehicles := make([]VehicleResponse, 0, n)
+func seedVehicles(n int) []store.VehicleResponse {
+	vehicles := make([]store.VehicleResponse, 0, n)
 	for i := 1; i <= n; i++ {
-		vehicles = append(vehicles, VehicleResponse{
+		vehicles = append(vehicles, store.VehicleResponse{
 			ID:     fmt.Sprintf("bus-%03d", i),
 			Label:  fmt.Sprintf("Bus %03d", i),
 			Active: true,
@@ -801,7 +802,7 @@ func TestVehiclesPageInvalidPageFallsBack(t *testing.T) {
 // still applies on a later page.
 func TestVehiclesPageInactiveFilterSurvivesPaging(t *testing.T) {
 	vehicles := seedVehicles(adminPageSize + 5)
-	vehicles = append(vehicles, VehicleResponse{ID: "bus-900", Label: "Retired Bus", Active: false})
+	vehicles = append(vehicles, store.VehicleResponse{ID: "bus-900", Label: "Retired Bus", Active: false})
 
 	ui := newTestAdminUI(t)
 	wireFakeVehicleStore(ui, newFakeVehicleStore(vehicles...))
@@ -868,7 +869,7 @@ func TestVehicleCreate(t *testing.T) {
 
 	t.Run("duplicate id re-renders 422", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Existing", Active: true}))
+		wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Existing", Active: true}))
 		mux := http.NewServeMux()
 		registerAdminUI(mux, ui)
 
@@ -883,7 +884,7 @@ func TestVehicleCreate(t *testing.T) {
 func TestVehicleEditPage(t *testing.T) {
 	t.Run("known id renders form with values", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Bus One", AgencyTag: "metro", Active: true}))
+		wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Bus One", AgencyTag: "metro", Active: true}))
 		mux := http.NewServeMux()
 		registerAdminUI(mux, ui)
 
@@ -913,7 +914,7 @@ func TestVehicleEditPage(t *testing.T) {
 // redirects with a flash.
 func TestVehicleUpdate(t *testing.T) {
 	ui := newTestAdminUI(t)
-	fake := newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Old Label", AgencyTag: "old-tag", Active: true})
+	fake := newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Old Label", AgencyTag: "old-tag", Active: true})
 	wireFakeVehicleStore(ui, fake)
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -935,7 +936,7 @@ func TestVehicleUpdate(t *testing.T) {
 // the correct flash and flip the active flag.
 func TestVehicleDeactivateActivate(t *testing.T) {
 	ui := newTestAdminUI(t)
-	fake := newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true})
+	fake := newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true})
 	wireFakeVehicleStore(ui, fake)
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -979,7 +980,7 @@ func TestVehicleDeactivateActivate(t *testing.T) {
 // (UserLister/Getter/Creator/Updater/Activator/UserPasswordUpdater), covering
 // everything the user pages need without a database.
 type fakeUserStore struct {
-	users           map[int64]*UserResponse
+	users           map[int64]*store.UserResponse
 	nextID          int64
 	passwordUpdates map[int64]string
 
@@ -989,11 +990,11 @@ type fakeUserStore struct {
 
 	// Recorded by ListUsersPage so the page tests can assert which filter
 	// the handler built from the query string.
-	gotFilter UserFilter
+	gotFilter store.UserFilter
 }
 
-func newFakeUserStore(users ...UserResponse) *fakeUserStore {
-	m := make(map[int64]*UserResponse, len(users))
+func newFakeUserStore(users ...store.UserResponse) *fakeUserStore {
+	m := make(map[int64]*store.UserResponse, len(users))
 	var maxID int64
 	for i := range users {
 		u := users[i]
@@ -1005,8 +1006,8 @@ func newFakeUserStore(users ...UserResponse) *fakeUserStore {
 	return &fakeUserStore{users: m, nextID: maxID + 1, passwordUpdates: map[int64]string{}}
 }
 
-func (f *fakeUserStore) ListUsers(_ context.Context) ([]UserResponse, error) {
-	out := make([]UserResponse, 0, len(f.users))
+func (f *fakeUserStore) ListUsers(_ context.Context) ([]store.UserResponse, error) {
+	out := make([]store.UserResponse, 0, len(f.users))
 	for _, u := range f.users {
 		out = append(out, *u)
 	}
@@ -1017,7 +1018,7 @@ func (f *fakeUserStore) ListUsers(_ context.Context) ([]UserResponse, error) {
 // orders by created_at DESC with an id tiebreaker. Role, Q and ActiveOnly
 // are recorded rather than applied — matching them is the store's job,
 // tested against Postgres.
-func (f *fakeUserStore) ListUsersPage(_ context.Context, filter UserFilter) ([]UserResponse, error) {
+func (f *fakeUserStore) ListUsersPage(_ context.Context, filter store.UserFilter) ([]store.UserResponse, error) {
 	f.gotFilter = filter
 
 	ids := make([]int64, 0, len(f.users))
@@ -1026,44 +1027,44 @@ func (f *fakeUserStore) ListUsersPage(_ context.Context, filter UserFilter) ([]U
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 
-	all := make([]UserResponse, 0, len(ids))
+	all := make([]store.UserResponse, 0, len(ids))
 	for _, id := range ids {
 		all = append(all, *f.users[id])
 	}
 	return pageSlice(all, filter.Limit, filter.Offset), nil
 }
 
-func (f *fakeUserStore) GetUser(_ context.Context, id int64) (*UserResponse, error) {
+func (f *fakeUserStore) GetUser(_ context.Context, id int64) (*store.UserResponse, error) {
 	u, ok := f.users[id]
 	if !ok {
-		return nil, ErrUserNotFound
+		return nil, store.ErrUserNotFound
 	}
 	cp := *u
 	return &cp, nil
 }
 
-func (f *fakeUserStore) CreateUser(_ context.Context, name, email, _, role string) (*UserResponse, error) {
+func (f *fakeUserStore) CreateUser(_ context.Context, name, email, _, role string) (*store.UserResponse, error) {
 	for _, u := range f.users {
 		if u.Email == email {
-			return nil, ErrDuplicateEmail
+			return nil, store.ErrDuplicateEmail
 		}
 	}
 	id := f.nextID
 	f.nextID++
-	u := &UserResponse{ID: id, Name: name, Email: email, Role: role, Active: true}
+	u := &store.UserResponse{ID: id, Name: name, Email: email, Role: role, Active: true}
 	f.users[id] = u
 	cp := *u
 	return &cp, nil
 }
 
-func (f *fakeUserStore) UpdateUser(_ context.Context, id int64, name, email, role string) (*UserResponse, error) {
+func (f *fakeUserStore) UpdateUser(_ context.Context, id int64, name, email, role string) (*store.UserResponse, error) {
 	u, ok := f.users[id]
 	if !ok {
-		return nil, ErrUserNotFound
+		return nil, store.ErrUserNotFound
 	}
 	for otherID, other := range f.users {
 		if otherID != id && other.Email == email {
-			return nil, ErrDuplicateEmail
+			return nil, store.ErrDuplicateEmail
 		}
 	}
 	u.Name = name
@@ -1079,7 +1080,7 @@ func (f *fakeUserStore) SetUserActiveAndRevokeSessions(_ context.Context, id int
 	}
 	u, ok := f.users[id]
 	if !ok {
-		return ErrUserNotFound
+		return store.ErrUserNotFound
 	}
 	u.Active = active
 	return nil
@@ -1090,7 +1091,7 @@ func (f *fakeUserStore) SetUserPasswordAndRevokeSessions(_ context.Context, id i
 		return f.revokeErr
 	}
 	if _, ok := f.users[id]; !ok {
-		return ErrUserNotFound
+		return store.ErrUserNotFound
 	}
 	f.passwordUpdates[id] = password
 	return nil
@@ -1132,21 +1133,21 @@ func newFakeAssignmentStore() *fakeAssignmentStore {
 // store's unique-violation mapping), and a vehicleID or userID marked missing
 // reports ErrVehicleNotFoundFK or ErrUserNotFoundFK (the real store's
 // FK-violation mapping).
-func (f *fakeAssignmentStore) CreateAssignment(_ context.Context, userID int64, vehicleID string) (*AssignmentResponse, error) {
+func (f *fakeAssignmentStore) CreateAssignment(_ context.Context, userID int64, vehicleID string) (*store.AssignmentResponse, error) {
 	if f.missingVehicle[vehicleID] {
-		return nil, ErrVehicleNotFoundFK
+		return nil, store.ErrVehicleNotFoundFK
 	}
 	if f.missingUser[userID] {
-		return nil, ErrUserNotFoundFK
+		return nil, store.ErrUserNotFoundFK
 	}
 	if f.byUser[userID] == nil {
 		f.byUser[userID] = map[string]bool{}
 	}
 	if f.byUser[userID][vehicleID] {
-		return nil, ErrAssignmentExists
+		return nil, store.ErrAssignmentExists
 	}
 	f.byUser[userID][vehicleID] = true
-	return &AssignmentResponse{UserID: userID, VehicleID: vehicleID}, nil
+	return &store.AssignmentResponse{UserID: userID, VehicleID: vehicleID}, nil
 }
 
 func (f *fakeAssignmentStore) DeleteAssignment(_ context.Context, userID int64, vehicleID string) error {
@@ -1154,17 +1155,17 @@ func (f *fakeAssignmentStore) DeleteAssignment(_ context.Context, userID int64, 
 		return f.deleteErr
 	}
 	if f.byUser[userID] == nil || !f.byUser[userID][vehicleID] {
-		return ErrAssignmentNotFound
+		return store.ErrAssignmentNotFound
 	}
 	delete(f.byUser[userID], vehicleID)
 	return nil
 }
 
-func (f *fakeAssignmentStore) ListAssignmentsByUser(_ context.Context, userID int64) ([]AssignmentResponse, error) {
+func (f *fakeAssignmentStore) ListAssignmentsByUser(_ context.Context, userID int64) ([]store.AssignmentResponse, error) {
 	f.listCalls++
-	out := make([]AssignmentResponse, 0)
+	out := make([]store.AssignmentResponse, 0)
 	for vID := range f.byUser[userID] {
-		out = append(out, AssignmentResponse{UserID: userID, VehicleID: vID})
+		out = append(out, store.AssignmentResponse{UserID: userID, VehicleID: vID})
 	}
 	return out, nil
 }
@@ -1180,10 +1181,10 @@ func wireFakeUserStore(ui *adminUI, u *fakeUserStore, a *fakeAssignmentStore) {
 
 // seedUsers builds n active drivers with zero-padded names so a name like
 // "Driver 050" can't be a substring of another row's name.
-func seedUsers(n int) []UserResponse {
-	users := make([]UserResponse, 0, n)
+func seedUsers(n int) []store.UserResponse {
+	users := make([]store.UserResponse, 0, n)
 	for i := 1; i <= n; i++ {
-		users = append(users, UserResponse{
+		users = append(users, store.UserResponse{
 			ID:     int64(i),
 			Name:   fmt.Sprintf("Driver %03d", i),
 			Email:  fmt.Sprintf("driver-%03d@test.com", i),
@@ -1259,8 +1260,8 @@ func TestUsersPage_AssignmentQueriesBoundedByPageSize(t *testing.T) {
 func TestUsersPageListsRealData(t *testing.T) {
 	ui := newTestAdminUI(t)
 	users := newFakeUserStore(
-		UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true},
-		UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: "driver", Active: false},
+		store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true},
+		store.UserResponse{ID: 2, Name: "Dana Driver", Email: "dana@test.com", Role: "driver", Active: false},
 	)
 	assignments := newFakeAssignmentStore()
 	_, err := assignments.CreateAssignment(context.Background(), 2, "bus-1")
@@ -1339,7 +1340,7 @@ func TestUserCreate(t *testing.T) {
 
 	t.Run("duplicate email 422s", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 1, Name: "Existing", Email: "dupe@test.com", Role: "driver", Active: true}), newFakeAssignmentStore())
+		wireFakeUserStore(ui, newFakeUserStore(store.UserResponse{ID: 1, Name: "Existing", Email: "dupe@test.com", Role: "driver", Active: true}), newFakeAssignmentStore())
 		mux := http.NewServeMux()
 		registerAdminUI(mux, ui)
 
@@ -1373,15 +1374,15 @@ func TestUserCreate(t *testing.T) {
 func TestUserEditPage(t *testing.T) {
 	t.Run("known id renders form with values and assignments", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 		assignments := newFakeAssignmentStore()
 		_, err := assignments.CreateAssignment(context.Background(), 1, "bus-1")
 		require.NoError(t, err)
 		wireFakeUserStore(ui, users, assignments)
 		wireFakeVehicleStore(ui, newFakeVehicleStore(
-			VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true},
-			VehicleResponse{ID: "bus-2", Label: "Bus Two", Active: true},
-			VehicleResponse{ID: "bus-3", Label: "Retired Bus", Active: false},
+			store.VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true},
+			store.VehicleResponse{ID: "bus-2", Label: "Bus Two", Active: true},
+			store.VehicleResponse{ID: "bus-3", Label: "Retired Bus", Active: false},
 		))
 		mux := http.NewServeMux()
 		registerAdminUI(mux, ui)
@@ -1427,7 +1428,7 @@ func TestUserUpdate(t *testing.T) {
 
 	t.Run("updates name/email/role without touching password", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		users := newFakeUserStore(UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
 		wireFakeUserStore(ui, users, newFakeAssignmentStore())
 		wireFakeVehicleStore(ui, newFakeVehicleStore())
 		mux := http.NewServeMux()
@@ -1445,7 +1446,7 @@ func TestUserUpdate(t *testing.T) {
 
 	t.Run("non-empty password also resets the password and revokes sessions", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		users := newFakeUserStore(UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
 		wireFakeUserStore(ui, users, newFakeAssignmentStore())
 		wireFakeVehicleStore(ui, newFakeVehicleStore())
 		mux := http.NewServeMux()
@@ -1459,7 +1460,7 @@ func TestUserUpdate(t *testing.T) {
 
 	t.Run("short password 422s without updating", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		users := newFakeUserStore(UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
 		wireFakeUserStore(ui, users, newFakeAssignmentStore())
 		wireFakeVehicleStore(ui, newFakeVehicleStore())
 		mux := http.NewServeMux()
@@ -1474,7 +1475,7 @@ func TestUserUpdate(t *testing.T) {
 
 	t.Run("invalid email 422s without updating", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		users := newFakeUserStore(UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
 		wireFakeUserStore(ui, users, newFakeAssignmentStore())
 		wireFakeVehicleStore(ui, newFakeVehicleStore())
 		mux := http.NewServeMux()
@@ -1505,7 +1506,7 @@ func TestUserUpdate(t *testing.T) {
 // correct flash and flip the active flag.
 func TestUserDeactivateActivate(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	// Two active admins so the last-active-admin guard permits deactivation
 	// (fakeAdminStats returns the same count for every role).
@@ -1563,7 +1564,7 @@ func TestUserDeactivateActivate(t *testing.T) {
 // doesn't recreate an admin while a deactivated one still exists.
 func TestUserDeactivateLastAdminBlocked(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.stats = &fakeAdminStats{admins: 1} // exactly one active admin
 	mux := http.NewServeMux()
@@ -1584,7 +1585,7 @@ func TestUserDeactivateLastAdminBlocked(t *testing.T) {
 // error rather than leaving the deployment with no active admin.
 func TestUserUpdateLastAdminDemotionBlocked(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	wireFakeVehicleStore(ui, newFakeVehicleStore())
 	ui.stats = &fakeAdminStats{admins: 1} // exactly one active admin
@@ -1607,10 +1608,10 @@ func TestUserUpdateLastAdminDemotionBlocked(t *testing.T) {
 // both redirect back to the edit page with the appropriate flash.
 func TestUserAssignUnassignVehicle(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 	assignments := newFakeAssignmentStore()
 	wireFakeUserStore(ui, users, assignments)
-	wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true}))
+	wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true}))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -1652,10 +1653,10 @@ func TestUserAssignUnassignVehicle(t *testing.T) {
 // trip, rather than a 500.
 func TestUserUnassignVehicle_TripRunning(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 	assignments := newFakeAssignmentStore()
 	assignments.byUser[1] = map[string]bool{"bus-1": true}
-	assignments.deleteErr = ErrAssignmentInUse
+	assignments.deleteErr = store.ErrAssignmentInUse
 	wireFakeUserStore(ui, users, assignments)
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -1683,12 +1684,12 @@ func TestUserUnassignVehicle_TripRunning(t *testing.T) {
 // surfacing a raw 500. No flash is expected since nothing changed.
 func TestUserAssignVehicle_AlreadyAssigned(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 	assignments := newFakeAssignmentStore()
 	_, err := assignments.CreateAssignment(context.Background(), 1, "bus-1")
 	require.NoError(t, err)
 	wireFakeUserStore(ui, users, assignments)
-	wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true}))
+	wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Bus One", Active: true}))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -1712,7 +1713,7 @@ func TestUserAssignVehicle_AlreadyAssigned(t *testing.T) {
 // doesn't exist) 404s rather than surfacing a raw 500.
 func TestUserAssignVehicle_UnknownVehicle(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ada Admin", Email: "ada@test.com", Role: "admin", Active: true})
 	assignments := newFakeAssignmentStore()
 	assignments.missingVehicle["ghost-bus"] = true
 	wireFakeUserStore(ui, users, assignments)
@@ -1739,7 +1740,7 @@ func TestUserAssignVehicle_DeletedAccount(t *testing.T) {
 	assignments := newFakeAssignmentStore()
 	assignments.missingUser[7] = true
 	wireFakeUserStore(ui, newFakeUserStore(), assignments)
-	wireFakeVehicleStore(ui, newFakeVehicleStore(VehicleResponse{ID: "bus-1", Active: true}))
+	wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Active: true}))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -1943,8 +1944,8 @@ func TestTripsPageVehicleSelectActiveOnly(t *testing.T) {
 	ui := newTestAdminUI(t)
 	ui.trips = &fakeTripLister{}
 	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		VehicleResponse{ID: "bus-1", Label: "Active Bus", Active: true},
-		VehicleResponse{ID: "bus-2", Label: "Retired Bus", Active: false},
+		store.VehicleResponse{ID: "bus-1", Label: "Active Bus", Active: true},
+		store.VehicleResponse{ID: "bus-2", Label: "Retired Bus", Active: false},
 	))
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -2012,7 +2013,7 @@ func TestTripsPageShowsTripEndedFlash(t *testing.T) {
 
 // postTripEnd submits the Trips page's End trip form for id as an admin, with
 // tracker as the feed.
-func postTripEnd(t *testing.T, ender TripByIDEnder, tracker *tracking.Tracker, id string) *httptest.ResponseRecorder {
+func postTripEnd(t *testing.T, ender store.TripByIDEnder, tracker *tracking.Tracker, id string) *httptest.ResponseRecorder {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.tripEnder = ender
@@ -2062,7 +2063,7 @@ func TestTripEnd_EndsTrip(t *testing.T) {
 // TestTripEnd_AlreadyEnded verifies a trip that ended before the click (a
 // stale page, or the driver ended it) is reported, not treated as an error.
 func TestTripEnd_AlreadyEnded(t *testing.T) {
-	w := postTripEnd(t, &fakeTripByIDEnder{err: ErrTripNotActive}, newTestTracker(t), "5")
+	w := postTripEnd(t, &fakeTripByIDEnder{err: store.ErrTripNotActive}, newTestTracker(t), "5")
 
 	require.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, "/admin/trips", w.Header().Get("Location"))
@@ -2070,7 +2071,7 @@ func TestTripEnd_AlreadyEnded(t *testing.T) {
 }
 
 func TestTripEnd_NoSuchTrip(t *testing.T) {
-	w := postTripEnd(t, &fakeTripByIDEnder{err: ErrTripNotFound}, newTestTracker(t), "999")
+	w := postTripEnd(t, &fakeTripByIDEnder{err: store.ErrTripNotFound}, newTestTracker(t), "999")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.Empty(t, flashCodeSet(w))
@@ -2118,8 +2119,8 @@ func TestTripEnd_FailedEndLeavesFeed(t *testing.T) {
 		err        error
 		wantStatus int
 	}{
-		{"no such trip", ErrTripNotFound, http.StatusNotFound},
-		{"already ended", ErrTripNotActive, http.StatusSeeOther},
+		{"no such trip", store.ErrTripNotFound, http.StatusNotFound},
+		{"already ended", store.ErrTripNotActive, http.StatusSeeOther},
 		{"store error", errors.New("connection refused"), http.StatusInternalServerError},
 	}
 
@@ -2142,7 +2143,7 @@ func TestTripEnd_FailedEndLeavesFeed(t *testing.T) {
 func TestVehiclesPageURL_PreservesFilters(t *testing.T) {
 	tests := []struct {
 		name   string
-		filter VehicleFilter
+		filter store.VehicleFilter
 		page   int
 		want   string
 	}{
@@ -2153,25 +2154,25 @@ func TestVehiclesPageURL_PreservesFilters(t *testing.T) {
 		},
 		{
 			name:   "search term",
-			filter: VehicleFilter{Q: "bus-10"},
+			filter: store.VehicleFilter{Q: "bus-10"},
 			page:   3,
 			want:   "/admin/vehicles?page=3&q=bus-10",
 		},
 		{
 			name:   "agency tag",
-			filter: VehicleFilter{AgencyTag: "nairobi"},
+			filter: store.VehicleFilter{AgencyTag: "nairobi"},
 			page:   2,
 			want:   "/admin/vehicles?agency_tag=nairobi&page=2",
 		},
 		{
 			name:   "every filter at once",
-			filter: VehicleFilter{IncludeInactive: true, AgencyTag: "nairobi", Q: "bus 10"},
+			filter: store.VehicleFilter{IncludeInactive: true, AgencyTag: "nairobi", Q: "bus 10"},
 			page:   4,
 			want:   "/admin/vehicles?agency_tag=nairobi&include_inactive=1&page=4&q=bus+10",
 		},
 		{
 			name:   "paging fields are not query params",
-			filter: VehicleFilter{Q: "bus", Limit: 25, Offset: 50},
+			filter: store.VehicleFilter{Q: "bus", Limit: 25, Offset: 50},
 			page:   2,
 			want:   "/admin/vehicles?page=2&q=bus",
 		},
@@ -2189,7 +2190,7 @@ func TestVehiclesPageURL_PreservesFilters(t *testing.T) {
 func TestUsersPageURL_PreservesFilters(t *testing.T) {
 	tests := []struct {
 		name   string
-		filter UserFilter
+		filter store.UserFilter
 		page   int
 		want   string
 	}{
@@ -2200,25 +2201,25 @@ func TestUsersPageURL_PreservesFilters(t *testing.T) {
 		},
 		{
 			name:   "search term",
-			filter: UserFilter{Q: "amina"},
+			filter: store.UserFilter{Q: "amina"},
 			page:   3,
 			want:   "/admin/users?page=3&q=amina",
 		},
 		{
 			name:   "role",
-			filter: UserFilter{Role: model.RoleDriver},
+			filter: store.UserFilter{Role: model.RoleDriver},
 			page:   2,
 			want:   "/admin/users?page=2&role=driver",
 		},
 		{
 			name:   "every filter at once",
-			filter: UserFilter{Role: model.RoleAdmin, Q: "carol n", ActiveOnly: true},
+			filter: store.UserFilter{Role: model.RoleAdmin, Q: "carol n", ActiveOnly: true},
 			page:   4,
 			want:   "/admin/users?active=1&page=4&q=carol+n&role=admin",
 		},
 		{
 			name:   "paging fields are not query params",
-			filter: UserFilter{Q: "amina", Limit: 25, Offset: 50},
+			filter: store.UserFilter{Q: "amina", Limit: 25, Offset: 50},
 			page:   2,
 			want:   "/admin/users?page=2&q=amina",
 		},
@@ -2392,7 +2393,7 @@ func TestValidatePassword(t *testing.T) {
 func adminUIWithFailingRevocation(t *testing.T) *http.ServeMux {
 	t.Helper()
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true})
 	users.revokeErr = errors.New("database unavailable")
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	mux := http.NewServeMux()

@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/google/uuid"
 )
 
@@ -59,14 +60,14 @@ var riderPlatforms = map[string]bool{"ios": true, "android": true, "other": true
 
 // riderStore is everything the rider API needs from persistence.
 type riderStore interface {
-	RiderRegistrar
-	RiderReader
-	RideStarter
-	RidePointRecorder
-	RideFinisher
-	RideLister
-	RiderStatsReader
-	RidePointPruner
+	store.RiderRegistrar
+	store.RiderReader
+	store.RideStarter
+	store.RidePointRecorder
+	store.RideFinisher
+	store.RideLister
+	store.RiderStatsReader
+	store.RidePointPruner
 }
 
 // trustedLookup is the agency's own view of where a trip is, as far as the
@@ -432,7 +433,7 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 		// A ride that has already gone is nothing to supersede. finishRide
 		// hands back the rider it has just re-scored, which is the rider this
 		// new ride needs; only when nothing was superseded is a read needed.
-		var rd *Rider
+		var rd *store.Rider
 		if oldID, ok := s.agg.ActiveRideForRider(riderID); ok {
 			superseded, err := s.finishRide(r.Context(), oldID, rider.EndSuperseded)
 			if err != nil && !errors.Is(err, errRideNotActive) {
@@ -445,7 +446,7 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 		if rd == nil {
 			loaded, err := s.store.GetRider(r.Context(), riderID)
 			if err != nil {
-				if errors.Is(err, ErrRiderNotFound) {
+				if errors.Is(err, store.ErrRiderNotFound) {
 					slog.Warn("start ride: rider not found", "rider_id", riderID)
 					httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown rider"})
 					return
@@ -461,7 +462,7 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 		if routeID == "" {
 			routeID = trip.RouteID
 		}
-		ride := &Ride{
+		ride := &store.Ride{
 			ID:                uuid.NewString(),
 			RiderID:           riderID,
 			TripID:            req.TripID,
@@ -475,7 +476,7 @@ func (s *riderService) handleStartRide() http.HandlerFunc {
 			// Another instance started a ride for this rider between the
 			// supersede above and this insert; riderLock only covers this one.
 			// The client's own retry will supersede whichever ride won.
-			if errors.Is(err, ErrActiveRideExists) {
+			if errors.Is(err, store.ErrActiveRideExists) {
 				slog.Warn("concurrent start for one rider", "rider_id", riderID, "trip_id", req.TripID)
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "rider already has an active ride"})
 				return
@@ -651,7 +652,7 @@ func (s *riderService) handlePositions() http.HandlerFunc {
 			// replayed; the counters are absolute, so the next successful write
 			// heals the record.
 			if storeErr = s.store.RecordRidePoints(r.Context(), rideID, riderID, ridePointRecords(res.Points), progress); storeErr != nil {
-				if errors.Is(storeErr, ErrRideNotFound) {
+				if errors.Is(storeErr, store.ErrRideNotFound) {
 					slog.Info("ride ended while its batch was in flight", "ride_id", rideID)
 				} else {
 					slog.Error("failed to record ride points", "ride_id", rideID, "error", storeErr)
@@ -678,7 +679,7 @@ func (s *riderService) handlePositions() http.HandlerFunc {
 			// The store refused the batch because the ride ended under it —
 			// the same race the aggregator reports as ErrUnknownRide, caught
 			// one layer down — so the client hears the same thing either way.
-			if errors.Is(storeErr, ErrRideNotFound) {
+			if errors.Is(storeErr, store.ErrRideNotFound) {
 				// The database has the last word: the row is already ended, so
 				// the session must go too. Left registered it would keep
 				// publishing a position for a ride nothing can be added to
@@ -872,10 +873,10 @@ func scheduleDeviationSeconds(v rider.Verdict) *int {
 }
 
 // ridePointRecords is a batch of verified points as persistence takes them.
-func ridePointRecords(points []rider.AppliedPoint) []RidePointRecord {
-	out := make([]RidePointRecord, 0, len(points))
+func ridePointRecords(points []rider.AppliedPoint) []store.RidePointRecord {
+	out := make([]store.RidePointRecord, 0, len(points))
 	for _, p := range points {
-		out = append(out, RidePointRecord{
+		out = append(out, store.RidePointRecord{
 			Latitude:                 p.Pos.Lat,
 			Longitude:                p.Pos.Lon,
 			Accuracy:                 reported(p.Accuracy),
@@ -900,7 +901,7 @@ func ridePointRecords(points []rider.AppliedPoint) []RidePointRecord {
 // registered, so the reaper files it rather than losing the ride's points and
 // its reputation effect. A session that ended itself (rejected, or reaped)
 // keeps its own end reason; the first end wins.
-func (s *riderService) finishRide(ctx context.Context, rideID string, reason rider.EndReason) (*Rider, error) {
+func (s *riderService) finishRide(ctx context.Context, rideID string, reason rider.EndReason) (*store.Rider, error) {
 	// Ended under the aggregator's lock before anything is persisted, the way
 	// the reaper ends rides: from this moment a batch for the ride is answered
 	// "ride ended" rather than folded into a session whose outcome has
@@ -919,7 +920,7 @@ func (s *riderService) finishRide(ctx context.Context, rideID string, reason rid
 	if err != nil {
 		// The row has already ended: this session is stale, and retrying it
 		// forever would only keep it registered.
-		if errors.Is(err, ErrRideNotFound) {
+		if errors.Is(err, store.ErrRideNotFound) {
 			s.agg.Remove(rideID)
 			return nil, errRideNotActive
 		}
@@ -937,9 +938,9 @@ func (s *riderService) finishRide(ctx context.Context, rideID string, reason rid
 // it reached, the reputation it earned and why it ended. The end reason
 // overrides the summary's own, so that a caller-supplied reason is the one
 // scored.
-func rideOutcomeOf(summary rider.RideSummary, reason rider.EndReason) RideOutcome {
+func rideOutcomeOf(summary rider.RideSummary, reason rider.EndReason) store.RideOutcome {
 	summary.EndReason = reason
-	return RideOutcome{
+	return store.RideOutcome{
 		EndReason:    string(reason),
 		Progress:     progressOf(summary),
 		ScoreDelta:   rider.ScoreDelta(summary),
@@ -950,8 +951,8 @@ func rideOutcomeOf(summary rider.RideSummary, reason rider.EndReason) RideOutcom
 
 // progressOf is the ride progress a summary amounts to. The counts are
 // absolute, so writing them heals a record whose earlier write failed.
-func progressOf(summary rider.RideSummary) RideProgress {
-	return RideProgress{
+func progressOf(summary rider.RideSummary) store.RideProgress {
+	return store.RideProgress{
 		State:              summary.State.String(),
 		Corroborated:       summary.Corroborated,
 		PointsTotal:        summary.Counts.Total,
@@ -998,7 +999,7 @@ func tooLong(v string) bool { return utf8.RuneCountInString(v) > riderMaxFieldLe
 
 // registerRiderRoutes mounts the rider API. Registration is the only route
 // open to an unauthenticated caller.
-func registerRiderRoutes(mux *http.ServeMux, s *riderService, checker TokenChecker) {
+func registerRiderRoutes(mux *http.ServeMux, s *riderService, checker store.TokenChecker) {
 	auth := requireRider(s.jwtSecret, checker)
 	mux.Handle("POST /api/v1/rider/register", s.handleRegister())
 	mux.Handle("POST /api/v1/rider/rides", auth(s.handleStartRide()))

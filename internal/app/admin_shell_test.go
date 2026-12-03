@@ -16,6 +16,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -223,7 +224,7 @@ func TestShell_AccountMenu(t *testing.T) {
 	t.Run("name and email from the user's row", func(t *testing.T) {
 		ui, mux := newShellMux(t)
 		// cookieFor signs in user 9.
-		wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Wanjiru Kamau<b>x</b>", Email: "wanjiru@agency.example", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
+		wireFakeUserStore(ui, newFakeUserStore(store.UserResponse{ID: 9, Name: "Wanjiru Kamau<b>x</b>", Email: "wanjiru@agency.example", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 
 		body := getAdminPage(t, mux, "/admin/vehicles")
 
@@ -312,7 +313,7 @@ func TestFlashMessages_WarnOnlyWhatDidNotGoThrough(t *testing.T) {
 
 func TestMorePage(t *testing.T) {
 	ui, mux := newShellMux(t)
-	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
+	wireFakeUserStore(ui, newFakeUserStore(store.UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 
 	body := getAdminPage(t, mux, "/admin/more")
 
@@ -333,7 +334,7 @@ func TestMorePage(t *testing.T) {
 // Sign out too, so the button it looks for must be the one the header draws.
 func TestAccountMenuWithoutPopovers(t *testing.T) {
 	ui, mux := newShellMux(t)
-	wireFakeUserStore(ui, newFakeUserStore(UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
+	wireFakeUserStore(ui, newFakeUserStore(store.UserResponse{ID: 9, Name: "Test Admin", Email: "admin@test.com", Role: model.RoleAdmin, Active: true}), newFakeAssignmentStore())
 
 	body := getAdminPage(t, mux, "/admin/more")
 	require.Contains(t, body, `<button class="avatar" type="button" popovertarget="account" aria-label="Account">`)

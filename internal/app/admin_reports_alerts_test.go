@@ -14,18 +14,19 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // fakeAlertsRaised answers ListAlertsRaisedBetween with alerts, after
 // noting the period it was asked for.
 type fakeAlertsRaised struct {
-	alerts   []raisedAlert
+	alerts   []store.RaisedAlert
 	err      error
 	from, to time.Time
 	calls    int
 }
 
-func (f *fakeAlertsRaised) ListAlertsRaisedBetween(_ context.Context, from, to time.Time) ([]raisedAlert, error) {
+func (f *fakeAlertsRaised) ListAlertsRaisedBetween(_ context.Context, from, to time.Time) ([]store.RaisedAlert, error) {
 	f.calls++
 	f.from, f.to = from, to
 	return f.alerts, f.err
@@ -37,13 +38,13 @@ func laTime(t *testing.T, ix *rider.Index, month time.Month, day, hour, minute i
 	return time.Date(2026, month, day, hour, minute, 0, 0, ix.Timezone())
 }
 
-func raised(kind, routeID string, at time.Time, lasted time.Duration) raisedAlert {
+func raised(kind, routeID string, at time.Time, lasted time.Duration) store.RaisedAlert {
 	cleared := at.Add(lasted)
-	return raisedAlert{Kind: kind, RouteID: routeID, RaisedAt: at, ClearedAt: &cleared}
+	return store.RaisedAlert{Kind: kind, RouteID: routeID, RaisedAt: at, ClearedAt: &cleared}
 }
 
-func stillOpen(kind, routeID string, at time.Time) raisedAlert {
-	return raisedAlert{Kind: kind, RouteID: routeID, RaisedAt: at}
+func stillOpen(kind, routeID string, at time.Time) store.RaisedAlert {
+	return store.RaisedAlert{Kind: kind, RouteID: routeID, RaisedAt: at}
 }
 
 // fixtureDays are the service dates 1 to 3 September 2026.
@@ -55,7 +56,7 @@ var fixtureDays = []time.Time{
 
 func TestNewAnalyticsAlerts_CountsEachDayByKind(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
-	alerts := []raisedAlert{
+	alerts := []store.RaisedAlert{
 		raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 1, 10, 0), time.Minute),
 		// Before 03:00, still the day before's service.
 		raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 2, 59), time.Minute),
@@ -114,7 +115,7 @@ func TestNewAnalyticsAlerts_CountsEachDayByKind(t *testing.T) {
 // says nothing the count does not.
 func TestNewAnalyticsAlerts_OneDayHasNoCharts(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
-	got := newAnalyticsAlerts([]raisedAlert{raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), time.Minute)}, ix, fixtureDays[1:2])
+	got := newAnalyticsAlerts([]store.RaisedAlert{raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), time.Minute)}, ix, fixtureDays[1:2])
 	assert.Equal(t, 1, got.Raised)
 	assert.Nil(t, got.Days, "no table of one day")
 	for _, kind := range got.Kinds {
@@ -128,13 +129,13 @@ func TestNewAnalyticsAlerts_TimeToClear(t *testing.T) {
 	at := laTime(t, ix, 9, 2, 10, 0)
 	for _, tc := range []struct {
 		name            string
-		alerts          []raisedAlert
+		alerts          []store.RaisedAlert
 		median, longest string
 		cleared, open   int
 	}{
 		{
 			name: "an even count takes the middle two's mean, and an open alert is left out",
-			alerts: []raisedAlert{
+			alerts: []store.RaisedAlert{
 				raised(alerting.AlertQuiet, "R1", at, 5*time.Minute),
 				raised(alerting.AlertQuiet, "R1", at, 30*time.Minute),
 				stillOpen(alerting.AlertQuiet, "R1", at),
@@ -145,7 +146,7 @@ func TestNewAnalyticsAlerts_TimeToClear(t *testing.T) {
 		},
 		{
 			name: "an odd count takes the middle one",
-			alerts: []raisedAlert{
+			alerts: []store.RaisedAlert{
 				raised(alerting.AlertQuiet, "R1", at, 7*time.Minute),
 				raised(alerting.AlertQuiet, "R1", at, 3*time.Minute),
 				raised(alerting.AlertQuiet, "R1", at, 50*time.Minute),
@@ -154,12 +155,12 @@ func TestNewAnalyticsAlerts_TimeToClear(t *testing.T) {
 		},
 		{
 			name:   "under a minute is said so, not rounded to none",
-			alerts: []raisedAlert{raised(alerting.AlertQuiet, "R1", at, 20*time.Second)},
+			alerts: []store.RaisedAlert{raised(alerting.AlertQuiet, "R1", at, 20*time.Second)},
 			median: "under 1 min", longest: "under 1 min", cleared: 1,
 		},
 		{
 			name:   "none cleared has no times",
-			alerts: []raisedAlert{stillOpen(alerting.AlertQuiet, "R1", at)},
+			alerts: []store.RaisedAlert{stillOpen(alerting.AlertQuiet, "R1", at)},
 			open:   1,
 		},
 	} {
@@ -176,7 +177,7 @@ func TestNewAnalyticsAlerts_TimeToClear(t *testing.T) {
 func TestNewAnalyticsAlerts_TopRoutes(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	at := laTime(t, ix, 9, 2, 10, 0)
-	var alerts []raisedAlert
+	var alerts []store.RaisedAlert
 	add := func(routeID, kind string, n int) {
 		for range n {
 			alerts = append(alerts, stillOpen(kind, routeID, at))
@@ -245,7 +246,7 @@ func TestAddAnalyticsAlerts_ReadsThePeriod(t *testing.T) {
 		{"a day", analyticsQuery{Date: "2026-09-02", Days: 1}, laTime(t, ix, 9, 2, 3, 0), laTime(t, ix, 9, 3, 3, 0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &fakeAlertsRaised{alerts: []raisedAlert{stillOpen(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0))}}
+			store := &fakeAlertsRaised{alerts: []store.RaisedAlert{stillOpen(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0))}}
 			data := map[string]interface{}{}
 			require.NoError(t, addAnalyticsAlerts(context.Background(), store, ix, tc.query, data))
 			assert.Equal(t, 1, store.calls)
@@ -274,7 +275,7 @@ func TestAddAnalyticsAlerts_NotForARoute(t *testing.T) {
 // know, from a newer one sharing the database, is counted nowhere.
 func TestNewAnalyticsAlerts_LeavesOutAnUnknownKind(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
-	got := newAnalyticsAlerts([]raisedAlert{
+	got := newAnalyticsAlerts([]store.RaisedAlert{
 		stillOpen("speeding", "R1", laTime(t, ix, 9, 2, 10, 0)),
 		stillOpen(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0)),
 	}, ix, fixtureDays)
@@ -304,7 +305,7 @@ func TestReportsContent_AlertsSection(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	data, status := reportsView(t, r, "date=2026-09-02")
 	require.Equal(t, http.StatusOK, status)
-	store := &fakeAlertsRaised{alerts: []raisedAlert{
+	store := &fakeAlertsRaised{alerts: []store.RaisedAlert{
 		raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 1, 10, 0), 12*time.Minute),
 		raised(alerting.AlertOffRoute, "R1", laTime(t, ix, 9, 2, 10, 0), 40*time.Minute),
 		stillOpen(alerting.AlertNotStarted, "R2", laTime(t, ix, 9, 2, 11, 0)),
@@ -339,7 +340,7 @@ func TestReportsPage_ShowsAlerts(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	ui := newTestAdminUI(t)
 	ui.reports = r
-	store := &fakeAlertsRaised{alerts: []raisedAlert{raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute)}}
+	store := &fakeAlertsRaised{alerts: []store.RaisedAlert{raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute)}}
 	ui.alertsRaised = store
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)

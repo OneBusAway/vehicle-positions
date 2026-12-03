@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -34,10 +35,10 @@ var testTTLs = tokenTTLs{access: defaultAccessTokenTTL, refresh: defaultRefreshT
 // differently to each failure: a create that fails is a failed login, a get
 // that fails is a 500, and a rotation that fails must not hand out a token.
 type fakeRefreshTokens struct {
-	byHash map[string]*RefreshToken
+	byHash map[string]*store.RefreshToken
 	nextID int64
 
-	user    *UserResponse
+	user    *store.UserResponse
 	userErr error
 
 	createErr error
@@ -69,7 +70,7 @@ type fakeRefreshTokens struct {
 }
 
 func newFakeRefreshTokens() *fakeRefreshTokens {
-	return &fakeRefreshTokens{byHash: make(map[string]*RefreshToken), nextID: 1}
+	return &fakeRefreshTokens{byHash: make(map[string]*store.RefreshToken), nextID: 1}
 }
 
 func (f *fakeRefreshTokens) CreateRefreshToken(ctx context.Context, tokenHash string, user *model.User, expiresAt time.Time) (time.Time, error) {
@@ -88,7 +89,7 @@ func (f *fakeRefreshTokens) CreateRefreshToken(ctx context.Context, tokenHash st
 	if !f.signedInAt.IsZero() {
 		now = f.signedInAt
 	}
-	f.byHash[tokenHash] = &RefreshToken{
+	f.byHash[tokenHash] = &store.RefreshToken{
 		ID:        f.nextID,
 		UserID:    user.ID,
 		ExpiresAt: expiresAt,
@@ -103,13 +104,13 @@ func (f *fakeRefreshTokens) UpdateUserLastSeen(_ context.Context, id int64) erro
 	return f.seenErr
 }
 
-func (f *fakeRefreshTokens) GetRefreshToken(_ context.Context, tokenHash string) (*RefreshToken, error) {
+func (f *fakeRefreshTokens) GetRefreshToken(_ context.Context, tokenHash string) (*store.RefreshToken, error) {
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
 	token, ok := f.byHash[tokenHash]
 	if !ok {
-		return nil, ErrRefreshTokenNotFound
+		return nil, store.ErrRefreshTokenNotFound
 	}
 	copied := *token
 	return &copied, nil
@@ -134,7 +135,7 @@ func (f *fakeRefreshTokens) RotateRefreshToken(_ context.Context, usedID int64, 
 			now = f.rotatedAt
 		}
 		token.UsedAt = &now
-		f.byHash[newHash] = &RefreshToken{
+		f.byHash[newHash] = &store.RefreshToken{
 			ID:        f.nextID,
 			UserID:    userID,
 			ExpiresAt: expiresAt,
@@ -159,27 +160,27 @@ func (f *fakeRefreshTokens) DeleteRefreshTokensForUser(_ context.Context, userID
 	return nil
 }
 
-func (f *fakeRefreshTokens) GetUser(_ context.Context, id int64) (*UserResponse, error) {
+func (f *fakeRefreshTokens) GetUser(_ context.Context, id int64) (*store.UserResponse, error) {
 	if f.userErr != nil {
 		return nil, f.userErr
 	}
 	if f.user == nil || f.user.ID != id {
-		return nil, ErrUserNotFound
+		return nil, store.ErrUserNotFound
 	}
 	return f.user, nil
 }
 
-var _ RefreshTokenCreator = (*fakeRefreshTokens)(nil)
-var _ RefreshTokenDeleter = (*fakeRefreshTokens)(nil)
+var _ store.RefreshTokenCreator = (*fakeRefreshTokens)(nil)
+var _ store.RefreshTokenDeleter = (*fakeRefreshTokens)(nil)
 var _ RefreshStore = (*fakeRefreshTokens)(nil)
 
 // storeRefreshToken seeds a token for userID and returns the plaintext the
 // client would hold.
 func storeRefreshToken(t *testing.T, f *fakeRefreshTokens, userID int64, expiresAt time.Time) string {
 	t.Helper()
-	token, err := newRefreshTokenValue()
+	token, err := store.NewRefreshTokenValue()
 	require.NoError(t, err)
-	_, err = f.CreateRefreshToken(context.Background(), hashRefreshToken(token), &model.User{ID: userID}, expiresAt)
+	_, err = f.CreateRefreshToken(context.Background(), store.HashRefreshToken(token), &model.User{ID: userID}, expiresAt)
 	require.NoError(t, err)
 	return token
 }
@@ -189,7 +190,7 @@ func storeRefreshToken(t *testing.T, f *fakeRefreshTokens, userID int64, expires
 func refreshStoreWithUser(t *testing.T) (*fakeRefreshTokens, string) {
 	t.Helper()
 	f := newFakeRefreshTokens()
-	f.user = &UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: true}
+	f.user = &store.UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: true}
 	return f, storeRefreshToken(t, f, 42, time.Now().Add(defaultRefreshTokenTTL))
 }
 
@@ -268,12 +269,12 @@ func TestHandleRefresh_RotatesToken(t *testing.T) {
 	require.NotEmpty(t, resp.RefreshToken)
 	assert.NotEqual(t, token, resp.RefreshToken, "rotation must hand back a different token")
 
-	old, err := f.GetRefreshToken(context.Background(), hashRefreshToken(token))
+	old, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(token))
 	require.NoError(t, err)
 	require.NotNil(t, old.UsedAt, "the presented token must be marked used")
 	assert.WithinDuration(t, time.Now(), *old.UsedAt, time.Minute)
 
-	fresh, err := f.GetRefreshToken(context.Background(), hashRefreshToken(resp.RefreshToken))
+	fresh, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(resp.RefreshToken))
 	require.NoError(t, err)
 	assert.Nil(t, fresh.UsedAt, "the replacement must be unused")
 	assert.Equal(t, int64(42), fresh.UserID)
@@ -361,7 +362,7 @@ func TestHandleRefresh_SuccessDoesNotRevoke(t *testing.T) {
 // so there is nobody to revoke.
 func TestHandleRefresh_UnknownTokenDoesNotRevoke(t *testing.T) {
 	f, token := refreshStoreWithUser(t)
-	unknown, err := newRefreshTokenValue()
+	unknown, err := store.NewRefreshTokenValue()
 	require.NoError(t, err)
 	handler := handleRefreshToken(f, testSecret, testTTLs, nil, false)
 
@@ -374,7 +375,7 @@ func TestHandleRefresh_UnknownTokenDoesNotRevoke(t *testing.T) {
 
 func TestHandleRefresh_RejectsExpiredToken(t *testing.T) {
 	f := newFakeRefreshTokens()
-	f.user = &UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: true}
+	f.user = &store.UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: true}
 	token := storeRefreshToken(t, f, 42, time.Now().Add(-time.Second))
 
 	w := postRefresh(handleRefreshToken(f, testSecret, testTTLs, nil, false), token)
@@ -387,7 +388,7 @@ func TestHandleRefresh_RejectsExpiredToken(t *testing.T) {
 func TestHandleRefresh_RejectsUnknownToken(t *testing.T) {
 	f, _ := refreshStoreWithUser(t)
 
-	unknown, err := newRefreshTokenValue()
+	unknown, err := store.NewRefreshTokenValue()
 	require.NoError(t, err)
 
 	w := postRefresh(handleRefreshToken(f, testSecret, testTTLs, nil, false), unknown)
@@ -409,15 +410,15 @@ func TestHandleRefresh_RejectionsAreIndistinguishable(t *testing.T) {
 	require.Equal(t, http.StatusOK, postRefresh(handler(spentStore), spent).Code)
 
 	expiredStore := newFakeRefreshTokens()
-	expiredStore.user = &UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: true}
+	expiredStore.user = &store.UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: true}
 	expired := storeRefreshToken(t, expiredStore, 42, time.Now().Add(-time.Second))
 
 	unknownStore, _ := refreshStoreWithUser(t)
-	unknown, err := newRefreshTokenValue()
+	unknown, err := store.NewRefreshTokenValue()
 	require.NoError(t, err)
 
 	deactivatedStore := newFakeRefreshTokens()
-	deactivatedStore.user = &UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: false}
+	deactivatedStore.user = &store.UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: false}
 	deactivated := storeRefreshToken(t, deactivatedStore, 42, time.Now().Add(defaultRefreshTokenTTL))
 
 	tests := []struct {
@@ -443,7 +444,7 @@ func TestHandleRefresh_RejectionsAreIndistinguishable(t *testing.T) {
 
 func TestHandleRefresh_RejectsDeactivatedUser(t *testing.T) {
 	f := newFakeRefreshTokens()
-	f.user = &UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: false}
+	f.user = &store.UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: false}
 	token := storeRefreshToken(t, f, 42, time.Now().Add(defaultRefreshTokenTTL))
 
 	w := postRefresh(handleRefreshToken(f, testSecret, testTTLs, nil, false), token)
@@ -451,7 +452,7 @@ func TestHandleRefresh_RejectsDeactivatedUser(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.Equal(t, invalidRefreshTokenMessage, errorBody(t, w))
 
-	stored, err := f.GetRefreshToken(context.Background(), hashRefreshToken(token))
+	stored, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(token))
 	require.NoError(t, err)
 	assert.Nil(t, stored.UsedAt, "a rejected refresh must not consume the token")
 }
@@ -469,7 +470,7 @@ func TestHandleRefresh_UserLookupError(t *testing.T) {
 	assert.Equal(t, "internal server error", errorBody(t, w))
 
 	f.userErr = nil
-	stored, err := f.GetRefreshToken(context.Background(), hashRefreshToken(token))
+	stored, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(token))
 	require.NoError(t, err)
 	assert.Nil(t, stored.UsedAt, "a transient failure must leave the token usable")
 }
@@ -563,7 +564,7 @@ type loginStubStore struct {
 
 func (s *loginStubStore) GetUserByEmail(_ context.Context, email string) (*model.User, error) {
 	if email != s.user.Email {
-		return nil, ErrUserNotFound
+		return nil, store.ErrUserNotFound
 	}
 	return s.user, nil
 }
@@ -573,7 +574,7 @@ func (s *loginStubStore) GetUserByEmail(_ context.Context, email string) (*model
 // refresh allowance must still be able to log in. With login's limiter on the
 // refresh route, the login below would get a 429.
 func TestRefresh_DoesNotSpendLoginBudget(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("password"), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("password"), store.BcryptCost)
 	require.NoError(t, err)
 	store := &loginStubStore{user: &model.User{
 		ID:           7,
@@ -744,7 +745,7 @@ func TestValidateTokenTTLs(t *testing.T) {
 // refused. The last step is the one that matters — a logout the client can
 // undo by refreshing is not a logout.
 func TestLoginRefreshLogoutFlow(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("password"), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("password"), store.BcryptCost)
 	require.NoError(t, err)
 	users := &mockUserStore{user: &model.User{
 		ID:           11,
@@ -754,7 +755,7 @@ func TestLoginRefreshLogoutFlow(t *testing.T) {
 		Active:       true,
 	}}
 	refreshTokens := newFakeRefreshTokens()
-	refreshTokens.user = &UserResponse{ID: 11, Email: "driver@test.com", Role: "driver", Active: true}
+	refreshTokens.user = &store.UserResponse{ID: 11, Email: "driver@test.com", Role: "driver", Active: true}
 	revocations := newFakeRevocations()
 
 	login := handleLogin(users, refreshTokens, &noopStore{}, testSecret, testTTLs, nil, false)

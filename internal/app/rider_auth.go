@@ -8,6 +8,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -33,7 +34,7 @@ func generateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string,
 // checker is threaded through so the rider path cannot diverge from the staff
 // one if rider tokens ever gain a jti; see checkRevoked for why it is inert
 // for them today.
-func requireRider(secret []byte, checker TokenChecker) func(http.Handler) http.Handler {
+func requireRider(secret []byte, checker store.TokenChecker) func(http.Handler) http.Handler {
 	return requireRoles(secret, checker, false, false, model.RoleRider)
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -50,35 +51,35 @@ type adminStatsStore interface {
 // page) force-reactivates a vehicle, which the edit/deactivate/activate
 // flows must not do.
 type vehicleEditor interface {
-	VehicleInfoUpdater
-	VehicleActivator
+	store.VehicleInfoUpdater
+	store.VehicleActivator
 }
 
 // userManager is the narrow interface the user CRUD pages need. It's kept
 // separate from UserFetcher (used only by the login flow) so the login path
 // doesn't depend on write methods it never calls.
 type userManager interface {
-	UserLister
-	UserGetter
-	UserCreator
-	UserUpdater
-	UserActivator
-	UserPasswordUpdater
+	store.UserLister
+	store.UserGetter
+	store.UserCreator
+	store.UserUpdater
+	store.UserActivator
+	store.UserPasswordUpdater
 }
 
 // assignmentManager is the narrow interface the user edit page's
 // vehicle-assignments section needs.
 type assignmentManager interface {
-	AssignmentCreator
-	AssignmentDeleter
-	AssignmentListerByUser
+	store.AssignmentCreator
+	store.AssignmentDeleter
+	store.AssignmentListerByUser
 }
 
 // apiKeyPageStore is what the API keys page needs: the key operations the
 // JSON API uses, and the count of active keys for the page's headline.
 type apiKeyPageStore interface {
-	APIKeyManager
-	APIKeyCounter
+	store.APIKeyManager
+	store.APIKeyCounter
 }
 
 // adminUI owns the parsed templates and dependencies for all admin pages.
@@ -91,30 +92,30 @@ type adminUI struct {
 	tracker        *tracking.Tracker
 	alerts         *alerting.AlertWatcher
 	clearedAlerts  alerting.ClearedAlertLister
-	alertsRaised   AlertsRaisedLister
+	alertsRaised   store.AlertsRaisedLister
 	reports        *reporting.ServiceReporter
 	health         *feedhealth.FeedHealth
 	overview       overviewReports
 	stats          adminStatsStore
 	activeTrips    ActiveTripLister
 	trips          model.TripLister
-	tripEnder      TripByIDEnder
+	tripEnder      store.TripByIDEnder
 	tripTrails     TripTrailStore
-	vehicles       VehicleManager
-	vehiclePager   VehiclePager
-	userPager      UserPager
+	vehicles       store.VehicleManager
+	vehiclePager   store.VehiclePager
+	userPager      store.UserPager
 	vehicleEditor  vehicleEditor
-	vehicleCreator VehicleCreator
+	vehicleCreator store.VehicleCreator
 	userManager    userManager
 	assignments    assignmentManager
-	importer       CSVImporter
+	importer       store.CSVImporter
 	apiKeys        apiKeyPageStore
 	auditLog       audit.AuditLogLister
 	rider          riderPageSource
-	rides          RideLister
-	rideDays       RideDayCounter
-	tokenChecker   TokenChecker
-	tokenRevoker   TokenRevoker
+	rides          store.RideLister
+	rideDays       store.RideDayCounter
+	tokenChecker   store.TokenChecker
+	tokenRevoker   store.TokenRevoker
 	jwtSecret      []byte
 	loginLimiter   *LoginRateLimiter
 	cfg            adminUIConfig
@@ -296,7 +297,7 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := ui.users.GetUserByEmail(r.Context(), email)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, store.ErrUserNotFound) {
 			_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
 			ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 			return
@@ -327,7 +328,7 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	// Before the cookie, so a session is never handed out without its row in
 	// the audit log, nor to an account that changed since it was read.
 	signedInAt, err := ui.signIns.RecordSignIn(audit.WithSessionActor(r, user, audit.AuditViaAdmin, ui.cfg.trustProxy), user)
-	if errors.Is(err, ErrAccountChangedMeanwhile) {
+	if errors.Is(err, store.ErrAccountChangedMeanwhile) {
 		ui.failedSignIns.NoteFailedSignIn(user, httpx.ClientIP(r, ui.cfg.trustProxy), audit.AuditViaAdmin)
 		ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 		return
@@ -555,7 +556,7 @@ type vehicleReport struct {
 // filter values with page set to the given page number, for the prev/next
 // pagination links and the show/hide-deactivated toggle. Every filter has to
 // be threaded through, or page 2 of a search silently shows unfiltered rows.
-func vehiclesPageURL(f VehicleFilter, page int) string {
+func vehiclesPageURL(f store.VehicleFilter, page int) string {
 	v := url.Values{}
 	if f.IncludeInactive {
 		v.Set("include_inactive", "1")
@@ -586,7 +587,7 @@ func (ui *adminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	page := adminPageNumber(query)
 
-	filter := VehicleFilter{
+	filter := store.VehicleFilter{
 		IncludeInactive: query.Get("include_inactive") == "1",
 		AgencyTag:       query.Get("agency_tag"),
 		Q:               q,
@@ -927,7 +928,7 @@ func usersHeadline(drivers, admins, viewers int) string {
 // values with page set to the given page number, for the prev/next
 // pagination links and the active-only toggle. Every filter has to be
 // threaded through, or page 2 of a search silently shows unfiltered rows.
-func usersPageURL(f UserFilter, page int) string {
+func usersPageURL(f store.UserFilter, page int) string {
 	v := url.Values{}
 	if f.Role != "" {
 		v.Set("role", f.Role)
@@ -965,7 +966,7 @@ func (ui *adminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	page := adminPageNumber(query)
 
-	filter := UserFilter{
+	filter := store.UserFilter{
 		Role:       role,
 		Q:          q,
 		ActiveOnly: query.Get("active") == "1",
@@ -1095,7 +1096,7 @@ type userFormData struct {
 	// error), and those are then left off.
 	Active            *bool
 	Assignments       []assignmentRow
-	AvailableVehicles []VehicleResponse
+	AvailableVehicles []store.VehicleResponse
 }
 
 // IsActive reports whether the account being edited is known to be active.
@@ -1160,7 +1161,7 @@ func (ui *adminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, err := ui.userManager.CreateUser(r.Context(), name, email, password, role); err != nil {
-		if errors.Is(err, ErrDuplicateEmail) {
+		if errors.Is(err, store.ErrDuplicateEmail) {
 			ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email already exists", ErrorField: "email"})
 			return
 		}
@@ -1186,7 +1187,7 @@ func (ui *adminUI) buildUserFormData(ctx context.Context, id int64, name, email,
 		return userFormData{}, fmt.Errorf("list vehicles: %w", err)
 	}
 
-	byID := make(map[string]VehicleResponse, len(allVehicles))
+	byID := make(map[string]store.VehicleResponse, len(allVehicles))
 	for _, v := range allVehicles {
 		byID[v.ID] = v
 	}
@@ -1199,7 +1200,7 @@ func (ui *adminUI) buildUserFormData(ctx context.Context, id int64, name, email,
 		rows = append(rows, assignmentRow{VehicleID: a.VehicleID, Label: v.Label, Deactivated: known && !v.Active})
 	}
 
-	available := make([]VehicleResponse, 0, len(allVehicles))
+	available := make([]store.VehicleResponse, 0, len(allVehicles))
 	for _, v := range allVehicles {
 		if v.Active && !assigned[v.ID] {
 			available = append(available, v)
@@ -1228,7 +1229,7 @@ func (ui *adminUI) userEditPage(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := ui.userManager.GetUser(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, store.ErrUserNotFound) {
 			http.NotFound(w, r)
 			return
 		}
@@ -1313,7 +1314,7 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 	// The check-then-act window here is acceptable for an admin UI guard.
 	current, err := ui.userManager.GetUser(r.Context(), id)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, store.ErrUserNotFound) {
 			http.NotFound(w, r)
 			return
 		}
@@ -1335,16 +1336,16 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, err := ui.userManager.UpdateUser(r.Context(), id, name, email, role); err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, store.ErrUserNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		if errors.Is(err, ErrDuplicateEmail) {
+		if errors.Is(err, store.ErrDuplicateEmail) {
 			ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email already exists")
 			return
 		}
-		if errors.Is(err, ErrViewerWithTrip) {
-			ui.renderUserEditError(w, r, http.StatusConflict, id, name, email, role, "role", ErrViewerWithTrip.Error())
+		if errors.Is(err, store.ErrViewerWithTrip) {
+			ui.renderUserEditError(w, r, http.StatusConflict, id, name, email, role, "role", store.ErrViewerWithTrip.Error())
 			return
 		}
 		slog.Error("user update: update user", "user_id", id, "error", err)
@@ -1356,7 +1357,7 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		// Mirrors handleUpdateUser: a password reset must end the sessions
 		// the old password left behind, or a stolen refresh token outlives it.
 		if err := ui.userManager.SetUserPasswordAndRevokeSessions(r.Context(), id, password); err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+			if errors.Is(err, store.ErrUserNotFound) {
 				http.NotFound(w, r)
 				return
 			}
@@ -1394,7 +1395,7 @@ func (ui *adminUI) setUserActive(w http.ResponseWriter, r *http.Request, active 
 	if !active {
 		target, err := ui.userManager.GetUser(r.Context(), id)
 		if err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+			if errors.Is(err, store.ErrUserNotFound) {
 				http.NotFound(w, r)
 				return
 			}
@@ -1416,7 +1417,7 @@ func (ui *adminUI) setUserActive(w http.ResponseWriter, r *http.Request, active 
 		}
 	}
 	if err := ui.userManager.SetUserActiveAndRevokeSessions(r.Context(), id, active); err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, store.ErrUserNotFound) {
 			http.NotFound(w, r)
 			return
 		}
@@ -1459,19 +1460,19 @@ func (ui *adminUI) userAssignVehicle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := ui.assignments.CreateAssignment(r.Context(), id, vehicleID); err != nil {
-			if errors.Is(err, ErrVehicleNotFoundFK) || errors.Is(err, ErrUserNotFoundFK) {
+			if errors.Is(err, store.ErrVehicleNotFoundFK) || errors.Is(err, store.ErrUserNotFoundFK) {
 				http.NotFound(w, r)
 				return
 			}
-			if errors.Is(err, ErrVehicleInactive) {
+			if errors.Is(err, store.ErrVehicleInactive) {
 				http.Error(w, "vehicle is inactive", http.StatusConflict)
 				return
 			}
-			if errors.Is(err, ErrAssignToViewer) {
-				http.Error(w, ErrAssignToViewer.Error(), http.StatusConflict)
+			if errors.Is(err, store.ErrAssignToViewer) {
+				http.Error(w, store.ErrAssignToViewer.Error(), http.StatusConflict)
 				return
 			}
-			if !errors.Is(err, ErrAssignmentExists) {
+			if !errors.Is(err, store.ErrAssignmentExists) {
 				slog.Error("user assign vehicle", "user_id", id, "vehicle_id", vehicleID, "error", err)
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
@@ -1500,11 +1501,11 @@ func (ui *adminUI) userUnassignVehicle(w http.ResponseWriter, r *http.Request) {
 	}
 	vehicleID := r.PathValue("vehicleID")
 	if err := ui.assignments.DeleteAssignment(r.Context(), id, vehicleID); err != nil {
-		if errors.Is(err, ErrAssignmentNotFound) {
+		if errors.Is(err, store.ErrAssignmentNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		if errors.Is(err, ErrAssignmentInUse) {
+		if errors.Is(err, store.ErrAssignmentInUse) {
 			setFlash(w, "unassign_on_trip")
 			http.Redirect(w, r, "/admin/users/"+idStr+"/edit", http.StatusSeeOther)
 			return
@@ -1668,7 +1669,7 @@ func (ui *adminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	activeVehicles := make([]VehicleResponse, 0, len(allVehicles))
+	activeVehicles := make([]store.VehicleResponse, 0, len(allVehicles))
 	for _, v := range allVehicles {
 		if v.Active {
 			activeVehicles = append(activeVehicles, v)
@@ -1760,10 +1761,10 @@ func (ui *adminUI) tripEnd(w http.ResponseWriter, r *http.Request) {
 		ui.tracker.Remove(trip.VehicleID)
 		slog.Info("admin ended trip", "trip_id", trip.ID, "driver_id", trip.UserID, "vehicle_id", trip.VehicleID, "admin_sub", sub)
 		setFlash(w, "trip_ended")
-	case errors.Is(err, ErrTripNotActive):
+	case errors.Is(err, store.ErrTripNotActive):
 		slog.Warn("admin end trip: trip already ended", "trip_id", id, "admin_sub", sub)
 		setFlash(w, "trip_already_ended")
-	case errors.Is(err, ErrTripNotFound):
+	case errors.Is(err, store.ErrTripNotFound):
 		slog.Warn("admin end trip: no trip with this id", "trip_id", id, "admin_sub", sub)
 		http.NotFound(w, r)
 		return

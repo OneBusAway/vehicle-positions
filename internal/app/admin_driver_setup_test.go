@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	qrcode "github.com/skip2/go-qrcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -284,7 +285,7 @@ func TestDriverSetupPage_RefusesAddress(t *testing.T) {
 
 func TestDriverSetupPage_DriverSheet(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: model.RoleDriver, Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: model.RoleDriver, Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	w := requestDriverSetup(t, ui, "https://tracker.example.org/admin/driver-setup?user=7", nil)
 
@@ -317,7 +318,7 @@ func TestDriverSetupPage_GeneralSheetHasNoEmail(t *testing.T) {
 // admin typed, and the address is what this one did.
 func TestDriverSetupPage_EscapesTheDriver(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 7, Name: `<img src=x onerror=alert(1)>`, Email: `"><script>alert(2)</script>@agency.example`, Role: model.RoleDriver, Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 7, Name: `<img src=x onerror=alert(1)>`, Email: `"><script>alert(2)</script>@agency.example`, Role: model.RoleDriver, Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 
 	w := requestDriverSetup(t, ui, "https://tracker.example.org/admin/driver-setup?user=7&server="+url.QueryEscape(`https://tracker.example.org/<b>"x"</b>`), nil)
@@ -337,7 +338,7 @@ type failingUserGetter struct {
 	*fakeUserStore
 }
 
-func (failingUserGetter) GetUser(context.Context, int64) (*UserResponse, error) {
+func (failingUserGetter) GetUser(context.Context, int64) (*store.UserResponse, error) {
 	return nil, errors.New("connection refused")
 }
 
@@ -360,10 +361,10 @@ func TestDriverSetupPage_UserLookup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ui := newTestAdminUI(t)
 			users := newFakeUserStore(
-				UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: model.RoleDriver, Active: true},
-				UserResponse{ID: 8, Name: "Gone Driver", Email: "gone.driver@agency.example", Role: model.RoleDriver, Active: false},
-				UserResponse{ID: 9, Name: "Gone Admin", Email: "gone.admin@agency.example", Role: model.RoleAdmin, Active: false},
-				UserResponse{ID: 10, Name: "Vera Viewer", Email: "vera.viewer@agency.example", Role: model.RoleViewer, Active: true},
+				store.UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: model.RoleDriver, Active: true},
+				store.UserResponse{ID: 8, Name: "Gone Driver", Email: "gone.driver@agency.example", Role: model.RoleDriver, Active: false},
+				store.UserResponse{ID: 9, Name: "Gone Admin", Email: "gone.admin@agency.example", Role: model.RoleAdmin, Active: false},
+				store.UserResponse{ID: 10, Name: "Vera Viewer", Email: "vera.viewer@agency.example", Role: model.RoleViewer, Active: true},
 			)
 			wireFakeUserStore(ui, users, newFakeAssignmentStore())
 			if tc.fail {
@@ -382,7 +383,7 @@ func TestDriverSetupPage_UserLookup(t *testing.T) {
 // who drives can have a sheet, though no page links to it.
 func TestDriverSetupPage_AdminSheet(t *testing.T) {
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 3, Name: "Ada Admin", Email: "ada@agency.example", Role: model.RoleAdmin, Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 3, Name: "Ada Admin", Email: "ada@agency.example", Role: model.RoleAdmin, Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 
 	w := requestDriverSetup(t, ui, "https://tracker.example.org/admin/driver-setup?user=3", nil)
@@ -394,9 +395,9 @@ func TestDriverSetupPage_AdminSheet(t *testing.T) {
 func TestUsersPage_SetupSheetLink(t *testing.T) {
 	ui := newTestAdminUI(t)
 	users := newFakeUserStore(
-		UserResponse{ID: 1, Name: "Active Driver", Email: "active@agency.example", Role: model.RoleDriver, Active: true},
-		UserResponse{ID: 2, Name: "Gone Driver", Email: "gone@agency.example", Role: model.RoleDriver, Active: false},
-		UserResponse{ID: 3, Name: "An Admin", Email: "admin@agency.example", Role: model.RoleAdmin, Active: true},
+		store.UserResponse{ID: 1, Name: "Active Driver", Email: "active@agency.example", Role: model.RoleDriver, Active: true},
+		store.UserResponse{ID: 2, Name: "Gone Driver", Email: "gone@agency.example", Role: model.RoleDriver, Active: false},
+		store.UserResponse{ID: 3, Name: "An Admin", Email: "admin@agency.example", Role: model.RoleAdmin, Active: true},
 	)
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	mux := http.NewServeMux()

@@ -21,6 +21,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -347,7 +348,7 @@ func TestAdminSidebar_LinksToAuditLog(t *testing.T) {
 // each change is recorded against them with the address their request came
 // from, and the Audit log page shows both.
 func TestAuditLog_ThroughTheServer(t *testing.T) {
-	store := newAuditTestStore(t)
+	store := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
 	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
@@ -393,7 +394,7 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 		assert.Equal(t, audit.AuditCreate, e.Action)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/admin/audit?actor="+idText(admin.ID), nil)
+	req = httptest.NewRequest(http.MethodGet, "/admin/audit?actor="+storetest.IDText(admin.ID), nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
@@ -408,7 +409,7 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 // signed in with the session that carries the old one, and the changes they
 // make are recorded, and listed, under the new one.
 func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
-	store := newAuditTestStore(t)
+	store := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
 	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
@@ -433,7 +434,7 @@ func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
 		return w
 	}
 
-	w := serve(http.MethodPost, "/admin/users/"+idText(admin.ID), "name=Ops&email=aud-ops-new%40example.org&role=admin")
+	w := serve(http.MethodPost, "/admin/users/"+storetest.IDText(admin.ID), "name=Ops&email=aud-ops-new%40example.org&role=admin")
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
 	w = serve(http.MethodPost, "/admin/vehicles", "id=aud-page&label=After")
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String(), "the email change left the session signed in")
@@ -442,12 +443,12 @@ func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
 	entries, err := store.ListAuditEntries(ctx, audit.AuditFilter{ActorID: &actor, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
-	assert.Equal(t, []string{"aud-page", idText(admin.ID)}, []string{entries[0].ObjectID, entries[1].ObjectID})
+	assert.Equal(t, []string{"aud-page", storetest.IDText(admin.ID)}, []string{entries[0].ObjectID, entries[1].ObjectID})
 	for _, e := range entries {
 		assert.Equal(t, "aud-ops-new@example.org", e.ActorEmail)
 	}
 
-	w = serve(http.MethodGet, "/admin/audit?actor="+idText(admin.ID), "")
+	w = serve(http.MethodGet, "/admin/audit?actor="+storetest.IDText(admin.ID), "")
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "What aud-ops-new@example.org did")
 }

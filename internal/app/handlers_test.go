@@ -16,6 +16,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds/feedstest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -592,10 +594,10 @@ func TestHandlePostLocation_AuthorizationRejected(t *testing.T) {
 		status  int
 		message string
 	}{
-		{"not assigned", ErrNotAssigned, http.StatusForbidden, "driver is not assigned to this vehicle"},
-		{"vehicle inactive", ErrVehicleInactive, http.StatusForbidden, "vehicle is inactive"},
-		{"no active trip", ErrNoActiveTrip, http.StatusConflict, "driver has no active trip on this vehicle"},
-		{"trip mismatch", ErrTripMismatch, http.StatusConflict, "trip_id or route_id does not match the driver's active trip"},
+		{"not assigned", store.ErrNotAssigned, http.StatusForbidden, "driver is not assigned to this vehicle"},
+		{"vehicle inactive", store.ErrVehicleInactive, http.StatusForbidden, "vehicle is inactive"},
+		{"no active trip", store.ErrNoActiveTrip, http.StatusConflict, "driver has no active trip on this vehicle"},
+		{"trip mismatch", store.ErrTripMismatch, http.StatusConflict, "trip_id or route_id does not match the driver's active trip"},
 		{"store error", fmt.Errorf("database down"), http.StatusInternalServerError, "failed to authorize location"},
 	}
 	for _, tc := range tests {
@@ -841,12 +843,12 @@ func TestHandlePostLocation_VehicleLabelNotAcceptedFromClient(t *testing.T) {
 // example, and a rename reaches the feed with the vehicle's next accepted
 // report: the feed reads the label off the tracker, not the database.
 func TestPostLocation_VehicleLabelReachesFeed(t *testing.T) {
-	store := newTestStore(t)
-	clearTripTestData(t, store)
-	t.Cleanup(func() { clearTripTestData(t, store) })
+	store := storetest.New(t)
+	storetest.ClearTripTestData(t, store)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, store) })
 	ctx := context.Background()
 
-	driver := setupTripUser(t, store, "Label Driver", "label-feed@test.com", "vehicle-042", "Bus 42")
+	driver := storetest.SetupTripUser(t, store, "Label Driver", "label-feed@test.com", "vehicle-042", "Bus 42")
 	_, err := store.StartTrip(ctx, driver, "vehicle-042", "5", "t_5_0830")
 	require.NoError(t, err)
 

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // revocationGrace is how long a revocation is kept once its token has expired.
@@ -17,8 +19,8 @@ const revocationGrace = time.Hour
 
 // TokenPruneStore is what the token pruner deletes through.
 type TokenPruneStore interface {
-	RefreshTokenPruneStore
-	RevocationPruneStore
+	store.RefreshTokenPruneStore
+	store.RevocationPruneStore
 }
 
 // TokenPruner periodically deletes the refresh tokens, and the revocations of

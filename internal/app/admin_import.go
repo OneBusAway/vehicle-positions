@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 const (
@@ -59,8 +61,8 @@ type importKind struct {
 	One, Many string
 	Columns   []importColumn
 	Notes     []string
-	preview   func(context.Context, CSVImporter, []importRecord) ([]importRowView, error)
-	run       func(context.Context, CSVImporter, importPreview, []importRecord) ([]importRowView, error)
+	preview   func(context.Context, store.CSVImporter, []importRecord) ([]importRowView, error)
+	run       func(context.Context, store.CSVImporter, store.ImportPreview, []importRecord) ([]importRowView, error)
 }
 
 func (k importKind) columnNames() []string {
@@ -88,11 +90,11 @@ var importKinds = map[string]importKind{
 		Notes: []string{
 			"A vehicle whose id is already saved takes the file's label and agency tag. An import never deactivates or reactivates a vehicle.",
 		},
-		preview: func(ctx context.Context, imp CSVImporter, recs []importRecord) ([]importRowView, error) {
+		preview: func(ctx context.Context, imp store.CSVImporter, recs []importRecord) ([]importRowView, error) {
 			return previewRows(ctx, recs, vehicleRows, imp.PlanVehicleImport)
 		},
-		run: func(ctx context.Context, imp CSVImporter, preview importPreview, recs []importRecord) ([]importRowView, error) {
-			return runRows(ctx, recs, vehicleRows, func(ctx context.Context, rows []vehicleImportRow) ([]importOutcome, error) {
+		run: func(ctx context.Context, imp store.CSVImporter, preview store.ImportPreview, recs []importRecord) ([]importRowView, error) {
+			return runRows(ctx, recs, vehicleRows, func(ctx context.Context, rows []store.VehicleImportRow) ([]store.ImportOutcome, error) {
 				return imp.ImportVehicles(ctx, preview, rows)
 			})
 		},
@@ -114,11 +116,11 @@ var importKinds = map[string]importKind{
 			"Each new driver gets a password made up by the server. It is shown once, after the import, next to the driver's setup sheet.",
 			"For a driver who already has an account, only the name changes and the listed vehicles are added. The password and the role never change, and an import never removes a vehicle or creates an admin.",
 		},
-		preview: func(ctx context.Context, imp CSVImporter, recs []importRecord) ([]importRowView, error) {
+		preview: func(ctx context.Context, imp store.CSVImporter, recs []importRecord) ([]importRowView, error) {
 			return previewRows(ctx, recs, driverRows, imp.PlanDriverImport)
 		},
-		run: func(ctx context.Context, imp CSVImporter, preview importPreview, recs []importRecord) ([]importRowView, error) {
-			return runRows(ctx, recs, driverRows, func(ctx context.Context, rows []driverImportRow) ([]importOutcome, error) {
+		run: func(ctx context.Context, imp store.CSVImporter, preview store.ImportPreview, recs []importRecord) ([]importRowView, error) {
+			return runRows(ctx, recs, driverRows, func(ctx context.Context, rows []store.DriverImportRow) ([]store.ImportOutcome, error) {
 				return imp.ImportDrivers(ctx, preview, rows, generateDriverPassword)
 			})
 		},
@@ -224,7 +226,7 @@ func importHeader(header, columns []string) (map[string]int, error) {
 type importRowView struct {
 	Line     int
 	Cells    []string
-	Status   importStatus
+	Status   store.ImportStatus
 	Reason   string
 	Changes  string
 	Note     string
@@ -236,10 +238,10 @@ type importRowView struct {
 }
 
 func (v *importRowView) fail(reason string) {
-	v.Status, v.Reason = importError, reason
+	v.Status, v.Reason = store.ImportError, reason
 }
 
-func (v *importRowView) take(o importOutcome) {
+func (v *importRowView) take(o store.ImportOutcome) {
 	v.Status, v.Reason, v.Note = o.Status, o.Reason, o.Note
 	v.Changes = strings.Join(o.Changes, "; ")
 	v.UserID, v.Password, v.Deactivated = o.UserID, o.Password, o.Deactivated
@@ -247,12 +249,12 @@ func (v *importRowView) take(o importOutcome) {
 
 // vehicleRows checks each line with the vehicles API's own validation, which
 // the vehicle form's id check is part of.
-func vehicleRows(recs []importRecord) ([]vehicleImportRow, []importRowView) {
-	rows := make([]vehicleImportRow, len(recs))
+func vehicleRows(recs []importRecord) ([]store.VehicleImportRow, []importRowView) {
+	rows := make([]store.VehicleImportRow, len(recs))
 	views := make([]importRowView, len(recs))
 	firstLine := make(map[string]int, len(recs))
 	for i, rec := range recs {
-		row := vehicleImportRow{Line: rec.Line, ID: rec.Cells["id"], Label: rec.Cells["label"], AgencyTag: rec.Cells["agency_tag"]}
+		row := store.VehicleImportRow{Line: rec.Line, ID: rec.Cells["id"], Label: rec.Cells["label"], AgencyTag: rec.Cells["agency_tag"]}
 		rows[i] = row
 		views[i] = importRowView{Line: rec.Line, Cells: []string{row.ID, row.Label, row.AgencyTag}}
 		req := upsertVehicleRequest{ID: row.ID, Label: row.Label, AgencyTag: row.AgencyTag}
@@ -273,8 +275,8 @@ func vehicleRows(recs []importRecord) ([]vehicleImportRow, []importRowView) {
 // same messages, after lower-casing the email. vehicle_ids is split on spaces,
 // which no vehicle id can hold, and each id is checked as the vehicle form
 // checks one.
-func driverRows(recs []importRecord) ([]driverImportRow, []importRowView) {
-	rows := make([]driverImportRow, len(recs))
+func driverRows(recs []importRecord) ([]store.DriverImportRow, []importRowView) {
+	rows := make([]store.DriverImportRow, len(recs))
 	views := make([]importRowView, len(recs))
 	firstLine := make(map[string]int, len(recs))
 	for i, rec := range recs {
@@ -284,7 +286,7 @@ func driverRows(recs []importRecord) ([]driverImportRow, []importRowView) {
 				ids = append(ids, id)
 			}
 		}
-		row := driverImportRow{Line: rec.Line, Email: strings.ToLower(rec.Cells["email"]), Name: rec.Cells["name"], VehicleIDs: ids}
+		row := store.DriverImportRow{Line: rec.Line, Email: strings.ToLower(rec.Cells["email"]), Name: rec.Cells["name"], VehicleIDs: ids}
 		rows[i] = row
 		views[i] = importRowView{Line: rec.Line, Cells: []string{row.Email, row.Name, strings.Join(ids, " ")}}
 		if rec.Problem != "" {
@@ -317,12 +319,12 @@ func validateVehicleIDs(ids []string) error {
 
 // previewRows plans the rows that passed their checks, so the preview shows
 // what the database would say about each.
-func previewRows[T any](ctx context.Context, recs []importRecord, check func([]importRecord) ([]T, []importRowView), plan func(context.Context, []T) ([]importOutcome, error)) ([]importRowView, error) {
+func previewRows[T any](ctx context.Context, recs []importRecord, check func([]importRecord) ([]T, []importRowView), plan func(context.Context, []T) ([]store.ImportOutcome, error)) ([]importRowView, error) {
 	rows, views := check(recs)
 	var valid []T
 	var at []int
 	for i := range views {
-		if views[i].Status != importError {
+		if views[i].Status != store.ImportError {
 			valid = append(valid, rows[i])
 			at = append(at, i)
 		}
@@ -338,9 +340,9 @@ func previewRows[T any](ctx context.Context, recs []importRecord, check func([]i
 }
 
 // runRows checks every row again and imports them only when all pass.
-func runRows[T any](ctx context.Context, recs []importRecord, check func([]importRecord) ([]T, []importRowView), run func(context.Context, []T) ([]importOutcome, error)) ([]importRowView, error) {
+func runRows[T any](ctx context.Context, recs []importRecord, check func([]importRecord) ([]T, []importRowView), run func(context.Context, []T) ([]store.ImportOutcome, error)) ([]importRowView, error) {
 	rows, views := check(recs)
-	if slices.ContainsFunc(views, func(v importRowView) bool { return v.Status == importError }) {
+	if slices.ContainsFunc(views, func(v importRowView) bool { return v.Status == store.ImportError }) {
 		return views, nil
 	}
 	outcomes, err := run(ctx, rows)
@@ -384,13 +386,13 @@ func countImport(views []importRowView) importCounts {
 	var c importCounts
 	for _, v := range views {
 		switch v.Status {
-		case importNew:
+		case store.ImportNew:
 			c.New++
-		case importUpdate:
+		case store.ImportUpdate:
 			c.Update++
-		case importUnchanged:
+		case store.ImportUnchanged:
 			c.Unchanged++
-		case importError:
+		case store.ImportError:
 			c.Error++
 		}
 	}
@@ -430,25 +432,25 @@ func signImport(secret []byte, kind string, now time.Time, data []byte) importTo
 
 // openImport returns the file a confirm form carries, and the preview it
 // comes from, if the signature holds and the preview is less than
-// importPreviewLifetime old.
-func openImport(secret []byte, kind string, form url.Values, now time.Time) ([]byte, importPreview, error) {
+// ImportPreviewLifetime old.
+func openImport(secret []byte, kind string, form url.Values, now time.Time) ([]byte, store.ImportPreview, error) {
 	issued, err := strconv.ParseInt(form.Get("issued"), 10, 64)
 	if err != nil {
-		return nil, importPreview{}, errImportToken
+		return nil, store.ImportPreview{}, errImportToken
 	}
 	data, err := base64.RawURLEncoding.DecodeString(form.Get("data"))
 	if err != nil {
-		return nil, importPreview{}, errImportToken
+		return nil, store.ImportPreview{}, errImportToken
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(form.Get("sig"))
 	if err != nil || !hmac.Equal(sig, importMAC(secret, kind, issued, data)) {
-		return nil, importPreview{}, errImportToken
+		return nil, store.ImportPreview{}, errImportToken
 	}
-	expires := time.Unix(issued, 0).Add(importPreviewLifetime)
+	expires := time.Unix(issued, 0).Add(store.ImportPreviewLifetime)
 	if now.After(expires) {
-		return nil, importPreview{}, errImportToken
+		return nil, store.ImportPreview{}, errImportToken
 	}
-	return data, importPreview{Signature: sig, Expires: expires}, nil
+	return data, store.ImportPreview{Signature: sig, Expires: expires}, nil
 }
 
 // driverPasswordAlphabet leaves out 0, 1, i, l and o, which are easy to
@@ -613,7 +615,7 @@ func (ui *adminUI) importConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	views, err := kind.run(r.Context(), ui.importer, preview, recs)
-	if errors.Is(err, ErrPreviewImported) {
+	if errors.Is(err, store.ErrPreviewImported) {
 		ui.renderImportForm(w, r, http.StatusConflict, kind, "this preview was already imported: to import the file again, upload it again")
 		return
 	}
@@ -633,7 +635,7 @@ func (ui *adminUI) importConfirm(w http.ResponseWriter, r *http.Request) {
 
 	var done []importRowView
 	for _, v := range views {
-		if v.Status == importNew || v.Status == importUpdate {
+		if v.Status == store.ImportNew || v.Status == store.ImportUpdate {
 			done = append(done, v)
 		}
 	}

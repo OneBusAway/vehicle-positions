@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5"
 )
@@ -76,9 +77,9 @@ func validateVehicleText(label, agencyTag string) error {
 }
 
 type vehicleListResponse struct {
-	Count    int               `json:"count"`
-	HasMore  bool              `json:"has_more"`
-	Vehicles []VehicleResponse `json:"vehicles"`
+	Count    int                     `json:"count"`
+	HasMore  bool                    `json:"has_more"`
+	Vehicles []store.VehicleResponse `json:"vehicles"`
 }
 
 // handleListVehicles returns one page of vehicles, newest first, bounded by
@@ -86,7 +87,7 @@ type vehicleListResponse struct {
 // agency_tag filters. Deactivated vehicles are included, as they always have
 // been. It fetches limit+1 rows from the store to detect has_more without a
 // separate count query, as handleListTrips does.
-func handleListVehicles(st VehiclePager) http.HandlerFunc {
+func handleListVehicles(st store.VehiclePager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
@@ -100,7 +101,7 @@ func handleListVehicles(st VehiclePager) http.HandlerFunc {
 			return
 		}
 
-		vehicles, err := st.ListVehiclesPage(r.Context(), VehicleFilter{
+		vehicles, err := st.ListVehiclesPage(r.Context(), store.VehicleFilter{
 			IncludeInactive: true,
 			AgencyTag:       query.Get("agency_tag"),
 			Q:               q,
@@ -119,7 +120,7 @@ func handleListVehicles(st VehiclePager) http.HandlerFunc {
 			vehicles = vehicles[:limit]
 		}
 		if vehicles == nil {
-			vehicles = make([]VehicleResponse, 0)
+			vehicles = make([]store.VehicleResponse, 0)
 		}
 
 		httpx.WriteJSON(w, http.StatusOK, vehicleListResponse{
@@ -130,7 +131,7 @@ func handleListVehicles(st VehiclePager) http.HandlerFunc {
 	}
 }
 
-func handleGetVehicle(store VehicleManager) http.HandlerFunc {
+func handleGetVehicle(store store.VehicleManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := validateVehicleID(id); err != nil {
@@ -152,7 +153,7 @@ func handleGetVehicle(store VehicleManager) http.HandlerFunc {
 	}
 }
 
-func handleUpsertVehicle(store VehicleManager) http.HandlerFunc {
+func handleUpsertVehicle(store store.VehicleManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -202,7 +203,7 @@ func handleUpsertVehicle(store VehicleManager) http.HandlerFunc {
 
 // handleDeactivateVehicle also drops the vehicle from the tracker, so the feed
 // stops publishing it now rather than when its last report goes stale.
-func handleDeactivateVehicle(store VehicleManager, tracker *tracking.Tracker) http.HandlerFunc {
+func handleDeactivateVehicle(store store.VehicleManager, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := validateVehicleID(id); err != nil {

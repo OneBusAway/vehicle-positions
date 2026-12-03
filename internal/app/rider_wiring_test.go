@@ -17,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -83,7 +84,7 @@ func TestRiderConfigFromEnv_RejectsNonPositiveValues(t *testing.T) {
 func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
 	st := newFakeRiderStore()
 	r, _, _ := st.RegisterRider(context.Background(), "inst", "ios", "x", "1")
-	require.NoError(t, st.StartRide(context.Background(), &Ride{ID: "stale", RiderID: r.ID, TripID: "T1", StartDate: "20260902"}))
+	require.NoError(t, st.StartRide(context.Background(), &store.Ride{ID: "stale", RiderID: r.ID, TripID: "T1", StartDate: "20260902"}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
