@@ -10,7 +10,8 @@ import java.time.ZoneId
 
 /**
  * One run of a route on a service date, with its wire times resolved to instants. [directionId] is GTFS's
- * `direction_id`, null when the feed gives the run none.
+ * `direction_id`, null when the feed gives the run none. On a run frequencies.txt runs ([fromFrequencies]), [startsAt]
+ * and [endsAt] are the pattern's, not when this run starts and ends.
  */
 data class TripRun(
     val id: String,
@@ -21,6 +22,7 @@ data class TripRun(
     val startsAt: Instant,
     val endsAt: Instant,
     val label: RunLabel,
+    val fromFrequencies: Boolean = false,
 )
 
 /**
@@ -92,6 +94,7 @@ private fun TripSummaryDto.toRun(): TripRun = TripRun(
     startsAt = OffsetDateTime.parse(startsAt).toInstant(),
     endsAt = OffsetDateTime.parse(endsAt).toInstant(),
     label = RunLabel(number = shortName, block = blockId),
+    fromFrequencies = fromFrequencies,
 )
 
 /**
