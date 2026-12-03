@@ -20,6 +20,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
@@ -195,7 +197,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	t.Cleanup(ll.Stop)
 	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, time.Now())
 	require.NoError(t, err)
-	catalog := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
+	catalog := api.NewGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 	catalog.SetClock(func() time.Time { return ridertest.CatalogNow })
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	store := &viewerPagesStore{}
@@ -308,13 +310,13 @@ func TestViewer_EveryRoute(t *testing.T) {
 			switch {
 			case kind == "driver API":
 				assert.Equal(t, http.StatusForbidden, viewer.Code)
-				assert.Equal(t, "forbidden", decodeError(t, viewer))
+				assert.Equal(t, "forbidden", apitest.DecodeError(t, viewer))
 			case kind == "admin page" && !read:
 				assert.Equal(t, http.StatusForbidden, viewer.Code)
 				assert.Contains(t, viewer.Body.String(), "Your account can look but not change")
 			case kind == "admin API" && !read:
 				assert.Equal(t, http.StatusForbidden, viewer.Code)
-				assert.Equal(t, "admin access required", decodeError(t, viewer))
+				assert.Equal(t, "admin access required", apitest.DecodeError(t, viewer))
 			default:
 				// A read, or sign-out: the viewer gets what an admin gets.
 				admin := serveAs(t, h, model.RoleAdmin, route.method, path)
@@ -500,45 +502,10 @@ func TestUsersPage_Viewers(t *testing.T) {
 	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;role=viewer">Viewers</a>`)
 	assert.Contains(t, body, `<span class="muted">Viewer</span>`)
 
-	pager := &mockUserPager{}
+	pager := &apitest.MockUserPager{}
 	ui.userPager = pager
 	getAdminPage(t, mux, "/admin/users?role=viewer")
-	assert.Equal(t, model.RoleViewer, pager.gotFilter.Role)
-}
-
-// TestUserHandlers_AcceptViewer: the admin API creates a viewer, makes an
-// account one, and lists viewers alone.
-func TestUserHandlers_AcceptViewer(t *testing.T) {
-	created := newSampleUser()
-	created.Role = model.RoleViewer
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users",
-		bytes.NewReader([]byte(`{"name":"Vic","email":"vic@example.com","password":"securepass","role":"viewer"}`)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	handleCreateUser(&mockUserCreator{user: created})(w, req)
-	assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-
-	updater := &mockUserUpdater{user: created, getUserResp: &store.UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
-	w = putUser(t, updater, 1, `{"name":"Vic","email":"vic@example.com","role":"viewer"}`)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, 1, updater.updateUserCalls)
-
-	pager := &mockUserPager{}
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin/users?role=viewer", nil)
-	w = httptest.NewRecorder()
-	handleListUsers(pager)(w, req)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, model.RoleViewer, pager.gotFilter.Role)
-}
-
-// TestUserHandlers_LastAdminCannotBecomeAViewer: a viewer is not an admin, so
-// the last active admin cannot be made one, through the API or the form.
-func TestUserHandlers_LastAdminCannotBecomeAViewer(t *testing.T) {
-	updater := &mockUserUpdater{user: newSampleUser(), getUserResp: &store.UserResponse{ID: 1, Role: model.RoleAdmin, Active: true}, countAdmins: 1}
-	w := putUser(t, updater, 1, `{"name":"Alice","email":"alice@example.com","role":"viewer"}`)
-	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	assert.Equal(t, "cannot demote the last active admin", decodeErrorResponse(t, w))
-	assert.Zero(t, updater.updateUserCalls)
+	assert.Equal(t, model.RoleViewer, pager.GotFilter.Role)
 }
 
 // TestViewerAccountPage_NoVehicles: a viewer can't drive, so its account page
@@ -584,11 +551,11 @@ func (viewerOnTripUsers) UpdateUser(context.Context, int64, string, string, stri
 // viewer as the account a vehicle goes to, with a 409 saying why, as they
 // refuse an inactive vehicle.
 func TestAssigningToAViewer_Refused(t *testing.T) {
-	body, err := json.Marshal(AssignmentRequest{UserID: 2, VehicleID: "bus-1"})
+	body, err := json.Marshal(api.AssignmentRequest{UserID: 2, VehicleID: "bus-1"})
 	require.NoError(t, err)
-	w := postAssignment(handleCreateAssignment(&mockAssignmentCreator{err: store.ErrAssignToViewer}), body, "application/json")
+	w := apitest.PostAssignment(api.HandleCreateAssignment(&apitest.MockAssignmentCreator{Err: store.ErrAssignToViewer}), body, "application/json")
 	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.Equal(t, "a viewer can't drive, so no vehicles can be assigned to one", decodeAssignmentError(t, w))
+	assert.Equal(t, "a viewer can't drive, so no vehicles can be assigned to one", apitest.DecodeAssignmentError(t, w))
 
 	ui := newTestAdminUI(t)
 	users := newFakeUserStore(store.UserResponse{ID: 2, Name: "Vic Viewer", Email: "vic@test.com", Role: model.RoleViewer, Active: true})
@@ -611,14 +578,14 @@ func TestAssigningToAViewer_Refused(t *testing.T) {
 // refuse to make an account a viewer while it has a trip running, with a 409
 // saying to end the trip.
 func TestChangeToViewerWithATrip_Refused(t *testing.T) {
-	updater := &mockUserUpdater{err: store.ErrViewerWithTrip, getUserResp: &store.UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
+	updater := &apitest.MockUserUpdater{Err: store.ErrViewerWithTrip, GetUserResp: &store.UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
 	put := httptest.NewRequest("PUT", "/api/v1/admin/users/1", bytes.NewReader([]byte(`{"name":"Ana","email":"ana@example.com","role":"viewer"}`)))
 	put.Header.Set("Content-Type", "application/json")
 	put.SetPathValue("id", "1")
 	w := httptest.NewRecorder()
-	handleUpdateUser(updater)(w, put)
+	api.HandleUpdateUser(updater)(w, put)
 	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.Equal(t, "end this account's running trip before making it a viewer", decodeErrorResponse(t, w))
+	assert.Equal(t, "end this account's running trip before making it a viewer", apitest.DecodeErrorResponse(t, w))
 
 	ui := newTestAdminUI(t)
 	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ana Driver", Email: "ana@test.com", Role: model.RoleDriver, Active: true})

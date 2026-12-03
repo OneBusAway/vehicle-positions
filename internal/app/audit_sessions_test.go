@@ -18,6 +18,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
@@ -263,21 +265,21 @@ func TestSessions_NotRecorded(t *testing.T) {
 func TestAuditPage_SessionRows(t *testing.T) {
 	ana, gone := int64(7), int64(8)
 	at := time.Date(2026, 11, 24, 14, 5, 0, 0, time.UTC)
-	log := &fakeAuditLog{entries: []audit.AuditEntry{
+	log := &apitest.FakeAuditLog{Entries: []audit.AuditEntry{
 		{
 			ID: 3, At: at, ActorID: &ana, ActorEmail: "ana@example.org", ActorIP: "198.51.100.9",
 			ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignOut, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
+			After: apitest.FieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 		},
 		{
 			ID: 2, At: at, ActorID: &ana, ActorEmail: "ana@example.org", ActorIP: "198.51.100.9",
 			ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignIn, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
+			After: apitest.FieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 		},
 		{
 			ID: 1, At: at, ActorID: &gone, ActorEmail: "gone@example.org", ActorIP: "198.51.100.10",
 			ObjectType: audit.AuditSession, ObjectID: "8", Action: audit.AuditSignIn,
-			After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAPI}),
+			After: apitest.FieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAPI}),
 		},
 	}}
 	body := getAdminPage(t, newAuditMux(t, log), "/admin/audit?type=session")
@@ -296,10 +298,10 @@ func TestAuditPage_SessionRows(t *testing.T) {
 // and which way, on the page and in the API, and never from where.
 func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 	ana := int64(7)
-	log := &fakeAuditLog{entries: []audit.AuditEntry{{
+	log := &apitest.FakeAuditLog{Entries: []audit.AuditEntry{{
 		ID: 2, At: time.Now(), ActorID: &ana, ActorEmail: "ana@example.org", ActorIP: "203.0.113.24",
 		ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignIn, AccountName: "Ana Diaz",
-		After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
+		After: apitest.FieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 	}}}
 	mux := newAuditMux(t, log)
 	page := func(role string) string {
@@ -315,7 +317,7 @@ func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/audit", nil)
 		req = req.WithContext(auth.ContextWithClaims(req.Context(), jwt.MapClaims{"sub": "9", "role": role}))
 		w := httptest.NewRecorder()
-		handleListAuditEntries(log)(w, req)
+		api.HandleListAuditEntries(log)(w, req)
 		return w.Body.String()
 	}
 

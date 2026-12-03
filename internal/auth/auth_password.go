@@ -145,8 +145,8 @@ func writeWrongCurrentPassword(w http.ResponseWriter, userID int64, ip string) {
 // rejects anything longer. Both are enforced everywhere passwords are set —
 // the users API, the admin UI forms, and the bootstrap admin path — via
 // ValidatePassword. The maximum has to be checked here, before any write:
-// handleUpdateUser saves the profile before it hashes the new password, so a
-// password bcrypt rejects later would leave the profile changed and the
+// api.HandleUpdateUser saves the profile before it hashes the new password,
+// so a password bcrypt rejects later would leave the profile changed and the
 // password not.
 const (
 	MinPasswordLength = 8

@@ -11,7 +11,7 @@ type mapFile struct {
 	Origin string
 }
 
-// newMapFile takes the address parseMapPMTilesURL accepted, nil when the
+// newMapFile takes the address api.ParseMapPMTilesURL accepted, nil when the
 // agency has set none.
 func newMapFile(pmtilesURL *string) mapFile {
 	if pmtilesURL == nil {

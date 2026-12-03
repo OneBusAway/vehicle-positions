@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -50,7 +51,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutJti(t *testing.T) {
 			auth.RequireAuth(authtest.TestSecret, authtest.NewFakeRevocations())(authtest.DummyHandler()).ServeHTTP(w, req)
 
 			assert.Equal(t, http.StatusUnauthorized, w.Code)
-			assert.Equal(t, "invalid token", decodeError(t, w))
+			assert.Equal(t, "invalid token", apitest.DecodeError(t, w))
 			assert.Contains(t, logs.String(), "rejected staff token without jti")
 		})
 	}
@@ -99,7 +100,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutIat(t *testing.T) {
 
 		w := serve(withoutIat)
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
-		assert.Equal(t, "invalid token", decodeError(t, w))
+		assert.Equal(t, "invalid token", apitest.DecodeError(t, w))
 		assert.Contains(t, logs.String(), "rejected staff token without iat")
 	})
 

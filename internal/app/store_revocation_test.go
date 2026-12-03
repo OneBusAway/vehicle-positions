@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -41,7 +42,7 @@ func TestDemotedAdmin_LosesAdminAccessAtOnce(t *testing.T) {
 		auth.RequireAuth(authtest.TestSecret, store)(auth.RequireAdmin(false)(next)).ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
-		assert.Equal(t, "invalid token", decodeError(t, w))
+		assert.Equal(t, "invalid token", apitest.DecodeError(t, w))
 		assert.False(t, reached)
 	})
 

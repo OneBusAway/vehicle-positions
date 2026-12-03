@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
@@ -139,7 +140,7 @@ func TestTripsPage_WithSchedule(t *testing.T) {
 	// 14:57 UTC is 07:57 in Los Angeles.
 	start := time.Date(2026, 9, 2, 14, 57, 0, 0, time.UTC)
 	end := start.Add(31 * time.Minute)
-	ui.trips = &fakeTripLister{trips: []model.TripSummary{
+	ui.trips = &apitest.FakeTripLister{Trips: []model.TripSummary{
 		{ID: 8, VehicleLabel: "Bus <b>8</b>", DriverName: "Achieng", RouteID: "R1", GtfsTripID: "T1", StartTime: start, Status: "active"},
 		{ID: 7, VehicleLabel: "Bus 7", DriverName: "Baraka", RouteID: "R1", GtfsTripID: "T1", StartTime: start, EndTime: &end, Status: "completed"},
 	}}
@@ -160,7 +161,7 @@ func TestTripsPage_WithSchedule(t *testing.T) {
 
 func TestTripsPage_StatusLinksKeepTheSearch(t *testing.T) {
 	ui := newTestAdminUI(t)
-	ui.trips = &fakeTripLister{}
+	ui.trips = &apitest.FakeTripLister{}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -180,7 +181,7 @@ func TestTripDetailPage_Tones(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	page := func(id int64) string {
 		trip, points := fixtureTrip(t, ix, id)
-		mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
+		mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 		return getAdminPage(t, mux, "/admin/trips/"+strconv.FormatInt(id, 10))
 	}
 
@@ -210,7 +211,7 @@ func TestTripDetailPage_Tones(t *testing.T) {
 func TestTripDetailPage_WorksWithoutTheScript(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
-	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
 	body := getAdminPage(t, mux, "/admin/trips/1")
 

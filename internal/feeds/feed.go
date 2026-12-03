@@ -22,7 +22,7 @@ import (
 
 // EstimateSource supplies the rider-reported trip estimates that the feed
 // merges alongside driver-reported positions. A server with rider mode off
-// supplies riderOff, which has none, so the feed never has to ask.
+// supplies api.RiderOff, which has none, so the feed never has to ask.
 type EstimateSource interface {
 	Estimates(now time.Time) []rider.TripEstimate
 }

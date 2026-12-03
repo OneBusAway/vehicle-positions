@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
@@ -25,7 +26,7 @@ func newLatenessMux(t *testing.T, ix *rider.Index, trips []model.TripSummary, tr
 	store := &reportertest.Store{Trails: trails}
 	ui := newTestAdminUI(t)
 	ui.reports = reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
-	ui.trips = &fakeTripLister{trips: trips}
+	ui.trips = &apitest.FakeTripLister{Trips: trips}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 	return mux, store

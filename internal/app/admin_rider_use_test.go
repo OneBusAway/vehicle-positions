@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
@@ -101,7 +102,7 @@ func TestRiderPage_UseByDayWithNoSchedule(t *testing.T) {
 
 func TestRiderPage_UseByDayOff(t *testing.T) {
 	days := &recordingRideDays{}
-	mux, ui := newRiderPageMux(t, riderOff{}, &recordingRideLister{}, nil)
+	mux, ui := newRiderPageMux(t, api.RiderOff{}, &recordingRideLister{}, nil)
 	ui.rideDays = days
 
 	body := getAdminPage(t, mux, "/admin/rider")

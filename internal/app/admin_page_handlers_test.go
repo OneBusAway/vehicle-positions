@@ -22,6 +22,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -602,7 +603,7 @@ func (f *fakeVehicleStore) ListVehiclesPage(_ context.Context, filter store.Vehi
 		}
 		all = append(all, *v)
 	}
-	return pageSlice(all, filter.Limit, filter.Offset), nil
+	return apitest.PageSlice(all, filter.Limit, filter.Offset), nil
 }
 
 func (f *fakeVehicleStore) GetVehicle(_ context.Context, id string) (*store.VehicleResponse, error) {
@@ -1033,7 +1034,7 @@ func (f *fakeUserStore) ListUsersPage(_ context.Context, filter store.UserFilter
 	for _, id := range ids {
 		all = append(all, *f.users[id])
 	}
-	return pageSlice(all, filter.Limit, filter.Offset), nil
+	return apitest.PageSlice(all, filter.Limit, filter.Offset), nil
 }
 
 func (f *fakeUserStore) GetUser(_ context.Context, id int64) (*store.UserResponse, error) {
@@ -1760,7 +1761,7 @@ func TestTripsPageRendersRealTrips(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 1, 2, 8, 45, 0, 0, time.UTC)
-	fake := &fakeTripLister{trips: []model.TripSummary{
+	fake := &apitest.FakeTripLister{Trips: []model.TripSummary{
 		{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", UserID: 7, DriverName: "Asha Patel", RouteID: "12", GtfsTripID: "trip-99", StartTime: start, EndTime: &end, Status: "completed"},
 	}}
 	ui.trips = fake
@@ -1794,7 +1795,7 @@ func TestTripsPageRendersRealTrips(t *testing.T) {
 func TestTripsPageActiveTripHasNoEndOrDuration(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
-	fake := &fakeTripLister{trips: []model.TripSummary{
+	fake := &apitest.FakeTripLister{Trips: []model.TripSummary{
 		{ID: 43, VehicleID: "bus-2", VehicleLabel: "Bus Two", UserID: 8, DriverName: "Chris H", RouteID: "13", GtfsTripID: "trip-100", StartTime: start, EndTime: nil, Status: "active"},
 	}}
 	ui.trips = fake
@@ -1818,7 +1819,7 @@ func TestTripsPageActiveTripHasNoEndOrDuration(t *testing.T) {
 // the Limit:51/Offset math for page 2.
 func TestTripsPageFilterPassthrough(t *testing.T) {
 	ui := newTestAdminUI(t)
-	fake := &fakeTripLister{}
+	fake := &apitest.FakeTripLister{}
 	ui.trips = fake
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -1829,14 +1830,14 @@ func TestTripsPageFilterPassthrough(t *testing.T) {
 	mux.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, model.TripFilter{Status: "active", VehicleID: "bus-1", Q: "asha", Limit: 51, Offset: 50}, fake.captured)
+	assert.Equal(t, model.TripFilter{Status: "active", VehicleID: "bus-1", Q: "asha", Limit: 51, Offset: 50}, fake.Captured)
 }
 
 // TestTripsPageBadStatusReturns400 verifies a status value outside
 // ""/active/completed is rejected.
 func TestTripsPageBadStatusReturns400(t *testing.T) {
 	ui := newTestAdminUI(t)
-	ui.trips = &fakeTripLister{}
+	ui.trips = &apitest.FakeTripLister{}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -1854,7 +1855,7 @@ func TestTripsPageInvalidPageDefaultsToOne(t *testing.T) {
 	for _, page := range []string{"", "abc", "0", "-1"} {
 		t.Run("page="+page, func(t *testing.T) {
 			ui := newTestAdminUI(t)
-			fake := &fakeTripLister{}
+			fake := &apitest.FakeTripLister{}
 			ui.trips = fake
 			mux := http.NewServeMux()
 			registerAdminUI(mux, ui)
@@ -1869,7 +1870,7 @@ func TestTripsPageInvalidPageDefaultsToOne(t *testing.T) {
 			mux.ServeHTTP(w, req)
 
 			require.Equal(t, http.StatusOK, w.Code)
-			assert.Equal(t, 0, fake.captured.Offset)
+			assert.Equal(t, 0, fake.Captured.Offset)
 		})
 	}
 }
@@ -1883,7 +1884,7 @@ func TestTripsPageHasMorePagination(t *testing.T) {
 	for i := range trips {
 		trips[i] = model.TripSummary{ID: int64(i + 1), VehicleID: "bus-1", VehicleLabel: "Bus One", DriverName: "Driver", RouteID: "1", GtfsTripID: "g1", StartTime: time.Now(), Status: "completed"}
 	}
-	fake := &fakeTripLister{trips: trips}
+	fake := &apitest.FakeTripLister{Trips: trips}
 	ui.trips = fake
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -1910,7 +1911,7 @@ func TestTripsPageHasMorePagination(t *testing.T) {
 // TestTripsPageEmptyState covers the empty-state row when no trips match.
 func TestTripsPageEmptyState(t *testing.T) {
 	ui := newTestAdminUI(t)
-	ui.trips = &fakeTripLister{}
+	ui.trips = &apitest.FakeTripLister{}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -1928,7 +1929,7 @@ func TestTripsPageEmptyState(t *testing.T) {
 // 500 rather than a partially-rendered page.
 func TestTripsPageStoreErrorReturns500(t *testing.T) {
 	ui := newTestAdminUI(t)
-	ui.trips = &fakeTripLister{err: errors.New("boom")}
+	ui.trips = &apitest.FakeTripLister{Err: errors.New("boom")}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -1944,7 +1945,7 @@ func TestTripsPageStoreErrorReturns500(t *testing.T) {
 // is populated from active vehicles only.
 func TestTripsPageVehicleSelectActiveOnly(t *testing.T) {
 	ui := newTestAdminUI(t)
-	ui.trips = &fakeTripLister{}
+	ui.trips = &apitest.FakeTripLister{}
 	wireFakeVehicleStore(ui, newFakeVehicleStore(
 		store.VehicleResponse{ID: "bus-1", Label: "Active Bus", Active: true},
 		store.VehicleResponse{ID: "bus-2", Label: "Retired Bus", Active: false},
@@ -1969,7 +1970,7 @@ func TestTripsPageEndTripButtonOnActiveRowsOnly(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 1, 2, 8, 45, 0, 0, time.UTC)
-	ui.trips = &fakeTripLister{trips: []model.TripSummary{
+	ui.trips = &apitest.FakeTripLister{Trips: []model.TripSummary{
 		{ID: 43, VehicleID: "bus-2", VehicleLabel: "Bus Two", UserID: 8, DriverName: "Chris H", StartTime: start, Status: "active"},
 		{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", UserID: 7, DriverName: "Asha Patel", StartTime: start, EndTime: &end, Status: "completed"},
 	}}
@@ -1997,7 +1998,7 @@ func TestTripsPageShowsTripEndedFlash(t *testing.T) {
 	} {
 		t.Run(code, func(t *testing.T) {
 			ui := newTestAdminUI(t)
-			ui.trips = &fakeTripLister{}
+			ui.trips = &apitest.FakeTripLister{}
 			mux := http.NewServeMux()
 			registerAdminUI(mux, ui)
 
@@ -2044,19 +2045,19 @@ func flashCodeSet(w *httptest.ResponseRecorder) string {
 // to the Trips page, and logs the admin who ended the trip.
 // Not safe for t.Parallel(); uses global logger.
 func TestTripEnd_EndsTrip(t *testing.T) {
-	fake := &fakeTripByIDEnder{trip: &model.TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
+	fake := &apitest.FakeTripByIDEnder{Trip: &model.TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
 
 	var logs bytes.Buffer
 	original := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(original) })
 
-	w := postTripEnd(t, fake, newTestTracker(t), "5")
+	w := postTripEnd(t, fake, apitest.NewTestTracker(t), "5")
 
 	require.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, "/admin/trips", w.Header().Get("Location"))
 	assert.Equal(t, "trip_ended", flashCodeSet(w))
-	assert.Equal(t, int64(5), fake.id)
+	assert.Equal(t, int64(5), fake.ID)
 	assert.Contains(t, logs.String(), `msg="admin ended trip"`)
 	assert.Contains(t, logs.String(), "trip_id=5")
 	assert.Contains(t, logs.String(), "admin_sub=9")
@@ -2065,7 +2066,7 @@ func TestTripEnd_EndsTrip(t *testing.T) {
 // TestTripEnd_AlreadyEnded verifies a trip that ended before the click (a
 // stale page, or the driver ended it) is reported, not treated as an error.
 func TestTripEnd_AlreadyEnded(t *testing.T) {
-	w := postTripEnd(t, &fakeTripByIDEnder{err: store.ErrTripNotActive}, newTestTracker(t), "5")
+	w := postTripEnd(t, &apitest.FakeTripByIDEnder{Err: store.ErrTripNotActive}, apitest.NewTestTracker(t), "5")
 
 	require.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, "/admin/trips", w.Header().Get("Location"))
@@ -2073,7 +2074,7 @@ func TestTripEnd_AlreadyEnded(t *testing.T) {
 }
 
 func TestTripEnd_NoSuchTrip(t *testing.T) {
-	w := postTripEnd(t, &fakeTripByIDEnder{err: store.ErrTripNotFound}, newTestTracker(t), "999")
+	w := postTripEnd(t, &apitest.FakeTripByIDEnder{Err: store.ErrTripNotFound}, apitest.NewTestTracker(t), "999")
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.Empty(t, flashCodeSet(w))
@@ -2082,17 +2083,17 @@ func TestTripEnd_NoSuchTrip(t *testing.T) {
 func TestTripEnd_InvalidID(t *testing.T) {
 	for _, id := range []string{"abc", "0", "-1"} {
 		t.Run(id, func(t *testing.T) {
-			fake := &fakeTripByIDEnder{}
-			w := postTripEnd(t, fake, newTestTracker(t), id)
+			fake := &apitest.FakeTripByIDEnder{}
+			w := postTripEnd(t, fake, apitest.NewTestTracker(t), id)
 
 			assert.Equal(t, http.StatusNotFound, w.Code)
-			assert.Zero(t, fake.calls, "the store must not be asked to end trip %q", id)
+			assert.Zero(t, fake.Calls, "the store must not be asked to end trip %q", id)
 		})
 	}
 }
 
 func TestTripEnd_StoreError(t *testing.T) {
-	w := postTripEnd(t, &fakeTripByIDEnder{err: errors.New("connection refused")}, newTestTracker(t), "5")
+	w := postTripEnd(t, &apitest.FakeTripByIDEnder{Err: errors.New("connection refused")}, apitest.NewTestTracker(t), "5")
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.NotContains(t, w.Body.String(), "connection refused")
@@ -2103,13 +2104,13 @@ func TestTripEnd_StoreError(t *testing.T) {
 // feed now rather than when its last report goes stale, and no other vehicle
 // goes with it.
 func TestTripEnd_RemovesFromFeed(t *testing.T) {
-	tracker := newTestTracker(t, "bus-1", "bus-2")
-	fake := &fakeTripByIDEnder{trip: &model.TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
+	tracker := apitest.NewTestTracker(t, "bus-1", "bus-2")
+	fake := &apitest.FakeTripByIDEnder{Trip: &model.TripSummary{ID: 5, VehicleID: "bus-1", UserID: 7, Status: "completed"}}
 
 	w := postTripEnd(t, fake, tracker, "5")
 
 	require.Equal(t, http.StatusSeeOther, w.Code)
-	assert.Equal(t, []string{"bus-2"}, feedVehicleIDs(tracker))
+	assert.Equal(t, []string{"bus-2"}, apitest.FeedVehicleIDs(tracker))
 }
 
 // TestTripEnd_FailedEndLeavesFeed verifies an end that did not happen leaves
@@ -2128,12 +2129,12 @@ func TestTripEnd_FailedEndLeavesFeed(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tracker := newTestTracker(t, "bus-1")
+			tracker := apitest.NewTestTracker(t, "bus-1")
 
-			w := postTripEnd(t, &fakeTripByIDEnder{err: tc.err}, tracker, "5")
+			w := postTripEnd(t, &apitest.FakeTripByIDEnder{Err: tc.err}, tracker, "5")
 
 			require.Equal(t, tc.wantStatus, w.Code)
-			assert.Equal(t, []string{"bus-1"}, feedVehicleIDs(tracker))
+			assert.Equal(t, []string{"bus-1"}, apitest.FeedVehicleIDs(tracker))
 		})
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -499,7 +500,7 @@ func tripGaps(points []model.LocationPoint, after time.Duration, loc *time.Locat
 }
 
 // tripCSVParts links the trip's reports, points in the order driven, to the
-// vehicle location export. One download holds at most maxHistoryLimit
+// vehicle location export. One download holds at most api.MaxHistoryLimit
 // reports, the newest of its window, so a longer trip is split into windows of
 // at most that many, each ending the second before the next begins. Reports
 // sent in the same second are never split between two windows, as a window
@@ -509,7 +510,7 @@ func tripGaps(points []model.LocationPoint, after time.Duration, loc *time.Locat
 func tripCSVParts(vehicleID string, points []model.LocationPoint, loc *time.Location) []tripCSVPart {
 	parts := make([]tripCSVPart, 0)
 	for start := 0; start < len(points); {
-		end := min(start+maxHistoryLimit, len(points))
+		end := min(start+api.MaxHistoryLimit, len(points))
 		cut := end
 		for cut > start && cut < len(points) && points[cut].Timestamp == points[cut-1].Timestamp {
 			cut--
@@ -529,7 +530,7 @@ func tripCSVParts(vehicleID string, points []model.LocationPoint, loc *time.Loca
 			"format": {"csv"},
 			"from":   {strconv.FormatInt(from, 10)},
 			"to":     {strconv.FormatInt(to, 10)},
-			"limit":  {strconv.Itoa(maxHistoryLimit)},
+			"limit":  {strconv.Itoa(api.MaxHistoryLimit)},
 		}
 		parts = append(parts, tripCSVPart{
 			URL:   "/api/v1/admin/vehicles/" + url.PathEscape(vehicleID) + "/locations?" + q.Encode(),

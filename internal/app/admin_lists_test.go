@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -91,7 +92,7 @@ func TestVehiclesPage_HeadlineAndLastReport(t *testing.T) {
 	))
 	ui.stats = &fakeAdminStats{vehicles: 4}
 	ui.alerts = twoAlerts(now)
-	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{
+	ui.activeTrips = &apitest.FakeActiveTrips{M: map[string]store.ActiveTripInfo{
 		"bus-live":    {DriverName: "Amina"},
 		"bus-quiet":   {DriverName: "Achieng"},
 		"bus-waiting": {DriverName: "Baraka"},
@@ -166,7 +167,7 @@ func TestVehicleForm_MarksTheFieldThatFailed(t *testing.T) {
 
 	blank := getAdminPage(t, mux, "/admin/vehicles/new")
 	assert.Contains(t, blank, `<h1 class="topbar-title">New vehicle</h1>`)
-	assert.Contains(t, blank, "up to 50 characters", "the help states the limit validateVehicleID enforces")
+	assert.Contains(t, blank, "up to 50 characters", "the help states the limit api.ValidateVehicleID enforces")
 	assert.Equal(t, 50, model.MaxVehicleIDLength)
 	assert.NotContains(t, blank, "aria-invalid")
 	assert.NotContains(t, blank, `role="alert"`)

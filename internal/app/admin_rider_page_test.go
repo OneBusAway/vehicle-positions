@@ -16,6 +16,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -41,22 +43,22 @@ func newRiderPageMux(t *testing.T, source riderPageSource, rides store.RideListe
 }
 
 // serverRiderEnv is a rider service for the server's own tests, built as main
-// builds one, over a riderEnv: its schedule, fake store and trusted feed, its
-// clock, and the rider routes on its mux. Unlike riderTestEnv it keeps the
-// service's own rate limits, which none of these tests comes near.
+// builds one, over an apitest.RiderEnv: its schedule, fake store and trusted
+// feed, its clock, and the rider routes on its mux. Unlike riderTestEnv it
+// keeps the service's own rate limits, which none of these tests comes near.
 type serverRiderEnv struct {
-	*riderEnv
-	svc *riderService
+	*apitest.RiderEnv
+	svc *api.RiderService
 }
 
 func newServerRiderEnv(t *testing.T, ix *rider.Index) *serverRiderEnv {
 	t.Helper()
-	env := &serverRiderEnv{riderEnv: newRiderEnv(ix)}
+	env := &serverRiderEnv{RiderEnv: apitest.NewRiderEnv(ix)}
 	agg := rider.NewAggregator(rider.DefaultThresholds(), ix.Timezone())
-	env.svc = newRiderService(env.store, agg, func() *rider.Index { return ix }, env.trusted, authtest.TestSecret, time.Hour, false)
-	env.svc.SetClock(func() time.Time { return env.now })
+	env.svc = api.NewRiderService(env.Store, agg, func() *rider.Index { return ix }, env.Trusted, authtest.TestSecret, time.Hour, false)
+	env.svc.SetClock(func() time.Time { return env.Now })
 	t.Cleanup(env.svc.Stop)
-	registerRiderRoutes(env.mux, env.svc, authtest.NewFakeRevocations())
+	api.RegisterRiderRoutes(env.Mux, env.svc, authtest.NewFakeRevocations())
 	return env
 }
 
@@ -68,7 +70,7 @@ type startedRide struct {
 
 func (e *serverRiderEnv) startRide(t *testing.T, token string, body map[string]any) startedRide {
 	t.Helper()
-	w := e.do(t, "POST", "/api/v1/rider/rides", token, body)
+	w := e.Do(t, "POST", "/api/v1/rider/rides", token, body)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	var resp startedRide
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
@@ -78,7 +80,7 @@ func (e *serverRiderEnv) startRide(t *testing.T, token string, body map[string]a
 // upload sends pts for rideID, and is the answer's state and status code.
 func (e *serverRiderEnv) upload(t *testing.T, token, rideID string, pts []map[string]any) (state string, code int) {
 	t.Helper()
-	w := e.do(t, "POST", "/api/v1/rider/rides/"+rideID+"/positions", token, map[string]any{"positions": pts})
+	w := e.Do(t, "POST", "/api/v1/rider/rides/"+rideID+"/positions", token, map[string]any{"positions": pts})
 	var resp struct {
 		State string `json:"state"`
 	}
@@ -90,23 +92,23 @@ func (e *serverRiderEnv) upload(t *testing.T, token, rideID string, pts []map[st
 
 // fakeRiderPageSource answers the page with a fixed status.
 type fakeRiderPageSource struct {
-	status riderStatusResponse
+	status api.RiderStatusResponse
 	err    error
 }
 
-func (f fakeRiderPageSource) RiderStatus(context.Context) (riderStatusResponse, error) {
+func (f fakeRiderPageSource) RiderStatus(context.Context) (api.RiderStatusResponse, error) {
 	return f.status, f.err
 }
 
 func (f fakeRiderPageSource) TripNow(rider.TripKey) (bool, int) { return false, 0 }
 
 // enabledRiderStatus is a status with rider mode on and the schedule loaded.
-func enabledRiderStatus() riderStatusResponse {
-	return riderStatusResponse{
+func enabledRiderStatus() api.RiderStatusResponse {
+	return api.RiderStatusResponse{
 		Enabled: true,
-		GTFS:    &riderGTFSStatus{Source: "gtfs.zip", LoadedAt: "2026-09-02T07:00:00Z", Trips: 4, Shapes: 2, Timezone: "America/Los_Angeles"},
-		Riders:  &riderTierCounts{},
-		Rides:   &riderRideCounts{},
+		GTFS:    &api.RiderGTFSStatus{Source: "gtfs.zip", LoadedAt: "2026-09-02T07:00:00Z", Trips: 4, Shapes: 2, Timezone: "America/Los_Angeles"},
+		Riders:  &api.RiderTierCounts{},
+		Rides:   &api.RiderRideCounts{},
 	}
 }
 
@@ -176,7 +178,7 @@ func riderPageSection(t *testing.T, body, id string) string {
 }
 
 func TestRiderPage_RequiresAdminSession(t *testing.T) {
-	mux, _ := newRiderPageMux(t, riderOff{}, &recordingRideLister{}, nil)
+	mux, _ := newRiderPageMux(t, api.RiderOff{}, &recordingRideLister{}, nil)
 
 	for _, role := range []string{"", "driver"} {
 		req := httptest.NewRequest(http.MethodGet, "/admin/rider", nil)
@@ -197,7 +199,7 @@ func TestRiderPage_RequiresAdminSession(t *testing.T) {
 
 func TestRiderPage_Off(t *testing.T) {
 	rides := &recordingRideLister{rides: []store.Ride{{ID: "r1", TripID: "T1", Status: "active"}}}
-	mux, _ := newRiderPageMux(t, riderOff{}, rides, nil)
+	mux, _ := newRiderPageMux(t, api.RiderOff{}, rides, nil)
 
 	body := getAdminPage(t, mux, "/admin/rider")
 	assert.Contains(t, body, `<h2 class="h1">Rider mode is off</h2>`)
@@ -212,7 +214,7 @@ func TestRiderPage_Off(t *testing.T) {
 
 func TestRiderPage_OnWithNoRides(t *testing.T) {
 	env := newServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
-	mux, _ := newRiderPageMux(t, env.svc, env.store, env.index)
+	mux, _ := newRiderPageMux(t, env.svc, env.Store, env.Index)
 
 	body := getAdminPage(t, mux, "/admin/rider")
 	assert.NotContains(t, body, `id="rider-off"`)
@@ -220,7 +222,7 @@ func TestRiderPage_OnWithNoRides(t *testing.T) {
 
 	schedule := riderPageSection(t, body, "rider-schedule")
 	assert.Contains(t, schedule, "../rider/testdata/fixture.zip")
-	zone := time.Now().In(env.index.Timezone()).Format("MST")
+	zone := time.Now().In(env.Index.Timezone()).Format("MST")
 	assert.Contains(t, schedule, zone+", just now", "loaded, on the agency's clock")
 	assert.Contains(t, schedule, `<dt>Trips</dt><dd>4</dd>`, "the schedule's trips")
 	assert.Contains(t, schedule, "America/Los_Angeles")
@@ -250,21 +252,21 @@ func TestRiderPage_ScheduleNotLoaded(t *testing.T) {
 
 func TestRiderPage_OnWithRides(t *testing.T) {
 	env := newServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
-	trustedID, trustedTok := env.register(t)
-	env.store.riders[trustedID].Tier = "trusted"
-	_, pendingTok := env.register(t)
-	_, endedTok := env.register(t)
+	trustedID, trustedTok := env.Register(t)
+	env.Store.Riders[trustedID].Tier = "trusted"
+	_, pendingTok := env.Register(t)
+	_, endedTok := env.Register(t)
 
 	verified := env.startRide(t, trustedTok, map[string]any{"trip_id": "T1"})
-	_, code := env.upload(t, trustedTok, verified.RideID, env.walkPoints(0, 5))
+	_, code := env.upload(t, trustedTok, verified.RideID, env.WalkPoints(0, 5))
 	require.Equal(t, http.StatusOK, code)
 	env.startRide(t, pendingTok, map[string]any{"trip_id": "T1"})
 	arrived := env.startRide(t, endedTok, map[string]any{"trip_id": "T3"})
-	require.Equal(t, http.StatusOK, env.do(t, "POST", "/api/v1/rider/rides/"+arrived.RideID+"/end", endedTok, map[string]any{"reason": "arrived"}).Code)
+	require.Equal(t, http.StatusOK, env.Do(t, "POST", "/api/v1/rider/rides/"+arrived.RideID+"/end", endedTok, map[string]any{"reason": "arrived"}).Code)
 
 	ended := time.Date(2026, 9, 2, 16, 30, 0, 0, time.UTC)
-	env.store.riders["r-rejected"] = &store.Rider{ID: "r-rejected", Tier: "blocked"}
-	env.store.rides["rejected"] = &store.Ride{ID: "rejected", RiderID: "r-rejected", TripID: "T4", StartDate: "20260902", RouteID: "R1",
+	env.Store.Riders["r-rejected"] = &store.Rider{ID: "r-rejected", Tier: "blocked"}
+	env.Store.Rides["rejected"] = &store.Ride{ID: "rejected", RiderID: "r-rejected", TripID: "T4", StartDate: "20260902", RouteID: "R1",
 		Status: "ended", State: "rejected", EndReason: "off_route", PointsTotal: 9, PointsMatched: 2,
 		StartedAt: ended.Add(-20 * time.Minute), EndedAt: &ended}
 
@@ -315,18 +317,18 @@ func TestRiderPage_OnWithRides(t *testing.T) {
 // riderEnvMux serves env's rider service and store on the admin UI.
 func riderEnvMux(t *testing.T, env *serverRiderEnv) *http.ServeMux {
 	t.Helper()
-	m, _ := newRiderPageMux(t, env.svc, env.store, env.index)
+	m, _ := newRiderPageMux(t, env.svc, env.Store, env.Index)
 	return m
 }
 
 func TestRiderPage_ConfirmedByTrustedFeed(t *testing.T) {
 	env := newServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
-	_, tok := env.register(t)
+	_, tok := env.Register(t)
 	ride := env.startRide(t, tok, map[string]any{"trip_id": "T1"})
-	trip, _ := env.index.Trip("T1")
-	pts := env.walkPoints(0, 12)
+	trip, _ := env.Index.Trip("T1")
+	pts := env.WalkPoints(0, 12)
 	key := rider.TripKey{TripID: "T1", StartDate: "20260902"}
-	env.trusted.set(key, rider.TrustedVehicle{VehicleID: "agency-7", Pos: trip.Shape.PointAt(60), Timestamp: env.now})
+	env.Trusted.Set(key, rider.TrustedVehicle{VehicleID: "agency-7", Pos: trip.Shape.PointAt(60), Timestamp: env.Now})
 	_, code := env.upload(t, tok, ride.RideID, pts)
 	require.Equal(t, http.StatusOK, code)
 
@@ -338,7 +340,7 @@ func TestRiderPage_ConfirmedByTrustedFeed(t *testing.T) {
 
 func TestRiderPage_TrustedFeeds(t *testing.T) {
 	env := newServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
-	env.trusted.health = []rider.FeedHealth{
+	env.Trusted.FeedHealth = []rider.FeedHealth{
 		{URL: "https://agency.example/working", LastSuccess: time.Now().Add(-90 * time.Second), Entities: 12},
 		{URL: "https://agency.example/failing", LastSuccess: time.Now().Add(-time.Hour), LastError: "status 503", Entities: 4},
 		{URL: "https://agency.example/new"},
@@ -427,7 +429,7 @@ func TestRiderPage_DriverTripLink(t *testing.T) {
 		{ID: "f", TripID: "T3", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 	}}
 	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, st, ix)
-	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{
+	ui.activeTrips = &apitest.FakeActiveTrips{M: map[string]store.ActiveTripInfo{
 		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 7, 58, 0, 0, pacific)},
 		"veh-2": {TripID: 43, GtfsTripID: "T4", StartTime: time.Date(2026, 9, 2, 9, 57, 0, 0, pacific)},
 		"veh-3": {TripID: 44, GtfsTripID: "T4", StartTime: time.Date(2026, 9, 2, 9, 59, 0, 0, pacific)},
@@ -467,7 +469,7 @@ func TestRiderPage_DriverTripLinkWithoutASchedule(t *testing.T) {
 		{ID: "a", TripID: "T1", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 	}}
 	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, st, nil)
-	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{
+	ui.activeTrips = &apitest.FakeActiveTrips{M: map[string]store.ActiveTripInfo{
 		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 14, 58, 0, 0, time.UTC)},
 	}}
 
@@ -480,7 +482,7 @@ func TestRiderPage_EscapesRiderText(t *testing.T) {
 	now := time.Now()
 	status := enabledRiderStatus()
 	status.GTFS.Source = `<script>alert("source")</script>`
-	status.TrustedFeeds = []riderFeedStatus{{URL: `https://feed.example/?q=<script>alert("url")</script>`, LastError: `<img src=x onerror=alert("error")>`}}
+	status.TrustedFeeds = []api.RiderFeedStatus{{URL: `https://feed.example/?q=<script>alert("url")</script>`, LastError: `<img src=x onerror=alert("error")>`}}
 	store := &recordingRideLister{rides: []store.Ride{
 		{ID: "a", TripID: `<script>alert("trip")</script>`, StartDate: `<b>date</b>`, RouteID: `"><img src=x onerror=alert("route")>`, Status: "ended", State: `<i>state</i>`, EndReason: `<b>reason</b>`, StartedAt: now, EndedAt: &now},
 	}}
@@ -511,15 +513,15 @@ func TestRiderPage_Errors(t *testing.T) {
 		name       string
 		source     riderPageSource
 		rides      store.RideLister
-		trips      ActiveTripLister
+		trips      api.ActiveTripLister
 		path       string
 		wantStatus int
 		wantBody   string
 	}{
-		{"status fails", fakeRiderPageSource{err: assert.AnError}, &recordingRideLister{}, &fakeActiveTrips{}, "/admin/rider", http.StatusInternalServerError, serverErrorTitle},
-		{"unknown filter", fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{}, &fakeActiveTrips{}, "/admin/rider?status=pending", http.StatusBadRequest, "status must be active or ended"},
-		{"rides fail", fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{err: assert.AnError}, &fakeActiveTrips{}, "/admin/rider", http.StatusInternalServerError, serverErrorTitle},
-		{"driver trips fail", fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{rides: active}, &errActiveTrips{}, "/admin/rider", http.StatusInternalServerError, serverErrorTitle},
+		{"status fails", fakeRiderPageSource{err: assert.AnError}, &recordingRideLister{}, &apitest.FakeActiveTrips{}, "/admin/rider", http.StatusInternalServerError, serverErrorTitle},
+		{"unknown filter", fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{}, &apitest.FakeActiveTrips{}, "/admin/rider?status=pending", http.StatusBadRequest, "status must be active or ended"},
+		{"rides fail", fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{err: assert.AnError}, &apitest.FakeActiveTrips{}, "/admin/rider", http.StatusInternalServerError, serverErrorTitle},
+		{"driver trips fail", fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{rides: active}, &apitest.ErrActiveTrips{}, "/admin/rider", http.StatusInternalServerError, serverErrorTitle},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -533,14 +535,14 @@ func TestRiderPage_Errors(t *testing.T) {
 }
 
 func TestRiderPage_SidebarEntry(t *testing.T) {
-	mux, _ := newRiderPageMux(t, riderOff{}, &recordingRideLister{}, nil)
+	mux, _ := newRiderPageMux(t, api.RiderOff{}, &recordingRideLister{}, nil)
 
 	assert.Equal(t, railLinked, railLink(getAdminPage(t, mux, "/admin/health"), "/admin/rider"), "every admin page links to Rider mode, on or off")
 	assert.Equal(t, railOpen, railLink(getAdminPage(t, mux, "/admin/rider"), "/admin/rider"), "the entry is marked on its own page")
 }
 
 // TestRiderPage_ServedFromTheRiderService drives the page through newHandler,
-// so it reads the rider service main hands the router, and riderOff without
+// so it reads the rider service main hands the router, and api.RiderOff without
 // one.
 func TestRiderPage_ServedFromTheRiderService(t *testing.T) {
 	env := newServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
@@ -548,8 +550,8 @@ func TestRiderPage_ServedFromTheRiderService(t *testing.T) {
 	t.Cleanup(tracker.Stop)
 	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return env.index }, reportertest.Settings)
-	build := func(svc *riderService) http.Handler {
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return env.Index }, reportertest.Settings)
+	build := func(svc *api.RiderService) http.Handler {
 		h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", svc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 		require.NoError(t, err)
 		return h

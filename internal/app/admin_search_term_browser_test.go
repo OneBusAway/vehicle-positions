@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
@@ -46,9 +47,9 @@ func searchSite(t *testing.T, answer func(w http.ResponseWriter, r *http.Request
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 	registerAdminUI(mux, ui)
 	for path, list := range map[string]http.Handler{
-		"/api/v1/admin/vehicles": handleListVehicles(store),
-		"/api/v1/admin/users":    handleListUsers(store),
-		"/api/v1/admin/trips":    handleListTrips(store),
+		"/api/v1/admin/vehicles": api.HandleListVehicles(store),
+		"/api/v1/admin/users":    api.HandleListUsers(store),
+		"/api/v1/admin/trips":    api.HandleListTrips(store),
 	} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { answer(w, r, list) })
 	}

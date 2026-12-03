@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -82,8 +83,8 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 // TestOpenAPI_AlertKinds keeps the spec's list of alert kinds in step with the
 // kinds the watcher returns.
 func TestOpenAPI_AlertKinds(t *testing.T) {
-	spec := loadOpenAPISpec(t)
-	schemas := spec.document["components"].(map[string]any)["schemas"].(map[string]any)
+	spec := apitest.LoadOpenAPISpec(t)
+	schemas := spec.Document["components"].(map[string]any)["schemas"].(map[string]any)
 	kind := schemas["Alert"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)
 	assert.ElementsMatch(t, []any{alerting.AlertQuiet, alerting.AlertNotMoving, alerting.AlertOffRoute, alerting.AlertNotStarted, alerting.AlertBunched}, kind["enum"])
 }

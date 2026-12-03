@@ -6,11 +6,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
-	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -80,15 +79,15 @@ func TestVehicleText_HeldToItsLengthEverywhere(t *testing.T) {
 			assert.Equal(t, tt.agencyTag, store.vehicles["bus-1"].AgencyTag)
 		})
 		t.Run("API and import, "+tt.name, func(t *testing.T) {
-			req := upsertVehicleRequest{ID: "bus-1", Label: tt.label, AgencyTag: tt.agencyTag}
+			req := api.UpsertVehicleRequest{ID: "bus-1", Label: tt.label, AgencyTag: tt.agencyTag}
 			_, views := vehicleRows([]importRecord{{Line: 2, Cells: map[string]string{"id": "bus-1", "label": tt.label, "agency_tag": tt.agencyTag}}})
 			require.Len(t, views, 1)
 			if tt.problem != "" {
-				assert.EqualError(t, req.validate(), tt.problem)
+				assert.EqualError(t, req.Validate(), tt.problem)
 				assert.Equal(t, tt.problem, views[0].Reason)
 				return
 			}
-			assert.NoError(t, req.validate())
+			assert.NoError(t, req.Validate())
 			assert.Empty(t, views[0].Reason)
 		})
 	}
@@ -118,7 +117,7 @@ func TestVehicleID_OnlyDotsIsRefusedEverywhere(t *testing.T) {
 			form := postAdminForm(t, mux, "/admin/vehicles", url.Values{"id": {tt.id}}.Encode())
 			_, views := vehicleRows([]importRecord{{Line: 2, Cells: map[string]string{"id": tt.id}}})
 			require.Len(t, views, 1)
-			err := (&upsertVehicleRequest{ID: tt.id}).validate()
+			err := (&api.UpsertVehicleRequest{ID: tt.id}).Validate()
 
 			if tt.refused {
 				assert.EqualError(t, err, problem)
@@ -133,23 +132,5 @@ func TestVehicleID_OnlyDotsIsRefusedEverywhere(t *testing.T) {
 			assert.Contains(t, store.vehicles, tt.id)
 			assert.Empty(t, views[0].Reason)
 		})
-	}
-}
-
-// TestVehicleID_OnlyDotsCanStillBeDeactivated: a vehicle saved with such an id
-// before can still be deactivated, through the API by a client that sends the
-// dots escaped.
-func TestVehicleID_OnlyDotsCanStillBeDeactivated(t *testing.T) {
-	st := newMockVehicleStore()
-	tracker := tracking.NewTracker(5 * time.Minute)
-	t.Cleanup(tracker.Stop)
-	mux := http.NewServeMux()
-	mux.Handle("DELETE /api/v1/admin/vehicles/{id}", handleDeactivateVehicle(st, tracker))
-	for id, path := range map[string]string{".": "%2e", "..": "%2e%2e"} {
-		st.vehicles[id] = &store.VehicleResponse{ID: id, Active: true}
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/vehicles/"+path, nil))
-		assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
-		assert.False(t, st.vehicles[id].Active)
 	}
 }

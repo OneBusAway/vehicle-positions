@@ -109,7 +109,7 @@ func (r *LocationReport) Validate() error {
 
 // ValidateWithin is Validate with the timestamp allowed up to maxAge in the
 // past. A realtime report gets MaxTimestampSkew either way; a history upload
-// (handlePostLocationHistory) is allowed to be older.
+// (api.HandlePostLocationHistory) is allowed to be older.
 func (r *LocationReport) ValidateWithin(maxAge time.Duration) error {
 	if r.VehicleID == "" {
 		return fmt.Errorf("vehicle_id is required")

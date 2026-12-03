@@ -18,6 +18,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
@@ -117,7 +119,7 @@ func (n *noopStore) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string
 }
 
 // EndTripByID reports no such trip, so TestAdminEndTripRoute_Registered can
-// assert a 404 body that only handleAdminEndTrip writes.
+// assert a 404 body that only api.HandleAdminEndTrip writes.
 func (n *noopStore) EndTripByID(_ context.Context, _ int64) (*model.TripSummary, error) {
 	return nil, store.ErrTripNotFound
 }
@@ -376,12 +378,12 @@ func TestAdminRoutes_AdminTokenAllowed(t *testing.T) {
 }
 
 // TestLiveVehiclesRoute_DoesNotHitGetVehicle verifies that Go's 1.22+ mux
-// routes GET /api/v1/admin/vehicles/live to handleLiveVehicles rather than
+// routes GET /api/v1/admin/vehicles/live to api.HandleLiveVehicles rather than
 // treating "live" as the {id} path parameter of GET
-// /api/v1/admin/vehicles/{id} (handleGetVehicle). A noopStore GetVehicle
-// stub returns (nil, nil), which handleGetVehicle would serialize as a
-// literal JSON "null" body with 200 OK; handleLiveVehicles always returns an
-// object with "count" and "vehicles" keys, so decoding into that shape is
+// /api/v1/admin/vehicles/{id} (api.HandleGetVehicle). A noopStore GetVehicle
+// stub returns (nil, nil), which api.HandleGetVehicle would serialize as a
+// literal JSON "null" body with 200 OK; api.HandleLiveVehicles always returns
+// an object with "count" and "vehicles" keys, so decoding into that shape is
 // enough to distinguish the two handlers.
 func TestLiveVehiclesRoute_DoesNotHitGetVehicle(t *testing.T) {
 	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
@@ -403,8 +405,8 @@ func TestLiveVehiclesRoute_DoesNotHitGetVehicle(t *testing.T) {
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	_, hasCount := resp["count"]
 	_, hasVehicles := resp["vehicles"]
-	assert.True(t, hasCount, "response must have a \"count\" key, proving handleLiveVehicles served the request, not handleGetVehicle")
-	assert.True(t, hasVehicles, "response must have a \"vehicles\" key, proving handleLiveVehicles served the request, not handleGetVehicle")
+	assert.True(t, hasCount, "response must have a \"count\" key, proving api.HandleLiveVehicles served the request, not api.HandleGetVehicle")
+	assert.True(t, hasVehicles, "response must have a \"vehicles\" key, proving api.HandleLiveVehicles served the request, not api.HandleGetVehicle")
 }
 
 // endedTripStore is a noopStore whose trips have all ended already.
@@ -415,9 +417,9 @@ func (e *endedTripStore) EndTripByID(_ context.Context, _ int64) (*model.TripSum
 }
 
 // TestAdminEndTripRoute_Registered verifies POST /api/v1/admin/trips/{id}/end
-// reaches handleAdminEndTrip through the real mux. AdminTokenAllowed proves
+// reaches api.HandleAdminEndTrip through the real mux. AdminTokenAllowed proves
 // the route is registered, not which handler it reaches. The JSON 404 proves a
-// handler answered; the 409 proves it is this one, because handleGetTrip
+// handler answered; the 409 proves it is this one, because api.HandleGetTrip
 // writes the same "trip not found" body.
 func TestAdminEndTripRoute_Registered(t *testing.T) {
 	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
@@ -662,7 +664,7 @@ func TestFeedRoute_Wiring(t *testing.T) {
 
 				assert.Equal(t, tc.wantStatus, w.Code)
 				if tc.wantStatus == http.StatusUnauthorized {
-					assert.Contains(t, decodeError(t, w), "API key")
+					assert.Contains(t, apitest.DecodeError(t, w), "API key")
 				}
 				if tc.wantStatus == http.StatusOK {
 					var feed gtfsrt.FeedMessage
@@ -686,7 +688,7 @@ func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
 
 	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, time.Now())
 	require.NoError(t, err)
-	catalog := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
+	catalog := api.NewGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 	// T1 is weekday-only in the fixture calendar: pin the clock so this test
 	// never depends on the day of the week it happens to run on.
 	catalog.SetClock(func() time.Time { return ridertest.CatalogNow })

@@ -22,8 +22,8 @@ const StoppedAtDistance = 30.0
 
 // TripLocator places a driver vehicle on its GTFS trip with the rider engine's
 // projection: how far along the trip's shape it is, and the stop it is at or
-// heading to. It reads the schedule through a function, as internal/app's
-// gtfsCatalog does, so a refreshed schedule is the one it places vehicles on.
+// heading to. It reads the schedule through a function, as internal/api's
+// GTFSCatalog does, so a refreshed schedule is the one it places vehicles on.
 type TripLocator struct {
 	index func() *rider.Index
 	// maxShapeDistance is the rider engine's off-route distance

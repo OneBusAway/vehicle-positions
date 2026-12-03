@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
@@ -156,7 +157,7 @@ func TestViewer_ThroughTheServer(t *testing.T) {
 		w = serve(req)
 		assert.Equal(t, tc.want, w.Code, "%s %s: %s", tc.method, tc.path, w.Body.String())
 		if tc.wantError != "" {
-			assert.Equal(t, tc.wantError, decodeError(t, w), "%s %s", tc.method, tc.path)
+			assert.Equal(t, tc.wantError, apitest.DecodeError(t, w), "%s %s", tc.method, tc.path)
 		}
 	}
 

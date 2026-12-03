@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
@@ -27,7 +29,7 @@ import (
 )
 
 // newTripDetailMux serves the admin UI with store's trip and r's schedule.
-func newTripDetailMux(t *testing.T, store TripTrailStore, r *reporting.ServiceReporter) *http.ServeMux {
+func newTripDetailMux(t *testing.T, store api.TripTrailStore, r *reporting.ServiceReporter) *http.ServeMux {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.tripTrails = store
@@ -65,7 +67,7 @@ func pageTripMap(t *testing.T, body string) tripMap {
 func TestTripDetailPage_RequiresAdminSession(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
-	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
 	for _, role := range []string{"", "driver"} {
 		req := httptest.NewRequest(http.MethodGet, "/admin/trips/1", nil)
@@ -86,7 +88,7 @@ func TestTripDetailPage_RequiresAdminSession(t *testing.T) {
 
 func TestTripDetailPage_UnknownTrip(t *testing.T) {
 	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
-	mux := newTripDetailMux(t, &fakeTripTrailStore{tripErr: store.ErrTripNotFound}, r)
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{TripErr: store.ErrTripNotFound}, r)
 
 	for _, path := range []string{"/admin/trips/999", "/admin/trips/not-a-number"} {
 		assert.Equal(t, http.StatusNotFound, requestAdminPage(t, mux, path).Code, path)
@@ -96,9 +98,9 @@ func TestTripDetailPage_UnknownTrip(t *testing.T) {
 func TestTripDetailPage_StoreErrors(t *testing.T) {
 	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip := &model.TripSummary{ID: 1, VehicleID: "bus-1", Status: "completed"}
-	for name, store := range map[string]*fakeTripTrailStore{
-		"trip":  {tripErr: errors.New("boom")},
-		"trail": {trip: trip, pointsErr: errors.New("boom")},
+	for name, store := range map[string]*apitest.FakeTripTrailStore{
+		"trip":  {TripErr: errors.New("boom")},
+		"trail": {Trip: trip, PointsErr: errors.New("boom")},
 	} {
 		w := requestAdminPage(t, newTripDetailMux(t, store, r), "/admin/trips/1")
 		assert.Equal(t, http.StatusInternalServerError, w.Code, name)
@@ -425,7 +427,7 @@ func csvWindow(t *testing.T, part tripCSVPart) (from, to int64) {
 	assert.Equal(t, "/api/v1/admin/vehicles/bus-1/locations", u.Path)
 	q := u.Query()
 	assert.Equal(t, "csv", q.Get("format"))
-	assert.Equal(t, strconv.Itoa(maxHistoryLimit), q.Get("limit"))
+	assert.Equal(t, strconv.Itoa(api.MaxHistoryLimit), q.Get("limit"))
 	from, err = strconv.ParseInt(q.Get("from"), 10, 64)
 	require.NoError(t, err)
 	to, err = strconv.ParseInt(q.Get("to"), 10, 64)
@@ -482,13 +484,13 @@ func TestTripCSVParts(t *testing.T) {
 		points    []model.LocationPoint
 		wantParts int
 	}{
-		{"exactly one download", every(maxHistoryLimit, func(i int) int64 { return start + int64(i) }), 1},
-		{"one over", every(maxHistoryLimit+1, func(i int) int64 { return start + int64(i) }), 2},
+		{"exactly one download", every(api.MaxHistoryLimit, func(i int) int64 { return start + int64(i) }), 1},
+		{"one over", every(api.MaxHistoryLimit+1, func(i int) int64 { return start + int64(i) }), 2},
 		{"several parts", every(2500, func(i int) int64 { return start + int64(5*i) }), 3},
 		// Reports 995 to 1004 share a second. The first part ends before it,
 		// at 995 reports, since a window that cut through it would push its
 		// other reports into the next part and make that 1005.
-		{"a second across the boundary", every(2*maxHistoryLimit, func(i int) int64 {
+		{"a second across the boundary", every(2*api.MaxHistoryLimit, func(i int) int64 {
 			switch {
 			case i < 995:
 				return start + int64(i)
@@ -514,7 +516,7 @@ func TestTripCSVParts(t *testing.T) {
 						in++
 					}
 				}
-				assert.LessOrEqual(t, in, maxHistoryLimit, "part %d fits one download", i)
+				assert.LessOrEqual(t, in, api.MaxHistoryLimit, "part %d fits one download", i)
 				seen += in
 				prevTo = to
 			}
@@ -541,7 +543,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	trip, points := fixtureTrip(t, ix, 1)
 	end := trip.StartTime.Add(15 * time.Minute)
 	trip.EndTime = &end
-	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	assert.Contains(t, body, "Straight to North. Times are America/Los_Angeles time.")
@@ -581,7 +583,7 @@ func TestTripDetailPage_ActiveTrip(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.Status = "active"
-	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	assert.Contains(t, body, `action="/admin/trips/1/end"`, "End trip, through the Trips page's handler")
@@ -611,7 +613,7 @@ func TestTripDetailPage_Gaps(t *testing.T) {
 	trip, points := fixtureTrip(t, ix, 1)
 	// The phone is silent for six minutes from 07:58.
 	points = reportingtest.WithoutFixes(points, reportingtest.ReportDayStart, reportingtest.HMS(7, 58, 0), reportingtest.HMS(8, 4, 10))
-	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	assert.Contains(t, body, "07:58:00")
@@ -623,7 +625,7 @@ func TestTripDetailPage_Gaps(t *testing.T) {
 func TestTripsPage_LinksTheTripPage(t *testing.T) {
 	ui := newTestAdminUI(t)
 	start := time.Date(2026, 1, 2, 7, 0, 0, 0, time.UTC)
-	ui.trips = &fakeTripLister{trips: []model.TripSummary{{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", StartTime: start, Status: "active"}}}
+	ui.trips = &apitest.FakeTripLister{Trips: []model.TripSummary{{ID: 42, VehicleID: "bus-1", VehicleLabel: "Bus One", StartTime: start, Status: "active"}}}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 

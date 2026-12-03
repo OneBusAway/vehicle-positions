@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
@@ -129,9 +130,9 @@ func (ui *adminUI) apiKeysPage(w http.ResponseWriter, r *http.Request) {
 // it could only cross one in a URL or a cookie, and this response is the one
 // place it is ever shown.
 //
-// The name is checked by createAPIKeyRequest.validate and the key is made by
-// issueAPIKey, the same two the JSON API uses, so the form and the API cannot
-// disagree about either.
+// The name is checked by api.CreateAPIKeyRequest.validate and the key is made
+// by api.IssueAPIKey, the same two the JSON API uses, so the form and the API
+// cannot disagree about either.
 //
 // The first page and the count are read before the key is made. Reading them
 // afterwards would leave a failed read with a stored key and no page to show
@@ -148,13 +149,13 @@ func (ui *adminUI) apiKeyCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderAPIKeys(w, r, http.StatusBadRequest, list, 1, apiKeyForm{Error: "Invalid form submission."})
 		return
 	}
-	req := createAPIKeyRequest{Name: r.PostFormValue("name")}
-	if err := req.validate(); err != nil {
+	req := api.CreateAPIKeyRequest{Name: r.PostFormValue("name")}
+	if err := req.Validate(); err != nil {
 		ui.renderAPIKeys(w, r, http.StatusUnprocessableEntity, list, 1, apiKeyForm{Name: req.Name, Error: err.Error()})
 		return
 	}
 
-	key, rawKey, err := issueAPIKey(r.Context(), ui.apiKeys, req.Name)
+	key, rawKey, err := api.IssueAPIKey(r.Context(), ui.apiKeys, req.Name)
 	if err != nil {
 		slog.Error("api key create: create api key", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -169,7 +170,7 @@ func (ui *adminUI) apiKeyCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiKeyDeactivate revokes a key from its row on the list. It mirrors
-// handleDeactivateAPIKey, except that an id that cannot be a key is a 404
+// api.HandleDeactivateAPIKey, except that an id that cannot be a key is a 404
 // like an unknown one, as on the other admin pages. There is no way back:
 // the API has no reactivate, so neither does the page.
 func (ui *adminUI) apiKeyDeactivate(w http.ResponseWriter, r *http.Request) {
@@ -187,7 +188,7 @@ func (ui *adminUI) apiKeyDeactivate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	slog.Info("api key revoked", "api_key_id", id, "admin_sub", adminSub(r))
+	slog.Info("api key revoked", "api_key_id", id, "admin_sub", api.AdminSub(r))
 	setFlash(w, "api_key_deactivated")
 	http.Redirect(w, r, "/admin/api-keys", http.StatusSeeOther)
 }
