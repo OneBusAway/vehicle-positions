@@ -110,6 +110,14 @@ class HighlightedRunTest {
         assertEquals("a", highlightedRun(runs, at(9, 0))?.id)
     }
 
+    @Test fun `never picks a run frequencies txt runs, whose start is only its pattern's`() {
+        val pattern = run("F", at(10, 0), at(10, 40)).copy(fromFrequencies = true)
+        val timetabled = run("T", at(11, 0), at(11, 40))
+
+        assertEquals("T", highlightedRun(listOf(pattern, timetabled), at(10, 5))?.id)
+        assertNull(highlightedRun(listOf(pattern), at(10, 5)))
+    }
+
     @Test fun `the badge says Now once a run has started and Next before that`() {
         val run = run("a", at(8, 0), at(8, 30))
 

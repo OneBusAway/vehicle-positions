@@ -16,6 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.onebusaway.vehicletracker.engine.TripFixtures
+import org.onebusaway.vehicletracker.ui.runs.toRunPage
 import retrofit2.HttpException
 
 class TrackerApiTest {
@@ -196,6 +197,23 @@ class TrackerApiTest {
             assertEquals(sent.path, "gzip", sent.getHeader("Accept-Encoding"))
             assertNull(sent.path, sent.getHeader("If-None-Match"))
         }
+    }
+
+    @Test fun `a run frequencies txt runs is marked, and a server that predates the mark runs none`() = runTest {
+        token = "jwt-abc"
+        server.enqueue(timetable(
+            """{"route_id":"R1","service_date":"20260902","timezone":"America/Los_Angeles","trips":[""" +
+                """{"id":"F1","headsign":"North","direction_id":0,"starts_at":"2026-09-02T06:00:00-07:00",""" +
+                """"ends_at":"2026-09-02T06:40:00-07:00","first_stop":"A","last_stop":"B","from_frequencies":true},""" +
+                """{"id":"T1","headsign":"North","direction_id":0,"starts_at":"2026-09-02T08:00:00-07:00",""" +
+                """"ends_at":"2026-09-02T08:40:00-07:00","first_stop":"A","last_stop":"B","from_frequencies":false},""" +
+                """{"id":"T2","headsign":"North","direction_id":0,"starts_at":"2026-09-02T09:00:00-07:00",""" +
+                """"ends_at":"2026-09-02T09:40:00-07:00","first_stop":"A","last_stop":"B"}]}""",
+        ))
+
+        val runs = api.routeTrips("R1").toRunPage().runs
+
+        assertEquals(listOf("F1" to true, "T1" to false, "T2" to false), runs.map { it.id to it.fromFrequencies })
     }
 
     /** A timetable answer as the server sends it since #692: gzipped, with an ETag the client may send back. */

@@ -23,6 +23,9 @@ class DepartureBoardTest {
     private fun run(id: String, hour: Int, minute: Int, direction: Int? = null, headsign: String = "Downtown") =
         TripRun(id, headsign, direction, "A", "B", at(hour, minute), at(hour, minute).plusSeconds(600), RunLabel("", ""))
 
+    /** A run frequencies.txt runs, whose times are only its pattern's. */
+    private fun frequent(id: String, hour: Int, minute: Int) = run(id, hour, minute).copy(fromFrequencies = true)
+
     private fun boards(now: Instant, vararg runs: TripRun) = departureBoardsOf(RunPage("20261008", zone, runs.toList()), now, time)
 
     private val day = arrayOf(run("a", 6, 28), run("b", 6, 43), run("c", 6, 58), run("d", 7, 13))
@@ -52,6 +55,31 @@ class DepartureBoardTest {
         assertEquals(listOf(null, null, null, null), board.runs.map { it.highlight })
         assertEquals(4, board.nowAt)
         assertEquals(3, board.openAt)
+    }
+
+    @Test fun `runs frequencies txt runs come first, and the timetabled runs keep their line and their Now`() {
+        // In first-departure order the patterns sit among the runs, and at 7:00 the first would read as gone.
+        val board = boards(
+            at(7, 0),
+            run("a", 6, 28), frequent("f1", 6, 30), run("b", 6, 43), run("c", 6, 58), frequent("f2", 7, 5), run("d", 7, 13),
+        ).boards.single()
+
+        assertEquals(listOf("f1", "f2", "a", "b", "c", "d"), board.runs.map { it.id })
+        assertEquals("no start of their own", listOf(null, null, "6:28", "6:43", "6:58", "7:13"), board.runs.map { it.time })
+        assertEquals(listOf(false, false, true, true, false, false), board.runs.map { it.past })
+        assertEquals(listOf(null, null, null, null, RunHighlight.NOW, null), board.runs.map { it.highlight })
+        assertEquals("the line before c", 4, board.nowAt)
+        assertEquals("open on b, the run just gone", 3, board.openAt)
+    }
+
+    @Test fun `on a route frequencies txt runs, no run is gone, Now or Next, and the board opens at the top`() {
+        // Four hours after both patterns ended.
+        val board = boards(at(10, 0), frequent("f1", 6, 0), frequent("f2", 6, 20)).boards.single()
+
+        assertEquals(listOf(false, false), board.runs.map { it.past })
+        assertEquals(listOf(null, null), board.runs.map { it.highlight })
+        assertNull(board.nowAt)
+        assertEquals(0, board.openAt)
     }
 
     @Test fun `each direction has its own board with its own Now or Next`() {

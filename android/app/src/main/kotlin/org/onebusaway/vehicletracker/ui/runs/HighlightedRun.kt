@@ -10,7 +10,8 @@ import java.time.ZoneId
 
 /**
  * One run of a route on a service date, with its wire times resolved to instants. [directionId] is GTFS's
- * `direction_id`, null when the feed gives the run none.
+ * `direction_id`, null when the feed gives the run none. On a run frequencies.txt runs ([fromFrequencies]), [startsAt]
+ * and [endsAt] are the pattern's, not when this run starts and ends.
  */
 data class TripRun(
     val id: String,
@@ -21,6 +22,7 @@ data class TripRun(
     val startsAt: Instant,
     val endsAt: Instant,
     val label: RunLabel,
+    val fromFrequencies: Boolean = false,
 )
 
 /**
@@ -59,11 +61,11 @@ enum class RunHighlight { NOW, NEXT }
  * The run the driver is most likely about to drive: of the runs not over yet, the one starting
  * nearest [now]. Not the earliest still running: on a frequent route that run can be an hour in,
  * and the driver is about to drive the one starting nearest now. A tie goes to the later start,
- * since the earlier run is already under way. A port of `TripRun.highlighted` in
- * `ios/VehicleTracker/UI/Formatters.swift`.
+ * since the earlier run is already under way. Never a run frequencies.txt runs, whose start is only its pattern's. A
+ * port of `TripRun.highlighted` in `ios/VehicleTracker/UI/Formatters.swift`.
  */
 fun highlightedRun(runs: List<TripRun>, now: Instant): TripRun? =
-    runs.filter { it.endsAt >= now }.minWithOrNull(
+    runs.filter { !it.fromFrequencies && it.endsAt >= now }.minWithOrNull(
         compareBy<TripRun> { Duration.between(it.startsAt, now).abs() }.thenByDescending { it.startsAt },
     )
 
@@ -92,6 +94,7 @@ private fun TripSummaryDto.toRun(): TripRun = TripRun(
     startsAt = OffsetDateTime.parse(startsAt).toInstant(),
     endsAt = OffsetDateTime.parse(endsAt).toInstant(),
     label = RunLabel(number = shortName, block = blockId),
+    fromFrequencies = fromFrequencies,
 )
 
 /**

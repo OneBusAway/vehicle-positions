@@ -16,6 +16,7 @@ import org.onebusaway.vehicletracker.ui.isolated
  * Asks before [run] starts, as iOS's run board does (`TripsView.swift`). Runs a few minutes apart all fall inside the
  * schedule's early and late window, so a wrong run would report against the wrong trip with nothing to catch it. The
  * title has the start time as the board shows it, and the line under it the route, where the run goes and the vehicle.
+ * A run frequencies.txt runs has no start time, so no title.
  */
 @Composable
 internal fun StartRunDialog(run: BoardRun, routeName: String, vehicleId: String, onStart: () -> Unit, onCancel: () -> Unit) {
@@ -23,7 +24,7 @@ internal fun StartRunDialog(run: BoardRun, routeName: String, vehicleId: String,
         onDismissRequest = onCancel,
         icon = { Icon(painterResource(R.drawable.ic_play_circle), contentDescription = null) },
         iconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        title = { Text(stringResource(R.string.runs_start_title, run.time)) },
+        title = run.time?.let { time -> { Text(stringResource(R.string.runs_start_title, time)) } },
         text = { Text(startMessage(routeName, run.headsign, vehicleId)) },
         confirmButton = { InkButton(stringResource(R.string.runs_start_confirm), onClick = onStart) },
         dismissButton = { QuietButton(stringResource(R.string.runs_start_cancel), onClick = onCancel) },

@@ -444,8 +444,9 @@ private fun LazyListScope.runs(
 
 /**
  * One departure: the start time big, where it goes under it, the agency's run and block numbers when the feed gives
- * them, and the Now or Next tag. While a start is in flight the run being started is marked and the rest dim and
- * ignore taps.
+ * them, and the Now or Next tag. A run frequencies.txt runs has no start of its own: in the time's place it says No
+ * schedule, quietly, as the status card will once it starts. While a start is in flight the run being started is
+ * marked and the rest dim and ignore taps.
  */
 @Composable
 private fun RunRow(run: BoardRun, starting: Boolean, dimmed: Boolean, onRunClick: (String) -> Unit, tip: ScreenTip?) {
@@ -474,9 +475,9 @@ private fun RunRow(run: BoardRun, starting: Boolean, dimmed: Boolean, onRunClick
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                text = run.time,
+                text = run.time ?: stringResource(R.string.tracking_adherence_no_schedule),
                 style = MaterialTheme.typography.departureTime,
-                color = if (run.past || dimmed) quiet else MaterialTheme.colorScheme.onSurface,
+                color = if (run.past || dimmed || run.time == null) quiet else MaterialTheme.colorScheme.onSurface,
                 modifier = tip?.anchor ?: Modifier,
             )
             Text(text = run.headsign, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
