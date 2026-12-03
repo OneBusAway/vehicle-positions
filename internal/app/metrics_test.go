@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -30,22 +32,22 @@ const testMetricsToken = "metrics-token-0123456789abcdef0123456789"
 
 // metricsMux is the real mux with /metrics on and what it reads: the counts,
 // the schedule (nil for none) and the alerts.
-func metricsMux(t *testing.T, health *feedhealth.FeedHealth, catalog *gtfsCatalog, alerts *alertWatcher) *http.ServeMux {
+func metricsMux(t *testing.T, health *feedhealth.FeedHealth, catalog *gtfsCatalog, alerts *alerting.AlertWatcher) *http.ServeMux {
 	t.Helper()
 	return metricsMuxWithToken(t, testMetricsToken, health, catalog, alerts)
 }
 
 // metricsMuxWithToken is metricsMux with the token main would pass, "" for
 // /metrics off.
-func metricsMuxWithToken(t *testing.T, token string, health *feedhealth.FeedHealth, catalog *gtfsCatalog, alerts *alertWatcher) *http.ServeMux {
+func metricsMuxWithToken(t *testing.T, token string, health *feedhealth.FeedHealth, catalog *gtfsCatalog, alerts *alerting.AlertWatcher) *http.ServeMux {
 	t.Helper()
 	return newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health)
 }
 
 // quietAlerts is an alert watcher with no trips, for tests that only need
 // /metrics mounted.
-func quietAlerts() *alertWatcher {
-	return newAlertWatcher(&fakeTripLister{}, testAlertSettings)
+func quietAlerts() *alerting.AlertWatcher {
+	return alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.Settings)
 }
 
 func getMetrics(h http.Handler, authorization string) *httptest.ResponseRecorder {
@@ -370,12 +372,12 @@ func TestMetrics_Output(t *testing.T) {
 
 	now := time.Now()
 	trips := &fakeTripLister{}
-	alerts := newAlertWatcher(trips, testAlertSettings)
+	alerts := alerting.NewAlertWatcher(trips, alertingtest.Settings)
 	alerts.SetWatchingSince(now.Add(-time.Hour))
-	reportAt(alerts, "bus-quiet", alertStop, now.Add(-5*time.Minute))
-	reportAt(alerts, "bus-quiet-2", alertStop, now.Add(-6*time.Minute))
-	reportEvery(alerts, "bus-still", alertStop, now.Add(-12*time.Minute), now, 5*time.Second)
-	quiet, quiet2, still := alertTrip("bus-quiet", now.Add(-time.Hour)), alertTrip("bus-quiet-2", now.Add(-time.Hour)), alertTrip("bus-still", now.Add(-time.Hour))
+	alertingtest.ReportAt(alerts, "bus-quiet", alertingtest.AlertStop, now.Add(-5*time.Minute))
+	alertingtest.ReportAt(alerts, "bus-quiet-2", alertingtest.AlertStop, now.Add(-6*time.Minute))
+	alertingtest.ReportEvery(alerts, "bus-still", alertingtest.AlertStop, now.Add(-12*time.Minute), now, 5*time.Second)
+	quiet, quiet2, still := alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-quiet-2", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-still", now.Add(-time.Hour))
 	quiet2.ID, still.ID = 8, 9
 	trips.trips = []model.TripSummary{quiet, quiet2, still}
 
@@ -473,7 +475,7 @@ func TestMetrics_AlertsUnreadable(t *testing.T) {
 	logs := captureLogs(t)
 	health := feedhealth.NewFeedHealth(time.Now)
 	feedhealthtest.Record(health, feedhealth.HealthReports, http.StatusCreated)
-	alerts := newAlertWatcher(&fakeTripLister{err: errors.New("database down")}, testAlertSettings)
+	alerts := alerting.NewAlertWatcher(&fakeTripLister{err: errors.New("database down")}, alertingtest.Settings)
 
 	m := scrape(t, metricsMux(t, health, nil, alerts))
 
@@ -567,10 +569,10 @@ func TestMetrics_NoSecrets(t *testing.T) {
 
 	now := time.Now()
 	trips := &fakeTripLister{}
-	alerts := newAlertWatcher(trips, testAlertSettings)
+	alerts := alerting.NewAlertWatcher(trips, alertingtest.Settings)
 	alerts.SetWatchingSince(now.Add(-time.Hour))
-	reportAt(alerts, "bus-quiet", alertStop, now.Add(-5*time.Minute))
-	trip := alertTrip("bus-quiet", now.Add(-time.Hour))
+	alertingtest.ReportAt(alerts, "bus-quiet", alertingtest.AlertStop, now.Add(-5*time.Minute))
+	trip := alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour))
 	trip.DriverName = "driver.private@agency.example"
 	trips.trips = []model.TripSummary{trip}
 

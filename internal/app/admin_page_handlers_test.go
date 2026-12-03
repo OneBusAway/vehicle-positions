@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -58,7 +60,7 @@ func newTestAdminUI(t *testing.T) *adminUI {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	ui, err := newAdminUI(&noopStore{}, tracker, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
+	ui, err := newAdminUI(&noopStore{}, tracker, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
 	require.NoError(t, err)
 	t.Cleanup(ui.loginLimiter.Stop)
 	return ui
@@ -333,14 +335,14 @@ func TestMapPageLiveMode(t *testing.T) {
 		quietAfter, onEarly, onLate time.Duration
 		want                        string
 	}{
-		{"default", testAlertSettings.quietAfter, reporting.DefaultReportOnTimeEarly, reporting.DefaultReportOnTimeLate,
+		{"default", alertingtest.Settings.QuietAfter, reporting.DefaultReportOnTimeEarly, reporting.DefaultReportOnTimeLate,
 			`data-quiet-after="180" data-window-early="60" data-window-late="300"`},
 		{"set", 4 * time.Minute, 0, 150 * time.Second,
 			`data-quiet-after="240" data-window-early="0" data-window-late="150"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ui := newTestAdminUI(t)
-			ui.alerts = newAlertWatcher(&noopStore{}, alertSettings{quietAfter: tc.quietAfter})
+			ui.alerts = alerting.NewAlertWatcher(&noopStore{}, alerting.AlertSettings{QuietAfter: tc.quietAfter})
 			ui.reports.SetOnTimeWindow(tc.onEarly, tc.onLate)
 			mux := http.NewServeMux()
 			registerAdminUI(mux, ui)

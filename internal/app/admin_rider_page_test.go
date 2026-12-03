@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
@@ -496,7 +498,7 @@ func TestRiderPage_ServedFromTheRiderService(t *testing.T) {
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return env.index }, reportertest.Settings)
 	build := func(svc *riderService) http.Handler {
-		h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", svc, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
+		h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", svc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 		require.NoError(t, err)
 		return h
 	}

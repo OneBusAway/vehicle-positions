@@ -1,4 +1,4 @@
-package app
+package alerting
 
 import (
 	"bytes"
@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -42,11 +43,11 @@ const (
 // with any field it does not know, so it is sent only the text.
 const googleChatHost = "chat.googleapis.com"
 
-// alertWebhookTiming is how often the webhook works the alerts out and how it
-// sends them. The server always passes defaultAlertWebhookTiming. The fields
+// AlertWebhookTiming is how often the webhook works the alerts out and how it
+// sends them. The server always passes DefaultAlertWebhookTiming. The fields
 // are there to be set by the tests that start the jobs, which cannot wait 30
 // seconds for a check.
-type alertWebhookTiming struct {
+type AlertWebhookTiming struct {
 	// Interval is the time between two checks.
 	Interval time.Duration
 	// Timeout bounds one attempt at a post.
@@ -58,7 +59,7 @@ type alertWebhookTiming struct {
 	QueueSize int
 }
 
-// defaultAlertWebhookTiming is the timing main uses.
+// DefaultAlertWebhookTiming is the timing main uses.
 //
 // A check every 30 seconds is the Alerts page's reload, so a phone hears of an
 // alert no later than a dispatcher watching the page sees it. A check is the
@@ -73,8 +74,8 @@ type alertWebhookTiming struct {
 // A pilot fleet does not raise or clear 100 alerts between two checks, so the
 // queue fills only when the receiver has been down a while, and then the
 // newest posts are the ones worth keeping.
-func defaultAlertWebhookTiming() alertWebhookTiming {
-	return alertWebhookTiming{
+func DefaultAlertWebhookTiming() AlertWebhookTiming {
+	return AlertWebhookTiming{
 		Interval:  30 * time.Second,
 		Timeout:   5 * time.Second,
 		Backoff:   []time.Duration{time.Second, 2 * time.Second, 4 * time.Second},
@@ -82,28 +83,28 @@ func defaultAlertWebhookTiming() alertWebhookTiming {
 	}
 }
 
-// alertWebhookConfig is where the alert webhook posts and what it puts in.
-type alertWebhookConfig struct {
+// AlertWebhookConfig is where the alert webhook posts and what it puts in.
+type AlertWebhookConfig struct {
 	// url is ALERT_WEBHOOK_URL. A chat service's webhook URL carries its
 	// credential in the path, so the URL is never logged.
 	url string
-	// host is the URL's host, all of it the logs name.
-	host string
-	// secret is ALERT_WEBHOOK_SECRET, nil when posts go unsigned.
-	secret []byte
-	// textOnly is set for Google Chat, which gets only the text.
-	textOnly bool
-	// publicURL is PUBLIC_URL with no trailing slash, "" when posts carry no
+	// Host is the URL's host, all of it the logs name.
+	Host string
+	// Secret is ALERT_WEBHOOK_SECRET, nil when posts go unsigned.
+	Secret []byte
+	// TextOnly is set for Google Chat, which gets only the text.
+	TextOnly bool
+	// PublicURL is PUBLIC_URL with no trailing slash, "" when posts carry no
 	// link.
-	publicURL string
+	PublicURL string
 }
 
-// alertWebhookConfigFromEnv reads ALERT_WEBHOOK_URL, ALERT_WEBHOOK_SECRET and
+// AlertWebhookConfigFromEnv reads ALERT_WEBHOOK_URL, ALERT_WEBHOOK_SECRET and
 // PUBLIC_URL. It returns nil when ALERT_WEBHOOK_URL is unset, which leaves the
 // webhook off. A URL that is not http or https is an error, and so is a bad
 // PUBLIC_URL whether or not the webhook is on, so a typo fails at startup
 // rather than when the first alert goes out.
-func alertWebhookConfigFromEnv() (*alertWebhookConfig, error) {
+func AlertWebhookConfigFromEnv() (*AlertWebhookConfig, error) {
 	publicURL, err := parsePublicURL(os.Getenv("PUBLIC_URL"))
 	if err != nil {
 		return nil, err
@@ -116,14 +117,14 @@ func alertWebhookConfigFromEnv() (*alertWebhookConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &alertWebhookConfig{
+	cfg := &AlertWebhookConfig{
 		url:       raw,
-		host:      u.Host,
-		textOnly:  strings.EqualFold(u.Hostname(), googleChatHost),
-		publicURL: publicURL,
+		Host:      u.Host,
+		TextOnly:  strings.EqualFold(u.Hostname(), googleChatHost),
+		PublicURL: publicURL,
 	}
 	if secret := os.Getenv("ALERT_WEBHOOK_SECRET"); secret != "" {
-		cfg.secret = []byte(secret)
+		cfg.Secret = []byte(secret)
 	}
 	return cfg, nil
 }
@@ -169,9 +170,9 @@ func parseHTTPURL(name, raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// alertSource is where the webhook reads the alerts: the alertWatcher.
-type alertSource interface {
-	list(ctx context.Context, now time.Time) ([]alertEntry, error)
+// AlertSource is where the webhook reads the alerts: the AlertWatcher.
+type AlertSource interface {
+	List(ctx context.Context, now time.Time) ([]AlertEntry, error)
 }
 
 // alertKey tells one alert from another. A trip has at most one alert of each
@@ -183,7 +184,7 @@ type alertKey struct {
 	nextTrip string
 }
 
-func keyOf(a alertEntry) alertKey {
+func keyOf(a AlertEntry) alertKey {
 	key := alertKey{kind: a.Kind, tripID: a.Trip.ID}
 	if a.NextTrip != nil {
 		key.nextTrip = a.NextTrip.GtfsTripID
@@ -225,16 +226,16 @@ type alertWebhookEvent struct {
 // queue in order. Neither runs on a request, and a slow or dead receiver holds
 // up only the sends.
 type alertWebhook struct {
-	cfg      alertWebhookConfig
-	source   alertSource
-	settings alertSettings
+	cfg      AlertWebhookConfig
+	source   AlertSource
+	settings AlertSettings
 	schedule func() *rider.Index
-	timing   alertWebhookTiming
+	timing   AlertWebhookTiming
 	client   *http.Client
 
 	// open is the alerts raised and not cleared, each as it was raised. Only
 	// the checking goroutine uses it.
-	open map[alertKey]alertEntry
+	open map[alertKey]AlertEntry
 
 	// started is when the webhook started, the start of what last covers.
 	started time.Time
@@ -247,7 +248,7 @@ type alertWebhook struct {
 	sending bool
 	// last is the most recent post sent or given up on, nil until one is.
 	// A delivery is never changed once made, so a status may keep it.
-	last *alertWebhookDelivery
+	last *AlertWebhookDelivery
 	// failed is the alerts whose failed post has been logged, so a second
 	// failure for the same alert is not.
 	failed map[alertKey]struct{}
@@ -263,7 +264,7 @@ type alertWebhook struct {
 // newAlertWebhook starts the webhook: alerts are read from source, judged by
 // settings, and named from the routes and in the timezone of the schedule
 // index returns.
-func newAlertWebhook(cfg alertWebhookConfig, source alertSource, settings alertSettings, index func() *rider.Index, timing alertWebhookTiming) *alertWebhook {
+func newAlertWebhook(cfg AlertWebhookConfig, source AlertSource, settings AlertSettings, index func() *rider.Index, timing AlertWebhookTiming) *alertWebhook {
 	// A background job outlives any request, so it owns its context.
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &alertWebhook{
@@ -280,7 +281,7 @@ func newAlertWebhook(cfg alertWebhookConfig, source alertSource, settings alertS
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		started: time.Now(),
-		open:    make(map[alertKey]alertEntry),
+		open:    make(map[alertKey]AlertEntry),
 		failed:  make(map[alertKey]struct{}),
 		wake:    make(chan struct{}, 1),
 		ctx:     ctx,
@@ -319,7 +320,7 @@ func (h *alertWebhook) checkEvery() {
 func (h *alertWebhook) check(now time.Time) {
 	ctx, cancel := context.WithTimeout(h.ctx, h.timing.Interval)
 	defer cancel()
-	alerts, err := h.source.list(ctx, now)
+	alerts, err := h.source.List(ctx, now)
 	if err != nil {
 		if h.ctx.Err() == nil {
 			slog.Error("alert webhook: list alerts", "error", err)
@@ -331,7 +332,7 @@ func (h *alertWebhook) check(now time.Time) {
 	for _, a := range alerts {
 		current[keyOf(a)] = struct{}{}
 	}
-	cleared := make([]alertEntry, 0)
+	cleared := make([]AlertEntry, 0)
 	for key, a := range h.open {
 		if _, ok := current[key]; !ok {
 			delete(h.open, key)
@@ -353,7 +354,7 @@ func (h *alertWebhook) check(now time.Time) {
 }
 
 // event is the post for a, raised or cleared.
-func (h *alertWebhook) event(event string, a alertEntry) alertWebhookEvent {
+func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
 	p := alertWebhookPayload{
 		Event:        event,
 		Kind:         a.Kind,
@@ -378,8 +379,8 @@ func (h *alertWebhook) event(event string, a alertEntry) alertWebhookEvent {
 	}
 	vehicle := cmp.Or(a.Trip.VehicleLabel, a.Trip.VehicleID)
 	p.Text = alertText(event, a, vehicle, route, a.Since.In(zone).Format("15:04"), h.settings)
-	if h.cfg.publicURL != "" {
-		p.Link = h.cfg.publicURL + "/admin/trips/" + strconv.FormatInt(a.Trip.ID, 10)
+	if h.cfg.PublicURL != "" {
+		p.Link = h.cfg.PublicURL + "/admin/trips/" + strconv.FormatInt(a.Trip.ID, 10)
 		p.Text += " " + p.Link
 	}
 	return alertWebhookEvent{key: keyOf(a), payload: p}
@@ -389,8 +390,8 @@ func (h *alertWebhook) event(event string, a alertEntry) alertWebhookEvent {
 // the alert's since, in the schedule's timezone. A clear says only that the
 // alert has gone, not why: the vehicle may have reported or moved, or its trip
 // may have ended.
-func alertText(event string, a alertEntry, vehicle, route, at string, settings alertSettings) string {
-	if a.Kind == alertNotStarted {
+func alertText(event string, a AlertEntry, vehicle, route, at string, settings AlertSettings) string {
+	if a.Kind == AlertNotStarted {
 		next := fmt.Sprintf("route %s, block %s, due at %s", route, a.NextTrip.BlockID, at)
 		if event == alertCleared {
 			return fmt.Sprintf("Cleared: %s, next trip not started: %s.", vehicle, next)
@@ -406,39 +407,39 @@ func alertText(event string, a alertEntry, vehicle, route, at string, settings a
 		return fmt.Sprintf("Cleared: %s, %s since %s.", subject, alertPhrase(a.Kind), at)
 	}
 	switch a.Kind {
-	case alertQuiet:
+	case AlertQuiet:
 		return fmt.Sprintf("%s has gone quiet: no report since %s.", subject, at)
-	case alertOffRoute:
-		return fmt.Sprintf("%s is off route: over %.0f m from it since %s.", subject, settings.offRouteDistance, at)
-	case alertBunched:
-		return fmt.Sprintf("%s is bunched: %s, since %s.", subject, aheadWords(a.Ahead), at)
+	case AlertOffRoute:
+		return fmt.Sprintf("%s is off route: over %.0f m from it since %s.", subject, settings.OffRouteDistance, at)
+	case AlertBunched:
+		return fmt.Sprintf("%s is bunched: %s, since %s.", subject, AheadWords(a.Ahead), at)
 	default:
-		return fmt.Sprintf("%s is not moving: under %.0f m since %s.", subject, stoppedRadius, at)
+		return fmt.Sprintf("%s is not moving: under %.0f m since %s.", subject, StoppedRadius, at)
 	}
 }
 
 // alertPhrase is an alert kind as a clear names it.
 func alertPhrase(kind string) string {
 	switch kind {
-	case alertQuiet:
+	case AlertQuiet:
 		return "gone quiet"
-	case alertOffRoute:
+	case AlertOffRoute:
 		return "off route"
-	case alertBunched:
+	case AlertBunched:
 		return "bunched"
 	default:
 		return "not moving"
 	}
 }
 
-// aheadWords says how far behind the vehicle ahead a bunched vehicle is
+// AheadWords says how far behind the vehicle ahead a bunched vehicle is
 // running, against how often the stop is served: "1 min 15 s behind Bus 12,
 // every 10 min". The Alerts page and the webhook both say it so, in
-// formatGap's words, as the Analytics run rows say a gap.
-func aheadWords(a *alertAhead) string {
+// reporting.FormatGap's words, as the Analytics run rows say a gap.
+func AheadWords(a *AlertAhead) string {
 	return fmt.Sprintf("%s behind %s, every %s",
-		formatGap(time.Duration(a.SpacingS)*time.Second), cmp.Or(a.VehicleLabel, a.VehicleID),
-		formatGap(time.Duration(a.ScheduledGapS)*time.Second))
+		reporting.FormatGap(time.Duration(a.SpacingS)*time.Second), cmp.Or(a.VehicleLabel, a.VehicleID),
+		reporting.FormatGap(time.Duration(a.ScheduledGapS)*time.Second))
 }
 
 // enqueue adds ev to the queue without waiting, so a slow receiver never holds
@@ -516,7 +517,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
 	h.mu.Unlock()
 
 	if err != nil && !logged {
-		slog.Error("alert webhook: post failed", "host", h.cfg.host,
+		slog.Error("alert webhook: post failed", "host", h.cfg.Host,
 			"event", ev.payload.Event, "kind", ev.payload.Kind, "vehicle_id", ev.payload.VehicleID, "error", err)
 	}
 }
@@ -528,7 +529,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
 func (h *alertWebhook) deliver(p alertWebhookPayload) error {
 	var body []byte
 	var err error
-	if h.cfg.textOnly {
+	if h.cfg.TextOnly {
 		body, err = json.Marshal(struct {
 			Text string `json:"text"`
 		}{p.Text})
@@ -561,10 +562,10 @@ func (h *alertWebhook) post(body []byte) (retry bool, err error) {
 		return false, &webhookFailure{plain: "The URL could not be used", err: errors.New("could not build the request")}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if h.cfg.secret != nil {
+	if h.cfg.Secret != nil {
 		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 		req.Header.Set(alertWebhookTimestampHeader, timestamp)
-		req.Header.Set(alertWebhookSignatureHeader, "sha256="+signAlertWebhook(h.cfg.secret, timestamp, body))
+		req.Header.Set(alertWebhookSignatureHeader, "sha256="+signAlertWebhook(h.cfg.Secret, timestamp, body))
 	}
 
 	resp, err := h.client.Do(req)
@@ -608,11 +609,11 @@ func (h *alertWebhook) noAnswer(err error) error {
 	}
 	var dialErr *net.OpError
 	if errors.As(err, &dialErr) && dialErr.Op == "dial" {
-		return &webhookFailure{plain: "Could not connect to " + h.cfg.host, err: dialErr}
+		return &webhookFailure{plain: "Could not connect to " + h.cfg.Host, err: dialErr}
 	}
 	var certErr *tls.CertificateVerificationError
 	if errors.As(err, &certErr) {
-		return &webhookFailure{plain: "The certificate of " + h.cfg.host + " is not trusted", err: certErr}
+		return &webhookFailure{plain: "The certificate of " + h.cfg.Host + " is not trusted", err: certErr}
 	}
 	return &webhookFailure{plain: "No valid HTTP answer", err: errors.New("no valid HTTP answer")}
 }
@@ -630,9 +631,9 @@ type webhookFailure struct {
 func (f *webhookFailure) Error() string { return f.err.Error() }
 func (f *webhookFailure) Unwrap() error { return f.err }
 
-// alertWebhookDelivery is the outcome of one post, sent or given up on after
+// AlertWebhookDelivery is the outcome of one post, sent or given up on after
 // its retries.
-type alertWebhookDelivery struct {
+type AlertWebhookDelivery struct {
 	At        time.Time
 	Event     string
 	Kind      string
@@ -644,8 +645,8 @@ type alertWebhookDelivery struct {
 	Problem string
 }
 
-func newAlertWebhookDelivery(ev alertWebhookEvent, err error, at time.Time) *alertWebhookDelivery {
-	d := &alertWebhookDelivery{At: at, Event: ev.payload.Event, Kind: ev.payload.Kind, VehicleID: ev.payload.VehicleID, Sent: err == nil}
+func newAlertWebhookDelivery(ev alertWebhookEvent, err error, at time.Time) *AlertWebhookDelivery {
+	d := &AlertWebhookDelivery{At: at, Event: ev.payload.Event, Kind: ev.payload.Kind, VehicleID: ev.payload.VehicleID, Sent: err == nil}
 	if err == nil {
 		return d
 	}
@@ -657,9 +658,9 @@ func newAlertWebhookDelivery(ev alertWebhookEvent, err error, at time.Time) *ale
 	return d
 }
 
-// alertWebhookStatus is the webhook as the Alerts page shows it, read in one
+// AlertWebhookStatus is the webhook as the Alerts page shows it, read in one
 // go so the page never sees the sender half way through a change.
-type alertWebhookStatus struct {
+type AlertWebhookStatus struct {
 	// Host is the host of ALERT_WEBHOOK_URL, the only part of it shown: a
 	// chat service's URL carries its credential in the path.
 	Host    string
@@ -669,13 +670,13 @@ type alertWebhookStatus struct {
 	Sending bool
 	// Last is the most recent post sent or given up on, nil when none has
 	// been since the server started.
-	Last *alertWebhookDelivery
+	Last *AlertWebhookDelivery
 }
 
-func (h *alertWebhook) status() alertWebhookStatus {
+func (h *alertWebhook) status() AlertWebhookStatus {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return alertWebhookStatus{Host: h.cfg.host, Started: h.started, Waiting: len(h.queue), Sending: h.sending, Last: h.last}
+	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: len(h.queue), Sending: h.sending, Last: h.last}
 }
 
 // signAlertWebhook is the hex HMAC-SHA256, keyed with secret, of the

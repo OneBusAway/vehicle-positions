@@ -15,6 +15,7 @@ import (
 	// ships no zoneinfo, so the database is compiled in.
 	_ "time/tzdata"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -82,8 +83,8 @@ type appStore interface {
 	RefreshTokenGetter
 	RefreshTokenRotator
 	RefreshTokenDeleter
-	AlertHistoryStore
-	ClearedAlertLister
+	alerting.AlertHistoryStore
+	alerting.ClearedAlertLister
 	AlertsRaisedLister
 	audit.AuditLogLister
 	audit.SignInRecorder
@@ -101,7 +102,7 @@ type serverStore struct {
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
+func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	authMiddleware := requireAuth(jwtSecret, store)
@@ -217,7 +218,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateL
 // and cross-cutting middleware come together.
 func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateLimiter,
 	loginLimiter, adminLoginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time,
-	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
+	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
 
 	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.trustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 
@@ -313,7 +314,7 @@ func Main() {
 
 	// Checked before the database is touched too. The webhook is off when
 	// ALERT_WEBHOOK_URL is unset.
-	webhookCfg, err := alertWebhookConfigFromEnv()
+	webhookCfg, err := alerting.AlertWebhookConfigFromEnv()
 	if err != nil {
 		slog.Error("refusing to start: invalid alert webhook setting", "error", err)
 		os.Exit(1)
@@ -462,16 +463,16 @@ func Main() {
 	defer warmer.Stop()
 	// The alerts judge off route against the same schedule, and bunching from
 	// where the tracker has placed each vehicle on its trip.
-	alerts := newAlertWatcher(store, alertSettingsFromEnv(riderCfg.Thresholds.MaxShapeDistance))
-	alerts.watchRoutes(schedule.Index)
-	alerts.watchBlocks(store)
-	alerts.watchBunching(tracker.ActiveVehicles)
-	stopAlerts := startAlertJobs(store, alerts, schedule.Index, webhookCfg, defaultAlertWebhookTiming())
+	alerts := alerting.NewAlertWatcher(store, alerting.AlertSettingsFromEnv(riderCfg.Thresholds.MaxShapeDistance))
+	alerts.WatchRoutes(schedule.Index)
+	alerts.WatchBlocks(store)
+	alerts.WatchBunching(tracker.ActiveVehicles)
+	stopAlerts := alerting.StartAlertJobs(store, alerts, schedule.Index, webhookCfg, alerting.DefaultAlertWebhookTiming())
 	defer stopAlerts()
 	if webhookCfg != nil {
 		// The host only: a chat service's webhook URL carries its credential.
-		slog.Info("alert webhook enabled", "host", webhookCfg.host, "signed", webhookCfg.secret != nil,
-			"links", webhookCfg.publicURL != "", "text_only", webhookCfg.textOnly)
+		slog.Info("alert webhook enabled", "host", webhookCfg.Host, "signed", webhookCfg.Secret != nil,
+			"links", webhookCfg.PublicURL != "", "text_only", webhookCfg.TextOnly)
 	}
 
 	cutoff := time.Now().Add(-maxAge)

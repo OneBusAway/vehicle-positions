@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 )
 
 // TestAlertsPage_ACardOpensItsTrip: on a phone a list table is one card per
@@ -17,7 +19,7 @@ func TestAlertsPage_ACardOpensItsTrip(t *testing.T) {
 	b := openBrowser(t)
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	ui := newTestAdminUI(t)
-	ui.clearedAlerts = &fakeClearedAlerts{alerts: []clearedAlert{clearedAt(alertOffRoute, "v-12", today.Add(9*time.Hour), 18*time.Minute)}}
+	ui.clearedAlerts = &fakeClearedAlerts{alerts: []alerting.ClearedAlert{clearedAt(alerting.AlertOffRoute, "v-12", today.Add(9*time.Hour), 18*time.Minute)}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 	registerAdminUI(mux, ui)

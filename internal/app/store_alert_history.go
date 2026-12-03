@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // RaiseAlert opens a's row: the route and GTFS trip are the trip not started
 // for a not-started alert, the trip running for the others.
-func (s *Store) RaiseAlert(ctx context.Context, a alertEntry) (int64, error) {
+func (s *Store) RaiseAlert(ctx context.Context, a alerting.AlertEntry) (int64, error) {
 	gtfsTripID, routeID := a.Trip.GtfsTripID, a.Trip.RouteID
 	if a.NextTrip != nil {
 		gtfsTripID, routeID = a.NextTrip.GtfsTripID, a.NextTrip.RouteID
@@ -45,7 +46,7 @@ func (s *Store) ClearAlertsLeftOpen(ctx context.Context, keep []int64, at time.T
 	return n, nil
 }
 
-func (s *Store) ListClearedAlerts(ctx context.Context, kind string, limit, offset int) ([]clearedAlert, error) {
+func (s *Store) ListClearedAlerts(ctx context.Context, kind string, limit, offset int) ([]alerting.ClearedAlert, error) {
 	var rows []db.ListClearedAlertsRow
 	var err error
 	if kind == "" {
@@ -61,9 +62,9 @@ func (s *Store) ListClearedAlerts(ctx context.Context, kind string, limit, offse
 		return nil, fmt.Errorf("list cleared alerts: %w", err)
 	}
 
-	alerts := make([]clearedAlert, 0, len(rows))
+	alerts := make([]alerting.ClearedAlert, 0, len(rows))
 	for _, row := range rows {
-		alerts = append(alerts, clearedAlert{
+		alerts = append(alerts, alerting.ClearedAlert{
 			ID:           row.ID,
 			Kind:         row.Kind,
 			VehicleID:    row.VehicleID,

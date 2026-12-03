@@ -9,11 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// TripsStartedBetweenLister lists the trips a service report judges.
-type TripsStartedBetweenLister interface {
-	ListTripsStartedBetween(ctx context.Context, from, to time.Time) ([]model.TripSummary, error)
-}
-
 // ListTripsStartedBetween returns the trips started in [from, to) that name a
 // GTFS trip, oldest first. A trip with no GTFS trip has no schedule to judge
 // it against. It is hand-written like ListTrips, which reads the same columns.

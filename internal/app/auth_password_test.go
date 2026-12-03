@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -194,7 +196,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, newLimiter(), newLimiter(), refreshLimiter, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	logs := captureLogs(t)
 	send := func(method, path, access, body string) *httptest.ResponseRecorder {
@@ -386,7 +388,7 @@ func TestStore_ChangeOwnPassword_OrdersRefreshes(t *testing.T) {
 // TestDriverPasswordRoute_Wiring: a viewer, as everywhere in the driver API, is
 // refused, and so is a rider.
 func TestDriverPasswordRoute_Wiring(t *testing.T) {
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	riderToken, err := generateRiderJWT("rider-1", testSecret, time.Hour)
 	require.NoError(t, err)
 	viewerToken, err := generateJWT(&model.User{ID: 3, Email: "v@test.com", Role: model.RoleViewer}, testSecret, defaultAccessTokenTTL)

@@ -16,6 +16,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -204,7 +206,7 @@ func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Published, "the rider's trip must be in the positions feed: %+v", res.Summary)
 
-	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	positions := fetchFeed(t, mux, "/gtfs-rt/vehicle-positions")
 	require.Len(t, positions.GetEntity(), 1)
 	require.Equal(t, "rider:T1:"+startDate, positions.GetEntity()[0].GetId())

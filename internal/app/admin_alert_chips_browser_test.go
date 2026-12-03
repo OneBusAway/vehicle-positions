@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
@@ -22,16 +24,16 @@ func TestAlertsPage_AChipPickedOnceStaysLeft(t *testing.T) {
 	now := time.Now()
 	// Both: a vehicle gone quiet and one not moving. Quiet only: the not
 	// moving one has cleared.
-	quietOnly := func() *alertWatcher {
+	quietOnly := func() *alerting.AlertWatcher {
 		trips := &fakeTripLister{}
-		w := newAlertWatcher(trips, testAlertSettings)
+		w := alerting.NewAlertWatcher(trips, alertingtest.Settings)
 		w.SetWatchingSince(now.Add(-time.Hour))
-		reportAt(w, "bus-quiet", alertStop, now.Add(-5*time.Minute))
-		trips.trips = []model.TripSummary{alertTrip("bus-quiet", now.Add(-time.Hour))}
+		alertingtest.ReportAt(w, "bus-quiet", alertingtest.AlertStop, now.Add(-5*time.Minute))
+		trips.trips = []model.TripSummary{alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour))}
 		return w
 	}
 	pages := map[bool]http.Handler{}
-	for both, alerts := range map[bool]*alertWatcher{true: twoAlerts(now), false: quietOnly()} {
+	for both, alerts := range map[bool]*alerting.AlertWatcher{true: twoAlerts(now), false: quietOnly()} {
 		ui := newTestAdminUI(t)
 		ui.alerts = alerts
 		mux := http.NewServeMux()

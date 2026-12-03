@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -96,7 +98,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	const rideID = "snapshot-ride"
 	agg.Add(rider.NewSession(rideID, "snapshot-rider", rider.TripKey{TripID: t1.ID, StartDate: startDate}, t1, rider.TierTrusted, time.Now()))
 
-	srv := httptest.NewServer(newMux(&noopStore{}, tracker, limiter, testSecret, testTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now)))
+	srv := httptest.NewServer(newMux(&noopStore{}, tracker, limiter, testSecret, testTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now)))
 	t.Cleanup(srv.Close)
 
 	// One driver per vehicle: the report limiter is keyed on the token's subject.

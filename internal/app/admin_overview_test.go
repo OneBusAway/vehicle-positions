@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -109,9 +111,9 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	quarter := t1.Shape.Length / 4
 	now := reportingtest.ReportFixtureNow
-	quietTrip := alertTrip("bus-2", now.Add(-time.Hour))
+	quietTrip := alertingtest.AlertTrip("bus-2", now.Add(-time.Hour))
 	quietTrip.VehicleLabel, quietTrip.RouteID, quietTrip.GtfsTripID = "Bus 2", "R1", "T1"
-	stillTrip := alertTrip("bus-1", now.Add(-time.Hour))
+	stillTrip := alertingtest.AlertTrip("bus-1", now.Add(-time.Hour))
 	stillTrip.ID, stillTrip.VehicleLabel, stillTrip.RouteID, stillTrip.GtfsTripID = 8, "Bus 1", "R1", "T1"
 	return overviewInput{
 		now:      now,
@@ -126,11 +128,11 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 			{VehicleID: "bus-1", VehicleLabel: "Bus 1", TripID: "T1", AlongShape: &quarter},
 			{VehicleID: "van-9", VehicleLabel: "Van 9"},
 		},
-		alerts: []alertEntry{
-			{Kind: alertNotMoving, Since: now.Add(-12 * time.Minute), DurationSeconds: 720, Trip: stillTrip},
-			{Kind: alertQuiet, Since: now.Add(-6 * time.Minute), DurationSeconds: 360, Trip: quietTrip},
+		alerts: []alerting.AlertEntry{
+			{Kind: alerting.AlertNotMoving, Since: now.Add(-12 * time.Minute), DurationSeconds: 720, Trip: stillTrip},
+			{Kind: alerting.AlertQuiet, Since: now.Add(-6 * time.Minute), DurationSeconds: 360, Trip: quietTrip},
 		},
-		settings: testAlertSettings,
+		settings: alertingtest.Settings,
 		today:    &reporting.ServiceReport{Date: "2026-09-02", Routes: []reporting.RouteReport{{RouteID: "R1", TripsRun: 2, StopsOnTime: 86, StopsEarly: 3, StopsLate: 11, OnTimePercent: ptrFloat(87.6), Trips: []reporting.TripReport{{ScheduledDeparture: now.Add(-time.Hour), Runs: []reporting.TripRun{{ID: 5}}}, {ScheduledDeparture: now, Runs: []reporting.TripRun{{ID: 8}}}, {ScheduledDeparture: now.Add(time.Minute)}}}}},
 		health:   feedhealth.FeedHealthResponse{},
 	}
@@ -483,7 +485,7 @@ func TestDashboardPage_Errors(t *testing.T) {
 	})
 	t.Run("the alerts", func(t *testing.T) {
 		ui, mux := newOverviewMux(t, 1, 1)
-		ui.alerts = newAlertWatcher(&fakeTripLister{err: errors.New("database down")}, testAlertSettings)
+		ui.alerts = alerting.NewAlertWatcher(&fakeTripLister{err: errors.New("database down")}, alertingtest.Settings)
 		w := requestAdminPage(t, mux, "/admin/dashboard")
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.NotContains(t, w.Body.String(), "database down")

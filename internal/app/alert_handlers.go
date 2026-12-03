@@ -6,13 +6,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
 type alertListResponse struct {
-	Count  int          `json:"count"`
-	Alerts []alertEntry `json:"alerts"`
+	Count  int                   `json:"count"`
+	Alerts []alerting.AlertEntry `json:"alerts"`
 }
 
 // alertFeed is the LocationStore that POST /api/v1/locations saves through, so
@@ -23,22 +24,22 @@ type alertListResponse struct {
 // vehicle has an active trip.
 type alertFeed struct {
 	model.LocationStore
-	alerts *alertWatcher
+	alerts *alerting.AlertWatcher
 }
 
 func (f alertFeed) SaveLocation(ctx context.Context, loc *model.LocationReport) error {
 	if err := f.LocationStore.SaveLocation(ctx, loc); err != nil {
 		return err
 	}
-	f.alerts.report(loc, time.Now())
+	f.alerts.Report(loc, time.Now())
 	return nil
 }
 
 // handleListAlerts returns the current alerts, the same list the admin Alerts
 // page shows.
-func handleListAlerts(alerts *alertWatcher) http.HandlerFunc {
+func handleListAlerts(alerts *alerting.AlertWatcher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		list, err := alerts.list(r.Context(), time.Now())
+		list, err := alerts.List(r.Context(), time.Now())
 		if err != nil {
 			slog.Error("failed to list alerts", "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list alerts"})

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -55,12 +56,12 @@ var fixtureDays = []time.Time{
 func TestNewAnalyticsAlerts_CountsEachDayByKind(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	alerts := []raisedAlert{
-		raised(alertQuiet, "R1", laTime(t, ix, 9, 1, 10, 0), time.Minute),
+		raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 1, 10, 0), time.Minute),
 		// Before 03:00, still the day before's service.
-		raised(alertQuiet, "R1", laTime(t, ix, 9, 2, 2, 59), time.Minute),
-		raised(alertOffRoute, "R2", laTime(t, ix, 9, 2, 3, 0), time.Minute),
-		raised(alertNotMoving, "R1", laTime(t, ix, 9, 3, 8, 0), time.Minute),
-		stillOpen(alertNotMoving, "R2", laTime(t, ix, 9, 3, 9, 0)),
+		raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 2, 59), time.Minute),
+		raised(alerting.AlertOffRoute, "R2", laTime(t, ix, 9, 2, 3, 0), time.Minute),
+		raised(alerting.AlertNotMoving, "R1", laTime(t, ix, 9, 3, 8, 0), time.Minute),
+		stillOpen(alerting.AlertNotMoving, "R2", laTime(t, ix, 9, 3, 9, 0)),
 	}
 
 	got := newAnalyticsAlerts(alerts, ix, fixtureDays)
@@ -113,7 +114,7 @@ func TestNewAnalyticsAlerts_CountsEachDayByKind(t *testing.T) {
 // says nothing the count does not.
 func TestNewAnalyticsAlerts_OneDayHasNoCharts(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
-	got := newAnalyticsAlerts([]raisedAlert{raised(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), time.Minute)}, ix, fixtureDays[1:2])
+	got := newAnalyticsAlerts([]raisedAlert{raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), time.Minute)}, ix, fixtureDays[1:2])
 	assert.Equal(t, 1, got.Raised)
 	assert.Nil(t, got.Days, "no table of one day")
 	for _, kind := range got.Kinds {
@@ -134,31 +135,31 @@ func TestNewAnalyticsAlerts_TimeToClear(t *testing.T) {
 		{
 			name: "an even count takes the middle two's mean, and an open alert is left out",
 			alerts: []raisedAlert{
-				raised(alertQuiet, "R1", at, 5*time.Minute),
-				raised(alertQuiet, "R1", at, 30*time.Minute),
-				stillOpen(alertQuiet, "R1", at),
-				raised(alertOffRoute, "R1", at, 10*time.Minute),
-				raised(alertNotStarted, "R2", at, 2*time.Hour+5*time.Minute),
+				raised(alerting.AlertQuiet, "R1", at, 5*time.Minute),
+				raised(alerting.AlertQuiet, "R1", at, 30*time.Minute),
+				stillOpen(alerting.AlertQuiet, "R1", at),
+				raised(alerting.AlertOffRoute, "R1", at, 10*time.Minute),
+				raised(alerting.AlertNotStarted, "R2", at, 2*time.Hour+5*time.Minute),
 			},
 			median: "20 min", longest: "2 h 5 min", cleared: 4, open: 1,
 		},
 		{
 			name: "an odd count takes the middle one",
 			alerts: []raisedAlert{
-				raised(alertQuiet, "R1", at, 7*time.Minute),
-				raised(alertQuiet, "R1", at, 3*time.Minute),
-				raised(alertQuiet, "R1", at, 50*time.Minute),
+				raised(alerting.AlertQuiet, "R1", at, 7*time.Minute),
+				raised(alerting.AlertQuiet, "R1", at, 3*time.Minute),
+				raised(alerting.AlertQuiet, "R1", at, 50*time.Minute),
 			},
 			median: "7 min", longest: "50 min", cleared: 3,
 		},
 		{
 			name:   "under a minute is said so, not rounded to none",
-			alerts: []raisedAlert{raised(alertQuiet, "R1", at, 20*time.Second)},
+			alerts: []raisedAlert{raised(alerting.AlertQuiet, "R1", at, 20*time.Second)},
 			median: "under 1 min", longest: "under 1 min", cleared: 1,
 		},
 		{
 			name:   "none cleared has no times",
-			alerts: []raisedAlert{stillOpen(alertQuiet, "R1", at)},
+			alerts: []raisedAlert{stillOpen(alerting.AlertQuiet, "R1", at)},
 			open:   1,
 		},
 	} {
@@ -181,13 +182,13 @@ func TestNewAnalyticsAlerts_TopRoutes(t *testing.T) {
 			alerts = append(alerts, stillOpen(kind, routeID, at))
 		}
 	}
-	add("R2", alertQuiet, 1)
-	add("R1", alertQuiet, 2)
-	add("R1", alertOffRoute, 1)
-	add("R3", alertNotStarted, 3)
-	add("R9", alertNotMoving, 2)
-	add("", alertQuiet, 1)
-	add("R8", alertQuiet, 1)
+	add("R2", alerting.AlertQuiet, 1)
+	add("R1", alerting.AlertQuiet, 2)
+	add("R1", alerting.AlertOffRoute, 1)
+	add("R3", alerting.AlertNotStarted, 3)
+	add("R9", alerting.AlertNotMoving, 2)
+	add("", alerting.AlertQuiet, 1)
+	add("R8", alerting.AlertQuiet, 1)
 
 	got := newAnalyticsAlerts(alerts, ix, fixtureDays)
 
@@ -244,7 +245,7 @@ func TestAddAnalyticsAlerts_ReadsThePeriod(t *testing.T) {
 		{"a day", analyticsQuery{Date: "2026-09-02", Days: 1}, laTime(t, ix, 9, 2, 3, 0), laTime(t, ix, 9, 3, 3, 0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := &fakeAlertsRaised{alerts: []raisedAlert{stillOpen(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0))}}
+			store := &fakeAlertsRaised{alerts: []raisedAlert{stillOpen(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0))}}
 			data := map[string]interface{}{}
 			require.NoError(t, addAnalyticsAlerts(context.Background(), store, ix, tc.query, data))
 			assert.Equal(t, 1, store.calls)
@@ -275,7 +276,7 @@ func TestNewAnalyticsAlerts_LeavesOutAnUnknownKind(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	got := newAnalyticsAlerts([]raisedAlert{
 		stillOpen("speeding", "R1", laTime(t, ix, 9, 2, 10, 0)),
-		stillOpen(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0)),
+		stillOpen(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0)),
 	}, ix, fixtureDays)
 	assert.Equal(t, 1, got.Raised)
 	assert.Equal(t, 1, got.Open)
@@ -304,9 +305,9 @@ func TestReportsContent_AlertsSection(t *testing.T) {
 	data, status := reportsView(t, r, "date=2026-09-02")
 	require.Equal(t, http.StatusOK, status)
 	store := &fakeAlertsRaised{alerts: []raisedAlert{
-		raised(alertQuiet, "R1", laTime(t, ix, 9, 1, 10, 0), 12*time.Minute),
-		raised(alertOffRoute, "R1", laTime(t, ix, 9, 2, 10, 0), 40*time.Minute),
-		stillOpen(alertNotStarted, "R2", laTime(t, ix, 9, 2, 11, 0)),
+		raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 1, 10, 0), 12*time.Minute),
+		raised(alerting.AlertOffRoute, "R1", laTime(t, ix, 9, 2, 10, 0), 40*time.Minute),
+		stillOpen(alerting.AlertNotStarted, "R2", laTime(t, ix, 9, 2, 11, 0)),
 	}}
 	require.NoError(t, addAnalyticsAlerts(context.Background(), store, ix, analyticsQuery{Date: "2026-09-02", Days: 7}, data))
 
@@ -338,7 +339,7 @@ func TestReportsPage_ShowsAlerts(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	ui := newTestAdminUI(t)
 	ui.reports = r
-	store := &fakeAlertsRaised{alerts: []raisedAlert{raised(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute)}}
+	store := &fakeAlertsRaised{alerts: []raisedAlert{raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute)}}
 	ui.alertsRaised = store
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)

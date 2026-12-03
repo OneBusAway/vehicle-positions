@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,29 +35,29 @@ func TestStore_ListAlertsRaisedBetween(t *testing.T) {
 	at := func(d time.Duration) *time.Time { v := from.Add(d); return &v }
 
 	// Raised before the period and cleared in it: not the period's.
-	insertAlert(t, store, trip, alertQuiet, "R1", from.Add(-time.Minute), at(time.Hour))
-	insertAlert(t, store, trip, alertOffRoute, "R2", from, at(20*time.Minute))
-	insertAlert(t, store, trip, alertNotStarted, "R3", from.Add(time.Hour), nil)
+	insertAlert(t, store, trip, alerting.AlertQuiet, "R1", from.Add(-time.Minute), at(time.Hour))
+	insertAlert(t, store, trip, alerting.AlertOffRoute, "R2", from, at(20*time.Minute))
+	insertAlert(t, store, trip, alerting.AlertNotStarted, "R3", from.Add(time.Hour), nil)
 	// Raised in the period and cleared after it.
-	insertAlert(t, store, trip, alertNotMoving, "R1", to.Add(-time.Minute), at(8*24*time.Hour))
-	insertAlert(t, store, trip, alertQuiet, "R1", to, at(7*24*time.Hour+time.Minute))
-	insertAlert(t, store, trip, alertQuiet, "R1", to.Add(time.Hour), nil)
+	insertAlert(t, store, trip, alerting.AlertNotMoving, "R1", to.Add(-time.Minute), at(8*24*time.Hour))
+	insertAlert(t, store, trip, alerting.AlertQuiet, "R1", to, at(7*24*time.Hour+time.Minute))
+	insertAlert(t, store, trip, alerting.AlertQuiet, "R1", to.Add(time.Hour), nil)
 
 	got, err := store.ListAlertsRaisedBetween(ctx, from, to)
 	require.NoError(t, err)
 	require.Len(t, got, 3)
 
-	assert.Equal(t, alertOffRoute, got[0].Kind)
+	assert.Equal(t, alerting.AlertOffRoute, got[0].Kind)
 	assert.Equal(t, "R2", got[0].RouteID)
 	assert.Equal(t, from, got[0].RaisedAt.UTC(), "raised at the period's start is in it")
 	require.NotNil(t, got[0].ClearedAt)
 	assert.Equal(t, from.Add(20*time.Minute), got[0].ClearedAt.UTC())
 
-	assert.Equal(t, alertNotStarted, got[1].Kind)
+	assert.Equal(t, alerting.AlertNotStarted, got[1].Kind)
 	assert.Equal(t, "R3", got[1].RouteID)
 	assert.Nil(t, got[1].ClearedAt, "an open alert has no clear time")
 
-	assert.Equal(t, alertNotMoving, got[2].Kind)
+	assert.Equal(t, alerting.AlertNotMoving, got[2].Kind)
 	require.NotNil(t, got[2].ClearedAt)
 	assert.Equal(t, from.Add(8*24*time.Hour), got[2].ClearedAt.UTC(), "cleared after the period, still the period's")
 }

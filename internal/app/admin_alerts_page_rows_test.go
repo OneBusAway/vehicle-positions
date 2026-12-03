@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -68,7 +70,7 @@ func TestAlertsPage_KindWithNoAlert(t *testing.T) {
 	assert.Contains(t, body, none)
 	assert.Less(t, strings.Index(body, `id="alert-list"`), strings.Index(body, none), "the line comes after the rows")
 
-	empty := getAdminPage(t, newAlertsMux(t, newAlertWatcher(&fakeTripLister{}, testAlertSettings)), "/admin/alerts")
+	empty := getAdminPage(t, newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.Settings)), "/admin/alerts")
 	assert.NotContains(t, empty, `id="alert-none"`)
 	assert.Contains(t, empty, `<div class="empty-title">All clear</div>`)
 }
@@ -79,10 +81,10 @@ func TestAlertsPage_KindWithNoAlert(t *testing.T) {
 func TestNewAlertRow_RouteFromTheSchedule(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	since := time.Date(2026, 9, 2, 15, 4, 0, 0, time.UTC)
-	trip := alertTrip("bus-7", since.Add(-time.Hour))
+	trip := alertingtest.AlertTrip("bus-7", since.Add(-time.Hour))
 	trip.RouteID, trip.GtfsTripID = "R1", "T1"
 
-	quiet := newAlertRow(alertEntry{Kind: alertQuiet, Since: since, DurationSeconds: 240, Trip: trip}, testAlertSettings, ix, ix.Timezone())
+	quiet := newAlertRow(alerting.AlertEntry{Kind: alerting.AlertQuiet, Since: since, DurationSeconds: 240, Trip: trip}, alertingtest.Settings, ix, ix.Timezone())
 	assert.Equal(t, "Gone quiet", quiet.Title)
 	assert.Equal(t, "signal_disconnected", quiet.Icon)
 	assert.Equal(t, "No report for 4 min", quiet.Detail)
@@ -90,15 +92,15 @@ func TestNewAlertRow_RouteFromTheSchedule(t *testing.T) {
 	assert.Equal(t, tripRoute{ID: "R1", Name: "1", LongName: "Straight", Color: "#0077C0", TextColor: "#FFFFFF"}, quiet.Route)
 	assert.Equal(t, "Straight to North", quiet.RouteLine)
 
-	next := &alertNextTrip{GtfsTripID: "RE", RouteID: "R1", BlockID: "B1"}
-	late := newAlertRow(alertEntry{Kind: alertNotStarted, Since: since, DurationSeconds: 360, Trip: trip, NextTrip: next}, testAlertSettings, ix, ix.Timezone())
+	next := &alerting.AlertNextTrip{GtfsTripID: "RE", RouteID: "R1", BlockID: "B1"}
+	late := newAlertRow(alerting.AlertEntry{Kind: alerting.AlertNotStarted, Since: since, DurationSeconds: 360, Trip: trip, NextTrip: next}, alertingtest.Settings, ix, ix.Timezone())
 	assert.Equal(t, "Not started", late.Title)
 	assert.Equal(t, "pending_actions", late.Icon)
 	assert.Equal(t, "Next on block B1, due 6 min ago", late.Detail)
 	assert.Equal(t, "RE", late.GtfsTripID)
 	assert.Equal(t, "/admin/trips?page=1&vehicle_id=bus-7", late.TripURL)
 
-	bare := newAlertRow(alertEntry{Kind: alertNotMoving, Since: since, DurationSeconds: 720, Trip: trip}, testAlertSettings, nil, time.UTC)
+	bare := newAlertRow(alerting.AlertEntry{Kind: alerting.AlertNotMoving, Since: since, DurationSeconds: 720, Trip: trip}, alertingtest.Settings, nil, time.UTC)
 	assert.Equal(t, "stop_circle", bare.Icon)
 	assert.Equal(t, tripRoute{ID: "R1", Name: "R1"}, bare.Route)
 	assert.Empty(t, bare.RouteLine)
@@ -109,8 +111,8 @@ func TestNewAlertRow_RouteFromTheSchedule(t *testing.T) {
 // has no chip, title or icon for would show as a row with an empty pill.
 func TestAlertKinds_EveryKindHasAChip(t *testing.T) {
 	ix := (*rider.Index)(nil)
-	for _, kind := range []string{alertQuiet, alertNotMoving, alertOffRoute, alertNotStarted, alertBunched} {
-		row := newAlertRow(alertEntry{Kind: kind, Trip: alertTrip("bus-1", alertT0), NextTrip: &alertNextTrip{}, Ahead: &alertAhead{}}, testAlertSettings, ix, time.UTC)
+	for _, kind := range []string{alerting.AlertQuiet, alerting.AlertNotMoving, alerting.AlertOffRoute, alerting.AlertNotStarted, alerting.AlertBunched} {
+		row := newAlertRow(alerting.AlertEntry{Kind: kind, Trip: alertingtest.AlertTrip("bus-1", alertingtest.AlertT0), NextTrip: &alerting.AlertNextTrip{}, Ahead: &alerting.AlertAhead{}}, alertingtest.Settings, ix, time.UTC)
 		require.NotEmpty(t, row.Title, kind)
 		assert.NotEmpty(t, row.Icon, kind)
 		assert.NotEmpty(t, row.Detail, kind)
