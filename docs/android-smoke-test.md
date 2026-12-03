@@ -114,8 +114,8 @@ setup, including the server-rendered UI at `/admin` itself.)
 ### 3. Seed a driver, a vehicle, and the assignment between them
 
 Everything from here on uses the admin API (`user_handlers.go`,
-`handlers_vehicles.go`, `assignment_handlers.go`), all mounted under
-`/api/v1/admin/...` and requiring the admin bearer token from step 2.
+`handlers_vehicles.go`, `assignment_handlers.go` in `internal/api/`), all
+mounted under `/api/v1/admin/...` and requiring the admin bearer token from step 2.
 
 Create the driver (`driver@example.com` / `driverpass123`):
 
