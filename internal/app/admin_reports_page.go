@@ -302,7 +302,7 @@ func analyticsTotals(ctx context.Context, reports *serviceReporter, recent *over
 		return nil, err
 	}
 	for j, rep := range reps {
-		out[at[j]] = reporting.NewDayTotals(rep, reports.settings)
+		out[at[j]] = reporting.NewDayTotals(rep, reports.Settings())
 	}
 	return out, nil
 }
@@ -360,7 +360,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 		return data, http.StatusServiceUnavailable, nil
 	}
 
-	ix := reports.index()
+	ix := reports.Index()
 	if ix == nil {
 		return noSchedule()
 	}
@@ -401,7 +401,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 
 	date := day.Format(reporting.ReportDateLayout)
 	query.Date = date
-	settings := reports.settings
+	settings := reports.Settings()
 	data["Date"] = date
 	data["OnTimeEarly"] = humanizeDuration(settings.OnTimeEarly)
 	data["OnTimeLate"] = humanizeDuration(settings.OnTimeLate)
@@ -1129,7 +1129,7 @@ func (ui *adminUI) reportsPage(w http.ResponseWriter, r *http.Request) {
 		// The view settles on the day shown, which the query may leave out.
 		query := parseAnalyticsQuery(r.URL.Query())
 		query.Date, _ = data["Date"].(string)
-		if err := addAnalyticsAlerts(r.Context(), ui.alertsRaised, ui.reports.index(), query, data); err != nil {
+		if err := addAnalyticsAlerts(r.Context(), ui.alertsRaised, ui.reports.Index(), query, data); err != nil {
 			slog.Error("analytics: list the alerts raised", "date", query.Date, "days", query.Days, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return

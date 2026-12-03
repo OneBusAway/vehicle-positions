@@ -11,13 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // newTimetableReporter is a reporter over the report fixture's day with
 // routes 6 and 7 run, its clock at the fixture's now.
-func newTimetableReporter(t *testing.T) (*serviceReporter, *fakeReportStore) {
+func newTimetableReporter(t *testing.T) (*serviceReporter, *reportertest.Store) {
 	t.Helper()
 	ix := reportingtest.TimetableFixtureIndex(t)
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
@@ -25,8 +26,8 @@ func newTimetableReporter(t *testing.T) (*serviceReporter, *fakeReportStore) {
 	for id, points := range moreTrails {
 		trails[id] = points
 	}
-	store := &fakeReportStore{trips: append(trips, more...), trails: trails}
-	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	store := &reportertest.Store{Trips: append(trips, more...), Trails: trails}
+	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r, store
 }
@@ -45,8 +46,8 @@ func TestServiceReporter_TimetabledGaps(t *testing.T) {
 	// 4125600 / 10320 - 3196800 / 10080 = 399.8 - 317.1 = 83 s.
 	assert.JSONEq(t, `[
 		{"direction_id":0,"headsign":"North","gaps_judged":8,"bunched":2,"long_gaps":2,"unknown":0,"extra_wait_s":83,"scheduled_gap_s":600}
-	]`, routeGapsJSON(t, reportRoute(t, rep, "R6")))
-	r6 := reportRoute(t, rep, "R6")
+	]`, reportertest.RouteGapsJSON(t, reportertest.Route(t, rep, "R6")))
+	r6 := reportertest.Route(t, rep, "R6")
 	assert.Equal(t, 7, r6.TripsRun)
 	assert.Equal(t, 21, r6.StopsOnTime+r6.StopsEarly+r6.StopsLate+r6.StopsUnknown, "each of the seven trips judged On time at its three stops")
 
@@ -56,11 +57,11 @@ func TestServiceReporter_TimetabledGaps(t *testing.T) {
 	// 11200 = 309 - 371.4 = -62 s.
 	assert.JSONEq(t, `[
 		{"direction_id":0,"headsign":"North","gaps_judged":10,"bunched":0,"long_gaps":2,"unknown":0,"extra_wait_s":-62,"scheduled_gap_s":400}
-	]`, routeGapsJSON(t, reportRoute(t, rep, "R7")))
+	]`, reportertest.RouteGapsJSON(t, reportertest.Route(t, rep, "R7")))
 
 	for _, route := range rep.Routes {
 		if route.RouteID != "R6" && route.RouteID != "R7" {
-			assert.JSONEq(t, `[]`, routeGapsJSON(t, route), "route %s", route.RouteID)
+			assert.JSONEq(t, `[]`, reportertest.RouteGapsJSON(t, route), "route %s", route.RouteID)
 		}
 	}
 }
@@ -71,7 +72,7 @@ func TestNewDayTotals_TimetabledGaps(t *testing.T) {
 	r, _ := newTimetableReporter(t)
 	rep, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
-	encoded, err := json.Marshal(reporting.NewDayTotals(rep, testReportSettings))
+	encoded, err := json.Marshal(reporting.NewDayTotals(rep, reportertest.Settings))
 	require.NoError(t, err)
 	var totals struct {
 		Routes []struct {
@@ -104,7 +105,7 @@ func TestNewDayTotals_TimetabledGaps(t *testing.T) {
 func TestReportsPage_KeptDaysBeforeTimetabledGapsAreWorkedOutAgain(t *testing.T) {
 	r, store := newTimetableReporter(t)
 	reportsView(t, r, "date=2026-09-02&range=day")
-	kept := store.days["2026-09-02"]
+	kept := store.Days["2026-09-02"]
 	require.Equal(t, reporting.DayTotalsVersion, kept.Totals.Version)
 	want := kept.Totals
 
@@ -116,18 +117,18 @@ func TestReportsPage_KeptDaysBeforeTimetabledGapsAreWorkedOutAgain(t *testing.T)
 	i := slices.IndexFunc(old.Totals.Routes, func(route reporting.RouteDayTotals) bool { return route.RouteID == "R6" })
 	require.GreaterOrEqual(t, i, 0)
 	old.Totals.Routes[i].Gaps = make([]reporting.DirectionGapTotals, 0)
-	store.days["2026-09-02"] = old
-	reads, saves := store.reads, store.saves
+	store.Days["2026-09-02"] = old
+	reads, saves := store.Reads, store.Saves
 
-	again := newServiceReporter(store, r.index, testReportSettings)
+	again := newServiceReporter(store, r.Index, reportertest.Settings)
 	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "a day kept before timetabled gaps is not read as kept")
 
 	reportsView(t, again, "date=2026-09-02&range=day")
-	assert.Equal(t, reads+1, store.reads, "worked out again")
-	assert.Equal(t, saves+1, store.saves, "and kept again")
-	assert.Equal(t, want, store.days["2026-09-02"].Totals)
-	require.NotEmpty(t, store.days["2026-09-02"].Totals.Routes[i].Gaps, "with route 6's gaps")
+	assert.Equal(t, reads+1, store.Reads, "worked out again")
+	assert.Equal(t, saves+1, store.Saves, "and kept again")
+	assert.Equal(t, want, store.Days["2026-09-02"].Totals)
+	require.NotEmpty(t, store.Days["2026-09-02"].Totals.Routes[i].Gaps, "with route 6's gaps")
 }

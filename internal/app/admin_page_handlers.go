@@ -437,8 +437,8 @@ func (ui *adminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 		// (reporting.ReportSettings.Verdict). The page names them
 		// data-window-*: html/template reads a data-on* attribute as an event
 		// handler and writes its value as script.
-		"OnTimeEarly": int(ui.reports.settings.OnTimeEarly / time.Second),
-		"OnTimeLate":  int(ui.reports.settings.OnTimeLate / time.Second),
+		"OnTimeEarly": int(ui.reports.Settings().OnTimeEarly / time.Second),
+		"OnTimeLate":  int(ui.reports.Settings().OnTimeLate / time.Second),
 		"MapFile":     ui.mapFile,
 	})
 }
@@ -1674,7 +1674,7 @@ func (ui *adminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(activeVehicles, func(i, j int) bool { return activeVehicles[i].ID < activeVehicles[j].ID })
 
-	ix := ui.reports.index()
+	ix := ui.reports.Index()
 	loc := pageLocation(ix)
 	now := time.Now()
 	// The list is worth more than its lateness lines: End trip is on it. When

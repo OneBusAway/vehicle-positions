@@ -19,6 +19,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -63,7 +64,7 @@ func newTextServer(t *testing.T) *textServer {
 		t.Cleanup(l.Stop)
 		return l
 	}
-	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
+	reports := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	s.Handler, err = newHandler(serverStore{store, &noopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))

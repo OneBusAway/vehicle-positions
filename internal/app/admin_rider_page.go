@@ -118,7 +118,7 @@ func (ui *adminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 
 	// An ended ride's trip may be a run from days ago, so only rides in
 	// progress are matched with what is on the road now.
-	ix := ui.reports.index()
+	ix := ui.reports.Index()
 	driverTrips := map[rider.TripKey]int64{}
 	if slices.ContainsFunc(rides, func(ride Ride) bool { return ride.Status == "active" }) {
 		active, err := ui.activeTrips.ListActiveTripsByVehicle(ctx)

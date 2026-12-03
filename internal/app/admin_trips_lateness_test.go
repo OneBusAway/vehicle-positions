@@ -12,17 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // newLatenessMux serves the Trips list of trips over the report fixture's
 // schedule ix, with trails as the store holds them.
-func newLatenessMux(t *testing.T, ix *rider.Index, trips []model.TripSummary, trails map[int64][]model.LocationPoint) (*http.ServeMux, *fakeReportStore) {
+func newLatenessMux(t *testing.T, ix *rider.Index, trips []model.TripSummary, trails map[int64][]model.LocationPoint) (*http.ServeMux, *reportertest.Store) {
 	t.Helper()
-	store := &fakeReportStore{trails: trails}
+	store := &reportertest.Store{Trails: trails}
 	ui := newTestAdminUI(t)
-	ui.reports = newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	ui.reports = newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	ui.trips = &fakeTripLister{trips: trips}
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
@@ -107,8 +108,8 @@ func TestTripsPage_RunningTripLateness(t *testing.T) {
 	assert.Contains(t, endedCell, "Completed")
 	assertNoLateness(t, endedCell, "an ended trip")
 
-	assert.Equal(t, 1, store.trailReads, "one read for the page")
-	assert.ElementsMatch(t, []int64{1, 2, 3, 4}, store.trailIDs, "only the running trips the schedule has")
+	assert.Equal(t, 1, store.TrailReads, "one read for the page")
+	assert.ElementsMatch(t, []int64{1, 2, 3, 4}, store.TrailIDs, "only the running trips the schedule has")
 }
 
 // TestTripsPage_LatenessOnlyForTheShownPage: the one more trip the list asks
@@ -133,8 +134,8 @@ func TestTripsPage_LatenessOnlyForTheShownPage(t *testing.T) {
 	body := getAdminPage(t, mux, "/admin/trips")
 
 	assert.Len(t, regexp.MustCompile(`<span class="sub">On time `).FindAllString(body, -1), adminPageSize, "every shown trip")
-	assert.Equal(t, 1, store.trailReads)
-	assert.Equal(t, shown, store.trailIDs)
+	assert.Equal(t, 1, store.TrailReads)
+	assert.Equal(t, shown, store.TrailIDs)
 }
 
 // TestTripsPage_LatenessWithoutASchedule: with no schedule there is nothing
@@ -147,7 +148,7 @@ func TestTripsPage_LatenessWithoutASchedule(t *testing.T) {
 	body := getAdminPage(t, mux, "/admin/trips")
 
 	assertNoLateness(t, tripListStatus(t, body, running.ID), "no schedule")
-	assert.Zero(t, store.trailReads)
+	assert.Zero(t, store.TrailReads)
 }
 
 // TestTripsPage_LatenessWithNoTripRunning: a page of ended trips reads no
@@ -160,7 +161,7 @@ func TestTripsPage_LatenessWithNoTripRunning(t *testing.T) {
 	body := getAdminPage(t, mux, "/admin/trips")
 
 	assertNoLateness(t, tripListStatus(t, body, trip.ID), "an ended trip")
-	assert.Zero(t, store.trailReads)
+	assert.Zero(t, store.TrailReads)
 }
 
 // TestTripsPage_LatenessReadFails: when the trails cannot be read, the list
@@ -171,13 +172,13 @@ func TestTripsPage_LatenessReadFails(t *testing.T) {
 	running, trail := runningFixtureTrip(t, ix, 3, reportingtest.HMS(11, 12, 30))
 	ended, endedTrail := fixtureTrip(t, ix, 4)
 	mux, store := newLatenessMux(t, ix, []model.TripSummary{running, ended}, map[int64][]model.LocationPoint{running.ID: trail, ended.ID: endedTrail})
-	store.trailErr = errors.New("connection refused")
+	store.TrailErr = errors.New("connection refused")
 
 	w := requestAdminPage(t, mux, "/admin/trips")
 
 	require.Equal(t, http.StatusOK, w.Code)
 	body := w.Body.String()
-	assert.Equal(t, 1, store.trailReads, "the read was tried")
+	assert.Equal(t, 1, store.TrailReads, "the read was tried")
 	assertNoLateness(t, tripListStatus(t, body, running.ID), "a running trip whose trail could not be read")
 	assertNoLateness(t, tripListStatus(t, body, ended.ID), "an ended trip")
 	assert.Contains(t, body, `action="/admin/trips/`+strconv.FormatInt(running.ID, 10)+`/end"`, "End trip is still there")

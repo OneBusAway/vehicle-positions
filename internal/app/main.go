@@ -457,7 +457,7 @@ func Main() {
 		MaxShapeDistance: riderCfg.Thresholds.MaxShapeDistance,
 	})
 	// Past days of Analytics are worked out ahead of the first look at them.
-	reports.retention = retention
+	reports.SetRetention(retention)
 	warmer := startReportWarmer(reports, reportWarmInterval)
 	defer warmer.Stop()
 	// The alerts judge off route against the same schedule, and bunching from

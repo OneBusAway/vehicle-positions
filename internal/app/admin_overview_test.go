@@ -14,6 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -150,9 +151,9 @@ func headwayTripReport(t *testing.T, starts ...time.Duration) reporting.TripRepo
 	}
 	// Each run has a trail, here an empty one: the gaps are measured on them.
 	trails := map[string][][]model.LocationPoint{"HW": make([][]model.LocationPoint, len(runs))}
-	rep, err := reporting.BuildServiceReport(headwayFixtureIndex(t), reportingtest.ReportDay, map[string][]model.TripSummary{"HW": runs}, trails, testReportSettings)
+	rep, err := reporting.BuildServiceReport(reportingtest.HeadwayFixtureIndex(t), reportingtest.ReportDay, map[string][]model.TripSummary{"HW": runs}, trails, reportertest.Settings)
 	require.NoError(t, err)
-	return reportTrip(t, reportRoute(t, rep, "R4"), "HW")
+	return reportertest.Trip(t, reportertest.Route(t, rep, "R4"), "HW")
 }
 
 // TestNewOverviewView_TripsStartedEarly: Trips today is the trips a driver
@@ -162,7 +163,7 @@ func headwayTripReport(t *testing.T, starts ...time.Duration) reporting.TripRepo
 func TestNewOverviewView_TripsStartedEarly(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	in := overviewTestInput(t, ix)
-	// HW runs every ten minutes from 06:00 (headwayFixtureIndex).
+	// HW runs every ten minutes from 06:00 (reportingtest.HeadwayFixtureIndex).
 	now := reportingtest.ReportDayStart.Add(reportingtest.HMS(6, 8, 0))
 	in.now = now
 	run := []reporting.TripRun{{ID: 1, VehicleID: "bus-1"}}
@@ -355,12 +356,12 @@ func TestOverviewSystem(t *testing.T) {
 func TestReportCache(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
-	store := &fakeReportStore{trips: trips, trails: trails}
+	store := &reportertest.Store{Trips: trips, Trails: trails}
 	index := ix
 	// Noon on the fixture day: its service is not over, so the reporter
 	// keeps nothing itself.
 	now := reportingtest.ReportDayStart.Add(12 * time.Hour)
-	r := newServiceReporter(store, func() *rider.Index { return index }, testReportSettings)
+	r := newServiceReporter(store, func() *rider.Index { return index }, reportertest.Settings)
 	r.SetClock(func() time.Time { return now })
 	var cache reportCache
 	get := func(date string) *reporting.ServiceReport {
@@ -370,33 +371,33 @@ func TestReportCache(t *testing.T) {
 	}
 
 	first := get("2026-09-02")
-	require.Equal(t, 1, store.reads)
+	require.Equal(t, 1, store.Reads)
 	assert.Same(t, first, get("2026-09-02"))
-	assert.Equal(t, 1, store.reads, "asked again within the minute, read once")
+	assert.Equal(t, 1, store.Reads, "asked again within the minute, read once")
 
 	now = now.Add(overviewReportTTL - time.Second)
 	get("2026-09-02")
-	assert.Equal(t, 1, store.reads)
+	assert.Equal(t, 1, store.Reads)
 
 	now = now.Add(time.Second)
 	get("2026-09-02")
-	assert.Equal(t, 2, store.reads, "a minute on, read again")
+	assert.Equal(t, 2, store.Reads, "a minute on, read again")
 
 	get("2026-09-01")
-	assert.Equal(t, 3, store.reads, "another day")
+	assert.Equal(t, 3, store.Reads, "another day")
 
 	index = reportingtest.RefreshedReportFixtureIndex(t)
 	get("2026-09-01")
-	assert.Equal(t, 4, store.reads, "the schedule was loaded again")
+	assert.Equal(t, 4, store.Reads, "the schedule was loaded again")
 
 	// Today again: the reporter keeps a day whose service is over itself, so
 	// only today's read reaches the store every time.
-	store.err = errors.New("db down")
+	store.Err = errors.New("db down")
 	_, err := cache.get(context.Background(), r, index, "2026-09-02")
 	require.Error(t, err)
-	store.err = nil
+	store.Err = nil
 	get("2026-09-02")
-	assert.Equal(t, 6, store.reads, "a failed read is not kept")
+	assert.Equal(t, 6, store.Reads, "a failed read is not kept")
 }
 
 func newOverviewMux(t *testing.T, vehicles, drivers int) (*adminUI, *http.ServeMux) {
@@ -448,7 +449,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	r, _, ix := newFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = r
-	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, testReportSettings.MaxShapeDistance))
+	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, reportertest.Settings.MaxShapeDistance))
 	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
@@ -486,7 +487,7 @@ func TestDashboardPage_Errors(t *testing.T) {
 	})
 	t.Run("the report", func(t *testing.T) {
 		r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
-		store.err = errors.New("database down")
+		store.Err = errors.New("database down")
 		ui, mux := newOverviewMux(t, 1, 1)
 		ui.reports = r
 		assert.Equal(t, http.StatusInternalServerError, requestAdminPage(t, mux, "/admin/dashboard").Code)

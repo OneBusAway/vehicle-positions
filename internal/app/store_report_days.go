@@ -12,28 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// serviceDayStore keeps the totals of the service days the Analytics page has
-// added up, once they no longer change.
-type serviceDayStore interface {
-	ListServiceDays(ctx context.Context, first, last time.Time) ([]storedServiceDay, error)
-	SaveServiceDay(ctx context.Context, day storedServiceDay) error
-}
-
-var _ serviceDayStore = (*Store)(nil)
-
-// storedServiceDay is one row of service_day_totals: a day's totals and the
-// on-time window they were judged by.
-type storedServiceDay struct {
-	// Date is the service date, midnight UTC.
-	Date        time.Time
-	OnTimeEarly time.Duration
-	OnTimeLate  time.Duration
-	Totals      reporting.DayTotals
-}
+var _ serviceReportStore = (*Store)(nil)
 
 // ListServiceDays returns the days kept from first to last, both included,
 // oldest first.
-func (s *Store) ListServiceDays(ctx context.Context, first, last time.Time) ([]storedServiceDay, error) {
+func (s *Store) ListServiceDays(ctx context.Context, first, last time.Time) ([]reporting.StoredServiceDay, error) {
 	rows, err := s.queries.ListServiceDayTotals(ctx, db.ListServiceDayTotalsParams{
 		FirstDate: pgtype.Date{Time: first, Valid: true},
 		LastDate:  pgtype.Date{Time: last, Valid: true},
@@ -41,9 +24,9 @@ func (s *Store) ListServiceDays(ctx context.Context, first, last time.Time) ([]s
 	if err != nil {
 		return nil, fmt.Errorf("list service day totals: %w", err)
 	}
-	days := make([]storedServiceDay, 0, len(rows))
+	days := make([]reporting.StoredServiceDay, 0, len(rows))
 	for _, row := range rows {
-		day := storedServiceDay{
+		day := reporting.StoredServiceDay{
 			Date:        row.ServiceDate.Time,
 			OnTimeEarly: time.Duration(row.OnTimeEarlyS) * time.Second,
 			OnTimeLate:  time.Duration(row.OnTimeLateS) * time.Second,
@@ -63,7 +46,7 @@ func (s *Store) ListServiceDays(ctx context.Context, first, last time.Time) ([]s
 }
 
 // SaveServiceDay keeps day, replacing a row already kept for its date.
-func (s *Store) SaveServiceDay(ctx context.Context, day storedServiceDay) error {
+func (s *Store) SaveServiceDay(ctx context.Context, day reporting.StoredServiceDay) error {
 	totals, err := json.Marshal(day.Totals)
 	if err != nil {
 		return fmt.Errorf("encode service day totals: %w", err)

@@ -167,7 +167,7 @@ func (ui *adminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	detail := newTripDetail(*trip, points, ui.reports.index(), ui.reports.settings, ui.cfg.stalenessThreshold, time.Now())
+	detail := newTripDetail(*trip, points, ui.reports.Index(), ui.reports.Settings(), ui.cfg.stalenessThreshold, time.Now())
 	ui.renderAdmin(w, r, http.StatusOK, "trip_detail.html", map[string]interface{}{
 		"Title":   "Trip " + strconv.FormatInt(id, 10),
 		"Page":    "trips",

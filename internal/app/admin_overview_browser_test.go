@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -39,8 +40,8 @@ func TestOverview_InABrowser(t *testing.T) {
 
 	ix := reportingtest.ReportFixtureIndex(t)
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
-	store := &fakeReportStore{}
-	reports := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	store := &reportertest.Store{}
+	reports := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	// From noon on the fixture's day, so that day is today. The Overview keeps
 	// today's report for a minute by this clock, so each change below moves
 	// it on two.
@@ -54,11 +55,11 @@ func TestOverview_InABrowser(t *testing.T) {
 	defer site.Close()
 
 	judged := func(yes bool) {
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		store.trips, store.trails = nil, nil
+		store.Mu.Lock()
+		defer store.Mu.Unlock()
+		store.Trips, store.Trails = nil, nil
 		if yes {
-			store.trips, store.trails = trips, trails
+			store.Trips, store.Trails = trips, trails
 		}
 		clock.Add(int64(2 * time.Minute))
 	}

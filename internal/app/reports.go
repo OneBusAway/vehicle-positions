@@ -43,11 +43,14 @@ var (
 
 // serviceReportStore is what a service report reads: the trips started around
 // the day and the trails of those that ran its scheduled trips. It also keeps
-// the totals of days old enough not to change.
+// the totals of days old enough not to change, the service days the
+// Analytics page has added up.
 type serviceReportStore interface {
-	TripsStartedBetweenLister
-	TrailLister
-	serviceDayStore
+	ListTripsStartedBetween(ctx context.Context, from, to time.Time) ([]model.TripSummary, error)
+	// ListTrails returns the trails of many trips in one read.
+	ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error)
+	ListServiceDays(ctx context.Context, first, last time.Time) ([]reporting.StoredServiceDay, error)
+	SaveServiceDay(ctx context.Context, day reporting.StoredServiceDay) error
 }
 
 // serviceReporter works out service reports on request and keeps those of
@@ -148,6 +151,50 @@ func (r *serviceReporter) SetClock(now func() time.Time) { r.now = now }
 // used.
 func (r *serviceReporter) SetOnTimeWindow(early, late time.Duration) {
 	r.settings.OnTimeEarly, r.settings.OnTimeLate = early, late
+}
+
+// Settings is what the reports are worked out under: the on-time window, and
+// how far from its trip's shape a fix still counts. The pages that judge a
+// trip themselves read it, so they judge it as its report does.
+func (r *serviceReporter) Settings() reporting.ReportSettings { return r.settings }
+
+// Index is the schedule the reports are worked out against now, nil while
+// none is loaded.
+func (r *serviceReporter) Index() *rider.Index { return r.index() }
+
+// SetRetention tells the reporter how long location points are kept, which
+// is LOCATION_RETENTION_PERIOD while the location pruner runs. The warmer
+// then works out no day the pruner has deleted the trails of. It is called
+// before the warmer starts.
+func (r *serviceReporter) SetRetention(retention time.Duration) { r.retention = retention }
+
+// Trails is the trail of each of tripIDs, by trip id, read from the store
+// the reports read their trails from. The Trips list judges its running
+// trips on them.
+func (r *serviceReporter) Trails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error) {
+	return r.store.ListTrails(ctx, tripIDs)
+}
+
+// WaitForSaves waits for the days' totals being saved now. A day's totals
+// are saved in the background after its report is handed out, so a request
+// never waits for the write. The server never calls it. It lets a test read
+// the store as the request left it.
+func (r *serviceReporter) WaitForSaves() { r.saving.Wait() }
+
+// Waiting is how many requests wait now for the report of date, YYYY-MM-DD,
+// which is being worked out; zero when it is not. The server never calls it.
+// It lets a test hold one request until another has joined its read.
+func (r *serviceReporter) Waiting(date string) int {
+	day, err := time.Parse(reporting.ReportDateLayout, date)
+	if err != nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if read, ok := r.reading[day.Format(model.GtfsDateLayout)]; ok {
+		return read.waiting
+	}
+	return 0
 }
 
 // report returns the report for date, YYYY-MM-DD, or for yesterday in the
@@ -303,7 +350,7 @@ func (r *serviceReporter) keepDay(day time.Time, rep *reporting.ServiceReport) e
 func (r *serviceReporter) saveDay(day time.Time, rep *reporting.ServiceReport) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reportSaveTimeout)
 	defer cancel()
-	err := r.store.SaveServiceDay(ctx, storedServiceDay{
+	err := r.store.SaveServiceDay(ctx, reporting.StoredServiceDay{
 		Date: day, OnTimeEarly: r.settings.OnTimeEarly, OnTimeLate: r.settings.OnTimeLate,
 		Totals: reporting.NewDayTotals(rep, r.settings),
 	})

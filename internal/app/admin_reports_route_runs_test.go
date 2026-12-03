@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -242,7 +243,7 @@ func TestReportsPage_RouteRunsInEveryState(t *testing.T) {
 	ix := reportingtest.GapFixtureIndex(t)
 	trips, trails := reportingtest.GapTrips(t, ix, 1, routeRunEdgeRuns)
 	slices.Reverse(trips)
-	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -282,7 +283,7 @@ func TestReportsPage_UnlabelledVehicles(t *testing.T) {
 	for i := range trips {
 		trips[i].VehicleLabel = ""
 	}
-	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -333,7 +334,7 @@ func gapFixtureIndexSouthUnmeasured(t *testing.T) *rider.Index {
 func TestReportsPage_RouteRunsWithNoStopMeasured(t *testing.T) {
 	ix := gapFixtureIndexSouthUnmeasured(t)
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
-	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -373,7 +374,7 @@ func TestReportsPage_RouteRunsWithNoStopMeasuredThatDidNotLeave(t *testing.T) {
 			return []reportingtest.ReportLeg{{At: reportingtest.HMS(7, 13, 0), Along: 0}, {At: reportingtest.HMS(7, 15, 0), Along: 0}}
 		}},
 	})
-	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -483,7 +484,7 @@ func TestRouteGaps_RunsAddUpToTheDirection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rep, err := tc.r(t).report(t.Context(), "2026-09-02")
 			require.NoError(t, err)
-			route := reportRoute(t, rep, tc.route)
+			route := reportertest.Route(t, rep, tc.route)
 			require.NotEmpty(t, route.Gaps)
 			for _, d := range route.Gaps {
 				judged, bunched := 0, 0

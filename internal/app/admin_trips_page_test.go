@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -121,10 +122,10 @@ func TestRouteBadge_ARouteWithOnlyALongName(t *testing.T) {
 func TestFormatDeviation_Signed(t *testing.T) {
 	seconds := func(n int) *int { return &n }
 
-	assert.Equal(t, reportDeviation{Text: "0:20 late", Tone: "on-time", Signed: "+0:20"}, formatDeviation(seconds(20), testReportSettings))
-	assert.Equal(t, reportDeviation{Text: "0:40 early", Tone: "on-time", Signed: "-0:40"}, formatDeviation(seconds(-40), testReportSettings))
-	assert.Equal(t, reportDeviation{Text: "0:00", Tone: "on-time", Signed: "0:00"}, formatDeviation(seconds(0), testReportSettings))
-	assert.Equal(t, reportDeviation{Text: "unknown", Tone: "unknown"}, formatDeviation(nil, testReportSettings))
+	assert.Equal(t, reportDeviation{Text: "0:20 late", Tone: "on-time", Signed: "+0:20"}, formatDeviation(seconds(20), reportertest.Settings))
+	assert.Equal(t, reportDeviation{Text: "0:40 early", Tone: "on-time", Signed: "-0:40"}, formatDeviation(seconds(-40), reportertest.Settings))
+	assert.Equal(t, reportDeviation{Text: "0:00", Tone: "on-time", Signed: "0:00"}, formatDeviation(seconds(0), reportertest.Settings))
+	assert.Equal(t, reportDeviation{Text: "unknown", Tone: "unknown"}, formatDeviation(nil, reportertest.Settings))
 }
 
 // TestTripsPage_WithSchedule draws the list over the report fixture's

@@ -234,7 +234,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ix := ui.reports.index()
+	ix := ui.reports.Index()
 	var today, yesterday *reporting.ServiceReport
 	if ix != nil {
 		// ServiceDate writes the date in the layout it is parsed with here.

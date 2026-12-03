@@ -38,12 +38,12 @@ func (ui *adminUI) tripsLateness(ctx context.Context, trips []model.TripSummary,
 	if len(ids) == 0 {
 		return lateness, nil
 	}
-	trails, err := ui.reports.store.ListTrails(ctx, ids)
+	trails, err := ui.reports.Trails(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	for _, t := range running {
-		if last := newTripDetail(t, trails[t.ID], ix, ui.reports.settings, ui.cfg.stalenessThreshold, now).LastStop; last != nil {
+		if last := newTripDetail(t, trails[t.ID], ix, ui.reports.Settings(), ui.cfg.stalenessThreshold, now).LastStop; last != nil {
 			lateness[t.ID] = last
 		}
 	}

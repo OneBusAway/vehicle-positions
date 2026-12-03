@@ -10,30 +10,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
-func newGapReporter(t *testing.T) (*serviceReporter, *fakeReportStore, *rider.Index) {
+func newGapReporter(t *testing.T) (*serviceReporter, *reportertest.Store, *rider.Index) {
 	t.Helper()
 	ix := reportingtest.GapFixtureIndex(t)
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
-	store := &fakeReportStore{trips: trips, trails: trails}
-	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	store := &reportertest.Store{Trips: trips, Trails: trails}
+	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r, store, ix
-}
-
-// routeGapsJSON is the route's gaps as the API encodes them.
-func routeGapsJSON(t *testing.T, route reporting.RouteReport) string {
-	t.Helper()
-	encoded, err := json.Marshal(route)
-	require.NoError(t, err)
-	var fields map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(encoded, &fields))
-	gaps, ok := fields["gaps"]
-	require.True(t, ok, "route %s has no gaps field", route.RouteID)
-	return string(gaps)
 }
 
 // TestServiceReporter_HeadwayGaps: the report gives each direction of a
@@ -54,11 +43,11 @@ func TestServiceReporter_HeadwayGaps(t *testing.T) {
 	assert.JSONEq(t, `[
 		{"direction_id":0,"headsign":"North","gaps_judged":13,"bunched":3,"long_gaps":2,"unknown":1,"extra_wait_s":113,"scheduled_gap_s":600},
 		{"direction_id":1,"headsign":"South","gaps_judged":4,"bunched":2,"long_gaps":0,"unknown":2,"extra_wait_s":-60,"scheduled_gap_s":900}
-	]`, routeGapsJSON(t, reportRoute(t, rep, "R5")))
+	]`, reportertest.RouteGapsJSON(t, reportertest.Route(t, rep, "R5")))
 
 	for _, route := range rep.Routes {
 		if route.RouteID != "R5" {
-			assert.JSONEq(t, `[]`, routeGapsJSON(t, route), "route %s runs by timetable", route.RouteID)
+			assert.JSONEq(t, `[]`, reportertest.RouteGapsJSON(t, route), "route %s runs by timetable", route.RouteID)
 		}
 	}
 }
@@ -81,7 +70,7 @@ func TestServiceReporter_HeadwayGapsLeaveTheRestAlone(t *testing.T) {
 	}
 	assert.Equal(t, want.Routes, got)
 
-	r5 := reportRoute(t, rep, "R5")
+	r5 := reportertest.Route(t, rep, "R5")
 	assert.Equal(t, [2]int{6 + 6 + 2 + 6 + 4 + 1, 10 + 4 + 1}, [2]int{r5.TripsScheduled, r5.TripsRun},
 		"GN's, GT's and GS's runs and GX; all ten of GN's runs on the day, I and J too, GS's four and W")
 }
@@ -93,7 +82,7 @@ func TestNewDayTotals_HeadwayGaps(t *testing.T) {
 	r, _, _ := newGapReporter(t)
 	rep, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
-	encoded, err := json.Marshal(reporting.NewDayTotals(rep, testReportSettings))
+	encoded, err := json.Marshal(reporting.NewDayTotals(rep, reportertest.Settings))
 	require.NoError(t, err)
 	var totals struct {
 		Version int `json:"version"`
@@ -144,26 +133,26 @@ func TestNewDayTotals_HeadwayGaps(t *testing.T) {
 func TestReportsPage_KeptDaysBeforeGapsAreWorkedOutAgain(t *testing.T) {
 	r, store, _ := newGapReporter(t)
 	reportsView(t, r, "date=2026-09-02&range=day")
-	kept := store.days["2026-09-02"]
+	kept := store.Days["2026-09-02"]
 	require.Equal(t, reporting.DayTotalsVersion, kept.Totals.Version)
 	want := kept.Totals
 
 	old := kept
 	old.Totals = reporting.DayTotals{Version: 1, Routes: make([]reporting.RouteDayTotals, 0), Arrivals: make([]reporting.ArrivalMinute, 0)}
-	store.days["2026-09-02"] = old
-	reads, saves := store.reads, store.saves
+	store.Days["2026-09-02"] = old
+	reads, saves := store.Reads, store.Saves
 
-	again := newServiceReporter(store, r.index, testReportSettings)
+	again := newServiceReporter(store, r.Index, reportertest.Settings)
 	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "a day kept before gaps is not read as kept")
 
 	reportsView(t, again, "date=2026-09-02&range=day")
-	assert.Equal(t, reads+1, store.reads, "worked out again")
-	assert.Equal(t, saves+1, store.saves, "and kept again")
-	assert.Equal(t, want, store.days["2026-09-02"].Totals)
-	encoded, err := json.Marshal(store.days["2026-09-02"].Totals)
+	assert.Equal(t, reads+1, store.Reads, "worked out again")
+	assert.Equal(t, saves+1, store.Saves, "and kept again")
+	assert.Equal(t, want, store.Days["2026-09-02"].Totals)
+	encoded, err := json.Marshal(store.Days["2026-09-02"].Totals)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"gaps":[{"direction_id":0`, "with route 5's gaps")
 }
@@ -184,12 +173,12 @@ var forgottenTripRuns = []reportingtest.GapRun{
 
 // newForgottenTripReporter is a reporter over forgottenTripRuns alone, its
 // clock at the fixture's now.
-func newForgottenTripReporter(t *testing.T) (*serviceReporter, *fakeReportStore) {
+func newForgottenTripReporter(t *testing.T) (*serviceReporter, *reportertest.Store) {
 	t.Helper()
 	ix := reportingtest.GapFixtureIndex(t)
 	trips, trails := reportingtest.GapTrips(t, ix, 1, forgottenTripRuns)
-	store := &fakeReportStore{trips: trips, trails: trails}
-	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	store := &reportertest.Store{Trips: trips, Trails: trails}
+	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r, store
 }
@@ -208,9 +197,9 @@ func TestServiceReporter_HeadwayGapsAfterAForgottenTrip(t *testing.T) {
 	assert.JSONEq(t, `[
 		{"direction_id":0,"headsign":"North","gaps_judged":4,"bunched":0,"long_gaps":0,"unknown":1,"extra_wait_s":0,"scheduled_gap_s":600},
 		{"direction_id":1,"headsign":"South",`+none+`}
-	]`, routeGapsJSON(t, reportRoute(t, rep, "R5")))
+	]`, reportertest.RouteGapsJSON(t, reportertest.Route(t, rep, "R5")))
 
-	encoded, err := json.Marshal(reporting.NewDayTotals(rep, testReportSettings))
+	encoded, err := json.Marshal(reporting.NewDayTotals(rep, reportertest.Settings))
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"gaps":[{"direction_id":0,"headsign":"North","hours":[`+
 		`{"hour":7,"gaps":2,"bunched":0,"long_gaps":0,"unknown":1,"sum_gap_s":1200,"sum_gap_sq":720000,"sum_scheduled_s":1200,"sum_scheduled_sq":720000},`+
@@ -224,7 +213,7 @@ func TestServiceReporter_HeadwayGapsAfterAForgottenTrip(t *testing.T) {
 func TestReportsPage_KeptDaysBeforeTheLateGraceAreWorkedOutAgain(t *testing.T) {
 	r, store := newForgottenTripReporter(t)
 	reportsView(t, r, "date=2026-09-02&range=day")
-	kept := store.days["2026-09-02"]
+	kept := store.Days["2026-09-02"]
 	require.Equal(t, reporting.DayTotalsVersion, kept.Totals.Version)
 	want := kept.Totals
 
@@ -237,20 +226,20 @@ func TestReportsPage_KeptDaysBeforeTheLateGraceAreWorkedOutAgain(t *testing.T) {
 			{Hour: 24, GapCounts: reporting.GapCounts{Gaps: 1, Unknown: 1, SumGapS: 1800, SumGapSq: 3240000, SumScheduledS: 1800, SumScheduledSq: 3240000}},
 		}}}}}
 	old.Totals.GapRatios = []reporting.GapRatioCount{{Tenth: 10, Gaps: 3}}
-	store.days["2026-09-02"] = old
-	reads, saves := store.reads, store.saves
+	store.Days["2026-09-02"] = old
+	reads, saves := store.Reads, store.Saves
 
-	again := newServiceReporter(store, r.index, testReportSettings)
+	again := newServiceReporter(store, r.Index, reportertest.Settings)
 	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "a day kept before the late grace is not read as kept")
 
 	reportsView(t, again, "date=2026-09-02&range=day")
-	assert.Equal(t, reads+1, store.reads, "worked out again")
-	assert.Equal(t, saves+1, store.saves, "and kept again")
-	assert.Equal(t, want, store.days["2026-09-02"].Totals)
-	encoded, err := json.Marshal(store.days["2026-09-02"].Totals)
+	assert.Equal(t, reads+1, store.Reads, "worked out again")
+	assert.Equal(t, saves+1, store.Saves, "and kept again")
+	assert.Equal(t, want, store.Days["2026-09-02"].Totals)
+	encoded, err := json.Marshal(store.Days["2026-09-02"].Totals)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `{"hour":24,"gaps":2,"bunched":0,"long_gaps":0,"unknown":0,`, "with the night's gap at ST2 judged")
 }

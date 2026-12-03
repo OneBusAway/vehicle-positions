@@ -285,7 +285,7 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		cleared = cleared[:adminPageSize]
 	}
 
-	ix := ui.reports.index()
+	ix := ui.reports.Index()
 	loc := pageLocation(ix)
 	rows := make([]alertRow, 0, len(alerts))
 	byKind := make(map[string]int, len(alertKinds))
