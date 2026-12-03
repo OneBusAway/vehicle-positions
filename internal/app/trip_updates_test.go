@@ -198,7 +198,7 @@ func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
 	for i := range 6 {
 		along := float64(i) * 50
 		points = append(points, rider.Point{Pos: t1.Shape.PointAt(along), Accuracy: 5, Speed: 10,
-			Bearing: t1.Shape.BearingAt(along), Timestamp: now.Add(-time.Duration(5-i) * rateInterval)})
+			Bearing: t1.Shape.BearingAt(along), Timestamp: now.Add(-time.Duration(5-i) * 5 * time.Second)})
 	}
 	res, err := agg.ApplyBatch(rideID, points, func(key rider.TripKey) (rider.TrustedVehicle, bool) {
 		return trusted.Lookup(key, now)

@@ -951,7 +951,8 @@ func TestHandlePostLocation_RateLimitDifferentVehiclesAreIndependent(t *testing.
 	claimsA := jwt.MapClaims{"sub": "driver-A"}
 	claimsB := jwt.MapClaims{"sub": "driver-B"}
 
-	for range rateBurst {
+	// The limiter lets a driver's first two reports through at once.
+	for range 2 {
 		assert.Equal(t, http.StatusCreated, postLocationWithClaims(handler, locA, claimsA).Code)
 		assert.Equal(t, http.StatusCreated, postLocationWithClaims(handler, locB, claimsB).Code)
 	}

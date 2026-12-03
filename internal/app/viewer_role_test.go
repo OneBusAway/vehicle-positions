@@ -58,7 +58,7 @@ func TestRequireAdmin_Viewer(t *testing.T) {
 				return
 			}
 			assert.Equal(t, http.StatusForbidden, w.Code)
-			assert.Equal(t, "admin access required", decodeError(t, w))
+			assert.Equal(t, "admin access required", errorBody(t, w))
 			assert.Nil(t, reached, "a viewer's change must not reach the handler")
 		})
 	}
@@ -86,7 +86,7 @@ func TestRequireDriverAPI_RefusesAViewer(t *testing.T) {
 			requireDriverAPI(testSecret, newFakeRevocations())(dummyHandler()).ServeHTTP(w, req)
 			assert.Equal(t, tc.want, w.Code)
 			if tc.want == http.StatusForbidden {
-				assert.Equal(t, "forbidden", decodeError(t, w))
+				assert.Equal(t, "forbidden", errorBody(t, w))
 			}
 		})
 	}

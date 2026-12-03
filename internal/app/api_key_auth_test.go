@@ -113,7 +113,7 @@ func TestRequireAPIKey_Denials(t *testing.T) {
 			w, reached := serveFeedAuth(tc.store, req)
 
 			assert.Equal(t, tc.wantStatus, w.Code)
-			assert.Equal(t, tc.wantError, decodeError(t, w))
+			assert.Equal(t, tc.wantError, errorBody(t, w))
 			assert.False(t, reached, "the feed handler must not run for a denied request")
 			assert.Zero(t, tc.store.lastUsedCalls, "a denied request must not stamp last_used_at")
 		})

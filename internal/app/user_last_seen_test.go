@@ -20,7 +20,7 @@ import (
 func TestHandleLogin_RecordsLastSeen(t *testing.T) {
 	t.Run("a successful sign-in", func(t *testing.T) {
 		store := loginTestUser()
-		w := postLogin(handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
+		w := postLogin(handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
 		require.Equal(t, http.StatusOK, w.Code)
 		assert.Equal(t, []int64{1}, store.seen)
 	})
@@ -36,7 +36,7 @@ func TestHandleLogin_RecordsLastSeen(t *testing.T) {
 	} {
 		t.Run(tc.name+" is not recorded", func(t *testing.T) {
 			store := tc.store()
-			w := postLogin(handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false), "driver@test.com", tc.password)
+			w := postLogin(handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", tc.password)
 			require.Equal(t, http.StatusUnauthorized, w.Code)
 			assert.Empty(t, store.seen)
 		})
@@ -46,7 +46,7 @@ func TestHandleLogin_RecordsLastSeen(t *testing.T) {
 		store := loginTestUser()
 		limiter := NewLoginRateLimiter()
 		defer limiter.Stop()
-		handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, limiter, false)
+		handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, limiter, false)
 		for range loginEmailLimit {
 			require.Equal(t, http.StatusUnauthorized, postLogin(handler, "driver@test.com", "nope").Code)
 		}
@@ -58,7 +58,7 @@ func TestHandleLogin_RecordsLastSeen(t *testing.T) {
 		store := loginTestUser()
 		tokens := newFakeRefreshTokens()
 		tokens.createErr = errors.New("database is down")
-		w := postLogin(handleLogin(store, tokens, &noopStore{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
+		w := postLogin(handleLogin(store, tokens, noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
 		require.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Empty(t, store.seen)
 	})
@@ -70,7 +70,7 @@ func TestHandleLogin_SignsInWhenLastSeenFails(t *testing.T) {
 	store := loginTestUser()
 	store.seenErr = errors.New("database is down")
 
-	w := postLogin(handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
+	w := postLogin(handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
 
 	require.Equal(t, http.StatusOK, w.Code)
 	resp := decodeTokens(t, w)
@@ -184,7 +184,8 @@ func TestAdminLogin_RecordsLastSeen(t *testing.T) {
 
 	t.Run("a rate-limited attempt is not recorded", func(t *testing.T) {
 		users, post := setup(t)
-		for range loginEmailLimit {
+		// Five failed sign-ins for one email fit in the limiter's window.
+		for range 5 {
 			require.Equal(t, http.StatusUnauthorized, post(admin.Email, "nope").Code)
 		}
 		require.Equal(t, http.StatusTooManyRequests, post(admin.Email, "password123").Code)

@@ -128,7 +128,7 @@ func TestHandleChangePassword_Refuses(t *testing.T) {
 			w := changePassword(handleChangePassword(store, nil, false), tt.sub, tt.contentType, tt.body)
 
 			assert.Equal(t, tt.code, w.Code)
-			assert.Equal(t, tt.want, decodeError(t, w))
+			assert.Equal(t, tt.want, errorBody(t, w))
 			if tt.changeErr == nil {
 				assert.Empty(t, store.changes, "nothing is changed")
 			}
@@ -165,7 +165,7 @@ func TestHandleChangePassword_SharesTheLoginBudget(t *testing.T) {
 	}
 	w := changePassword(handler, "42", "application/json", changeBody)
 	assert.Equal(t, http.StatusTooManyRequests, w.Code, "even the right one, until the minute is over")
-	assert.Equal(t, "too many attempts", decodeError(t, w))
+	assert.Equal(t, "too many attempts", errorBody(t, w))
 	assert.Len(t, store.changes, 1)
 	assert.False(t, limiter.Allow("198.51.100.7", "ANA@test.com"), "the account's logins from anywhere wait too")
 }
