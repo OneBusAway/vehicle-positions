@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 )
 
 func TestNewBarChart(t *testing.T) {
@@ -287,7 +289,7 @@ func TestNewHourChart_Gaps(t *testing.T) {
 }
 
 func TestNewRatioChart(t *testing.T) {
-	tenths := make([]int, gapRatioTop+1)
+	tenths := make([]int, reporting.GapRatioTop+1)
 	tenths[2], tenths[15], tenths[30] = 5, 1, 2
 
 	c := newRatioChart(tenths)

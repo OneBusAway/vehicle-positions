@@ -22,6 +22,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -29,10 +31,10 @@ import (
 )
 
 // totalsOf adds up each of reps as the Analytics page does.
-func totalsOf(reps ...*serviceReport) []dayTotals {
-	out := make([]dayTotals, 0, len(reps))
+func totalsOf(reps ...*reporting.ServiceReport) []reporting.DayTotals {
+	out := make([]reporting.DayTotals, 0, len(reps))
 	for _, rep := range reps {
-		out = append(out, newDayTotals(rep, testReportSettings))
+		out = append(out, reporting.NewDayTotals(rep, testReportSettings))
 	}
 	return out
 }
@@ -66,26 +68,26 @@ func TestParseAnalyticsQuery(t *testing.T) {
 		want  analyticsQuery
 		url   string
 	}{
-		{"", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
-		{"date=2026-09-02", analyticsQuery{Date: "2026-09-02", Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports?date=2026-09-02"},
-		{"date=2026-09-02&range=day", analyticsQuery{Date: "2026-09-02", Days: 1, Metric: metricOnTime, Compare: true}, "/admin/reports?date=2026-09-02&range=day"},
-		{"range=7&metric=late&compare=off", analyticsQuery{Days: 7, Metric: metricLate, Compare: false}, "/admin/reports?compare=off&metric=late"},
-		{"range=28&metric=speed&compare=no", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
-		{"date=2026-09-02&route_id=R1&range=7&metric=late", analyticsQuery{Date: "2026-09-02", RouteID: "R1", Days: 1, Metric: metricLate, Compare: true}, "/admin/reports?date=2026-09-02&route_id=R1"},
-		{"days=28", analyticsQuery{Days: 28, Metric: metricOnTime, Compare: true}, "/admin/reports?days=28"},
-		{"metric=bunched", analyticsQuery{Days: 7, Metric: metricBunched, Compare: true}, "/admin/reports?metric=bunched"},
-		{"days=28&metric=long_gaps", analyticsQuery{Days: 28, Metric: metricLongGaps, Compare: true}, "/admin/reports?days=28&metric=long_gaps"},
-		{"date=2026-09-02&days=28&metric=late&compare=off", analyticsQuery{Date: "2026-09-02", Days: 28, Metric: metricLate, Compare: false}, "/admin/reports?compare=off&date=2026-09-02&days=28&metric=late"},
-		{"days=7", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
-		{"days=28&range=day", analyticsQuery{Days: 1, Metric: metricOnTime, Compare: true}, "/admin/reports?range=day"},
-		{"days=28&route_id=R1", analyticsQuery{RouteID: "R1", Days: 1, Metric: metricOnTime, Compare: true}, "/admin/reports?route_id=R1"},
+		{"", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
+		{"date=2026-09-02", analyticsQuery{Date: "2026-09-02", Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports?date=2026-09-02"},
+		{"date=2026-09-02&range=day", analyticsQuery{Date: "2026-09-02", Days: 1, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports?date=2026-09-02&range=day"},
+		{"range=7&metric=late&compare=off", analyticsQuery{Days: 7, Metric: reporting.MetricLate, Compare: false}, "/admin/reports?compare=off&metric=late"},
+		{"range=28&metric=speed&compare=no", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
+		{"date=2026-09-02&route_id=R1&range=7&metric=late", analyticsQuery{Date: "2026-09-02", RouteID: "R1", Days: 1, Metric: reporting.MetricLate, Compare: true}, "/admin/reports?date=2026-09-02&route_id=R1"},
+		{"days=28", analyticsQuery{Days: 28, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports?days=28"},
+		{"metric=bunched", analyticsQuery{Days: 7, Metric: reporting.MetricBunched, Compare: true}, "/admin/reports?metric=bunched"},
+		{"days=28&metric=long_gaps", analyticsQuery{Days: 28, Metric: reporting.MetricLongGaps, Compare: true}, "/admin/reports?days=28&metric=long_gaps"},
+		{"date=2026-09-02&days=28&metric=late&compare=off", analyticsQuery{Date: "2026-09-02", Days: 28, Metric: reporting.MetricLate, Compare: false}, "/admin/reports?compare=off&date=2026-09-02&days=28&metric=late"},
+		{"days=7", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
+		{"days=28&range=day", analyticsQuery{Days: 1, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports?range=day"},
+		{"days=28&route_id=R1", analyticsQuery{RouteID: "R1", Days: 1, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports?route_id=R1"},
 		// Any other days is the period the page opens on, as an unknown
 		// metric is on time.
-		{"days=14", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
-		{"days=1", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
-		{"days=-28", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
-		{"days=028", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
-		{"days=month", analyticsQuery{Days: 7, Metric: metricOnTime, Compare: true}, "/admin/reports"},
+		{"days=14", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
+		{"days=1", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
+		{"days=-28", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
+		{"days=028", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
+		{"days=month", analyticsQuery{Days: 7, Metric: reporting.MetricOnTime, Compare: true}, "/admin/reports"},
 	} {
 		q, err := url.ParseQuery(tc.query)
 		require.NoError(t, err)
@@ -98,7 +100,7 @@ func TestParseAnalyticsQuery(t *testing.T) {
 }
 
 func TestReportsPage_Day(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&range=day")
 	require.Equal(t, http.StatusOK, status)
@@ -113,7 +115,7 @@ func TestReportsPage_Day(t *testing.T) {
 	}, data["Range"])
 	assert.Equal(t, "On time was 78% on Wednesday 2 September", data["Headline"])
 	assert.Equal(t, "Straight is the route pulling it down: 21% of its stops were early, most of them on trips leaving between 08:00 and 10:00. Times are America/Los_Angeles time.", data["Lede"])
-	assert.Equal(t, analyticsTiles{Split: onTimeSplit{Known: true, Percent: 78, Early: 13, Late: 9}, Ran: 7, Scheduled: 9, NotRun: 2, Early: 3, Late: 2}, data["Tiles"])
+	assert.Equal(t, analyticsTiles{Split: reporting.OnTimeSplit{Known: true, Percent: 78, Early: 13, Late: 9}, Ran: 7, Scheduled: 9, NotRun: 2, Early: 3, Late: 2}, data["Tiles"])
 	assert.Nil(t, data["Metrics"], "a day has tiles, not a trend")
 	assert.Nil(t, data["Compare"])
 
@@ -124,7 +126,7 @@ func TestReportsPage_Day(t *testing.T) {
 		Badge:     tripRoute{ID: "R1", Name: "1", LongName: "Straight", Color: "#0077C0", TextColor: "#FFFFFF"},
 		Scheduled: 7, Ran: 5,
 		OnTime: "64.3%", EarlyShare: "21.4%", LateShare: "14.3%", Unknown: "6.7%",
-		Early: 3, Late: 2, Split: onTimeSplit{Known: true, Percent: 64, Early: 21, Late: 14},
+		Early: 3, Late: 2, Split: reporting.OnTimeSplit{Known: true, Percent: 64, Early: 21, Late: 14},
 		TripsURL: "/admin/reports?date=2026-09-02&route_id=R1",
 	}, rows[1])
 
@@ -154,7 +156,7 @@ func TestReportsPage_Day(t *testing.T) {
 // report of its own. The fixture has one day of trips, a Wednesday, in a
 // feed whose weekday trips are scheduled on the days around it too.
 func TestReportsPage_Period(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02")
 	require.Equal(t, http.StatusOK, status)
@@ -223,7 +225,7 @@ func TestReportsPage_Period(t *testing.T) {
 // report each, and Compare with the 28 before them. The 56 days are worked
 // out once and kept in the store, so a restarted server reads none again.
 func TestReportsPage_28Days(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&days=28")
 	require.Equal(t, http.StatusOK, status)
@@ -275,7 +277,7 @@ func TestReportsPage_28Days(t *testing.T) {
 // TestReportsPage_BadDays: a days the page has no period for is the 7 days it
 // opens on, as an unknown metric or range is.
 func TestReportsPage_BadDays(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	for _, bad := range []string{"14", "1", "0", "-28", "month", "28days"} {
 		data, status := reportsView(t, r, "date=2026-09-02&days="+bad)
@@ -289,7 +291,7 @@ func TestReportsPage_BadDays(t *testing.T) {
 // TestReportsPage_Default: with no date the page ends on yesterday, as the
 // API's report does, so every day it reads is one the reporter keeps.
 func TestReportsPage_Default(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "")
 	require.Equal(t, http.StatusOK, status)
@@ -312,7 +314,7 @@ func TestReportsPage_Default(t *testing.T) {
 // reporter keeps, so the page reads it through the Overview's, and the two
 // pages share one read of the day's trails a minute.
 func TestReportsPage_TodayIsKeptForAMinute(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportDayStart.Add(12*time.Hour))
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
 	recent := &overviewReports{}
 	view := func() map[string]interface{} {
 		data, _, err := reportsPageView(context.Background(), r, recent, url.Values{"date": {"2026-09-02"}, "range": {"day"}})
@@ -332,7 +334,7 @@ func TestReportsPage_TodayIsKeptForAMinute(t *testing.T) {
 }
 
 func TestReportsPage_RouteTrips(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&route_id=R1")
 	require.Equal(t, http.StatusOK, status)
@@ -341,7 +343,7 @@ func TestReportsPage_RouteTrips(t *testing.T) {
 	assert.Equal(t, "64% of stops were on time. 5 of 7 scheduled trips ran. Times are America/Los_Angeles time.", data["Lede"])
 	assert.Equal(t, "/admin/reports?date=2026-09-01&route_id=R1", data["PrevURL"], "the day picker stays on the route")
 	assert.Equal(t, "/admin/reports?date=2026-09-02&range=day", data["AllRoutesURL"])
-	assert.Equal(t, analyticsTiles{Split: onTimeSplit{Known: true, Percent: 64, Early: 21, Late: 14}, Ran: 5, Scheduled: 7, NotRun: 2, Early: 3, Late: 2}, data["Tiles"])
+	assert.Equal(t, analyticsTiles{Split: reporting.OnTimeSplit{Known: true, Percent: 64, Early: 21, Late: 14}, Ran: 5, Scheduled: 7, NotRun: 2, Early: 3, Late: 2}, data["Tiles"])
 
 	trips := data["Trips"].([]reportTripRow)
 	require.Len(t, trips, 7)
@@ -387,7 +389,7 @@ func TestReportsPage_RouteTrips(t *testing.T) {
 }
 
 func TestReportsPage_RouteWithNoServiceThatDay(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2026-09-02&route_id=R9")
 	require.Equal(t, http.StatusOK, status)
@@ -399,7 +401,7 @@ func TestReportsPage_RouteWithNoServiceThatDay(t *testing.T) {
 }
 
 func TestReportsPage_EmptyDay(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow.AddDate(0, 0, 10))
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
 
 	data, status := reportsView(t, r, "date=2026-09-06&range=day")
 	require.Equal(t, http.StatusOK, status)
@@ -413,7 +415,7 @@ func TestReportsPage_EmptyDay(t *testing.T) {
 }
 
 func TestReportsPage_Errors(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, status := reportsView(t, r, "date=2-9-2026&metric=late&compare=off")
 	assert.Equal(t, http.StatusBadRequest, status)
@@ -442,7 +444,7 @@ func TestReportsPage_Errors(t *testing.T) {
 // agency's feed and a vehicle's from an admin; none reaches the page as
 // markup.
 func TestReportsPage_EscapesNames(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R1")
 	route := data["Route"].(reportRouteRow)
@@ -480,21 +482,21 @@ func TestPeriodPhrase(t *testing.T) {
 }
 
 func TestAnalyticsHeadline(t *testing.T) {
-	judged := reportCounts{Scheduled: 9, Run: 7, OnTime: 18, Early: 3, Late: 2}
+	judged := reporting.ReportCounts{Scheduled: 9, Run: 7, OnTime: 18, Early: 3, Late: 2}
 	for _, tc := range []struct {
 		name    string
-		total   reportCounts
+		total   reporting.ReportCounts
 		isToday bool
 		want    string
 	}{
 		{"a share", judged, false, "On time was 78% yesterday"},
 		{"a share today", judged, true, "On time is 78% so far today"},
-		{"nothing scheduled", reportCounts{}, false, "No trips were scheduled yesterday"},
-		{"nothing scheduled today", reportCounts{}, true, "No trips are scheduled today"},
-		{"nothing ran", reportCounts{Scheduled: 9}, false, "No scheduled trip ran yesterday"},
-		{"nothing has run", reportCounts{Scheduled: 9}, true, "No scheduled trip has run yet today"},
-		{"nothing judged", reportCounts{Scheduled: 9, Run: 1, Unknown: 3}, false, "No stop was judged yesterday"},
-		{"nothing judged yet", reportCounts{Scheduled: 9, Run: 1, Unknown: 3}, true, "No stop has been judged yet today"},
+		{"nothing scheduled", reporting.ReportCounts{}, false, "No trips were scheduled yesterday"},
+		{"nothing scheduled today", reporting.ReportCounts{}, true, "No trips are scheduled today"},
+		{"nothing ran", reporting.ReportCounts{Scheduled: 9}, false, "No scheduled trip ran yesterday"},
+		{"nothing has run", reporting.ReportCounts{Scheduled: 9}, true, "No scheduled trip has run yet today"},
+		{"nothing judged", reporting.ReportCounts{Scheduled: 9, Run: 1, Unknown: 3}, false, "No stop was judged yesterday"},
+		{"nothing judged yet", reporting.ReportCounts{Scheduled: 9, Run: 1, Unknown: 3}, true, "No stop has been judged yet today"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, analyticsHeadline(tc.total, "yesterday", tc.isToday))
@@ -503,20 +505,22 @@ func TestAnalyticsHeadline(t *testing.T) {
 }
 
 func TestComparedSentence(t *testing.T) {
-	share := func(onTime int) reportCounts { return reportCounts{OnTime: onTime, Late: 100 - onTime} }
+	share := func(onTime int) reporting.ReportCounts {
+		return reporting.ReportCounts{OnTime: onTime, Late: 100 - onTime}
+	}
 	assert.Equal(t, "That is 3 points higher than the 7 days before.", comparedSentence(share(86), share(83), 7))
 	assert.Equal(t, "That is 1 point higher than the 7 days before.", comparedSentence(share(86), share(85), 7))
 	assert.Equal(t, "That is 4 points lower than the 7 days before.", comparedSentence(share(86), share(90), 7))
 	assert.Equal(t, "That is the same as the 7 days before.", comparedSentence(share(86), share(86), 7))
-	assert.Empty(t, comparedSentence(share(86), reportCounts{}, 7), "nothing to set it against")
-	assert.Empty(t, comparedSentence(reportCounts{}, share(86), 7))
+	assert.Empty(t, comparedSentence(share(86), reporting.ReportCounts{}, 7), "nothing to set it against")
+	assert.Empty(t, comparedSentence(reporting.ReportCounts{}, share(86), 7))
 }
 
 func TestRouteDaySentences(t *testing.T) {
-	assert.Equal(t, []string{"79% of stops were on time.", "80 of 88 scheduled trips ran."}, routeDaySentences(reportCounts{Scheduled: 88, Run: 80, OnTime: 79, Early: 3, Late: 18}, false))
-	assert.Equal(t, []string{"0 of 1 scheduled trip ran."}, routeDaySentences(reportCounts{Scheduled: 1}, false))
-	assert.Equal(t, []string{"3 of 88 scheduled trips have run so far."}, routeDaySentences(reportCounts{Scheduled: 88, Run: 3}, true))
-	assert.Equal(t, []string{"1 of 1 scheduled trip has run so far."}, routeDaySentences(reportCounts{Scheduled: 1, Run: 1}, true))
+	assert.Equal(t, []string{"79% of stops were on time.", "80 of 88 scheduled trips ran."}, routeDaySentences(reporting.ReportCounts{Scheduled: 88, Run: 80, OnTime: 79, Early: 3, Late: 18}, false))
+	assert.Equal(t, []string{"0 of 1 scheduled trip ran."}, routeDaySentences(reporting.ReportCounts{Scheduled: 1}, false))
+	assert.Equal(t, []string{"3 of 88 scheduled trips have run so far."}, routeDaySentences(reporting.ReportCounts{Scheduled: 88, Run: 3}, true))
+	assert.Equal(t, []string{"1 of 1 scheduled trip has run so far."}, routeDaySentences(reporting.ReportCounts{Scheduled: 1, Run: 1}, true))
 }
 
 func TestRouteTitle(t *testing.T) {
@@ -527,22 +531,22 @@ func TestRouteTitle(t *testing.T) {
 
 // sentenceDay is a day's report in UTC with one trip an hour on each route:
 // trips maps a route's id to its trips' stop counts by the hour they leave.
-func sentenceDay(date string, trips map[string]map[int]reportCounts) *serviceReport {
-	day, _ := time.Parse(reportDateLayout, date)
-	rep := &serviceReport{Date: date, location: time.UTC}
+func sentenceDay(date string, trips map[string]map[int]reporting.ReportCounts) *reporting.ServiceReport {
+	day, _ := time.Parse(reporting.ReportDateLayout, date)
+	rep := &reporting.ServiceReport{Date: date, Location: time.UTC}
 	ids := make([]string, 0, len(trips))
 	for id := range trips {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		route := routeReport{RouteID: id, LongName: "Road " + id}
+		route := reporting.RouteReport{RouteID: id, LongName: "Road " + id}
 		for hour, c := range trips[id] {
 			route.TripsScheduled++
 			route.StopsOnTime += c.OnTime
 			route.StopsEarly += c.Early
 			route.StopsLate += c.Late
-			route.Trips = append(route.Trips, tripReport{
+			route.Trips = append(route.Trips, reporting.TripReport{
 				ScheduledDeparture: day.Add(time.Duration(hour) * time.Hour),
 				StopsOnTime:        c.OnTime, StopsEarly: c.Early, StopsLate: c.Late,
 			})
@@ -553,25 +557,25 @@ func sentenceDay(date string, trips map[string]map[int]reportCounts) *serviceRep
 }
 
 func TestWorstRouteSentence(t *testing.T) {
-	sentence := func(days ...*serviceReport) string {
+	sentence := func(days ...*reporting.ServiceReport) string {
 		routes, total := routeTotals(totalsOf(days...))
 		return worstRouteSentence(totalsOf(days...), routes, total)
 	}
-	good := map[int]reportCounts{7: {OnTime: 10}}
+	good := map[int]reporting.ReportCounts{7: {OnTime: 10}}
 
-	late := sentenceDay("2026-11-17", map[string]map[int]reportCounts{
+	late := sentenceDay("2026-11-17", map[string]map[int]reporting.ReportCounts{
 		"A": good,
 		"B": {7: {OnTime: 6, Late: 4}, 8: {OnTime: 7, Late: 3}, 12: {OnTime: 9, Late: 1}, 17: {OnTime: 8, Late: 2}},
 	})
 	assert.Equal(t, "Road B is the route pulling it down: 25% of its stops were late, most of them on trips leaving between 07:00 and 09:00.", sentence(late))
 
-	spread := sentenceDay("2026-11-17", map[string]map[int]reportCounts{
+	spread := sentenceDay("2026-11-17", map[string]map[int]reporting.ReportCounts{
 		"A": good,
 		"B": {7: {OnTime: 8, Late: 2}, 10: {OnTime: 8, Late: 2}, 13: {OnTime: 8, Late: 2}, 16: {OnTime: 8, Late: 2}},
 	})
 	assert.Equal(t, "Road B is the route pulling it down: 20% of its stops were late.", sentence(spread), "no two hours hold over half of them")
 
-	early := sentenceDay("2026-11-17", map[string]map[int]reportCounts{
+	early := sentenceDay("2026-11-17", map[string]map[int]reporting.ReportCounts{
 		"A": good,
 		"B": {23: {OnTime: 5, Early: 5}, 24: {OnTime: 5, Early: 4, Late: 1}},
 	})
@@ -581,57 +585,57 @@ func TestWorstRouteSentence(t *testing.T) {
 	// 18 left between 07:00 and 09:00, and half is not most.
 	assert.Equal(t, "Road B is the route pulling it down: 23% of its stops were late.", sentence(late, spread))
 
-	assert.Empty(t, sentence(sentenceDay("2026-11-17", map[string]map[int]reportCounts{"A": good, "B": good})), "no route is behind the rest")
-	assert.Empty(t, sentence(sentenceDay("2026-11-17", map[string]map[int]reportCounts{"B": {7: {OnTime: 6, Late: 4}}})), "one route is the whole of it")
-	assert.Empty(t, sentence(sentenceDay("2026-11-17", map[string]map[int]reportCounts{"A": {7: {}}, "B": {7: {OnTime: 6, Late: 4}}})), "a route with nothing judged is not one to set it against")
+	assert.Empty(t, sentence(sentenceDay("2026-11-17", map[string]map[int]reporting.ReportCounts{"A": good, "B": good})), "no route is behind the rest")
+	assert.Empty(t, sentence(sentenceDay("2026-11-17", map[string]map[int]reporting.ReportCounts{"B": {7: {OnTime: 6, Late: 4}}})), "one route is the whole of it")
+	assert.Empty(t, sentence(sentenceDay("2026-11-17", map[string]map[int]reporting.ReportCounts{"A": {7: {}}, "B": {7: {OnTime: 6, Late: 4}}})), "a route with nothing judged is not one to set it against")
 }
 
 func TestRouteTotals(t *testing.T) {
-	older := dayTotals{Routes: []routeDayTotals{
-		{RouteID: "B", ShortName: "old", Hours: []hourTotals{{Hour: 7, Scheduled: 2, Run: 2, OnTime: 4}, {Hour: 9, Scheduled: 1, Unknown: 1}}},
-		{RouteID: "GONE", Hours: []hourTotals{{Hour: 7, Scheduled: 1}}},
+	older := reporting.DayTotals{Routes: []reporting.RouteDayTotals{
+		{RouteID: "B", ShortName: "old", Hours: []reporting.HourTotals{{Hour: 7, Scheduled: 2, Run: 2, OnTime: 4}, {Hour: 9, Scheduled: 1, Unknown: 1}}},
+		{RouteID: "GONE", Hours: []reporting.HourTotals{{Hour: 7, Scheduled: 1}}},
 	}}
-	newer := dayTotals{Routes: []routeDayTotals{
-		{RouteID: "A", Hours: []hourTotals{{Hour: 6, Scheduled: 5, Run: 5, OnTime: 9, Early: 1}}},
-		{RouteID: "B", ShortName: "new", Hours: []hourTotals{{Hour: 7, Scheduled: 3, Run: 3, OnTime: 5, Late: 1}}},
+	newer := reporting.DayTotals{Routes: []reporting.RouteDayTotals{
+		{RouteID: "A", Hours: []reporting.HourTotals{{Hour: 6, Scheduled: 5, Run: 5, OnTime: 9, Early: 1}}},
+		{RouteID: "B", ShortName: "new", Hours: []reporting.HourTotals{{Hour: 7, Scheduled: 3, Run: 3, OnTime: 5, Late: 1}}},
 	}}
 
-	routes, total := routeTotals([]dayTotals{older, newer})
+	routes, total := routeTotals([]reporting.DayTotals{older, newer})
 
 	require.Len(t, routes, 3)
-	assert.Equal(t, routeTotal{ID: "A", reportCounts: reportCounts{Scheduled: 5, Run: 5, OnTime: 9, Early: 1}}, routes[0], "the newest day's order")
-	assert.Equal(t, routeTotal{ID: "B", ShortName: "new", reportCounts: reportCounts{Scheduled: 6, Run: 5, OnTime: 9, Late: 1, Unknown: 1}}, routes[1], "and its names")
+	assert.Equal(t, routeTotal{ID: "A", ReportCounts: reporting.ReportCounts{Scheduled: 5, Run: 5, OnTime: 9, Early: 1}}, routes[0], "the newest day's order")
+	assert.Equal(t, routeTotal{ID: "B", ShortName: "new", ReportCounts: reporting.ReportCounts{Scheduled: 6, Run: 5, OnTime: 9, Late: 1, Unknown: 1}}, routes[1], "and its names")
 	assert.Equal(t, "GONE", routes[2].ID)
-	assert.Equal(t, reportCounts{Scheduled: 12, Run: 10, OnTime: 18, Early: 1, Late: 1, Unknown: 1}, total)
+	assert.Equal(t, reporting.ReportCounts{Scheduled: 12, Run: 10, OnTime: 18, Early: 1, Late: 1, Unknown: 1}, total)
 }
 
 func TestReportCounts_Measure(t *testing.T) {
-	c := reportCounts{Scheduled: 8, Run: 6, OnTime: 6, Early: 1, Late: 3, Unknown: 10}
-	assert.InDelta(t, 60, *c.measure(metricOnTime), 1e-9)
-	assert.InDelta(t, 75, *c.measure(metricTripsRun), 1e-9)
-	assert.InDelta(t, 10, *c.measure(metricEarly), 1e-9)
-	assert.InDelta(t, 30, *c.measure(metricLate), 1e-9)
-	assert.InDelta(t, 50, *c.measure(metricNoReport), 1e-9, "of every stop, judged or not")
+	c := reporting.ReportCounts{Scheduled: 8, Run: 6, OnTime: 6, Early: 1, Late: 3, Unknown: 10}
+	assert.InDelta(t, 60, *c.Measure(reporting.MetricOnTime), 1e-9)
+	assert.InDelta(t, 75, *c.Measure(reporting.MetricTripsRun), 1e-9)
+	assert.InDelta(t, 10, *c.Measure(reporting.MetricEarly), 1e-9)
+	assert.InDelta(t, 30, *c.Measure(reporting.MetricLate), 1e-9)
+	assert.InDelta(t, 50, *c.Measure(reporting.MetricNoReport), 1e-9, "of every stop, judged or not")
 	for _, m := range analyticsMetrics {
-		assert.Nil(t, reportCounts{}.measure(m.Key), m.Key)
+		assert.Nil(t, reporting.ReportCounts{}.Measure(m.Key), m.Key)
 	}
-	assert.Equal(t, onTimeSplit{Known: true, Percent: 60, Early: 10, Late: 30}, c.split())
-	assert.Equal(t, onTimeSplit{}, reportCounts{Unknown: 4}.split())
+	assert.Equal(t, reporting.OnTimeSplit{Known: true, Percent: 60, Early: 10, Late: 30}, c.Split())
+	assert.Equal(t, reporting.OnTimeSplit{}, reporting.ReportCounts{Unknown: 4}.Split())
 }
 
 func TestHoursOfDay(t *testing.T) {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	require.NoError(t, err)
 	// The fixture day starts at 07:00 UTC, midnight in Los Angeles.
-	at := func(d time.Duration) time.Time { return reportDayStart.Add(d) }
-	rep := &serviceReport{Date: "2026-09-02", location: la, Routes: []routeReport{
-		{Trips: []tripReport{
-			{ScheduledDeparture: at(hms(6, 59, 0)), StopsOnTime: 2, StopsLate: 1, StopsUnknown: 4},
-			{ScheduledDeparture: at(hms(6, 0, 0)), StopsEarly: 1},
+	at := func(d time.Duration) time.Time { return reportingtest.ReportDayStart.Add(d) }
+	rep := &reporting.ServiceReport{Date: "2026-09-02", Location: la, Routes: []reporting.RouteReport{
+		{Trips: []reporting.TripReport{
+			{ScheduledDeparture: at(reportingtest.HMS(6, 59, 0)), StopsOnTime: 2, StopsLate: 1, StopsUnknown: 4},
+			{ScheduledDeparture: at(reportingtest.HMS(6, 0, 0)), StopsEarly: 1},
 		}},
-		{Trips: []tripReport{
-			{ScheduledDeparture: at(hms(9, 30, 0))},
-			{ScheduledDeparture: at(hms(24, 10, 0)), StopsOnTime: 3},
+		{Trips: []reporting.TripReport{
+			{ScheduledDeparture: at(reportingtest.HMS(9, 30, 0))},
+			{ScheduledDeparture: at(reportingtest.HMS(24, 10, 0)), StopsOnTime: 3},
 		}},
 	}}
 
@@ -642,16 +646,16 @@ func TestHoursOfDay(t *testing.T) {
 	assert.Equal(t, hourSplit{Hour: 7}, hours[1])
 	assert.Equal(t, hourSplit{Hour: 9, Count: 2}, hours[3])
 	assert.Equal(t, hourSplit{Hour: 24, Count: 2, Rest: 6}, hours[18], "after midnight sorts after the evening")
-	assert.Empty(t, hoursOfDay(totalsOf(&serviceReport{Date: "2026-09-02", location: la})))
+	assert.Empty(t, hoursOfDay(totalsOf(&reporting.ServiceReport{Date: "2026-09-02", Location: la})))
 }
 
 func TestDeviationBuckets(t *testing.T) {
-	dev := func(seconds int) tripReport {
-		return tripReport{Runs: []tripRun{{ID: 1}}, ArrivalDeviationS: &seconds}
+	dev := func(seconds int) reporting.TripReport {
+		return reporting.TripReport{Runs: []reporting.TripRun{{ID: 1}}, ArrivalDeviationS: &seconds}
 	}
-	rep := &serviceReport{Date: "2026-09-02", location: time.UTC, Routes: []routeReport{{Trips: []tripReport{
+	rep := &reporting.ServiceReport{Date: "2026-09-02", Location: time.UTC, Routes: []reporting.RouteReport{{Trips: []reporting.TripReport{
 		dev(0), dev(59), dev(-1), dev(-60), dev(-61), dev(300), dev(301), dev(-3600), dev(3600),
-		{Runs: []tripRun{{ID: 2}}},
+		{Runs: []reporting.TripRun{{ID: 2}}},
 		{},
 	}}}}
 
@@ -676,15 +680,15 @@ func TestDeviationBuckets(t *testing.T) {
 		12: {Minute: 12, Late: 1},
 	}, byMinute, "a minute the window ends inside has both verdicts; the ends hold everything past them")
 
-	buckets, leftOut = deviationBuckets(totalsOf(&serviceReport{Date: "2026-09-02", location: time.UTC, Routes: []routeReport{{Trips: []tripReport{{Runs: []tripRun{{ID: 2}}}}}}}), testReportSettings)
+	buckets, leftOut = deviationBuckets(totalsOf(&reporting.ServiceReport{Date: "2026-09-02", Location: time.UTC, Routes: []reporting.RouteReport{{Trips: []reporting.TripReport{{Runs: []reporting.TripRun{{ID: 2}}}}}}}), testReportSettings)
 	assert.Nil(t, buckets)
 	assert.Equal(t, 1, leftOut)
 }
 
 func TestNewAnalyticsMetrics(t *testing.T) {
-	query := analyticsQuery{Date: "2026-11-17", Days: 7, Metric: metricLate, Compare: true}
-	total := reportCounts{Scheduled: 1848, Run: 1764, OnTime: 860, Early: 30, Late: 110, Unknown: 64}
-	before := reportCounts{Scheduled: 1848, Run: 1700, OnTime: 830, Early: 30, Late: 140, Unknown: 75}
+	query := analyticsQuery{Date: "2026-11-17", Days: 7, Metric: reporting.MetricLate, Compare: true}
+	total := reporting.ReportCounts{Scheduled: 1848, Run: 1764, OnTime: 860, Early: 30, Late: 110, Unknown: 64}
+	before := reporting.ReportCounts{Scheduled: 1848, Run: 1700, OnTime: 830, Early: 30, Late: 140, Unknown: 75}
 
 	metrics := newAnalyticsMetrics(query, total, &before, false)
 
@@ -704,27 +708,27 @@ func TestNewAnalyticsMetrics(t *testing.T) {
 	assert.Equal(t, "64 of 1064 stops", alone[4].Note)
 
 	// A period with nothing to set a share against keeps its counts.
-	nothingBefore := newAnalyticsMetrics(query, total, &reportCounts{}, false)
+	nothingBefore := newAnalyticsMetrics(query, total, &reporting.ReportCounts{}, false)
 	assert.Equal(t, "860 of 1000 stops", nothingBefore[0].Note)
 
-	empty := newAnalyticsMetrics(query, reportCounts{}, nil, false)
+	empty := newAnalyticsMetrics(query, reporting.ReportCounts{}, nil, false)
 	assert.Equal(t, "None", empty[0].Value)
 	assert.Equal(t, "0 of 0 stops", empty[0].Note)
 }
 
 func TestNewAnalyticsTrend_Bounds(t *testing.T) {
-	day := func(date string, c reportCounts) dayTotals {
-		return dayTotals{Date: date, Routes: []routeDayTotals{{Hours: []hourTotals{{Scheduled: c.Scheduled, Run: c.Run, OnTime: c.OnTime, Early: c.Early, Late: c.Late}}}}}
+	day := func(date string, c reporting.ReportCounts) reporting.DayTotals {
+		return reporting.DayTotals{Date: date, Routes: []reporting.RouteDayTotals{{Hours: []reporting.HourTotals{{Scheduled: c.Scheduled, Run: c.Run, OnTime: c.OnTime, Early: c.Early, Late: c.Late}}}}}
 	}
-	days := []dayTotals{
-		day("2026-11-16", reportCounts{OnTime: 64, Late: 36}),
-		day("2026-11-17", reportCounts{OnTime: 90, Late: 10}),
+	days := []reporting.DayTotals{
+		day("2026-11-16", reporting.ReportCounts{OnTime: 64, Late: 36}),
+		day("2026-11-17", reporting.ReportCounts{OnTime: 90, Late: 10}),
 	}
-	before := []dayTotals{
-		day("2026-11-14", reportCounts{OnTime: 95, Late: 5}),
-		day("2026-11-15", reportCounts{}),
+	before := []reporting.DayTotals{
+		day("2026-11-14", reporting.ReportCounts{OnTime: 95, Late: 5}),
+		day("2026-11-15", reporting.ReportCounts{}),
 	}
-	grid := func(metric string, before []dayTotals) []string {
+	grid := func(metric string, before []reporting.DayTotals) []string {
 		trend := newAnalyticsTrend(analyticsQuery{Days: 2, Metric: metric}, days, before)
 		labels := make([]string, 0, 3)
 		for _, g := range trend.Chart.Grid {
@@ -733,26 +737,26 @@ func TestNewAnalyticsTrend_Bounds(t *testing.T) {
 		return labels
 	}
 
-	assert.Equal(t, []string{"40%", "70%", "100%"}, grid(metricOnTime, before), "from the twenty under the lowest day")
-	assert.Equal(t, []string{"0%", "20%", "40%"}, grid(metricLate, nil), "to the ten over the highest day")
-	assert.Equal(t, []string{"0%", "5%", "10%"}, grid(metricEarly, nil), "never a flat chart")
+	assert.Equal(t, []string{"40%", "70%", "100%"}, grid(reporting.MetricOnTime, before), "from the twenty under the lowest day")
+	assert.Equal(t, []string{"0%", "20%", "40%"}, grid(reporting.MetricLate, nil), "to the ten over the highest day")
+	assert.Equal(t, []string{"0%", "5%", "10%"}, grid(reporting.MetricEarly, nil), "never a flat chart")
 
-	trend := newAnalyticsTrend(analyticsQuery{Days: 2, Metric: metricOnTime}, days, before)
+	trend := newAnalyticsTrend(analyticsQuery{Days: 2, Metric: reporting.MetricOnTime}, days, before)
 	assert.Equal(t, "16 Nov to 17 Nov", trend.Period)
 	assert.Equal(t, "The 2 days before", trend.Before)
 	assert.Equal(t, []analyticsTrendRow{{Day: "Mon 16 Nov", Value: "64%", Before: "95%"}, {Day: "Tue 17 Nov", Value: "90%", Before: "no figure"}}, trend.Rows)
 
-	high := []dayTotals{day("2026-11-17", reportCounts{OnTime: 99, Late: 1})}
-	trend = newAnalyticsTrend(analyticsQuery{Days: 1, Metric: metricOnTime}, high, nil)
+	high := []reporting.DayTotals{day("2026-11-17", reporting.ReportCounts{OnTime: 99, Late: 1})}
+	trend = newAnalyticsTrend(analyticsQuery{Days: 1, Metric: reporting.MetricOnTime}, high, nil)
 	assert.Equal(t, "60%", trend.Chart.Grid[0].Label, "the floor is never over 60")
 }
 
 // TestReportsPage_MatchesJSONAndCSV: the page, the JSON and the CSV are one
 // report, so every route's numbers are the same in all three.
 func TestReportsPage_MatchesJSONAndCSV(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
-	var rep serviceReport
+	var rep reporting.ServiceReport
 	jsonRec := getServiceReport(t, r, "?date=2026-09-02")
 	require.Equal(t, http.StatusOK, jsonRec.Code)
 	require.NoError(t, json.Unmarshal(jsonRec.Body.Bytes(), &rep))
@@ -820,7 +824,7 @@ func serve(h http.Handler, path string, cookie *http.Cookie) *httptest.ResponseR
 }
 
 func TestReportsPage_SignedOut(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	h := newReportsHandler(t, r)
 
 	page := serve(h, "/admin/reports?date=2026-09-02", nil)
@@ -833,7 +837,7 @@ func TestReportsPage_SignedOut(t *testing.T) {
 }
 
 func TestReportsPage_SignedIn(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	h := newReportsHandler(t, r)
 	admin := cookieFor(t, "admin")
 
@@ -864,7 +868,7 @@ func TestReportsPage_SignedIn(t *testing.T) {
 }
 
 func TestReportsPage_DriverSession(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	h := newReportsHandler(t, r)
 
 	page := serve(h, "/admin/reports", cookieFor(t, "driver"))
@@ -920,7 +924,7 @@ func (s *heldReportStore) release(date string) {
 // ListTripsStartedBetween reads from the start of the day before the one
 // reported, which in the fixture's late summer is that day's local midnight.
 func (s *heldReportStore) ListTripsStartedBetween(ctx context.Context, from, _ time.Time) ([]model.TripSummary, error) {
-	date := from.In(s.loc).AddDate(0, 0, 1).Format(reportDateLayout)
+	date := from.In(s.loc).AddDate(0, 0, 1).Format(reporting.ReportDateLayout)
 	s.mu.Lock()
 	s.read = append(s.read, date)
 	s.mu.Unlock()
@@ -989,7 +993,7 @@ func (s *heldReportStore) readDays() []string {
 }
 
 type analyticsDaysResult struct {
-	reps []*serviceReport
+	reps []*reporting.ServiceReport
 	err  error
 }
 
@@ -1004,19 +1008,19 @@ var weekBefore = []string{"2026-08-20", "2026-08-21", "2026-08-22", "2026-08-23"
 // settled by then and kept once read.
 func newHeldReporter(store serviceReportStore, ix *rider.Index) *serviceReporter {
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportDayStart.AddDate(0, 0, 30) })
+	r.SetClock(func() time.Time { return reportingtest.ReportDayStart.AddDate(0, 0, 30) })
 	return r
 }
 
 // startAnalyticsDays works out heldWeek against store in the background.
 func startAnalyticsDays(ctx context.Context, store serviceReportStore, ix *rider.Index) <-chan analyticsDaysResult {
-	return startAnalyticsWeek(ctx, newHeldReporter(store, ix), ix, reportDay)
+	return startAnalyticsWeek(ctx, newHeldReporter(store, ix), ix, reportingtest.ReportDay)
 }
 
 // startAnalyticsWeek works out the seven days ending on last with r in the
 // background, as one request for the Analytics page does.
 func startAnalyticsWeek(ctx context.Context, r *serviceReporter, ix *rider.Index, last time.Time) <-chan analyticsDaysResult {
-	today := reportDay.AddDate(0, 0, 30)
+	today := reportingtest.ReportDay.AddDate(0, 0, 30)
 	done := make(chan analyticsDaysResult, 1)
 	go func() {
 		days := make([]time.Time, len(heldWeek))
@@ -1041,7 +1045,7 @@ func awaitAnalyticsDays(t *testing.T, done <-chan analyticsDaysResult) analytics
 }
 
 func TestAnalyticsDays_WorksOutAFewAtOnceOldestFirst(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := newHeldReportStore(ix)
 	done := startAnalyticsDays(context.Background(), store, ix)
 
@@ -1070,7 +1074,7 @@ func TestAnalyticsDays_WorksOutAFewAtOnceOldestFirst(t *testing.T) {
 }
 
 func TestAnalyticsDays_AFailedDayStopsTheRest(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := newHeldReportStore(ix)
 	store.fail = heldWeek[0]
 	store.err = errors.New("the trips could not be read")
@@ -1084,7 +1088,7 @@ func TestAnalyticsDays_AFailedDayStopsTheRest(t *testing.T) {
 }
 
 func TestAnalyticsDays_ACancelledRequestStopsTheRest(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := newHeldReportStore(ix)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := startAnalyticsDays(ctx, store, ix)
@@ -1117,7 +1121,7 @@ func releaseAsHeld(t *testing.T, store *heldReportStore, n int) {
 	}
 }
 
-func reportDates(reps []*serviceReport) []string {
+func reportDates(reps []*reporting.ServiceReport) []string {
 	dates := make([]string, 0, len(reps))
 	for _, rep := range reps {
 		dates = append(dates, rep.Date)
@@ -1127,7 +1131,7 @@ func reportDates(reps []*serviceReport) []string {
 
 // waitingFor is how many requests wait for the read of date under way.
 func waitingFor(r *serviceReporter, date string) int {
-	day, _ := time.Parse(reportDateLayout, date)
+	day, _ := time.Parse(reporting.ReportDateLayout, date)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if read, ok := r.reading[day.Format(model.GtfsDateLayout)]; ok {
@@ -1139,13 +1143,13 @@ func waitingFor(r *serviceReporter, date string) int {
 // Two cold loads of the same week, say an admin refreshing a slow page, read
 // each day once between them, two at a time.
 func TestAnalyticsDays_TwoRequestsForTheSameWeekShareItsReads(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := newHeldReportStore(ix)
 	r := newHeldReporter(store, ix)
 
-	first := startAnalyticsWeek(context.Background(), r, ix, reportDay)
+	first := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
 	require.Eventually(t, func() bool { return len(store.heldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
-	second := startAnalyticsWeek(context.Background(), r, ix, reportDay)
+	second := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
 	releaseAsHeld(t, store, len(heldWeek))
 
 	for _, done := range []<-chan analyticsDaysResult{first, second} {
@@ -1160,13 +1164,13 @@ func TestAnalyticsDays_TwoRequestsForTheSameWeekShareItsReads(t *testing.T) {
 // Two loads of different weeks, or a period and the one before it that
 // Compare reads, share the two slots too.
 func TestAnalyticsDays_TwoRequestsForDifferentWeeksShareTheSlots(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := newHeldReportStore(ix)
 	r := newHeldReporter(store, ix)
 
-	first := startAnalyticsWeek(context.Background(), r, ix, reportDay)
+	first := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
 	require.Eventually(t, func() bool { return len(store.heldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
-	second := startAnalyticsWeek(context.Background(), r, ix, reportDay.AddDate(0, 0, -len(heldWeek)))
+	second := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay.AddDate(0, 0, -len(heldWeek)))
 	releaseAsHeld(t, store, len(heldWeek)+len(weekBefore))
 
 	res := awaitAnalyticsDays(t, first)
@@ -1182,14 +1186,14 @@ func TestAnalyticsDays_TwoRequestsForDifferentWeeksShareTheSlots(t *testing.T) {
 // A request that ends while its days wait for a slot stops waiting at once
 // and reads none of them.
 func TestAnalyticsDays_ACancelledRequestWaitingForASlotReadsNothing(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := newHeldReportStore(ix)
 	r := newHeldReporter(store, ix)
 
-	first := startAnalyticsWeek(context.Background(), r, ix, reportDay)
+	first := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
 	require.Eventually(t, func() bool { return len(store.heldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
-	second := startAnalyticsWeek(ctx, r, ix, reportDay.AddDate(0, 0, -len(heldWeek)))
+	second := startAnalyticsWeek(ctx, r, ix, reportingtest.ReportDay.AddDate(0, 0, -len(heldWeek)))
 	assert.Never(t, func() bool { return len(store.heldDays()) > reportReadsAtOnce }, 100*time.Millisecond, time.Millisecond)
 	cancel()
 
@@ -1209,14 +1213,14 @@ func TestAnalyticsDays_ACancelledRequestWaitingForASlotReadsNothing(t *testing.T
 // A request that ends does not cancel the reads it started while another
 // request waits for them: the other gets each day, read once.
 func TestAnalyticsDays_ASharedReadOutlivesTheRequestThatStartedIt(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := newHeldReportStore(ix)
 	r := newHeldReporter(store, ix)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	first := startAnalyticsWeek(ctx, r, ix, reportDay)
+	first := startAnalyticsWeek(ctx, r, ix, reportingtest.ReportDay)
 	require.Eventually(t, func() bool { return len(store.heldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
-	second := startAnalyticsWeek(context.Background(), r, ix, reportDay)
+	second := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
 	require.Eventually(t, func() bool { return waitingFor(r, heldWeek[0]) == 2 && waitingFor(r, heldWeek[1]) == 2 }, 5*time.Second, time.Millisecond,
 		"the second request waits for the first one's reads")
 	cancel()
@@ -1242,7 +1246,7 @@ func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
 	// Sunday 8 March 2026 is the day the clocks go forward in Los Angeles,
 	// the fixture's timezone. Two trips run every day: N0 at 00:30 and D8 at
 	// 08:00, both along S1.
-	zip := reportFixtureZip(t, func(name string, body []byte) []byte {
+	zip := reportingtest.ReportFixtureZip(t, func(name string, body []byte) []byte {
 		add := func(lines ...string) []byte { return []byte(string(body) + strings.Join(lines, "\n") + "\n") }
 		switch name {
 		case "calendar.txt":
@@ -1270,13 +1274,13 @@ func TestReportsPage_HoursOnTheDayTheClocksGoForward(t *testing.T) {
 
 	// D8 is driven on time, so the day has stops judged and the chart is drawn.
 	d8 := ridertest.MustTrip(t, ix, "D8")
-	legs := straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(d8)
+	legs := reportingtest.StraightLegs(reportingtest.HMS(7, 57, 0), reportingtest.HMS(8, 0, 0), reportingtest.HMS(8, 8, 10))(d8)
 	store := &fakeReportStore{
 		trips: []model.TripSummary{{
 			ID: 1, VehicleID: "bus-1", VehicleLabel: "Bus 1", DriverName: "Driver 1", RouteID: "R1",
-			GtfsTripID: "D8", StartTime: dayStart.Add(legs[0].at), Status: "completed",
+			GtfsTripID: "D8", StartTime: dayStart.Add(legs[0].At), Status: "completed",
 		}},
-		trails: map[int64][]model.LocationPoint{1: driveTrip(d8, dayStart, legs, nil)},
+		trails: map[int64][]model.LocationPoint{1: reportingtest.DriveTrip(d8, dayStart, legs, nil)},
 	}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
 	r.SetClock(func() time.Time { return time.Date(2026, 3, 10, 19, 0, 0, 0, time.UTC) })

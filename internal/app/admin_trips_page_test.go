@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -81,7 +82,7 @@ func TestReadableOn(t *testing.T) {
 }
 
 func TestRouteBadge(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 
 	assert.Equal(t, tripRoute{ID: "R1", Name: "1", LongName: "Straight", Color: "#0077C0", TextColor: "#FFFFFF"}, routeBadge(ix, "R1"))
 	assert.Equal(t, tripRoute{ID: "R9", Name: "R9"}, routeBadge(ix, "R9"), "a route the schedule does not have goes by its id, on the page's grey")
@@ -130,7 +131,7 @@ func TestFormatDeviation_Signed(t *testing.T) {
 // schedule: the route as a badge in its colours with the trip's headsign, and
 // times on the agency's clock.
 func TestTripsPage_WithSchedule(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	ui := newTestAdminUI(t)
 	ui.reports = r
 	ui.stats = &fakeAdminStats{trips: 1}
@@ -175,7 +176,7 @@ func TestTripsPage_StatusLinksKeepTheSearch(t *testing.T) {
 // TestTripDetailPage_Tones: early is red and late is blue, as in the driver
 // apps, and a stop inside the on-time window is never called late.
 func TestTripDetailPage_Tones(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	page := func(id int64) string {
 		trip, points := fixtureTrip(t, ix, id)
 		mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
@@ -206,7 +207,7 @@ func TestTripDetailPage_Tones(t *testing.T) {
 // and the gaps are the server's; only the replay needs JavaScript, and says
 // so by its class.
 func TestTripDetailPage_WorksWithoutTheScript(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
 

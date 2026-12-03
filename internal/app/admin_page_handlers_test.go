@@ -23,6 +23,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -331,7 +332,7 @@ func TestMapPageLiveMode(t *testing.T) {
 		quietAfter, onEarly, onLate time.Duration
 		want                        string
 	}{
-		{"default", defaultAlertQuietAfter, defaultReportOnTimeEarly, defaultReportOnTimeLate,
+		{"default", defaultAlertQuietAfter, reporting.DefaultReportOnTimeEarly, reporting.DefaultReportOnTimeLate,
 			`data-quiet-after="180" data-window-early="60" data-window-late="300"`},
 		{"set", 4 * time.Minute, 0, 150 * time.Second,
 			`data-quiet-after="240" data-window-early="0" data-window-late="150"`},

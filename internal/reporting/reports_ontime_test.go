@@ -1,0 +1,302 @@
+package reporting
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
+)
+
+func TestReportSettings_Verdict(t *testing.T) {
+	cases := []struct {
+		name      string
+		deviation time.Duration
+		want      StopVerdict
+	}{
+		{"one second past a minute early", -61 * time.Second, StopEarly},
+		{"exactly a minute early", -60 * time.Second, StopOnTime},
+		{"on schedule", 0, StopOnTime},
+		{"exactly five minutes late", 300 * time.Second, StopOnTime},
+		{"one second past five minutes late", 301 * time.Second, StopLate},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, testReportSettings.Verdict(tc.deviation))
+		})
+	}
+
+	strict := ReportSettings{OnTimeEarly: 0, OnTimeLate: time.Minute}
+	assert.Equal(t, StopEarly, strict.Verdict(-time.Second), "a zero early margin leaves no early tolerance")
+	assert.Equal(t, StopOnTime, strict.Verdict(0))
+}
+
+func TestPassedAt(t *testing.T) {
+	base := time.Date(2026, 9, 2, 15, 0, 0, 0, time.UTC)
+	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
+	fix := func(s int, along float64) PlacedFix { return PlacedFix{at: at(s), Along: along} }
+
+	cases := []struct {
+		name   string
+		fixes  []PlacedFix
+		target float64
+		want   time.Time
+		known  bool
+	}{
+		{"interpolated between the fixes either side", []PlacedFix{fix(0, 0), fix(10, 100), fix(20, 200)}, 130, at(13), true},
+		{"a fix exactly at the target", []PlacedFix{fix(0, 0), fix(10, 100)}, 100, at(10), true},
+		{"rounded to the second", []PlacedFix{fix(0, 0), fix(10, 30)}, 10, at(3), true},
+		{"the first time it got there, not a later return", []PlacedFix{fix(0, 0), fix(10, 100), fix(20, 50), fix(30, 150)}, 75, at(8), true},
+		{"the first fix already past it", []PlacedFix{fix(0, 200), fix(10, 300)}, 100, time.Time{}, false},
+		{"no fix got there", []PlacedFix{fix(0, 0), fix(10, 90)}, 100, time.Time{}, false},
+		{"no fixes", nil, 100, time.Time{}, false},
+		{"exactly two minutes either side", []PlacedFix{fix(0, 0), fix(240, 200)}, 100, at(120), true},
+		{"over two minutes since the fix before", []PlacedFix{fix(0, 0), fix(130, 100), fix(140, 200)}, 99, time.Time{}, false},
+		{"over two minutes to the fix after", []PlacedFix{fix(0, 0), fix(10, 1), fix(140, 101)}, 2, time.Time{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, known := PassedAt(tc.fixes, tc.target)
+			require.Equal(t, tc.known, known)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestLeftStopAt: a run has left a stop 30 m past it, or at the end of the
+// shape when the stop is nearer the end than that.
+func TestLeftStopAt(t *testing.T) {
+	t1 := *ridertest.MustTrip(t, reportingtest.ReportFixtureIndex(t), "T1")
+	t1.StopTimes = slices.Clone(t1.StopTimes)
+	assert.InDelta(t, 530, leftStopAt(&t1, 1), 0.001)
+	t1.StopTimes[1].AlongShape = t1.Shape.Length - 10
+	assert.InDelta(t, t1.Shape.Length, leftStopAt(&t1, 1), 0.001)
+}
+
+func TestJudgedStops(t *testing.T) {
+	stops := func(timepoints ...bool) []rider.StopTimeInfo {
+		out := make([]rider.StopTimeInfo, 0, len(timepoints))
+		for _, tp := range timepoints {
+			out = append(out, rider.StopTimeInfo{Timepoint: tp})
+		}
+		return out
+	}
+	assert.Equal(t, []int{0, 1, 2}, JudgedStops(stops(true, true, true)), "every stop a timepoint")
+	assert.Equal(t, []int{0, 2}, JudgedStops(stops(true, false, true)), "only the timepoints")
+	assert.Equal(t, []int{0, 1, 2}, JudgedStops(stops(false, false, false)), "none marked: every stop")
+	assert.Empty(t, JudgedStops(nil))
+}
+
+func TestPlaceFixes_LeavesOutFixesOffTheRoute(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	maxShapeDistance := testReportSettings.MaxShapeDistance
+	at := func(along, east float64) rider.LatLon {
+		return rider.OffsetMetres(t1.Shape.PointAt(along), 0, east)
+	}
+	accuracy := 50.0
+	points := []model.LocationPoint{
+		// Out of time order, as two driver trips of one run are merged.
+		{Latitude: at(300, 0).Lat, Longitude: at(300, 0).Lon, Timestamp: 30},
+		{Latitude: at(100, 0).Lat, Longitude: at(100, 0).Lon, Timestamp: 10},
+		// 100 m off: past the off-route distance.
+		{Latitude: at(200, 100).Lat, Longitude: at(200, 100).Lon, Timestamp: 20},
+		// 100 m off too, but its own accuracy of 50 m takes the tolerance to 110 m.
+		{Latitude: at(250, 100).Lat, Longitude: at(250, 100).Lon, Timestamp: 25, Accuracy: &accuracy},
+	}
+
+	fixes := PlaceFixes(t1, points, maxShapeDistance)
+	require.Len(t, fixes, 3)
+	assert.Equal(t, []int64{10, 25, 30}, []int64{fixes[0].at.Unix(), fixes[1].at.Unix(), fixes[2].at.Unix()})
+	assert.InDelta(t, 100, fixes[0].Along, 0.5)
+	assert.InDelta(t, 250, fixes[1].Along, 0.5)
+	assert.InDelta(t, 300, fixes[2].Along, 0.5)
+}
+
+func TestEvaluateRuns_FixtureDay(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
+
+	seconds := func(s int) *time.Duration { d := time.Duration(s) * time.Second; return &d }
+	want := map[string]RunEvaluation{
+		// Waiting at the first stop before leaving on time is not early.
+		"T1": {departure: seconds(6), arrival: seconds(-16), counts: StopCounts{onTime: 3}},
+		"RE": {departure: seconds(-174), arrival: seconds(-586), counts: StopCounts{early: 3}},
+		"RL": {departure: seconds(426), arrival: seconds(214), counts: StopCounts{late: 2, onTime: 1}},
+		// Interpolated across the silence, ST2 would be on time at 13:07:03.
+		"RG": {departure: seconds(6), arrival: seconds(-16), counts: StopCounts{onTime: 2, Unknown: 1}},
+		"RM": {departure: seconds(6), arrival: seconds(-16), counts: StopCounts{onTime: 3}},
+		"T3": {departure: seconds(3), arrival: seconds(-6), counts: StopCounts{onTime: 4}},
+		"OB": {departure: seconds(6), arrival: seconds(-6), counts: StopCounts{onTime: 5}},
+	}
+	require.Len(t, want, len(reportingtest.ReportFixtureRuns))
+	for i, run := range reportingtest.ReportFixtureRuns {
+		t.Run(run.TripID, func(t *testing.T) {
+			trip := ridertest.MustTrip(t, ix, run.TripID)
+			got := EvaluateRuns(trip, reportingtest.ReportDayStart, [][]model.LocationPoint{trails[trips[i].ID]}, testReportSettings)
+			assert.Equal(t, want[run.TripID], got)
+		})
+	}
+}
+
+// TestEvaluateRuns_OutAndBackKeepsTheReturnLeg pins what the hint is for: on
+// OB's way back every fix is nearer the outbound leg, and placed with no hint
+// they would land there, leaving OB4 and OB5 never reached.
+func TestEvaluateRuns_OutAndBackKeepsTheReturnLeg(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	ob := ridertest.MustTrip(t, ix, "OB")
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
+	var points []model.LocationPoint
+	for _, tr := range trips {
+		if tr.GtfsTripID == "OB" {
+			points = trails[tr.ID]
+		}
+	}
+	require.NotEmpty(t, points)
+
+	returning := 0
+	for _, p := range points {
+		pos := rider.LatLon{Lat: p.Latitude, Lon: p.Longitude}
+		if nearest := ob.Shape.Project(pos, nil); nearest.AlongShape < 1000 && time.Unix(p.Timestamp, 0).After(reportingtest.ReportDayStart.Add(reportingtest.HMS(14, 11, 0))) {
+			returning++
+		}
+	}
+	require.NotZero(t, returning, "the fixture's return leg must be nearer the outbound leg, or this test proves nothing")
+
+	fixes := PlaceFixes(ob, points, testReportSettings.MaxShapeDistance)
+	assert.Greater(t, fixes[len(fixes)-1].Along, ob.StopTimes[4].AlongShape-tracking.StoppedAtDistance)
+}
+
+func TestEvaluateRuns_Timepoints(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
+	rl := ridertest.MustTrip(t, ix, "RL")
+	var points []model.LocationPoint
+	for _, tr := range trips {
+		if tr.GtfsTripID == "RL" {
+			points = trails[tr.ID]
+		}
+	}
+
+	// RL is late at ST1 and ST2 and on time at ST3: judged only at ST1 and
+	// ST3, it is one of each.
+	marked := *rl
+	marked.StopTimes = slices.Clone(rl.StopTimes)
+	marked.StopTimes[1].Timepoint = false
+	got := EvaluateRuns(&marked, reportingtest.ReportDayStart, [][]model.LocationPoint{points}, testReportSettings)
+	assert.Equal(t, StopCounts{late: 1, onTime: 1}, got.counts)
+}
+
+// TestEvaluateRuns_EndsShortOfTheLastStop: a bus that pulls in 15 m short of
+// its terminal has reached it, though it never gets to the end of the shape.
+func TestEvaluateRuns_EndsShortOfTheLastStop(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	legs := []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(7, 57, 0), Along: 0}, {At: reportingtest.HMS(8, 0, 0), Along: 0},
+		{At: reportingtest.HMS(8, 1, 40), Along: 500}, {At: reportingtest.HMS(8, 8, 10), Along: 500},
+		{At: reportingtest.HMS(8, 9, 50), Along: t1.StopTimes[2].AlongShape - 15}, {At: reportingtest.HMS(8, 15, 0), Along: t1.StopTimes[2].AlongShape - 15},
+	}
+
+	got := EvaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, legs, nil)}, testReportSettings)
+	require.NotNil(t, got.arrival)
+	assert.Equal(t, StopCounts{onTime: 3}, got.counts)
+}
+
+// TestEvaluateRuns_DoesNotJoinTwoVehicles: one vehicle stops reporting 400 m
+// along and another starts 600 m along ten seconds later. Nobody was seen
+// passing ST2 at 500 m, and a time worked out between the two vehicles would
+// call it known.
+func TestEvaluateRuns_DoesNotJoinTwoVehicles(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	first := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(7, 57, 0), Along: 0}, {At: reportingtest.HMS(8, 0, 0), Along: 0}, {At: reportingtest.HMS(8, 1, 20), Along: 400},
+	}, nil)
+	second := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(8, 1, 30), Along: 600}, {At: reportingtest.HMS(8, 2, 50), Along: t1.Shape.Length}, {At: reportingtest.HMS(8, 5, 0), Along: t1.Shape.Length},
+	}, nil)
+
+	got := EvaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{first, second}, testReportSettings)
+	require.NotNil(t, got.departure, "the first vehicle left ST1")
+	require.NotNil(t, got.arrival, "the second vehicle reached ST3")
+	// ST1 on time from the first vehicle, ST3 early from the second, and ST2
+	// unknown.
+	assert.Equal(t, StopCounts{onTime: 1, early: 1, Unknown: 1}, got.counts)
+}
+
+// TestEvaluateRuns_TakesTheFirstRunToPassEachStop: T1 run on time and run
+// again an hour later is on time, whichever run the store lists first.
+func TestEvaluateRuns_TakesTheFirstRunToPassEachStop(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	onTime := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, reportingtest.StraightLegs(reportingtest.HMS(7, 57, 0), reportingtest.HMS(8, 0, 0), reportingtest.HMS(8, 8, 10))(t1), nil)
+	anHourLater := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, reportingtest.StraightLegs(reportingtest.HMS(8, 57, 0), reportingtest.HMS(9, 0, 0), reportingtest.HMS(9, 8, 10))(t1), nil)
+
+	for _, trails := range [][][]model.LocationPoint{{onTime, anHourLater}, {anHourLater, onTime}} {
+		got := EvaluateRuns(t1, reportingtest.ReportDayStart, trails, testReportSettings)
+		require.NotNil(t, got.departure)
+		assert.Equal(t, 6*time.Second, *got.departure)
+		assert.Equal(t, StopCounts{onTime: 3}, got.counts)
+	}
+}
+
+// TestEvaluateRuns_ASecondVehicleFinishesTheTrip: the first vehicle breaks
+// down past ST2 and a second one, starting short of where it stopped, takes
+// the trip on to ST3 late. Each stop is judged on the vehicle that passed it.
+func TestEvaluateRuns_ASecondVehicleFinishesTheTrip(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	brokeDown := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(7, 57, 0), Along: 0}, {At: reportingtest.HMS(8, 0, 0), Along: 0}, {At: reportingtest.HMS(8, 1, 40), Along: 500}, {At: reportingtest.HMS(8, 5, 0), Along: 500}, {At: reportingtest.HMS(8, 5, 40), Along: 700},
+	}, nil)
+	replacement := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(8, 20, 0), Along: 650}, {At: reportingtest.HMS(8, 21, 10), Along: t1.Shape.Length}, {At: reportingtest.HMS(8, 23, 0), Along: t1.Shape.Length},
+	}, nil)
+
+	got := EvaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{brokeDown, replacement}, testReportSettings)
+	require.NotNil(t, got.arrival)
+	assert.Greater(t, *got.arrival, 10*time.Minute)
+	assert.Equal(t, StopCounts{onTime: 2, late: 1}, got.counts)
+}
+
+func TestEvaluateRuns_NoPoints(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	got := EvaluateRuns(ridertest.MustTrip(t, ix, "T1"), reportingtest.ReportDayStart, nil, testReportSettings)
+	assert.Equal(t, RunEvaluation{counts: StopCounts{Unknown: 3}}, got)
+}
+
+// TestEvaluateRuns_ShapeDrawnThroughStops: tracking.TripLocator does not place a
+// vehicle on a shape drawn through the stops, and neither does the report, so
+// a run of T4 driven exactly along that shape is unknown everywhere.
+func TestEvaluateRuns_ShapeDrawnThroughStops(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t4 := ridertest.MustTrip(t, ix, "T4")
+	require.True(t, t4.ShapeFromStops)
+	points := reportingtest.DriveTrip(t4, reportingtest.ReportDayStart, reportingtest.StopLegs(reportingtest.HMS(9, 58, 0), reportingtest.HMS(10, 0, 0))(t4), nil)
+	require.NotEmpty(t, points)
+
+	got := EvaluateRuns(t4, reportingtest.ReportDayStart, [][]model.LocationPoint{points}, testReportSettings)
+	assert.Equal(t, RunEvaluation{counts: StopCounts{Unknown: 2}}, got)
+}
+
+func TestStopCounts_Percentages(t *testing.T) {
+	c := StopCounts{onTime: 9, early: 3, late: 2, Unknown: 1}
+	require.NotNil(t, c.OnTimePercent())
+	assert.Equal(t, 64.3, *c.OnTimePercent(), "9 of the 14 known stops")
+	require.NotNil(t, c.unknownPercent())
+	assert.Equal(t, 6.7, *c.unknownPercent(), "1 of the 15 stops")
+
+	allUnknown := StopCounts{Unknown: 2}
+	assert.Nil(t, allUnknown.OnTimePercent(), "no stop known: no on-time share")
+	assert.Equal(t, 100.0, *allUnknown.unknownPercent())
+
+	assert.Nil(t, StopCounts{}.unknownPercent(), "nothing judged: no unknown share")
+}

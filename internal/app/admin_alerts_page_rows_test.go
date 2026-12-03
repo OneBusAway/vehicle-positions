@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -76,7 +77,7 @@ func TestAlertsPage_KindWithNoAlert(t *testing.T) {
 // route's badge and where the trip goes, and for a block's next trip those
 // are the trip not started, not the one run.
 func TestNewAlertRow_RouteFromTheSchedule(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	since := time.Date(2026, 9, 2, 15, 4, 0, 0, time.UTC)
 	trip := alertTrip("bus-7", since.Add(-time.Hour))
 	trip.RouteID, trip.GtfsTripID = "R1", "T1"

@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -416,9 +417,9 @@ func nowFixture(t *testing.T, now time.Time) ([]byte, string) {
 			return appendLines(body, "R1,DAILY,TB,S1,North,0")
 		case "stop_times.txt":
 			return appendLines(body,
-				fmt.Sprintf("TB,%s,%s,ST1,1,0.000000", serviceClock(leaves), serviceClock(leaves)),
+				fmt.Sprintf("TB,%s,%s,ST1,1,0.000000", reportingtest.ServiceClock(leaves), reportingtest.ServiceClock(leaves)),
 				"TB,,,ST2,2,500.000000",
-				fmt.Sprintf("TB,%s,%s,ST3,3,1001.000000", serviceClock(arrives), serviceClock(arrives)),
+				fmt.Sprintf("TB,%s,%s,ST3,3,1001.000000", reportingtest.ServiceClock(arrives), reportingtest.ServiceClock(arrives)),
 			)
 		}
 		return body

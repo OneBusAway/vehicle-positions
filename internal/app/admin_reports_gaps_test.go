@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -139,7 +141,7 @@ func TestReportsPage_GapsPeriod(t *testing.T) {
 // TestReportsPage_NoGapsWithoutHeadwayService: an agency run only by
 // timetable sees the page as before, and a measure of gaps is on time there.
 func TestReportsPage_NoGapsWithoutHeadwayService(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, _ := reportsView(t, r, "date=2026-09-02&range=day")
 	assert.Nil(t, data["Gaps"])
@@ -150,7 +152,7 @@ func TestReportsPage_NoGapsWithoutHeadwayService(t *testing.T) {
 	assert.NotContains(t, html, "Bunched")
 
 	data, _ = reportsView(t, r, "date=2026-09-02&metric=bunched")
-	assert.Equal(t, metricOnTime, data["Metric"])
+	assert.Equal(t, reporting.MetricOnTime, data["Metric"])
 	assert.Len(t, data["Metrics"], 5)
 	assert.True(t, data["Metrics"].([]analyticsMetric)[0].Selected)
 	assert.Equal(t, "On time", data["Trend"].(analyticsTrend).Label)
@@ -185,11 +187,11 @@ func TestReportsPage_GapsWithNoGapJudged(t *testing.T) {
 // its timetabled trip: no stop is judged against a timetable.
 func newHeadwayOnlyReporter(t *testing.T) *serviceReporter {
 	t.Helper()
-	ix := gapFixtureIndex(t)
-	runs := slices.DeleteFunc(slices.Clone(gapDayRuns), func(run gapRun) bool { return run.tripID == "GX" })
-	trips, trails := gapTrips(t, ix, 200, runs)
+	ix := reportingtest.GapFixtureIndex(t)
+	runs := slices.DeleteFunc(slices.Clone(reportingtest.GapDayRuns), func(run reportingtest.GapRun) bool { return run.TripID == "GX" })
+	trips, trails := reportingtest.GapTrips(t, ix, 200, runs)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r
 }
 
@@ -210,28 +212,28 @@ func TestReportsPage_HeadwayOnlyHeadline(t *testing.T) {
 
 // headwayRoute is a route run only by headway, in one direction, with its
 // gaps judged in one hour.
-func headwayRoute(id string, gaps, bunched, long int) routeDayTotals {
+func headwayRoute(id string, gaps, bunched, long int) reporting.RouteDayTotals {
 	direction := 0
-	return routeDayTotals{RouteID: id, LongName: "Road " + id, Hours: make([]hourTotals, 0), Gaps: []directionGapTotals{{
+	return reporting.RouteDayTotals{RouteID: id, LongName: "Road " + id, Hours: make([]reporting.HourTotals, 0), Gaps: []reporting.DirectionGapTotals{{
 		DirectionID: &direction, Headsign: "Town",
-		Hours: []gapHourTotals{{Hour: 7, gapCounts: gapCounts{Gaps: gaps, Bunched: bunched, LongGaps: long}}},
+		Hours: []reporting.GapHourTotals{{Hour: 7, GapCounts: reporting.GapCounts{Gaps: gaps, Bunched: bunched, LongGaps: long}}},
 	}}}
 }
 
 // keptDayReporter is a reporter over the report fixture's schedule whose
 // store keeps day's totals, so the page reads them as they are; it works out
 // the period's other days from no trips at all.
-func keptDayReporter(t *testing.T, day dayTotals) *serviceReporter {
+func keptDayReporter(t *testing.T, day reporting.DayTotals) *serviceReporter {
 	t.Helper()
-	ix := reportFixtureIndex(t)
-	date, err := time.Parse(reportDateLayout, day.Date)
+	ix := reportingtest.ReportFixtureIndex(t)
+	date, err := time.Parse(reporting.ReportDateLayout, day.Date)
 	require.NoError(t, err)
-	day.Version = dayTotalsVersion
+	day.Version = reporting.DayTotalsVersion
 	store := &fakeReportStore{days: map[string]storedServiceDay{day.Date: {
-		Date: date, OnTimeEarly: testReportSettings.onTimeEarly, OnTimeLate: testReportSettings.onTimeLate, Totals: day,
+		Date: date, OnTimeEarly: testReportSettings.OnTimeEarly, OnTimeLate: testReportSettings.OnTimeLate, Totals: day,
 	}}}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r
 }
 
@@ -239,7 +241,7 @@ func keptDayReporter(t *testing.T, day dayTotals) *serviceReporter {
 // often bunched is named when another route has gaps too; under the on-time
 // headline it is not.
 func TestReportsPage_MostBunchedRoute(t *testing.T) {
-	headwayOnly := keptDayReporter(t, dayTotals{Date: "2026-09-02", Routes: []routeDayTotals{
+	headwayOnly := keptDayReporter(t, reporting.DayTotals{Date: "2026-09-02", Routes: []reporting.RouteDayTotals{
 		headwayRoute("A", 10, 1, 2), headwayRoute("B", 10, 4, 0),
 	}})
 	data, _ := reportsView(t, headwayOnly, "date=2026-09-02&compare=off")
@@ -247,8 +249,8 @@ func TestReportsPage_MostBunchedRoute(t *testing.T) {
 	assert.Equal(t, "Road B is the route with the most bunching: 40% of its gaps were bunched. Times are America/Los_Angeles time.", data["Lede"])
 
 	timetabled := headwayRoute("C", 0, 0, 0)
-	timetabled.Gaps, timetabled.Hours = make([]directionGapTotals, 0), []hourTotals{{Hour: 8, Scheduled: 1, Run: 1, OnTime: 3, Late: 1}}
-	mixed := keptDayReporter(t, dayTotals{Date: "2026-09-02", Routes: []routeDayTotals{
+	timetabled.Gaps, timetabled.Hours = make([]reporting.DirectionGapTotals, 0), []reporting.HourTotals{{Hour: 8, Scheduled: 1, Run: 1, OnTime: 3, Late: 1}}
+	mixed := keptDayReporter(t, reporting.DayTotals{Date: "2026-09-02", Routes: []reporting.RouteDayTotals{
 		headwayRoute("A", 10, 1, 2), headwayRoute("B", 10, 4, 0), timetabled,
 	}})
 	data, _ = reportsView(t, mixed, "date=2026-09-02&compare=off")
@@ -258,18 +260,18 @@ func TestReportsPage_MostBunchedRoute(t *testing.T) {
 }
 
 func TestAnalyticsHeadline_Gaps(t *testing.T) {
-	gaps := gapCounts{Gaps: 17, Bunched: 5, LongGaps: 2}
+	gaps := reporting.GapCounts{Gaps: 17, Bunched: 5, LongGaps: 2}
 	for _, tc := range []struct {
 		name    string
-		total   reportCounts
+		total   reporting.ReportCounts
 		isToday bool
 		want    string
 	}{
-		{"gaps", reportCounts{Scheduled: 25, Run: 15, Gaps: gaps}, false, "29% of gaps were bunched and 12% were long yesterday"},
-		{"gaps today", reportCounts{Scheduled: 25, Run: 15, Gaps: gaps}, true, "29% of gaps are bunched and 12% long so far today"},
-		{"a stop judged keeps on time", reportCounts{Scheduled: 25, Run: 15, OnTime: 1, Gaps: gaps}, false, "On time was 100% yesterday"},
-		{"a stop judged today keeps on time", reportCounts{Scheduled: 25, Run: 15, Late: 1, Gaps: gaps}, true, "On time is 0% so far today"},
-		{"only gaps unknown", reportCounts{Scheduled: 25, Run: 15, Gaps: gapCounts{Unknown: 3}}, false, "No stop was judged yesterday"},
+		{"gaps", reporting.ReportCounts{Scheduled: 25, Run: 15, Gaps: gaps}, false, "29% of gaps were bunched and 12% were long yesterday"},
+		{"gaps today", reporting.ReportCounts{Scheduled: 25, Run: 15, Gaps: gaps}, true, "29% of gaps are bunched and 12% long so far today"},
+		{"a stop judged keeps on time", reporting.ReportCounts{Scheduled: 25, Run: 15, OnTime: 1, Gaps: gaps}, false, "On time was 100% yesterday"},
+		{"a stop judged today keeps on time", reporting.ReportCounts{Scheduled: 25, Run: 15, Late: 1, Gaps: gaps}, true, "On time is 0% so far today"},
+		{"only gaps unknown", reporting.ReportCounts{Scheduled: 25, Run: 15, Gaps: reporting.GapCounts{Unknown: 3}}, false, "No stop was judged yesterday"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, analyticsHeadline(tc.total, "yesterday", tc.isToday))
@@ -278,8 +280,8 @@ func TestAnalyticsHeadline_Gaps(t *testing.T) {
 }
 
 func TestMostBunchedSentence(t *testing.T) {
-	sentence := func(routes ...routeDayTotals) string {
-		got, total := routeTotals([]dayTotals{{Routes: routes}})
+	sentence := func(routes ...reporting.RouteDayTotals) string {
+		got, total := routeTotals([]reporting.DayTotals{{Routes: routes}})
 		return mostBunchedSentence(got, total)
 	}
 	assert.Equal(t, "Road B is the route with the most bunching: 40% of its gaps were bunched.", sentence(headwayRoute("A", 10, 1, 5), headwayRoute("B", 10, 4, 0)))
@@ -297,36 +299,36 @@ func TestMostBunchedSentence(t *testing.T) {
 
 func TestGapTotals(t *testing.T) {
 	zero, one := 0, 1
-	direction := func(id *int, headsign string, c gapCounts) directionGapTotals {
-		return directionGapTotals{DirectionID: id, Headsign: headsign, Hours: []gapHourTotals{{Hour: 7, gapCounts: c}}}
+	direction := func(id *int, headsign string, c reporting.GapCounts) reporting.DirectionGapTotals {
+		return reporting.DirectionGapTotals{DirectionID: id, Headsign: headsign, Hours: []reporting.GapHourTotals{{Hour: 7, GapCounts: c}}}
 	}
-	older := dayTotals{Routes: []routeDayTotals{
-		{RouteID: "R5", Gaps: []directionGapTotals{
-			direction(&zero, "Northbound", gapCounts{Gaps: 2, Bunched: 1, SumGapS: 600, SumGapSq: 360000, SumScheduledS: 600, SumScheduledSq: 360000}),
-			direction(&one, "South", gapCounts{Gaps: 1, LongGaps: 1, Unknown: 2}),
+	older := reporting.DayTotals{Routes: []reporting.RouteDayTotals{
+		{RouteID: "R5", Gaps: []reporting.DirectionGapTotals{
+			direction(&zero, "Northbound", reporting.GapCounts{Gaps: 2, Bunched: 1, SumGapS: 600, SumGapSq: 360000, SumScheduledS: 600, SumScheduledSq: 360000}),
+			direction(&one, "South", reporting.GapCounts{Gaps: 1, LongGaps: 1, Unknown: 2}),
 		}},
-		{RouteID: "GONE", Gaps: []directionGapTotals{
-			direction(nil, "Zoo", gapCounts{Gaps: 3}),
-			direction(nil, "Airport", gapCounts{Gaps: 1}),
+		{RouteID: "GONE", Gaps: []reporting.DirectionGapTotals{
+			direction(nil, "Zoo", reporting.GapCounts{Gaps: 3}),
+			direction(nil, "Airport", reporting.GapCounts{Gaps: 1}),
 		}},
 	}}
-	newer := dayTotals{Routes: []routeDayTotals{
-		{RouteID: "R5", Gaps: []directionGapTotals{
-			direction(&one, "South", gapCounts{Gaps: 4, Bunched: 2}),
-			direction(&zero, "North", gapCounts{Gaps: 5, Unknown: 1, SumGapS: 1200, SumGapSq: 1440000, SumScheduledS: 600, SumScheduledSq: 360000}),
+	newer := reporting.DayTotals{Routes: []reporting.RouteDayTotals{
+		{RouteID: "R5", Gaps: []reporting.DirectionGapTotals{
+			direction(&one, "South", reporting.GapCounts{Gaps: 4, Bunched: 2}),
+			direction(&zero, "North", reporting.GapCounts{Gaps: 5, Unknown: 1, SumGapS: 1200, SumGapSq: 1440000, SumScheduledS: 600, SumScheduledSq: 360000}),
 		}},
-		{RouteID: "R6", Hours: []hourTotals{{Hour: 7, Scheduled: 1}}, Gaps: make([]directionGapTotals, 0)},
+		{RouteID: "R6", Hours: []reporting.HourTotals{{Hour: 7, Scheduled: 1}}, Gaps: make([]reporting.DirectionGapTotals, 0)},
 	}}
 
-	totals := gapTotals([]dayTotals{older, newer})
+	totals := gapTotals([]reporting.DayTotals{older, newer})
 
 	require.Len(t, totals, 2, "no entry for a route run by timetable")
 	assert.Equal(t, []directionTotal{
-		{DirectionID: &zero, Headsign: "North", gapCounts: gapCounts{Gaps: 7, Bunched: 1, Unknown: 1, SumGapS: 1800, SumGapSq: 1800000, SumScheduledS: 1200, SumScheduledSq: 720000}},
-		{DirectionID: &one, Headsign: "South", gapCounts: gapCounts{Gaps: 5, Bunched: 2, LongGaps: 1, Unknown: 2}},
+		{DirectionID: &zero, Headsign: "North", GapCounts: reporting.GapCounts{Gaps: 7, Bunched: 1, Unknown: 1, SumGapS: 1800, SumGapSq: 1800000, SumScheduledS: 1200, SumScheduledSq: 720000}},
+		{DirectionID: &one, Headsign: "South", GapCounts: reporting.GapCounts{Gaps: 5, Bunched: 2, LongGaps: 1, Unknown: 2}},
 	}, totals["R5"], "by direction_id whatever the order, named by the newest day")
 	assert.Equal(t, []string{"Airport", "Zoo"}, []string{totals["GONE"][0].Headsign, totals["GONE"][1].Headsign}, "with no direction_id, by headsign")
-	assert.Empty(t, gapTotals([]dayTotals{{Routes: []routeDayTotals{{RouteID: "R6"}}}}))
+	assert.Empty(t, gapTotals([]reporting.DayTotals{{Routes: []reporting.RouteDayTotals{{RouteID: "R6"}}}}))
 
 	// Extra wait over both days is worked out from their sums, not as the
 	// average of each day's: a 20-minute gap and a 10-minute one, every 10.
@@ -338,10 +340,10 @@ func TestNewReportGapRow(t *testing.T) {
 	route := reportRouteRow{RouteID: "R5", Name: "Every ten", Ran: 3, Scheduled: 4}
 	id := 1
 	assert.Equal(t, reportGapRow{Route: route, Direction: "to North", Judged: 8, Unknown: 2, Bunched: "25.0%", LongGaps: "12.5%", ExtraWait: "0.5"},
-		newReportGapRow(route, directionTotal{DirectionID: &id, Headsign: "North", gapCounts: gapCounts{Gaps: 8, Bunched: 2, LongGaps: 1, Unknown: 2, SumGapS: 60, SumGapSq: 7200, SumScheduledS: 60, SumScheduledSq: 3600}}))
+		newReportGapRow(route, directionTotal{DirectionID: &id, Headsign: "North", GapCounts: reporting.GapCounts{Gaps: 8, Bunched: 2, LongGaps: 1, Unknown: 2, SumGapS: 60, SumGapSq: 7200, SumScheduledS: 60, SumScheduledSq: 3600}}))
 	assert.Equal(t, "direction 1", newReportGapRow(route, directionTotal{DirectionID: &id}).Direction, "no headsign")
 	assert.Empty(t, newReportGapRow(route, directionTotal{}).Direction)
-	assert.Equal(t, reportGapRow{Route: route, Unknown: 3}, newReportGapRow(route, directionTotal{gapCounts: gapCounts{Unknown: 3}}), "nothing judged, nothing to share")
+	assert.Equal(t, reportGapRow{Route: route, Unknown: 3}, newReportGapRow(route, directionTotal{GapCounts: reporting.GapCounts{Unknown: 3}}), "nothing judged, nothing to share")
 }
 
 func TestFormatExtraWait(t *testing.T) {
@@ -357,51 +359,55 @@ func TestFormatExtraWait(t *testing.T) {
 }
 
 func TestGapHoursOfDay(t *testing.T) {
-	direction := func(hours ...gapHourTotals) directionGapTotals { return directionGapTotals{Hours: hours} }
-	hour := func(h int, c gapCounts) gapHourTotals { return gapHourTotals{Hour: h, gapCounts: c} }
-	day := dayTotals{Routes: []routeDayTotals{
-		{Gaps: []directionGapTotals{
-			direction(hour(6, gapCounts{Unknown: 3}), hour(7, gapCounts{Gaps: 10, Bunched: 3, LongGaps: 2})),
-			direction(hour(7, gapCounts{Gaps: 4, Bunched: 2})),
+	direction := func(hours ...reporting.GapHourTotals) reporting.DirectionGapTotals {
+		return reporting.DirectionGapTotals{Hours: hours}
+	}
+	hour := func(h int, c reporting.GapCounts) reporting.GapHourTotals {
+		return reporting.GapHourTotals{Hour: h, GapCounts: c}
+	}
+	day := reporting.DayTotals{Routes: []reporting.RouteDayTotals{
+		{Gaps: []reporting.DirectionGapTotals{
+			direction(hour(6, reporting.GapCounts{Unknown: 3}), hour(7, reporting.GapCounts{Gaps: 10, Bunched: 3, LongGaps: 2})),
+			direction(hour(7, reporting.GapCounts{Gaps: 4, Bunched: 2})),
 		}},
-		{Gaps: []directionGapTotals{direction(hour(24, gapCounts{Gaps: 2, LongGaps: 1}))}},
-		{Hours: []hourTotals{{Hour: 5, Scheduled: 4}}},
+		{Gaps: []reporting.DirectionGapTotals{direction(hour(24, reporting.GapCounts{Gaps: 2, LongGaps: 1}))}},
+		{Hours: []reporting.HourTotals{{Hour: 5, Scheduled: 4}}},
 	}}
 
-	hours := gapHoursOfDay([]dayTotals{day, day})
+	hours := gapHoursOfDay([]reporting.DayTotals{day, day})
 
 	require.Len(t, hours, 19, "from 06:00, an hour with gaps none judged, to the hour after midnight")
 	assert.Equal(t, hourSplit{Hour: 6}, hours[0])
 	assert.Equal(t, hourSplit{Hour: 7, Count: 28, Lower: 4, Upper: 10, Rest: 14}, hours[1], "both days' gaps: long, bunched and neither")
 	assert.Equal(t, hourSplit{Hour: 8}, hours[2])
 	assert.Equal(t, hourSplit{Hour: 24, Count: 4, Lower: 2, Rest: 2}, hours[18])
-	assert.Empty(t, gapHoursOfDay([]dayTotals{{Routes: []routeDayTotals{{Hours: []hourTotals{{Hour: 5, Scheduled: 4}}}}}}), "trips but no gaps")
+	assert.Empty(t, gapHoursOfDay([]reporting.DayTotals{{Routes: []reporting.RouteDayTotals{{Hours: []reporting.HourTotals{{Hour: 5, Scheduled: 4}}}}}}), "trips but no gaps")
 }
 
 func TestGapRatios(t *testing.T) {
-	tenths := gapRatios([]dayTotals{
-		{GapRatios: []gapRatioCount{{Tenth: 2, Gaps: 5}, {Tenth: 30, Gaps: 1}}},
-		{GapRatios: []gapRatioCount{{Tenth: 2, Gaps: 1}, {Tenth: 0, Gaps: 2}, {Tenth: 31, Gaps: 4}, {Tenth: -1, Gaps: 7}}},
+	tenths := gapRatios([]reporting.DayTotals{
+		{GapRatios: []reporting.GapRatioCount{{Tenth: 2, Gaps: 5}, {Tenth: 30, Gaps: 1}}},
+		{GapRatios: []reporting.GapRatioCount{{Tenth: 2, Gaps: 1}, {Tenth: 0, Gaps: 2}, {Tenth: 31, Gaps: 4}, {Tenth: -1, Gaps: 7}}},
 	})
-	require.Len(t, tenths, gapRatioTop+1)
-	want := make([]int, gapRatioTop+1)
+	require.Len(t, tenths, reporting.GapRatioTop+1)
+	want := make([]int, reporting.GapRatioTop+1)
 	want[0], want[2], want[30] = 2, 6, 1
 	assert.Equal(t, want, tenths, "a tenth off the chart is left out")
 }
 
 func TestNewAnalyticsTiles_Gaps(t *testing.T) {
-	c := reportCounts{Scheduled: 4, Run: 3, Gaps: gapCounts{Gaps: 3, Bunched: 1, LongGaps: 2}}
+	c := reporting.ReportCounts{Scheduled: 4, Run: 3, Gaps: reporting.GapCounts{Gaps: 3, Bunched: 1, LongGaps: 2}}
 	assert.Nil(t, newAnalyticsTiles(c, false).Gaps)
 	assert.Equal(t, &gapTiles{Known: true, Bunched: 33, Long: 67, BunchedNote: "1 gap under 25% of the scheduled gap", LongNote: "2 gaps over 150% of the scheduled gap"},
 		newAnalyticsTiles(c, true).Gaps)
 	assert.Equal(t, &gapTiles{BunchedNote: "0 gaps under 25% of the scheduled gap", LongNote: "0 gaps over 150% of the scheduled gap"},
-		newAnalyticsTiles(reportCounts{Gaps: gapCounts{Unknown: 2}}, true).Gaps, "no gap judged")
+		newAnalyticsTiles(reporting.ReportCounts{Gaps: reporting.GapCounts{Unknown: 2}}, true).Gaps, "no gap judged")
 }
 
 func TestNewAnalyticsMetrics_Gaps(t *testing.T) {
-	query := analyticsQuery{Date: "2026-11-17", Days: 7, Metric: metricLongGaps, Compare: true}
-	total := reportCounts{Gaps: gapCounts{Gaps: 200, Bunched: 12, LongGaps: 40}}
-	before := reportCounts{Gaps: gapCounts{Gaps: 100, Bunched: 9, LongGaps: 20}}
+	query := analyticsQuery{Date: "2026-11-17", Days: 7, Metric: reporting.MetricLongGaps, Compare: true}
+	total := reporting.ReportCounts{Gaps: reporting.GapCounts{Gaps: 200, Bunched: 12, LongGaps: 40}}
+	before := reporting.ReportCounts{Gaps: reporting.GapCounts{Gaps: 100, Bunched: 9, LongGaps: 20}}
 
 	metrics := newAnalyticsMetrics(query, total, &before, true)
 
@@ -413,27 +419,27 @@ func TestNewAnalyticsMetrics_Gaps(t *testing.T) {
 	alone := newAnalyticsMetrics(query, total, nil, true)
 	assert.Equal(t, "12 of 200 gaps", alone[5].Note)
 	assert.Equal(t, "40 of 200 gaps", alone[6].Note)
-	none := newAnalyticsMetrics(query, reportCounts{}, nil, true)
+	none := newAnalyticsMetrics(query, reporting.ReportCounts{}, nil, true)
 	assert.Equal(t, [2]string{"None", "0 of 0 gaps"}, [2]string{none[5].Value, none[5].Note})
 	assert.Len(t, newAnalyticsMetrics(query, total, nil, false), 5)
 }
 
 func TestReportCounts_Gaps(t *testing.T) {
-	c := reportCounts{OnTime: 4, Gaps: gapCounts{Gaps: 20, Bunched: 2, LongGaps: 5}}
-	assert.InDelta(t, 10, *c.measure(metricBunched), 1e-9)
-	assert.InDelta(t, 25, *c.measure(metricLongGaps), 1e-9)
-	assert.Nil(t, reportCounts{OnTime: 4}.measure(metricBunched), "of no gap judged")
-	assert.Nil(t, reportCounts{OnTime: 4}.measure(metricLongGaps))
+	c := reporting.ReportCounts{OnTime: 4, Gaps: reporting.GapCounts{Gaps: 20, Bunched: 2, LongGaps: 5}}
+	assert.InDelta(t, 10, *c.Measure(reporting.MetricBunched), 1e-9)
+	assert.InDelta(t, 25, *c.Measure(reporting.MetricLongGaps), 1e-9)
+	assert.Nil(t, reporting.ReportCounts{OnTime: 4}.Measure(reporting.MetricBunched), "of no gap judged")
+	assert.Nil(t, reporting.ReportCounts{OnTime: 4}.Measure(reporting.MetricLongGaps))
 
-	one := gapCounts{Gaps: 1, Bunched: 2, LongGaps: 3, Unknown: 4, SumGapS: 5, SumGapSq: 6, SumScheduledS: 7, SumScheduledSq: 8}
-	var sum reportCounts
-	sum.add(reportCounts{Gaps: one})
-	sum.add(reportCounts{Scheduled: 1, Gaps: one})
-	assert.Equal(t, reportCounts{Scheduled: 1, Gaps: gapCounts{Gaps: 2, Bunched: 4, LongGaps: 6, Unknown: 8, SumGapS: 10, SumGapSq: 12, SumScheduledS: 14, SumScheduledSq: 16}}, sum)
+	one := reporting.GapCounts{Gaps: 1, Bunched: 2, LongGaps: 3, Unknown: 4, SumGapS: 5, SumGapSq: 6, SumScheduledS: 7, SumScheduledSq: 8}
+	var sum reporting.ReportCounts
+	sum.Add(reporting.ReportCounts{Gaps: one})
+	sum.Add(reporting.ReportCounts{Scheduled: 1, Gaps: one})
+	assert.Equal(t, reporting.ReportCounts{Scheduled: 1, Gaps: reporting.GapCounts{Gaps: 2, Bunched: 4, LongGaps: 6, Unknown: 8, SumGapS: 10, SumGapSq: 12, SumScheduledS: 14, SumScheduledSq: 16}}, sum)
 
-	assert.True(t, gapMetric(metricBunched))
-	assert.True(t, gapMetric(metricLongGaps))
-	assert.False(t, gapMetric(metricLate))
+	assert.True(t, gapMetric(reporting.MetricBunched))
+	assert.True(t, gapMetric(reporting.MetricLongGaps))
+	assert.False(t, gapMetric(reporting.MetricLate))
 	assert.False(t, gapMetric("speed"))
 }
 
@@ -457,7 +463,7 @@ func TestReportsPage_GapsFromTheStore(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	clearKept := func() {
-		_, err := store.pool.Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, reportDay.AddDate(0, 0, -13), reportDay)
+		_, err := store.pool.Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, reportingtest.ReportDay.AddDate(0, 0, -13), reportingtest.ReportDay)
 		require.NoError(t, err)
 	}
 	clearTripTestData(t, store)
@@ -467,11 +473,11 @@ func TestReportsPage_GapsFromTheStore(t *testing.T) {
 		clearKept()
 	})
 
-	ix := gapFixtureIndex(t)
-	trips, trails := gapFixtureTrips(t, ix)
+	ix := reportingtest.GapFixtureIndex(t)
+	trips, trails := reportingtest.GapFixtureTrips(t, ix)
 	storeReportDay(t, store, trips, trails)
 	index := func() *rider.Index { return ix }
-	clock := func() time.Time { return reportFixtureNow }
+	clock := func() time.Time { return reportingtest.ReportFixtureNow }
 
 	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, index, testReportSettings)
 	memory.SetClock(clock)

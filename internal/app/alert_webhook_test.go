@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
@@ -483,9 +484,9 @@ func TestAheadWords(t *testing.T) {
 // headway in the words the Analytics run row uses for the same gap, so the
 // two pages never disagree about one pair of vehicles.
 func TestAheadWords_SaysTheGapAsTheRunRowsDo(t *testing.T) {
-	runs := map[int64]routeRun{12: {tripRun: tripRun{ID: 12, VehicleID: "bus-12", VehicleLabel: "Bus 12"}}}
+	runs := map[int64]routeRun{12: {TripRun: reporting.TripRun{ID: 12, VehicleID: "bus-12", VehicleLabel: "Bus 12"}}}
 	for _, spacing := range []int{0, 40, 60, 75, 110, 149} {
-		row := newReportRunGap(&stopGap{gap: time.Duration(spacing) * time.Second, scheduled: 450 * time.Second, ahead: 12}, runs)
+		row := newReportRunGap(&reporting.StopGap{Gap: time.Duration(spacing) * time.Second, Scheduled: 450 * time.Second, Ahead: 12}, runs)
 		alert := aheadWords(&alertAhead{VehicleID: "bus-12", VehicleLabel: "Bus 12", SpacingS: spacing, ScheduledGapS: 450})
 		assert.Equal(t, strings.Replace(row.Text, " after ", " behind ", 1)+", "+row.Every, alert, "%d s", spacing)
 	}

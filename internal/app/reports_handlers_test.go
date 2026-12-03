@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
@@ -26,7 +28,7 @@ func getServiceReport(t *testing.T, r *serviceReporter, query string) *httptest.
 }
 
 func TestHandleServiceReport_JSON(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	rec := getServiceReport(t, r, "?date=2026-09-02")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -69,11 +71,11 @@ func TestHandleServiceReport_JSON(t *testing.T) {
 }
 
 func TestHandleServiceReport_CSVMatchesJSON(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	jsonRec := getServiceReport(t, r, "?date=2026-09-02")
 	require.Equal(t, http.StatusOK, jsonRec.Code)
-	var rep serviceReport
+	var rep reporting.ServiceReport
 	require.NoError(t, json.Unmarshal(jsonRec.Body.Bytes(), &rep))
 
 	rec := getServiceReport(t, r, "?date=2026-09-02&format=csv")
@@ -92,7 +94,7 @@ func TestHandleServiceReport_CSVMatchesJSON(t *testing.T) {
 }
 
 // csvRow is a JSON route row as the CSV should have it.
-func csvRow(date string, r routeReport) []string {
+func csvRow(date string, r reporting.RouteReport) []string {
 	percent := func(p *float64) string {
 		if p == nil {
 			return ""
@@ -130,7 +132,7 @@ func TestHandleServiceReport_CSVEscapesFormulas(t *testing.T) {
 }
 
 func TestHandleServiceReport_EmptyDay(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow.AddDate(0, 0, 10))
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
 
 	rec := getServiceReport(t, r, "?date=2026-09-06")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -144,7 +146,7 @@ func TestHandleServiceReport_EmptyDay(t *testing.T) {
 }
 
 func TestHandleServiceReport_DefaultsToYesterday(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	rec := getServiceReport(t, r, "")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -152,7 +154,7 @@ func TestHandleServiceReport_DefaultsToYesterday(t *testing.T) {
 }
 
 func TestHandleServiceReport_Errors(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	cases := []struct {
 		name    string
 		r       *serviceReporter

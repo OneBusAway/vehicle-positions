@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -27,7 +28,7 @@ type storedServiceDay struct {
 	Date        time.Time
 	OnTimeEarly time.Duration
 	OnTimeLate  time.Duration
-	Totals      dayTotals
+	Totals      reporting.DayTotals
 }
 
 // ListServiceDays returns the days kept from first to last, both included,
@@ -52,10 +53,10 @@ func (s *Store) ListServiceDays(ctx context.Context, first, last time.Time) ([]s
 		// covers it: the day is worked out again and its row replaced.
 		if err := json.Unmarshal(row.Totals, &day.Totals); err != nil {
 			slog.Warn("analytics: a kept service day does not decode, working it out again",
-				"date", day.Date.Format(reportDateLayout), "error", err)
+				"date", day.Date.Format(reporting.ReportDateLayout), "error", err)
 			continue
 		}
-		day.Totals.Date = day.Date.Format(reportDateLayout)
+		day.Totals.Date = day.Date.Format(reporting.ReportDateLayout)
 		days = append(days, day)
 	}
 	return days, nil

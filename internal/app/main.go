@@ -21,6 +21,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -450,10 +451,10 @@ func Main() {
 	// Driver vehicles are placed on their trips against the same schedule, and
 	// called off route at the same distance the catalog gives the driver apps.
 	tracker.SetTripLocator(tracking.NewTripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance))
-	reports := newServiceReporter(store, schedule.Index, reportSettings{
-		onTimeEarly:      config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", defaultReportOnTimeEarly),
-		onTimeLate:       config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", defaultReportOnTimeLate),
-		maxShapeDistance: riderCfg.Thresholds.MaxShapeDistance,
+	reports := newServiceReporter(store, schedule.Index, reporting.ReportSettings{
+		OnTimeEarly:      config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", reporting.DefaultReportOnTimeEarly),
+		OnTimeLate:       config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", reporting.DefaultReportOnTimeLate),
+		MaxShapeDistance: riderCfg.Thresholds.MaxShapeDistance,
 	})
 	// Past days of Analytics are worked out ahead of the first look at them.
 	reports.retention = retention

@@ -127,10 +127,10 @@ var schemaStructs = map[string]string{
 	"AlertList":            "alertListResponse",
 	"Alert":                "alertEntry",
 	"AlertAhead":           "alertAhead",
-	"ServiceReport":        "serviceReport",
-	"RouteServiceReport":   "routeReport",
-	"ScheduledTripReport":  "tripReport",
-	"ServiceReportRun":     "tripRun",
+	"ServiceReport":        "ServiceReport",
+	"RouteServiceReport":   "RouteReport",
+	"ScheduledTripReport":  "TripReport",
+	"ServiceReportRun":     "TripRun",
 	"FeedHealth":           "FeedHealthResponse",
 	"FeedHealthPeriod":     "HealthPeriod",
 	"FeedHealthMinute":     "HealthMinute",
@@ -140,9 +140,9 @@ var schemaStructs = map[string]string{
 
 	// A service report's trips run from frequencies.txt, and the gaps
 	// between their vehicles.
-	"ServiceReportFrequencies":     "tripFrequencies",
-	"ServiceReportFrequencyWindow": "frequencyWindow",
-	"ServiceReportGaps":            "directionGaps",
+	"ServiceReportFrequencies":     "TripFrequencies",
+	"ServiceReportFrequencyWindow": "FrequencyWindow",
+	"ServiceReportGaps":            "DirectionGaps",
 
 	// Rider mode (#94).
 	"RiderRegisterResponse": "riderRegisterResponse",
@@ -999,6 +999,7 @@ func structJSONFields(t *testing.T) map[string][]structJSONField {
 	_, files := moduleFiles(t, true)
 	files = append(files, packageFiles(t, "../model")...)
 	files = append(files, packageFiles(t, "../feedhealth")...)
+	files = append(files, packageFiles(t, "../reporting")...)
 	for _, parsed := range files {
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			spec, ok := node.(*ast.TypeSpec)

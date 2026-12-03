@@ -13,17 +13,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
-// reportFixtureNow is two days after the fixture day, when its service is
-// long over.
-var reportFixtureNow = time.Date(2026, 9, 4, 19, 0, 0, 0, time.UTC)
-
 func TestRunServiceDate(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	la := ix.Timezone()
 	cases := []struct {
 		name   string
@@ -52,7 +50,7 @@ func TestRunServiceDate(t *testing.T) {
 }
 
 func TestServiceReporter_FixtureDay(t *testing.T) {
-	r, _, index := newFixtureReporter(t, reportFixtureNow)
+	r, _, index := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	rep, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
@@ -93,9 +91,9 @@ func TestServiceReporter_FixtureDay(t *testing.T) {
 
 	t1 := r1.Trips[0]
 	require.Len(t, t1.Runs, 1, "T1 the next morning is the next day's run")
-	assert.Equal(t, tripRun{ID: 1, VehicleID: "bus-T1", VehicleLabel: "Bus T1", DriverName: "Driver T1"}, t1.Runs[0])
-	assert.WithinDuration(t, reportDayStart.Add(hms(8, 0, 0)), t1.ScheduledDeparture, 0)
-	assert.WithinDuration(t, reportDayStart.Add(hms(8, 10, 0)), t1.ScheduledArrival, 0)
+	assert.Equal(t, reporting.TripRun{ID: 1, VehicleID: "bus-T1", VehicleLabel: "Bus T1", DriverName: "Driver T1"}, t1.Runs[0])
+	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 0, 0)), t1.ScheduledDeparture, 0)
+	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 10, 0)), t1.ScheduledArrival, 0)
 	assert.Equal(t, "North", t1.Headsign)
 	require.NotNil(t, t1.DepartureDeviationS)
 	require.NotNil(t, t1.ArrivalDeviationS)
@@ -124,7 +122,7 @@ func TestServiceReporter_FixtureDay(t *testing.T) {
 // weekday service off and runs the Saturday one, so the only trip scheduled
 // is T2, and no route without service that day is listed.
 func TestServiceReporter_CalendarDates(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow.AddDate(0, 0, 10))
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
 
 	rep, err := r.report(context.Background(), "2026-09-07")
 	require.NoError(t, err)
@@ -142,22 +140,22 @@ func TestServiceReporter_CalendarDates(t *testing.T) {
 // just after. The report lists both runs and does not make up a time at ST2,
 // which neither was seen passing.
 func TestServiceReporter_KeepsTheRunsOfOneTripApart(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	t1 := ridertest.MustTrip(t, ix, "T1")
-	run := func(id int64, legs []reportLeg) (model.TripSummary, []model.LocationPoint) {
+	run := func(id int64, legs []reportingtest.ReportLeg) (model.TripSummary, []model.LocationPoint) {
 		return model.TripSummary{
 			ID: id, VehicleID: "bus-" + strconv.FormatInt(id, 10), RouteID: t1.RouteID, GtfsTripID: "T1",
-			StartTime: reportDayStart.Add(legs[0].at), Status: "completed",
-		}, driveTrip(t1, reportDayStart, legs, nil)
+			StartTime: reportingtest.ReportDayStart.Add(legs[0].At), Status: "completed",
+		}, reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, legs, nil)
 	}
-	first, firstTrail := run(1, []reportLeg{{hms(7, 57, 0), 0}, {hms(8, 0, 0), 0}, {hms(8, 1, 20), 400}})
-	second, secondTrail := run(2, []reportLeg{{hms(8, 1, 30), 600}, {hms(8, 2, 50), t1.Shape.Length}, {hms(8, 5, 0), t1.Shape.Length}})
+	first, firstTrail := run(1, []reportingtest.ReportLeg{{At: reportingtest.HMS(7, 57, 0), Along: 0}, {At: reportingtest.HMS(8, 0, 0), Along: 0}, {At: reportingtest.HMS(8, 1, 20), Along: 400}})
+	second, secondTrail := run(2, []reportingtest.ReportLeg{{At: reportingtest.HMS(8, 1, 30), Along: 600}, {At: reportingtest.HMS(8, 2, 50), Along: t1.Shape.Length}, {At: reportingtest.HMS(8, 5, 0), Along: t1.Shape.Length}})
 	store := &fakeReportStore{
 		trips:  []model.TripSummary{first, second},
 		trails: map[int64][]model.LocationPoint{1: firstTrail, 2: secondTrail},
 	}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	rep, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
@@ -175,7 +173,7 @@ func TestServiceReporter_KeepsTheRunsOfOneTripApart(t *testing.T) {
 }
 
 func TestServiceReporter_EmptyDay(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow.AddDate(0, 0, 10))
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
 
 	// A Sunday: neither the weekday nor the Saturday service runs.
 	rep, err := r.report(context.Background(), "2026-09-06")
@@ -195,7 +193,7 @@ func TestServiceReporter_DefaultsToYesterdayInTheAgencyTimezone(t *testing.T) {
 }
 
 func TestServiceReporter_Errors(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	for _, bad := range []string{"2026-9-2", "20260902", "2026-02-30", "yesterday", "0000-12-31", "9999-01-01"} {
 		_, err := r.report(context.Background(), bad)
@@ -222,7 +220,7 @@ func TestServiceReporter_Errors(t *testing.T) {
 }
 
 func TestServiceReporter_KeepsPastDays(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	first, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
@@ -237,7 +235,7 @@ func TestServiceReporter_KeepsPastDays(t *testing.T) {
 // with it. It comes back as an error to whoever waits, the slot is given back,
 // and the next request for the day reads it again.
 func TestServiceReporter_APanicWorkingOutADayIsAnError(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	logs := captureLogs(t)
 	store.mu.Lock()
 	store.onRead = func() { panic("boom") }
@@ -257,7 +255,7 @@ func TestServiceReporter_APanicWorkingOutADayIsAnError(t *testing.T) {
 // runs come from one read, and the three trips that are not the day's are not
 // read at all.
 func TestServiceReporter_ReadsTheTrailsInOneRead(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
@@ -268,7 +266,7 @@ func TestServiceReporter_ReadsTheTrailsInOneRead(t *testing.T) {
 // TestServiceReporter_ReadsNoTrailsForADayWithoutRuns: a day on which no
 // driver ran a scheduled trip has no trails, so the store is not asked for any.
 func TestServiceReporter_ReadsNoTrailsForADayWithoutRuns(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	_, err := r.report(context.Background(), "2026-09-01")
 	require.NoError(t, err)
@@ -299,15 +297,15 @@ func TestServiceReporter_WorksOutTodayEveryTime(t *testing.T) {
 }
 
 func TestServiceReporter_Settled(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	la := ix.Timezone()
 	// A day whose last scheduled arrival is 27:30, 03:30 the next morning,
 	// and one whose service ends at 22:00.
-	late := &serviceReport{serviceEnds: time.Date(2026, 9, 3, 3, 30, 0, 0, la)}
-	early := &serviceReport{serviceEnds: time.Date(2026, 9, 2, 22, 0, 0, 0, la)}
+	late := &reporting.ServiceReport{ServiceEnds: time.Date(2026, 9, 3, 3, 30, 0, 0, la)}
+	early := &reporting.ServiceReport{ServiceEnds: time.Date(2026, 9, 2, 22, 0, 0, 0, la)}
 	cases := []struct {
 		name string
-		rep  *serviceReport
+		rep  *reporting.ServiceReport
 		now  time.Time
 		want bool
 	}{
@@ -326,11 +324,11 @@ func TestServiceReporter_Settled(t *testing.T) {
 }
 
 func TestServiceReporter_RefreshedScheduleWorksDaysOutAgain(t *testing.T) {
-	r, store, first := newFixtureReporter(t, reportFixtureNow)
+	r, store, first := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 
-	second := refreshedReportFixtureIndex(t)
+	second := reportingtest.RefreshedReportFixtureIndex(t)
 	require.NotSame(t, first, second)
 	r.index = func() *rider.Index { return second }
 	_, err = r.report(context.Background(), "2026-09-02")
@@ -339,7 +337,7 @@ func TestServiceReporter_RefreshedScheduleWorksDaysOutAgain(t *testing.T) {
 }
 
 func TestServiceReporter_RefreshedScheduleDropsTheOldReports(t *testing.T) {
-	r, _, first := newFixtureReporter(t, reportFixtureNow)
+	r, _, first := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	for _, date := range []string{"2026-09-01", "2026-09-02"} {
 		_, err := r.report(context.Background(), date)
 		require.NoError(t, err)
@@ -347,7 +345,7 @@ func TestServiceReporter_RefreshedScheduleDropsTheOldReports(t *testing.T) {
 	require.Len(t, r.cache, 2)
 	require.Equal(t, loadOf(first), r.schedule)
 
-	second := refreshedReportFixtureIndex(t)
+	second := reportingtest.RefreshedReportFixtureIndex(t)
 	r.index = func() *rider.Index { return second }
 	// Today's report is never kept, so nothing takes the old reports' place:
 	// asking is enough to let them go.
@@ -364,8 +362,8 @@ func TestServiceReporter_RefreshedScheduleDropsTheOldReports(t *testing.T) {
 }
 
 func TestServiceReporter_DoesNotKeepAReportForAReplacedSchedule(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow)
-	second := refreshedReportFixtureIndex(t)
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	second := reportingtest.RefreshedReportFixtureIndex(t)
 	// While the first request is reading its trips, the schedule is
 	// refreshed and another day is asked for against the new one.
 	store.onRead = func() {
@@ -389,16 +387,16 @@ func TestServiceReporter_DoesNotKeepAReportForAReplacedSchedule(t *testing.T) {
 // until the next request, but neither that index nor any trip of it may stay
 // in memory with it.
 func TestServiceReporter_LetsAReplacedScheduleGo(t *testing.T) {
-	current := reportFixtureIndex(t)
-	trips, trails := reportFixtureTrips(t, current)
+	current := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, current)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return current }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	require.Len(t, r.cache, 1)
 	replaced, replacedTrip := weak.Make(current), weak.Make(ridertest.MustTrip(t, current, "T1"))
 
-	current = refreshedReportFixtureIndex(t)
+	current = reportingtest.RefreshedReportFixtureIndex(t)
 	runtime.GC()
 	assert.Nil(t, replaced.Value(), "the replaced index is still reachable")
 	assert.Nil(t, replacedTrip.Value(), "a trip of the replaced index is still reachable")
@@ -420,11 +418,11 @@ func TestServiceReporter_TheLoadNamesTheSchedule(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r, store, first := newFixtureReporter(t, reportFixtureNow)
+			r, store, first := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 			_, err := r.report(context.Background(), "2026-09-02")
 			require.NoError(t, err)
 
-			next := loadReportFixture(t, tc.source, first.Stats().LoadedAt)
+			next := reportingtest.LoadReportFixture(t, tc.source, first.Stats().LoadedAt)
 			require.NotSame(t, first, next)
 			r.index = func() *rider.Index { return next }
 			_, err = r.report(context.Background(), "2026-09-02")
@@ -435,8 +433,10 @@ func TestServiceReporter_TheLoadNamesTheSchedule(t *testing.T) {
 }
 
 func TestServiceReporter_CacheIsBounded(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportFixtureNow.AddDate(1, 0, 0))
-	day := func(i int) string { return time.Date(2026, 9, 1+i, 0, 0, 0, 0, time.UTC).Format(reportDateLayout) }
+	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(1, 0, 0))
+	day := func(i int) string {
+		return time.Date(2026, 9, 1+i, 0, 0, 0, 0, time.UTC).Format(reporting.ReportDateLayout)
+	}
 
 	for i := range reportCacheSize + 1 {
 		_, err := r.report(context.Background(), day(i))

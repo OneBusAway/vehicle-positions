@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
@@ -35,7 +37,7 @@ func newTripDetailMux(t *testing.T, store TripTrailStore, r *serviceReporter) *h
 // fixtureTrip is fixture trip id from the report fixture day, with its trail.
 func fixtureTrip(t *testing.T, ix *rider.Index, id int64) (model.TripSummary, []model.LocationPoint) {
 	t.Helper()
-	trips, trails := reportFixtureTrips(t, ix)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	for _, trip := range trips {
 		if trip.ID == id {
 			return trip, trails[id]
@@ -58,7 +60,7 @@ func pageTripMap(t *testing.T, body string) tripMap {
 }
 
 func TestTripDetailPage_RequiresAdminSession(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
 
@@ -80,7 +82,7 @@ func TestTripDetailPage_RequiresAdminSession(t *testing.T) {
 }
 
 func TestTripDetailPage_UnknownTrip(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	mux := newTripDetailMux(t, &fakeTripTrailStore{tripErr: ErrTripNotFound}, r)
 
 	for _, path := range []string{"/admin/trips/999", "/admin/trips/not-a-number"} {
@@ -89,7 +91,7 @@ func TestTripDetailPage_UnknownTrip(t *testing.T) {
 }
 
 func TestTripDetailPage_StoreErrors(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportFixtureNow)
+	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip := &model.TripSummary{ID: 1, VehicleID: "bus-1", Status: "completed"}
 	for name, store := range map[string]*fakeTripTrailStore{
 		"trip":  {tripErr: errors.New("boom")},
@@ -107,7 +109,7 @@ func TestTripDetailPage_StoreErrors(t *testing.T) {
 // row itself, and the stop rows must reach the same first and last stop times
 // and the same on-time and unknown shares.
 func TestTripDetail_AgreesWithTheReportsPage(t *testing.T) {
-	r, store, ix := newFixtureReporter(t, reportFixtureNow)
+	r, store, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	reportRows := make(map[string]reportTripRow)
 	for _, route := range []string{"R1", "R2", "R3"} {
@@ -118,13 +120,13 @@ func TestTripDetail_AgreesWithTheReportsPage(t *testing.T) {
 		}
 	}
 
-	for _, trip := range store.trips[:len(reportFixtureRuns)] {
+	for _, trip := range store.trips[:len(reportingtest.ReportFixtureRuns)] {
 		t.Run(trip.GtfsTripID, func(t *testing.T) {
 			want, ok := reportRows[trip.GtfsTripID]
 			require.True(t, ok)
 			require.Len(t, want.Runs, 1, "the fixture runs each trip once")
 
-			d := newTripDetail(trip, store.trails[trip.ID], ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+			d := newTripDetail(trip, store.trails[trip.ID], ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 			require.True(t, d.Timetable)
 			assert.Equal(t, want, d.Summary)
 
@@ -132,33 +134,33 @@ func TestTripDetail_AgreesWithTheReportsPage(t *testing.T) {
 			assert.Equal(t, want.Departure, d.Stops[0].Deviation, "first stop")
 			assert.Equal(t, want.Arrival, d.Stops[len(d.Stops)-1].Deviation, "last stop")
 
-			var counts stopCounts
+			var counts reporting.StopCounts
 			for _, row := range d.Stops {
 				require.True(t, row.Timed, "the fixture marks no timepoints, so every stop counts")
 				switch row.Deviation.Tone {
 				case "on-time":
-					counts.add(stopOnTime)
+					counts.Add(reporting.StopOnTime)
 				case "early":
-					counts.add(stopEarly)
+					counts.Add(reporting.StopEarly)
 				case "late":
-					counts.add(stopLate)
+					counts.Add(reporting.StopLate)
 				default:
-					counts.add(stopUnknown)
+					counts.Add(reporting.StopUnknown)
 				}
 			}
-			assert.Equal(t, want.OnTime, formatPercent(counts.onTimePercent()), "on time")
-			assert.Equal(t, want.NoReport, counts.unknown, "stops with no report")
+			assert.Equal(t, want.OnTime, formatPercent(counts.OnTimePercent()), "on time")
+			assert.Equal(t, want.NoReport, counts.Unknown, "stops with no report")
 		})
 	}
 }
 
 func TestTripDetail_TimetabledTrip(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 
 	// T1 waits at ST1 and leaves on time, is 3:16 late leaving ST2, and
 	// reaches ST3 16 s early.
 	trip, points := fixtureTrip(t, ix, 1)
-	d := newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.Equal(t, "America/Los_Angeles", d.Timezone)
 	assert.Equal(t, "07:57", d.StartClock)
 	assert.Equal(t, "2 Sep", d.StartDay)
@@ -168,9 +170,9 @@ func TestTripDetail_TimetabledTrip(t *testing.T) {
 	assert.Equal(t, "North", d.Headsign)
 	assert.Empty(t, d.Note)
 	assert.Equal(t, []tripStopRow{
-		{Sequence: 1, Name: "Stop ST1", Scheduled: "08:00", Passed: "08:00:06", PassedAt: reportDayStart.Add(hms(8, 0, 6)).Unix(), Deviation: reportDeviation{Text: "0:06 late", Tone: "on-time", Signed: "+0:06"}, Timed: true},
-		{Sequence: 2, Name: "Stop ST2", Scheduled: "08:05", Passed: "08:08:16", PassedAt: reportDayStart.Add(hms(8, 8, 16)).Unix(), Deviation: reportDeviation{Text: "3:16 late", Tone: "on-time", Signed: "+3:16"}, Timed: true},
-		{Sequence: 3, Name: "Stop ST3", Scheduled: "08:10", Passed: "08:09:44", PassedAt: reportDayStart.Add(hms(8, 9, 44)).Unix(), Deviation: reportDeviation{Text: "0:16 early", Tone: "on-time", Signed: "-0:16"}, Timed: true},
+		{Sequence: 1, Name: "Stop ST1", Scheduled: "08:00", Passed: "08:00:06", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 0, 6)).Unix(), Deviation: reportDeviation{Text: "0:06 late", Tone: "on-time", Signed: "+0:06"}, Timed: true},
+		{Sequence: 2, Name: "Stop ST2", Scheduled: "08:05", Passed: "08:08:16", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 16)).Unix(), Deviation: reportDeviation{Text: "3:16 late", Tone: "on-time", Signed: "+3:16"}, Timed: true},
+		{Sequence: 3, Name: "Stop ST3", Scheduled: "08:10", Passed: "08:09:44", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 9, 44)).Unix(), Deviation: reportDeviation{Text: "0:16 early", Tone: "on-time", Signed: "-0:16"}, Timed: true},
 	}, d.Stops)
 	require.NotNil(t, d.LastStop)
 	assert.Equal(t, d.Stops[2].Deviation, *d.LastStop, "the header's verdict is the last stop passed")
@@ -182,7 +184,7 @@ func TestTripDetail_TimetabledTrip(t *testing.T) {
 	// RG's phone is silent around ST2, so its time there is unknown.
 	trip, points = fixtureTrip(t, ix, 4)
 	require.Equal(t, "RG", trip.GtfsTripID)
-	d = newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d = newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.Equal(t, tripStopRow{Sequence: 2, Name: "Stop ST2", Scheduled: "13:05", Deviation: reportDeviation{Text: "unknown", Tone: "unknown"}, Timed: true}, d.Stops[1])
 	assert.Equal(t, "2 of 2 passed", d.StopsOnTime)
 	assert.Equal(t, "On time at 2 of the 2 stops passed; 1 has no report", d.StopsSummary)
@@ -190,7 +192,7 @@ func TestTripDetail_TimetabledTrip(t *testing.T) {
 	// RM runs after midnight on the service day before the calendar day.
 	trip, points = fixtureTrip(t, ix, 5)
 	require.Equal(t, "RM", trip.GtfsTripID)
-	d = newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d = newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.Equal(t, "00:10 next day", d.Stops[0].Scheduled)
 	assert.Equal(t, "00:10:06 next day", d.Stops[0].Passed)
 	assert.Equal(t, "0:06 late", d.Stops[0].Deviation.Text)
@@ -219,10 +221,10 @@ func TestTripDetail_UntimedStop(t *testing.T) {
 	})
 	trip := ridertest.MustTrip(t, ix, "T1")
 	// Seven minutes late at ST1 and ST2, 3:34 late at ST3.
-	points := driveTrip(trip, reportDayStart, straightLegs(hms(8, 0, 0), hms(8, 7, 0), hms(8, 12, 0))(trip), nil)
-	summary := model.TripSummary{ID: 3, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(8, 0, 0)), Status: "completed"}
+	points := reportingtest.DriveTrip(trip, reportingtest.ReportDayStart, reportingtest.StraightLegs(reportingtest.HMS(8, 0, 0), reportingtest.HMS(8, 7, 0), reportingtest.HMS(8, 12, 0))(trip), nil)
+	summary := model.TripSummary{ID: 3, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 0, 0)), Status: "completed"}
 
-	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	require.Len(t, d.Stops, 3)
 	assert.True(t, d.Stops[0].Timed)
 	assert.False(t, d.Stops[1].Timed)
@@ -234,17 +236,17 @@ func TestTripDetail_UntimedStop(t *testing.T) {
 // TestTripDetail_RunningTripStopsAhead is T1 still running at 08:01, between
 // ST1 and ST2: the stops it has not got to are ahead of it, not unknown.
 func TestTripDetail_RunningTripStopsAhead(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	trip, points := fixtureTrip(t, ix, 1)
 	var sofar []model.LocationPoint
 	for _, p := range points {
-		if p.Timestamp <= reportDayStart.Add(hms(8, 1, 0)).Unix() {
+		if p.Timestamp <= reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 1, 0)).Unix() {
 			sofar = append(sofar, p)
 		}
 	}
 	trip.Status = "active"
 
-	d := newTripDetail(trip, sofar, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(trip, sofar, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	require.Len(t, d.Stops, 3)
 	assert.Equal(t, "08:00:06", d.Stops[0].Passed)
 	assert.False(t, d.Stops[0].Ahead)
@@ -266,7 +268,7 @@ func TestTripDetail_RunningTripStopsAhead(t *testing.T) {
 
 	// The same reports from a finished trip: what it never reached is unknown.
 	trip.Status = "completed"
-	d = newTripDetail(trip, sofar, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d = newTripDetail(trip, sofar, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	for _, row := range d.Stops[1:] {
 		assert.False(t, row.Ahead, row.Name)
 		assert.Equal(t, "unknown", row.Deviation.Tone, row.Name)
@@ -278,12 +280,12 @@ func TestTripDetail_RunningTripStopsAhead(t *testing.T) {
 	require.Equal(t, "RG", trip.GtfsTripID)
 	sofar = nil
 	for _, p := range points {
-		if p.Timestamp <= reportDayStart.Add(hms(13, 9, 30)).Unix() {
+		if p.Timestamp <= reportingtest.ReportDayStart.Add(reportingtest.HMS(13, 9, 30)).Unix() {
 			sofar = append(sofar, p)
 		}
 	}
 	trip.Status = "active"
-	d = newTripDetail(trip, sofar, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d = newTripDetail(trip, sofar, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.False(t, d.Stops[1].Ahead)
 	assert.Equal(t, "unknown", d.Stops[1].Deviation.Tone)
 	assert.True(t, d.Stops[2].Ahead)
@@ -292,17 +294,17 @@ func TestTripDetail_RunningTripStopsAhead(t *testing.T) {
 func TestTripDetail_HeadwayTrip(t *testing.T) {
 	ix := ridertest.FrequencyFixtureIndex(t)
 	trip := ridertest.MustTrip(t, ix, "T1")
-	points := driveTrip(trip, reportDayStart, straightLegs(hms(9, 17, 0), hms(9, 20, 0), hms(9, 28, 10))(trip), nil)
-	summary := model.TripSummary{ID: 5, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportDayStart.Add(hms(9, 17, 0)), Status: "completed"}
+	points := reportingtest.DriveTrip(trip, reportingtest.ReportDayStart, reportingtest.StraightLegs(reportingtest.HMS(9, 17, 0), reportingtest.HMS(9, 20, 0), reportingtest.HMS(9, 28, 10))(trip), nil)
+	summary := model.TripSummary{ID: 5, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 17, 0)), Status: "completed"}
 
-	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.False(t, d.Timetable)
 	assert.Equal(t, reportTripRow{}, d.Summary)
 	assert.Contains(t, d.Note, "no timetable")
 	assert.Equal(t, []tripStopRow{
-		{Sequence: 1, Name: "Stop ST1", Passed: "09:20:06", PassedAt: reportDayStart.Add(hms(9, 20, 6)).Unix(), Timed: true},
-		{Sequence: 2, Name: "Stop ST2", Passed: "09:28:16", PassedAt: reportDayStart.Add(hms(9, 28, 16)).Unix(), Timed: true},
-		{Sequence: 3, Name: "Stop ST3", Passed: "09:29:44", PassedAt: reportDayStart.Add(hms(9, 29, 44)).Unix(), Timed: true},
+		{Sequence: 1, Name: "Stop ST1", Passed: "09:20:06", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 20, 6)).Unix(), Timed: true},
+		{Sequence: 2, Name: "Stop ST2", Passed: "09:28:16", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 28, 16)).Unix(), Timed: true},
+		{Sequence: 3, Name: "Stop ST3", Passed: "09:29:44", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 29, 44)).Unix(), Timed: true},
 	}, d.Stops)
 	assert.Nil(t, d.LastStop, "nothing is judged with no timetable")
 	assert.Empty(t, d.StopsOnTime)
@@ -316,13 +318,13 @@ func TestTripDetail_HeadwayTrip(t *testing.T) {
 // TestTripDetail_NoRunNearby is T1, a weekday trip, driven on a Saturday: no
 // run of it is near enough to judge it against.
 func TestTripDetail_NoRunNearby(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	trip := ridertest.MustTrip(t, ix, "T1")
-	saturday := reportDayStart.AddDate(0, 0, 3)
-	points := driveTrip(trip, saturday, straightLegs(hms(7, 57, 0), hms(8, 0, 0), hms(8, 8, 10))(trip), nil)
-	summary := model.TripSummary{ID: 6, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: saturday.Add(hms(7, 57, 0)), Status: "completed"}
+	saturday := reportingtest.ReportDayStart.AddDate(0, 0, 3)
+	points := reportingtest.DriveTrip(trip, saturday, reportingtest.StraightLegs(reportingtest.HMS(7, 57, 0), reportingtest.HMS(8, 0, 0), reportingtest.HMS(8, 8, 10))(trip), nil)
+	summary := model.TripSummary{ID: 6, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T1", StartTime: saturday.Add(reportingtest.HMS(7, 57, 0)), Status: "completed"}
 
-	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.False(t, d.Timetable)
 	assert.Contains(t, d.Note, "No run of trip T1 is scheduled within 12 h")
 	assert.Equal(t, "08:00:06", d.Stops[0].Passed)
@@ -330,11 +332,11 @@ func TestTripDetail_NoRunNearby(t *testing.T) {
 }
 
 func TestTripDetail_RouteOnlyTrip(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.GtfsTripID = ""
 
-	d := newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.Equal(t, "1", d.Route.Name, "the route still comes from the schedule")
 	assert.Equal(t, "#0077C0", d.Map.Color)
 	assert.False(t, d.Timetable)
@@ -352,10 +354,10 @@ func TestTripDetail_RouteOnlyTrip(t *testing.T) {
 }
 
 func TestTripDetail_NoStopsToShow(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	trip, points := fixtureTrip(t, ix, 1)
 
-	d := newTripDetail(trip, points, nil, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(trip, points, nil, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.Equal(t, "UTC", d.Timezone)
 	assert.Equal(t, "14:57", d.StartClock)
 	assert.Equal(t, "The GTFS schedule is not loaded, so the trip's stops can't be shown.", d.Note)
@@ -363,7 +365,7 @@ func TestTripDetail_NoStopsToShow(t *testing.T) {
 	assert.Equal(t, defaultTrailColor, d.Map.Color)
 
 	trip.GtfsTripID = "GONE"
-	d = newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d = newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.Equal(t, "Trip GONE is not in the GTFS schedule now loaded, so its stops can't be shown.", d.Note)
 	assert.Empty(t, d.Stops)
 }
@@ -371,13 +373,13 @@ func TestTripDetail_NoStopsToShow(t *testing.T) {
 // TestTripDetail_ShapeFromStops is T4, which has no shape: as on the Reports
 // page, the vehicle is not placed and every stop is unknown.
 func TestTripDetail_ShapeFromStops(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	trip := ridertest.MustTrip(t, ix, "T4")
 	require.True(t, trip.ShapeFromStops)
-	points := driveTrip(trip, reportDayStart, stopLegs(hms(9, 58, 0), hms(10, 0, 0))(trip), nil)
-	summary := model.TripSummary{ID: 7, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T4", StartTime: reportDayStart.Add(hms(9, 58, 0)), Status: "completed"}
+	points := reportingtest.DriveTrip(trip, reportingtest.ReportDayStart, reportingtest.StopLegs(reportingtest.HMS(9, 58, 0), reportingtest.HMS(10, 0, 0))(trip), nil)
+	summary := model.TripSummary{ID: 7, VehicleID: "bus-1", RouteID: "R1", GtfsTripID: "T4", StartTime: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 58, 0)), Status: "completed"}
 
-	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow)
+	d := newTripDetail(summary, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.True(t, d.Timetable)
 	assert.Contains(t, d.Note, "has no shape")
 	for _, row := range d.Stops {
@@ -527,7 +529,7 @@ func renderTripDetailContent(t *testing.T, d tripDetail) string {
 }
 
 func TestTripDetailPage_CompletedTrip(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	end := trip.StartTime.Add(15 * time.Minute)
 	trip.EndTime = &end
@@ -547,7 +549,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.Contains(t, body, "08:08:16")
 	assert.Contains(t, body, `<span class="pill pill-ok">On time</span> <span class="muted">&#43;3:16</span>`, "inside the window a stop is on time, with the difference beside it")
 	assert.NotContains(t, body, "3:16 late", "a green pill never says late")
-	assert.Contains(t, body, `data-passed="`+strconv.FormatInt(reportDayStart.Add(hms(8, 8, 16)).Unix(), 10)+`" data-stop="Stop ST2"`, "the timeline places a stop by when it was passed")
+	assert.Contains(t, body, `data-passed="`+strconv.FormatInt(reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 16)).Unix(), 10)+`" data-stop="Stop ST2"`, "the timeline places a stop by when it was passed")
 	assert.Contains(t, body, "No gap of over 5 min between reports.")
 	assert.NotContains(t, body, `action="/admin/trips/1/end"`, "a finished trip can't be ended")
 	assert.NotContains(t, body, "New reports are added")
@@ -568,7 +570,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 }
 
 func TestTripDetailPage_ActiveTrip(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.Status = "active"
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
@@ -587,20 +589,20 @@ func TestTripDetailPage_ActiveTrip(t *testing.T) {
 // only when its label is something else, so a vehicle with no label of its own
 // is not named twice.
 func TestTripDetail_VehicleIDWhenItDiffers(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.VehicleLabel = trip.VehicleID
 
-	body := renderTripDetailContent(t, newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportFixtureNow))
+	body := renderTripDetailContent(t, newTripDetail(trip, points, ix, testReportSettings, 5*time.Minute, reportingtest.ReportFixtureNow))
 	assert.NotContains(t, body, "<dt>Vehicle ID</dt>")
 	assert.Contains(t, body, "bus-T1", "the label, which is the id")
 }
 
 func TestTripDetailPage_Gaps(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	// The phone is silent for six minutes from 07:58.
-	points = withoutFixes(points, reportDayStart, hms(7, 58, 0), hms(8, 4, 10))
+	points = reportingtest.WithoutFixes(points, reportingtest.ReportDayStart, reportingtest.HMS(7, 58, 0), reportingtest.HMS(8, 4, 10))
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
 
 	body := getAdminPage(t, mux, "/admin/trips/1")

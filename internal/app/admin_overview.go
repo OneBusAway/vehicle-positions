@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -35,8 +36,8 @@ type overviewReports struct {
 // report is the service report for day, where today is today's service date.
 // Today's and yesterday's are the kept ones; an older day is the reporter's
 // to keep.
-func (o *overviewReports) report(ctx context.Context, reports *serviceReporter, ix *rider.Index, today, day time.Time) (*serviceReport, error) {
-	date := day.Format(reportDateLayout)
+func (o *overviewReports) report(ctx context.Context, reports *serviceReporter, ix *rider.Index, today, day time.Time) (*reporting.ServiceReport, error) {
+	date := day.Format(reporting.ReportDateLayout)
 	switch {
 	case day.Equal(today):
 		return o.today.get(ctx, reports, ix, date)
@@ -53,14 +54,14 @@ type reportCache struct {
 	date string
 	load scheduleLoad
 	at   time.Time
-	rep  *serviceReport
+	rep  *reporting.ServiceReport
 }
 
 // get returns the report for date against ix, working it out when the one
 // kept is for another day or another load of the schedule, or is older than
 // overviewReportTTL. The lock is held while it is worked out, so requests that
 // arrive together share one read of the day's trails.
-func (c *reportCache) get(ctx context.Context, reports *serviceReporter, ix *rider.Index, date string) (*serviceReport, error) {
+func (c *reportCache) get(ctx context.Context, reports *serviceReporter, ix *rider.Index, date string) (*reporting.ServiceReport, error) {
 	load := loadOf(ix)
 	now := reports.Now()
 
@@ -102,7 +103,7 @@ type overviewView struct {
 	// not quiet yet: a trip in its first minutes.
 	Waiting int
 
-	OnTime onTimeSplit
+	OnTime reporting.OnTimeSplit
 	// ReportsURL opens Analytics on today.
 	ReportsURL string
 
@@ -234,7 +235,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ix := ui.reports.index()
-	var today, yesterday *serviceReport
+	var today, yesterday *reporting.ServiceReport
 	if ix != nil {
 		// ServiceDate writes the date in the layout it is parsed with here.
 		day, _ := time.Parse(model.GtfsDateLayout, ix.ServiceDate(now))
@@ -289,8 +290,8 @@ type overviewInput struct {
 	tracked   []*tracking.VehicleState
 	alerts    []alertEntry
 	settings  alertSettings
-	today     *serviceReport
-	yesterday *serviceReport
+	today     *reporting.ServiceReport
+	yesterday *reporting.ServiceReport
 	health    feedhealth.FeedHealthResponse
 	rider     riderStatusResponse
 }
@@ -361,8 +362,8 @@ func newOverviewView(in overviewInput) overviewView {
 		v.OnTime = onTimeShares(in.today)
 		for _, route := range in.today.Routes {
 			for _, trip := range route.Trips {
-				v.TripsScheduled += trip.scheduledBy(in.now)
-				v.TripsRun += trip.runBy(in.now)
+				v.TripsScheduled += trip.ScheduledBy(in.now)
+				v.TripsRun += trip.RunBy(in.now)
 			}
 		}
 	}
@@ -395,7 +396,7 @@ func overviewHeadline(reporting, onTrip int) string {
 
 // overviewLede says how today's stops stand against the timetable, and
 // against yesterday's when yesterday has stops to compare with.
-func overviewLede(hasSchedule bool, today onTimeSplit, yesterday *serviceReport) string {
+func overviewLede(hasSchedule bool, today reporting.OnTimeSplit, yesterday *reporting.ServiceReport) string {
 	switch {
 	case !hasSchedule:
 		return "No schedule is loaded, so nothing is judged against a timetable."
@@ -423,8 +424,8 @@ func overviewLede(hasSchedule bool, today onTimeSplit, yesterday *serviceReport)
 }
 
 // onTimeShares adds up a report's stops over its routes.
-func onTimeShares(rep *serviceReport) onTimeSplit {
-	return dayCounts(rep).split()
+func onTimeShares(rep *reporting.ServiceReport) reporting.OnTimeSplit {
+	return dayCounts(rep).Split()
 }
 
 // overviewRoutes is a row for each route with a trip running, in the
@@ -432,7 +433,7 @@ func onTimeShares(rep *serviceReport) onTimeSplit {
 // A vehicle is placed where the tracker last put it along its trip's shape; a
 // vehicle not yet placed, or gone from the tracker, is counted on its route
 // and not drawn.
-func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked map[string]*tracking.VehicleState, quiet map[string]alertEntry, today *serviceReport) []overviewRoute {
+func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked map[string]*tracking.VehicleState, quiet map[string]alertEntry, today *reporting.ServiceReport) []overviewRoute {
 	byRoute := make(map[string][]string)
 	for vehicleID, trip := range trips {
 		byRoute[trip.RouteID] = append(byRoute[trip.RouteID], vehicleID)
@@ -463,7 +464,7 @@ func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked ma
 			// a route on its own reads what the tile does. Its OnTimePercent
 			// is rounded to a tenth already, and rounding that again could
 			// make 45.45 read 46.
-			if split := routeCounts(route).split(); split.Known {
+			if split := routeCounts(route).Split(); split.Known {
 				onTime[route.RouteID] = strconv.Itoa(split.Percent) + "%"
 			}
 		}

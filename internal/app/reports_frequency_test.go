@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -35,17 +37,17 @@ func demoDayRuns(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64]
 	require.NoError(t, err)
 	var trips []model.TripSummary
 	trails := make(map[int64][]model.LocationPoint)
-	add := func(trip *rider.TripInfo, dayStart time.Time, legs []reportLeg, silent bool) {
+	add := func(trip *rider.TripInfo, dayStart time.Time, legs []reportingtest.ReportLeg, silent bool) {
 		id := int64(len(trips) + 1)
-		points := driveTrip(trip, dayStart, legs, nil)
+		points := reportingtest.DriveTrip(trip, dayStart, legs, nil)
 		if silent {
-			mid := (legs[0].at + legs[len(legs)-1].at) / 2
-			points = withoutFixes(points, dayStart, mid-3*time.Minute, mid+3*time.Minute)
+			mid := (legs[0].At + legs[len(legs)-1].At) / 2
+			points = reportingtest.WithoutFixes(points, dayStart, mid-3*time.Minute, mid+3*time.Minute)
 		}
 		trips = append(trips, model.TripSummary{
 			ID: id, VehicleID: fmt.Sprintf("bus-%d", id), VehicleLabel: fmt.Sprintf("Bus %d", id),
 			DriverName: "Driver", RouteID: trip.RouteID, GtfsTripID: trip.ID,
-			StartTime: dayStart.Add(legs[0].at), Status: "completed",
+			StartTime: dayStart.Add(legs[0].At), Status: "completed",
 		})
 		trails[id] = points
 	}
@@ -58,10 +60,10 @@ func demoDayRuns(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64]
 			}
 			offset := time.Duration((i*37)%13-4)*time.Minute + time.Duration((i*17)%60)*time.Second
 			drift := time.Duration(i%5-2) * 20 * time.Second
-			legs := []reportLeg{{trip.StopTimes[0].Departure + offset - 2*time.Minute, trip.StopTimes[0].AlongShape}}
+			legs := []reportingtest.ReportLeg{{At: trip.StopTimes[0].Departure + offset - 2*time.Minute, Along: trip.StopTimes[0].AlongShape}}
 			for k, stop := range trip.StopTimes {
 				shift := offset + time.Duration(k)*drift
-				legs = append(legs, reportLeg{stop.Arrival + shift, stop.AlongShape}, reportLeg{stop.Departure + shift, stop.AlongShape})
+				legs = append(legs, reportingtest.ReportLeg{At: stop.Arrival + shift, Along: stop.AlongShape}, reportingtest.ReportLeg{At: stop.Departure + shift, Along: stop.AlongShape})
 			}
 			add(trip, dayStart, legs, i%7 == 3)
 			if i%11 == 5 {
@@ -93,9 +95,9 @@ func TestServiceReporter_DemoDayIsUnchanged(t *testing.T) {
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
 	r.SetClock(func() time.Time { return demoReportDay.AddDate(0, 0, 3) })
 
-	rep, err := r.report(context.Background(), demoReportDay.Format(reportDateLayout))
+	rep, err := r.report(context.Background(), demoReportDay.Format(reporting.ReportDateLayout))
 	require.NoError(t, err)
-	totals := newDayTotals(rep, testReportSettings)
+	totals := reporting.NewDayTotals(rep, testReportSettings)
 
 	routes := make([]string, 0, len(rep.Routes))
 	digest := sha256.New()
@@ -110,10 +112,10 @@ func TestServiceReporter_DemoDayIsUnchanged(t *testing.T) {
 		}
 	}
 	type routeTotalsThen struct {
-		RouteID   string       `json:"route_id"`
-		ShortName string       `json:"short_name"`
-		LongName  string       `json:"long_name"`
-		Hours     []hourTotals `json:"hours"`
+		RouteID   string                 `json:"route_id"`
+		ShortName string                 `json:"short_name"`
+		LongName  string                 `json:"long_name"`
+		Hours     []reporting.HourTotals `json:"hours"`
 	}
 	then := make([]routeTotalsThen, 0, len(totals.Routes))
 	for i, route := range totals.Routes {
@@ -122,7 +124,7 @@ func TestServiceReporter_DemoDayIsUnchanged(t *testing.T) {
 		then = append(then, routeTotalsThen{route.RouteID, route.ShortName, route.LongName, route.Hours})
 	}
 	assert.Empty(t, totals.GapRatios)
-	for _, part := range []any{then, totals.Arrivals, totals.ArrivalsLeftOut, rep.serviceEnds.Unix()} {
+	for _, part := range []any{then, totals.Arrivals, totals.ArrivalsLeftOut, rep.ServiceEnds.Unix()} {
 		b, err := json.Marshal(part)
 		require.NoError(t, err)
 		digest.Write(b)
@@ -158,7 +160,7 @@ func headwayFixtureIndex(t *testing.T) *rider.Index {
 			trip + "," + st3 + "," + st3 + ",ST3,3,1001.000000",
 		}, "\n")
 	}
-	zip := reportFixtureZip(t, func(name string, body []byte) []byte {
+	zip := reportingtest.ReportFixtureZip(t, func(name string, body []byte) []byte {
 		switch name {
 		case "routes.txt":
 			return append(body, "R4,A,4,Every ten,3,4,,\n"...)
@@ -184,23 +186,23 @@ func headwayFixtureIndex(t *testing.T) *rider.Index {
 // call late at every stop.
 func headwayFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64][]model.LocationPoint) {
 	t.Helper()
-	trips, trails := reportFixtureTrips(t, ix)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	run := func(tripID string, dayStart time.Time, start time.Duration) {
 		trip := ridertest.MustTrip(t, ix, tripID)
 		id := int64(100 + len(trips))
-		legs := straightLegs(start, start+time.Minute, start+4*time.Minute)(trip)
+		legs := reportingtest.StraightLegs(start, start+time.Minute, start+4*time.Minute)(trip)
 		trips = append(trips, model.TripSummary{
 			ID: id, VehicleID: fmt.Sprintf("bus-%d", id), VehicleLabel: fmt.Sprintf("Bus %d", id),
 			DriverName: "Driver " + tripID, RouteID: trip.RouteID, GtfsTripID: tripID,
 			StartTime: dayStart.Add(start), Status: "completed",
 		})
-		trails[id] = driveTrip(trip, dayStart, legs, nil)
+		trails[id] = reportingtest.DriveTrip(trip, dayStart, legs, nil)
 	}
-	for _, start := range []time.Duration{hms(6, 1, 0), hms(6, 12, 0), hms(6, 14, 0), hms(7, 58, 0), hms(19, 2, 0), hms(20, 0, 0), hms(24, 5, 0)} {
-		run("HW", reportDayStart, start)
+	for _, start := range []time.Duration{reportingtest.HMS(6, 1, 0), reportingtest.HMS(6, 12, 0), reportingtest.HMS(6, 14, 0), reportingtest.HMS(7, 58, 0), reportingtest.HMS(19, 2, 0), reportingtest.HMS(20, 0, 0), reportingtest.HMS(24, 5, 0)} {
+		run("HW", reportingtest.ReportDayStart, start)
 	}
-	run("HW", reportDayStart.AddDate(0, 0, 1), hms(6, 3, 0))
-	run("HX", reportDayStart, hms(9, 21, 0))
+	run("HW", reportingtest.ReportDayStart.AddDate(0, 0, 1), reportingtest.HMS(6, 3, 0))
+	run("HX", reportingtest.ReportDayStart, reportingtest.HMS(9, 21, 0))
 	return trips, trails
 }
 
@@ -210,11 +212,11 @@ func newHeadwayReporter(t *testing.T) (*serviceReporter, *fakeReportStore, *ride
 	trips, trails := headwayFixtureTrips(t, ix)
 	store := &fakeReportStore{trips: trips, trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r, store, ix
 }
 
-func headwayDay(t *testing.T) (*serviceReport, *rider.Index) {
+func headwayDay(t *testing.T) (*reporting.ServiceReport, *rider.Index) {
 	t.Helper()
 	r, _, ix := newHeadwayReporter(t)
 	rep, err := r.report(context.Background(), "2026-09-02")
@@ -222,7 +224,7 @@ func headwayDay(t *testing.T) (*serviceReport, *rider.Index) {
 	return rep, ix
 }
 
-func reportRoute(t *testing.T, rep *serviceReport, routeID string) routeReport {
+func reportRoute(t *testing.T, rep *reporting.ServiceReport, routeID string) reporting.RouteReport {
 	t.Helper()
 	for _, route := range rep.Routes {
 		if route.RouteID == routeID {
@@ -230,10 +232,10 @@ func reportRoute(t *testing.T, rep *serviceReport, routeID string) routeReport {
 		}
 	}
 	t.Fatalf("route %s is not in the report", routeID)
-	return routeReport{}
+	return reporting.RouteReport{}
 }
 
-func reportTrip(t *testing.T, route routeReport, tripID string) tripReport {
+func reportTrip(t *testing.T, route reporting.RouteReport, tripID string) reporting.TripReport {
 	t.Helper()
 	for _, trip := range route.Trips {
 		if trip.GtfsTripID == tripID {
@@ -241,66 +243,7 @@ func reportTrip(t *testing.T, route routeReport, tripID string) tripReport {
 		}
 	}
 	t.Fatalf("trip %s is not in route %s", tripID, route.RouteID)
-	return tripReport{}
-}
-
-func TestScheduledRuns(t *testing.T) {
-	dayStart := reportDayStart
-	at := func(d time.Duration) time.Time { return dayStart.Add(d) }
-	tests := []struct {
-		name string
-		rows []rider.Frequency
-		want []time.Time
-	}{
-		{"a run every headway, the end left out",
-			[]rider.Frequency{{StartTime: hms(6, 0, 0), EndTime: hms(6, 30, 0), Headway: 10 * time.Minute}},
-			[]time.Time{at(hms(6, 0, 0)), at(hms(6, 10, 0)), at(hms(6, 20, 0))}},
-		{"a window that is not a whole number of headways",
-			[]rider.Frequency{{StartTime: hms(6, 0, 0), EndTime: hms(6, 25, 0), Headway: 10 * time.Minute}},
-			[]time.Time{at(hms(6, 0, 0)), at(hms(6, 10, 0)), at(hms(6, 20, 0))}},
-		{"exact times are counted the same way",
-			[]rider.Frequency{{StartTime: hms(9, 0, 0), EndTime: hms(10, 0, 0), Headway: 20 * time.Minute, ExactTimes: true}},
-			[]time.Time{at(hms(9, 0, 0)), at(hms(9, 20, 0)), at(hms(9, 40, 0))}},
-		{"two windows, in time order",
-			[]rider.Frequency{
-				{StartTime: hms(23, 30, 0), EndTime: hms(24, 30, 0), Headway: 30 * time.Minute},
-				{StartTime: hms(6, 0, 0), EndTime: hms(6, 20, 0), Headway: 15 * time.Minute},
-			},
-			[]time.Time{at(hms(6, 0, 0)), at(hms(6, 15, 0)), at(hms(23, 30, 0)), at(hms(24, 0, 0))}},
-		{"no headway is one run at the start",
-			[]rider.Frequency{{StartTime: hms(6, 0, 0), EndTime: hms(7, 0, 0)}},
-			[]time.Time{at(hms(6, 0, 0))}},
-		{"a window that ends where it starts has none",
-			[]rider.Frequency{{StartTime: hms(6, 0, 0), EndTime: hms(6, 0, 0), Headway: 10 * time.Minute}},
-			[]time.Time{}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, scheduledRuns(tc.rows, dayStart))
-		})
-	}
-}
-
-func TestFillRuns(t *testing.T) {
-	at := func(h, m int) time.Time { return reportDayStart.Add(hms(h, m, 0)) }
-	slots := []time.Time{at(6, 0), at(6, 10), at(6, 20), at(6, 30)}
-	tests := []struct {
-		name   string
-		starts []time.Time
-		want   []bool
-	}{
-		{"none ran", nil, []bool{false, false, false, false}},
-		{"each run fills the run nearest it", []time.Time{at(6, 1), at(6, 29)}, []bool{true, false, false, true}},
-		{"a run whose nearest is taken fills the next nearest", []time.Time{at(6, 12), at(6, 9)}, []bool{false, true, true, false}},
-		{"half way between two, the earlier", []time.Time{at(6, 5)}, []bool{true, false, false, false}},
-		{"before the first and after the last", []time.Time{at(5, 40), at(7, 30)}, []bool{true, false, false, true}},
-		{"more runs than the windows schedule fill them all once", []time.Time{at(6, 0), at(6, 1), at(6, 2), at(6, 3), at(6, 4)}, []bool{true, true, true, true}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, fillRuns(slots, tc.starts))
-		})
-	}
+	return reporting.TripReport{}
 }
 
 // TestRunServiceDate_Frequencies: a run of a trip in frequencies.txt is dated
@@ -335,7 +278,7 @@ func TestRunServiceDate_Frequencies(t *testing.T) {
 // times, and none of its stops is judged against its pattern's times.
 func TestServiceReporter_HeadwayTripsCountRuns(t *testing.T) {
 	rep, ix := headwayDay(t)
-	dayStart := reportDayStart.In(ix.Timezone())
+	dayStart := reportingtest.ReportDayStart.In(ix.Timezone())
 
 	r4 := reportRoute(t, rep, "R4")
 	assert.Equal(t, 25+3, r4.TripsScheduled, "HW's 12, 8 and 5 runs and HX's 3")
@@ -350,31 +293,31 @@ func TestServiceReporter_HeadwayTripsCountRuns(t *testing.T) {
 	assert.Nil(t, hw.ArrivalDeviationS)
 	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{hw.StopsOnTime, hw.StopsEarly, hw.StopsLate, hw.StopsUnknown})
 	assert.Nil(t, hw.OnTimePercent)
-	assert.WithinDuration(t, reportDayStart.Add(hms(6, 0, 0)), hw.ScheduledDeparture, 0, "the first run's departure")
-	assert.WithinDuration(t, reportDayStart.Add(hms(25, 40, 0)), hw.ScheduledArrival, 0, "the 25:30 run's arrival")
-	assert.WithinDuration(t, reportDayStart.Add(hms(25, 40, 0)), rep.serviceEnds, 0, "the day is not settled before its last run ends")
+	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(6, 0, 0)), hw.ScheduledDeparture, 0, "the first run's departure")
+	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(25, 40, 0)), hw.ScheduledArrival, 0, "the 25:30 run's arrival")
+	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(25, 40, 0)), rep.ServiceEnds, 0, "the day is not settled before its last run ends")
 
-	window := func(from, to time.Duration, every time.Duration, exact bool) frequencyWindow {
-		return frequencyWindow{Start: dayStart.Add(from), End: dayStart.Add(to), HeadwayS: int(every / time.Second), ExactTimes: exact}
+	window := func(from, to time.Duration, every time.Duration, exact bool) reporting.FrequencyWindow {
+		return reporting.FrequencyWindow{Start: dayStart.Add(from), End: dayStart.Add(to), HeadwayS: int(every / time.Second), ExactTimes: exact}
 	}
 	require.NotNil(t, hw.Frequencies)
-	assert.Equal(t, []frequencyWindow{
-		window(hms(6, 0, 0), hms(8, 0, 0), 10*time.Minute, false),
-		window(hms(19, 0, 0), hms(21, 0, 0), 15*time.Minute, false),
-		window(hms(23, 30, 0), hms(26, 0, 0), 30*time.Minute, false),
+	assert.Equal(t, []reporting.FrequencyWindow{
+		window(reportingtest.HMS(6, 0, 0), reportingtest.HMS(8, 0, 0), 10*time.Minute, false),
+		window(reportingtest.HMS(19, 0, 0), reportingtest.HMS(21, 0, 0), 15*time.Minute, false),
+		window(reportingtest.HMS(23, 30, 0), reportingtest.HMS(26, 0, 0), 30*time.Minute, false),
 	}, hw.Frequencies.Windows)
 	assert.Equal(t, [2]int{25, 7}, [2]int{hw.Frequencies.RunsScheduled, hw.Frequencies.RunsRun})
 
 	hx := reportTrip(t, r4, "HX")
 	require.Len(t, hx.Runs, 1)
 	require.NotNil(t, hx.Frequencies)
-	assert.Equal(t, []frequencyWindow{window(hms(9, 0, 0), hms(10, 0, 0), 20*time.Minute, true)}, hx.Frequencies.Windows)
+	assert.Equal(t, []reporting.FrequencyWindow{window(reportingtest.HMS(9, 0, 0), reportingtest.HMS(10, 0, 0), 20*time.Minute, true)}, hx.Frequencies.Windows)
 	assert.Equal(t, [2]int{3, 1}, [2]int{hx.Frequencies.RunsScheduled, hx.Frequencies.RunsRun})
 	assert.Equal(t, [4]int{0, 0, 0, 0}, [4]int{hx.StopsOnTime, hx.StopsEarly, hx.StopsLate, hx.StopsUnknown},
 		"81 minutes after its pattern, but no timetable to be late against")
 	assert.Nil(t, hx.DepartureDeviationS)
-	assert.WithinDuration(t, reportDayStart.Add(hms(9, 0, 0)), hx.ScheduledDeparture, 0, "its first run's, not its pattern's 08:00")
-	assert.WithinDuration(t, reportDayStart.Add(hms(9, 50, 0)), hx.ScheduledArrival, 0, "the 09:40 run's arrival")
+	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 0, 0)), hx.ScheduledDeparture, 0, "its first run's, not its pattern's 08:00")
+	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 50, 0)), hx.ScheduledArrival, 0, "the 09:40 run's arrival")
 
 	encoded, err := json.Marshal(hx.Frequencies)
 	require.NoError(t, err)
@@ -385,11 +328,11 @@ func TestServiceReporter_HeadwayTripsCountRuns(t *testing.T) {
 // routes of the day are reported exactly as they are without route 4.
 func TestServiceReporter_HeadwayTripsLeaveTheTimetabledOnesAlone(t *testing.T) {
 	rep, _ := headwayDay(t)
-	plain, _, _ := newFixtureReporter(t, reportFixtureNow)
+	plain, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	want, err := plain.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 
-	got := make([]routeReport, 0, len(rep.Routes))
+	got := make([]reporting.RouteReport, 0, len(rep.Routes))
 	for _, route := range rep.Routes {
 		if route.RouteID != "R4" {
 			got = append(got, route)
@@ -405,7 +348,7 @@ func TestServiceReporter_HeadwayTripsLeaveTheTimetabledOnesAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"frequencies":null`)
 
-	gotTotals, wantTotals := newDayTotals(rep, testReportSettings), newDayTotals(want, testReportSettings)
+	gotTotals, wantTotals := reporting.NewDayTotals(rep, testReportSettings), reporting.NewDayTotals(want, testReportSettings)
 	assert.Equal(t, wantTotals.Arrivals, gotTotals.Arrivals, "a run with no timetable reaches its last stop neither early nor late")
 	assert.Equal(t, wantTotals.ArrivalsLeftOut, gotTotals.ArrivalsLeftOut)
 }
@@ -415,13 +358,13 @@ func TestServiceReporter_HeadwayTripsLeaveTheTimetabledOnesAlone(t *testing.T) {
 // hour of the run it filled.
 func TestNewDayTotals_HeadwayRunsByHour(t *testing.T) {
 	rep, _ := headwayDay(t)
-	totals := newDayTotals(rep, testReportSettings)
-	assert.Equal(t, dayTotalsVersion, totals.Version)
+	totals := reporting.NewDayTotals(rep, testReportSettings)
+	assert.Equal(t, reporting.DayTotalsVersion, totals.Version)
 	for _, route := range totals.Routes {
 		if route.RouteID != "R4" {
 			continue
 		}
-		assert.Equal(t, []hourTotals{
+		assert.Equal(t, []reporting.HourTotals{
 			{Hour: 6, Scheduled: 6, Run: 3},
 			{Hour: 7, Scheduled: 6, Run: 1},
 			{Hour: 9, Scheduled: 3, Run: 1},
@@ -431,7 +374,7 @@ func TestNewDayTotals_HeadwayRunsByHour(t *testing.T) {
 			{Hour: 24, Scheduled: 2, Run: 1},
 			{Hour: 25, Scheduled: 2},
 		}, route.Hours)
-		assert.Equal(t, reportCounts{Scheduled: 28, Run: 8}, route.counts(), "the hours add up to the route's row")
+		assert.Equal(t, reporting.ReportCounts{Scheduled: 28, Run: 8}, route.Counts(), "the hours add up to the route's row")
 		return
 	}
 	t.Fatal("R4 is not in the totals")
@@ -472,37 +415,37 @@ func TestReportsPage_HeadwayRouteDay(t *testing.T) {
 }
 
 func TestFrequencyWords(t *testing.T) {
-	at := func(d time.Duration) time.Time { return reportDayStart.Add(d) }
-	loc := reportFixtureIndex(t).Timezone()
+	at := func(d time.Duration) time.Time { return reportingtest.ReportDayStart.Add(d) }
+	loc := reportingtest.ReportFixtureIndex(t).Timezone()
 	tests := []struct {
 		name            string
-		f               tripFrequencies
+		f               reporting.TripFrequencies
 		scheduled, runs string
 	}{
-		{"a window", tripFrequencies{
-			Windows:       []frequencyWindow{{Start: at(hms(6, 0, 0)), End: at(hms(22, 0, 0)), HeadwayS: 1200}},
+		{"a window", reporting.TripFrequencies{
+			Windows:       []reporting.FrequencyWindow{{Start: at(reportingtest.HMS(6, 0, 0)), End: at(reportingtest.HMS(22, 0, 0)), HeadwayS: 1200}},
 			RunsScheduled: 48, RunsRun: 41,
 		}, "every 20 min, 06:00 to 22:00", "41 of 48 runs"},
-		{"one run", tripFrequencies{
-			Windows:       []frequencyWindow{{Start: at(hms(6, 0, 0)), End: at(hms(6, 1, 0)), HeadwayS: 3600}},
+		{"one run", reporting.TripFrequencies{
+			Windows:       []reporting.FrequencyWindow{{Start: at(reportingtest.HMS(6, 0, 0)), End: at(reportingtest.HMS(6, 1, 0)), HeadwayS: 3600}},
 			RunsScheduled: 1,
 		}, "every 60 min, 06:00 to 06:01", "0 of 1 run"},
-		{"headways to the second", tripFrequencies{
-			Windows: []frequencyWindow{
-				{Start: at(hms(6, 0, 0)), End: at(hms(7, 0, 0)), HeadwayS: 400},
-				{Start: at(hms(7, 0, 0)), End: at(hms(9, 0, 0)), HeadwayS: 450},
-				{Start: at(hms(20, 0, 0)), End: at(hms(23, 0, 0)), HeadwayS: 5400},
+		{"headways to the second", reporting.TripFrequencies{
+			Windows: []reporting.FrequencyWindow{
+				{Start: at(reportingtest.HMS(6, 0, 0)), End: at(reportingtest.HMS(7, 0, 0)), HeadwayS: 400},
+				{Start: at(reportingtest.HMS(7, 0, 0)), End: at(reportingtest.HMS(9, 0, 0)), HeadwayS: 450},
+				{Start: at(reportingtest.HMS(20, 0, 0)), End: at(reportingtest.HMS(23, 0, 0)), HeadwayS: 5400},
 			},
 			RunsScheduled: 27, RunsRun: 27,
 		}, "every 6 min 40 s, 06:00 to 07:00, then every 7 min 30 s, 07:00 to 09:00, then every 90 min, 20:00 to 23:00", "27 of 27 runs"},
-		{"a window with no headway", tripFrequencies{
-			Windows:       []frequencyWindow{{Start: at(hms(6, 0, 0)), End: at(hms(7, 0, 0))}, {Start: at(hms(23, 0, 0)), End: at(hms(25, 0, 0)), HeadwayS: 900}},
+		{"a window with no headway", reporting.TripFrequencies{
+			Windows:       []reporting.FrequencyWindow{{Start: at(reportingtest.HMS(6, 0, 0)), End: at(reportingtest.HMS(7, 0, 0))}, {Start: at(reportingtest.HMS(23, 0, 0)), End: at(reportingtest.HMS(25, 0, 0)), HeadwayS: 900}},
 			RunsScheduled: 9, RunsRun: 9,
 		}, "once at 06:00, then every 15 min, 23:00 to 01:00 next day", "9 of 9 runs"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			scheduled, runs := frequencyWords(&tc.f, loc, reportDay)
+			scheduled, runs := frequencyWords(&tc.f, loc, reportingtest.ReportDay)
 			assert.Equal(t, tc.scheduled, scheduled)
 			assert.Equal(t, tc.runs, runs)
 		})
@@ -513,7 +456,7 @@ func TestFrequencyWords(t *testing.T) {
 // counts each of a headway trip's runs due by now, not the trip once.
 func TestOverview_CountsHeadwayRunsDueSoFar(t *testing.T) {
 	rep, ix := headwayDay(t)
-	v := newOverviewView(overviewInput{now: reportDayStart.Add(hms(7, 0, 0)), ix: ix, today: rep})
+	v := newOverviewView(overviewInput{now: reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 0, 0)), ix: ix, today: rep})
 	assert.Equal(t, 7, v.TripsScheduled, "HW's runs from 06:00 to 07:00; no timetabled trip leaves before 08:00")
 }
 
@@ -524,18 +467,18 @@ func TestReportsPage_KeptDaysOfAnOlderShapeAreWorkedOutAgain(t *testing.T) {
 	r, store, _ := newHeadwayReporter(t)
 	reportsView(t, r, "date=2026-09-02&range=day")
 	kept := store.days["2026-09-02"]
-	require.Equal(t, dayTotalsVersion, kept.Totals.Version)
+	require.Equal(t, reporting.DayTotalsVersion, kept.Totals.Version)
 	want := kept.Totals
 
 	old := kept
 	old.Totals.Version = 0
-	old.Totals.Routes = []routeDayTotals{{RouteID: "R4", Hours: []hourTotals{{Hour: 6, Scheduled: 2, Run: 1, Late: 3}}}}
+	old.Totals.Routes = []reporting.RouteDayTotals{{RouteID: "R4", Hours: []reporting.HourTotals{{Hour: 6, Scheduled: 2, Run: 1, Late: 3}}}}
 	store.days["2026-09-02"] = old
 	reads, saves := store.reads, store.saves
 
 	again := newServiceReporter(store, r.index, testReportSettings)
 	again.SetClock(r.Now)
-	days, err := again.storedDays(context.Background(), reportDay, reportDay)
+	days, err := again.storedDays(context.Background(), reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "an older version is not read as kept")
 

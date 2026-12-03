@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
-	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // routeRunsOf is the cards of a route's day with frequent service.
@@ -45,15 +46,15 @@ func runLines(dir reportRunDirection) []string {
 }
 
 // TestReportsPage_HeadwayRouteRuns: route 5's day, run from frequencies.txt
-// both ways (gapDayRuns), lists each direction's runs in the order they left
-// the first stop, each with the gap to the run before it there. C is bunched
-// behind B at ST1 only, since D overtakes it before ST2, and D behind C at
-// ST1 and behind B at ST2. H turned short before ST2, so it is judged at ST1
-// alone, and F's phone was silent leaving ST2, so its gap there is not
-// judged, nor is G's after it. W ran GX, a timetabled trip with no other
-// within 12 minutes, so it is listed with the timetabled trips alone. South,
-// N sent nothing, so when it left is not known, and O's gaps are unknown.
-// The stops judged add up to the day's 13 and 4 gaps judged, and the
+// both ways (reportingtest.GapDayRuns), lists each direction's runs in the
+// order they left the first stop, each with the gap to the run before it
+// there. C is bunched behind B at ST1 only, since D overtakes it before ST2,
+// and D behind C at ST1 and behind B at ST2. H turned short before ST2, so it
+// is judged at ST1 alone, and F's phone was silent leaving ST2, so its gap
+// there is not judged, nor is G's after it. W ran GX, a timetabled trip with
+// no other within 12 minutes, so it is listed with the timetabled trips alone.
+// South, N sent nothing, so when it left is not known, and O's gaps are
+// unknown. The stops judged add up to the day's 13 and 4 gaps judged, and the
 // stops bunched to its 3 and 2 (TestServiceReporter_HeadwayGaps).
 func TestReportsPage_HeadwayRouteRuns(t *testing.T) {
 	r, _, _ := newGapReporter(t)
@@ -222,15 +223,15 @@ func TestReportsPage_RouteWithoutFrequentService(t *testing.T) {
 // as it left ST1, so when it left is not known there but its gap at ST2 is
 // judged; and S leaving ST1 at 07:51, while R could have, so its gap there is
 // unknown, and ST2 a minute behind R. Nobody ran route 5 south.
-var routeRunEdgeRuns = []gapRun{
-	{name: "A", tripID: "GN", legs: north(hms(7, 20, 0), hms(7, 25, 0))},
-	{name: "X", tripID: "GN", legs: func(*rider.TripInfo) []reportLeg {
-		return []reportLeg{{hms(7, 28, 0), 0}, {hms(7, 30, 0), 0}}
+var routeRunEdgeRuns = []reportingtest.GapRun{
+	{Name: "A", TripID: "GN", Legs: reportingtest.North(reportingtest.HMS(7, 20, 0), reportingtest.HMS(7, 25, 0))},
+	{Name: "X", TripID: "GN", Legs: func(*rider.TripInfo) []reportingtest.ReportLeg {
+		return []reportingtest.ReportLeg{{At: reportingtest.HMS(7, 28, 0), Along: 0}, {At: reportingtest.HMS(7, 30, 0), Along: 0}}
 	}},
-	{name: "P", tripID: "GN", legs: north(hms(7, 40, 0), hms(7, 45, 0))},
-	{name: "Q", tripID: "GN", legs: north(hms(7, 40, 0), hms(7, 45, 0))},
-	{name: "R", tripID: "GN", legs: north(hms(7, 50, 0), hms(7, 55, 0)), silent: [2]time.Duration{hms(7, 49, 30), hms(7, 52, 0)}},
-	{name: "S", tripID: "GN", legs: north(hms(7, 51, 0), hms(7, 56, 0))},
+	{Name: "P", TripID: "GN", Legs: reportingtest.North(reportingtest.HMS(7, 40, 0), reportingtest.HMS(7, 45, 0))},
+	{Name: "Q", TripID: "GN", Legs: reportingtest.North(reportingtest.HMS(7, 40, 0), reportingtest.HMS(7, 45, 0))},
+	{Name: "R", TripID: "GN", Legs: reportingtest.North(reportingtest.HMS(7, 50, 0), reportingtest.HMS(7, 55, 0)), Silent: [2]time.Duration{reportingtest.HMS(7, 49, 30), reportingtest.HMS(7, 52, 0)}},
+	{Name: "S", TripID: "GN", Legs: reportingtest.North(reportingtest.HMS(7, 51, 0), reportingtest.HMS(7, 56, 0))},
 }
 
 // TestReportsPage_RouteRunsInEveryState: X is in the order by when it
@@ -238,11 +239,11 @@ var routeRunEdgeRuns = []gapRun{
 // before R's phone spoke again. Of P and Q, which left in the same second, P
 // is first by its lower id: the store lists them the other way round.
 func TestReportsPage_RouteRunsInEveryState(t *testing.T) {
-	ix := gapFixtureIndex(t)
-	trips, trails := gapTrips(t, ix, 1, routeRunEdgeRuns)
+	ix := reportingtest.GapFixtureIndex(t)
+	trips, trails := reportingtest.GapTrips(t, ix, 1, routeRunEdgeRuns)
 	slices.Reverse(trips)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)
@@ -272,17 +273,17 @@ func TestReportsPage_RouteRunsInEveryState(t *testing.T) {
 // of the admin pages name it: in the run cards, in the gap after it, and in
 // Scheduled trips.
 func TestReportsPage_UnlabelledVehicles(t *testing.T) {
-	ix := gapFixtureIndex(t)
-	trips, trails := gapTrips(t, ix, 1, []gapRun{
-		{name: "A", tripID: "GN", legs: north(hms(7, 0, 0), hms(7, 5, 0))},
-		{name: "B", tripID: "GN", legs: north(hms(7, 10, 0), hms(7, 15, 0))},
-		{name: "W", tripID: "GX", legs: north(hms(7, 35, 0), hms(7, 40, 0))},
+	ix := reportingtest.GapFixtureIndex(t)
+	trips, trails := reportingtest.GapTrips(t, ix, 1, []reportingtest.GapRun{
+		{Name: "A", TripID: "GN", Legs: reportingtest.North(reportingtest.HMS(7, 0, 0), reportingtest.HMS(7, 5, 0))},
+		{Name: "B", TripID: "GN", Legs: reportingtest.North(reportingtest.HMS(7, 10, 0), reportingtest.HMS(7, 15, 0))},
+		{Name: "W", TripID: "GX", Legs: reportingtest.North(reportingtest.HMS(7, 35, 0), reportingtest.HMS(7, 40, 0))},
 	})
 	for i := range trips {
 		trips[i].VehicleLabel = ""
 	}
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)
@@ -305,7 +306,7 @@ func TestReportsPage_UnlabelledVehicles(t *testing.T) {
 // ST1, its last stop, so no stop south is measured.
 func gapFixtureIndexSouthUnmeasured(t *testing.T) *rider.Index {
 	t.Helper()
-	return gapFixtureIndexEdited(t, func(name string, body []byte) []byte {
+	return reportingtest.GapFixtureIndexEdited(t, func(name string, body []byte) []byte {
 		if name != "stop_times.txt" {
 			return body
 		}
@@ -324,16 +325,16 @@ func gapFixtureIndexSouthUnmeasured(t *testing.T) *rider.Index {
 	})
 }
 
-// TestReportsPage_RouteRunsWithNoStopMeasured: route 5's day (gapDayRuns)
-// with no stop south measured (gapFixtureIndexSouthUnmeasured). The South
-// card still says GS's schedule, and lists K, L, M, N and O by when they
-// started, when each left not known, each with its Replay link. North is as
-// before.
+// TestReportsPage_RouteRunsWithNoStopMeasured: route 5's day
+// (reportingtest.GapDayRuns) with no stop south measured
+// (gapFixtureIndexSouthUnmeasured). The South card still says GS's schedule,
+// and lists K, L, M, N and O by when they started, when each left not known,
+// each with its Replay link. North is as before.
 func TestReportsPage_RouteRunsWithNoStopMeasured(t *testing.T) {
 	ix := gapFixtureIndexSouthUnmeasured(t)
-	trips, trails := gapFixtureTrips(t, ix)
+	trips, trails := reportingtest.GapFixtureTrips(t, ix)
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)
@@ -366,14 +367,14 @@ func TestReportsPage_RouteRunsWithNoStopMeasured(t *testing.T) {
 // (TestReportsPage_RouteRunsInEveryState).
 func TestReportsPage_RouteRunsWithNoStopMeasuredThatDidNotLeave(t *testing.T) {
 	ix := gapFixtureIndexSouthUnmeasured(t)
-	trips, trails := gapTrips(t, ix, 1, []gapRun{
-		{name: "K", tripID: "GS", legs: south(hms(7, 0, 0), hms(7, 5, 0))},
-		{name: "X", tripID: "GS", legs: func(*rider.TripInfo) []reportLeg {
-			return []reportLeg{{hms(7, 13, 0), 0}, {hms(7, 15, 0), 0}}
+	trips, trails := reportingtest.GapTrips(t, ix, 1, []reportingtest.GapRun{
+		{Name: "K", TripID: "GS", Legs: reportingtest.South(reportingtest.HMS(7, 0, 0), reportingtest.HMS(7, 5, 0))},
+		{Name: "X", TripID: "GS", Legs: func(*rider.TripInfo) []reportingtest.ReportLeg {
+			return []reportingtest.ReportLeg{{At: reportingtest.HMS(7, 13, 0), Along: 0}, {At: reportingtest.HMS(7, 15, 0), Along: 0}}
 		}},
 	})
 	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	runs := routeRunsOf(t, data)
@@ -435,26 +436,26 @@ func TestFormatGap(t *testing.T) {
 }
 
 func TestRunsTitle(t *testing.T) {
-	assert.Equal(t, "Runs to North", runsTitle(directionGaps{DirectionID: ptr(0), Headsign: "North"}))
-	assert.Equal(t, "Runs to Zoo", runsTitle(directionGaps{Headsign: "Zoo"}))
-	assert.Equal(t, "Runs in direction 1", runsTitle(directionGaps{DirectionID: ptr(1)}))
-	assert.Equal(t, "Runs", runsTitle(directionGaps{}))
+	assert.Equal(t, "Runs to North", runsTitle(reporting.DirectionGaps{DirectionID: ptr(0), Headsign: "North"}))
+	assert.Equal(t, "Runs to Zoo", runsTitle(reporting.DirectionGaps{Headsign: "Zoo"}))
+	assert.Equal(t, "Runs in direction 1", runsTitle(reporting.DirectionGaps{DirectionID: ptr(1)}))
+	assert.Equal(t, "Runs", runsTitle(reporting.DirectionGaps{}))
 }
 
 // TestNewReportRunGap: a gap's verdict is the one the day's counts give it
 // (TestGapCounts_Add), at the same bounds.
 func TestNewReportRunGap(t *testing.T) {
-	runs := map[int64]routeRun{7: {gtfsTripID: "GN", tripRun: tripRun{ID: 7, VehicleLabel: "Bus 7"}}}
-	judged := func(gap, scheduled time.Duration) *stopGap {
-		return &stopGap{gap: gap, scheduled: scheduled, run: 8, ahead: 7}
+	runs := map[int64]routeRun{7: {gtfsTripID: "GN", TripRun: reporting.TripRun{ID: 7, VehicleLabel: "Bus 7"}}}
+	judged := func(gap, scheduled time.Duration) *reporting.StopGap {
+		return &reporting.StopGap{Gap: gap, Scheduled: scheduled, Run: 8, Ahead: 7}
 	}
 	for _, tc := range []struct {
 		name string
-		gap  *stopGap
+		gap  *reporting.StopGap
 		want reportRunGap
 	}{
 		{"none", nil, reportRunGap{Text: "no gap"}},
-		{"unknown", &stopGap{unknown: true, run: 8, ahead: 7}, reportRunGap{Text: "unknown"}},
+		{"unknown", &reporting.StopGap{Unknown: true, Run: 8, Ahead: 7}, reportRunGap{Text: "unknown"}},
 		{"under a quarter is bunched", judged(149*time.Second, 10*time.Minute), reportRunGap{Text: "2 min 29 s after Bus 7", Every: "every 10 min", Tone: "bunched"}},
 		{"exactly a quarter is not", judged(150*time.Second, 10*time.Minute), reportRunGap{Text: "2 min 30 s after Bus 7", Every: "every 10 min"}},
 		{"exactly half again is not long", judged(15*time.Minute, 10*time.Minute), reportRunGap{Text: "15 min after Bus 7", Every: "every 10 min"}},
@@ -486,83 +487,13 @@ func TestRouteGaps_RunsAddUpToTheDirection(t *testing.T) {
 			require.NotEmpty(t, route.Gaps)
 			for _, d := range route.Gaps {
 				judged, bunched := 0, 0
-				for _, run := range d.runs {
-					judged += run.judged
-					bunched += run.bunched
+				for _, run := range d.Runs {
+					judged += run.Judged
+					bunched += run.Bunched
 				}
 				assert.Equal(t, d.GapsJudged, judged, d.Headsign)
 				assert.Equal(t, d.Bunched, bunched, d.Headsign)
 			}
 		})
 	}
-}
-
-// untimedST1 is the gap fixture's trip id with ST1 no timepoint.
-func untimedST1(t *testing.T, ix *rider.Index, id string) *rider.TripInfo {
-	t.Helper()
-	trip := *ridertest.MustTrip(t, ix, id)
-	trip.StopTimes = slices.Clone(trip.StopTimes)
-	trip.StopTimes[0].Timepoint = false
-	return &trip
-}
-
-// TestRouteGaps_RunsOfATripWithNoStopMeasured: route 5 north with ST1 no
-// timepoint, so GN is measured at ST2 alone, and GT's only timepoint ST2, its
-// last stop, so no stop of GT is measured. GT's runs Q and S are listed all
-// the same, by when they started, between GN's P and R, which are listed by
-// when they left ST2: when each left not known, with no gap and nothing
-// judged. P and R keep their passings, and R's gap is the one judged.
-func TestRouteGaps_RunsOfATripWithNoStopMeasured(t *testing.T) {
-	ix := gapFixtureIndex(t)
-	runs, trails := gapTrips(t, ix, 1, []gapRun{
-		{name: "P", tripID: "GN", legs: north(hms(19, 0, 0), hms(19, 5, 0))},
-		{name: "Q", tripID: "GT", legs: north(hms(19, 8, 0), hms(19, 13, 0))},
-		{name: "R", tripID: "GN", legs: north(hms(19, 10, 0), hms(19, 15, 0))},
-		{name: "S", tripID: "GT", legs: north(hms(19, 18, 0), hms(19, 23, 0))},
-	})
-	byTrip, trailsByTrip := byGTFSTrip(runs, trails)
-	rep := &serviceReport{Date: "2026-09-02", location: ix.Timezone()}
-
-	gaps := routeGaps(rep, []*rider.TripInfo{untimedST1(t, ix, "GN"), untimedST1(t, ix, "GT")}, reportDayStart, byTrip, trailsByTrip, testReportSettings)
-	require.Len(t, gaps, 1)
-	d := gaps[0]
-	require.Len(t, d.runs, 4, "each run once")
-	assert.Equal(t, int64(1), d.runs[0].id)
-	assert.Equal(t, "19:05:06", serviceClock(d.runs[0].left.Sub(reportDayStart)), "P left ST2")
-	assert.Equal(t, runGaps{id: 2, served: true}, d.runs[1], "Q started at 19:07")
-	assert.Equal(t, int64(3), d.runs[2].id)
-	assert.Equal(t, "19:15:06", serviceClock(d.runs[2].left.Sub(reportDayStart)), "R left ST2")
-	assert.Equal(t, 1, d.runs[2].judged)
-	assert.Equal(t, runGaps{id: 4, served: true}, d.runs[3], "S started at 19:17")
-	assert.Equal(t, 1, d.GapsJudged)
-}
-
-// TestRouteGaps_RunsOfATripWithNoStopMeasuredThatEnded: GT measured at no
-// stop, as in TestRouteGaps_RunsOfATripWithNoStopMeasured. X waited at ST1,
-// GT's first stop, and ended there a minute after its last fix, so it did
-// not serve it, as runPassing says of a run that ended before a stop. Y left
-// ST1 and ended short of ST2, GT's last stop: it left, at a time not known.
-// Z drove as X did on GT drawn through its stops, which is not placed, so
-// whether it left is not known. Each is listed by when it started.
-func TestRouteGaps_RunsOfATripWithNoStopMeasuredThatEnded(t *testing.T) {
-	ix := gapFixtureIndex(t)
-	waits := func(arrive, end time.Duration) func(*rider.TripInfo) []reportLeg {
-		return func(*rider.TripInfo) []reportLeg { return []reportLeg{{arrive, 0}, {end, 0}} }
-	}
-	runs, trails := gapTrips(t, ix, 1, []gapRun{
-		{name: "X", tripID: "GT", legs: waits(hms(19, 8, 0), hms(19, 10, 0))},
-		{name: "Y", tripID: "GT", legs: func(*rider.TripInfo) []reportLeg {
-			return []reportLeg{{hms(19, 18, 0), 0}, {hms(19, 19, 0), 0}, {hms(19, 20, 0), 300}}
-		}},
-		{name: "Z", tripID: "GT", legs: waits(hms(19, 28, 0), hms(19, 30, 0))},
-	})
-	drawn := untimedST1(t, ix, "GT")
-	drawn.ID, drawn.ShapeFromStops = "GT-drawn", true
-	runs[2].GtfsTripID = drawn.ID
-	byTrip, trailsByTrip := byGTFSTrip(runs, trails)
-	rep := &serviceReport{Date: "2026-09-02", location: ix.Timezone()}
-
-	gaps := routeGaps(rep, []*rider.TripInfo{untimedST1(t, ix, "GT"), drawn}, reportDayStart, byTrip, trailsByTrip, testReportSettings)
-	require.Len(t, gaps, 1)
-	assert.Equal(t, []runGaps{{id: 1}, {id: 2, served: true}, {id: 3, served: true}}, gaps[0].runs)
 }
