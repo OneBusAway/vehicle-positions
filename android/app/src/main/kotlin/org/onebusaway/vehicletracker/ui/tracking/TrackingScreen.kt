@@ -298,14 +298,17 @@ internal fun TripDuration(startedAtEpochSec: Long?, style: TextStyle, color: Col
     Text(text = formatDuration(elapsedSeconds, LocalLocale.current.platformLocale), style = style, color = color)
 }
 
-/** What ending the trip will do, with the run's name when the phone has it, and how many reports went out. */
+/**
+ * What ending the trip will do, with the run's name when the phone has it, and how many reports went out. A run
+ * frequencies.txt runs has no start time to name it by.
+ */
 @Composable
 private fun endTripMessage(tracking: TrackingState): String {
     val geometry = tracking.geometry
-    val firstStop = geometry?.stops?.firstOrNull()
+    val runStart = geometry?.let(::runStartsAt)
     val sent = tracking.fixesSent
-    return if (geometry != null && firstStop != null && geometry.routeShortName.isNotEmpty()) {
-        val startsAt = formatClock(firstStop.departureAt, geometry.timezone, LocalLocale.current.platformLocale)
+    return if (geometry != null && runStart != null && geometry.routeShortName.isNotEmpty()) {
+        val startsAt = formatClock(runStart, geometry.timezone, LocalLocale.current.platformLocale)
         val route = isolated(geometry.routeShortName)
         pluralStringResource(R.plurals.tracking_end_trip_dialog_message, sent, route, startsAt, sent)
     } else {

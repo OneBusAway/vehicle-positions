@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -57,9 +58,9 @@ private val timetabled = TripGeometry(
 private val frequent = timetabled.copy(fromFrequencies = true)
 
 /**
- * On a run frequencies.txt runs, neither the status card, the trip panel nor the notification shows a stop's time, before
- * the first fix, on the route or off it: the times are the pattern's, and this run started four hours after it. The
- * timetabled trip's time does show, so the checks can see one.
+ * On a run frequencies.txt runs, neither the status card, the trip panel, the end-trip dialog nor the notification shows a
+ * stop's time, before the first fix, on the route or off it: the times are the pattern's, and this run started four
+ * hours after it. The timetabled trip's time does show, so the checks can see one.
  */
 @RunWith(AndroidJUnit4::class)
 class FrequentRunTimesTest {
@@ -184,6 +185,26 @@ class FrequentRunTimesTest {
 
         val run = context.getString(R.string.tracking_fact_run_vehicle, clock(timetabled.stops.first().departureAt), "4317")
         compose.onNodeWithText(run, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun endingTheTrip_asksWithoutATime() {
+        showTracking(tracking(frequent, offRoute = false))
+
+        compose.onNodeWithText(context.getString(R.string.tracking_end_trip_button)).performClick()
+
+        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.tracking_end_trip_dialog_message_no_run, 0, 0)).assertExists()
+        assertNoPatternTime()
+    }
+
+    @Test
+    fun endingATimetabledTrip_namesItsRunByItsStart() {
+        showTracking(tracking(timetabled, offRoute = false))
+
+        compose.onNodeWithText(context.getString(R.string.tracking_end_trip_button)).performClick()
+
+        val message = context.resources.getQuantityString(R.plurals.tracking_end_trip_dialog_message, 0, "7", clock(timetabled.stops.first().departureAt), 0)
+        compose.onNodeWithText(message).assertExists()
     }
 
     @Test
