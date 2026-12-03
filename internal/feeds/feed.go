@@ -51,7 +51,7 @@ func HandleGetFeed(tracker *tracking.Tracker, estimates EstimateSource) http.Han
 		if wantRider {
 			ests = estimates.Estimates(time.Now())
 		}
-		writeFeed(w, r, BuildFeed(vehicles, ests))
+		writeFeed(w, r, buildFeed(vehicles, ests))
 	}
 }
 
@@ -132,9 +132,9 @@ func (c *feedClock) message(entities []*gtfsrt.FeedEntity) *gtfsrt.FeedMessage {
 	}
 }
 
-// BuildFeed is the VehiclePositions feed of vehicles and estimates, one
+// buildFeed is the VehiclePositions feed of vehicles and estimates, one
 // entity each, stamped by the same clock (feedClock).
-func BuildFeed(vehicles []*tracking.VehicleState, estimates []rider.TripEstimate) *gtfsrt.FeedMessage {
+func buildFeed(vehicles []*tracking.VehicleState, estimates []rider.TripEstimate) *gtfsrt.FeedMessage {
 	clock := newFeedClock(time.Now())
 
 	var entities []*gtfsrt.FeedEntity
@@ -288,7 +288,7 @@ func riderEntity(est rider.TripEstimate) *gtfsrt.FeedEntity {
 		trip.RouteId = proto.String(est.RouteID)
 	}
 
-	id := RiderEntityID(est)
+	id := riderEntityID(est)
 	vp := &gtfsrt.VehiclePosition{
 		Vehicle: &gtfsrt.VehicleDescriptor{
 			Id:    proto.String(id),
@@ -310,11 +310,11 @@ func riderEntity(est rider.TripEstimate) *gtfsrt.FeedEntity {
 	}
 }
 
-// RiderEntityID is the feed id of a rider-reported trip instance, used both as
+// riderEntityID is the feed id of a rider-reported trip instance, used both as
 // the FeedEntity id and as vehicle.id. A trip in frequencies.txt runs many
 // times on one service day, and its runs' start times tell them apart, as
 // GTFS-RT's trip_id, start_date and start_time do.
-func RiderEntityID(est rider.TripEstimate) string {
+func riderEntityID(est rider.TripEstimate) string {
 	id := "rider:" + est.Key.TripID + ":" + est.Key.StartDate
 	if est.StartTime != "" {
 		id += ":" + est.StartTime

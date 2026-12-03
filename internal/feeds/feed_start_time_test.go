@@ -16,7 +16,7 @@ func TestBuildFeed_RiderEstimateStartTime(t *testing.T) {
 	timetable := feedstest.SampleEstimate()
 	timetable.Key.StartDate = "20260903"
 
-	feed := BuildFeed(nil, []rider.TripEstimate{headway, timetable})
+	feed := buildFeed(nil, []rider.TripEstimate{headway, timetable})
 	require.Len(t, feed.Entity, 2)
 	assert.Equal(t, "07:59:59", feed.Entity[0].GetVehicle().GetTrip().GetStartTime())
 	assert.Nil(t, feed.Entity[1].GetVehicle().GetTrip().StartTime, "a trip run by timetable has no start_time")

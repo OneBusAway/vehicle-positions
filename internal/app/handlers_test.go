@@ -59,6 +59,17 @@ func getFeed(handler http.HandlerFunc, query string) *httptest.ResponseRecorder 
 	return w
 }
 
+// servedFeed is the feed HandleGetFeed serves for tracker's vehicles, decoded
+// as a consumer reads it.
+func servedFeed(t *testing.T, tracker *tracking.Tracker) *gtfsrt.FeedMessage {
+	t.Helper()
+	w := getFeed(feeds.HandleGetFeed(tracker, riderOff{}), "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var feed gtfsrt.FeedMessage
+	require.NoError(t, proto.Unmarshal(w.Body.Bytes(), &feed))
+	return &feed
+}
+
 func TestGetFeed_Protobuf(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()})
@@ -365,7 +376,7 @@ func TestHandlePostLocation_TrimsTripFields(t *testing.T) {
 		}, claims)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 
-		feed := feeds.BuildFeed(tracker.ActiveVehicles(), nil)
+		feed := servedFeed(t, tracker)
 		require.Len(t, feed.Entity, 1)
 		assert.Nil(t, feed.Entity[0].Vehicle.Trip)
 	})
@@ -853,7 +864,7 @@ func TestPostLocation_VehicleLabelReachesFeed(t *testing.T) {
 	}
 	feedLabel := func() *string {
 		t.Helper()
-		feed := feeds.BuildFeed(tracker.ActiveVehicles(), nil)
+		feed := servedFeed(t, tracker)
 		require.Len(t, feed.Entity, 1)
 		require.Empty(t, feedstest.ValidateFeedCompliance(t, feed))
 		return feed.Entity[0].Vehicle.Vehicle.Label

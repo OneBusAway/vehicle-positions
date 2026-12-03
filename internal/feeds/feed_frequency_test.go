@@ -14,7 +14,7 @@ import (
 func TestBuildFeed_FrequencyBasedRiderEstimateIsUnscheduled(t *testing.T) {
 	est := feedstest.SampleEstimate()
 	est.FrequencyBased = true
-	feed := BuildFeed(nil, []rider.TripEstimate{est})
+	feed := buildFeed(nil, []rider.TripEstimate{est})
 	require.Len(t, feed.Entity, 1)
 	assert.Equal(t, gtfsrt.TripDescriptor_UNSCHEDULED.Enum(), feed.Entity[0].GetVehicle().GetTrip().ScheduleRelationship)
 }
