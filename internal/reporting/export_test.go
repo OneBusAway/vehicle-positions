@@ -14,6 +14,9 @@ import (
 // ReportCacheSize is how many reports the reporter keeps in memory.
 const ReportCacheSize = reportCacheSize
 
+// DayTotalsVersion is the shape of the totals NewDayTotals adds up.
+const DayTotalsVersion = dayTotalsVersion
+
 // DayRead is one day's report being worked out.
 type DayRead = dayRead
 
