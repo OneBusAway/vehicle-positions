@@ -86,6 +86,7 @@ func TestAlertSettingsFromEnv(t *testing.T) {
 			NotStartedAfter:  defaultAlertNotStartedAfter,
 			BunchedAfter:     defaultAlertBunchedAfter,
 		}, AlertSettingsFromEnv(maxShapeDistance))
+		assert.Equal(t, AlertSettingsFromEnv(maxShapeDistance), DefaultAlertSettings(maxShapeDistance), "the tests start from what the server reads with nothing set")
 	})
 
 	distances := []struct {

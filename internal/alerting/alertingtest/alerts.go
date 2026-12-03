@@ -16,8 +16,8 @@ import (
 )
 
 // alertDefaults are the thresholds main reads when no ALERT_ variable is set,
-// as none is where the tests run.
-var alertDefaults = alerting.AlertSettingsFromEnv(rider.DefaultThresholds().MaxShapeDistance)
+// whatever the shell running the tests exports.
+var alertDefaults = alerting.DefaultAlertSettings(rider.DefaultThresholds().MaxShapeDistance)
 
 // Settings are main's defaults for the two alerts every watcher looks for,
 // for the tests that wire a mux or the admin UI.
