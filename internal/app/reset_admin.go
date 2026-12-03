@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -34,7 +35,7 @@ type resetAdminStore interface {
 // issued keeps working until it expires. Signing everyone out at once takes
 // rotating JWT_SECRET (docs/operator-manual.md, "Deactivate an account").
 func resetAdmin(ctx context.Context, st resetAdminStore, email, password string) error {
-	if !validEmail(email) {
+	if !api.ValidEmail(email) {
 		return fmt.Errorf("email %q is not valid", email)
 	}
 	if err := auth.ValidatePassword(password); err != nil {

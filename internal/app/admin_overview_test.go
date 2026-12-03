@@ -13,6 +13,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -341,7 +343,7 @@ func TestOverviewSystem(t *testing.T) {
 		LastHour: feedhealth.HealthPeriod{Feed: feedhealth.FeedOutcomes{Served: 412}},
 		Minutes:  []feedhealth.HealthMinute{{Minute: minute.Add(-time.Minute), Feed: feedhealth.FeedOutcomes{Served: 7}}, {Minute: minute}},
 	}
-	in.rider = riderStatusResponse{Enabled: true, Riders: &riderTierCounts{Total: 6}, Rides: &riderRideCounts{Active: 1}}
+	in.rider = api.RiderStatusResponse{Enabled: true, Riders: &api.RiderTierCounts{Total: 6}, Rides: &api.RiderRideCounts{Active: 1}}
 	busy := overviewSystem(in, ix.Timezone())
 	assert.Equal(t, "412 fetches served in the last hour, last at "+minute.Add(-time.Minute).In(ix.Timezone()).Format("15:04"), busy[0].Detail)
 	assert.Equal(t, "OK", busy[0].State)
@@ -353,7 +355,7 @@ func TestOverviewSystem(t *testing.T) {
 	assert.Equal(t, "Errors", overviewSystem(in, ix.Timezone())[0].State)
 	assert.Equal(t, "warn", overviewSystem(in, ix.Timezone())[0].Tone)
 
-	in.rider = riderStatusResponse{Enabled: true, Riders: &riderTierCounts{}, Rides: &riderRideCounts{}}
+	in.rider = api.RiderStatusResponse{Enabled: true, Riders: &api.RiderTierCounts{}, Rides: &api.RiderRideCounts{}}
 	assert.Equal(t, "No rider has signed up yet", overviewSystem(in, ix.Timezone())[2].Detail)
 }
 
@@ -456,7 +458,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = r
 	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, reportertest.Settings.MaxShapeDistance))
-	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
+	ui.activeTrips = &apitest.FakeActiveTrips{M: map[string]store.ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
 	ui.tracker.MarkTripStarted("bus-1")
@@ -481,12 +483,12 @@ func TestDashboardPage_Overview(t *testing.T) {
 func TestDashboardPage_Errors(t *testing.T) {
 	t.Run("the active trips", func(t *testing.T) {
 		ui, mux := newOverviewMux(t, 1, 1)
-		ui.activeTrips = &errActiveTrips{}
+		ui.activeTrips = &apitest.ErrActiveTrips{}
 		assert.Equal(t, http.StatusInternalServerError, requestAdminPage(t, mux, "/admin/dashboard").Code)
 	})
 	t.Run("the alerts", func(t *testing.T) {
 		ui, mux := newOverviewMux(t, 1, 1)
-		ui.alerts = alerting.NewAlertWatcher(&fakeTripLister{err: errors.New("database down")}, alertingtest.Settings)
+		ui.alerts = alerting.NewAlertWatcher(&apitest.FakeTripLister{Err: errors.New("database down")}, alertingtest.Settings)
 		w := requestAdminPage(t, mux, "/admin/dashboard")
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.NotContains(t, w.Body.String(), "database down")

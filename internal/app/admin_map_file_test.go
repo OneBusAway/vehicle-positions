@@ -15,6 +15,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -48,7 +50,7 @@ func mapPages(t *testing.T, fileURL string) map[string]string {
 	reporter, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	ui := newTestAdminUI(t)
-	ui.tripTrails = &fakeTripTrailStore{trip: &trip, points: points}
+	ui.tripTrails = &apitest.FakeTripTrailStore{Trip: &trip, Points: points}
 	ui.reports = reporter
 	if fileURL != "" {
 		ui.mapFile = newMapFile(&fileURL)
@@ -125,7 +127,7 @@ func TestMapFile_ThePagesTellTheirScriptWhereTheFileIs(t *testing.T) {
 
 // siteWith is the server's whole handler, as main builds it, for an agency
 // with the driver app settings app.
-func siteWith(t *testing.T, app *driverAppConfig) http.Handler {
+func siteWith(t *testing.T, app *api.DriverAppConfig) http.Handler {
 	t.Helper()
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
@@ -142,13 +144,13 @@ func siteWith(t *testing.T, app *driverAppConfig) http.Handler {
 // what the admin's maps draw.
 func TestMapFile_TheServerGivesThePagesTheFileItGivesThePhones(t *testing.T) {
 	fileURL := "https://maps.example.org/agency.pmtiles"
-	with := getPage(t, siteWith(t, &driverAppConfig{mapPMTilesURL: &fileURL}), "/admin/map")
+	with := getPage(t, siteWith(t, &api.DriverAppConfig{MapPMTilesURL: &fileURL}), "/admin/map")
 	require.Equal(t, http.StatusOK, with.Code)
 	attr := mapFileAttr.FindStringSubmatch(with.Body.String())
 	require.NotNil(t, attr)
 	assert.Equal(t, fileURL, html.UnescapeString(attr[1]))
 
-	for name, app := range map[string]*driverAppConfig{"no settings": nil, "no file": {}} {
+	for name, app := range map[string]*api.DriverAppConfig{"no settings": nil, "no file": {}} {
 		without := getPage(t, siteWith(t, app), "/admin/map")
 		require.Equal(t, http.StatusOK, without.Code, name)
 		assert.NotContains(t, without.Body.String(), "data-map-file", name)
@@ -161,7 +163,7 @@ func TestMapFile_TheServerGivesThePagesTheFileItGivesThePhones(t *testing.T) {
 // the 140 KB of the map without a file and the budgets of those three.
 func TestMapFile_AFirstVisitWithOne(t *testing.T) {
 	fileURL := "https://maps.example.org/agency.pmtiles"
-	h := siteWith(t, &driverAppConfig{mapPMTilesURL: &fileURL})
+	h := siteWith(t, &api.DriverAppConfig{MapPMTilesURL: &fileURL})
 	get := func(path string) string {
 		w := getPage(t, h, path, "Accept-Encoding", "gzip")
 		require.Equal(t, http.StatusOK, w.Code, path)

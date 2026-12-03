@@ -23,6 +23,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -98,12 +99,12 @@ func getPage(t *testing.T, h http.Handler, path string, headers ...string) *http
 // serverCatalog is the driver catalog over the fixture schedule, asked on the
 // day the catalog's own tests ask on, and the schedule, which main shares with
 // the rest of the server.
-func serverCatalog(t *testing.T) (*gtfsCatalog, func() *rider.Index) {
+func serverCatalog(t *testing.T) (*api.GTFSCatalog, func() *rider.Index) {
 	t.Helper()
 	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, ridertest.CatalogNow)
 	require.NoError(t, err)
 	index := func() *rider.Index { return ix }
-	c := newGTFSCatalog(index, rider.DefaultThresholds())
+	c := api.NewGTFSCatalog(index, rider.DefaultThresholds())
 	c.SetClock(func() time.Time { return ridertest.CatalogNow })
 	return c, index
 }

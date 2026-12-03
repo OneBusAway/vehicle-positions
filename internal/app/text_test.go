@@ -19,6 +19,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -123,7 +124,7 @@ func TestServer_TextPostgresCannotHold(t *testing.T) {
 	require.NoError(t, err)
 	w := s.send(http.MethodPost, "/api/v1/auth/login", jsonType, string(body), "")
 	assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
-	assert.Equal(t, "invalid email or password", decodeError(t, w))
+	assert.Equal(t, "invalid email or password", apitest.DecodeError(t, w))
 
 	for _, email := range []string{"nobody\x00@example.org", "nobody\xff@example.org"} {
 		w := s.send(http.MethodPost, "/admin/login", formType, url.Values{"email": {email}, "password": {"a password"}}.Encode(), "")
@@ -162,7 +163,7 @@ func TestServer_BodiesPostgresCannotHold(t *testing.T) {
 		require.NoError(t, err)
 		w := s.send(tt.method, tt.path, jsonType, string(body), tt.session)
 		assert.Equal(t, http.StatusBadRequest, w.Code, "%s %s: %s", tt.path, body, w.Body.String())
-		assert.Equal(t, tt.want, decodeError(t, w), "%s %s", tt.path, body)
+		assert.Equal(t, tt.want, apitest.DecodeError(t, w), "%s %s", tt.path, body)
 	}
 
 	user := fmt.Sprintf("/admin/users/%d", s.driverID)

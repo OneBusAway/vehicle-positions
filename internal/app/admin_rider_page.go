@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -19,10 +20,10 @@ import (
 // riderPageSource is what the Rider mode page reads from the rider service:
 // its account of itself, the answer GET /api/v1/admin/rider/status gives, and
 // what the riders of one trip add up to now, as
-// GET /api/v1/rider/trips/{trip_id}/status works it out. *riderService
-// implements it, and riderOff stands in for it when rider mode is off.
+// GET /api/v1/rider/trips/{trip_id}/status works it out. *api.RiderService
+// implements it, and api.RiderOff stands in for it when rider mode is off.
 type riderPageSource interface {
-	riderStatusProvider
+	api.RiderStatusProvider
 	TripNow(key rider.TripKey) (inFeed bool, riders int)
 }
 
@@ -89,7 +90,7 @@ func (ui *adminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	// With no status the list is every ride, which the store lists for "".
 	query := r.URL.Query()
 	rideStatus := query.Get("status")
-	if rideStatus != "" && !riderRideStatuses[rideStatus] {
+	if rideStatus != "" && !api.RiderRideStatuses[rideStatus] {
 		http.Error(w, "status must be active or ended", http.StatusBadRequest)
 		return
 	}
@@ -314,7 +315,7 @@ func soleDriverTrips(active map[string]store.ActiveTripInfo, ix *rider.Index) ma
 }
 
 // riderPageFeeds is the trusted feeds' health as the page shows it.
-func riderPageFeeds(feeds []riderFeedStatus, loc *time.Location) []riderPageFeed {
+func riderPageFeeds(feeds []api.RiderFeedStatus, loc *time.Location) []riderPageFeed {
 	out := make([]riderPageFeed, 0, len(feeds))
 	for _, f := range feeds {
 		feed := riderPageFeed{

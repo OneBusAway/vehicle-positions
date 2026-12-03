@@ -17,6 +17,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -45,12 +47,12 @@ const (
 // local run). It is skipped unless FEED_SNAPSHOT_DIR is set, because the
 // rounds are feedSnapshotEvery apart.
 //
-// gtfs.zip is internal/rider/testdata/fixture.zip with TB added, timed around now
-// (nowFixture), which bus-101 drives. The fixture's own trips would have it
-// hours off its timetable at most times of day, and the trip updates feed
-// leaves out a vehicle that far off (maxScheduleDeviation). TB leaves ST2's
-// times blank, so bus-101's stop_time_update is at a stop with no time in the
-// GTFS feed, the case E046 is about.
+// gtfs.zip is internal/rider/testdata/fixture.zip with TB added, timed around
+// now (apitest.NowFixture), which bus-101 drives. The fixture's own trips
+// would have it hours off its timetable at most times of day, and the trip
+// updates feed leaves out a vehicle that far off (maxScheduleDeviation). TB
+// leaves ST2's times blank, so bus-101's stop_time_update is at a stop with no
+// time in the GTFS feed, the case E046 is about.
 //
 // Each feed gets its own directory, because the validator compares each
 // snapshot with the one before it. A third, combined, holds both feeds'
@@ -74,7 +76,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		require.NoError(t, os.Mkdir(filepath.Join(dir, feed), 0o755))
 	}
 
-	gtfsFeed, startDate := nowFixture(t, time.Now())
+	gtfsFeed, startDate := apitest.NowFixture(t, time.Now())
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "gtfs.zip"), gtfsFeed, 0o644))
 	ix, err := rider.IndexFromBytes(gtfsFeed, "gtfs.zip", time.Now())
 	require.NoError(t, err)
@@ -92,8 +94,8 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	// As main.go wires it, so the driver on a trip carries its stop fields.
 	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, thresholds.MaxShapeDistance))
 	agg := rider.NewAggregator(thresholds, ix.Timezone())
-	trusted := trustedSources{feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), tracker: tracker}
-	riderSvc := newRiderService(newFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, authtest.TestSecret, defaultRiderJWTTTL, false)
+	trusted := api.TrustedSources{Feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), Tracker: tracker}
+	riderSvc := api.NewRiderService(apitest.NewFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, authtest.TestSecret, defaultRiderJWTTTL, false)
 	t.Cleanup(riderSvc.Stop)
 
 	// The ride is opened on the aggregator rather than over HTTP: the HTTP

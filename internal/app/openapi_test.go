@@ -13,13 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
-	"github.com/OneBusAway/vehicle-positions/internal/auth"
-	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 // These tests keep openapi.yaml in lock-step with the server. Every assertion
@@ -31,13 +29,6 @@ import (
 //
 // Prose is out of reach of all of this. Descriptions still have to be read
 // against the handlers by hand.
-
-const openAPIPath = "../../openapi.yaml"
-
-// vehicleIDSchemaRef is the one schema every vehicle-id-shaped field in the
-// spec must reference. It doubles as a location, because mappings() files that
-// schema under the same string — see TestOpenAPI_VehicleIDSchemaIsSingleSource.
-const vehicleIDSchemaRef = "#/components/schemas/VehicleID"
 
 // htmlUIRoutes are the server-rendered admin UI routes — the pages and form
 // posts registered by registerAdminUI in admin_page_handlers.go, plus the
@@ -153,11 +144,11 @@ var schemaStructs = map[string]string{
 	"EndRideResponse":       "endRideResponse",
 	"RideSummary":           "rideSummaryJSON",
 	"TripCoverage":          "tripStatusResponse",
-	"RiderStatus":           "riderStatusResponse",
-	"RiderGTFSStatus":       "riderGTFSStatus",
-	"RiderFeedStatus":       "riderFeedStatus",
-	"RiderTierCounts":       "riderTierCounts",
-	"RiderRideCounts":       "riderRideCounts",
+	"RiderStatus":           "RiderStatusResponse",
+	"RiderGTFSStatus":       "RiderGTFSStatus",
+	"RiderFeedStatus":       "RiderFeedStatus",
+	"RiderTierCounts":       "RiderTierCounts",
+	"RiderRideCounts":       "RiderRideCounts",
 	"AdminRides":            "adminRidesResponse",
 	"AdminRide":             "adminRideEntry",
 
@@ -201,11 +192,11 @@ var requestSchemaStructs = map[string]string{
 	"LocationReport":          "LocationReport",
 	"LocationHistoryRequest":  "LocationHistoryRequest",
 	"HistoryPoint":            "HistoryPoint",
-	"UpsertVehicleRequest":    "upsertVehicleRequest",
+	"UpsertVehicleRequest":    "UpsertVehicleRequest",
 	"StartTripRequest":        "StartTripRequest",
 	"EndTripRequest":          "EndTripRequest",
 	"CreateAssignmentRequest": "AssignmentRequest",
-	"CreateAPIKeyRequest":     "createAPIKeyRequest",
+	"CreateAPIKeyRequest":     "CreateAPIKeyRequest",
 	"RiderRegisterRequest":    "riderRegisterRequest",
 	"StartRideRequest":        "startRideRequest",
 	"PositionsRequest":        "positionsRequest",
@@ -223,63 +214,6 @@ var requestSchemaStructs = map[string]string{
 var operationMethods = map[string]struct{}{
 	"get": {}, "put": {}, "post": {}, "delete": {},
 	"options": {}, "head": {}, "patch": {}, "trace": {},
-}
-
-type openAPISpec struct {
-	Paths map[string]map[string]any `yaml:"paths"`
-
-	// document is the same file decoded without a schema. The typed view above
-	// reads better for the route checks; the untyped one lets the $ref and
-	// vehicle-id walks visit every node without knowing its shape.
-	document map[string]any
-}
-
-func loadOpenAPISpec(t *testing.T) *openAPISpec {
-	t.Helper()
-
-	data, err := os.ReadFile(openAPIPath)
-	require.NoError(t, err, "openapi.yaml must exist at the repo root")
-
-	var spec openAPISpec
-	require.NoError(t, yaml.Unmarshal(data, &spec), "openapi.yaml must parse as valid YAML")
-	require.NoError(t, yaml.Unmarshal(data, &spec.document))
-	require.NotEmpty(t, spec.Paths, "openapi.yaml must document at least one path")
-	return &spec
-}
-
-func (s *openAPISpec) operation(path, method string) (map[string]any, bool) {
-	pathItem, ok := s.Paths[path]
-	if !ok {
-		return nil, false
-	}
-	operation, ok := pathItem[strings.ToLower(method)].(map[string]any)
-	return operation, ok
-}
-
-// mappings returns every mapping in the document keyed by its location, using
-// the same "#/components/schemas/Name" syntax that $ref uses. That shared
-// spelling is what lets TestOpenAPI_AllRefsResolve look a reference up
-// directly.
-func (s *openAPISpec) mappings() map[string]map[string]any {
-	found := make(map[string]map[string]any)
-
-	var walk func(location string, node any)
-	walk = func(location string, node any) {
-		switch typed := node.(type) {
-		case map[string]any:
-			found[location] = typed
-			for key, child := range typed {
-				walk(location+"/"+key, child)
-			}
-		case []any:
-			for i, child := range typed {
-				walk(location+"/"+strconv.Itoa(i), child)
-			}
-		}
-	}
-	walk("#", s.document)
-
-	return found
 }
 
 // registeredRoute is one mux registration found in the server's Go source,
@@ -497,8 +431,8 @@ type middlewareScope map[string]string
 //
 // An identifier acquires one two ways. By assignment — `authMiddleware :=
 // auth.RequireAuth(jwtSecret)` in newMux, `riderAuth :=
-// auth.RequireRider(s.jwtSecret)` in registerRiderRoutes. Or by parameter:
-// newMux calls `registerGTFSRoutes(mux, authMiddleware, catalog)`, and the
+// auth.RequireRider(s.jwtSecret)` in api.RegisterRiderRoutes. Or by parameter:
+// newMux calls `api.RegisterGTFSRoutes(mux, authMiddleware, catalog)`, and the
 // callee knows that same middleware as `auth`.
 //
 // Following both matters because the alternative is silently wrong in the
@@ -547,11 +481,18 @@ func resolveMiddleware(files []*ast.File) map[*ast.FuncDecl]middlewareScope {
 			if !ok {
 				return true
 			}
-			name, ok := call.Fun.(*ast.Ident)
-			if !ok {
+			var name string
+			switch fn := call.Fun.(type) {
+			case *ast.Ident:
+				name = fn.Name
+			case *ast.SelectorExpr:
+				// A call into another of the module's packages, such as
+				// api.RegisterGTFSRoutes.
+				name = fn.Sel.Name
+			default:
 				return true
 			}
-			callee, ok := byName[name.Name]
+			callee, ok := byName[name]
 			if !ok || callee.Type.Params == nil {
 				return true
 			}
@@ -664,14 +605,14 @@ func declaresScheme(value any, scheme string) bool {
 // endpoint without documenting it fails here.
 func TestOpenAPI_AllRoutesDocumented(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
+	spec := apitest.LoadOpenAPISpec(t)
 
 	for _, route := range apiRoutes(t) {
 		if _, ok := spec.Paths[route.path]; !ok {
 			t.Errorf("%s registers %s but openapi.yaml has no entry for this path", route.source, route)
 			continue
 		}
-		if _, ok := spec.operation(route.path, route.method); !ok {
+		if _, ok := spec.Operation(route.path, route.method); !ok {
 			t.Errorf("%s registers %s but openapi.yaml does not document this method", route.source, route)
 		}
 	}
@@ -681,7 +622,7 @@ func TestOpenAPI_AllRoutesDocumented(t *testing.T) {
 // endpoints the server no longer serves.
 func TestOpenAPI_NoExtraRoutes(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
+	spec := apitest.LoadOpenAPISpec(t)
 
 	registered := make(map[string]struct{})
 	for _, route := range apiRoutes(t) {
@@ -707,10 +648,10 @@ func TestOpenAPI_NoExtraRoutes(t *testing.T) {
 // here.
 func TestOpenAPI_AuthRequirementsMatchCode(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
+	spec := apitest.LoadOpenAPISpec(t)
 
 	for _, route := range apiRoutes(t) {
-		operation, ok := spec.operation(route.path, route.method)
+		operation, ok := spec.Operation(route.path, route.method)
 		if !ok {
 			continue // Reported by TestOpenAPI_AllRoutesDocumented.
 		}
@@ -787,81 +728,18 @@ func TestOpenAPI_AuthRequirementsMatchCode(t *testing.T) {
 // the vehicle — so documenting 403 without adminMiddleware is not an error.
 func TestOpenAPI_AdminRoutesDocumentForbidden(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
+	spec := apitest.LoadOpenAPISpec(t)
 
 	for _, route := range apiRoutes(t) {
 		if !route.admin {
 			continue
 		}
-		operation, ok := spec.operation(route.path, route.method)
+		operation, ok := spec.Operation(route.path, route.method)
 		if !ok {
 			continue // Reported by TestOpenAPI_AllRoutesDocumented.
 		}
 		assert.Containsf(t, operation["responses"], "403",
 			"%s wraps %s in adminMiddleware, so the spec must document a 403 response", route.source, route)
-	}
-}
-
-// TestOpenAPI_ConstraintsMatchCode pins the spec's validation keywords to the
-// Go constants they mirror, so changing a limit in Go forces a spec update.
-//
-// Only constraints backed by a named constant are listed. The rest — the
-// latitude and longitude bounds, the 100-character trip and route ids, the
-// 8-character password minimum — are bare literals in the handlers, so
-// checking them here would compare a literal against a literal and prove
-// nothing. They stay a manual read.
-func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
-	t.Parallel()
-	spec := loadOpenAPISpec(t)
-	mappings := spec.mappings()
-
-	const (
-		upsertVehicle = "#/components/schemas/UpsertVehicleRequest/properties"
-		historyLimit  = "#/components/schemas/HistoryLimit"
-		tripListLimit = "#/components/schemas/TripListLimit"
-		listLimit     = "#/components/schemas/ListLimit"
-		listOffset    = "#/components/schemas/ListOffset"
-		riderLimit    = "#/components/schemas/RiderRideListLimit"
-		riderBatch    = "#/components/schemas/PositionsRequest/properties/positions"
-		riderRegister = "#/components/schemas/RiderRegisterResponse/properties"
-		password      = "#/components/schemas/Password"
-		expiresIn     = "#/components/schemas/LoginResponse/properties/expires_in"
-	)
-
-	constraints := []struct {
-		location string
-		keyword  string
-		want     any
-		constant string
-	}{
-		{vehicleIDSchemaRef, "pattern", model.VehicleIDPattern.String(), "model.VehicleIDPattern"},
-		{vehicleIDSchemaRef, "maxLength", model.MaxVehicleIDLength, "model.MaxVehicleIDLength"},
-		{upsertVehicle + "/label", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
-		{upsertVehicle + "/agency_tag", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
-		{"#/components/schemas/CreateAPIKeyRequest/properties/name", "maxLength", httpx.MaxFieldLength, "httpx.MaxFieldLength"},
-		{"#/components/schemas/StartTripRequest/properties/route_id", "maxLength", model.MaxTripFieldLength, "model.MaxTripFieldLength"},
-		{"#/components/schemas/StartTripRequest/properties/gtfs_trip_id", "maxLength", model.MaxTripFieldLength, "model.MaxTripFieldLength"},
-		{historyLimit, "maximum", maxHistoryLimit, "maxHistoryLimit"},
-		{historyLimit, "default", defaultHistoryLimit, "defaultHistoryLimit"},
-		{tripListLimit, "maximum", maxTripListLimit, "maxTripListLimit"},
-		{tripListLimit, "default", defaultTripListLimit, "defaultTripListLimit"},
-		{listLimit, "maximum", httpx.MaxListLimit, "httpx.MaxListLimit"},
-		{listLimit, "default", httpx.DefaultListLimit, "httpx.DefaultListLimit"},
-		{listOffset, "maximum", httpx.MaxListOffset, "httpx.MaxListOffset"},
-		{riderLimit, "maximum", maxRiderRideListLimit, "maxRiderRideListLimit"},
-		{riderLimit, "default", defaultRiderRideListLimit, "defaultRiderRideListLimit"},
-		{riderBatch, "maxItems", riderMaxBatchSize, "riderMaxBatchSize"},
-		{password, "minLength", auth.MinPasswordLength, "minPasswordLength"},
-		{expiresIn, "example", int(auth.DefaultAccessTokenTTL.Seconds()), "defaultAccessTokenTTL"},
-	}
-
-	for _, constraint := range constraints {
-		t.Run(constraint.location+"/"+constraint.keyword, func(t *testing.T) {
-			node, ok := mappings[constraint.location]
-			require.Truef(t, ok, "%s must exist in the spec", constraint.location)
-			assert.Equalf(t, constraint.want, node[constraint.keyword],
-				"%s %s must match %s in Go", constraint.location, constraint.keyword, constraint.constant)
-		})
 	}
 }
 
@@ -872,8 +750,8 @@ func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
 // added there fails here until the spec lists it too.
 func TestOpenAPI_AuditEnumsMatchCode(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
-	mappings := spec.mappings()
+	spec := apitest.LoadOpenAPISpec(t)
+	mappings := spec.Mappings()
 
 	kinds := make([]any, 0, len(audit.AuditObjectTypes))
 	for _, k := range audit.AuditObjectTypes {
@@ -890,7 +768,7 @@ func TestOpenAPI_AuditEnumsMatchCode(t *testing.T) {
 		}
 	}
 
-	operation, ok := spec.operation("/api/v1/admin/audit", "GET")
+	operation, ok := spec.Operation("/api/v1/admin/audit", "GET")
 	require.True(t, ok, "GET /api/v1/admin/audit must be in the spec")
 	var typeSchema map[string]any
 	params, _ := operation["parameters"].([]any)
@@ -914,16 +792,16 @@ func TestOpenAPI_AuditEnumsMatchCode(t *testing.T) {
 // above only looks at the locations it is told about.
 func TestOpenAPI_VehicleIDSchemaIsSingleSource(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
+	spec := apitest.LoadOpenAPISpec(t)
 
 	pattern := model.VehicleIDPattern.String()
-	for location, node := range spec.mappings() {
-		if location == vehicleIDSchemaRef {
+	for location, node := range spec.Mappings() {
+		if location == apitest.VehicleIDSchemaRef {
 			continue
 		}
 		assert.NotEqualf(t, pattern, node["pattern"],
 			"%s inlines the vehicle-id pattern; reference %s instead so the constraints live in one place",
-			location, vehicleIDSchemaRef)
+			location, apitest.VehicleIDSchemaRef)
 	}
 }
 
@@ -931,9 +809,9 @@ func TestOpenAPI_VehicleIDSchemaIsSingleSource(t *testing.T) {
 // hard on shared components, and a mistyped pointer is still valid YAML.
 func TestOpenAPI_AllRefsResolve(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
+	spec := apitest.LoadOpenAPISpec(t)
 
-	mappings := spec.mappings()
+	mappings := spec.Mappings()
 	references := 0
 	for location, node := range mappings {
 		reference, ok := node["$ref"].(string)
@@ -1016,6 +894,7 @@ func structJSONFields(t *testing.T) map[string][]structJSONField {
 	files = append(files, packageFiles(t, "../alerting")...)
 	files = append(files, packageFiles(t, "../store")...)
 	files = append(files, packageFiles(t, "../auth")...)
+	files = append(files, packageFiles(t, "../api")...)
 	for _, parsed := range files {
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			spec, ok := node.(*ast.TypeSpec)
@@ -1082,8 +961,8 @@ func jsonTag(field *ast.Field) (name string, omitEmpty, marshalled bool) {
 // #92 and go undocumented without anything failing.
 func TestOpenAPI_SchemaPropertiesMatchStructs(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
-	mappings := spec.mappings()
+	spec := apitest.LoadOpenAPISpec(t)
+	mappings := spec.Mappings()
 	structs := structJSONFields(t)
 
 	for schemaName, structName := range schemaStructs {
@@ -1143,8 +1022,8 @@ func TestOpenAPI_SchemaPropertiesMatchStructs(t *testing.T) {
 // spec-following client cannot send.
 func TestOpenAPI_RequestSchemaPropertiesMatchStructs(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
-	mappings := spec.mappings()
+	spec := apitest.LoadOpenAPISpec(t)
+	mappings := spec.Mappings()
 	structs := structJSONFields(t)
 
 	for schemaName, structName := range requestSchemaStructs {
@@ -1184,7 +1063,7 @@ func TestOpenAPI_RequestSchemaPropertiesMatchStructs(t *testing.T) {
 // takes as its JSON body must be mapped.
 func TestOpenAPI_EveryRequestBodyIsPinned(t *testing.T) {
 	t.Parallel()
-	spec := loadOpenAPISpec(t)
+	spec := apitest.LoadOpenAPISpec(t)
 
 	bodies := 0
 	for path, pathItem := range spec.Paths {

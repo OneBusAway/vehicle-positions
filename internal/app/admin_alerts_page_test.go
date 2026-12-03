@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -35,7 +36,7 @@ func newAlertsMux(t *testing.T, alerts *alerting.AlertWatcher) *http.ServeMux {
 // reported five minutes ago, and bus-still has stood in one place for twelve.
 func twoAlerts(now time.Time) *alerting.AlertWatcher {
 	start := now.Add(-time.Hour)
-	trips := &fakeTripLister{}
+	trips := &apitest.FakeTripLister{}
 	w := alerting.NewAlertWatcher(trips, alertingtest.Settings)
 	w.SetWatchingSince(start)
 	alertingtest.ReportAt(w, "bus-quiet", alertingtest.AlertStop, now.Add(-5*time.Minute))
@@ -49,12 +50,12 @@ func twoAlerts(now time.Time) *alerting.AlertWatcher {
 	still.DriverName = "Baraka"
 	still.RouteID = "R2"
 	still.GtfsTripID = "T2"
-	trips.trips = []model.TripSummary{quiet, still}
+	trips.Trips = []model.TripSummary{quiet, still}
 	return w
 }
 
 func TestAlertsPage_Empty(t *testing.T) {
-	mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.Settings))
+	mux := newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{}, alertingtest.Settings))
 
 	w := requestAdminPage(t, mux, "/admin/alerts")
 
@@ -106,7 +107,7 @@ func TestAlertsPage_ListsEachAlert(t *testing.T) {
 
 func TestAlertsPage_ListError(t *testing.T) {
 	logs := captureLogs(t)
-	mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{err: errors.New("database down")}, alertingtest.Settings))
+	mux := newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{Err: errors.New("database down")}, alertingtest.Settings))
 
 	w := requestAdminPage(t, mux, "/admin/alerts")
 
@@ -129,7 +130,7 @@ func TestSidebar_AlertBadge(t *testing.T) {
 	})
 
 	t.Run("without alerts", func(t *testing.T) {
-		mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.Settings))
+		mux := newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{}, alertingtest.Settings))
 
 		body := getAdminPage(t, mux, "/admin/api-keys")
 
@@ -139,7 +140,7 @@ func TestSidebar_AlertBadge(t *testing.T) {
 
 	t.Run("the page still renders when alerts cannot be worked out", func(t *testing.T) {
 		logs := captureLogs(t)
-		mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{err: errors.New("database down")}, alertingtest.Settings))
+		mux := newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{Err: errors.New("database down")}, alertingtest.Settings))
 
 		body := getAdminPage(t, mux, "/admin/api-keys")
 

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
@@ -37,7 +38,7 @@ func (f filteringUserStore) ListUsersPage(ctx context.Context, filter store.User
 			out = append(out, u)
 		}
 	}
-	return pageSlice(out, filter.Limit, filter.Offset), nil
+	return apitest.PageSlice(out, filter.Limit, filter.Offset), nil
 }
 
 var pickerOptionPattern = regexp.MustCompile(`<option value="(\d*)"( selected)?>([^<]*)</option>`)

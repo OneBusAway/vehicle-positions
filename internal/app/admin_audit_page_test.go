@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
@@ -26,18 +26,6 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
-// fakeAuditLog is an AuditLogLister over fixed entries that records the
-// filter it was asked for.
-type fakeAuditLog struct {
-	entries []audit.AuditEntry
-	asked   []audit.AuditFilter
-}
-
-func (f *fakeAuditLog) ListAuditEntries(_ context.Context, filter audit.AuditFilter) ([]audit.AuditEntry, error) {
-	f.asked = append(f.asked, filter)
-	return f.entries, nil
-}
-
 func newAuditMux(t *testing.T, log audit.AuditLogLister) *http.ServeMux {
 	t.Helper()
 	ui := newTestAdminUI(t)
@@ -45,13 +33,6 @@ func newAuditMux(t *testing.T, log audit.AuditLogLister) *http.ServeMux {
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 	return mux
-}
-
-func fieldsJSON(t *testing.T, fields any) json.RawMessage {
-	t.Helper()
-	b, err := json.Marshal(fields)
-	require.NoError(t, err)
-	return b
 }
 
 // TestRequireAdminPage_NamesTheAuditActor is the same check for the admin
@@ -130,16 +111,16 @@ func TestAuditDetails(t *testing.T) {
 func TestAuditPage_Rows(t *testing.T) {
 	admin := int64(7)
 	at := time.Date(2026, 11, 20, 14, 5, 0, 0, time.UTC)
-	log := &fakeAuditLog{entries: []audit.AuditEntry{
+	log := &apitest.FakeAuditLog{Entries: []audit.AuditEntry{
 		{
 			ID: 3, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
 			ObjectType: audit.AuditVehicle, ObjectID: "v-12", Action: audit.AuditUpdate,
-			Before: fieldsJSON(t, audit.VehicleAudit{Label: "Old", AgencyTag: "north", Active: true}),
-			After:  fieldsJSON(t, audit.VehicleAudit{Label: "Renamed", AgencyTag: "north", Active: true}),
+			Before: apitest.FieldsJSON(t, audit.VehicleAudit{Label: "Old", AgencyTag: "north", Active: true}),
+			After:  apitest.FieldsJSON(t, audit.VehicleAudit{Label: "Renamed", AgencyTag: "north", Active: true}),
 		},
 		{
 			ID: 2, At: at, ObjectType: audit.AuditUser, ObjectID: "5", Action: audit.AuditCreate,
-			After: fieldsJSON(t, audit.UserAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
+			After: apitest.FieldsJSON(t, audit.UserAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
 		},
 		{
 			ID: 1, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
@@ -152,7 +133,7 @@ func TestAuditPage_Rows(t *testing.T) {
 		{
 			ID: 0, At: at, ActorID: &admin, ActorEmail: "ops@example.org", ActorIP: "198.51.100.9",
 			ObjectType: audit.AuditTrip, ObjectID: "12", Action: audit.AuditEnd,
-			Before: fieldsJSON(t, audit.TripAudit{Status: "active"}), After: fieldsJSON(t, audit.TripAudit{Status: "completed"}),
+			Before: apitest.FieldsJSON(t, audit.TripAudit{Status: "active"}), After: apitest.FieldsJSON(t, audit.TripAudit{Status: "completed"}),
 		},
 	}}
 	body := getAdminPage(t, newAuditMux(t, log), "/admin/audit")
@@ -177,11 +158,11 @@ func TestAuditPage_Rows(t *testing.T) {
 // names, a page at a time, and refuses a filter that names nothing.
 func TestAuditPage_Filters(t *testing.T) {
 	t.Run("narrowed and paged", func(t *testing.T) {
-		log := &fakeAuditLog{}
+		log := &apitest.FakeAuditLog{}
 		getAdminPage(t, newAuditMux(t, log), "/admin/audit?type=vehicle&id=v-12&actor=7&page=2")
 
-		require.Len(t, log.asked, 1)
-		got := log.asked[0]
+		require.Len(t, log.Asked, 1)
+		got := log.Asked[0]
 		require.NotNil(t, got.ActorID)
 		assert.Equal(t, int64(7), *got.ActorID)
 		got.ActorID = nil
@@ -189,10 +170,10 @@ func TestAuditPage_Filters(t *testing.T) {
 	})
 
 	t.Run("unfiltered", func(t *testing.T) {
-		log := &fakeAuditLog{}
+		log := &apitest.FakeAuditLog{}
 		getAdminPage(t, newAuditMux(t, log), "/admin/audit")
-		require.Len(t, log.asked, 1)
-		assert.Equal(t, audit.AuditFilter{Limit: adminPageSize + 1}, log.asked[0])
+		require.Len(t, log.Asked, 1)
+		assert.Equal(t, audit.AuditFilter{Limit: adminPageSize + 1}, log.Asked[0])
 	})
 
 	for query, want := range map[string]string{
@@ -203,11 +184,11 @@ func TestAuditPage_Filters(t *testing.T) {
 		"actor=-7":    "actor must be a user id",
 	} {
 		t.Run("refuses "+query, func(t *testing.T) {
-			log := &fakeAuditLog{}
+			log := &apitest.FakeAuditLog{}
 			w := requestAdminPage(t, newAuditMux(t, log), "/admin/audit?"+query)
 			assert.Equal(t, http.StatusBadRequest, w.Code)
 			assert.Contains(t, w.Body.String(), want)
-			assert.Empty(t, log.asked, "nothing is read for a bad filter")
+			assert.Empty(t, log.Asked, "nothing is read for a bad filter")
 		})
 	}
 }
@@ -220,12 +201,12 @@ func TestAuditPage_HeadlineAndChips(t *testing.T) {
 	vehicleRow := audit.AuditEntry{
 		ID: 1, At: time.Now(), ActorID: &admin, ActorEmail: "ops@example.org",
 		ObjectType: audit.AuditVehicle, ObjectID: "v-12", Action: audit.AuditDeactivate,
-		Before: fieldsJSON(t, audit.VehicleAudit{Label: "Van 12", Active: true}),
-		After:  fieldsJSON(t, audit.VehicleAudit{Label: "Van 12", Active: false}),
+		Before: apitest.FieldsJSON(t, audit.VehicleAudit{Label: "Van 12", Active: true}),
+		After:  apitest.FieldsJSON(t, audit.VehicleAudit{Label: "Van 12", Active: false}),
 	}
 	signInRow := audit.AuditEntry{
 		ID: 3, At: time.Now(), ActorID: &admin, ActorEmail: "ops@example.org", AccountName: "Ana Diaz",
-		ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignIn, After: fieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
+		ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignIn, After: apitest.FieldsJSON(t, audit.SessionAudit{Via: audit.AuditViaAdmin}),
 	}
 	tests := []struct {
 		query    string
@@ -247,7 +228,7 @@ func TestAuditPage_HeadlineAndChips(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.query, func(t *testing.T) {
-			body := getAdminPage(t, newAuditMux(t, &fakeAuditLog{entries: tc.entries}), "/admin/audit"+tc.query)
+			body := getAdminPage(t, newAuditMux(t, &apitest.FakeAuditLog{Entries: tc.entries}), "/admin/audit"+tc.query)
 			assert.Contains(t, body, `<h2 class="h1">`+tc.headline+`</h2>`)
 			for _, label := range []string{"All", "Vehicles", "Accounts", "Trips", "API keys", "Sign-ins"} {
 				isCurrent := strings.Contains(body, `aria-current="true">`+label+`</a>`)
@@ -261,12 +242,12 @@ func TestAuditPage_HeadlineAndChips(t *testing.T) {
 // links to the next with the filter kept.
 func TestAuditPage_EmptyAndPaged(t *testing.T) {
 	t.Run("nothing yet", func(t *testing.T) {
-		body := getAdminPage(t, newAuditMux(t, &fakeAuditLog{}), "/admin/audit")
+		body := getAdminPage(t, newAuditMux(t, &apitest.FakeAuditLog{}), "/admin/audit")
 		assert.Contains(t, body, "Nothing yet")
 	})
 
 	t.Run("nothing for a filter", func(t *testing.T) {
-		body := getAdminPage(t, newAuditMux(t, &fakeAuditLog{}), "/admin/audit?type=trip")
+		body := getAdminPage(t, newAuditMux(t, &apitest.FakeAuditLog{}), "/admin/audit?type=trip")
 		assert.Contains(t, body, "Nothing here")
 	})
 
@@ -275,7 +256,7 @@ func TestAuditPage_EmptyAndPaged(t *testing.T) {
 		for i := range entries {
 			entries[i] = audit.AuditEntry{ID: int64(100 - i), At: time.Now(), ObjectType: audit.AuditTrip, ObjectID: "1", Action: audit.AuditEnd}
 		}
-		body := getAdminPage(t, newAuditMux(t, &fakeAuditLog{entries: entries}), "/admin/audit?type=trip")
+		body := getAdminPage(t, newAuditMux(t, &apitest.FakeAuditLog{Entries: entries}), "/admin/audit?type=trip")
 		assert.Equal(t, adminPageSize, strings.Count(body, "Ended trip"), "one row past the page is read, not shown")
 		assert.Contains(t, body, "50 entries shown, page 1")
 		assert.Contains(t, body, `href="/admin/audit?page=2&amp;type=trip"`)
@@ -285,7 +266,7 @@ func TestAuditPage_EmptyAndPaged(t *testing.T) {
 // TestAdminSidebar_LinksToAuditLog checks the rail has the page on every admin
 // page and marks it open only on its own.
 func TestAdminSidebar_LinksToAuditLog(t *testing.T) {
-	mux := newAuditMux(t, &fakeAuditLog{})
+	mux := newAuditMux(t, &apitest.FakeAuditLog{})
 	for path, want := range map[string]railState{
 		"/admin/audit":     railOpen,
 		"/admin/dashboard": railLinked,

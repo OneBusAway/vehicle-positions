@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -10,8 +11,8 @@ import (
 // TestOpenAPI_AlertNextTrip holds the next_trip schema to the struct it
 // documents.
 func TestOpenAPI_AlertNextTrip(t *testing.T) {
-	spec := loadOpenAPISpec(t)
-	schema, ok := spec.mappings()["#/components/schemas/AlertNextTrip"]
+	spec := apitest.LoadOpenAPISpec(t)
+	schema, ok := spec.Mappings()["#/components/schemas/AlertNextTrip"]
 	require.True(t, ok, "schema AlertNextTrip must exist")
 	properties, ok := schema["properties"].(map[string]any)
 	require.True(t, ok)

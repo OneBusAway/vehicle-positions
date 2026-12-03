@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -1401,5 +1402,5 @@ func formatPercent(p *float64) string {
 	if p == nil {
 		return ""
 	}
-	return percentCell(p) + "%"
+	return api.PercentCell(p) + "%"
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -16,7 +17,7 @@ import (
 
 func TestAlertsPage_OffRoute(t *testing.T) {
 	now := time.Now()
-	trips := &fakeTripLister{}
+	trips := &apitest.FakeTripLister{}
 	w := alerting.NewAlertWatcher(trips, alertingtest.OffRouteSettings)
 	w.SetWatchingSince(now.Add(-time.Hour))
 	ix := ridertest.PlainFixtureIndex(t)
@@ -26,7 +27,7 @@ func TestAlertsPage_OffRoute(t *testing.T) {
 	w.Report(alertingtest.OnRun(alertingtest.RouteFix("T1", ridertest.AlongT1(100, 200), nil), trip.StartTime), now.Add(-6*time.Minute))
 	w.Report(alertingtest.OnRun(alertingtest.RouteFix("T1", ridertest.AlongT1(400, 200), nil), trip.StartTime), now)
 	trip.VehicleLabel = "Van 7"
-	trips.trips = []model.TripSummary{trip}
+	trips.Trips = []model.TripSummary{trip}
 	mux := newAlertsMux(t, w)
 
 	body := getAdminPage(t, mux, "/admin/alerts")

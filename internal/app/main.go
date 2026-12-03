@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
@@ -50,7 +51,7 @@ type appStore interface {
 	store.VehicleActivator
 	store.VehicleCreator
 	model.LocationStore
-	LocationHistorySaver
+	api.LocationHistorySaver
 	store.AssignmentCreator
 	store.AssignmentDeleter
 	store.AssignmentListerByUser
@@ -63,7 +64,7 @@ type appStore interface {
 	store.TripSummaryGetter
 	store.TripLocationLister
 	store.ActiveTripsByVehicleLister
-	HealthChecker
+	api.HealthChecker
 	store.LocationHistoryLister
 	store.VehicleChecker
 	store.DriverVehicleLister
@@ -105,7 +106,7 @@ type serverStore struct {
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
+func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	authMiddleware := auth.RequireAuth(jwtSecret, store)
@@ -113,7 +114,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	reportMiddleware := auth.RequireDriverReports(jwtSecret, store)
 	adminMiddleware := auth.RequireAdmin(trustProxy)
 	if appConfig == nil {
-		appConfig = &driverAppConfig{}
+		appConfig = &api.DriverAppConfig{}
 	}
 	riderEstimates, riderStatus := riderOrOff(riderSvc)
 
@@ -136,72 +137,72 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 		mux.Handle("GET /gtfs-rt/vehicle-positions", countFeed(positions))
 		mux.Handle("GET /gtfs-rt/trip-updates", countFeed(tripUpdates))
 	}
-	mux.Handle("GET /api/v1/admin/status", authMiddleware(adminMiddleware(handleAdminStatus(tracker, startTime))))
-	mux.Handle("GET /api/v1/admin/vehicles", authMiddleware(adminMiddleware(handleListVehicles(store))))
-	mux.Handle("GET /api/v1/admin/vehicles/live", authMiddleware(adminMiddleware(handleLiveVehicles(tracker, store, store))))
-	mux.Handle("GET /api/v1/admin/vehicles/{id}", authMiddleware(adminMiddleware(handleGetVehicle(store))))
-	mux.Handle("POST /api/v1/admin/vehicles", authMiddleware(adminMiddleware(handleUpsertVehicle(store))))
-	mux.Handle("DELETE /api/v1/admin/vehicles/{id}", authMiddleware(adminMiddleware(handleDeactivateVehicle(store, tracker))))
-	mux.Handle("GET /api/v1/admin/vehicles/{vehicleID}/locations", authMiddleware(adminMiddleware(handleGetLocationHistory(store, store))))
-	mux.Handle("GET /api/v1/admin/trips", authMiddleware(adminMiddleware(handleListTrips(store))))
-	mux.Handle("GET /api/v1/admin/trips/{id}", authMiddleware(adminMiddleware(handleGetTrip(store))))
-	mux.Handle("GET /api/v1/admin/trips/{id}/locations", authMiddleware(adminMiddleware(handleTripLocations(store))))
-	mux.Handle("POST /api/v1/admin/trips/{id}/end", authMiddleware(adminMiddleware(handleAdminEndTrip(store, tracker))))
-	mux.Handle("GET /api/v1/admin/alerts", authMiddleware(adminMiddleware(handleListAlerts(alerts))))
-	mux.Handle("GET /api/v1/admin/reports/service", authMiddleware(adminMiddleware(handleServiceReport(reports))))
+	mux.Handle("GET /api/v1/admin/status", authMiddleware(adminMiddleware(api.HandleAdminStatus(tracker, startTime))))
+	mux.Handle("GET /api/v1/admin/vehicles", authMiddleware(adminMiddleware(api.HandleListVehicles(store))))
+	mux.Handle("GET /api/v1/admin/vehicles/live", authMiddleware(adminMiddleware(api.HandleLiveVehicles(tracker, store, store))))
+	mux.Handle("GET /api/v1/admin/vehicles/{id}", authMiddleware(adminMiddleware(api.HandleGetVehicle(store))))
+	mux.Handle("POST /api/v1/admin/vehicles", authMiddleware(adminMiddleware(api.HandleUpsertVehicle(store))))
+	mux.Handle("DELETE /api/v1/admin/vehicles/{id}", authMiddleware(adminMiddleware(api.HandleDeactivateVehicle(store, tracker))))
+	mux.Handle("GET /api/v1/admin/vehicles/{vehicleID}/locations", authMiddleware(adminMiddleware(api.HandleGetLocationHistory(store, store))))
+	mux.Handle("GET /api/v1/admin/trips", authMiddleware(adminMiddleware(api.HandleListTrips(store))))
+	mux.Handle("GET /api/v1/admin/trips/{id}", authMiddleware(adminMiddleware(api.HandleGetTrip(store))))
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", authMiddleware(adminMiddleware(api.HandleTripLocations(store))))
+	mux.Handle("POST /api/v1/admin/trips/{id}/end", authMiddleware(adminMiddleware(api.HandleAdminEndTrip(store, tracker))))
+	mux.Handle("GET /api/v1/admin/alerts", authMiddleware(adminMiddleware(api.HandleListAlerts(alerts))))
+	mux.Handle("GET /api/v1/admin/reports/service", authMiddleware(adminMiddleware(api.HandleServiceReport(reports))))
 	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(feedhealth.HandleFeedHealth(health))))
-	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(handleListAuditEntries(store))))
+	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store))))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.HandleFunc("GET /ready", handleReadiness(store))
+	mux.HandleFunc("GET /ready", api.HandleReadiness(store))
 	if metricsToken != "" {
-		mux.Handle("GET /metrics", requireMetricsToken(metricsToken, trustProxy)(handleMetrics(catalog, alerts, health)))
+		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health)))
 	}
 
 	// The driver app's own routes. A viewer may read the admin but not drive,
 	// so these refuse one; everything else a viewer signs in for is behind
 	// adminMiddleware, which lets it read and refuses its writes.
-	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(handlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
+	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(api.HandlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
 	// Built here rather than passed in like the others: it lives as long as the mux, and nothing
 	// else needs to reach it.
-	historyLimiter := auth.NewKeyedRateLimiter(historyUploadInterval, historyUploadBurst, false)
-	mux.Handle("POST /api/v1/locations/history", countReports(reportMiddleware(handlePostLocationHistory(store, historyLimiter))))
-	mux.Handle("POST /api/v1/trips/start", driverMiddleware(handleStartTrip(store, catalog, tracker)))
-	mux.Handle("POST /api/v1/trips/end", driverMiddleware(handleEndTrip(store, tracker)))
-	mux.Handle("GET /api/v1/trips", driverMiddleware(handleListMyTrips(store, catalog)))
-	mux.Handle("GET /api/v1/vehicles", driverMiddleware(handleListMyVehicles(store)))
+	historyLimiter := auth.NewKeyedRateLimiter(api.HistoryUploadInterval, api.HistoryUploadBurst, false)
+	mux.Handle("POST /api/v1/locations/history", countReports(reportMiddleware(api.HandlePostLocationHistory(store, historyLimiter))))
+	mux.Handle("POST /api/v1/trips/start", driverMiddleware(api.HandleStartTrip(store, catalog, tracker)))
+	mux.Handle("POST /api/v1/trips/end", driverMiddleware(api.HandleEndTrip(store, tracker)))
+	mux.Handle("GET /api/v1/trips", driverMiddleware(api.HandleListMyTrips(store, catalog)))
+	mux.Handle("GET /api/v1/vehicles", driverMiddleware(api.HandleListMyVehicles(store)))
 	// Both are registered whether or not they are configured: an unconfigured
 	// server answers with a null URL, so a 404 only ever means one older than the
 	// route.
-	mux.Handle("GET /api/v1/map", driverMiddleware(handleMapConfig(appConfig.mapPMTilesURL)))
-	mux.Handle("GET /api/v1/agency", driverMiddleware(handleAgency(appConfig.privacyPolicyURL)))
+	mux.Handle("GET /api/v1/map", driverMiddleware(api.HandleMapConfig(appConfig.MapPMTilesURL)))
+	mux.Handle("GET /api/v1/agency", driverMiddleware(api.HandleAgency(appConfig.PrivacyPolicyURL)))
 
 	// Admin user management
-	mux.Handle("GET /api/v1/admin/users", authMiddleware(adminMiddleware(handleListUsers(store))))
-	mux.Handle("GET /api/v1/admin/users/{id}", authMiddleware(adminMiddleware(handleGetUser(store))))
-	mux.Handle("POST /api/v1/admin/users", authMiddleware(adminMiddleware(handleCreateUser(store))))
-	mux.Handle("PUT /api/v1/admin/users/{id}", authMiddleware(adminMiddleware(handleUpdateUser(store))))
-	mux.Handle("DELETE /api/v1/admin/users/{id}", authMiddleware(adminMiddleware(handleDeleteUser(store))))
+	mux.Handle("GET /api/v1/admin/users", authMiddleware(adminMiddleware(api.HandleListUsers(store))))
+	mux.Handle("GET /api/v1/admin/users/{id}", authMiddleware(adminMiddleware(api.HandleGetUser(store))))
+	mux.Handle("POST /api/v1/admin/users", authMiddleware(adminMiddleware(api.HandleCreateUser(store))))
+	mux.Handle("PUT /api/v1/admin/users/{id}", authMiddleware(adminMiddleware(api.HandleUpdateUser(store))))
+	mux.Handle("DELETE /api/v1/admin/users/{id}", authMiddleware(adminMiddleware(api.HandleDeleteUser(store))))
 
 	// Admin user-vehicle assignments
-	mux.Handle("POST /api/v1/admin/assignments", authMiddleware(adminMiddleware(handleCreateAssignment(store))))
-	mux.Handle("DELETE /api/v1/admin/users/{userID}/vehicles/{vehicleID}", authMiddleware(adminMiddleware(handleDeleteAssignment(store))))
-	mux.Handle("GET /api/v1/admin/users/{id}/vehicles", authMiddleware(adminMiddleware(handleListUserVehicles(store))))
-	mux.Handle("GET /api/v1/admin/vehicles/{id}/users", authMiddleware(adminMiddleware(handleListVehicleUsers(store))))
+	mux.Handle("POST /api/v1/admin/assignments", authMiddleware(adminMiddleware(api.HandleCreateAssignment(store))))
+	mux.Handle("DELETE /api/v1/admin/users/{userID}/vehicles/{vehicleID}", authMiddleware(adminMiddleware(api.HandleDeleteAssignment(store))))
+	mux.Handle("GET /api/v1/admin/users/{id}/vehicles", authMiddleware(adminMiddleware(api.HandleListUserVehicles(store))))
+	mux.Handle("GET /api/v1/admin/vehicles/{id}/users", authMiddleware(adminMiddleware(api.HandleListVehicleUsers(store))))
 
 	// Admin feed API keys
-	mux.Handle("GET /api/v1/admin/api-keys", authMiddleware(adminMiddleware(handleListAPIKeys(store))))
-	mux.Handle("POST /api/v1/admin/api-keys", authMiddleware(adminMiddleware(handleCreateAPIKey(store))))
-	mux.Handle("DELETE /api/v1/admin/api-keys/{id}", authMiddleware(adminMiddleware(handleDeactivateAPIKey(store))))
+	mux.Handle("GET /api/v1/admin/api-keys", authMiddleware(adminMiddleware(api.HandleListAPIKeys(store))))
+	mux.Handle("POST /api/v1/admin/api-keys", authMiddleware(adminMiddleware(api.HandleCreateAPIKey(store))))
+	mux.Handle("DELETE /api/v1/admin/api-keys/{id}", authMiddleware(adminMiddleware(api.HandleDeactivateAPIKey(store))))
 
 	// Rider mode. The admin endpoints exist whether or not it is enabled — a
 	// disabled server reports {"enabled":false} rather than 404 — while the
 	// rider API itself is registered only when there is a service to serve it.
-	mux.Handle("GET /api/v1/admin/rider/status", authMiddleware(adminMiddleware(handleRiderAdminStatus(riderStatus))))
-	mux.Handle("GET /api/v1/admin/rider/rides", authMiddleware(adminMiddleware(handleRiderAdminRides(store))))
+	mux.Handle("GET /api/v1/admin/rider/status", authMiddleware(adminMiddleware(api.HandleRiderAdminStatus(riderStatus))))
+	mux.Handle("GET /api/v1/admin/rider/rides", authMiddleware(adminMiddleware(api.HandleRiderAdminRides(store))))
 	if riderSvc != nil {
-		registerRiderRoutes(mux, riderSvc, store)
+		api.RegisterRiderRoutes(mux, riderSvc, store)
 	}
 
 	// The GTFS catalog is served whether or not rider mode is on. newMux
@@ -209,7 +210,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	// passes one, because the server refuses to start without a schedule.
 	// The admin's map and search read it too, so it takes any staff role.
 	if catalog != nil {
-		registerGTFSRoutes(mux, authMiddleware, catalog)
+		api.RegisterGTFSRoutes(mux, authMiddleware, catalog)
 	}
 
 	return mux
@@ -221,7 +222,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 // and cross-cutting middleware come together.
 func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter,
 	loginLimiter, adminLoginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time,
-	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
+	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
 
 	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.trustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 
@@ -230,13 +231,13 @@ func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Veh
 		if err != nil {
 			return nil, fmt.Errorf("init admin UI: %w", err)
 		}
-		// newAdminUI starts from riderOff; a nil *riderService must not take
+		// newAdminUI starts from api.RiderOff; a nil *api.RiderService must not take
 		// its place, or the Rider mode page gets a nil pointer in an interface.
 		if riderSvc != nil {
 			ui.rider = riderSvc
 		}
 		if appConfig != nil {
-			ui.mapFile = newMapFile(appConfig.mapPMTilesURL)
+			ui.mapFile = newMapFile(appConfig.MapPMTilesURL)
 		}
 		mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 		registerAdminUI(mux, ui)
@@ -302,18 +303,18 @@ func Main() {
 
 	// Checked before the database is touched, like the settings above, so a
 	// typo fails at once rather than being handed to every driver.
-	mapPMTilesURL, err := parseMapPMTilesURL(os.Getenv("MAP_PMTILES_URL"))
+	mapPMTilesURL, err := api.ParseMapPMTilesURL(os.Getenv("MAP_PMTILES_URL"))
 	if err != nil {
 		slog.Error("refusing to start: invalid driver map file URL", "error", err)
 		os.Exit(1)
 	}
-	logMapPMTilesURL(mapPMTilesURL)
-	privacyPolicyURL, err := parsePrivacyPolicyURL(os.Getenv("PRIVACY_POLICY_URL"))
+	api.LogMapPMTilesURL(mapPMTilesURL)
+	privacyPolicyURL, err := api.ParsePrivacyPolicyURL(os.Getenv("PRIVACY_POLICY_URL"))
 	if err != nil {
 		slog.Error("refusing to start: invalid privacy policy URL", "error", err)
 		os.Exit(1)
 	}
-	appConfig := &driverAppConfig{mapPMTilesURL: mapPMTilesURL, privacyPolicyURL: privacyPolicyURL}
+	appConfig := &api.DriverAppConfig{MapPMTilesURL: mapPMTilesURL, PrivacyPolicyURL: privacyPolicyURL}
 
 	// Checked before the database is touched too. The webhook is off when
 	// ALERT_WEBHOOK_URL is unset.
@@ -324,8 +325,8 @@ func Main() {
 	}
 
 	// Read with the settings above, but unlike them a value it cannot use
-	// only leaves /metrics off: see metricsSettingFromEnv.
-	metricsToken := metricsSettingFromEnv()
+	// only leaves /metrics off: see api.MetricsSettingFromEnv.
+	metricsToken := api.MetricsSettingFromEnv()
 
 	ttls := auth.TokenTTLs{
 		Access:  config.EnvDurationOrDefault("ACCESS_TOKEN_TTL", auth.DefaultAccessTokenTTL),
@@ -441,7 +442,7 @@ func Main() {
 		os.Exit(1)
 	}
 	defer schedule.Stop()
-	var riderSvc *riderService
+	var riderSvc *api.RiderService
 	if riderCfg.Enabled {
 		rt, err := newRiderRuntime(ctx, riderCfg, schedule.Index, store, jwtSecret, httpx.TrustProxyHeaders(), tracker)
 		if err != nil {
@@ -451,7 +452,7 @@ func Main() {
 		defer rt.Stop()
 		riderSvc = rt.svc
 	}
-	catalog := newGTFSCatalog(schedule.Index, riderCfg.Thresholds)
+	catalog := api.NewGTFSCatalog(schedule.Index, riderCfg.Thresholds)
 	// Driver vehicles are placed on their trips against the same schedule, and
 	// called off route at the same distance the catalog gives the driver apps.
 	tracker.SetTripLocator(tracking.NewTripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance))

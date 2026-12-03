@@ -12,6 +12,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
@@ -25,11 +26,11 @@ func TestAlertsPage_AChipPickedOnceStaysLeft(t *testing.T) {
 	// Both: a vehicle gone quiet and one not moving. Quiet only: the not
 	// moving one has cleared.
 	quietOnly := func() *alerting.AlertWatcher {
-		trips := &fakeTripLister{}
+		trips := &apitest.FakeTripLister{}
 		w := alerting.NewAlertWatcher(trips, alertingtest.Settings)
 		w.SetWatchingSince(now.Add(-time.Hour))
 		alertingtest.ReportAt(w, "bus-quiet", alertingtest.AlertStop, now.Add(-5*time.Minute))
-		trips.trips = []model.TripSummary{alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour))}
+		trips.Trips = []model.TripSummary{alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour))}
 		return w
 	}
 	pages := map[bool]http.Handler{}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
@@ -74,13 +75,13 @@ func TestTravel_ARowAndItsPageMarkTheSameThing(t *testing.T) {
 	reporter, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	ui.reports = reporter
-	ui.trips = &fakeTripLister{trips: []model.TripSummary{
+	ui.trips = &apitest.FakeTripLister{Trips: []model.TripSummary{
 		{ID: trip.ID, VehicleLabel: "Bus 8", RouteID: trip.RouteID, GtfsTripID: trip.GtfsTripID, StartTime: trip.StartTime, Status: "active"},
 		{ID: trip.ID + 1, VehicleLabel: "Bus 9", RouteID: trip.RouteID, GtfsTripID: trip.GtfsTripID, StartTime: trip.StartTime.Add(time.Hour), Status: "active"},
 	}}
 	lists := http.NewServeMux()
 	registerAdminUI(lists, ui)
-	tripPage := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, reporter)
+	tripPage := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, reporter)
 
 	wanted, _ := whereMotionIsWanted(t, builtStylesheet(t))
 	tripPath := "/admin/trips/" + strconv.FormatInt(trip.ID, 10)

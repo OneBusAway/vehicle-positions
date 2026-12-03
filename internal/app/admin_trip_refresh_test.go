@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/web"
@@ -23,7 +24,7 @@ func TestTripPageRefreshKeepsWhatIsInUse(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.Status = "active"
-	body := getAdminPage(t, newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r), "/admin/trips/1")
+	body := getAdminPage(t, newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r), "/admin/trips/1")
 	header, end, facts := strings.Index(body, `id="trip-header"`), strings.Index(body, `<form method="post" action="/admin/trips/1/end" data-confirm=`), strings.Index(body, `id="trip-facts"`)
 	require.True(t, header >= 0 && end >= 0 && facts >= 0, "the page has its header, End trip and its facts")
 	require.True(t, header < end && end < facts, "End trip's confirm form is in the header the refresh replaces")

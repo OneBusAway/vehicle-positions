@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -97,10 +98,10 @@ type adminUI struct {
 	health         *feedhealth.FeedHealth
 	overview       overviewReports
 	stats          adminStatsStore
-	activeTrips    ActiveTripLister
+	activeTrips    api.ActiveTripLister
 	trips          model.TripLister
 	tripEnder      store.TripByIDEnder
-	tripTrails     TripTrailStore
+	tripTrails     api.TripTrailStore
 	vehicles       store.VehicleManager
 	vehiclePager   store.VehiclePager
 	userPager      store.UserPager
@@ -165,7 +166,7 @@ func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alerting.Aler
 		importer:       store,
 		apiKeys:        store,
 		auditLog:       store,
-		rider:          riderOff{},
+		rider:          api.RiderOff{},
 		rides:          store,
 		rideDays:       store,
 		tokenChecker:   store,
@@ -744,10 +745,10 @@ func (ui *adminUI) vehicleNewPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // vehicleCreate validates and saves a new vehicle. It reuses
-// validateNewVehicleID and validateVehicleText, the JSON API's own checks, so form
-// and API validation stay in lockstep, and reports the exact same error text on
-// failure. A 422 re-renders the form with the submitted values so the admin
-// doesn't have to retype everything.
+// api.ValidateNewVehicleID and api.ValidateVehicleText, the JSON API's own
+// checks, so form and API validation stay in lockstep, and reports the exact
+// same error text on failure. A 422 re-renders the form with the submitted
+// values so the admin doesn't have to retype everything.
 //
 // The insert is a single conditional CreateVehicle (ON CONFLICT DO NOTHING)
 // rather than a VehicleExists check followed by UpsertVehicle: the
@@ -763,11 +764,11 @@ func (ui *adminUI) vehicleCreate(w http.ResponseWriter, r *http.Request) {
 	label := r.PostFormValue("label")
 	agencyTag := r.PostFormValue("agency_tag")
 
-	if err := validateNewVehicleID(id); err != nil {
+	if err := api.ValidateNewVehicleID(id); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error(), ErrorField: "id"})
 		return
 	}
-	if err := validateVehicleText(label, agencyTag); err != nil {
+	if err := api.ValidateVehicleText(label, agencyTag); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error()})
 		return
 	}
@@ -817,7 +818,7 @@ func (ui *adminUI) vehicleUpdate(w http.ResponseWriter, r *http.Request) {
 	label := r.PostFormValue("label")
 	agencyTag := r.PostFormValue("agency_tag")
 
-	if err := validateVehicleText(label, agencyTag); err != nil {
+	if err := api.ValidateVehicleText(label, agencyTag); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{IsEdit: true, ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error()})
 		return
 	}
@@ -1115,8 +1116,8 @@ func (ui *adminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 
 	// The form marks name/email required client-side, but form submissions
 	// aren't trustworthy — enforce it server-side with the same error text as
-	// the JSON API (handleCreateUser).
-	if err := validateUserName(name); err != nil {
+	// the JSON API (api.HandleCreateUser).
+	if err := api.ValidateUserName(name); err != nil {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "name"})
 		return
 	}
@@ -1124,7 +1125,7 @@ func (ui *adminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email is required", ErrorField: "email"})
 		return
 	}
-	if !validEmail(email) {
+	if !api.ValidEmail(email) {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email is not valid", ErrorField: "email"})
 		return
 	}
@@ -1260,9 +1261,9 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 	role := r.PostFormValue("role")
 	password := r.PostFormValue("password")
 
-	// Server-side required checks mirroring the JSON API (handleUpdateUser);
+	// Server-side required checks mirroring the JSON API (api.HandleUpdateUser);
 	// the form's client-side `required` attributes aren't trustworthy.
-	if err := validateUserName(name); err != nil {
+	if err := api.ValidateUserName(name); err != nil {
 		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "name", err.Error())
 		return
 	}
@@ -1270,7 +1271,7 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email is required")
 		return
 	}
-	if !validEmail(email) {
+	if !api.ValidEmail(email) {
 		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email is not valid")
 		return
 	}
@@ -1331,7 +1332,7 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if password != "" {
-		// Mirrors handleUpdateUser: a password reset must end the sessions
+		// Mirrors api.HandleUpdateUser: a password reset must end the sessions
 		// the old password left behind, or a stolen refresh token outlives it.
 		if err := ui.userManager.SetUserPasswordAndRevokeSessions(r.Context(), id, password); err != nil {
 			if errors.Is(err, store.ErrUserNotFound) {
@@ -1411,13 +1412,13 @@ func (ui *adminUI) setUserActive(w http.ResponseWriter, r *http.Request, active 
 // shows up in the current-assignments list. An empty vehicle_id is a no-op
 // (no flash) rather than attempting an assignment with an empty vehicle id.
 //
-// CreateAssignment's sentinel errors are mapped the same way the JSON API
-// does in handleCreateAssignment (assignment_handlers.go): ErrAssignmentExists
+// CreateAssignment's sentinel errors are mapped the same way the JSON API does
+// in api.HandleCreateAssignment (assignment_handlers.go): ErrAssignmentExists
 // (a double-submit or a race with another admin) is treated as success — the
 // end state is what the admin wanted, so it just redirects without a flash —
-// ErrVehicleNotFoundFK and ErrUserNotFoundFK (an account deleted since the page
-// loaded) 404 rather than surfacing a raw 500, as does an id no vehicle can
-// have, and ErrVehicleInactive (the form only offers active vehicles, so a
+// ErrVehicleNotFoundFK and ErrUserNotFoundFK (an account deleted since the
+// page loaded) 404 rather than surfacing a raw 500, as does an id no vehicle
+// can have, and ErrVehicleInactive (the form only offers active vehicles, so a
 // vehicle deactivated since the page loaded) is a 409.
 func (ui *adminUI) userAssignVehicle(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
@@ -1432,7 +1433,7 @@ func (ui *adminUI) userAssignVehicle(w http.ResponseWriter, r *http.Request) {
 	}
 	vehicleID := r.PostFormValue("vehicle_id")
 	if vehicleID != "" {
-		if err := validateVehicleID(vehicleID); err != nil {
+		if err := api.ValidateVehicleID(vehicleID); err != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -1721,7 +1722,7 @@ func (ui *adminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 
 // tripEnd ends a driver's active trip from the Trips page, for a driver
 // locked out by a trip their phone no longer knows about; it mirrors
-// handleAdminEndTrip. A trip that had already ended (a stale page, or the
+// api.HandleAdminEndTrip. A trip that had already ended (a stale page, or the
 // driver ended it first) is not an error: it is ended, which is what the
 // admin wanted, so it gets its own flash and the same redirect, as
 // ErrAssignmentExists does in userAssignVehicle.
@@ -1731,7 +1732,7 @@ func (ui *adminUI) tripEnd(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	sub := adminSub(r)
+	sub := api.AdminSub(r)
 	trip, err := ui.tripEnder.EndTripByID(r.Context(), id)
 	switch {
 	case err == nil:

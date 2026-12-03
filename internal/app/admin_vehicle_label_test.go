@@ -1,9 +1,7 @@
 package app
 
 import (
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,11 +9,11 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
-	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,34 +23,11 @@ import (
 // cleared alerts then call it by its id, and so must every other page, or it
 // has no name there at all.
 
-func TestHandleLiveVehicles_NoLabelGoesByItsID(t *testing.T) {
-	tracker := tracking.NewTracker(5 * time.Minute)
-	defer tracker.Stop()
-	tracker.Update(&model.LocationReport{VehicleID: "bus-7", Latitude: -1.29, Longitude: 36.82, Timestamp: 1752566400})
-	tracker.Update(&model.LocationReport{VehicleID: "bus-8", Latitude: -1.28, Longitude: 36.81, Timestamp: 1752566400})
-	vehicles := &fakeVehicleLister{vehicles: []store.VehicleResponse{
-		{ID: "bus-7", Label: "", Active: true},
-		{ID: "bus-8", Label: "Bus Eight", Active: true},
-	}}
-
-	w := httptest.NewRecorder()
-	handleLiveVehicles(tracker, vehicles, &fakeActiveTrips{m: map[string]store.ActiveTripInfo{}}).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil))
-	require.Equal(t, http.StatusOK, w.Code)
-
-	var resp liveVehiclesResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	labels := map[string]string{}
-	for _, v := range resp.Vehicles {
-		labels[v.VehicleID] = v.Label
-	}
-	assert.Equal(t, map[string]string{"bus-7": "bus-7", "bus-8": "Bus Eight"}, labels, "the map's list, markers and card show nothing but the label")
-}
-
 func TestTripDetailPage_NoLabelGoesByItsID(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.VehicleLabel = ""
-	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
+	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	heading := regexp.MustCompile(`(?s)<h2 class="h1 trip-title">(.*?)<span class="pill`).FindStringSubmatch(body)
@@ -62,7 +37,7 @@ func TestTripDetailPage_NoLabelGoesByItsID(t *testing.T) {
 
 func TestTripsPage_NoLabelGoesByItsID(t *testing.T) {
 	ui := newTestAdminUI(t)
-	ui.trips = &fakeTripLister{trips: []model.TripSummary{
+	ui.trips = &apitest.FakeTripLister{Trips: []model.TripSummary{
 		{ID: 7, VehicleID: "bus-9", UserID: 2, DriverName: "Asha Patel", RouteID: "12", GtfsTripID: "t-1", StartTime: time.Now().Add(-20 * time.Minute), Status: "active"},
 	}}
 	wireFakeVehicleStore(ui, newFakeVehicleStore(store.VehicleResponse{ID: "bus-9", Active: true}))

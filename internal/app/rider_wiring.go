@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -105,7 +106,7 @@ func splitURLs(raw string) []string {
 type riderRuntime struct {
 	cfg     riderConfig
 	trusted *rider.TrustedFeed
-	svc     *riderService
+	svc     *api.RiderService
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 }
@@ -116,7 +117,7 @@ type riderRuntime struct {
 // The returned runtime must be Stopped.
 // `index` reads the schedule in force right now (gtfsRuntime.Index), which is
 // all rider mode needs of the refresher behind it.
-func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.Index, store riderStore, jwtSecret []byte, trustProxy bool, tracker *tracking.Tracker) (*riderRuntime, error) {
+func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.Index, store api.RiderStore, jwtSecret []byte, trustProxy bool, tracker *tracking.Tracker) (*riderRuntime, error) {
 	// Sessions live in memory only, so no ride survives a restart. Ending them
 	// here is what lets a session trust its own history (spec §4.6).
 	//
@@ -140,7 +141,7 @@ func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.I
 	// internal/rider/trusted.go).
 	trusted := rider.NewTrustedFeed(cfg.TrustedURLs, http.DefaultClient, cfg.TrustedMaxAge)
 	agg := rider.NewAggregator(cfg.Thresholds, index().Timezone())
-	svc := newRiderService(store, agg, index, trustedSources{feed: trusted, tracker: tracker}, jwtSecret, cfg.JWTTTL, trustProxy)
+	svc := api.NewRiderService(store, agg, index, api.TrustedSources{Feed: trusted, Tracker: tracker}, jwtSecret, cfg.JWTTTL, trustProxy)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	rt := &riderRuntime{cfg: cfg, trusted: trusted, svc: svc, cancel: cancel}
@@ -193,11 +194,11 @@ func (rt *riderRuntime) Stop() {
 }
 
 // riderOrOff is the rider service, or the null object when rider mode is off.
-// It exists because passing a nil *riderService straight through would hand a
-// handler a non-nil interface holding a nil pointer.
-func riderOrOff(svc *riderService) (feeds.EstimateSource, riderStatusProvider) {
+// It exists because passing a nil *api.RiderService straight through would
+// hand a handler a non-nil interface holding a nil pointer.
+func riderOrOff(svc *api.RiderService) (feeds.EstimateSource, api.RiderStatusProvider) {
 	if svc == nil {
-		return riderOff{}, riderOff{}
+		return api.RiderOff{}, api.RiderOff{}
 	}
 	return svc, svc
 }

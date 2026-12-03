@@ -53,7 +53,7 @@ The service must fulfil the following capabilities:
 
 The service follows a single-binary, layered architecture with no external web framework dependencies beyond the Go standard library. All components run in one process. The design separates concerns across three thin layers:
 
-- **HTTP Handlers** (`handlers.go`) — parse requests, validate input, coordinate store and tracker, and serialize responses.
+- **HTTP Handlers** (`internal/api/handlers.go`) — parse requests, validate input, coordinate store and tracker, and serialize responses.
 - **Store** (`internal/store/store.go`) — wraps PostgreSQL via `pgxpool`; runs embedded migrations and sqlc-generated queries inside transactions.
 - **Tracker** (`internal/tracking/tracker.go`) — an in-memory map protected by `sync.RWMutex`, cleaned up on a background ticker.
 
@@ -232,7 +232,7 @@ graph TD
 
 ### 4.2 Core System Components
 
-The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`, which also has the reporter that reads the day's trips and trails, caches its report and keeps its totals. The alerts the Alerts page and `GET /api/v1/admin/alerts` list are worked out by the `alerting` package in `internal/alerting/`, which also has the recorder that keeps each in `alert_history` and the webhook that posts each to `ALERT_WEBHOOK_URL`. PostgreSQL is the `store` package in `internal/store/` (§4.2.3), the only package that uses the generated code in `internal/store/db/`. Who may use the server is the `auth` package in `internal/auth/`: the sign-in, refresh, sign-out and password handlers, the session tokens and the middleware that checks them, API keys, rider tokens, the rate limiters and the record of failed sign-ins. The jobs that delete old data, the location, audit log and token pruners, are the `retention` package in `internal/retention/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
+The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`, which also has the reporter that reads the day's trips and trails, caches its report and keeps its totals. The alerts the Alerts page and `GET /api/v1/admin/alerts` list are worked out by the `alerting` package in `internal/alerting/`, which also has the recorder that keeps each in `alert_history` and the webhook that posts each to `ALERT_WEBHOOK_URL`. PostgreSQL is the `store` package in `internal/store/` (§4.2.3), the only package that uses the generated code in `internal/store/db/`. Who may use the server is the `auth` package in `internal/auth/`: the sign-in, refresh, sign-out and password handlers, the session tokens and the middleware that checks them, API keys, rider tokens, the rate limiters and the record of failed sign-ins. The jobs that delete old data, the location, audit log and token pruners, are the `retention` package in `internal/retention/`. The JSON API is the `api` package in `internal/api/`: the driver apps' endpoints (§4.2.2), the admin API, the rider API, the driver catalog of the schedule and `/metrics`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
 
 #### 4.2.1 `main.go` — Entry Point & Wiring
 
@@ -240,7 +240,7 @@ Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENE
 
 #### 4.2.2 `handlers.go` — HTTP Handlers
 
-Contains the handler factories `handlePostLocation` and `handleAdminStatus`. The feed endpoint's `HandleGetFeed`, with the `buildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
+Contains the handler factories `HandlePostLocation` and `HandleAdminStatus`, in the `api` package (`internal/api/handlers.go`). The feed endpoint's `HandleGetFeed`, with the `buildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
 
 #### 4.2.3 `internal/store/` — PostgreSQL Persistence
 
@@ -504,7 +504,7 @@ The repository contains three test files covering the main components:
 
 #### `handlers_test.go` — Handler Unit Tests
 
-All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. A `mockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
+All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. An `apitest.MockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
 
 - `buildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`), in `internal/feeds/feed_test.go`.
 - `GET /gtfs-rt/vehicle-positions`: protobuf and JSON serialization, empty feed behavior, stale vehicle exclusion.
@@ -555,8 +555,8 @@ spec is
 
 The verification engine lives in its own package, `internal/rider/`, which imports no
 HTTP handler and no database driver: it is a pure function of a GTFS schedule
-and a stream of points. `internal/app` owns everything that touches the network
-or the database.
+and a stream of points. The rider API in `internal/api` and the store in
+`internal/store` own everything that touches the network or the database.
 
 | Piece | Where | Responsibility |
 |---|---|---|
@@ -566,16 +566,16 @@ or the database.
 | `rider.Session` | `internal/rider/session.go` | One ride's state machine (`Pending → Verified`, or `Rejected`) and its running counts. |
 | `rider.Aggregator` | `internal/rider/aggregator.go` | The registry of live rides. Owns every session, serialises access to them, and turns the live ones into one estimate per trip. |
 | `rider.Refresher` / `rider.TrustedFeed` | `internal/rider/loader.go`, `internal/rider/trusted.go` | Reload the schedule on a timer; poll the agency's own GTFS-RT VehiclePositions feeds conditionally. |
-| `riderService` | `rider_handlers.go` | The HTTP surface: registration, ride lifecycle, position batches, trip status. |
+| `api.RiderService` | `internal/api/rider_handlers.go` | The HTTP surface: registration, ride lifecycle, position batches, trip status. |
 | `riderRuntime` | `rider_wiring.go` | Configuration, startup and the background tickers. |
 | `Store` rider methods | `internal/store/rider_store.go` | `riders`, `rides` and `ride_points` persistence, including the reputation update. |
 
 `main.go` grows by one block for all of it: read `riderConfigFromEnv()`, and if
-enabled build a `riderRuntime`, defer its `Stop`, and hand its `*riderService`
-to `newHandler`. A nil service is rider mode being off, and both places that
-consume it — the feed's `feeds.EstimateSource` and the admin status provider — go
-through helpers (`estimatesOrNil`, `statusOrNil`) that return a true nil
-interface rather than an interface holding a nil pointer.
+enabled build a `riderRuntime`, defer its `Stop`, and hand its
+`*api.RiderService` to `newHandler`. A nil service is rider mode being off, and
+both places that consume it — the feed's `feeds.EstimateSource` and the admin
+status provider — go through helpers (`estimatesOrNil`, `statusOrNil`) that
+return a true nil interface rather than an interface holding a nil pointer.
 
 ### 8.2 Startup and background work
 
@@ -663,8 +663,9 @@ The schedule index (`rider.Index`) is loaded by `gtfs_wiring.go` from
 `GTFS_STATIC_URL`, independently of rider mode, and refreshed on
 `GTFS_STATIC_REFRESH`. The variable is required: `main` refuses to start
 without it, before opening the database. Rider mode borrows the refresher.
-`gtfs_handlers.go` serves the index to drivers as `GET /api/v1/gtfs/routes`,
-`GET /api/v1/gtfs/routes/{route_id}/trips` and `GET /api/v1/gtfs/trips/{trip_id}`
+`internal/api/gtfs_handlers.go` serves the index to drivers as
+`GET /api/v1/gtfs/routes`, `GET /api/v1/gtfs/routes/{route_id}/trips` and
+`GET /api/v1/gtfs/trips/{trip_id}`
 behind `auth.RequireAuth`. Absolute stop times are `rider.ServiceDayStart(date, tz)`
 plus the `stop_times.txt` offsets, so after-midnight trips land on the next
 calendar day. The trip payload carries the server's `RIDER_MAX_SHAPE_DISTANCE`

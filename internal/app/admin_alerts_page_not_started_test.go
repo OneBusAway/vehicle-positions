@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -89,7 +90,7 @@ func TestAlertsPage_NotStarted(t *testing.T) {
 // TestAlertsPage_EmptyMentionsBlocks: the empty page says the blocks are fine
 // too.
 func TestAlertsPage_EmptyMentionsBlocks(t *testing.T) {
-	mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.NotStartedSettings))
+	mux := newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{}, alertingtest.NotStartedSettings))
 
 	body := getAdminPage(t, mux, "/admin/alerts")
 

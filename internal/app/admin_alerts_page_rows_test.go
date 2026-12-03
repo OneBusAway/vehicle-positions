@@ -10,6 +10,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -70,7 +71,7 @@ func TestAlertsPage_KindWithNoAlert(t *testing.T) {
 	assert.Contains(t, body, none)
 	assert.Less(t, strings.Index(body, `id="alert-list"`), strings.Index(body, none), "the line comes after the rows")
 
-	empty := getAdminPage(t, newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.Settings)), "/admin/alerts")
+	empty := getAdminPage(t, newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{}, alertingtest.Settings)), "/admin/alerts")
 	assert.NotContains(t, empty, `id="alert-none"`)
 	assert.Contains(t, empty, `<div class="empty-title">All clear</div>`)
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -246,7 +247,7 @@ func newHealthTestHandler(t *testing.T, health *feedhealth.FeedHealth) http.Hand
 	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
-		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, testMetricsToken, nil, nil, nil,
+		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, apitest.TestMetricsToken, nil, nil, nil,
 		alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, health)
 	require.NoError(t, err)
 	return h

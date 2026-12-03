@@ -21,6 +21,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -762,7 +763,7 @@ func TestReportsPage_MatchesJSONAndCSV(t *testing.T) {
 	report := func(query string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/service"+query, nil)
 		rec := httptest.NewRecorder()
-		handleServiceReport(r).ServeHTTP(rec, req)
+		api.HandleServiceReport(r).ServeHTTP(rec, req)
 		return rec
 	}
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -31,7 +32,7 @@ func bootstrapAdmin(ctx context.Context, st adminBootstrapStore, email, password
 	// Held to the check every other way of creating a user applies. An
 	// address the admin sign-in form cannot submit would leave an admin
 	// nobody can sign in as, and bootstrap never runs again once one exists.
-	if !validEmail(email) {
+	if !api.ValidEmail(email) {
 		return fmt.Errorf("bootstrap admin: email %q is not valid", email)
 	}
 	if err := auth.ValidatePassword(password); err != nil {

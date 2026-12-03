@@ -17,6 +17,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
@@ -171,22 +172,22 @@ func TestFailedSignIns_AnswerDoesNotWaitForTheRow(t *testing.T) {
 // are by no one known, and that the server's own rows still name it.
 func TestAuditPage_FailedSignInRows(t *testing.T) {
 	at := time.Date(2026, 11, 24, 14, 5, 0, 0, time.UTC)
-	log := &fakeAuditLog{entries: []audit.AuditEntry{
+	log := &apitest.FakeAuditLog{Entries: []audit.AuditEntry{
 		{
 			ID: 4, At: at, ActorIP: "198.51.100.9", ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignInFail, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAdmin, Attempts: 37}),
+			After: apitest.FieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAdmin, Attempts: 37}),
 		},
 		{
 			ID: 3, At: at, ActorIP: "198.51.100.9", ObjectType: audit.AuditSession, ObjectID: "7", Action: audit.AuditSignInFail, AccountName: "Ana Diaz",
-			After: fieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAdmin, Attempts: 1}),
+			After: apitest.FieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAdmin, Attempts: 1}),
 		},
 		{
 			ID: 2, At: at, ActorIP: "198.51.100.10", ObjectType: audit.AuditSession, ObjectID: "8", Action: audit.AuditSignInFail,
-			After: fieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAPI, Attempts: 2}),
+			After: apitest.FieldsJSON(t, audit.FailedSignInAudit{Via: audit.AuditViaAPI, Attempts: 2}),
 		},
 		{
 			ID: 1, At: at, ObjectType: audit.AuditUser, ObjectID: "5", Action: audit.AuditCreate,
-			After: fieldsJSON(t, audit.UserAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
+			After: apitest.FieldsJSON(t, audit.UserAudit{Name: "Administrator", Email: "boot@example.org", Role: model.RoleAdmin, Active: true}),
 		},
 	}}
 	mux := newAuditMux(t, log)

@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
@@ -257,10 +258,10 @@ func vehicleRows(recs []importRecord) ([]store.VehicleImportRow, []importRowView
 		row := store.VehicleImportRow{Line: rec.Line, ID: rec.Cells["id"], Label: rec.Cells["label"], AgencyTag: rec.Cells["agency_tag"]}
 		rows[i] = row
 		views[i] = importRowView{Line: rec.Line, Cells: []string{row.ID, row.Label, row.AgencyTag}}
-		req := upsertVehicleRequest{ID: row.ID, Label: row.Label, AgencyTag: row.AgencyTag}
+		req := api.UpsertVehicleRequest{ID: row.ID, Label: row.Label, AgencyTag: row.AgencyTag}
 		if rec.Problem != "" {
 			views[i].fail(rec.Problem)
-		} else if err := req.validate(); err != nil {
+		} else if err := req.Validate(); err != nil {
 			views[i].fail(err.Error())
 		} else if line, ok := firstLine[row.ID]; ok {
 			views[i].fail(fmt.Sprintf("vehicle id is already on line %d", line))
@@ -291,11 +292,11 @@ func driverRows(recs []importRecord) ([]store.DriverImportRow, []importRowView) 
 		views[i] = importRowView{Line: rec.Line, Cells: []string{row.Email, row.Name, strings.Join(ids, " ")}}
 		if rec.Problem != "" {
 			views[i].fail(rec.Problem)
-		} else if err := validateUserName(row.Name); err != nil {
+		} else if err := api.ValidateUserName(row.Name); err != nil {
 			views[i].fail(err.Error())
 		} else if row.Email == "" {
 			views[i].fail("email is required")
-		} else if !validEmail(row.Email) {
+		} else if !api.ValidEmail(row.Email) {
 			views[i].fail("email is not valid")
 		} else if err := validateVehicleIDs(ids); err != nil {
 			views[i].fail(err.Error())
@@ -310,7 +311,7 @@ func driverRows(recs []importRecord) ([]store.DriverImportRow, []importRowView) 
 
 func validateVehicleIDs(ids []string) error {
 	for _, id := range ids {
-		if err := validateVehicleID(id); err != nil {
+		if err := api.ValidateVehicleID(id); err != nil {
 			return fmt.Errorf("%s: %w", id, err)
 		}
 	}

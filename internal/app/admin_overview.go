@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -295,7 +296,7 @@ type overviewInput struct {
 	today     *reporting.ServiceReport
 	yesterday *reporting.ServiceReport
 	health    feedhealth.FeedHealthResponse
-	rider     riderStatusResponse
+	rider     api.RiderStatusResponse
 }
 
 func newOverviewView(in overviewInput) overviewView {

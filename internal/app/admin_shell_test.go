@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -211,7 +212,7 @@ func TestShell_AlertCountInThreePlaces(t *testing.T) {
 	})
 
 	t.Run("without alerts", func(t *testing.T) {
-		mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.Settings))
+		mux := newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{}, alertingtest.Settings))
 
 		body := getAdminPage(t, mux, "/admin/vehicles")
 

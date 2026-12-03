@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
@@ -63,7 +64,7 @@ func TestTripPage_TheMapGoesToTheFirstReports(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 	registerAdminUI(mux, ui)
-	mux.Handle("GET /api/v1/admin/trips/{id}/locations", handleTripLocations(trail))
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
 	site := httptest.NewServer(mux)
 	defer site.Close()
 

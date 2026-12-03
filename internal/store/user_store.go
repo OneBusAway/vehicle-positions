@@ -87,7 +87,7 @@ type UserUpdater interface {
 	SetUserPasswordAndRevokeSessions(ctx context.Context, id int64, password string) error
 	SetUserActiveAndRevokeSessions(ctx context.Context, id int64, active bool) error
 	// GetUser and CountActiveUsersByRole are needed by the last-admin
-	// deactivation guard in handleUpdateUser, mirroring the check in the
+	// deactivation guard in api.HandleUpdateUser, mirroring the check in the
 	// admin UI's setUserActive.
 	GetUser(ctx context.Context, id int64) (*UserResponse, error)
 	CountActiveUsersByRole(ctx context.Context, role string) (int, error)
