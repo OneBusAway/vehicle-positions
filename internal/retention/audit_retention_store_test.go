@@ -1,4 +1,4 @@
-package app
+package retention
 
 import (
 	"context"
@@ -21,7 +21,7 @@ func TestAuditLogPruner_AgainstTheDatabase(t *testing.T) {
 	storetest.InsertOldAuditRow(t, store, "aud-older", cutoff.Add(-24*time.Hour))
 	storetest.InsertOldAuditRow(t, store, "aud-younger", cutoff.Add(24*time.Hour))
 
-	pruner, err := NewAuditLogPruner(store, time.Since(cutoff), 5*time.Millisecond)
+	pruner, err := newAuditLogPruner(store, time.Since(cutoff), 5*time.Millisecond)
 	require.NoError(t, err)
 	t.Cleanup(pruner.Stop)
 

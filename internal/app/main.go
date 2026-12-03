@@ -23,6 +23,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/retention"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -386,7 +387,7 @@ func Main() {
 	// by default and has no "keep forever" setting. A bad interval only turns the
 	// job off: an optional cleanup is not worth refusing to serve vehicles over.
 	tokenPruneInterval := config.EnvDurationOrDefault("REFRESH_TOKEN_PRUNE_INTERVAL", time.Hour)
-	tokenPruner, err := NewTokenPruner(store, tokenPruneInterval)
+	tokenPruner, err := retention.NewTokenPruner(store, tokenPruneInterval)
 	if err != nil {
 		slog.Error("token pruning disabled: invalid configuration", "error", err)
 	} else {
@@ -398,14 +399,14 @@ func Main() {
 	// which is the behavior every existing deployment has today. Any other value
 	// is a deliberate request to delete data, so a bad one is reported rather
 	// than quietly ignored.
-	// retention is the period the pruner deletes reports after, zero while
-	// it is off; the Analytics warmer stops at the same cutoff.
-	var retention time.Duration
+	// locationRetention is the period the pruner deletes reports after, zero
+	// while it is off; the Analytics warmer stops at the same cutoff.
+	var locationRetention time.Duration
 	if retentionPeriod := config.EnvDurationOrDefault("LOCATION_RETENTION_PERIOD", 0); retentionPeriod != 0 {
 		pruneInterval := config.EnvDurationOrDefault("LOCATION_PRUNE_INTERVAL", time.Hour)
 		batchSize := config.EnvInt32OrDefault("LOCATION_PRUNE_BATCH_SIZE", 10_000)
 
-		pruner, err := NewLocationPruner(store, retentionPeriod, pruneInterval, batchSize)
+		pruner, err := retention.NewLocationPruner(store, retentionPeriod, pruneInterval, batchSize)
 		if err != nil {
 			// Refusing to start the whole server would take live vehicle
 			// tracking down over an optional feature, so carry on with
@@ -413,7 +414,7 @@ func Main() {
 			slog.Error("location retention disabled: invalid configuration", "error", err)
 		} else {
 			defer pruner.Stop()
-			retention = retentionPeriod
+			locationRetention = retentionPeriod
 
 			if pruneInterval > retentionPeriod {
 				slog.Warn("prune interval is longer than the retention period, so points outlive it by up to one interval",
@@ -425,8 +426,8 @@ func Main() {
 		}
 	}
 
-	// The audit log is kept whole by default too; see startAuditLogRetention.
-	if auditPruner := startAuditLogRetention(store); auditPruner != nil {
+	// The audit log is kept whole by default too; see retention.StartAuditLogRetention.
+	if auditPruner := retention.StartAuditLogRetention(store); auditPruner != nil {
 		defer auditPruner.Stop()
 	}
 
@@ -459,7 +460,7 @@ func Main() {
 		MaxShapeDistance: riderCfg.Thresholds.MaxShapeDistance,
 	})
 	// Past days of Analytics are worked out ahead of the first look at them.
-	reports.SetRetention(retention)
+	reports.SetRetention(locationRetention)
 	warmer := reporting.StartReportWarmer(reports, reporting.ReportWarmInterval)
 	defer warmer.Stop()
 	// The alerts judge off route against the same schedule, and bunching from

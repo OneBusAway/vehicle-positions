@@ -1,4 +1,8 @@
-package app
+// Package retention has the background jobs that delete old data: location
+// points with the cleared alerts, service days and feed health hours kept
+// beside them, the audit log, and expired refresh tokens and revocations.
+// Each is off or on by its own setting, and each stops with Stop.
+package retention
 
 import (
 	"context"
