@@ -13,7 +13,7 @@ It outlines the system's core components, module structure, data flow, and how t
 3. [System Overview](#3-system-overview)
 4. [Component Architecture](#4-component-architecture)
 5. [Data Flow](#5-data-flow)
-6. [Module Overview](#6-module-overview)
+6. [Interfaces & Modules](#6-interfaces--modules)
 7. [Extending the System](#7-extending-the-system)
 8. [Rider Mode](#8-rider-mode)
 9. [iOS Driver App and CarPlay](#9-ios-driver-app-and-carplay)
@@ -121,7 +121,7 @@ erDiagram
 
 The ER diagram shows the structural relationship only. Nullability, defaults, and `CHECK` constraints are enforced in the SQL schema rather than encoded directly in the diagram.
 
-Rider mode (§8) adds three more tables in `migrations/000011_riders.up.sql`.
+Rider mode (§8) adds three more tables in `migrations/000012_riders.up.sql`.
 The migration always runs, so the tables exist whether or not
 `RIDER_MODE_ENABLED` is set; they simply stay empty when it is not. A `rides`
 row belongs to one `riders` row and owns the `ride_points` behind it, both with
@@ -232,13 +232,13 @@ graph TD
 
 ### 4.2 Core System Components
 
-The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`, which also has the reporter that reads the day's trips and trails, caches its report and keeps its totals. The alerts the Alerts page and `GET /api/v1/admin/alerts` list are worked out by the `alerting` package in `internal/alerting/`, which also has the recorder that keeps each in `alert_history` and the webhook that posts each to `ALERT_WEBHOOK_URL`. PostgreSQL is the `store` package in `internal/store/` (§4.2.3), the only package that uses the generated code in `internal/store/db/`. Who may use the server is the `auth` package in `internal/auth/`: the sign-in, refresh, sign-out and password handlers, the session tokens and the middleware that checks them, API keys, rider tokens, the rate limiters and the record of failed sign-ins. The jobs that delete old data, the location, audit log and token pruners, are the `retention` package in `internal/retention/`. The JSON API is the `api` package in `internal/api/`: the driver apps' endpoints (§4.2.2), the admin API, the rider API, the driver catalog of the schedule and `/metrics`. The admin website is the `admin` package in `internal/admin/`: its pages and their sign-in session, the charts, the import, and the static files the pages name. What stays in `internal/app` is the wiring that builds the server from the others. `cmd/server/main.go` is the entry point and only calls `app.Main`.
+Each component below says which package it is in. §4.3 is the whole layout: what each package holds, what it may import, the rules that keep it so and where the tests are.
 
-#### 4.2.1 `main.go` — Entry Point & Wiring
+#### 4.2.1 `internal/app/main.go` — Entry Point & Wiring
 
 Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENESS_THRESHOLD`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `IDLE_TIMEOUT`). Initialises the Store, runs migrations, creates the Tracker, seeds the tracker from the database using `GetRecentLocations` with `time.Now().Add(-maxAge)`, reinserts each seeded row through `tracker.Update()`, registers HTTP routes on stdlib's `ServeMux`, and starts the server. Handles graceful shutdown via `signal.NotifyContext` for `SIGINT` and `SIGTERM`, then calls `srv.Shutdown()` with a 10-second timeout.
 
-#### 4.2.2 `handlers.go` — HTTP Handlers
+#### 4.2.2 `internal/api/handlers.go` — HTTP Handlers
 
 Contains the handler factories `HandlePostLocation` and `HandleAdminStatus`, in the `api` package (`internal/api/handlers.go`). The feed endpoint's `HandleGetFeed`, with the `buildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
 
@@ -257,6 +257,57 @@ A `map[string]*VehicleState` guarded by `sync.RWMutex`. A background goroutine t
 #### 4.2.5 `internal/store/db/` — sqlc-Generated Layer
 
 The directory contains two source files and three generated files. `query.sql` defines the named SQL queries (`CreateVehicleIfMissing`, `InsertLocationPoint`, `GetRecentLocations`), and `sqlc.yml` configures code generation (engine: PostgreSQL, sql package: `pgx/v5`, output package: `db`). Running `sqlc generate` from this directory regenerates the three output files: `db.go` (DBTX interface + `Queries` type), `models.go` (`LocationPoint` and `Vehicle` structs), and `query.sql.go` (typed Go wrappers for each query). The generated files are marked `DO NOT EDIT` — modify `query.sql` or `sqlc.yml` instead and regenerate.
+
+
+### 4.3 Package Layout
+
+The server is one binary, built from `cmd/server`. Its code is in packages under `internal/`, one for each concern, and `internal/app` is the wiring that builds the server from them.
+
+```text
+cmd/
+  server/                 main.go only: calls app.Main
+  simulator/ ridersim/ l10n/
+internal/
+  app/                    the wiring
+  admin/  api/  auth/  retention/
+  store/                  with db/, the sqlc code
+  alerting/  reporting/  feeds/  tracking/  feedhealth/  audit/
+  rider/  httpx/  model/  config/
+migrations/  web/         embedded in the binary
+```
+
+| Package | Holds | Imports from the module |
+|---|---|---|
+| `app` | Configuration, routes, background jobs, start-up and shutdown | Every package |
+| `admin` | The admin website: its pages and sign-in session, charts, import, map file | `api`, `alerting`, `audit`, `auth`, `config`, `feedhealth`, `httpx`, `model`, `reporting`, `rider`, `store`, `tracking`, `web` |
+| `api` | The JSON API: the driver apps' endpoints, the admin API, the rider API, the driver catalog of the schedule, `/metrics` | `alerting`, `audit`, `auth`, `config`, `feedhealth`, `feeds`, `httpx`, `model`, `reporting`, `rider`, `store`, `tracking` |
+| `auth` | Sign-in, refresh and sign-out, session tokens and their middleware, API keys, rider tokens, rate limiters, failed sign-ins | `audit`, `httpx`, `model`, `store` |
+| `retention` | The pruners of location points, the audit log and tokens | `audit`, `config`, `store` |
+| `store` | PostgreSQL: every query and transaction | `alerting`, `audit`, `feedhealth`, `model`, `reporting`, `rider`, `store/db`, `migrations` |
+| `alerting` | The alert rules and watcher, alert history and the webhook | `config`, `model`, `reporting`, `rider`, `tracking` |
+| `reporting` | Service reports, gaps and headways, the reporter and its warmer | `model`, `rider`, `tracking` |
+| `feeds` | The GTFS-RT VehiclePositions and TripUpdates feeds | `httpx`, `model`, `rider`, `tracking` |
+| `tracking` | Live vehicle state, the trip locator, schedule deviation | `model`, `rider` |
+| `feedhealth` | The feeds' request counters and hourly totals | `httpx` |
+| `audit` | The audit log's vocabulary and the acting user | `httpx`, `model` |
+| `rider` | The GTFS index and the rider-mode verification engine | Nothing |
+| `httpx` | HTTP plumbing: JSON replies, paging, the caller's address, gzip, the request log | `config`, `model` |
+| `model` | The records the packages share: location report, users and roles, trips, API keys | Nothing |
+| `config` | Reading settings from the environment | Nothing |
+
+The packages keep to five rules, set out in #835:
+
+1. `cmd/server` is one file that calls `app.Main`, and nothing else imports `internal/app`: `app` is the only package that knows every other.
+2. A domain package owns its types and never imports `store`. It declares the small interface it needs, such as `reporting.ServiceReportStore`, and `store` implements it. Only `app`, `api`, `admin`, `auth` and `retention`, and their test helpers, import `store`.
+3. Only `store` uses the generated code in `internal/store/db`.
+4. `model` and `config` import nothing from the module.
+5. `admin` may import `api`, never the reverse.
+
+`TestPackageLayout` (`internal/app/layout_test.go`) reads every package's imports with `go/build` and fails on each import that breaks a rule, naming the package, the import and the rule. It checks tests' imports too. It also checks that nothing imports a command, and that a test helper (below) is imported only by tests and other test helpers, so the server binary links none. A failure is fixed by moving the code to the package the rule allows, or by declaring an interface where the importing package needs one.
+
+Tests live with the code they test, as settled in #856. A package's tests are in its directory, as `package x`, or as the external `package x_test` where they use a helper package that imports `x`; then an `export_test.go` hands them the few internals they read. Fixtures that the tests of more than one package share are in a `<package>test` package beside it, as `net/http/httptest` is: `ridertest`, `trackingtest`, `feedstest`, `feedhealthtest`, `reportingtest`, `reportertest`, `alertingtest`, `storetest`, `authtest`, `apitest` and `admintest`. A test that goes through the server's routes or wiring stays in `internal/app`. Nothing is exported for tests alone, apart from a few methods whose comments say tests call them, such as `SetClock`.
+
+Database tests reach PostgreSQL through `storetest.New`, which skips the test when `DATABASE_URL` is unset, and fails it on CI. The tests of several packages share one test database, and `go test ./...` runs packages at the same time, so a test binary's first database test takes a Postgres advisory lock that it holds until it exits, and the other binaries' database tests wait for it.
 
 ---
 
@@ -500,9 +551,9 @@ All duration environment variables are parsed with `time.ParseDuration`; invalid
 
 ### 6.7 Testing Strategy
 
-The repository contains three test files covering the main components:
+Where the tests are, and how they share fixtures and the test database, is in §4.3. These tests cover the components this document describes:
 
-#### `handlers_test.go` — Handler Unit Tests
+#### `internal/api/handlers_test.go` — Handler Unit Tests
 
 All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. An `apitest.MockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
 
@@ -511,13 +562,13 @@ All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real da
 - `POST /api/v1/locations`: all validation error paths, happy path, DB failure isolation, `Content-Type` enforcement, `application/json; charset=utf-8` acceptance, unknown field rejection, malformed JSON rejection, and trailing data handling.
 - `GET /api/v1/admin/status`: empty and populated tracker behavior, uptime calculation, and zero-count JSON fields.
 
-#### `tracker_test.go` — Tracker Unit Tests
+#### `internal/tracking/tracker_test.go` — Tracker Unit Tests
 
 Tests cover: `Update` and overwrite semantics, multi-vehicle tracking, staleness filtering, concurrent read/write safety (100-goroutine stress), concurrent cleanup interaction, constructor panics for non-positive `maxAge`, background cleanup, `Stop` idempotency, and `Status` aggregation.
 
 #### `internal/store/store_test.go` — PostgreSQL Integration Tests
 
-Skipped automatically when `DATABASE_URL` is not set. The store's tests and the server's are two packages on one test database, which `go test ./...` runs at the same time. Both reach it through `internal/store/storetest`, where a test binary's first database test takes a lock it holds until the binary exits, so the two never clear each other's rows. Tests require a live PostgreSQL instance and cover: store creation and migration, `SaveLocation` happy path with verification, a second report neither adding nor rewriting the vehicle row, `GetRecentLocations()` with `DISTINCT ON` and cutoff filtering, DB constraint violations with rollback verification, numeric field round-trips, and migration idempotency.
+Skipped automatically when `DATABASE_URL` is not set; they reach the database through `internal/store/storetest` (§4.3). Tests require a live PostgreSQL instance and cover: store creation and migration, `SaveLocation` happy path with verification, a second report neither adding nor rewriting the vehicle row, `GetRecentLocations()` with `DISTINCT ON` and cutoff filtering, DB constraint violations with rollback verification, numeric field round-trips, and migration idempotency.
 
 At the time this document was written, `go test ./...` passes locally without a database by skipping the PostgreSQL integration tests when `DATABASE_URL` is unset.
 
@@ -567,15 +618,15 @@ and a stream of points. The rider API in `internal/api` and the store in
 | `rider.Aggregator` | `internal/rider/aggregator.go` | The registry of live rides. Owns every session, serialises access to them, and turns the live ones into one estimate per trip. |
 | `rider.Refresher` / `rider.TrustedFeed` | `internal/rider/loader.go`, `internal/rider/trusted.go` | Reload the schedule on a timer; poll the agency's own GTFS-RT VehiclePositions feeds conditionally. |
 | `api.RiderService` | `internal/api/rider_handlers.go` | The HTTP surface: registration, ride lifecycle, position batches, trip status. |
-| `riderRuntime` | `rider_wiring.go` | Configuration, startup and the background tickers. |
+| `riderRuntime` | `internal/app/rider_wiring.go` | Configuration, startup and the background tickers. |
 | `Store` rider methods | `internal/store/rider_store.go` | `riders`, `rides` and `ride_points` persistence, including the reputation update. |
 
 `main.go` grows by one block for all of it: read `riderConfigFromEnv()`, and if
 enabled build a `riderRuntime`, defer its `Stop`, and hand its
 `*api.RiderService` to `newHandler`. A nil service is rider mode being off, and
 both places that consume it — the feed's `feeds.EstimateSource` and the admin
-status provider — go through helpers (`estimatesOrNil`, `statusOrNil`) that
-return a true nil interface rather than an interface holding a nil pointer.
+status provider — get `api.RiderOff` instead, through `riderOrOff`, so neither
+holds an interface wrapping a nil pointer.
 
 ### 8.2 Startup and background work
 
