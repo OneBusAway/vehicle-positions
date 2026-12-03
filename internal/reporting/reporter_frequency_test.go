@@ -230,7 +230,7 @@ func TestServiceReporter_HeadwayTripsLeaveTheTimetabledOnesAlone(t *testing.T) {
 func TestNewDayTotals_HeadwayRunsByHour(t *testing.T) {
 	rep, _ := reportertest.HeadwayDay(t)
 	totals := reporting.NewDayTotals(rep, reportertest.Settings)
-	assert.Equal(t, reportertest.TotalsVersion, totals.Version)
+	assert.Equal(t, reporting.DayTotalsVersion, totals.Version)
 	for _, route := range totals.Routes {
 		if route.RouteID != "R4" {
 			continue

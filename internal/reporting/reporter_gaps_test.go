@@ -81,7 +81,7 @@ func TestNewDayTotals_HeadwayGaps(t *testing.T) {
 		GapRatios json.RawMessage `json:"gap_ratios"`
 	}
 	require.NoError(t, json.Unmarshal(encoded, &totals))
-	assert.Equal(t, reportertest.TotalsVersion, totals.Version)
+	assert.Equal(t, reporting.DayTotalsVersion, totals.Version)
 
 	gaps := make(map[string]string)
 	for _, route := range totals.Routes {
