@@ -42,8 +42,8 @@ func TestStore_ServiceDays(t *testing.T) {
 		GapRatios:       []reporting.GapRatioCount{{Tenth: 2, Gaps: 1}, {Tenth: 18, Gaps: 1}},
 	}
 	quiet := reporting.DayTotals{Routes: make([]reporting.RouteDayTotals, 0), Arrivals: make([]reporting.ArrivalMinute, 0), GapRatios: make([]reporting.GapRatioCount, 0)}
-	window := func(d time.Time, totals reporting.DayTotals, late time.Duration) storedServiceDay {
-		return storedServiceDay{Date: d, OnTimeEarly: time.Minute, OnTimeLate: late, Totals: totals}
+	window := func(d time.Time, totals reporting.DayTotals, late time.Duration) reporting.StoredServiceDay {
+		return reporting.StoredServiceDay{Date: d, OnTimeEarly: time.Minute, OnTimeLate: late, Totals: totals}
 	}
 	require.NoError(t, store.SaveServiceDay(ctx, window(day(3), busy, 5*time.Minute)))
 	require.NoError(t, store.SaveServiceDay(ctx, window(day(5), quiet, 5*time.Minute)))
@@ -52,7 +52,7 @@ func TestStore_ServiceDays(t *testing.T) {
 	got, err := store.ListServiceDays(ctx, day(3), day(5))
 	require.NoError(t, err)
 	busy.Date, quiet.Date = "2031-03-03", "2031-03-05"
-	assert.Equal(t, []storedServiceDay{window(day(3), busy, 5*time.Minute), window(day(5), quiet, 5*time.Minute)}, got,
+	assert.Equal(t, []reporting.StoredServiceDay{window(day(3), busy, 5*time.Minute), window(day(5), quiet, 5*time.Minute)}, got,
 		"both ends, oldest first; a day with no service is kept too")
 
 	busy.Date = ""
@@ -60,7 +60,7 @@ func TestStore_ServiceDays(t *testing.T) {
 	got, err = store.ListServiceDays(ctx, day(5), day(5))
 	require.NoError(t, err)
 	busy.Date = "2031-03-05"
-	assert.Equal(t, []storedServiceDay{window(day(5), busy, 3*time.Minute)}, got, "saved again, the row is replaced")
+	assert.Equal(t, []reporting.StoredServiceDay{window(day(5), busy, 3*time.Minute)}, got, "saved again, the row is replaced")
 
 	n, err := store.PruneServiceDays(ctx, day(5).Add(15*time.Hour))
 	require.NoError(t, err)
@@ -88,8 +88,8 @@ func TestStore_ServiceDaysSkipsARowThatDoesNotDecode(t *testing.T) {
 	clear()
 	t.Cleanup(clear)
 
-	kept := func(d time.Time) storedServiceDay {
-		return storedServiceDay{Date: d, OnTimeEarly: time.Minute, OnTimeLate: 5 * time.Minute,
+	kept := func(d time.Time) reporting.StoredServiceDay {
+		return reporting.StoredServiceDay{Date: d, OnTimeEarly: time.Minute, OnTimeLate: 5 * time.Minute,
 			Totals: reporting.DayTotals{Routes: []reporting.RouteDayTotals{{RouteID: "R1", Hours: []reporting.HourTotals{{Hour: 8, Scheduled: 1}}}}, Arrivals: make([]reporting.ArrivalMinute, 0)}}
 	}
 	require.NoError(t, store.SaveServiceDay(ctx, kept(day(3))))
@@ -100,7 +100,7 @@ func TestStore_ServiceDaysSkipsARowThatDoesNotDecode(t *testing.T) {
 
 	got, err := store.ListServiceDays(ctx, day(3), day(5))
 	require.NoError(t, err, "one bad row does not fail the range")
-	dates := func(days []storedServiceDay) []time.Time {
+	dates := func(days []reporting.StoredServiceDay) []time.Time {
 		out := make([]time.Time, 0, len(days))
 		for _, d := range days {
 			out = append(out, d.Date)

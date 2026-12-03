@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -114,7 +115,7 @@ func TestHandleServiceReport_CSVEscapesFormulas(t *testing.T) {
 		}
 		return body
 	})
-	r := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return ix }, reportertest.Settings)
 
 	rec := getServiceReport(t, r, "?date=2026-09-02&format=csv")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -166,7 +167,7 @@ func TestHandleServiceReport_Errors(t *testing.T) {
 		{"a date that does not exist", r, "?date=2026-02-30", http.StatusBadRequest, "date must be YYYY-MM-DD"},
 		{"a year too far out to read the days around", r, "?date=9999-12-31", http.StatusBadRequest, "date must be YYYY-MM-DD"},
 		{"an unknown format", r, "?date=2026-09-02&format=xml", http.StatusBadRequest, "format must be json or csv"},
-		{"no schedule loaded", newServiceReporter(store, func() *rider.Index { return nil }, testReportSettings), "?date=2026-09-02", http.StatusServiceUnavailable, "schedule data unavailable"},
+		{"no schedule loaded", newServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings), "?date=2026-09-02", http.StatusServiceUnavailable, "schedule data unavailable"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,8 +180,8 @@ func TestHandleServiceReport_Errors(t *testing.T) {
 	}
 
 	t.Run("a database error", func(t *testing.T) {
-		store.err = errors.New("database down")
-		t.Cleanup(func() { store.err = nil })
+		store.Err = errors.New("database down")
+		t.Cleanup(func() { store.Err = nil })
 		rec := getServiceReport(t, r, "?date=2026-09-02")
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.NotContains(t, rec.Body.String(), "database down")

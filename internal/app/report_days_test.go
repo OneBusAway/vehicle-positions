@@ -16,17 +16,18 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
 // keptDates are the dates the store keeps, oldest first.
-func keptDates(store *fakeReportStore) []string {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	dates := make([]string, 0, len(store.days))
-	for d := range store.days {
+func keptDates(store *reportertest.Store) []string {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	dates := make([]string, 0, len(store.Days))
+	for d := range store.Days {
 		dates = append(dates, d)
 	}
 	slices.Sort(dates)
@@ -54,13 +55,13 @@ func TestReportsPage_KeptDaysGiveTheLiveNumbers(t *testing.T) {
 			r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 			live, status := reportsView(t, r, query)
 			require.Equal(t, 200, status)
-			require.NotZero(t, store.saves)
-			reads := store.reads
+			require.NotZero(t, store.Saves)
+			reads := store.Reads
 
-			restarted := newServiceReporter(store, r.index, testReportSettings)
+			restarted := newServiceReporter(store, r.index, reportertest.Settings)
 			restarted.SetClock(r.Now)
 			kept, _ := reportsView(t, restarted, query)
-			assert.Equal(t, reads, store.reads, "the days came from the store")
+			assert.Equal(t, reads, store.Reads, "the days came from the store")
 			assert.Equal(t, analyticsFigures(live), analyticsFigures(kept))
 		})
 	}
@@ -82,15 +83,15 @@ func TestServiceReporter_KeepsDaysOlderThanYesterday(t *testing.T) {
 	r.saving.Wait()
 
 	assert.Equal(t, []string{"2026-09-02"}, keptDates(store))
-	kept := store.days["2026-09-02"]
-	assert.Equal(t, reporting.NewDayTotals(rep, testReportSettings), kept.Totals)
-	assert.Equal(t, testReportSettings.OnTimeEarly, kept.OnTimeEarly)
-	assert.Equal(t, testReportSettings.OnTimeLate, kept.OnTimeLate)
+	kept := store.Days["2026-09-02"]
+	assert.Equal(t, reporting.NewDayTotals(rep, reportertest.Settings), kept.Totals)
+	assert.Equal(t, reportertest.Settings.OnTimeEarly, kept.OnTimeEarly)
+	assert.Equal(t, reportertest.Settings.OnTimeLate, kept.OnTimeLate)
 
 	_, err = r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	r.saving.Wait()
-	assert.Equal(t, 1, store.saves, "saved once, then served from memory")
+	assert.Equal(t, 1, store.Saves, "saved once, then served from memory")
 }
 
 // TestReportsPage_TodayAndYesterdayStayLive: a period ending today reads its
@@ -100,11 +101,11 @@ func TestReportsPage_TodayAndYesterdayStayLive(t *testing.T) {
 	reportsView(t, r, "date=2026-09-04&compare=off")
 	assert.Equal(t, []string{"2026-08-29", "2026-08-30", "2026-08-31", "2026-09-01", "2026-09-02"}, keptDates(store))
 
-	restarted := newServiceReporter(store, r.index, testReportSettings)
+	restarted := newServiceReporter(store, r.index, reportertest.Settings)
 	restarted.SetClock(r.Now)
-	reads := store.reads
+	reads := store.Reads
 	reportsView(t, restarted, "date=2026-09-04&compare=off")
-	assert.Equal(t, reads+2, store.reads, "yesterday and today, worked out again")
+	assert.Equal(t, reads+2, store.Reads, "yesterday and today, worked out again")
 }
 
 // TestReportsPage_AReloadedScheduleKeepsTheKeptDays: a kept day stays judged
@@ -113,13 +114,13 @@ func TestReportsPage_TodayAndYesterdayStayLive(t *testing.T) {
 func TestReportsPage_AReloadedScheduleKeepsTheKeptDays(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	before, _ := reportsView(t, r, "date=2026-09-02&compare=off")
-	reads, saves := store.reads, store.saves
+	reads, saves := store.Reads, store.Saves
 
 	refreshed := reportingtest.RefreshedReportFixtureIndex(t)
 	r.index = func() *rider.Index { return refreshed }
 	after, _ := reportsView(t, r, "date=2026-09-02&compare=off")
-	assert.Equal(t, reads, store.reads)
-	assert.Equal(t, saves, store.saves)
+	assert.Equal(t, reads, store.Reads)
+	assert.Equal(t, saves, store.Saves)
 	assert.Equal(t, analyticsFigures(before), analyticsFigures(after))
 }
 
@@ -143,21 +144,21 @@ func TestReportsPage_ALateReportLeavesAKeptDay(t *testing.T) {
 	}
 	require.NotNil(t, notRun)
 	first, last := notRun.StopTimes[0].Departure, notRun.StopTimes[len(notRun.StopTimes)-1].Arrival
-	store.mu.Lock()
-	store.trips = append(store.trips, model.TripSummary{
+	store.Mu.Lock()
+	store.Trips = append(store.Trips, model.TripSummary{
 		ID: 900, VehicleID: "bus-late", RouteID: notRun.RouteID, GtfsTripID: notRun.ID,
 		StartTime: reportingtest.ReportDayStart.Add(first - time.Minute), Status: "completed",
 	})
-	store.trails[900] = reportingtest.DriveTrip(notRun, reportingtest.ReportDayStart, []reportingtest.ReportLeg{{At: first - time.Minute, Along: 0}, {At: first, Along: 0}, {At: last, Along: notRun.Shape.Length}}, nil)
-	store.mu.Unlock()
+	store.Trails[900] = reportingtest.DriveTrip(notRun, reportingtest.ReportDayStart, []reportingtest.ReportLeg{{At: first - time.Minute, Along: 0}, {At: first, Along: 0}, {At: last, Along: notRun.Shape.Length}}, nil)
+	store.Mu.Unlock()
 
-	restarted := newServiceReporter(store, r.index, testReportSettings)
+	restarted := newServiceReporter(store, r.index, reportertest.Settings)
 	restarted.SetClock(r.Now)
 	after, _ := reportsView(t, restarted, "date=2026-09-02&range=day")
 	assert.Equal(t, analyticsFigures(before), analyticsFigures(after))
 
 	// Worked out again, the day would count the late run.
-	fresh := newServiceReporter(&fakeReportStore{trips: store.trips, trails: store.trails}, r.index, testReportSettings)
+	fresh := newServiceReporter(&reportertest.Store{Trips: store.Trips, Trails: store.Trails}, r.index, reportertest.Settings)
 	fresh.SetClock(r.Now)
 	relive, _ := reportsView(t, fresh, "date=2026-09-02&range=day")
 	assert.NotEqual(t, analyticsFigures(before), analyticsFigures(relive))
@@ -172,14 +173,14 @@ func TestServiceReporter_ADayAskedForAgainLeavesItsKeptRow(t *testing.T) {
 	require.NoError(t, err)
 	r.saving.Wait()
 	require.Equal(t, []string{"2026-09-02"}, keptDates(store))
-	require.Equal(t, 1, store.saves)
+	require.Equal(t, 1, store.Saves)
 
 	refreshed := reportingtest.RefreshedReportFixtureIndex(t)
 	r.index = func() *rider.Index { return refreshed }
 	_, err = r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	r.saving.Wait()
-	assert.Equal(t, 1, store.saves, "worked out again after the reload, and not saved again")
+	assert.Equal(t, 1, store.Saves, "worked out again after the reload, and not saved again")
 }
 
 // TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain: a run uploaded
@@ -189,7 +190,7 @@ func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
 	r, store, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	before, _ := reportsView(t, r, "date=2026-09-02&range=day")
 	require.Contains(t, keptDates(store), "2026-09-02")
-	kept := store.days["2026-09-02"]
+	kept := store.Days["2026-09-02"]
 
 	rep, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
@@ -203,23 +204,23 @@ func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
 	}
 	require.NotNil(t, notRun, "the fixture has a trip nobody ran")
 	first, last := notRun.StopTimes[0].Departure, notRun.StopTimes[len(notRun.StopTimes)-1].Arrival
-	store.mu.Lock()
-	store.trips = append(store.trips, model.TripSummary{
+	store.Mu.Lock()
+	store.Trips = append(store.Trips, model.TripSummary{
 		ID: 900, VehicleID: "bus-late", RouteID: notRun.RouteID, GtfsTripID: notRun.ID,
 		StartTime: reportingtest.ReportDayStart.Add(first - time.Minute), Status: "completed",
 	})
-	store.trails[900] = reportingtest.DriveTrip(notRun, reportingtest.ReportDayStart, []reportingtest.ReportLeg{{At: first - time.Minute, Along: 0}, {At: first, Along: 0}, {At: last, Along: notRun.Shape.Length}}, nil)
-	store.mu.Unlock()
+	store.Trails[900] = reportingtest.DriveTrip(notRun, reportingtest.ReportDayStart, []reportingtest.ReportLeg{{At: first - time.Minute, Along: 0}, {At: first, Along: 0}, {At: last, Along: notRun.Shape.Length}}, nil)
+	store.Mu.Unlock()
 
-	restarted := newServiceReporter(store, r.index, testReportSettings)
+	restarted := newServiceReporter(store, r.index, reportertest.Settings)
 	restarted.SetClock(r.Now)
 	again, err := restarted.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	restarted.saving.Wait()
-	require.NotEqual(t, reporting.NewDayTotals(rep, testReportSettings), reporting.NewDayTotals(again, testReportSettings),
+	require.NotEqual(t, reporting.NewDayTotals(rep, reportertest.Settings), reporting.NewDayTotals(again, reportertest.Settings),
 		"worked out again, the day counts the late run")
 
-	assert.Equal(t, kept, store.days["2026-09-02"], "the kept row is as it was")
+	assert.Equal(t, kept, store.Days["2026-09-02"], "the kept row is as it was")
 	after, _ := reportsView(t, restarted, "date=2026-09-02&range=day")
 	assert.Equal(t, analyticsFigures(before), analyticsFigures(after))
 }
@@ -229,9 +230,9 @@ func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
 // replace a kept row; the read reports the error, as a failed save does.
 func TestServiceReporter_ADayThatCannotBeReadIsNotSavedOver(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
-	store.mu.Lock()
-	store.daysErr = errors.New("database is away")
-	store.mu.Unlock()
+	store.Mu.Lock()
+	store.DaysErr = errors.New("database is away")
+	store.Mu.Unlock()
 
 	rep, read, err := r.reportRead(context.Background(), "2026-09-02")
 	require.NoError(t, err, "the day is still served")
@@ -239,7 +240,7 @@ func TestServiceReporter_ADayThatCannotBeReadIsNotSavedOver(t *testing.T) {
 	require.NotNil(t, read)
 	<-read.saved
 	assert.Error(t, read.saveErr)
-	assert.Zero(t, store.saves)
+	assert.Zero(t, store.Saves)
 }
 
 // TestReportsPage_AnotherOnTimeWindowWorksTheDaysOutAgain: a kept day judged
@@ -247,16 +248,16 @@ func TestServiceReporter_ADayThatCannotBeReadIsNotSavedOver(t *testing.T) {
 func TestReportsPage_AnotherOnTimeWindowWorksTheDaysOutAgain(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	reportsView(t, r, "date=2026-09-02&range=day")
-	reads, saves := store.reads, store.saves
+	reads, saves := store.Reads, store.Saves
 
-	strict := testReportSettings
+	strict := reportertest.Settings
 	strict.OnTimeLate = time.Minute
 	again := newServiceReporter(store, r.index, strict)
 	again.SetClock(r.Now)
 	data, _ := reportsView(t, again, "date=2026-09-02&range=day")
-	assert.Equal(t, reads+1, store.reads)
-	assert.Equal(t, saves+1, store.saves)
-	assert.Equal(t, time.Minute, store.days["2026-09-02"].OnTimeLate)
+	assert.Equal(t, reads+1, store.Reads)
+	assert.Equal(t, saves+1, store.Saves)
+	assert.Equal(t, time.Minute, store.Days["2026-09-02"].OnTimeLate)
 	assert.Equal(t, "1 min", data["OnTimeLate"])
 }
 
@@ -279,20 +280,20 @@ func TestReportsPage_FillsMissingDaysOnce(t *testing.T) {
 	wg.Wait()
 	r.saving.Wait()
 	assert.Len(t, keptDates(store), 14, "the 7 days and the 7 before them")
-	assert.Equal(t, 14, store.saves, "each kept once")
-	reads := store.reads
+	assert.Equal(t, 14, store.Saves, "each kept once")
+	reads := store.Reads
 
 	reportsView(t, r, "date=2026-09-02")
-	assert.Equal(t, reads, store.reads)
-	assert.Equal(t, 14, store.saves)
+	assert.Equal(t, reads, store.Reads)
+	assert.Equal(t, 14, store.Saves)
 }
 
 func TestReportsPage_AKeptDaysReadThatFails(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
-	store.daysErr = errors.New("database down")
+	store.DaysErr = errors.New("database down")
 	q, _ := url.ParseQuery("date=2026-09-02")
 	_, _, err := reportsPageView(context.Background(), r, &overviewReports{}, q)
-	assert.ErrorIs(t, err, store.daysErr)
+	assert.ErrorIs(t, err, store.DaysErr)
 }
 
 // waitForSaves waits for the days r is saving.
@@ -303,7 +304,7 @@ func waitForSaves(r *serviceReporter) { r.saving.Wait() }
 func TestServiceReporter_SavesAfterTheWaitersHaveTheDay(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	gate := make(chan struct{})
-	store.saveGate = gate
+	store.SaveGate = gate
 
 	ctx, cancel := context.WithCancel(context.Background())
 	got := make(chan error, 1)
@@ -323,7 +324,7 @@ func TestServiceReporter_SavesAfterTheWaitersHaveTheDay(t *testing.T) {
 	close(gate)
 	waitForSaves(r)
 	assert.Equal(t, []string{"2026-09-02"}, keptDates(store))
-	assert.Equal(t, []error{nil}, store.saveCtxErr, "saved on a context the request does not end")
+	assert.Equal(t, []error{nil}, store.SaveCtxErr, "saved on a context the request does not end")
 }
 
 // warmedDays are the dates the Analytics page opens on that warm keeps, with
@@ -339,41 +340,41 @@ func warmedDays() []string {
 func TestServiceReporter_WarmKeepsTheDaysThePageOpensOn(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	before := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, store.SaveServiceDay(context.Background(), storedServiceDay{
-		Date: before, OnTimeEarly: testReportSettings.OnTimeEarly, OnTimeLate: testReportSettings.OnTimeLate,
+	require.NoError(t, store.SaveServiceDay(context.Background(), reporting.StoredServiceDay{
+		Date: before, OnTimeEarly: reportertest.Settings.OnTimeEarly, OnTimeLate: reportertest.Settings.OnTimeLate,
 		Totals: reporting.DayTotals{Version: reporting.DayTotalsVersion, Routes: make([]reporting.RouteDayTotals, 0), Arrivals: make([]reporting.ArrivalMinute, 0)},
 	}))
 
 	require.NoError(t, r.warm(context.Background()))
 	waitForSaves(r)
 	assert.Equal(t, warmedDays(), keptDates(store), "the longest period and the one before, to the day before yesterday")
-	assert.Equal(t, 54, store.reads, "every one of them but the day already kept")
+	assert.Equal(t, 54, store.Reads, "every one of them but the day already kept")
 
 	require.NoError(t, r.warm(context.Background()))
-	assert.Equal(t, 54, store.reads, "warmed again, nothing is missing")
+	assert.Equal(t, 54, store.Reads, "warmed again, nothing is missing")
 
 	// The page now opens on kept days and works out only yesterday and today.
-	reads := store.reads
+	reads := store.Reads
 	reportsView(t, r, "date=2026-09-03&days=28")
-	assert.Equal(t, reads+1, store.reads, "yesterday only")
+	assert.Equal(t, reads+1, store.Reads, "yesterday only")
 }
 
 // Warming takes one of the reporter's two slots at a time, newest day first,
 // so a page always has the other.
 func TestServiceReporter_WarmTakesOneSlot(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
-	store := newHeldReportStore(ix)
+	store := reportertest.NewHeldStore(ix)
 	r := newHeldReporter(store, ix)
 	done := make(chan error, 1)
 	go func() { done <- r.warm(context.Background()) }()
 
 	for _, day := range []string{"2026-09-29", "2026-09-28", "2026-09-27"} {
-		require.Eventually(t, func() bool { return slices.Equal([]string{day}, store.heldDays()) }, 5*time.Second, time.Millisecond)
-		assert.Never(t, func() bool { return len(store.heldDays()) > 1 }, 50*time.Millisecond, time.Millisecond)
-		store.release(day)
+		require.Eventually(t, func() bool { return slices.Equal([]string{day}, store.HeldDays()) }, 5*time.Second, time.Millisecond)
+		assert.Never(t, func() bool { return len(store.HeldDays()) > 1 }, 50*time.Millisecond, time.Millisecond)
+		store.Release(day)
 	}
 	for _, d := range warmedHeldDays() {
-		store.release(d)
+		store.Release(d)
 	}
 	select {
 	case err := <-done:
@@ -381,7 +382,7 @@ func TestServiceReporter_WarmTakesOneSlot(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "warm did not finish")
 	}
-	assert.Equal(t, 1, store.mostHeld)
+	assert.Equal(t, 1, store.MostHeld)
 }
 
 // warmedHeldDays are the days the held reporter, whose service date is 1
@@ -396,9 +397,9 @@ func warmedHeldDays() []string {
 
 func TestReportWarmer_StopCancelsTheDayUnderWay(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
-	store := newHeldReportStore(ix)
+	store := reportertest.NewHeldStore(ix)
 	w := startReportWarmer(newHeldReporter(store, ix), time.Hour)
-	require.Eventually(t, func() bool { return len(store.heldDays()) == 1 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(store.HeldDays()) == 1 }, 5*time.Second, time.Millisecond)
 
 	stopped := make(chan struct{})
 	go func() {
@@ -410,8 +411,8 @@ func TestReportWarmer_StopCancelsTheDayUnderWay(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "Stop waited for the day under way")
 	}
-	assert.Eventually(t, func() bool { return len(store.heldDays()) == 0 }, 5*time.Second, time.Millisecond, "its read was cancelled")
-	assert.Len(t, store.readDays(), 1, "and no day was started after")
+	assert.Eventually(t, func() bool { return len(store.HeldDays()) == 0 }, 5*time.Second, time.Millisecond, "its read was cancelled")
+	assert.Len(t, store.ReadDays(), 1, "and no day was started after")
 	w.Stop()
 }
 
@@ -430,9 +431,9 @@ func TestReportWarmer_WarmsAgainAfterAReload(t *testing.T) {
 	t.Cleanup(w.Stop)
 	require.Eventually(t, func() bool { return len(keptDates(store)) == 55 }, 5*time.Second, time.Millisecond)
 
-	store.mu.Lock()
-	delete(store.days, "2026-08-20")
-	store.mu.Unlock()
+	store.Mu.Lock()
+	delete(store.Days, "2026-08-20")
+	store.Mu.Unlock()
 	assert.Never(t, func() bool { return len(keptDates(store)) == 55 }, 100*time.Millisecond, time.Millisecond,
 		"the same schedule and day: nothing to warm")
 
@@ -467,7 +468,7 @@ func TestServiceReporter_WarmStopsAtTheRetentionCutoff(t *testing.T) {
 	require.NoError(t, r.warm(context.Background()))
 	waitForSaves(r)
 	assert.Equal(t, daysFrom("2026-08-16", "2026-09-02"), keptDates(store))
-	assert.Equal(t, 18, store.reads, "no day before the cutoff is asked for")
+	assert.Equal(t, 18, store.Reads, "no day before the cutoff is asked for")
 }
 
 // A day whose totals fail to save leaves the pass incomplete, and the next
@@ -476,20 +477,20 @@ func TestServiceReporter_WarmStopsAtTheRetentionCutoff(t *testing.T) {
 func TestServiceReporter_WarmKeepsADayItFailedToSave(t *testing.T) {
 	captureReportLogs(t)
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
-	store.saveFails = map[string]error{"2026-07-15": errors.New("database down")}
+	store.SaveFails = map[string]error{"2026-07-15": errors.New("database down")}
 
 	err := r.warm(context.Background())
 	require.ErrorContains(t, err, "2026-07-15: database down")
 	assert.NotContains(t, keptDates(store), "2026-07-15")
 	assert.Len(t, keptDates(store), 54, "the other days are kept")
-	reads := store.reads
+	reads := store.Reads
 
-	store.mu.Lock()
-	store.saveFails = nil
-	store.mu.Unlock()
+	store.Mu.Lock()
+	store.SaveFails = nil
+	store.Mu.Unlock()
 	require.NoError(t, r.warm(context.Background()))
 	assert.Equal(t, warmedDays(), keptDates(store))
-	assert.Equal(t, reads, store.reads, "kept from memory, not worked out again")
+	assert.Equal(t, reads, store.Reads, "kept from memory, not worked out again")
 }
 
 // A day that fails to work out does not stop the older days behind it.
@@ -499,7 +500,7 @@ func TestServiceReporter_WarmGoesOnPastADayThatFails(t *testing.T) {
 	// The trips read for 21 August start from the day before's start.
 	from, err := rider.ServiceDayStart("20260820", ix.Timezone())
 	require.NoError(t, err)
-	store.readFails = map[time.Time]error{from: errors.New("statement timeout")}
+	store.ReadFails = map[time.Time]error{from: errors.New("statement timeout")}
 
 	err = r.warm(context.Background())
 	require.ErrorContains(t, err, "2026-08-21: statement timeout")
@@ -515,14 +516,14 @@ func TestServiceReporter_WarmGoesOnPastADayThatFails(t *testing.T) {
 func TestReportWarmer_TriesAnIncompletePassAgain(t *testing.T) {
 	captureReportLogs(t)
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
-	store.saveFails = map[string]error{"2026-07-15": errors.New("database down")}
+	store.SaveFails = map[string]error{"2026-07-15": errors.New("database down")}
 	w := startReportWarmer(r, 5*time.Millisecond)
 	t.Cleanup(w.Stop)
 	require.Eventually(t, func() bool { return len(keptDates(store)) == 54 }, 5*time.Second, time.Millisecond)
 
-	store.mu.Lock()
-	store.saveFails = nil
-	store.mu.Unlock()
+	store.Mu.Lock()
+	store.SaveFails = nil
+	store.Mu.Unlock()
 	require.Eventually(t, func() bool { return slices.Contains(keptDates(store), "2026-07-15") }, 5*time.Second, time.Millisecond)
 }
 

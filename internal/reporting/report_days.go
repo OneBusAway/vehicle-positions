@@ -45,6 +45,16 @@ type DayTotals struct {
 	GapRatios []GapRatioCount `json:"gap_ratios"`
 }
 
+// StoredServiceDay is one row of service_day_totals: a day's totals and the
+// on-time window they were judged by.
+type StoredServiceDay struct {
+	// Date is the service date, midnight UTC.
+	Date        time.Time
+	OnTimeEarly time.Duration
+	OnTimeLate  time.Duration
+	Totals      DayTotals
+}
+
 // RouteDayTotals is one route with service on the day, in the schedule's
 // order, named as the day's report named it.
 type RouteDayTotals struct {

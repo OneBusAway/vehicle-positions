@@ -24,6 +24,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -56,7 +57,7 @@ func newTestAdminUI(t *testing.T) *adminUI {
 	t.Helper()
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	reports := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return nil }, testReportSettings)
+	reports := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	ui, err := newAdminUI(&noopStore{}, tracker, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
 	require.NoError(t, err)
 	t.Cleanup(ui.loginLimiter.Stop)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -105,10 +106,10 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	trips, trails = renumbered(trips, trails, storeReportDay(t, store, trips, trails))
 
-	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
+	memory := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	want, err := memory.report(ctx, "2026-09-02")
 	require.NoError(t, err)
-	fromStore := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	fromStore := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	got, err := fromStore.report(ctx, "2026-09-02")
 	require.NoError(t, err)
 
@@ -121,7 +122,7 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 	kept, err := store.ListServiceDays(ctx, reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	require.Len(t, kept, 1)
-	assert.Equal(t, reporting.NewDayTotals(want, testReportSettings), kept[0].Totals)
+	assert.Equal(t, reporting.NewDayTotals(want, reportertest.Settings), kept[0].Totals)
 }
 
 // TestServiceReporter_ReadsTheHeadwayGapsFromTheStore: route 5's gaps are
@@ -139,21 +140,21 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
 	trips, trails = renumbered(trips, trails, storeReportDay(t, store, trips, trails))
 
-	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
+	memory := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	want, err := memory.report(ctx, "2026-09-02")
 	require.NoError(t, err)
-	fromStore := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	fromStore := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	got, err := fromStore.report(ctx, "2026-09-02")
 	require.NoError(t, err)
 
-	assert.Contains(t, routeGapsJSON(t, reportRoute(t, got, "R5")), `"gaps_judged":13`)
+	assert.Contains(t, reportertest.RouteGapsJSON(t, reportertest.Route(t, got, "R5")), `"gaps_judged":13`)
 	assertSameReport(t, want, got)
 
 	fromStore.saving.Wait()
 	kept, err := store.ListServiceDays(ctx, reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	require.Len(t, kept, 1)
-	assert.Equal(t, reporting.NewDayTotals(want, testReportSettings), kept[0].Totals)
+	assert.Equal(t, reporting.NewDayTotals(want, reportertest.Settings), kept[0].Totals)
 	encoded, err := json.Marshal(kept[0].Totals)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"gap_ratios":[{"tenth":2,"gaps":5}`)

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -190,7 +191,7 @@ func newHeadwayOnlyReporter(t *testing.T) *serviceReporter {
 	ix := reportingtest.GapFixtureIndex(t)
 	runs := slices.DeleteFunc(slices.Clone(reportingtest.GapDayRuns), func(run reportingtest.GapRun) bool { return run.TripID == "GX" })
 	trips, trails := reportingtest.GapTrips(t, ix, 200, runs)
-	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r
 }
@@ -229,10 +230,10 @@ func keptDayReporter(t *testing.T, day reporting.DayTotals) *serviceReporter {
 	date, err := time.Parse(reporting.ReportDateLayout, day.Date)
 	require.NoError(t, err)
 	day.Version = reporting.DayTotalsVersion
-	store := &fakeReportStore{days: map[string]storedServiceDay{day.Date: {
-		Date: date, OnTimeEarly: testReportSettings.OnTimeEarly, OnTimeLate: testReportSettings.OnTimeLate, Totals: day,
+	store := &reportertest.Store{Days: map[string]reporting.StoredServiceDay{day.Date: {
+		Date: date, OnTimeEarly: reportertest.Settings.OnTimeEarly, OnTimeLate: reportertest.Settings.OnTimeLate, Totals: day,
 	}}}
-	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r
 }
@@ -479,16 +480,16 @@ func TestReportsPage_GapsFromTheStore(t *testing.T) {
 	index := func() *rider.Index { return ix }
 	clock := func() time.Time { return reportingtest.ReportFixtureNow }
 
-	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, index, testReportSettings)
+	memory := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, index, reportertest.Settings)
 	memory.SetClock(clock)
 	want, _ := reportsView(t, memory, "date=2026-09-02")
 
-	first := newServiceReporter(store, index, testReportSettings)
+	first := newServiceReporter(store, index, reportertest.Settings)
 	first.SetClock(clock)
 	reportsView(t, first, "date=2026-09-02")
 	clearTripTestData(t, store)
 
-	kept := newServiceReporter(store, index, testReportSettings)
+	kept := newServiceReporter(store, index, reportertest.Settings)
 	kept.SetClock(clock)
 	got, _ := reportsView(t, kept, "date=2026-09-02")
 

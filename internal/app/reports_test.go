@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -150,11 +151,11 @@ func TestServiceReporter_KeepsTheRunsOfOneTripApart(t *testing.T) {
 	}
 	first, firstTrail := run(1, []reportingtest.ReportLeg{{At: reportingtest.HMS(7, 57, 0), Along: 0}, {At: reportingtest.HMS(8, 0, 0), Along: 0}, {At: reportingtest.HMS(8, 1, 20), Along: 400}})
 	second, secondTrail := run(2, []reportingtest.ReportLeg{{At: reportingtest.HMS(8, 1, 30), Along: 600}, {At: reportingtest.HMS(8, 2, 50), Along: t1.Shape.Length}, {At: reportingtest.HMS(8, 5, 0), Along: t1.Shape.Length}})
-	store := &fakeReportStore{
-		trips:  []model.TripSummary{first, second},
-		trails: map[int64][]model.LocationPoint{1: firstTrail, 2: secondTrail},
+	store := &reportertest.Store{
+		Trips:  []model.TripSummary{first, second},
+		Trails: map[int64][]model.LocationPoint{1: firstTrail, 2: secondTrail},
 	}
-	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
+	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	rep, err := r.report(context.Background(), "2026-09-02")
@@ -205,16 +206,16 @@ func TestServiceReporter_Errors(t *testing.T) {
 		assert.NoError(t, err, edge)
 	}
 
-	store.err = errors.New("database down")
+	store.Err = errors.New("database down")
 	_, err := r.report(context.Background(), "2026-09-02")
-	assert.ErrorIs(t, err, store.err)
+	assert.ErrorIs(t, err, store.Err)
 
-	store.err = nil
-	store.trailErr = errors.New("trails timed out")
+	store.Err = nil
+	store.TrailErr = errors.New("trails timed out")
 	_, err = r.report(context.Background(), "2026-09-02")
-	assert.ErrorIs(t, err, store.trailErr)
+	assert.ErrorIs(t, err, store.TrailErr)
 
-	noSchedule := newServiceReporter(store, func() *rider.Index { return nil }, testReportSettings)
+	noSchedule := newServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings)
 	_, err = noSchedule.report(context.Background(), "2026-09-02")
 	assert.ErrorIs(t, err, errNoSchedule)
 }
@@ -227,7 +228,7 @@ func TestServiceReporter_KeepsPastDays(t *testing.T) {
 	second, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	assert.Same(t, first, second)
-	assert.Equal(t, 1, store.reads)
+	assert.Equal(t, 1, store.Reads)
 }
 
 // TestServiceReporter_APanicWorkingOutADayIsAnError: a day is worked out on a
@@ -237,9 +238,9 @@ func TestServiceReporter_KeepsPastDays(t *testing.T) {
 func TestServiceReporter_APanicWorkingOutADayIsAnError(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	logs := captureLogs(t)
-	store.mu.Lock()
-	store.onRead = func() { panic("boom") }
-	store.mu.Unlock()
+	store.Mu.Lock()
+	store.OnRead = func() { panic("boom") }
+	store.Mu.Unlock()
 
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.Error(t, err)
@@ -259,8 +260,8 @@ func TestServiceReporter_ReadsTheTrailsInOneRead(t *testing.T) {
 
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
-	assert.Equal(t, 1, store.trailReads)
-	assert.ElementsMatch(t, []int64{1, 2, 3, 4, 5, 6, 7}, store.trailIDs)
+	assert.Equal(t, 1, store.TrailReads)
+	assert.ElementsMatch(t, []int64{1, 2, 3, 4, 5, 6, 7}, store.TrailIDs)
 }
 
 // TestServiceReporter_ReadsNoTrailsForADayWithoutRuns: a day on which no
@@ -270,8 +271,8 @@ func TestServiceReporter_ReadsNoTrailsForADayWithoutRuns(t *testing.T) {
 
 	_, err := r.report(context.Background(), "2026-09-01")
 	require.NoError(t, err)
-	assert.Equal(t, 1, store.reads, "the day's trips are still read")
-	assert.Zero(t, store.trailReads)
+	assert.Equal(t, 1, store.Reads, "the day's trips are still read")
+	assert.Zero(t, store.TrailReads)
 }
 
 func TestServiceReporter_WorksOutTodayEveryTime(t *testing.T) {
@@ -291,7 +292,7 @@ func TestServiceReporter_WorksOutTodayEveryTime(t *testing.T) {
 				_, err := r.report(context.Background(), "2026-09-02")
 				require.NoError(t, err)
 			}
-			assert.Equal(t, 2, store.reads)
+			assert.Equal(t, 2, store.Reads)
 		})
 	}
 }
@@ -316,7 +317,7 @@ func TestServiceReporter_Settled(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newServiceReporter(&fakeReportStore{}, func() *rider.Index { return ix }, testReportSettings)
+			r := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return ix }, reportertest.Settings)
 			r.SetClock(func() time.Time { return tc.now })
 			assert.Equal(t, tc.want, r.settled(ix, "20260902", tc.rep))
 		})
@@ -333,7 +334,7 @@ func TestServiceReporter_RefreshedScheduleWorksDaysOutAgain(t *testing.T) {
 	r.index = func() *rider.Index { return second }
 	_, err = r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
-	assert.Equal(t, 2, store.reads)
+	assert.Equal(t, 2, store.Reads)
 }
 
 func TestServiceReporter_RefreshedScheduleDropsTheOldReports(t *testing.T) {
@@ -366,19 +367,19 @@ func TestServiceReporter_DoesNotKeepAReportForAReplacedSchedule(t *testing.T) {
 	second := reportingtest.RefreshedReportFixtureIndex(t)
 	// While the first request is reading its trips, the schedule is
 	// refreshed and another day is asked for against the new one.
-	store.onRead = func() {
+	store.OnRead = func() {
 		r.index = func() *rider.Index { return second }
 		_, err := r.report(context.Background(), "2026-09-01")
 		require.NoError(t, err)
 	}
 	stale, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
-	require.Equal(t, 2, store.reads)
+	require.Equal(t, 2, store.Reads)
 
 	fresh, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
 	assert.NotSame(t, stale, fresh, "a report worked out against the replaced schedule was kept")
-	assert.Equal(t, 3, store.reads)
+	assert.Equal(t, 3, store.Reads)
 	assert.Equal(t, loadOf(second), r.schedule)
 }
 
@@ -389,7 +390,7 @@ func TestServiceReporter_DoesNotKeepAReportForAReplacedSchedule(t *testing.T) {
 func TestServiceReporter_LetsAReplacedScheduleGo(t *testing.T) {
 	current := reportingtest.ReportFixtureIndex(t)
 	trips, trails := reportingtest.ReportFixtureTrips(t, current)
-	r := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return current }, testReportSettings)
+	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return current }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	_, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
@@ -427,7 +428,7 @@ func TestServiceReporter_TheLoadNamesTheSchedule(t *testing.T) {
 			r.index = func() *rider.Index { return next }
 			_, err = r.report(context.Background(), "2026-09-02")
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantReads, store.reads)
+			assert.Equal(t, tc.wantReads, store.Reads)
 		})
 	}
 }
@@ -442,14 +443,14 @@ func TestServiceReporter_CacheIsBounded(t *testing.T) {
 		_, err := r.report(context.Background(), day(i))
 		require.NoError(t, err)
 	}
-	require.Equal(t, reportCacheSize+1, store.reads)
+	require.Equal(t, reportCacheSize+1, store.Reads)
 	assert.Len(t, r.cache, reportCacheSize)
 
 	// The newest day is still kept; the oldest was dropped for it.
 	_, err := r.report(context.Background(), day(reportCacheSize))
 	require.NoError(t, err)
-	assert.Equal(t, reportCacheSize+1, store.reads)
+	assert.Equal(t, reportCacheSize+1, store.Reads)
 	_, err = r.report(context.Background(), day(0))
 	require.NoError(t, err)
-	assert.Equal(t, reportCacheSize+2, store.reads)
+	assert.Equal(t, reportCacheSize+2, store.Reads)
 }

@@ -325,7 +325,7 @@ func (r *serviceReporter) keepDay(day time.Time, rep *reporting.ServiceReport) e
 func (r *serviceReporter) saveDay(day time.Time, rep *reporting.ServiceReport) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reportSaveTimeout)
 	defer cancel()
-	err := r.store.SaveServiceDay(ctx, storedServiceDay{
+	err := r.store.SaveServiceDay(ctx, reporting.StoredServiceDay{
 		Date: day, OnTimeEarly: r.settings.OnTimeEarly, OnTimeLate: r.settings.OnTimeLate,
 		Totals: reporting.NewDayTotals(rep, r.settings),
 	})
