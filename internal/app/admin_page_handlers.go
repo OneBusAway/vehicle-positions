@@ -125,12 +125,40 @@ type adminUI struct {
 	mapFile mapFile
 }
 
+// siteStore is what the admin site reads and writes: each of adminUI's
+// dependencies that the database supplies. The server's store implements it.
+type siteStore interface {
+	auth.UserFetcher
+	audit.SignInRecorder
+	auth.FailedSignInNoter
+	alerting.ClearedAlertLister
+	store.AlertsRaisedLister
+	adminStatsStore
+	api.ActiveTripLister
+	model.TripLister
+	store.TripByIDEnder
+	api.TripTrailStore
+	store.VehicleManager
+	store.VehiclePager
+	store.UserPager
+	vehicleEditor
+	store.VehicleCreator
+	userManager
+	assignmentManager
+	store.CSVImporter
+	apiKeyPageStore
+	audit.AuditLogLister
+	store.RideLister
+	store.RideDayCounter
+	store.TokenChecker
+	store.TokenRevoker
+}
+
 // newAdminUI loads the embedded templates and wires the admin UI's
 // dependencies. It returns an error rather than panicking so callers can log
 // it with context and exit cleanly. store supplies the user, stats, active
-// trips, and vehicle dependencies (it implements appStore, a superset of all
-// of them).
-func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *auth.LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
+// trips, and vehicle dependencies.
+func newAdminUI(store siteStore, tracker *tracking.Tracker, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *auth.LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
 	static, err := embeddedStatic()
 	if err != nil {
 		return nil, err
@@ -176,6 +204,17 @@ func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alerting.Aler
 		cfg:            cfg,
 	}, nil
 }
+
+// SetRider gives the Rider mode page the rider service to read. newAdminUI
+// starts from api.RiderOff, which main keeps when rider mode is off.
+func (ui *adminUI) SetRider(rider riderPageSource) { ui.rider = rider }
+
+// SetMapFile gives the two map pages the agency's map file to draw.
+func (ui *adminUI) SetMapFile(f mapFile) { ui.mapFile = f }
+
+// Static serves the site's static files below /static/, which main mounts
+// beside the pages that name them.
+func (ui *adminUI) Static() http.Handler { return http.StripPrefix(staticPrefix, ui.static) }
 
 // registerAdminUI registers the admin routes on mux. It does not mount
 // static assets — that's the caller's responsibility (main's handler

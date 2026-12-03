@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -33,9 +34,10 @@ func TestAdminLogin_EmailInAnotherCase(t *testing.T) {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ui, err := newAdminUI(serverStore{store, &noopStore{}}, tracker, alerting.NewAlertWatcher(store, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), authtest.TestSecret, auth.NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
+	limiter := auth.NewLoginRateLimiter()
+	t.Cleanup(limiter.Stop)
+	ui, err := newAdminUI(databaseStore{store}, tracker, alerting.NewAlertWatcher(store, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), authtest.TestSecret, limiter, adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
 	require.NoError(t, err)
-	t.Cleanup(ui.loginLimiter.Stop)
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 
@@ -48,3 +50,9 @@ func TestAdminLogin_EmailInAnotherCase(t *testing.T) {
 	assert.Equal(t, "/admin/dashboard", w.Header().Get("Location"))
 	assert.True(t, strings.Contains(w.Header().Get("Set-Cookie"), auth.SessionCookieName+"="), "signed in")
 }
+
+// databaseStore is the database as the admin site uses it, with failed
+// sign-ins noted nowhere.
+type databaseStore struct{ *store.Store }
+
+func (databaseStore) NoteFailedSignIn(*model.User, string, string) {}

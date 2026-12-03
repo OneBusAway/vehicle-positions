@@ -661,7 +661,7 @@ func (f *fakeVehicleStore) CreateVehicle(_ context.Context, id, label, agencyTag
 }
 
 // wireFakeVehicleStore points every vehicle-related adminUI field at the
-// same fake, mirroring how newAdminUI wires them all from a single appStore.
+// same fake, mirroring how newAdminUI wires them all from a single siteStore.
 func wireFakeVehicleStore(ui *adminUI, f *fakeVehicleStore) {
 	ui.vehicles = f
 	ui.vehiclePager = f
@@ -1175,7 +1175,7 @@ func (f *fakeAssignmentStore) ListAssignmentsByUser(_ context.Context, userID in
 
 // wireFakeUserStore points the adminUI's user-management and assignment
 // fields at the given fakes, mirroring how newAdminUI wires them from a
-// single appStore.
+// single siteStore.
 func wireFakeUserStore(ui *adminUI, u *fakeUserStore, a *fakeAssignmentStore) {
 	ui.userManager = u
 	ui.userPager = u
