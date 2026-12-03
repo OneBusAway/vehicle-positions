@@ -234,12 +234,12 @@ func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Veh
 		// newAdminUI starts from api.RiderOff; a nil *api.RiderService must not take
 		// its place, or the Rider mode page gets a nil pointer in an interface.
 		if riderSvc != nil {
-			ui.rider = riderSvc
+			ui.SetRider(riderSvc)
 		}
 		if appConfig != nil {
-			ui.mapFile = newMapFile(appConfig.MapPMTilesURL)
+			ui.SetMapFile(newMapFile(appConfig.MapPMTilesURL))
 		}
-		mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+		mux.Handle("GET /static/", ui.Static())
 		registerAdminUI(mux, ui)
 	}
 
