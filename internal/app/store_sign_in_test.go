@@ -154,9 +154,9 @@ func TestSignIn_TokenCountsAsIssuedAtTheSignIn(t *testing.T) {
 	issuedAt := func(t *testing.T, token string) time.Time {
 		claims, err := parseSessionToken(token, testSecret)
 		require.NoError(t, err)
-		issued, ok := tokenIssuedAt(claims)
-		require.True(t, ok)
-		return issued
+		micros, ok := claims["iat_us"].(float64)
+		require.True(t, ok, "the token says when it was issued, to the microsecond")
+		return time.UnixMicro(int64(micros))
 	}
 
 	t.Run("API", func(t *testing.T) {

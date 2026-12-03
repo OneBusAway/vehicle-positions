@@ -3,11 +3,13 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -136,4 +138,28 @@ func handleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter
 func writeWrongCurrentPassword(w http.ResponseWriter, userID int64, ip string) {
 	slog.Warn("change password: wrong current password", "sub", userID, "ip", ip)
 	httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "current password is wrong"})
+}
+
+// minPasswordLength is the minimum number of characters in a password, and
+// maxPasswordBytes is bcrypt's input limit: bcrypt.GenerateFromPassword
+// rejects anything longer. Both are enforced everywhere passwords are set —
+// the users API, the admin UI forms, and the bootstrap admin path — via
+// validatePassword. The maximum has to be checked here, before any write:
+// handleUpdateUser saves the profile before it hashes the new password, so a
+// password bcrypt rejects later would leave the profile changed and the
+// password not.
+const (
+	minPasswordLength = 8
+	maxPasswordBytes  = 72
+)
+
+// validatePassword enforces the shared password-length policy.
+func validatePassword(password string) error {
+	if utf8.RuneCountInString(password) < minPasswordLength {
+		return fmt.Errorf("password must be at least %d characters", minPasswordLength)
+	}
+	if len(password) > maxPasswordBytes {
+		return fmt.Errorf("password must be at most %d bytes", maxPasswordBytes)
+	}
+	return nil
 }

@@ -653,7 +653,7 @@ func TestFeedRoute_Wiring(t *testing.T) {
 				}
 				req := httptest.NewRequest(http.MethodGet, url, nil)
 				if tc.apiKey != "" {
-					req.Header.Set(apiKeyHeader, tc.apiKey)
+					req.Header.Set("X-API-Key", tc.apiKey)
 				}
 				w := httptest.NewRecorder()
 				mux.ServeHTTP(w, req)
@@ -732,7 +732,7 @@ func TestRefreshRoute_Wiring(t *testing.T) {
 
 	var resp map[string]string
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	assert.Equal(t, invalidRefreshTokenMessage, resp["error"],
+	assert.Equal(t, "invalid or expired refresh token", resp["error"],
 		"the route must reach handleRefreshToken rather than being gated by requireAuth")
 }
 
@@ -769,7 +769,7 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 		req := httptest.NewRequest(method, path, strings.NewReader(`{}`))
 		req.Header.Set("Content-Type", "application/json")
 		if apiKey != "" {
-			req.Header.Set(apiKeyHeader, apiKey)
+			req.Header.Set("X-API-Key", apiKey)
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)

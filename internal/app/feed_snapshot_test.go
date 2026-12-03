@@ -31,6 +31,9 @@ const (
 	feedSnapshotCount = 4
 	// feedSnapshotSpeed is how fast every simulated vehicle moves, in m/s.
 	feedSnapshotSpeed = 10.0
+	// feedSnapshotEvery is how far apart the rounds are: the test's limiter
+	// allows a driver one report in that long, as the server's does.
+	feedSnapshotEvery = 5 * time.Second
 )
 
 // TestWriteFeedSnapshots writes both GTFS-RT feeds to FEED_SNAPSHOT_DIR once
@@ -38,7 +41,7 @@ const (
 // against the GTFS feed it writes beside them, gtfs.zip
 // (.github/workflows/gtfs-rt-validator.yml, and docs/development.md for a
 // local run). It is skipped unless FEED_SNAPSHOT_DIR is set, because the
-// rounds are rateInterval apart.
+// rounds are feedSnapshotEvery apart.
 //
 // gtfs.zip is internal/rider/testdata/fixture.zip with TB added, timed around now
 // (nowFixture), which bus-101 drives. The fixture's own trips would have it
@@ -77,7 +80,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	limiter := NewVehicleRateLimiter()
+	limiter := NewKeyedRateLimiter(feedSnapshotEvery, 2, false)
 	t.Cleanup(limiter.Stop)
 
 	// The schedule window is a full day either way, as in the rider smoke
@@ -123,7 +126,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		require.Equal(t, http.StatusCreated, resp.StatusCode, "%s: %s", report.VehicleID, respBody)
 	}
 
-	step := feedSnapshotSpeed * rateInterval.Seconds()
+	step := feedSnapshotSpeed * feedSnapshotEvery.Seconds()
 	riderPoint := func(along float64, at time.Time) rider.Point {
 		return rider.Point{Pos: t1.Shape.PointAt(along), Accuracy: 5, Speed: feedSnapshotSpeed, Bearing: t1.Shape.BearingAt(along), Timestamp: at}
 	}
@@ -134,9 +137,9 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	for round := range feedSnapshotCount {
 		if round > 0 {
 			// Real time has to pass: the limiter allows a driver one report
-			// per rateInterval, and two snapshots that differ within the same
+			// per feedSnapshotEvery, and two snapshots that differ within the same
 			// second share a header timestamp, which is E017.
-			time.Sleep(rateInterval)
+			time.Sleep(feedSnapshotEvery)
 		}
 		now := time.Now()
 		along := float64(round) * step
@@ -166,7 +169,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		var points []rider.Point
 		if round == 0 {
 			for i := range riderLead {
-				points = append(points, riderPoint(float64(i)*step, now.Add(-time.Duration(riderLead-i)*rateInterval)))
+				points = append(points, riderPoint(float64(i)*step, now.Add(-time.Duration(riderLead-i)*feedSnapshotEvery)))
 			}
 		}
 		points = append(points, riderPoint(float64(riderLead)*step+along, now))

@@ -202,16 +202,12 @@ func (f *fakeTrusted) clear(k rider.TripKey) {
 	f.mu.Unlock()
 }
 
-// newPermissiveRegistrationLimiter returns a registration limiter whose limit
-// never trips, so tests that are not about rate limiting never hit one. It has
-// no cleanup goroutine: nothing accumulates in a limit that never rejects.
-func newPermissiveRegistrationLimiter() *RegistrationRateLimiter {
-	return &RegistrationRateLimiter{
-		byIP:  make(map[string]*loginWindowEntry),
-		limit: 1 << 30,
-		stop:  make(chan struct{}),
-	}
-}
+// permissiveRegistrationLimiter refuses no registration, so tests that are
+// not about rate limiting never hit the limit.
+type permissiveRegistrationLimiter struct{}
+
+func (permissiveRegistrationLimiter) Allow(string) bool { return true }
+func (permissiveRegistrationLimiter) Stop()             {}
 
 // riderTestEnv wires a riderService against the fixture GTFS, a fake store,
 // and a fake trusted feed, with a controllable clock.
@@ -236,7 +232,7 @@ func newRiderTestEnv(t *testing.T) *riderTestEnv {
 	// rate-limit tests install strict ones explicitly.
 	env.svc.regLimiter.Stop()
 	env.svc.batchLimiter.Stop()
-	env.svc.regLimiter = newPermissiveRegistrationLimiter()
+	env.svc.regLimiter = permissiveRegistrationLimiter{}
 	env.svc.batchLimiter = NewKeyedRateLimiter(time.Millisecond, 1_000, true)
 	env.svc.rideLimiter.Stop()
 	env.svc.rideLimiter = NewKeyedRateLimiter(time.Millisecond, 1_000, true)
@@ -345,7 +341,9 @@ func TestRiderRegister(t *testing.T) {
 func TestRiderRegister_RateLimited(t *testing.T) {
 	env := newRiderTestEnv(t)
 	env.svc.regLimiter = NewRegistrationRateLimiter()
-	for i := 0; i < registrationIPLimit; i++ {
+	// Five registrations from one address fit in a window; the limiter's own
+	// test pins the number.
+	for i := 0; i < 5; i++ {
 		env.register(t)
 	}
 	w := env.do(t, "POST", "/api/v1/rider/register", "", map[string]any{"installation_id": uuid.NewString(), "platform": "ios"})

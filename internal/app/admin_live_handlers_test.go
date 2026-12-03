@@ -700,7 +700,7 @@ func TestHandleAdminEndTrip_InvalidID(t *testing.T) {
 			handleAdminEndTrip(fake, newTestTracker(t)).ServeHTTP(w, adminEndTripRequest(id))
 
 			assert.Equal(t, http.StatusNotFound, w.Code)
-			assert.Equal(t, "trip not found", errorBody(t, w))
+			assert.Equal(t, "trip not found", decodeError(t, w))
 			assert.Zero(t, fake.calls, "the store must not be asked to end trip %q", id)
 		})
 	}
@@ -712,7 +712,7 @@ func TestHandleAdminEndTrip_NoSuchTrip(t *testing.T) {
 	handleAdminEndTrip(fake, newTestTracker(t)).ServeHTTP(w, adminEndTripRequest("999"))
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
-	assert.Equal(t, "trip not found", errorBody(t, w))
+	assert.Equal(t, "trip not found", decodeError(t, w))
 }
 
 // TestHandleAdminEndTrip_AlreadyEnded verifies an ended trip is a 409, not a
@@ -723,7 +723,7 @@ func TestHandleAdminEndTrip_AlreadyEnded(t *testing.T) {
 	handleAdminEndTrip(fake, newTestTracker(t)).ServeHTTP(w, adminEndTripRequest("5"))
 
 	assert.Equal(t, http.StatusConflict, w.Code)
-	assert.Equal(t, "trip is not active", errorBody(t, w))
+	assert.Equal(t, "trip is not active", decodeError(t, w))
 }
 
 // TestHandleAdminEndTrip_StoreError verifies a store failure is a 500 that
@@ -735,7 +735,7 @@ func TestHandleAdminEndTrip_StoreError(t *testing.T) {
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.NotContains(t, w.Body.String(), "connection refused")
-	assert.Equal(t, "internal server error", errorBody(t, w))
+	assert.Equal(t, "internal server error", decodeError(t, w))
 }
 
 // TestHandleAdminEndTrip_RemovesFromFeed verifies the ended trip's vehicle

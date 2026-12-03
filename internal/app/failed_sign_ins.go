@@ -115,6 +115,11 @@ func (r *failedSignInRecorder) NoteFailedSignIn(user *model.User, ip, via string
 	}
 }
 
+// Pending is how many failures wait for the worker to take them. The server
+// never calls it. It lets a test wait until the recorder has dealt with
+// everything noted so far.
+func (r *failedSignInRecorder) Pending() int { return len(r.queue) }
+
 // Stop writes what is queued and counted and waits for the worker to exit,
 // for failedSignInFlushTimeout at most: writes still going then are cancelled
 // and what is left is lost. Safe to call more than once.

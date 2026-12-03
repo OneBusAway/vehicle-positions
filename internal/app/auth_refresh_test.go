@@ -589,8 +589,10 @@ func TestRefresh_DoesNotSpendLoginBudget(t *testing.T) {
 	defer refreshLimiter.Stop()
 	mux := newMux(store, nil, nil, testSecret, testTTLs, time.Time{}, loginLimiter, refreshLimiter, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
+	// Sixty refreshes from one address fit in the limiter's window, so the
+	// one after them is refused.
 	var w *httptest.ResponseRecorder
-	for range refreshIPLimit + 1 {
+	for range 60 + 1 {
 		w = postRefresh(mux.ServeHTTP, "unknown-token")
 	}
 	require.Equal(t, http.StatusTooManyRequests, w.Code, "the refresh budget must be spent before login is tried")
@@ -758,7 +760,7 @@ func TestLoginRefreshLogoutFlow(t *testing.T) {
 	refreshTokens.user = &store.UserResponse{ID: 11, Email: "driver@test.com", Role: "driver", Active: true}
 	revocations := newFakeRevocations()
 
-	login := handleLogin(users, refreshTokens, &noopStore{}, testSecret, testTTLs, nil, false)
+	login := handleLogin(users, refreshTokens, noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(login, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
 	issued := decodeTokens(t, w)

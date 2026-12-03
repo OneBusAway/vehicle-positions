@@ -33,6 +33,12 @@ type mockUserStore struct {
 
 var testSecret = []byte("super-secret-test-key-32-bytes!!")
 
+// noFailedSignIns notes no failed sign-in, for the tests that are not about
+// the audit log's record of them.
+type noFailedSignIns struct{}
+
+func (noFailedSignIns) NoteFailedSignIn(*model.User, string, string) {}
+
 func (m *mockUserStore) GetUserByEmail(ctx context.Context, email string) (*model.User, error) {
 	if m.err != nil {
 		return nil, m.err
@@ -68,7 +74,7 @@ func TestHandleLogin_Success(t *testing.T) {
 		Active:       true,
 	}}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "password")
 
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -94,7 +100,7 @@ func loginTestUser() *mockUserStore {
 // PR that departs from #62: the response gained access_token but kept token.
 // If these two ever stop agreeing, clients reading either field are broken.
 func TestHandleLogin_ReturnsBothTokenAndAccessToken(t *testing.T) {
-	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "password")
 
 	require.Equal(t, http.StatusOK, w.Code)
@@ -114,7 +120,7 @@ func TestHandleLogin_ReturnsBothTokenAndAccessToken(t *testing.T) {
 // because the struct is exactly what a refactor dropping the field would
 // change.
 func TestLoginResponse_BackwardCompatibleJSON(t *testing.T) {
-	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -132,7 +138,7 @@ func TestLoginResponse_BackwardCompatibleJSON(t *testing.T) {
 
 func TestHandleLogin_ReturnsRefreshToken(t *testing.T) {
 	refreshTokens := newFakeRefreshTokens()
-	handler := handleLogin(loginTestUser(), refreshTokens, &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), refreshTokens, noFailedSignIns{}, testSecret, testTTLs, nil, false)
 
 	w := postLogin(handler, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
@@ -158,7 +164,7 @@ func TestHandleLogin_ReturnsRefreshToken(t *testing.T) {
 func TestHandleLogin_RefreshTokenStoreError(t *testing.T) {
 	refreshTokens := newFakeRefreshTokens()
 	refreshTokens.createErr = errors.New("database unavailable")
-	handler := handleLogin(loginTestUser(), refreshTokens, &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(loginTestUser(), refreshTokens, noFailedSignIns{}, testSecret, testTTLs, nil, false)
 
 	w := postLogin(handler, "driver@test.com", "password")
 
@@ -175,7 +181,7 @@ func TestHandleLogin_WrongPassword(t *testing.T) {
 		Active:       true,
 	}}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "driver@test.com", "wrongpassword")
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
@@ -197,7 +203,7 @@ func TestHandleLogin_DeactivatedUser(t *testing.T) {
 		Active:       false,
 	}}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "gone@test.com", "password123")
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
@@ -211,7 +217,7 @@ func TestHandleLogin_DeactivatedUser(t *testing.T) {
 func TestHandleLogin_UserNotFound(t *testing.T) {
 	store := &mockUserStore{err: store.ErrUserNotFound}
 
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "nobody@test.com", "password")
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
@@ -219,7 +225,7 @@ func TestHandleLogin_UserNotFound(t *testing.T) {
 
 func TestHandleLogin_MissingFields(t *testing.T) {
 	store := &mockUserStore{}
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 
 	tests := []struct {
 		name     string
@@ -253,7 +259,7 @@ func TestHandleLogin_RateLimited(t *testing.T) {
 	limiter := NewLoginRateLimiter()
 	defer limiter.Stop()
 
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, limiter, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, limiter, false)
 
 	for range loginEmailLimit {
 		w := postLogin(handler, "driver@test.com", "wrongpassword")
@@ -271,7 +277,7 @@ func TestHandleLogin_RateLimited(t *testing.T) {
 
 func TestHandleLogin_InvalidJSON(t *testing.T) {
 	store := &mockUserStore{}
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 
 	req := httptest.NewRequest("POST", "/api/v1/auth/login", bytes.NewReader([]byte("{bad json")))
 	req.Header.Set("Content-Type", "application/json")
@@ -534,7 +540,7 @@ func TestRequireAdmin_EmptyRole(t *testing.T) {
 	requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(dummyHandler())).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Equal(t, "forbidden", decodeError(t, w))
+	assert.Equal(t, "forbidden", errorBody(t, w))
 
 	// requireAdmin itself still denies an empty role when reached directly.
 	w = httptest.NewRecorder()
@@ -542,7 +548,7 @@ func TestRequireAdmin_EmptyRole(t *testing.T) {
 	requireAdmin(false)(dummyHandler()).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Equal(t, "admin access required", decodeError(t, w))
+	assert.Equal(t, "admin access required", errorBody(t, w))
 }
 
 func TestRequireAdmin_InvalidRoleType(t *testing.T) {
@@ -569,7 +575,7 @@ func TestRequireAdmin_InvalidRoleType(t *testing.T) {
 	requireAuth(testSecret, newFakeRevocations())(requireAdmin(false)(dummyHandler())).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Equal(t, "forbidden", decodeError(t, w))
+	assert.Equal(t, "forbidden", errorBody(t, w))
 
 	// requireAdmin itself still denies a non-string role when reached directly.
 	w = httptest.NewRecorder()
@@ -577,7 +583,7 @@ func TestRequireAdmin_InvalidRoleType(t *testing.T) {
 	requireAdmin(false)(dummyHandler()).ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Equal(t, "admin access required", decodeError(t, w))
+	assert.Equal(t, "admin access required", errorBody(t, w))
 }
 
 func TestRequireAdmin_NoAuthHeader(t *testing.T) {
@@ -599,7 +605,7 @@ func TestRequireAuth_RejectsRiderRole(t *testing.T) {
 	h.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.False(t, called)
-	assert.Equal(t, "forbidden", decodeError(t, w))
+	assert.Equal(t, "forbidden", errorBody(t, w))
 }
 
 // fakeRevocations is an in-memory TokenChecker/TokenRevoker for middleware and
@@ -806,7 +812,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutJti(t *testing.T) {
 			requireAuth(testSecret, newFakeRevocations())(dummyHandler()).ServeHTTP(w, req)
 
 			assert.Equal(t, http.StatusUnauthorized, w.Code)
-			assert.Equal(t, "invalid token", errorBody(t, w))
+			assert.Equal(t, "invalid token", decodeError(t, w))
 			assert.Contains(t, logs.String(), "rejected staff token without jti")
 		})
 	}
@@ -1050,7 +1056,7 @@ func TestLoginLogoutRevokeFlow(t *testing.T) {
 	}}
 	revocations := newFakeRevocations()
 
-	login := handleLogin(users, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
+	login := handleLogin(users, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false)
 	w := postLogin(login, "driver@test.com", "password")
 	require.Equal(t, http.StatusOK, w.Code)
 	var loginResp LoginResponse
@@ -1094,7 +1100,7 @@ func TestHandleLogin_SuccessesDoNotUseIPBudget(t *testing.T) {
 	}}
 	limiter := NewLoginRateLimiter()
 	defer limiter.Stop()
-	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, limiter, false)
+	handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, limiter, false)
 
 	for i := range 30 {
 		w := postLogin(handler, "driver@test.com", "password")
@@ -1178,7 +1184,7 @@ func TestRequireAuth_RejectsStaffTokenWithoutIat(t *testing.T) {
 
 		w := serve(withoutIat)
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
-		assert.Equal(t, "invalid token", errorBody(t, w))
+		assert.Equal(t, "invalid token", decodeError(t, w))
 		assert.Contains(t, logs.String(), "rejected staff token without iat")
 	})
 

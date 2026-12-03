@@ -115,7 +115,7 @@ func newRecorderHarness(t *testing.T, store *fakeFailedSignInStore) *recorderHar
 // sweep channel has no buffer, so the worker takes a tick only between jobs.
 func (h *recorderHarness) settle(t *testing.T) {
 	t.Helper()
-	require.Eventually(t, func() bool { return len(h.queue) == 0 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return h.Pending() == 0 }, 5*time.Second, time.Millisecond)
 	h.tick()
 }
 
@@ -415,6 +415,9 @@ func (failingUsers) GetUserByEmail(context.Context, string) (*model.User, error)
 // TestFailedSignIns_WhichAreRecorded tries each kind of sign-in that can fail,
 // both ways in, through the real recorder.
 func TestFailedSignIns_WhichAreRecorded(t *testing.T) {
+	// Five failed sign-ins for one email fit in the limiter's window; its own
+	// tests pin the number.
+	const signInsPerEmail = 5
 	deactivated := func(role string) *model.User {
 		u := sessionAccount(t, role)
 		u.Active = false
@@ -440,7 +443,7 @@ func TestFailedSignIns_WhichAreRecorded(t *testing.T) {
 		{"the right password", sessionAccount(t, model.RoleAdmin), "admin@test.com", sessionPassword, 1, []int{}},
 		{"a driver's right password", sessionAccount(t, model.RoleDriver), "driver@test.com", sessionPassword, 1, []int{}},
 		{"a hash that can't be read", unreadable, "admin@test.com", sessionPassword, 1, []int{}},
-		{"tries past the limit", sessionAccount(t, model.RoleAdmin), "admin@test.com", "nope", loginEmailLimit + 3, []int{1, loginEmailLimit - 1}},
+		{"tries past the limit", sessionAccount(t, model.RoleAdmin), "admin@test.com", "nope", signInsPerEmail + 3, []int{1, signInsPerEmail - 1}},
 	}
 	for _, way := range signInWays {
 		for _, tc := range tests {
