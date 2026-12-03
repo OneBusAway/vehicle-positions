@@ -267,7 +267,7 @@ make test
 Notes:
 
 - most tests are unit tests and run without external services
-- DB integration tests, in `store_test.go` and many other `_test.go` files, require `DATABASE_URL` and are skipped when it is not set; on CI (`CI=true`) they fail instead, so they cannot pass without running
+- DB integration tests, in `internal/store` and in many `_test.go` files of `internal/app`, require `DATABASE_URL` and are skipped when it is not set; on CI (`CI=true`) they fail instead, so they cannot pass without running
 - the `TestMigration_*UpAndDown` tests each create and drop a database of their own, so the `DATABASE_URL` login needs the `CREATEDB` privilege (the docker compose `postgres` user is a superuser, so it has it); without it they fail with `permission denied to create database` rather than skip
 - `TestLiveMap_InABrowser` drives the admin's live map in a real browser, headless, and is skipped unless `VP_BROWSER_TESTS=1`: `VP_BROWSER_TESTS=1 go test -run InABrowser ./internal/app`. It starts `CHROME_BIN` when that is set, or else the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` on the `PATH`, or Chrome where it installs itself on a Mac. CI does not set `VP_BROWSER_TESTS`, so the test does not run there, though GitHub's Ubuntu runners do set `CHROME_BIN`
 
