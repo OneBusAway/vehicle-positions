@@ -20,7 +20,7 @@ func testCatalog(t *testing.T) *gtfsCatalog {
 	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, ridertest.CatalogNow)
 	require.NoError(t, err)
 	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
-	c.now = func() time.Time { return ridertest.CatalogNow }
+	c.SetClock(func() time.Time { return ridertest.CatalogNow })
 	return c
 }
 

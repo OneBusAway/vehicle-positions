@@ -26,7 +26,7 @@ func TestRiderUpload_TwoVehiclesOnAHeadwayTripContradictNoRider(t *testing.T) {
 
 	tracker := tracking.NewTracker(time.Minute)
 	defer tracker.Stop()
-	env.svc.trusted = trustedSources{feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), tracker: tracker}
+	env.svc.trusted = trustedSources{feed: rider.NewTrustedFeed(nil, nil, 5*time.Minute), tracker: tracker}
 
 	// bus-b is 900 m along with the rider aboard; bus-a, the run behind it,
 	// is 20 m along and reported a second later.

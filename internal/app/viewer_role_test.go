@@ -196,7 +196,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, time.Now())
 	require.NoError(t, err)
 	catalog := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
-	catalog.now = func() time.Time { return ridertest.CatalogNow }
+	catalog.SetClock(func() time.Time { return ridertest.CatalogNow })
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	store := &viewerPagesStore{}
 	h, err := newHandler(store, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
@@ -612,7 +612,11 @@ func TestAssigningToAViewer_Refused(t *testing.T) {
 // saying to end the trip.
 func TestChangeToViewerWithATrip_Refused(t *testing.T) {
 	updater := &mockUserUpdater{err: store.ErrViewerWithTrip, getUserResp: &store.UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
-	w := putUser(t, updater, 1, `{"name":"Ana","email":"ana@example.com","role":"viewer"}`)
+	put := httptest.NewRequest("PUT", "/api/v1/admin/users/1", bytes.NewReader([]byte(`{"name":"Ana","email":"ana@example.com","role":"viewer"}`)))
+	put.Header.Set("Content-Type", "application/json")
+	put.SetPathValue("id", "1")
+	w := httptest.NewRecorder()
+	handleUpdateUser(updater)(w, put)
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Equal(t, "end this account's running trip before making it a viewer", decodeErrorResponse(t, w))
 

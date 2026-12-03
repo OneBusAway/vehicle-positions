@@ -315,11 +315,25 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	w := send(http.MethodPost, "/api/v1/admin/vehicles", `{"id":"aud-api-read","label":"Read back"}`, token(admin))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	read := func(tok, query string) auditListResponse {
+	// auditPage is the answer as a client reads it.
+	type auditPage struct {
+		Count   int `json:"count"`
+		Entries []struct {
+			ID         int64           `json:"id"`
+			At         time.Time       `json:"at"`
+			ActorID    *int64          `json:"actor_id"`
+			ActorEmail string          `json:"actor_email"`
+			ActorIP    *string         `json:"actor_ip"`
+			Action     string          `json:"action"`
+			Before     json.RawMessage `json:"before"`
+			After      json.RawMessage `json:"after"`
+		} `json:"entries"`
+	}
+	read := func(tok, query string) auditPage {
 		t.Helper()
 		w := send(http.MethodGet, "/api/v1/admin/audit"+query, "", tok)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		var page auditListResponse
+		var page auditPage
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
 		return page
 	}

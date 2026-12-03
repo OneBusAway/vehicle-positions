@@ -759,12 +759,18 @@ func TestNewAnalyticsTrend_Bounds(t *testing.T) {
 // report, so every route's numbers are the same in all three.
 func TestReportsPage_MatchesJSONAndCSV(t *testing.T) {
 	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	report := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/service"+query, nil)
+		rec := httptest.NewRecorder()
+		handleServiceReport(r).ServeHTTP(rec, req)
+		return rec
+	}
 
 	var rep reporting.ServiceReport
-	jsonRec := getServiceReport(t, r, "?date=2026-09-02")
+	jsonRec := report("?date=2026-09-02")
 	require.Equal(t, http.StatusOK, jsonRec.Code)
 	require.NoError(t, json.Unmarshal(jsonRec.Body.Bytes(), &rep))
-	csvRec := getServiceReport(t, r, "?date=2026-09-02&format=csv")
+	csvRec := report("?date=2026-09-02&format=csv")
 	records, err := csv.NewReader(csvRec.Body).ReadAll()
 	require.NoError(t, err)
 	data, _ := reportsView(t, r, "date=2026-09-02&range=day")

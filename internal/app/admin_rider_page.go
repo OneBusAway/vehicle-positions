@@ -26,17 +26,6 @@ type riderPageSource interface {
 	TripNow(key rider.TripKey) (inFeed bool, riders int)
 }
 
-// TripNow is handleTripStatus's answer for one trip at the service's clock:
-// whether the riders' position for it is in the feed, and how many riders
-// count towards it.
-func (s *riderService) TripNow(key rider.TripKey) (inFeed bool, riders int) {
-	now := s.now()
-	return s.agg.TripStatus(key, now, s.coveredFunc(now))
-}
-
-// TripNow: with rider mode off, no rider counts towards any trip.
-func (riderOff) TripNow(rider.TripKey) (bool, int) { return false, 0 }
-
 // riderPageFeed is one trusted feed as the Rider mode page shows it.
 type riderPageFeed struct {
 	URL string

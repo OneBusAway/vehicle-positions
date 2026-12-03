@@ -100,8 +100,9 @@ func TestServer_DatabaseAway(t *testing.T) {
 	t.Cleanup(tracker.Stop)
 	limiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
+	catalog, _ := serverCatalog(t)
 	mux := newMux(serverStore{away, &noopStore{}}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "",
-		nil, testCatalog(t), nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+		nil, catalog, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	checked := map[int]int{}
 	for _, route := range extractRegisteredRoutes(t) {

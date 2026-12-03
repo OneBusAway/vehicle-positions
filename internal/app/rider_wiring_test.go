@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -101,7 +102,7 @@ func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
 	defer rt.Stop()
 	assert.Equal(t, "ended", st.rides["stale"].Status)
 	assert.Equal(t, "server_restart", st.rides["stale"].EndReason)
-	assert.Same(t, gt.Index(), rt.svc.index(), "rider mode serves the shared index")
+	assert.Same(t, gt.Index(), rt.svc.Index(), "rider mode serves the shared index")
 	assert.False(t, rt.trusted.Configured())
 }
 
@@ -121,7 +122,7 @@ func TestRiderRoutes_NotRegisteredWhenDisabled(t *testing.T) {
 }
 
 func TestRiderRoutes_RoleIsolation(t *testing.T) {
-	env := newRiderTestEnv(t)
+	env := newServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
 	tracker := tracking.NewTracker(time.Minute)
 	defer tracker.Stop()
 	mux := newMux(&noopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", env.svc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))

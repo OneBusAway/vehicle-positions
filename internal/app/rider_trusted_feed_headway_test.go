@@ -63,7 +63,7 @@ func TestRiderUpload_TwoFeedVehiclesOnAHeadwayTripContradictNoRider(t *testing.T
 			require.NoError(t, err)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
 			defer srv.Close()
-			feed := rider.NewTrustedFeed([]string{srv.URL}, srv.Client(), defaultTrustedMaxAge)
+			feed := rider.NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
 			feed.Poll(t.Context())
 			require.Empty(t, feed.Health()[0].LastError)
 

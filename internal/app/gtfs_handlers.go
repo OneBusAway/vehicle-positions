@@ -24,6 +24,11 @@ func newGTFSCatalog(index func() *rider.Index, thresholds rider.Thresholds) *gtf
 	return &gtfsCatalog{index: index, thresholds: thresholds, now: time.Now}
 }
 
+// SetClock replaces the catalog's clock, which picks the service date a
+// request asks for when it names none. The server never calls it: tests do,
+// to ask on a day the fixture schedule runs.
+func (c *gtfsCatalog) SetClock(now func() time.Time) { c.now = now }
+
 // registerGTFSRoutes mounts the catalog behind the driver auth middleware.
 func registerGTFSRoutes(mux *http.ServeMux, auth func(http.Handler) http.Handler, c *gtfsCatalog) {
 	mux.Handle("GET /api/v1/gtfs/routes", auth(c.handleRoutes()))

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"html/template"
 	"io"
@@ -27,6 +28,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
@@ -92,6 +95,19 @@ func getPage(t *testing.T, h http.Handler, path string, headers ...string) *http
 	return w
 }
 
+// serverCatalog is the driver catalog over the fixture schedule, asked on the
+// day the catalog's own tests ask on, and the schedule, which main shares with
+// the rest of the server.
+func serverCatalog(t *testing.T) (*gtfsCatalog, func() *rider.Index) {
+	t.Helper()
+	ix, err := rider.LoadIndex(context.Background(), "../rider/testdata/fixture.zip", nil, ridertest.CatalogNow)
+	require.NoError(t, err)
+	index := func() *rider.Index { return ix }
+	c := newGTFSCatalog(index, rider.DefaultThresholds())
+	c.SetClock(func() time.Time { return ridertest.CatalogNow })
+	return c, index
+}
+
 // newSiteHandler is the server's whole handler with the fixture schedule
 // loaded, as main builds it.
 func newSiteHandler(t *testing.T) http.Handler {
@@ -100,8 +116,8 @@ func newSiteHandler(t *testing.T) http.Handler {
 	t.Cleanup(tracker.Stop)
 	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	catalog := testCatalog(t)
-	reports := reporting.NewServiceReporter(&reportertest.Store{}, catalog.index, reportertest.Settings)
+	catalog, index := serverCatalog(t)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, index, reportertest.Settings)
 	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	return h

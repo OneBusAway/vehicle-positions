@@ -725,7 +725,7 @@ func (d vehicleFormData) IsActive() bool { return d.Active != nil && *d.Active }
 func (ui *adminUI) renderVehicleForm(w http.ResponseWriter, r *http.Request, status int, data vehicleFormData) {
 	title := "New vehicle"
 	switch {
-	case data.IsEdit && isViewer(r):
+	case data.IsEdit && auth.IsViewer(r):
 		title = "Vehicle"
 	case data.IsEdit:
 		title = "Edit vehicle"
@@ -1082,7 +1082,7 @@ func (d userFormData) IsActive() bool { return d.Active != nil && *d.Active }
 func (ui *adminUI) renderUserForm(w http.ResponseWriter, r *http.Request, status int, data userFormData) {
 	title := "New user"
 	switch {
-	case data.IsEdit && isViewer(r):
+	case data.IsEdit && auth.IsViewer(r):
 		title = "Account"
 	case data.IsEdit:
 		title = "Edit user"

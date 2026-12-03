@@ -20,6 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/google/uuid"
 )
 
@@ -83,6 +84,59 @@ type trustedLookup interface {
 	Health() []rider.FeedHealth
 }
 
+// trustedSources is the agency's own view of where its trips are, as the rider
+// API sees it: the configured trusted feeds, and behind them this server's own
+// driver Tracker. A trip a driver is reporting through this server is covered
+// exactly as one an external feed reports — the feed must never carry a rider
+// estimate beside it (spec §3), and rider points are corroborated against it —
+// without the operator having to point TRUSTED_GTFS_RT_URLS back at the
+// server itself.
+type trustedSources struct {
+	feed    *rider.TrustedFeed
+	tracker *tracking.Tracker // nil when there is no local driver half to consult
+}
+
+func (t trustedSources) Configured() bool           { return t.feed.Configured() }
+func (t trustedSources) Health() []rider.FeedHealth { return t.feed.Health() }
+
+func (t trustedSources) Lookup(key rider.TripKey, now time.Time) (rider.TrustedVehicle, bool) {
+	if v, ok := t.feed.Lookup(key, now); ok {
+		return v, true
+	}
+	// The feed reports the trip and gives no vehicle: it has several on it,
+	// and a driver here is one of them or one more, so there is still no
+	// telling which the rider is on.
+	if t.tracker == nil || t.feed.Covers(key, now) {
+		return rider.TrustedVehicle{}, false
+	}
+	// A rider's points are checked against this position. With two or more
+	// vehicles on the trip, as on a route run from frequencies.txt, it isn't
+	// known which one the rider is on, and the wrong one would contradict a
+	// rider who is right, so none is given.
+	v, ok := t.tracker.OnlyVehicleOnTrip(key.TripID)
+	if !ok {
+		return rider.TrustedVehicle{}, false
+	}
+	return rider.TrustedVehicle{
+		VehicleID: v.VehicleID,
+		Pos:       rider.LatLon{Lat: v.Latitude, Lon: v.Longitude},
+		Timestamp: time.Unix(v.Timestamp, 0),
+	}, true
+}
+
+// Covers reports whether the feed or a driver here reports key's trip, however
+// many vehicles run it.
+func (t trustedSources) Covers(key rider.TripKey, now time.Time) bool {
+	if t.feed.Covers(key, now) {
+		return true
+	}
+	if t.tracker == nil {
+		return false
+	}
+	_, ok := t.tracker.VehicleOnTrip(key.TripID)
+	return ok
+}
+
 // registrationLimiter is what the service asks of the limiter on rider
 // registration: whether another one from an address fits in its window, and
 // to stop.
@@ -134,6 +188,43 @@ func (s *riderService) Stop() {
 	s.regLimiter.Stop()
 	s.batchLimiter.Stop()
 	s.rideLimiter.Stop()
+}
+
+// SetClock replaces the service's clock, which stamps rides and judges their
+// points. The server never calls it: tests do, to ride the fixture schedule's
+// trips at the times they run.
+func (s *riderService) SetClock(now func() time.Time) { s.now = now }
+
+// Index is the schedule the service works against now. The server never
+// calls it: a test checks that rider mode is handed the schedule the rest of
+// the server shares.
+func (s *riderService) Index() *rider.Index { return s.index() }
+
+// ReapRides ends the rides that have gone quiet or run too long by now and
+// files what they amounted to; the rider runtime calls it on a ticker. Reap
+// ends its sessions in place and leaves them registered, so each one is filed
+// through finishRide — the single ride-ending path — which keeps the
+// session's own end reason and unregisters it only once the store has
+// accepted the outcome. A write that fails leaves the ride registered and
+// ended, so the next call simply tries again.
+func (s *riderService) ReapRides(ctx context.Context, now time.Time) {
+	for _, rideID := range s.agg.Reap(now) {
+		// Every id Reap returns names an already-ended session, so
+		// finishRide files it under the reason the session ended with;
+		// this one is never the one recorded.
+		if _, err := s.finishRide(ctx, rideID, rider.EndIdle); err != nil && !errors.Is(err, errRideNotActive) {
+			slog.Error("rider: could not file a reaped ride, retrying next sweep",
+				"ride_id", rideID, "error", err)
+		}
+	}
+}
+
+// TripNow is handleTripStatus's answer for one trip at the service's clock:
+// whether the riders' position for it is in the feed, and how many riders
+// count towards it.
+func (s *riderService) TripNow(key rider.TripKey) (inFeed bool, riders int) {
+	now := s.now()
+	return s.agg.TripStatus(key, now, s.coveredFunc(now))
 }
 
 // riderLock is the mutex that serialises one rider's ride starts. Two starts

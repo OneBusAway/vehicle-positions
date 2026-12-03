@@ -3,7 +3,6 @@ package app
 import (
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -29,13 +28,18 @@ func TestAdminMapCardReadsTheStopItIsGiven(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	script := w.Body.String()
 
-	tag := func(of any, field string) string {
+	structs := structJSONFields(t)
+	tag := func(of, field string) string {
 		t.Helper()
-		f, ok := reflect.TypeOf(of).FieldByName(field)
-		require.True(t, ok, "%T has no field %s", of, field)
-		return strings.Split(f.Tag.Get("json"), ",")[0]
+		for _, f := range structs[of] {
+			if f.goName == field {
+				return f.name
+			}
+		}
+		require.Failf(t, "no such field", "%s has no field %s", of, field)
+		return ""
 	}
-	live, stop, trip := liveVehicleEntry{}, catalogStop{}, catalogTripResponse{}
+	live, stop, trip := "liveVehicleEntry", "catalogStop", "catalogTripResponse"
 	for _, want := range []string{
 		"s." + tag(stop, "ID") + " === v." + tag(live, "StopID"),
 		"s." + tag(stop, "Sequence") + " === v." + tag(live, "StopSequence"),

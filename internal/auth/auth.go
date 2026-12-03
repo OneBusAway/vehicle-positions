@@ -65,6 +65,16 @@ func UserIDFromClaims(r *http.Request) (int64, *ClaimsError) {
 	return userID, nil
 }
 
+// IsViewer reports whether the request was made by a viewer, from the role
+// requireAdminPage, or RequireAuth for the API, put on the context. A
+// viewer's request can only be a read: the guard has refused anything else
+// before a page or handler sees it.
+func IsViewer(r *http.Request) bool {
+	claims, _ := r.Context().Value(ClaimsKey).(jwt.MapClaims)
+	role, _ := claims["role"].(string)
+	return role == model.RoleViewer
+}
+
 // SessionCookieName is the cookie holding the admin UI's browser session
 // JWT. RequireAuth falls back to it only when the Authorization header is
 // entirely absent (see RequireAuth). Task 7's session helpers reuse it.
