@@ -43,11 +43,14 @@ var (
 
 // serviceReportStore is what a service report reads: the trips started around
 // the day and the trails of those that ran its scheduled trips. It also keeps
-// the totals of days old enough not to change.
+// the totals of days old enough not to change, the service days the
+// Analytics page has added up.
 type serviceReportStore interface {
-	TripsStartedBetweenLister
-	TrailLister
-	serviceDayStore
+	ListTripsStartedBetween(ctx context.Context, from, to time.Time) ([]model.TripSummary, error)
+	// ListTrails returns the trails of many trips in one read.
+	ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error)
+	ListServiceDays(ctx context.Context, first, last time.Time) ([]reporting.StoredServiceDay, error)
+	SaveServiceDay(ctx context.Context, day reporting.StoredServiceDay) error
 }
 
 // serviceReporter works out service reports on request and keeps those of

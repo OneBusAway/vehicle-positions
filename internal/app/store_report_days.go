@@ -12,14 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// serviceDayStore keeps the totals of the service days the Analytics page has
-// added up, once they no longer change.
-type serviceDayStore interface {
-	ListServiceDays(ctx context.Context, first, last time.Time) ([]reporting.StoredServiceDay, error)
-	SaveServiceDay(ctx context.Context, day reporting.StoredServiceDay) error
-}
-
-var _ serviceDayStore = (*Store)(nil)
+var _ serviceReportStore = (*Store)(nil)
 
 // ListServiceDays returns the days kept from first to last, both included,
 // oldest first.

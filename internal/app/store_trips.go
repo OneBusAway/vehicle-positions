@@ -74,11 +74,6 @@ type TripLocationLister interface {
 	ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error)
 }
 
-// TrailLister returns the trails of many trips in one read.
-type TrailLister interface {
-	ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error)
-}
-
 // ActiveTripsByVehicleLister returns the current active trip for each
 // vehicle that has one, keyed by vehicle ID.
 type ActiveTripsByVehicleLister interface {
