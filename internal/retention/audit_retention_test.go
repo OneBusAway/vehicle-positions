@@ -1,4 +1,4 @@
-package app
+package retention
 
 import (
 	"context"
@@ -106,7 +106,7 @@ func TestStartAuditLogRetention(t *testing.T) {
 			logs := captureLogs(t)
 			fake := &fakeAuditPruneStore{}
 
-			pruner := startAuditLogRetention(fake)
+			pruner := StartAuditLogRetention(fake)
 
 			if tt.retention == 0 {
 				assert.Nil(t, pruner, "nothing may be deleted")
@@ -136,7 +136,7 @@ func TestStartAuditLogRetention_WarnsWhenShorterThanThePass(t *testing.T) {
 	t.Setenv("AUDIT_LOG_RETENTION_PERIOD", "10m")
 	logs := captureLogs(t)
 
-	pruner := startAuditLogRetention(&fakeAuditPruneStore{})
+	pruner := StartAuditLogRetention(&fakeAuditPruneStore{})
 
 	require.NotNil(t, pruner)
 	t.Cleanup(pruner.Stop)
@@ -163,7 +163,7 @@ func TestNewAuditLogPruner_RejectsInvalidConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeAuditPruneStore{}
-			pruner, err := NewAuditLogPruner(fake, tt.retention, tt.interval)
+			pruner, err := newAuditLogPruner(fake, tt.retention, tt.interval)
 
 			require.Error(t, err, "invalid configuration must be rejected, not defaulted")
 			assert.Equal(t, tt.wantErr, err.Error())
@@ -179,7 +179,7 @@ func TestNewAuditLogPruner_RejectsInvalidConfig(t *testing.T) {
 
 func TestAuditLogPruner_PrunesOnTick(t *testing.T) {
 	fake := &fakeAuditPruneStore{}
-	pruner, err := NewAuditLogPruner(fake, time.Hour, 5*time.Millisecond)
+	pruner, err := newAuditLogPruner(fake, time.Hour, 5*time.Millisecond)
 	require.NoError(t, err)
 	t.Cleanup(pruner.Stop)
 
@@ -205,7 +205,7 @@ func TestAuditLogPruner_CutoffIsRetentionBeforeThePass(t *testing.T) {
 }
 
 func TestAuditLogPruner_StopIsIdempotent(t *testing.T) {
-	pruner, err := NewAuditLogPruner(&fakeAuditPruneStore{}, time.Hour, time.Hour)
+	pruner, err := newAuditLogPruner(&fakeAuditPruneStore{}, time.Hour, time.Hour)
 	require.NoError(t, err)
 
 	returned := make(chan struct{})
@@ -224,7 +224,7 @@ func TestAuditLogPruner_StopIsIdempotent(t *testing.T) {
 
 func TestAuditLogPruner_StopWaitsForGoroutineExit(t *testing.T) {
 	fake := &fakeAuditPruneStore{}
-	pruner, err := NewAuditLogPruner(fake, time.Hour, time.Millisecond)
+	pruner, err := newAuditLogPruner(fake, time.Hour, time.Millisecond)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		return fake.callCount() > 0
@@ -274,7 +274,7 @@ func (b *blockingAuditPruneStore) observedErr() error {
 
 func TestAuditLogPruner_StopCancelsInFlightDelete(t *testing.T) {
 	blocking := &blockingAuditPruneStore{entered: make(chan struct{})}
-	pruner, err := NewAuditLogPruner(blocking, time.Hour, time.Millisecond)
+	pruner, err := newAuditLogPruner(blocking, time.Hour, time.Millisecond)
 	require.NoError(t, err)
 
 	select {
@@ -301,7 +301,7 @@ func TestAuditLogPruner_StopCancelsInFlightDelete(t *testing.T) {
 
 func TestAuditLogPruner_StoreErrorDoesNotKillTheLoop(t *testing.T) {
 	fake := &fakeAuditPruneStore{results: []auditPruneResult{{err: errors.New("connection refused")}}}
-	pruner, err := NewAuditLogPruner(fake, time.Hour, 5*time.Millisecond)
+	pruner, err := newAuditLogPruner(fake, time.Hour, 5*time.Millisecond)
 	require.NoError(t, err)
 	t.Cleanup(pruner.Stop)
 

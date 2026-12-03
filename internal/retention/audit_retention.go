@@ -1,4 +1,4 @@
-package app
+package retention
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 // sign-out of an admin or a viewer, so an hour either way changes nothing.
 const auditLogPruneInterval = time.Hour
 
-// startAuditLogRetention starts deleting the audit log's rows once they are
+// StartAuditLogRetention starts deleting the audit log's rows once they are
 // older than AUDIT_LOG_RETENTION_PERIOD, and returns nil when every row is
 // kept. Keeping them is the default, as it is for location history: unset or
 // 0 keeps everything. A value that is not a duration is warned about and
@@ -27,12 +27,12 @@ const auditLogPruneInterval = time.Hour
 // The server still starts, as it does on a bad LOCATION_RETENTION_PERIOD. A
 // period shorter than the hourly pass is warned about, as that setting's is:
 // rows outlive it by up to one pass.
-func startAuditLogRetention(store audit.AuditLogPruneStore) *AuditLogPruner {
+func StartAuditLogRetention(store audit.AuditLogPruneStore) *AuditLogPruner {
 	retention := config.EnvDurationOrDefault("AUDIT_LOG_RETENTION_PERIOD", 0)
 	if retention == 0 {
 		return nil
 	}
-	pruner, err := NewAuditLogPruner(store, retention, auditLogPruneInterval)
+	pruner, err := newAuditLogPruner(store, retention, auditLogPruneInterval)
 	if err != nil {
 		slog.Error("audit log retention disabled: invalid configuration", "error", err)
 		return nil
@@ -63,13 +63,13 @@ type AuditLogPruner struct {
 	once   sync.Once
 }
 
-// NewAuditLogPruner starts the background pruning goroutine.
+// newAuditLogPruner starts the background pruning goroutine.
 //
 // Retention and interval must be positive. A non-positive retention would put
 // the cutoff at "now" or later and delete the whole log, and a non-positive
 // interval would panic time.NewTicker, so both are rejected rather than
 // defaulted.
-func NewAuditLogPruner(store audit.AuditLogPruneStore, retention, interval time.Duration) (*AuditLogPruner, error) {
+func newAuditLogPruner(store audit.AuditLogPruneStore, retention, interval time.Duration) (*AuditLogPruner, error) {
 	switch {
 	case retention <= 0:
 		return nil, fmt.Errorf("audit log retention period must be positive, got %s", retention)
