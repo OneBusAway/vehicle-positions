@@ -55,9 +55,9 @@ private val timetabled = TripGeometry(
 private val frequent = timetabled.copy(fromFrequencies = true)
 
 /**
- * On a run frequencies.txt runs, neither the status card nor the notification shows a stop's time, on the route or off
- * it: the times are the pattern's, and this run started four hours after it. The timetabled trip's time does show, so
- * the checks can see one.
+ * On a run frequencies.txt runs, neither the status card nor the notification shows a stop's time, before the first fix,
+ * on the route or off it: the times are the pattern's, and this run started four hours after it. The timetabled trip's
+ * time does show, so the checks can see one.
  */
 @RunWith(AndroidJUnit4::class)
 class FrequentRunTimesTest {
@@ -90,13 +90,17 @@ class FrequentRunTimesTest {
         }
     }
 
+    private fun assertNoPatternTime() {
+        for (time in patternTimes) {
+            compose.onAllNodesWithText(time, substring = true, useUnmergedTree = true).assertCountEquals(0)
+        }
+    }
+
     /** The card's last line on such a run: how far the next stop is, and nothing more. */
     private fun assertDistanceAndNoTime(tracking: TrackingState) {
         val metres = requireNotNull(tracking.adherence).distanceToNextStopM.roundToInt()
         compose.onNodeWithText(context.getString(R.string.tracking_adherence_distance_m, metres), useUnmergedTree = true).assertExists()
-        for (time in patternTimes) {
-            compose.onAllNodesWithText(time, substring = true, useUnmergedTree = true).assertCountEquals(0)
-        }
+        assertNoPatternTime()
     }
 
     private fun notificationLine(tracking: TrackingState): String {
@@ -130,6 +134,22 @@ class FrequentRunTimesTest {
 
         compose.onNodeWithText(clock(requireNotNull(tracking.adherence).nextStop.arrivalAt), substring = true, useUnmergedTree = true)
             .assertExists()
+    }
+
+    @Test
+    fun beforeTheFirstFix_theCardNamesTheFirstStopAndTheVehicle_andNoTime() {
+        showCard(TrackingState(active = true, geometry = frequent))
+
+        compose.onNodeWithText("Stop ST1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.resume_bus, "4317"), useUnmergedTree = true).assertExists()
+        assertNoPatternTime()
+    }
+
+    @Test
+    fun beforeTheFirstFix_aTimetabledTripsCard_showsTheRunsStart() {
+        showCard(TrackingState(active = true, geometry = timetabled))
+
+        compose.onNodeWithText(clock(timetabled.stops.first().departureAt), substring = true, useUnmergedTree = true).assertExists()
     }
 
     @Test
