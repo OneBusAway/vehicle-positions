@@ -170,7 +170,9 @@ func TestDriverTripsRoute_Wiring(t *testing.T) {
 
 			assert.Equal(t, tt.want, w.Code, w.Body.String())
 			if tt.want == http.StatusOK {
-				assert.Equal(t, model.TripFilter{UserID: 42, Limit: defaultTripListLimit + 1}, store.captured)
+				// The default page of 50, and one more to tell whether
+				// there is a next page.
+				assert.Equal(t, model.TripFilter{UserID: 42, Limit: 51}, store.captured)
 			} else {
 				assert.Zero(t, store.captured)
 			}

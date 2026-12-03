@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -310,11 +311,19 @@ func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 		return w.Body.String()
 	}
 
-	for _, body := range []string{page(model.RoleViewer), getAuditAPI(t, log, model.RoleViewer, "").Body.String()} {
+	fromAPI := func(role string) string {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/audit", nil)
+		req = req.WithContext(auth.ContextWithClaims(req.Context(), jwt.MapClaims{"sub": "9", "role": role}))
+		w := httptest.NewRecorder()
+		handleListAuditEntries(log)(w, req)
+		return w.Body.String()
+	}
+
+	for _, body := range []string{page(model.RoleViewer), fromAPI(model.RoleViewer)} {
 		assert.Contains(t, body, "ana@example.org")
 		assert.NotContains(t, body, "203.0.113.24")
 	}
-	for _, body := range []string{page(model.RoleAdmin), getAuditAPI(t, log, model.RoleAdmin, "").Body.String()} {
+	for _, body := range []string{page(model.RoleAdmin), fromAPI(model.RoleAdmin)} {
 		assert.Contains(t, body, "203.0.113.24")
 	}
 }

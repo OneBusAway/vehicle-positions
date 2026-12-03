@@ -190,6 +190,16 @@ func (s *riderService) Stop() {
 	s.rideLimiter.Stop()
 }
 
+// SetClock replaces the service's clock, which stamps rides and judges their
+// points. The server never calls it: tests do, to ride the fixture schedule's
+// trips at the times they run.
+func (s *riderService) SetClock(now func() time.Time) { s.now = now }
+
+// Index is the schedule the service works against now. The server never
+// calls it: a test checks that rider mode is handed the schedule the rest of
+// the server shares.
+func (s *riderService) Index() *rider.Index { return s.index() }
+
 // ReapRides ends the rides that have gone quiet or run too long by now and
 // files what they amounted to; the rider runtime calls it on a ticker. Reap
 // ends its sessions in place and leaves them registered, so each one is filed

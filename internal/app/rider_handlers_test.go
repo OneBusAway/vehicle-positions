@@ -211,10 +211,11 @@ type permissiveRegistrationLimiter struct{}
 func (permissiveRegistrationLimiter) Allow(string) bool { return true }
 func (permissiveRegistrationLimiter) Stop()             {}
 
-// riderTestEnv wires a riderService against the fixture GTFS, a fake store,
-// and a fake trusted feed, with a controllable clock.
-type riderTestEnv struct {
-	svc     *riderService
+// riderEnv is what a rider service under test runs against: a schedule, a
+// fake store, a fake trusted feed, the clock the service reads, and the mux
+// the rider routes are on. The rider API's tests and the server's tests that
+// drive a rider service share it.
+type riderEnv struct {
 	store   *fakeRiderStore
 	trusted *fakeTrusted
 	index   *rider.Index
@@ -222,14 +223,33 @@ type riderTestEnv struct {
 	now     time.Time
 }
 
+// newRiderEnv is a riderEnv on ix at 08:00 on its service day 2 September,
+// with nothing on its mux yet.
+func newRiderEnv(ix *rider.Index) *riderEnv {
+	env := &riderEnv{store: newFakeRiderStore(), trusted: newFakeTrusted(), index: ix, mux: http.NewServeMux()}
+	env.now = time.Date(2026, 9, 2, 8, 0, 0, 0, ix.Timezone())
+	return env
+}
+
+// riderTestEnv wires a riderService against the fixture GTFS, a fake store,
+// and a fake trusted feed, with a controllable clock.
+type riderTestEnv struct {
+	*riderEnv
+	svc *riderService
+}
+
 func newRiderTestEnv(t *testing.T) *riderTestEnv {
 	t.Helper()
-	ix := ridertest.LoadFixtureIndex(t)
-	env := &riderTestEnv{store: newFakeRiderStore(), trusted: newFakeTrusted(), index: ix}
-	env.now = time.Date(2026, 9, 2, 8, 0, 0, 0, ix.Timezone())
+	return newRiderTestEnvOn(t, ridertest.LoadFixtureIndex(t))
+}
+
+// newRiderTestEnvOn is newRiderTestEnv on the schedule ix.
+func newRiderTestEnvOn(t *testing.T, ix *rider.Index) *riderTestEnv {
+	t.Helper()
+	env := &riderTestEnv{riderEnv: newRiderEnv(ix)}
 	agg := rider.NewAggregator(rider.DefaultThresholds(), ix.Timezone())
 	env.svc = newRiderService(env.store, agg, func() *rider.Index { return ix }, env.trusted, authtest.TestSecret, time.Hour, false)
-	env.svc.now = func() time.Time { return env.now }
+	env.svc.SetClock(func() time.Time { return env.now })
 	// Permissive limiters by default so unrelated tests never trip them; the
 	// rate-limit tests install strict ones explicitly.
 	env.svc.regLimiter.Stop()
@@ -239,12 +259,11 @@ func newRiderTestEnv(t *testing.T) *riderTestEnv {
 	env.svc.rideLimiter.Stop()
 	env.svc.rideLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
 	t.Cleanup(env.svc.Stop)
-	env.mux = http.NewServeMux()
 	registerRiderRoutes(env.mux, env.svc, authtest.NewFakeRevocations())
 	return env
 }
 
-func (e *riderTestEnv) do(t *testing.T, method, path, token string, body any) *httptest.ResponseRecorder {
+func (e *riderEnv) do(t *testing.T, method, path, token string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -262,11 +281,14 @@ func (e *riderTestEnv) do(t *testing.T, method, path, token string, body any) *h
 	return w
 }
 
-func (e *riderTestEnv) register(t *testing.T) (riderID, token string) {
+func (e *riderEnv) register(t *testing.T) (riderID, token string) {
 	t.Helper()
 	w := e.do(t, "POST", "/api/v1/rider/register", "", map[string]any{"installation_id": uuid.NewString(), "platform": "ios", "app_id": "org.test", "app_version": "1"})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	var resp riderRegisterResponse
+	var resp struct {
+		RiderID string `json:"rider_id"`
+		Token   string `json:"token"`
+	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	return resp.RiderID, resp.Token
 }
@@ -518,12 +540,9 @@ func headwayStartEnv(t *testing.T, window string) *riderTestEnv {
 			"T1,08:10:00,08:10:00,ST3", "T1,08:40:00,08:40:00,ST3",
 		).Replace(string(body)))
 	}
-	env := newRiderTestEnv(t)
 	ix := ridertest.FixtureIndexEdited(t, stretch, ridertest.FixtureMember{Name: "frequencies.txt",
 		Body: "trip_id,start_time,end_time,headway_secs,exact_times\n" + window + "\n"})
-	env.index = ix
-	env.svc.index = func() *rider.Index { return ix }
-	return env
+	return newRiderTestEnvOn(t, ix)
 }
 
 // A rider boarding at ST2 at 00:20 is on a run that left ST1 at 23:55, so the
@@ -778,7 +797,7 @@ func TestFinishRide_AlreadyEndedInStoreDropsSession(t *testing.T) {
 
 // walkPoints returns n on-schedule T1 uploads starting `along` metres in,
 // 10 m and 6 s apart, in wire form. It advances env.now past the last point.
-func (e *riderTestEnv) walkPoints(along float64, n int) []map[string]any {
+func (e *riderEnv) walkPoints(along float64, n int) []map[string]any {
 	trip, _ := e.index.Trip("T1")
 	base := time.Date(2026, 9, 2, 8, 0, 0, 0, e.index.Timezone())
 	var out []map[string]any

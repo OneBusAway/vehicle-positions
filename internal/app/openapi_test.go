@@ -991,8 +991,10 @@ func packageFiles(t *testing.T, dir string) []*ast.File {
 	return files
 }
 
-// structJSONField is one marshalled field of a Go struct.
+// structJSONField is one marshalled field of a Go struct: its Go name, and
+// its wire name.
 type structJSONField struct {
+	goName    string
 	name      string
 	omitEmpty bool
 }
@@ -1034,7 +1036,7 @@ func structJSONFields(t *testing.T) map[string][]structJSONField {
 				if !marshalled {
 					continue
 				}
-				fields = append(fields, structJSONField{name: name, omitEmpty: omitEmpty})
+				fields = append(fields, structJSONField{goName: field.Names[0].Name, name: name, omitEmpty: omitEmpty})
 			}
 			structs[spec.Name.Name] = fields
 			return true

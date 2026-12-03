@@ -103,8 +103,7 @@ func TestRiderStatus_LeavesOutFeedCredentials(t *testing.T) {
 	require.NoError(t, err)
 	ix, err := rider.IndexFromBytes(body, "https://agency:gtfs-password@gtfs.example/static/feed.zip?api_key=gtfs-key", time.Now())
 	require.NoError(t, err)
-	env := newRiderTestEnv(t)
-	env.svc.index = func() *rider.Index { return ix }
+	env := newServerRiderEnv(t, ix)
 	env.trusted.health = []rider.FeedHealth{
 		{URL: "https://token@feed.example:8443/vehicles.pb?agency=1&api_key=feed-key#feed-fragment", LastSuccess: time.Now(), Entities: 3},
 		{URL: "https://feed.example/%zz?api_key=unparsed-key", LastError: "status 403"},
