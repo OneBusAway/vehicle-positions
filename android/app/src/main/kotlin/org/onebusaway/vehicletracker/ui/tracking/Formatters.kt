@@ -38,7 +38,7 @@ internal fun adherenceTone(adherence: Adherence): StatusTone = when (adherence.s
     AdherenceStatus.EARLY -> StatusTone.EARLY
     AdherenceStatus.LATE -> StatusTone.LATE
     AdherenceStatus.OFF_SCHEDULE -> if (adherence.scheduleDeviationSec < 0) StatusTone.EARLY else StatusTone.LATE
-    AdherenceStatus.OFF_ROUTE -> StatusTone.NEUTRAL
+    AdherenceStatus.OFF_ROUTE, AdherenceStatus.UNSCHEDULED -> StatusTone.NEUTRAL
 }
 
 /**

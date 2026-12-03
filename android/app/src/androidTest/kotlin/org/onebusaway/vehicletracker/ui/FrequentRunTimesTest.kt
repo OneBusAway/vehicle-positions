@@ -1,0 +1,145 @@
+package org.onebusaway.vehicletracker.ui
+
+import android.app.Notification
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.onebusaway.vehicletracker.R
+import org.onebusaway.vehicletracker.data.ActiveTrip
+import org.onebusaway.vehicletracker.data.TrackingProblem
+import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
+import org.onebusaway.vehicletracker.engine.AdherenceThresholds
+import org.onebusaway.vehicletracker.engine.GeoPoint
+import org.onebusaway.vehicletracker.engine.TripGeometry
+import org.onebusaway.vehicletracker.engine.TripStop
+import org.onebusaway.vehicletracker.service.LocationFix
+import org.onebusaway.vehicletracker.service.TrackingNotification
+import org.onebusaway.vehicletracker.service.notificationText
+import org.onebusaway.vehicletracker.ui.theme.AppTheme
+import org.onebusaway.vehicletracker.ui.tracking.StatusArea
+import org.onebusaway.vehicletracker.ui.tracking.formatClock
+import org.onebusaway.vehicletracker.ui.tracking.statusCardModel
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import kotlin.math.roundToInt
+
+private val pacific = ZoneId.of("America/Los_Angeles")
+private fun at(hour: Int, minute: Int): Instant = ZonedDateTime.of(2026, 11, 16, hour, minute, 0, 0, pacific).toInstant()
+
+/** A straight 1 km run north with stops at 0, 500 and 1001 m, at 08:00, 08:05 and 08:10. */
+private val timetabled = TripGeometry(
+    tripId = "T1",
+    serviceDate = "20261116",
+    timezone = pacific,
+    shapePoints = listOf(GeoPoint(47.6000, -122.3300), GeoPoint(47.6045, -122.3300), GeoPoint(47.6090, -122.3300)),
+    stops = listOf(
+        TripStop("ST1", "Stop ST1", 47.6000, -122.3300, 0.0, at(8, 0), at(8, 0)),
+        TripStop("ST2", "Stop ST2", 47.6045, -122.3300, 500.0, at(8, 5), at(8, 5)),
+        TripStop("ST3", "Stop ST3", 47.6090, -122.3300, 1001.0, at(8, 10), at(8, 10)),
+    ),
+    thresholds = AdherenceThresholds(maxShapeDistanceM = 60.0, scheduleEarlyS = 900, scheduleLateS = 5400),
+    routeShortName = "7",
+)
+
+/** The same trip run from frequencies.txt, so its times are only the pattern every run follows. */
+private val frequent = timetabled.copy(fromFrequencies = true)
+
+/**
+ * On a run frequencies.txt runs, neither the status card nor the notification shows a stop's time, on the route or off
+ * it: the times are the pattern's, and this run started four hours after it. The timetabled trip's time does show, so
+ * the checks can see one.
+ */
+@RunWith(AndroidJUnit4::class)
+class FrequentRunTimesTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val trip = ActiveTrip(7L, "T1", "4317", "R1", "20261116", 100L)
+
+    /** At 12:05, between the first two stops: on the line, or 0.010° of longitude east of it, about 750 m. */
+    private fun tracking(geometry: TripGeometry, offRoute: Boolean): TrackingState {
+        val fix = LocationFix(
+            latitude = 47.6020,
+            longitude = if (offRoute) -122.3200 else -122.3300,
+            bearing = 0.0,
+            speed = 8.0,
+            accuracy = 5.0,
+            timeEpochSec = at(12, 5).epochSecond,
+        )
+        val adherence = requireNotNull(AdherenceEvaluator.of(geometry)).evaluate(fix, previous = null)
+        return TrackingState(active = true, geometry = geometry, adherence = adherence)
+    }
+
+    private fun clock(instant: Instant) = formatClock(instant, pacific, context.resources.configuration.locales[0])
+
+    private val patternTimes = timetabled.stops.map { clock(it.arrivalAt) }
+
+    private fun showCard(tracking: TrackingState) {
+        compose.setContent {
+            AppTheme(darkTheme = false) { StatusArea(statusCardModel(tracking, trip.vehicleId), TrackingProblem.NONE, onSignIn = {}) }
+        }
+    }
+
+    /** The card's last line on such a run: how far the next stop is, and nothing more. */
+    private fun assertDistanceAndNoTime(tracking: TrackingState) {
+        val metres = requireNotNull(tracking.adherence).distanceToNextStopM.roundToInt()
+        compose.onNodeWithText(context.getString(R.string.tracking_adherence_distance_m, metres), useUnmergedTree = true).assertExists()
+        for (time in patternTimes) {
+            compose.onAllNodesWithText(time, substring = true, useUnmergedTree = true).assertCountEquals(0)
+        }
+    }
+
+    private fun notificationLine(tracking: TrackingState): String {
+        val text = notificationText(tracking, trip, waiting = null)
+        val built = TrackingNotification(context).buildActiveNotification(text, routeColor = null)
+        return built.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+    }
+
+    @Test
+    fun offTheRoute_theCardShowsHowFarTheNextStopIs_andNoTime() {
+        val tracking = tracking(frequent, offRoute = true)
+        showCard(tracking)
+
+        compose.onNodeWithText(context.getString(R.string.tracking_adherence_off_route_short), useUnmergedTree = true).assertExists()
+        assertDistanceAndNoTime(tracking)
+    }
+
+    @Test
+    fun onTheRoute_theCardShowsHowFarTheNextStopIs_andNoTime() {
+        val tracking = tracking(frequent, offRoute = false)
+        showCard(tracking)
+
+        compose.onNodeWithText(context.getString(R.string.tracking_adherence_no_schedule), useUnmergedTree = true).assertExists()
+        assertDistanceAndNoTime(tracking)
+    }
+
+    @Test
+    fun offTheRoute_aTimetabledTripsCard_showsTheNextStopsTime() {
+        val tracking = tracking(timetabled, offRoute = true)
+        showCard(tracking)
+
+        compose.onNodeWithText(clock(requireNotNull(tracking.adherence).nextStop.arrivalAt), substring = true, useUnmergedTree = true)
+            .assertExists()
+    }
+
+    @Test
+    fun theNotification_onTheRouteOrOff_showsNoTime() {
+        val reporting = context.getString(R.string.tracking_reports_reporting)
+
+        assertEquals(reporting, notificationLine(tracking(frequent, offRoute = true)))
+        assertEquals(reporting, notificationLine(tracking(frequent, offRoute = false)))
+        val offTimetabled = tracking(timetabled, offRoute = true)
+        val timetabledLine = notificationLine(offTimetabled)
+        assertTrue(timetabledLine, timetabledLine.contains(clock(requireNotNull(offTimetabled.adherence).nextStop.arrivalAt)))
+    }
+}

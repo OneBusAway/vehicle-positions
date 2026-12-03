@@ -110,4 +110,5 @@ private fun TripGeometryDto.toTripGeometry() = TripGeometry(
     routeTextColor = route.textColor,
     headsign = headsign,
     shapeFromStops = shape.fromStops,
+    fromFrequencies = fromFrequencies,
 )

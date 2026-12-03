@@ -6,7 +6,21 @@ import java.time.Instant
 import kotlin.math.max
 
 /** How the driver is keeping to the route and the schedule, judged from one position fix. */
-enum class AdherenceStatus { ON_TIME, EARLY, LATE, OFF_SCHEDULE, OFF_ROUTE }
+enum class AdherenceStatus {
+    ON_TIME,
+    EARLY,
+    LATE,
+    OFF_SCHEDULE,
+    OFF_ROUTE,
+
+    /**
+     * On the route, on a trip frequencies.txt runs ([TripGeometry.fromFrequencies]): its stops' times are the pattern
+     * each run follows, so there are no times to judge this run by. The feed calls a run by headway (exact_times 0 or
+     * blank) UNSCHEDULED. It times an exact_times=1 run from its frequencies.txt row's departures, which the app isn't
+     * sent, so the app judges neither kind.
+     */
+    UNSCHEDULED,
+}
 
 data class Adherence(
     val fix: LocationFix,
@@ -56,6 +70,7 @@ class AdherenceEvaluator private constructor(
 
         val status = when {
             !isOnRoute -> AdherenceStatus.OFF_ROUTE
+            trip.fromFrequencies -> AdherenceStatus.UNSCHEDULED
             deviation < -trip.thresholds.scheduleEarlyS.toDouble() ||
                 deviation > trip.thresholds.scheduleLateS.toDouble() -> AdherenceStatus.OFF_SCHEDULE
             deviation < EARLY_THRESHOLD_SEC -> AdherenceStatus.EARLY

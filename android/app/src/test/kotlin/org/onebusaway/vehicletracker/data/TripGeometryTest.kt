@@ -63,6 +63,7 @@ class TripGeometryTest {
         assertEquals("FFFFFF", trip.routeTextColor)
         assertEquals("North", trip.headsign)
         assertFalse(trip.shapeFromStops)
+        assertFalse(trip.fromFrequencies)
         assertEquals("/api/v1/gtfs/trips/T1", server.takeRequest().path)
     }
 
@@ -78,6 +79,20 @@ class TripGeometryTest {
         server.enqueue(MockResponse().setBody(payload.replace(""","from_stops":false""", "")))
 
         assertFalse(catalog.trip("T1").getOrThrow().shapeFromStops)
+    }
+
+    @Test fun `a trip frequencies txt runs is read as one`() = runTest {
+        server.enqueue(MockResponse().setBody(tripJson(fromFrequencies = true)))
+
+        assertTrue(catalog.trip("T1").getOrThrow().fromFrequencies)
+    }
+
+    @Test fun `a server that predates trips marked as run from frequencies still decodes`() = runTest {
+        val payload = tripJson()
+        require(""""from_frequencies":false,""" in payload) { "the fixture no longer writes the mark where this test strips it" }
+        server.enqueue(MockResponse().setBody(payload.replace(""""from_frequencies":false,""", "")))
+
+        assertFalse(catalog.trip("T1").getOrThrow().fromFrequencies)
     }
 
     @Test fun `a null direction id still decodes`() = runTest {

@@ -418,7 +418,8 @@ private fun StopList(
             when (row) {
                 is StopRow.Stop -> StopListRow(
                     name = row.stop.name,
-                    time = formatClock(row.stop.arrivalAt, geometry.timezone, LocalLocale.current.platformLocale),
+                    time = stopRowTime(row.stop, geometry)
+                        ?.let { formatClock(it, geometry.timezone, LocalLocale.current.platformLocale) }.orEmpty(),
                     kind = row.kind,
                     strip = strip,
                 )
@@ -539,6 +540,8 @@ private fun statusShort(model: StatusCardModel): String = when (model) {
     is StatusCardModel.Adherence -> deviationText(model.deviationSec)
     is StatusCardModel.OffSchedule -> deviationText(model.deviationSec)
     is StatusCardModel.OffRoute -> stringResource(R.string.tracking_adherence_off_route_short)
+    // No times of its own to be off from.
+    is StatusCardModel.Unscheduled -> ""
     // No fix, so no vehicle row to put this in.
     is StatusCardModel.WaitingForGps, StatusCardModel.NoSchedule -> ""
 }

@@ -1,6 +1,7 @@
 package org.onebusaway.vehicletracker.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.onebusaway.vehicletracker.data.TrackingState
@@ -68,6 +69,16 @@ class StatusCardModelTest {
         }
     }
 
+    @Test fun `a run frequencies txt runs says no schedule, with the next stop and how far, whatever the clock`() {
+        val frequent = t1.copy(fromFrequencies = true)
+        val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6000, -122.3300, at(12, 0)), previous = null)
+
+        val model = statusCardModel(TrackingState(active = true, geometry = frequent, adherence = adherence), vehicleId = "4317")
+
+        assertEquals(StatusCardModel.Unscheduled(t1.stops[1], adherence.distanceToNextStopM), model)
+        assertEquals(StatusTone.NEUTRAL, model.tone)
+    }
+
     @Test fun `off schedule takes its tone from the direction it is off in`() {
         val farAhead = statusCardModel(atStop1(-1000), vehicleId = "4317")
         val farBehind = statusCardModel(atStop1(6000), vehicleId = "4317")
@@ -91,6 +102,18 @@ class StatusCardModelTest {
         assertEquals(adherence.projection.distanceToShape, model.distanceFromRouteM, 0.0)
         assertEquals(adherence.nextStop, model.nextStop)
         assertEquals(adherence.distanceToNextStopM, model.distanceToNextStopM, 0.0)
+        assertFalse(model.fromFrequencies)
+    }
+
+    /** So the card can leave out the next stop's time, which is the pattern's. */
+    @Test fun `off route on a run frequencies txt runs says so`() {
+        val frequent = t1.copy(fromFrequencies = true)
+        val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6045, -122.3200, at(12, 5)), previous = null)
+
+        val model = statusCardModel(TrackingState(active = true, geometry = frequent, adherence = adherence), vehicleId = "4317")
+
+        assertTrue(model is StatusCardModel.OffRoute)
+        assertTrue((model as StatusCardModel.OffRoute).fromFrequencies)
     }
 
     @Test fun `with the trip but no fix yet it waits, from the first stop`() {
