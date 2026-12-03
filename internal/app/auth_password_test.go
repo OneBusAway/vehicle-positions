@@ -340,12 +340,12 @@ func TestStore_ChangeOwnPassword_KeepsALaterEnd(t *testing.T) {
 	require.NoError(t, err)
 	_, live := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
 	later := time.Now().Add(time.Hour).Truncate(time.Microsecond)
-	_, err = store.pool.Exec(ctx, `UPDATE users SET sessions_valid_after = $2 WHERE id = $1`, userID, later)
+	_, err = store.Pool().Exec(ctx, `UPDATE users SET sessions_valid_after = $2 WHERE id = $1`, userID, later)
 	require.NoError(t, err)
 
 	require.NoError(t, store.ChangeOwnPassword(ctx, passwordChange{UserID: userID, CheckedHash: checked, NewPassword: "new password", KeepTokenHash: live}))
 	var end time.Time
-	require.NoError(t, store.pool.QueryRow(ctx, `SELECT sessions_valid_after FROM users WHERE id = $1`, userID).Scan(&end))
+	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT sessions_valid_after FROM users WHERE id = $1`, userID).Scan(&end))
 	assert.True(t, later.Equal(end), "%s, not %s", later, end)
 }
 

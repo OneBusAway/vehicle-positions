@@ -59,8 +59,19 @@ func NewStore(ctx context.Context, databaseURL string) (*Store, error) {
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 
-	return &Store{pool: pool, queries: db.New(pool)}, nil
+	return newStoreOn(pool), nil
 }
+
+// newStoreOn is a store on pool. NewStore hands it the pool it has connected
+// and pinged. A test hands it one that reaches no database, to see what the
+// server answers while the database is away.
+func newStoreOn(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool, queries: db.New(pool)}
+}
+
+// Pool is the connection pool the store runs on. The server never calls it.
+// Tests do, to set up the rows a test needs and to read what the store wrote.
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 // errDatabaseURL repeats none of DATABASE_URL, as a URL that can't be read has
 // no part that is known not to be the password.

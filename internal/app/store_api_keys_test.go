@@ -11,7 +11,7 @@ import (
 
 func clearAPIKeys(t *testing.T, store *Store) {
 	t.Helper()
-	_, err := store.pool.Exec(context.Background(), "DELETE FROM api_keys")
+	_, err := store.Pool().Exec(context.Background(), "DELETE FROM api_keys")
 	require.NoError(t, err)
 }
 
@@ -132,7 +132,7 @@ func TestStore_ListAPIKeysPage(t *testing.T) {
 	clearAPIKeys(t, store)
 	t.Cleanup(func() { clearAPIKeys(t, store) })
 
-	_, err := store.pool.Exec(ctx, `
+	_, err := store.Pool().Exec(ctx, `
 		INSERT INTO api_keys (name, key_hash)
 		VALUES ('first', $1), ('second', $2), ('third', $3)`,
 		hashAPIKey("first-key"), hashAPIKey("second-key"), hashAPIKey("third-key"))

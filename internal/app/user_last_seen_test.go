@@ -32,10 +32,10 @@ func TestMigration_LastSeenUpAndDown(t *testing.T) {
 	ctx := context.Background()
 
 	name := fmt.Sprintf("last_seen_migration_%d", time.Now().UnixNano())
-	_, err := store.pool.Exec(ctx, "CREATE DATABASE "+name)
+	_, err := store.Pool().Exec(ctx, "CREATE DATABASE "+name)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := store.pool.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
+		_, err := store.Pool().Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
 		assert.NoError(t, err)
 	})
 	dbURL, err := url.Parse(testDatabaseURL(t))

@@ -20,7 +20,7 @@ var periodStart = time.Date(2031, 3, 10, 10, 0, 0, 0, time.UTC)
 // cleared is nil.
 func insertAlert(t *testing.T, store *Store, trip model.TripSummary, kind, routeID string, raised time.Time, cleared *time.Time) {
 	t.Helper()
-	_, err := store.pool.Exec(context.Background(),
+	_, err := store.Pool().Exec(context.Background(),
 		`INSERT INTO alert_history (kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at, cleared_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		kind, trip.VehicleID, trip.ID, raised.Format(time.RFC3339Nano), routeID, raised, cleared)
@@ -76,7 +76,7 @@ func TestStore_ListAlertsRaisedBetween_Empty(t *testing.T) {
 func TestStore_AlertHistoryRaisedIndexExists(t *testing.T) {
 	store := newTestStore(t)
 	var indexDef string
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		`SELECT indexdef FROM pg_indexes
 		 WHERE schemaname = current_schema() AND tablename = 'alert_history' AND indexname = 'idx_alert_history_raised'`,
 	).Scan(&indexDef)
@@ -111,14 +111,14 @@ func TestStore_ListAlertsRaisedBetween_ReadsOnlyThePeriod(t *testing.T) {
 	trip := startAlertTrip(t, store)
 
 	// Ten cleared alerts a day for 180 days from periodStart.
-	_, err := store.pool.Exec(ctx,
+	_, err := store.Pool().Exec(ctx,
 		`INSERT INTO alert_history (kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at, cleared_at)
 		 SELECT 'quiet', $1, $2, 'T' || n, 'R1', $3::timestamptz + n * interval '144 minutes',
 		        $3::timestamptz + n * interval '144 minutes' + interval '5 minutes'
 		 FROM generate_series(0, 1799) AS n`,
 		trip.VehicleID, trip.ID, periodStart)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx, "ANALYZE alert_history")
+	_, err = store.Pool().Exec(ctx, "ANALYZE alert_history")
 	require.NoError(t, err)
 
 	from := periodStart.Add(90 * 24 * time.Hour)
@@ -127,7 +127,7 @@ func TestStore_ListAlertsRaisedBetween_ReadsOnlyThePeriod(t *testing.T) {
 		Plan planNode `json:"Plan"`
 	}
 	var raw []byte
-	err = store.pool.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+listAlertsRaisedBetweenSQL, from, to).Scan(&raw)
+	err = store.Pool().QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+listAlertsRaisedBetweenSQL, from, to).Scan(&raw)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &plan))
 	require.Len(t, plan, 1)

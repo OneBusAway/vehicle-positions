@@ -20,7 +20,7 @@ func TestSeedDev_LoadsOnMigratedDatabase(t *testing.T) {
 	seed, err := os.ReadFile("../../seed_dev.sql")
 	require.NoError(t, err)
 
-	tx, err := store.pool.Begin(ctx)
+	tx, err := store.Pool().Begin(ctx)
 	require.NoError(t, err)
 	defer rollbackTx(tx)
 	for run := 1; run <= 2; run++ {

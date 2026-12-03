@@ -27,7 +27,7 @@ func insertReportTrip(t *testing.T, store *Store, userID int64, vehicleID, route
 		status = "active"
 	}
 	var id int64
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		`INSERT INTO trips (user_id, vehicle_id, route_id, gtfs_trip_id, start_time, end_time, status)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
 		userID, vehicleID, routeID, gtfsTripID, start, end, status).Scan(&id)
@@ -83,7 +83,7 @@ func TestStore_ListTripsStartedBetween(t *testing.T) {
 func clearKeptReportDay(t *testing.T, store *Store) {
 	t.Helper()
 	clear := func() {
-		_, err := store.pool.Exec(context.Background(), `DELETE FROM service_day_totals WHERE service_date = $1`, reportingtest.ReportDay)
+		_, err := store.Pool().Exec(context.Background(), `DELETE FROM service_day_totals WHERE service_date = $1`, reportingtest.ReportDay)
 		require.NoError(t, err)
 	}
 	clear()
@@ -191,7 +191,7 @@ func storeReportDay(t *testing.T, store *Store, trips []model.TripSummary, trail
 				tr.VehicleID, strconv.FormatInt(users[tr.VehicleID], 10), tr.GtfsTripID, p.Latitude, p.Longitude, p.Timestamp,
 				time.Unix(p.Timestamp, 0).Add(time.Second))
 		}
-		require.NoError(t, store.pool.SendBatch(ctx, batch).Close())
+		require.NoError(t, store.Pool().SendBatch(ctx, batch).Close())
 
 		stored, err := store.ListTripLocations(ctx, id)
 		require.NoError(t, err)

@@ -22,7 +22,7 @@ func clearTripTestData(t *testing.T, store *Store) {
 	t.Helper()
 	ctx := context.Background()
 	for _, table := range []string{"location_points", "trips", "user_vehicles", "vehicles", "users"} {
-		_, err := store.pool.Exec(ctx, "DELETE FROM "+table)
+		_, err := store.Pool().Exec(ctx, "DELETE FROM "+table)
 		require.NoError(t, err)
 	}
 }
@@ -40,7 +40,7 @@ func setupTripTestData(t *testing.T, store *Store) int64 {
 
 	// Create a test user.
 	var userID int64
-	err := store.pool.QueryRow(ctx,
+	err := store.Pool().QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash, role)
 		 VALUES ('Trip Driver', 'tripdriver@test.com', '$2a$10$dummyhash000000000000000000000000000000000000000000', 'driver')
 		 RETURNING id`,
@@ -48,11 +48,11 @@ func setupTripTestData(t *testing.T, store *Store) int64 {
 	require.NoError(t, err)
 
 	// Create a test vehicle.
-	_, err = store.pool.Exec(ctx, "INSERT INTO vehicles (id, label) VALUES ('bus-trip-1', 'Bus 1')")
+	_, err = store.Pool().Exec(ctx, "INSERT INTO vehicles (id, label) VALUES ('bus-trip-1', 'Bus 1')")
 	require.NoError(t, err)
 
 	// Assign user to vehicle.
-	_, err = store.pool.Exec(ctx, "INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'bus-trip-1')", userID)
+	_, err = store.Pool().Exec(ctx, "INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, 'bus-trip-1')", userID)
 	require.NoError(t, err)
 
 	return userID
@@ -68,7 +68,7 @@ func setupTripUser(t *testing.T, store *Store, name, email, vehicleID, vehicleLa
 	ctx := context.Background()
 
 	var userID int64
-	err := store.pool.QueryRow(ctx,
+	err := store.Pool().QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash, role)
 		 VALUES ($1, $2, '$2a$10$dummyhash000000000000000000000000000000000000000000', 'driver')
 		 RETURNING id`,
@@ -76,12 +76,12 @@ func setupTripUser(t *testing.T, store *Store, name, email, vehicleID, vehicleLa
 	).Scan(&userID)
 	require.NoError(t, err)
 
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO vehicles (id, label) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
 		vehicleID, vehicleLabel)
 	require.NoError(t, err)
 
-	_, err = store.pool.Exec(ctx, "INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, $2)", userID, vehicleID)
+	_, err = store.Pool().Exec(ctx, "INSERT INTO user_vehicles (user_id, vehicle_id) VALUES ($1, $2)", userID, vehicleID)
 	require.NoError(t, err)
 
 	return userID
@@ -279,7 +279,7 @@ func TestStore_ListTrails(t *testing.T) {
 	otherDriver := setupTripUser(t, store, "Other Driver", "trail-other@test.com", "bus-trail-other", "Bus Trail Other")
 	point := func(vehicleID string, driverID int64, lat float64, ts, receivedAt time.Time) {
 		t.Helper()
-		_, err := store.pool.Exec(ctx,
+		_, err := store.Pool().Exec(ctx,
 			`INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
 			 VALUES ($1, $2, '', $3, $3, $4, $5)`,
 			vehicleID, strconv.FormatInt(driverID, 10), lat, ts.Unix(), receivedAt)
@@ -350,7 +350,7 @@ func TestStore_ListTrails_TimestampBounds(t *testing.T) {
 	driver := setupTripUser(t, store, "Bounds Driver", "trail-bounds@test.com", "bus-bounds", "Bus Bounds")
 	point := func(lat float64, ts, receivedAt time.Time) {
 		t.Helper()
-		_, err := store.pool.Exec(ctx,
+		_, err := store.Pool().Exec(ctx,
 			`INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
 			 VALUES ('bus-bounds', $1, '', $2, $2, $3, $4)`,
 			strconv.FormatInt(driver, 10), lat, ts.Unix(), receivedAt)
@@ -470,7 +470,7 @@ func TestStore_StartTrip_RollbackOnDuplicate(t *testing.T) {
 
 	// Verify only one trip exists (no stale rows from rolled-back attempt).
 	var count int
-	err = store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM trips WHERE user_id = $1", userID).Scan(&count)
+	err = store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM trips WHERE user_id = $1", userID).Scan(&count)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count, "rolled-back trip should not leave stale rows")
 }
@@ -489,13 +489,13 @@ func TestStore_EndTrip_Success(t *testing.T) {
 
 	// Verify trip is completed in DB.
 	var status string
-	err = store.pool.QueryRow(ctx, "SELECT status FROM trips WHERE id = $1", trip.ID).Scan(&status)
+	err = store.Pool().QueryRow(ctx, "SELECT status FROM trips WHERE id = $1", trip.ID).Scan(&status)
 	require.NoError(t, err)
 	assert.Equal(t, "completed", status)
 
 	// Verify end_time is set.
 	var endTimeSet bool
-	err = store.pool.QueryRow(ctx, "SELECT end_time IS NOT NULL FROM trips WHERE id = $1", trip.ID).Scan(&endTimeSet)
+	err = store.Pool().QueryRow(ctx, "SELECT end_time IS NOT NULL FROM trips WHERE id = $1", trip.ID).Scan(&endTimeSet)
 	require.NoError(t, err)
 	assert.True(t, endTimeSet, "end_time should be set after ending trip")
 }
@@ -541,7 +541,7 @@ func TestStore_EndTrip_KeepsTheTimeThePhoneGives(t *testing.T) {
 			trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "")
 			require.NoError(t, err)
 			var start time.Time
-			require.NoError(t, store.pool.QueryRow(ctx,
+			require.NoError(t, store.Pool().QueryRow(ctx,
 				"UPDATE trips SET start_time = date_trunc('second', NOW()) - $2 * interval '1 second' WHERE id = $1 RETURNING start_time",
 				trip.ID, int64(startedAgo.Seconds())).Scan(&start))
 
@@ -556,7 +556,7 @@ func TestStore_EndTrip_KeepsTheTimeThePhoneGives(t *testing.T) {
 			after := time.Now().Add(time.Second)
 
 			var got time.Time
-			require.NoError(t, store.pool.QueryRow(ctx, "SELECT end_time FROM trips WHERE id = $1", trip.ID).Scan(&got))
+			require.NoError(t, store.Pool().QueryRow(ctx, "SELECT end_time FROM trips WHERE id = $1", trip.ID).Scan(&got))
 			earliest, latest := tc.want(start, before, after)
 			assert.False(t, got.Before(earliest), "end_time %s is before %s", got, earliest)
 			assert.False(t, got.After(latest), "end_time %s is after %s", got, latest)
@@ -631,7 +631,7 @@ func TestStore_EndTripByID_FreesLockedOutDriver(t *testing.T) {
 	assert.Equal(t, "Bus 1", ended.VehicleLabel)
 
 	var status string
-	err = store.pool.QueryRow(ctx, "SELECT status FROM trips WHERE id = $1", trip.ID).Scan(&status)
+	err = store.Pool().QueryRow(ctx, "SELECT status FROM trips WHERE id = $1", trip.ID).Scan(&status)
 	require.NoError(t, err)
 	assert.Equal(t, "completed", status)
 
@@ -683,7 +683,7 @@ func TestStore_EndTripByID_AlreadyEnded(t *testing.T) {
 	require.NoError(t, err)
 	// The driver ended it an hour ago.
 	endedAt := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
-	_, err = store.pool.Exec(ctx, "UPDATE trips SET status = 'completed', end_time = $2 WHERE id = $1", trip.ID, endedAt)
+	_, err = store.Pool().Exec(ctx, "UPDATE trips SET status = 'completed', end_time = $2 WHERE id = $1", trip.ID, endedAt)
 	require.NoError(t, err)
 
 	ended, err := store.EndTripByID(ctx, trip.ID)
@@ -691,7 +691,7 @@ func TestStore_EndTripByID_AlreadyEnded(t *testing.T) {
 	assert.Nil(t, ended)
 
 	var endAfter time.Time
-	err = store.pool.QueryRow(ctx, "SELECT end_time FROM trips WHERE id = $1", trip.ID).Scan(&endAfter)
+	err = store.Pool().QueryRow(ctx, "SELECT end_time FROM trips WHERE id = $1", trip.ID).Scan(&endAfter)
 	require.NoError(t, err)
 	assert.True(t, endAfter.Equal(endedAt), "an ended trip's end_time must not be overwritten: got %v, want %v", endAfter, endedAt)
 }
@@ -775,7 +775,7 @@ func TestStore_StartTrip_ConcurrentAttempts(t *testing.T) {
 
 	// Verify only one trip in DB.
 	var count int
-	err := store.pool.QueryRow(context.Background(), "SELECT COUNT(*) FROM trips WHERE user_id = $1 AND status = 'active'", userID).Scan(&count)
+	err := store.Pool().QueryRow(context.Background(), "SELECT COUNT(*) FROM trips WHERE user_id = $1 AND status = 'active'", userID).Scan(&count)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count, "only one active trip should exist after concurrent attempts")
 }
@@ -801,7 +801,7 @@ func TestStore_EndTrip_UpdatedAtChanges(t *testing.T) {
 	require.NoError(t, err)
 
 	var beforeUpdated time.Time
-	err = store.pool.QueryRow(ctx, "SELECT updated_at FROM trips WHERE id = $1", trip.ID).Scan(&beforeUpdated)
+	err = store.Pool().QueryRow(ctx, "SELECT updated_at FROM trips WHERE id = $1", trip.ID).Scan(&beforeUpdated)
 	require.NoError(t, err)
 
 	// Small delay to ensure the DB clock advances.
@@ -811,7 +811,7 @@ func TestStore_EndTrip_UpdatedAtChanges(t *testing.T) {
 	require.NoError(t, err)
 
 	var afterUpdated time.Time
-	err = store.pool.QueryRow(ctx, "SELECT updated_at FROM trips WHERE id = $1", trip.ID).Scan(&afterUpdated)
+	err = store.Pool().QueryRow(ctx, "SELECT updated_at FROM trips WHERE id = $1", trip.ID).Scan(&afterUpdated)
 	require.NoError(t, err)
 	assert.True(t, afterUpdated.After(beforeUpdated), "updated_at should advance after ending trip")
 }
@@ -826,7 +826,7 @@ func TestStore_AuthorizeLocation(t *testing.T) {
 	ctx := context.Background()
 
 	driver2 := setupTripUser(t, store, "Driver Two", "driver2-auth@test.com", "bus-102", "Bus 102")
-	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id, label) VALUES ('bus-101', 'Bus 101')")
+	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id, label) VALUES ('bus-101', 'Bus 101')")
 	require.NoError(t, err)
 	driverID := strconv.FormatInt(driver2, 10)
 	report := func(vehicleID, tripID, routeID string) *model.LocationReport {
@@ -848,13 +848,13 @@ func TestStore_AuthorizeLocation(t *testing.T) {
 	require.NoError(t, store.DeactivateVehicle(ctx, "bus-102"))
 	assert.ErrorIs(t, store.AuthorizeLocation(ctx, report("bus-102", "", "")), ErrVehicleInactive)
 
-	_, err = store.pool.Exec(ctx, "UPDATE vehicles SET active = true WHERE id = 'bus-102'")
+	_, err = store.Pool().Exec(ctx, "UPDATE vehicles SET active = true WHERE id = 'bus-102'")
 	require.NoError(t, err)
 	mustEndTrip(t, store, ctx, trip.ID, driver2)
 	assert.ErrorIs(t, store.AuthorizeLocation(ctx, report("bus-102", "", "")), ErrNoActiveTrip, "trip ended")
 
 	var ghosts int
-	require.NoError(t, store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = 'ghost-999'").Scan(&ghosts))
+	require.NoError(t, store.Pool().QueryRow(ctx, "SELECT COUNT(*) FROM vehicles WHERE id = 'ghost-999'").Scan(&ghosts))
 	assert.Zero(t, ghosts, "authorizing must never create a vehicle")
 }
 
@@ -957,7 +957,7 @@ func TestStore_StartTrip_OneActiveTripPerVehicle(t *testing.T) {
 
 	setupTripUser(t, store, "Driver C", "driver-c-busy@test.com", "bus-102", "Bus 102")
 	var driverC int64
-	require.NoError(t, store.pool.QueryRow(ctx, "SELECT id FROM users WHERE email = 'driver-c-busy@test.com'").Scan(&driverC))
+	require.NoError(t, store.Pool().QueryRow(ctx, "SELECT id FROM users WHERE email = 'driver-c-busy@test.com'").Scan(&driverC))
 	require.NoError(t, store.DeactivateVehicle(ctx, "bus-102"))
 	_, err = store.StartTrip(ctx, driverC, "bus-102", "R1", "T1")
 	assert.ErrorIs(t, err, ErrVehicleInactive)
@@ -1048,7 +1048,7 @@ func blockedBehind(store *Store, pid, depth int) int {
 			WHERE $1 = ANY(pg_blocking_pids(holder.pid))`
 	}
 	var n int
-	if err := store.pool.QueryRow(context.Background(), query, pid).Scan(&n); err != nil {
+	if err := store.Pool().QueryRow(context.Background(), query, pid).Scan(&n); err != nil {
 		return 0
 	}
 	return n
@@ -1086,7 +1086,7 @@ func unassignDuringStart(t *testing.T, store *Store, userID int64, vehicleID str
 func assignmentExists(t *testing.T, store *Store, userID int64, vehicleID string) bool {
 	t.Helper()
 	var exists bool
-	require.NoError(t, store.pool.QueryRow(context.Background(),
+	require.NoError(t, store.Pool().QueryRow(context.Background(),
 		"SELECT EXISTS (SELECT 1 FROM user_vehicles WHERE user_id = $1 AND vehicle_id = $2)",
 		userID, vehicleID).Scan(&exists))
 	return exists
@@ -1095,7 +1095,7 @@ func assignmentExists(t *testing.T, store *Store, userID int64, vehicleID string
 func activeTripExists(t *testing.T, store *Store, userID int64, vehicleID string) bool {
 	t.Helper()
 	var exists bool
-	require.NoError(t, store.pool.QueryRow(context.Background(),
+	require.NoError(t, store.Pool().QueryRow(context.Background(),
 		"SELECT EXISTS (SELECT 1 FROM trips WHERE user_id = $1 AND vehicle_id = $2 AND status = 'active')",
 		userID, vehicleID).Scan(&exists))
 	return exists

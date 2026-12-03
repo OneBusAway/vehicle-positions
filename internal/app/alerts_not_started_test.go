@@ -24,7 +24,7 @@ func TestAlerts_NotStartedFromStore(t *testing.T) {
 	_, err = store.EndTrip(ctx, trip.ID, userID, nil)
 	require.NoError(t, err)
 	// The trip ran T1 a minute late on the test day.
-	_, err = store.pool.Exec(ctx, `UPDATE trips SET start_time = $1, end_time = $2 WHERE id = $3`,
+	_, err = store.Pool().Exec(ctx, `UPDATE trips SET start_time = $1, end_time = $2 WHERE id = $3`,
 		alertingtest.OnBlockDay(8, 1, 0), alertingtest.OnBlockDay(8, 12, 0), trip.ID)
 	require.NoError(t, err)
 

@@ -132,7 +132,7 @@ func TestStore_LastSeenTwiceInOneTransaction(t *testing.T) {
 	}
 	before := updatedAt()
 
-	tx, err := store.pool.Begin(ctx)
+	tx, err := store.Pool().Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.New(tx)

@@ -34,7 +34,7 @@ type historyRow struct {
 
 func alertHistoryRows(t *testing.T, store *Store) []historyRow {
 	t.Helper()
-	rows, err := store.pool.Query(context.Background(), "SELECT id, kind, raised_at, cleared_at FROM alert_history ORDER BY id")
+	rows, err := store.Pool().Query(context.Background(), "SELECT id, kind, raised_at, cleared_at FROM alert_history ORDER BY id")
 	require.NoError(t, err)
 	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[historyRow])
 	require.NoError(t, err)

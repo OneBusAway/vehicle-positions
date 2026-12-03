@@ -14,7 +14,6 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
-	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,7 +28,7 @@ func newAwayStore(t *testing.T) *Store {
 	pool, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/db?sslmode=disable&connect_timeout=2")
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return &Store{pool: pool, queries: db.New(pool)}
+	return newStoreOn(pool)
 }
 
 // TestReport_DatabaseAway: a report while the database is away is answered 503,
@@ -145,7 +144,7 @@ func TestDatabaseAway_FromPostgres(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 
-	_, err := store.pool.Exec(ctx, "SELECT pg_terminate_backend(pg_backend_pid())")
+	_, err := store.Pool().Exec(ctx, "SELECT pg_terminate_backend(pg_backend_pid())")
 	require.Error(t, err)
 	assert.True(t, httpx.DatabaseAway(err), "a connection the server ended: %v", err)
 
@@ -156,7 +155,7 @@ func TestDatabaseAway_FromPostgres(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, httpx.DatabaseAway(err), "a query that took too long: %v", err)
 
-	_, err = store.pool.Exec(ctx, "SELECT 1/0")
+	_, err = store.Pool().Exec(ctx, "SELECT 1/0")
 	require.Error(t, err)
 	assert.False(t, httpx.DatabaseAway(err), "a query it refuses: %v", err)
 }

@@ -464,7 +464,7 @@ func TestReportsPage_GapsFromTheStore(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	clearKept := func() {
-		_, err := store.pool.Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, reportingtest.ReportDay.AddDate(0, 0, -13), reportingtest.ReportDay)
+		_, err := store.Pool().Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, reportingtest.ReportDay.AddDate(0, 0, -13), reportingtest.ReportDay)
 		require.NoError(t, err)
 	}
 	clearTripTestData(t, store)

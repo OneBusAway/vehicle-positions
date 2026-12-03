@@ -72,7 +72,7 @@ func TestStore_SignIn_AccountChangedMeanwhile(t *testing.T) {
 			return store.SetUserActiveAndRevokeSessions(ctx, userID, false)
 		}, true},
 		{"deleted", func(_ *testing.T, userID int64) error {
-			_, err := store.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+			_, err := store.Pool().Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
 			return err
 		}, true},
 		{"renamed", func(_ *testing.T, userID int64) error {
@@ -371,9 +371,9 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			require.Len(t, rows, 1)
 			assert.Equal(t, audit.AuditPassword, rows[0].Action, "the change, and no sign-in")
 			var kept, seen int
-			require.NoError(t, store.pool.QueryRow(ctx, "SELECT count(*) FROM refresh_tokens WHERE user_id = $1", ana.ID).Scan(&kept))
+			require.NoError(t, store.Pool().QueryRow(ctx, "SELECT count(*) FROM refresh_tokens WHERE user_id = $1", ana.ID).Scan(&kept))
 			assert.Equal(t, 1, kept, "only the other phone's")
-			require.NoError(t, store.pool.QueryRow(ctx, "SELECT count(last_seen_at) FROM users WHERE id = $1", ana.ID).Scan(&seen))
+			require.NoError(t, store.Pool().QueryRow(ctx, "SELECT count(last_seen_at) FROM users WHERE id = $1", ana.ID).Scan(&seen))
 			assert.Zero(t, seen, "not a sign-in")
 
 			racing.meanwhile = nil

@@ -399,7 +399,7 @@ func TestHandleListAPIKeys_ReachesEveryKey(t *testing.T) {
 	t.Cleanup(func() { clearAPIKeys(t, store) })
 
 	// 1001 keys, one a minute apart, "Consumer 0001" the oldest.
-	_, err := store.pool.Exec(context.Background(), `
+	_, err := store.Pool().Exec(context.Background(), `
 		INSERT INTO api_keys (name, key_hash, created_at, updated_at)
 		SELECT 'Consumer ' || lpad(g::text, 4, '0'), md5(g::text) || md5('x' || g::text),
 		       NOW() - (1002 - g) * INTERVAL '1 minute', NOW() - (1002 - g) * INTERVAL '1 minute'

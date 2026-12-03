@@ -21,7 +21,7 @@ func TestStore_ServiceDays(t *testing.T) {
 	// Days of their own, cleared after, since the test database is shared.
 	day := func(d int) time.Time { return time.Date(2031, 3, d, 0, 0, 0, 0, time.UTC) }
 	clear := func() {
-		_, err := store.pool.Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, day(1), day(31))
+		_, err := store.Pool().Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, day(1), day(31))
 		require.NoError(t, err)
 	}
 	clear()
@@ -83,7 +83,7 @@ func TestStore_ServiceDaysSkipsARowThatDoesNotDecode(t *testing.T) {
 	ctx := context.Background()
 	day := func(d int) time.Time { return time.Date(2031, 4, d, 0, 0, 0, 0, time.UTC) }
 	clear := func() {
-		_, err := store.pool.Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, day(1), day(30))
+		_, err := store.Pool().Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, day(1), day(30))
 		require.NoError(t, err)
 	}
 	clear()
@@ -95,7 +95,7 @@ func TestStore_ServiceDaysSkipsARowThatDoesNotDecode(t *testing.T) {
 	}
 	require.NoError(t, store.SaveServiceDay(ctx, kept(day(3))))
 	require.NoError(t, store.SaveServiceDay(ctx, kept(day(5))))
-	_, err := store.pool.Exec(ctx, `INSERT INTO service_day_totals (service_date, on_time_early_s, on_time_late_s, totals)
+	_, err := store.Pool().Exec(ctx, `INSERT INTO service_day_totals (service_date, on_time_early_s, on_time_late_s, totals)
 		VALUES ($1, 60, 300, '{"routes": 5}')`, day(4))
 	require.NoError(t, err)
 

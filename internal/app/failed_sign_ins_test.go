@@ -629,7 +629,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 		`198.51.100.52 sign_in_failed {"via": "admin", "attempts": 2}`,
 	}, got)
 	var kept int
-	require.NoError(t, store.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log a WHERE a::text ILIKE '%Tr0ub4dor%'`).Scan(&kept))
+	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT count(*) FROM audit_log a WHERE a::text ILIKE '%Tr0ub4dor%'`).Scan(&kept))
 	assert.Zero(t, kept, "nothing typed is kept")
 
 	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)

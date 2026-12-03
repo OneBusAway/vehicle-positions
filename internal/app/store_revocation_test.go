@@ -22,7 +22,7 @@ func insertRevocationTestUser(t *testing.T, store *Store) int64 {
 	t.Cleanup(func() { cleanupTestUsers(t, store, email) })
 
 	var id int64
-	err := store.pool.QueryRow(ctx,
+	err := store.Pool().QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id`,
 		"Revocation Test User",
 		email,
@@ -38,7 +38,7 @@ func insertRevocationTestUser(t *testing.T, store *Store) int64 {
 func countRevocationRows(t *testing.T, store *Store, jti string) int {
 	t.Helper()
 	var n int
-	err := store.pool.QueryRow(context.Background(),
+	err := store.Pool().QueryRow(context.Background(),
 		"SELECT COUNT(*) FROM revoked_tokens WHERE jti = $1", jti).Scan(&n)
 	require.NoError(t, err)
 	return n
@@ -67,7 +67,7 @@ func TestStore_RevokeAndCheckToken(t *testing.T) {
 	// will filter on, so a wrong value would silently break it.
 	var gotUserID int64
 	var gotExpiresAt, gotRevokedAt time.Time
-	err = store.pool.QueryRow(ctx,
+	err = store.Pool().QueryRow(ctx,
 		"SELECT user_id, expires_at, revoked_at FROM revoked_tokens WHERE jti = $1", jti,
 	).Scan(&gotUserID, &gotExpiresAt, &gotRevokedAt)
 	require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestStore_RevokeToken_SurvivesUserDelete(t *testing.T) {
 	require.NoError(t, store.RevokeToken(ctx, jti, userID, time.Now().Add(24*time.Hour)))
 	require.Equal(t, 1, countRevocationRows(t, store, jti))
 
-	_, err = store.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+	_, err = store.Pool().Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, countRevocationRows(t, store, jti),
@@ -156,7 +156,7 @@ func TestStore_RevokeToken_SurvivesUserDelete(t *testing.T) {
 
 	// ON DELETE SET NULL: the row survives with its owner forgotten.
 	var ownerID *int64
-	err = store.pool.QueryRow(ctx, "SELECT user_id FROM revoked_tokens WHERE jti = $1", jti).Scan(&ownerID)
+	err = store.Pool().QueryRow(ctx, "SELECT user_id FROM revoked_tokens WHERE jti = $1", jti).Scan(&ownerID)
 	require.NoError(t, err)
 	assert.Nil(t, ownerID, "user_id must be NULLed, not carry a dangling id")
 }
@@ -177,7 +177,7 @@ func TestStore_IsUserActiveInRole(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, active, "a role the user does not hold")
 
-	_, err = store.pool.Exec(ctx, "UPDATE users SET active = false WHERE id = $1", user.ID)
+	_, err = store.Pool().Exec(ctx, "UPDATE users SET active = false WHERE id = $1", user.ID)
 	require.NoError(t, err)
 	active, err = store.IsUserActiveInRole(ctx, user.ID, model.RoleDriver, time.Now())
 	require.NoError(t, err)
@@ -321,7 +321,7 @@ func TestRepromotion_DoesNotReviveDemotedAdminCookie(t *testing.T) {
 func sessionsValidAfter(t *testing.T, store *Store, userID int64) *time.Time {
 	t.Helper()
 	var at *time.Time
-	require.NoError(t, store.pool.QueryRow(context.Background(),
+	require.NoError(t, store.Pool().QueryRow(context.Background(),
 		"SELECT sessions_valid_after FROM users WHERE id = $1", userID).Scan(&at))
 	return at
 }
@@ -378,7 +378,7 @@ func TestStore_SessionsValidAfter(t *testing.T) {
 func TestStore_PruneExpiredRevocations(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
-	_, err := store.pool.Exec(ctx, "DELETE FROM revoked_tokens")
+	_, err := store.Pool().Exec(ctx, "DELETE FROM revoked_tokens")
 	require.NoError(t, err)
 	userID, deletedID := insertRevocationTestUser(t, store), insertRevocationTestUser(t, store)
 
@@ -394,7 +394,7 @@ func TestStore_PruneExpiredRevocations(t *testing.T) {
 	longPast, before := revoke(userID, cutoff.Add(-30*24*time.Hour)), revoke(userID, cutoff.Add(-time.Microsecond))
 	at, after := revoke(userID, cutoff), revoke(userID, cutoff.Add(time.Microsecond))
 	orphan, liveOrphan := revoke(deletedID, cutoff.Add(-time.Hour)), revoke(deletedID, cutoff.Add(time.Hour))
-	_, err = store.pool.Exec(ctx, "DELETE FROM users WHERE id = $1", deletedID)
+	_, err = store.Pool().Exec(ctx, "DELETE FROM users WHERE id = $1", deletedID)
 	require.NoError(t, err)
 
 	deleted, err := store.PruneExpiredRevocations(ctx, cutoff)

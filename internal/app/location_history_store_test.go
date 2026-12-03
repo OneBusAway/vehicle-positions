@@ -16,7 +16,7 @@ func clearVehicleData(t *testing.T, store *Store) {
 	t.Helper()
 	ctx := context.Background()
 	for _, table := range []string{"location_points", "trips", "user_vehicles", "vehicles"} {
-		_, err := store.pool.Exec(ctx, "DELETE FROM "+table)
+		_, err := store.Pool().Exec(ctx, "DELETE FROM "+table)
 		require.NoError(t, err)
 	}
 }
@@ -27,15 +27,15 @@ func TestStore_GetLocationHistory_Success(t *testing.T) {
 
 	clearVehicleData(t, store)
 
-	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-1')")
+	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-1')")
 	require.NoError(t, err)
 
 	now := time.Now().Unix()
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, bearing, speed, accuracy, timestamp) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
 		"hist-bus-1", "trip-1", -1.29, 36.82, 180.0, 8.5, 12.0, now)
 	require.NoError(t, err)
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, bearing, speed, accuracy, timestamp) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
 		"hist-bus-1", "trip-1", -1.30, 36.83, 90.0, 10.0, 5.0, now-60)
 	require.NoError(t, err)
@@ -65,13 +65,13 @@ func TestStore_GetLocationHistory_TimeRange(t *testing.T) {
 
 	clearVehicleData(t, store)
 
-	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-range')")
+	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-range')")
 	require.NoError(t, err)
 
 	now := time.Now().Unix()
 	// Insert 3 points at different timestamps
 	for _, ts := range []int64{now - 300, now - 100, now} {
-		_, err = store.pool.Exec(ctx,
+		_, err = store.Pool().Exec(ctx,
 			"INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp) VALUES ($1, '', $2, $3, $4)",
 			"hist-bus-range", 1.0, 2.0, ts)
 		require.NoError(t, err)
@@ -90,12 +90,12 @@ func TestStore_GetLocationHistory_Limit(t *testing.T) {
 
 	clearVehicleData(t, store)
 
-	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-limit')")
+	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-limit')")
 	require.NoError(t, err)
 
 	now := time.Now().Unix()
 	for i := range 5 {
-		_, err = store.pool.Exec(ctx,
+		_, err = store.Pool().Exec(ctx,
 			"INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp) VALUES ($1, '', $2, $3, $4)",
 			"hist-bus-limit", 1.0, 2.0, now-int64(i))
 		require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestStore_GetLocationHistory_EmptyResult(t *testing.T) {
 
 	clearVehicleData(t, store)
 
-	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-empty')")
+	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-empty')")
 	require.NoError(t, err)
 
 	points, err := store.GetLocationHistory(ctx, "hist-bus-empty", 0, time.Now().Unix(), 100)
@@ -127,18 +127,18 @@ func TestStore_GetLocationHistory_NullableFields(t *testing.T) {
 
 	clearVehicleData(t, store)
 
-	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-null')")
+	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-null')")
 	require.NoError(t, err)
 
 	now := time.Now().Unix()
 	// Insert with NULL bearing/speed/accuracy
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, timestamp) VALUES ($1, '', $2, $3, $4)",
 		"hist-bus-null", 1.0, 2.0, now)
 	require.NoError(t, err)
 
 	// Insert with zero bearing (should be distinct from nil)
-	_, err = store.pool.Exec(ctx,
+	_, err = store.Pool().Exec(ctx,
 		"INSERT INTO location_points (vehicle_id, trip_id, latitude, longitude, bearing, speed, accuracy, timestamp) VALUES ($1, '', $2, $3, $4, $5, $6, $7)",
 		"hist-bus-null", 3.0, 4.0, 0.0, 0.0, 0.0, now-60)
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func TestStore_VehicleExists_Found(t *testing.T) {
 
 	clearVehicleData(t, store)
 
-	_, err := store.pool.Exec(ctx, "INSERT INTO vehicles (id) VALUES ('exists-bus')")
+	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('exists-bus')")
 	require.NoError(t, err)
 
 	exists, err := store.VehicleExists(ctx, "exists-bus")
