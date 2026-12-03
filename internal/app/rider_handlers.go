@@ -82,6 +82,14 @@ type trustedLookup interface {
 	Health() []rider.FeedHealth
 }
 
+// registrationLimiter is what the service asks of the limiter on rider
+// registration: whether another one from an address fits in its window, and
+// to stop.
+type registrationLimiter interface {
+	Allow(ip string) bool
+	Stop()
+}
+
 // riderService is the rider API: the HTTP surface over the rider engine, its
 // store and the trusted feed.
 type riderService struct {
@@ -89,7 +97,7 @@ type riderService struct {
 	agg          *rider.Aggregator
 	index        func() *rider.Index // current index (Refresher.Current in production)
 	trusted      trustedLookup
-	regLimiter   *RegistrationRateLimiter
+	regLimiter   registrationLimiter
 	batchLimiter *VehicleRateLimiter
 	rideLimiter  *VehicleRateLimiter
 	jwtSecret    []byte
