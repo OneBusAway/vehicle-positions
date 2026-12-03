@@ -106,7 +106,7 @@ does not keep a restart from coming up.
 The schedule is served as the **driver GTFS catalog**: three read-only
 endpoints the driver apps use to pick a trip and draw its route. They take a
 driver, admin or viewer bearer token (the admin UI's session cookie also works,
-as on every `requireAuth` route), since the admin's map and search read them
+as on every `auth.RequireAuth` route), since the admin's map and search read them
 too. Only routes with at least one trip that has a shape
 appear in the catalog, because the index skips shapeless trips — a route
 missing from the picker means its trips have no `shape_id`.
@@ -345,7 +345,7 @@ An account has one of three roles: `driver`, `admin` or `viewer`. A viewer
 signs in to the admin UI and sees every page, and its token reads every
 `GET` route under `/api/v1/admin/`, as an admin's does. Every other method is
 refused with `403 admin access required`, on the pages and in the API alike:
-`requireAdmin` and the admin UI's `requireAdminPage` let a viewer through for
+`auth.RequireAdmin` and the admin UI's `requireAdminPage` let a viewer through for
 `GET` and `HEAD` only (`model.AdminGateAllows`), so a route added later
 needs nothing of its own. The driver API (`POST /api/v1/locations`,
 `/api/v1/locations/history`, `/api/v1/trips/*`, `GET /api/v1/trips`,
