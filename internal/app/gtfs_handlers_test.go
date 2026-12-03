@@ -58,10 +58,34 @@ func TestCatalogRouteTrips_DefaultsToTodaysServiceDate(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"id": "T1", "headsign": "North", "short_name": "", "block_id": "", "direction_id": float64(0),
 		"starts_at": "2026-09-02T08:00:00-07:00", "ends_at": "2026-09-02T08:10:00-07:00",
-		"first_stop": "Stop ST1", "last_stop": "Stop ST3",
+		"first_stop": "Stop ST1", "last_stop": "Stop ST3", "from_frequencies": false,
 	}, trips[0])
 	// T4 has no shape in the feed; drivers can still pick it.
 	assert.Equal(t, "T4", trips[1].(map[string]any)["id"])
+}
+
+// TestCatalogRouteTrips_SaysWhichTripsRunFromFrequencies: the list gives a
+// trip in frequencies.txt, run by headway (T1) or at exact times (T4), the
+// start and end of the pattern its runs follow, so it says so, as the trip
+// itself does, and a client does not list the trip as the run at that time. A
+// trip run by timetable (T3) says false, never leaves the field out.
+func TestCatalogRouteTrips_SaysWhichTripsRunFromFrequencies(t *testing.T) {
+	keep := func(_ string, body []byte) []byte { return body }
+	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,22:00:00,600,0\nT4,06:00:00,22:00:00,1200,1\n"})
+	c := newGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
+	c.now = func() time.Time { return ridertest.CatalogNow }
+
+	got := make(map[string]any)
+	for _, route := range []string{"R1", "R2"} {
+		code, body := catalogGet(t, c.handleRouteTrips(), "/api/v1/gtfs/routes/"+route+"/trips?date=20260902", map[string]string{"route_id": route})
+		require.Equal(t, http.StatusOK, code, route)
+		for _, trip := range body["trips"].([]any) {
+			trip := trip.(map[string]any)
+			got[trip["id"].(string)] = trip["from_frequencies"]
+		}
+	}
+	assert.Equal(t, map[string]any{"T1": true, "T4": true, "T3": false}, got)
 }
 
 func TestCatalogRouteTrips_ExplicitDateAndNullDirection(t *testing.T) {

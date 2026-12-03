@@ -3353,7 +3353,7 @@ components:
 
     CatalogTripSummary:
       type: object
-      required: [id, headsign, short_name, block_id, direction_id, starts_at, ends_at, first_stop, last_stop]
+      required: [id, headsign, short_name, block_id, direction_id, starts_at, ends_at, first_stop, last_stop, from_frequencies]
       properties:
         id:
           type: string
@@ -3378,6 +3378,13 @@ components:
           type: string
         last_stop:
           type: string
+        from_frequencies:
+          type: boolean
+          description: |
+            True when frequencies.txt runs the trip, by headway or at exact
+            times, as on the trip itself. starts_at and ends_at are then the
+            start and end of the pattern each run follows, placed on
+            service_date, not the times of any one run.
 
     CatalogTrip:
       type: object

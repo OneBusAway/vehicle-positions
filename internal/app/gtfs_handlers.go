@@ -54,6 +54,11 @@ type catalogTripSummary struct {
 	EndsAt      time.Time `json:"ends_at"`
 	FirstStop   string    `json:"first_stop"`
 	LastStop    string    `json:"last_stop"`
+
+	// FromFrequencies is set when frequencies.txt runs the trip, as on the
+	// trip itself: StartsAt and EndsAt are then the pattern's, not the times
+	// of any one run, so a client does not name the trip by them.
+	FromFrequencies bool `json:"from_frequencies"`
 }
 
 type catalogRouteTripsResponse struct {
@@ -161,6 +166,7 @@ func (c *gtfsCatalog) handleRouteTrips() http.HandlerFunc {
 				ShortName: trip.ShortName, BlockID: trip.BlockID,
 				StartsAt: dayStart.Add(first.Departure), EndsAt: dayStart.Add(last.Arrival),
 				FirstStop: first.StopName, LastStop: last.StopName,
+				FromFrequencies: trip.InFrequencies(),
 			})
 		}
 		httpx.WriteJSON(w, http.StatusOK, out)
