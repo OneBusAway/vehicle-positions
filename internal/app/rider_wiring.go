@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -164,22 +163,10 @@ func (rt *riderRuntime) goroutine(fn func()) {
 }
 
 // reapLoop ends rides that have gone quiet or run too long and files what they
-// amounted to. Reap ends its sessions in place and leaves them registered, so
-// each one is filed through finishRide — the single ride-ending path — which
-// keeps the session's own end reason and unregisters it only once the store
-// has accepted the outcome. A write that fails leaves the ride registered and
-// ended, so the next tick simply tries again.
+// amounted to, every riderReapInterval (see ReapRides).
 func (rt *riderRuntime) reapLoop(ctx context.Context) {
 	rider.TickUntilDone(ctx, riderReapInterval, func(now time.Time) {
-		for _, rideID := range rt.svc.agg.Reap(now) {
-			// Every id Reap returns names an already-ended session, so
-			// finishRide files it under the reason the session ended with;
-			// this one is never the one recorded.
-			if _, err := rt.svc.finishRide(ctx, rideID, rider.EndIdle); err != nil && !errors.Is(err, errRideNotActive) {
-				slog.Error("rider: could not file a reaped ride, retrying next sweep",
-					"ride_id", rideID, "error", err)
-			}
-		}
+		rt.svc.ReapRides(ctx, now)
 	})
 }
 

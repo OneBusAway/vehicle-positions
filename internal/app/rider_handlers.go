@@ -190,6 +190,25 @@ func (s *riderService) Stop() {
 	s.rideLimiter.Stop()
 }
 
+// ReapRides ends the rides that have gone quiet or run too long by now and
+// files what they amounted to; the rider runtime calls it on a ticker. Reap
+// ends its sessions in place and leaves them registered, so each one is filed
+// through finishRide — the single ride-ending path — which keeps the
+// session's own end reason and unregisters it only once the store has
+// accepted the outcome. A write that fails leaves the ride registered and
+// ended, so the next call simply tries again.
+func (s *riderService) ReapRides(ctx context.Context, now time.Time) {
+	for _, rideID := range s.agg.Reap(now) {
+		// Every id Reap returns names an already-ended session, so
+		// finishRide files it under the reason the session ended with;
+		// this one is never the one recorded.
+		if _, err := s.finishRide(ctx, rideID, rider.EndIdle); err != nil && !errors.Is(err, errRideNotActive) {
+			slog.Error("rider: could not file a reaped ride, retrying next sweep",
+				"ride_id", rideID, "error", err)
+		}
+	}
+}
+
 // TripNow is handleTripStatus's answer for one trip at the service's clock:
 // whether the riders' position for it is in the feed, and how many riders
 // count towards it.
