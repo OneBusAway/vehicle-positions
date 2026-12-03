@@ -1,4 +1,4 @@
-package app
+package alerting
 
 import (
 	"slices"
@@ -9,77 +9,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
-
-// bunchClock is 07:20 on the report fixture's day, while route 5's GN runs
-// every 10 minutes (reportingtest.GapFixtureIndex): its runs reach ST2, 500 m
-// along S1 and five minutes after ST1, every 10 minutes from 07:05 to 08:05.
-// Between ST1 and ST2 its timetable gives 0.6 s a metre, so a vehicle 125 m
-// behind another is 75 s behind it.
-var bunchClock = reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 20, 0))
-
-// liveCar is one vehicle of a bunching test: bus-<name>, "Bus <name>", on GTFS
-// trip trip, along metres up its shape, its fix taken fix after the test's
-// clock and heard by the server heard after it. unplaced is a latest report
-// that tracking.TripLocator did not place, off the route, so it named no stop.
-// startDate is the run's start_date, the report fixture's day unless
-// noStartDate, when the run is dated by its trip's start, startedAt after
-// the report fixture's day began.
-type liveCar struct {
-	name        string
-	trip        string
-	along       float64
-	fix         time.Duration
-	heard       time.Duration
-	unplaced    bool
-	startDate   string
-	noStartDate bool
-	startedAt   time.Duration
-}
-
-// liveCars are cars as the active trips and the tracker have them, each
-// trip numbered from 1 in order. A placed car names the stop tracking.TripLocator
-// would: the first at or past along less tracking.StoppedAtDistance. Fix times count
-// from fixClock and the server's from heardClock.
-func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, cars ...liveCar) ([]model.TripSummary, []*tracking.VehicleState) {
-	t.Helper()
-	trips := make([]model.TripSummary, 0, len(cars))
-	states := make([]*tracking.VehicleState, 0, len(cars))
-	for i, c := range cars {
-		info := ridertest.MustTrip(t, ix, c.trip)
-		along := c.along
-		v := &tracking.VehicleState{
-			VehicleID: "bus-" + c.name, VehicleLabel: "Bus " + c.name, TripID: c.trip, RouteID: info.RouteID,
-			StartDate: cmpOr(c.startDate, "20260902"), Timestamp: fixClock.Add(c.fix).Unix(),
-			UpdatedAt: heardClock.Add(c.heard), AlongShape: &along,
-		}
-		if c.noStartDate {
-			v.StartDate = ""
-		}
-		if stop, ok := rider.NextStop(info, along-tracking.StoppedAtDistance); ok && !c.unplaced {
-			v.StopID, v.StopSequence = stop.StopID, stop.Sequence
-		}
-		states = append(states, v)
-		trips = append(trips, model.TripSummary{
-			ID: int64(i + 1), VehicleID: v.VehicleID, VehicleLabel: v.VehicleLabel, RouteID: info.RouteID,
-			GtfsTripID: c.trip, StartTime: reportingtest.ReportDayStart.Add(c.startedAt), Status: "active",
-		})
-	}
-	return trips, states
-}
-
-func cmpOr(s, fallback string) string {
-	if s == "" {
-		return fallback
-	}
-	return s
-}
 
 // bunchedFound is what the bunched check found of one vehicle, in whole
 // seconds.
@@ -168,208 +103,208 @@ func TestStopSchedules_Bunched(t *testing.T) {
 		shortTurn bool
 		twoShapes bool
 		clock     time.Time
-		cars      []liveCar
+		cars      []reportingtest.LiveCar
 		want      map[string]bunchedFound
 	}{
 		{
 			name: "75 s behind on a route every 10 minutes",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250}},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 75, 600}},
 		},
 		{
 			name: "149 s behind, just under 25%",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125, fix: -time.Second}, {name: "L", trip: "GN", along: 375}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125, Fix: -time.Second}, {Name: "L", Trip: "GN", Along: 375}},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 149, 600}},
 		},
 		{
 			name: "150 s behind, exactly 25%",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 375}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 375}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "the vehicle ahead reported later, so it is further on than its place",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 375, fix: 30 * time.Second}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 375, Fix: 30 * time.Second}},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 120, 600}},
 		},
 		{
 			name: "the vehicle behind reported later, so it is nearer than its place",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125, fix: 80 * time.Second}, {name: "L", trip: "GN", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125, Fix: 80 * time.Second}, {Name: "L", Trip: "GN", Along: 250}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "the timetable gives no running time between two places the same",
-			cars: []liveCar{{name: "F", trip: "GN", along: 250}, {name: "L", trip: "GN", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 250}, {Name: "L", Trip: "GN", Along: 250}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "far apart",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 900}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 900}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "a vehicle heading to its last stop is judged only as the vehicle ahead",
-			cars: []liveCar{{name: "F", trip: "GN", along: 400}, {name: "L", trip: "GN", along: 560}, {name: "M", trip: "GN", along: 600}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 400}, {Name: "L", Trip: "GN", Along: 560}, {Name: "M", Trip: "GN", Along: 600}},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 95, 600}},
 		},
 		{
 			name:      "a vehicle heading to the stop it turns short at is the vehicle ahead",
 			shortTurn: true,
-			cars:      []liveCar{{name: "F", trip: "LN", along: 480}, {name: "L", trip: "SH", along: 620}},
+			cars:      []reportingtest.LiveCar{{Name: "F", Trip: "LN", Along: 480}, {Name: "L", Trip: "SH", Along: 620}},
 			want:      map[string]bunchedFound{"bus-F": {"bus-L", 83, 450}},
 		},
 		{
 			name:      "a vehicle past its last stop is not",
 			shortTurn: true,
-			cars:      []liveCar{{name: "F", trip: "LN", along: 480}, {name: "L", trip: "SH", along: 640}},
+			cars:      []reportingtest.LiveCar{{Name: "F", Trip: "LN", Along: 480}, {Name: "L", Trip: "SH", Along: 640}},
 			want:      map[string]bunchedFound{},
 		},
 		{
 			name: "a vehicle that has not left its first stop is not judged",
-			cars: []liveCar{{name: "F", trip: "GN", along: 25}, {name: "L", trip: "GN", along: 100}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 25}, {Name: "L", Trip: "GN", Along: 100}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "a vehicle whose latest report was off its route is not judged",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125, unplaced: true}, {name: "L", trip: "GN", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125, Unplaced: true}, {Name: "L", Trip: "GN", Along: 250}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "nor is it the vehicle ahead",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250, unplaced: true}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250, Unplaced: true}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "a vehicle heard from exactly ALERT_QUIET_AFTER ago is not quiet yet",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125, heard: -defaultAlertQuietAfter}, {name: "L", trip: "GN", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125, Heard: -defaultAlertQuietAfter}, {Name: "L", Trip: "GN", Along: 250}},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 75, 600}},
 		},
 		{
 			name: "a quiet vehicle is not judged",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125, heard: quiet}, {name: "L", trip: "GN", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125, Heard: quiet}, {Name: "L", Trip: "GN", Along: 250}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name: "a quiet vehicle ahead is passed over",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250, heard: quiet}, {name: "M", trip: "GN", along: 350}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250, Heard: quiet}, {Name: "M", Trip: "GN", Along: 350}},
 			want: map[string]bunchedFound{"bus-F": {"bus-M", 135, 600}},
 		},
 		{
 			name: "the vehicle ahead is the nearest",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250}, {name: "M", trip: "GN", along: 300}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250}, {Name: "M", Trip: "GN", Along: 300}},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 75, 600}, "bus-L": {"bus-M", 30, 600}},
 		},
 		{
 			name: "of two vehicles in one place, the vehicle_id decides which is ahead",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250}, {name: "M", trip: "GN", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250}, {Name: "M", Trip: "GN", Along: 250}},
 			want: map[string]bunchedFound{"bus-F": {"bus-M", 75, 600}},
 		},
 		{
 			name: "the other way, judged against its own direction's service, every 15 minutes",
-			cars: []liveCar{{name: "F", trip: "GS", along: 125}, {name: "L", trip: "GS", along: 250}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GS", Along: 125}, {Name: "L", Trip: "GS", Along: 250}},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 74, 900}},
 		},
 		{
 			name:      "a vehicle along another shape is not ahead",
 			twoShapes: true,
-			cars:      []liveCar{{name: "F", trip: "NA", along: 125}, {name: "V", trip: "NB", along: 200}},
+			cars:      []reportingtest.LiveCar{{Name: "F", Trip: "NA", Along: 125}, {Name: "V", Trip: "NB", Along: 200}},
 			want:      map[string]bunchedFound{},
 		},
 		{
 			name:      "one along the same shape is, against the two shapes' trips together",
 			twoShapes: true,
-			cars:      []liveCar{{name: "F", trip: "NA", along: 125}, {name: "L", trip: "NA", along: 200}},
+			cars:      []reportingtest.LiveCar{{Name: "F", Trip: "NA", Along: 125}, {Name: "L", Trip: "NA", Along: 200}},
 			want:      map[string]bunchedFound{"bus-F": {"bus-L", 45, 300}},
 		},
 		{
 			name: "a vehicle the other way is not ahead",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "S", trip: "GS", along: 300}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "S", Trip: "GS", Along: 300}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name:  "outside frequent service nothing is judged",
 			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 0, 0)),
-			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250}},
+			cars:  []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name:  "nor is a vehicle level with the vehicle ahead",
 			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 0, 0)),
-			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250, fix: 2 * time.Minute}},
+			cars:  []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250, Fix: 2 * time.Minute}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name:  "a vehicle ahead that does not stop there is passed over",
 			clock: evening,
-			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "T", trip: "GT", along: 250}, {name: "M", trip: "GN", along: 450}},
+			cars:  []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "T", Trip: "GT", Along: 250}, {Name: "M", Trip: "GN", Along: 450}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name:  "and the vehicle ahead of it is the one judged against",
 			clock: evening,
-			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "T", trip: "GT", along: 250}, {name: "M", trip: "GN", along: 350}},
+			cars:  []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "T", Trip: "GT", Along: 250}, {Name: "M", Trip: "GN", Along: 350}},
 			want:  map[string]bunchedFound{"bus-F": {"bus-M", 135, 600}},
 		},
 		{
 			name:  "a timetabled trip apart from the frequent service is passed over",
 			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 38, 0)),
-			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "X", trip: "GX", along: 250}},
+			cars:  []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "X", Trip: "GX", Along: 250}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name:  "and is not judged",
 			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 38, 0)),
-			cars:  []liveCar{{name: "X", trip: "GX", along: 125}, {name: "F", trip: "GN", along: 250}},
+			cars:  []reportingtest.LiveCar{{Name: "X", Trip: "GX", Along: 125}, {Name: "F", Trip: "GN", Along: 250}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name: "a run dated by its trip's start",
-			cars: []liveCar{
-				{name: "F", trip: "GN", along: 125, noStartDate: true, startedAt: reportingtest.HMS(7, 18, 0)},
-				{name: "L", trip: "GN", along: 250, noStartDate: true, startedAt: reportingtest.HMS(7, 17, 0)},
+			cars: []reportingtest.LiveCar{
+				{Name: "F", Trip: "GN", Along: 125, NoStartDate: true, StartedAt: reportingtest.HMS(7, 18, 0)},
+				{Name: "L", Trip: "GN", Along: 250, NoStartDate: true, StartedAt: reportingtest.HMS(7, 17, 0)},
 			},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 75, 600}},
 		},
 		{
 			name: "a run on a day its trip does not run is not the vehicle ahead",
-			cars: []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250, startDate: "20260905"}},
+			cars: []reportingtest.LiveCar{{Name: "F", Trip: "GN", Along: 125}, {Name: "L", Trip: "GN", Along: 250, StartDate: "20260905"}},
 			want: map[string]bunchedFound{},
 		},
 		{
 			name:      "a timetable every 10 minutes: 6D 2 minutes behind 6C",
 			timetable: true,
 			clock:     reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 16, 0)),
-			cars:      []liveCar{{name: "6D", trip: "6D", along: 200}, {name: "6C", trip: "6C", along: 400}},
+			cars:      []reportingtest.LiveCar{{Name: "6D", Trip: "6D", Along: 200}, {Name: "6C", Trip: "6C", Along: 400}},
 			want:      map[string]bunchedFound{"bus-6D": {"bus-6C", 120, 600}},
 		},
 		{
 			name:      "a vehicle that turns short, 66 s behind one that goes on",
 			shortTurn: true,
-			cars:      []liveCar{{name: "F", trip: "SH", along: 450}, {name: "L", trip: "LN", along: 560}},
+			cars:      []reportingtest.LiveCar{{Name: "F", Trip: "SH", Along: 450}, {Name: "L", Trip: "LN", Along: 560}},
 			want:      map[string]bunchedFound{"bus-F": {"bus-L", 66, 450}},
 		},
 		{
 			name:      "the vehicle ahead less than 30 m past where the one behind turns short is at that stop",
 			shortTurn: true,
-			cars:      []liveCar{{name: "F", trip: "SH", along: 450}, {name: "L", trip: "LN", along: 620}},
+			cars:      []reportingtest.LiveCar{{Name: "F", Trip: "SH", Along: 450}, {Name: "L", Trip: "LN", Along: 620}},
 			want:      map[string]bunchedFound{"bus-F": {"bus-L", 90, 450}},
 		},
 		{
 			name:      "the vehicle ahead past where the one behind turns short is beyond what its timetable covers",
 			shortTurn: true,
-			cars:      []liveCar{{name: "F", trip: "SH", along: 450}, {name: "L", trip: "LN", along: 1000}},
+			cars:      []reportingtest.LiveCar{{Name: "F", Trip: "SH", Along: 450}, {Name: "L", Trip: "LN", Along: 1000}},
 			want:      map[string]bunchedFound{},
 		},
 		{
 			name:      "a timetabled departure 13 minutes after the one before is not judged",
 			timetable: true,
 			clock:     reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 57, 0)),
-			cars:      []liveCar{{name: "6G", trip: "6G", along: 200}, {name: "6F", trip: "6F", along: 300}},
+			cars:      []reportingtest.LiveCar{{Name: "6G", Trip: "6G", Along: 200}, {Name: "6F", Trip: "6F", Along: 300}},
 			want:      map[string]bunchedFound{},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ix, clock := gapIx, bunchClock
+			ix, clock := gapIx, reportingtest.BunchClock
 			switch {
 			case tc.timetable:
 				ix = timetableIx
@@ -383,8 +318,8 @@ func TestStopSchedules_Bunched(t *testing.T) {
 			}
 			// Both orders: the vehicles' order along the shape, not the
 			// order of the trips, decides which is ahead.
-			for _, cars := range [][]liveCar{tc.cars, reversed(tc.cars)} {
-				trips, states := liveCars(t, ix, clock, clock, cars...)
+			for _, cars := range [][]reportingtest.LiveCar{tc.cars, reversed(tc.cars)} {
+				trips, states := reportingtest.LiveCars(t, ix, clock, clock, cars...)
 				got := (&stopSchedules{}).bunched(ix, trips, states, clock, defaultAlertQuietAfter)
 				assert.Equal(t, tc.want, foundOf(got))
 			}
@@ -392,7 +327,7 @@ func TestStopSchedules_Bunched(t *testing.T) {
 	}
 }
 
-func reversed(cars []liveCar) []liveCar {
+func reversed(cars []reportingtest.LiveCar) []reportingtest.LiveCar {
 	out := slices.Clone(cars)
 	slices.Reverse(out)
 	return out
@@ -402,11 +337,11 @@ func reversed(cars []liveCar) []liveCar {
 // the follower's, and when the two were last heard from.
 func TestStopSchedules_BunchedSpacing(t *testing.T) {
 	ix := reportingtest.GapFixtureIndex(t)
-	trips, states := liveCars(t, ix, bunchClock, bunchClock,
-		liveCar{name: "F", trip: "GN", along: 125, heard: -20 * time.Second},
-		liveCar{name: "L", trip: "GN", along: 250, heard: -5 * time.Second})
+	trips, states := reportingtest.LiveCars(t, ix, reportingtest.BunchClock, reportingtest.BunchClock,
+		reportingtest.LiveCar{Name: "F", Trip: "GN", Along: 125, Heard: -20 * time.Second},
+		reportingtest.LiveCar{Name: "L", Trip: "GN", Along: 250, Heard: -5 * time.Second})
 
-	got := (&stopSchedules{}).bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter)
+	got := (&stopSchedules{}).bunched(ix, trips, states, reportingtest.BunchClock, defaultAlertQuietAfter)
 
 	require.Contains(t, got, "bus-F")
 	assert.Equal(t, vehicleSpacing{
@@ -414,38 +349,38 @@ func TestStopSchedules_BunchedSpacing(t *testing.T) {
 		ahead:     trips[1],
 		spacing:   75 * time.Second,
 		scheduled: 10 * time.Minute,
-		at:        bunchClock.Add(-5 * time.Second),
+		at:        reportingtest.BunchClock.Add(-5 * time.Second),
 	}, got["bus-F"])
 
-	trips, states = liveCars(t, ix, bunchClock, bunchClock,
-		liveCar{name: "F", trip: "GN", along: 125, heard: -5 * time.Second},
-		liveCar{name: "L", trip: "GN", along: 250, heard: -20 * time.Second})
-	got = (&stopSchedules{}).bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter)
-	assert.Equal(t, bunchClock.Add(-5*time.Second), got["bus-F"].at, "the later of the two, whichever it is")
+	trips, states = reportingtest.LiveCars(t, ix, reportingtest.BunchClock, reportingtest.BunchClock,
+		reportingtest.LiveCar{Name: "F", Trip: "GN", Along: 125, Heard: -5 * time.Second},
+		reportingtest.LiveCar{Name: "L", Trip: "GN", Along: 250, Heard: -20 * time.Second})
+	got = (&stopSchedules{}).bunched(ix, trips, states, reportingtest.BunchClock, defaultAlertQuietAfter)
+	assert.Equal(t, reportingtest.BunchClock.Add(-5*time.Second), got["bus-F"].at, "the later of the two, whichever it is")
 }
 
 // TestStopSchedules_BunchedNeeds pins what the check reads: a schedule, and a
 // vehicle in the tracker on the trip running.
 func TestStopSchedules_BunchedNeeds(t *testing.T) {
 	ix := reportingtest.GapFixtureIndex(t)
-	trips, states := liveCars(t, ix, bunchClock, bunchClock,
-		liveCar{name: "F", trip: "GN", along: 125}, liveCar{name: "L", trip: "GN", along: 250})
-	require.Len(t, (&stopSchedules{}).bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter), 1)
+	trips, states := reportingtest.LiveCars(t, ix, reportingtest.BunchClock, reportingtest.BunchClock,
+		reportingtest.LiveCar{Name: "F", Trip: "GN", Along: 125}, reportingtest.LiveCar{Name: "L", Trip: "GN", Along: 250})
+	require.Len(t, (&stopSchedules{}).bunched(ix, trips, states, reportingtest.BunchClock, defaultAlertQuietAfter), 1)
 
-	assert.Empty(t, (&stopSchedules{}).bunched(nil, trips, states, bunchClock, defaultAlertQuietAfter), "no schedule")
-	assert.Empty(t, (&stopSchedules{}).bunched(ix, trips, states[:1], bunchClock, defaultAlertQuietAfter), "the vehicle ahead not in the tracker")
-	assert.Empty(t, (&stopSchedules{}).bunched(ix, trips[:1], states, bunchClock, defaultAlertQuietAfter), "the vehicle ahead on no active trip")
+	assert.Empty(t, (&stopSchedules{}).bunched(nil, trips, states, reportingtest.BunchClock, defaultAlertQuietAfter), "no schedule")
+	assert.Empty(t, (&stopSchedules{}).bunched(ix, trips, states[:1], reportingtest.BunchClock, defaultAlertQuietAfter), "the vehicle ahead not in the tracker")
+	assert.Empty(t, (&stopSchedules{}).bunched(ix, trips[:1], states, reportingtest.BunchClock, defaultAlertQuietAfter), "the vehicle ahead on no active trip")
 
 	onAnother := slices.Clone(trips)
 	onAnother[0].GtfsTripID = "GX"
-	assert.Empty(t, (&stopSchedules{}).bunched(ix, onAnother, states, bunchClock, defaultAlertQuietAfter), "the tracker has the vehicle on another trip")
+	assert.Empty(t, (&stopSchedules{}).bunched(ix, onAnother, states, reportingtest.BunchClock, defaultAlertQuietAfter), "the tracker has the vehicle on another trip")
 
 	follower := *states[0]
 	notInSchedule := []*tracking.VehicleState{&follower, states[1]}
 	notInSchedule[0].TripID = "ZZ"
 	unknown := slices.Clone(trips)
 	unknown[0].GtfsTripID = "ZZ"
-	assert.Empty(t, (&stopSchedules{}).bunched(ix, unknown, notInSchedule, bunchClock, defaultAlertQuietAfter), "a trip the schedule does not have")
+	assert.Empty(t, (&stopSchedules{}).bunched(ix, unknown, notInSchedule, reportingtest.BunchClock, defaultAlertQuietAfter), "a trip the schedule does not have")
 }
 
 // TestStopSchedules_KeepsOnlyTheLatestDates: the stops laid out are kept for
@@ -454,9 +389,9 @@ func TestStopSchedules_BunchedNeeds(t *testing.T) {
 func TestStopSchedules_KeepsOnlyTheLatestDates(t *testing.T) {
 	ix := reportingtest.GapFixtureIndex(t)
 	c := &stopSchedules{}
-	trips, states := liveCars(t, ix, bunchClock, bunchClock,
-		liveCar{name: "F", trip: "GN", along: 125}, liveCar{name: "L", trip: "GN", along: 250})
-	c.bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter)
+	trips, states := reportingtest.LiveCars(t, ix, reportingtest.BunchClock, reportingtest.BunchClock,
+		reportingtest.LiveCar{Name: "F", Trip: "GN", Along: 125}, reportingtest.LiveCar{Name: "L", Trip: "GN", Along: 250})
+	c.bunched(ix, trips, states, reportingtest.BunchClock, defaultAlertQuietAfter)
 	require.Len(t, c.byStop, 1)
 	// GN is in direction 0, and ST2 is its second stop, visited once.
 	gn := ridertest.MustTrip(t, ix, "GN")
@@ -468,14 +403,14 @@ func TestStopSchedules_KeepsOnlyTheLatestDates(t *testing.T) {
 		laidOut = s
 	}
 
-	c.bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter)
+	c.bunched(ix, trips, states, reportingtest.BunchClock, defaultAlertQuietAfter)
 	for _, s := range c.byStop {
 		assert.Same(t, laidOut, s, "laid out once")
 	}
 
-	nextDay := bunchClock.AddDate(0, 0, 1)
-	trips, states = liveCars(t, ix, nextDay, nextDay,
-		liveCar{name: "F", trip: "GN", along: 125, startDate: "20260903"}, liveCar{name: "L", trip: "GN", along: 250, startDate: "20260903"})
+	nextDay := reportingtest.BunchClock.AddDate(0, 0, 1)
+	trips, states = reportingtest.LiveCars(t, ix, nextDay, nextDay,
+		reportingtest.LiveCar{Name: "F", Trip: "GN", Along: 125, StartDate: "20260903"}, reportingtest.LiveCar{Name: "L", Trip: "GN", Along: 250, StartDate: "20260903"})
 	c.bunched(ix, trips, states, nextDay, defaultAlertQuietAfter)
 	require.Len(t, c.byStop, 1)
 	for key := range c.byStop {
@@ -506,12 +441,12 @@ func TestStopSchedules_BunchedOnALoop(t *testing.T) {
 		return stops[i].AlongShape + share*(stops[i+1].AlongShape-stops[i].AlongShape)
 	}
 
-	trips, states := liveCars(t, ix, bunchClock, bunchClock,
-		liveCar{name: "F", trip: "T3", along: between(1, 0.8)},
-		liveCar{name: "L", trip: "T3", along: between(2, 0.2)})
+	trips, states := reportingtest.LiveCars(t, ix, reportingtest.BunchClock, reportingtest.BunchClock,
+		reportingtest.LiveCar{Name: "F", Trip: "T3", Along: between(1, 0.8)},
+		reportingtest.LiveCar{Name: "L", Trip: "T3", Along: between(2, 0.2)})
 	require.Equal(t, stops[3].Sequence, states[1].StopSequence, "the vehicle ahead is heading back to LP1")
 
-	got := foundOf((&stopSchedules{}).bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter))
+	got := foundOf((&stopSchedules{}).bunched(ix, trips, states, reportingtest.BunchClock, defaultAlertQuietAfter))
 	require.Contains(t, got, "bus-F")
 	assert.Equal(t, "bus-L", got["bus-F"].ahead)
 	assert.Equal(t, int64(600), got["bus-F"].scheduled)

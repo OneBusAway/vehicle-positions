@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
@@ -78,14 +80,14 @@ func TestTripsPage_NoLabelGoesByItsID(t *testing.T) {
 }
 
 func TestNewAlertRow_NoLabelGoesByItsID(t *testing.T) {
-	a := alertEntry{
-		Kind:  alertQuiet,
+	a := alerting.AlertEntry{
+		Kind:  alerting.AlertQuiet,
 		Since: time.Now().Add(-6 * time.Minute),
 		Trip:  model.TripSummary{ID: 4, VehicleID: "bus-9", DriverName: "Asha Patel", RouteID: "12", Status: "active"},
 	}
-	row := newAlertRow(a, testAlertSettings, nil, time.UTC)
+	row := newAlertRow(a, alertingtest.Settings, nil, time.UTC)
 	assert.Equal(t, "bus-9", row.VehicleLabel, "an open alert's card is headed by the vehicle")
 
 	a.Trip.VehicleLabel = "Bus Nine"
-	assert.Equal(t, "Bus Nine", newAlertRow(a, testAlertSettings, nil, time.UTC).VehicleLabel)
+	assert.Equal(t, "Bus Nine", newAlertRow(a, alertingtest.Settings, nil, time.UTC).VehicleLabel)
 }

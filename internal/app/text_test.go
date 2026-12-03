@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -68,7 +70,7 @@ func newTextServer(t *testing.T) *textServer {
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	s.Handler, err = newHandler(serverStore{store, &noopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	s.logs = captureLogs(t)
 	return s

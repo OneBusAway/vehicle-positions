@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -227,7 +228,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 	now := ui.reports.Now()
 	// The Overview's numbers are the alerts, so it does not draw itself
 	// without them as the shell does.
-	alerts, err := ui.alerts.list(ctx, now)
+	alerts, err := ui.alerts.List(ctx, now)
 	if err != nil {
 		slog.Error("overview: list alerts", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -288,8 +289,8 @@ type overviewInput struct {
 	vehicles  int
 	trips     map[string]ActiveTripInfo
 	tracked   []*tracking.VehicleState
-	alerts    []alertEntry
-	settings  alertSettings
+	alerts    []alerting.AlertEntry
+	settings  alerting.AlertSettings
 	today     *reporting.ServiceReport
 	yesterday *reporting.ServiceReport
 	health    feedhealth.FeedHealthResponse
@@ -306,7 +307,7 @@ func newOverviewView(in overviewInput) overviewView {
 	notStarted := 0
 	var longest int64
 	for _, a := range in.alerts {
-		if a.Kind == alertNotStarted {
+		if a.Kind == alerting.AlertNotStarted {
 			notStarted++
 		}
 		longest = max(longest, a.DurationSeconds)
@@ -433,7 +434,7 @@ func onTimeShares(rep *reporting.ServiceReport) reporting.OnTimeSplit {
 // A vehicle is placed where the tracker last put it along its trip's shape; a
 // vehicle not yet placed, or gone from the tracker, is counted on its route
 // and not drawn.
-func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked map[string]*tracking.VehicleState, quiet map[string]alertEntry, today *reporting.ServiceReport) []overviewRoute {
+func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked map[string]*tracking.VehicleState, quiet map[string]alerting.AlertEntry, today *reporting.ServiceReport) []overviewRoute {
 	byRoute := make(map[string][]string)
 	for vehicleID, trip := range trips {
 		byRoute[trip.RouteID] = append(byRoute[trip.RouteID], vehicleID)
@@ -560,7 +561,7 @@ func lineStops(trip *rider.TripInfo) []string {
 
 // overviewAttentionList is the alerts open longest, as the Overview names
 // them: the vehicle and what is wrong, or the trip a block has not started.
-func overviewAttentionList(alerts []alertEntry, settings alertSettings, ix *rider.Index, loc *time.Location) []overviewAttention {
+func overviewAttentionList(alerts []alerting.AlertEntry, settings alerting.AlertSettings, ix *rider.Index, loc *time.Location) []overviewAttention {
 	list := make([]overviewAttention, 0, overviewAttentionLimit)
 	for _, a := range alerts {
 		if len(list) == overviewAttentionLimit {
@@ -573,7 +574,7 @@ func overviewAttentionList(alerts []alertEntry, settings alertSettings, ix *ride
 			Detail: row.Detail,
 			URL:    row.MapURL,
 		}
-		if a.Kind == alertNotStarted {
+		if a.Kind == alerting.AlertNotStarted {
 			item.Title = "Trip " + row.GtfsTripID + " has not started"
 			item.URL = row.TripURL
 		}

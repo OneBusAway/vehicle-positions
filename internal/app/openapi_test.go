@@ -125,8 +125,8 @@ var schemaStructs = map[string]string{
 	"LocationHistory":      "locationHistoryResponse",
 	"LocationHistoryEntry": "locationEntry",
 	"AlertList":            "alertListResponse",
-	"Alert":                "alertEntry",
-	"AlertAhead":           "alertAhead",
+	"Alert":                "AlertEntry",
+	"AlertAhead":           "AlertAhead",
 	"ServiceReport":        "ServiceReport",
 	"RouteServiceReport":   "RouteReport",
 	"ScheduledTripReport":  "TripReport",
@@ -1000,6 +1000,7 @@ func structJSONFields(t *testing.T) map[string][]structJSONField {
 	files = append(files, packageFiles(t, "../model")...)
 	files = append(files, packageFiles(t, "../feedhealth")...)
 	files = append(files, packageFiles(t, "../reporting")...)
+	files = append(files, packageFiles(t, "../alerting")...)
 	for _, parsed := range files {
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			spec, ok := node.(*ast.TypeSpec)

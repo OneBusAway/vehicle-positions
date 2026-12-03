@@ -419,23 +419,6 @@ func TestReportsPage_EscapesRouteRuns(t *testing.T) {
 	assert.Contains(t, html, `<span class="pill pill-early">Bunched</span> 2 min after &lt;s&gt;Bus B&lt;/s&gt;`)
 }
 
-func TestFormatGap(t *testing.T) {
-	for _, tc := range []struct {
-		gap  time.Duration
-		want string
-	}{
-		{0, "0 s"},
-		{40 * time.Second, "40 s"},
-		{time.Minute, "1 min"},
-		{130 * time.Second, "2 min 10 s"},
-		{400 * time.Second, "6 min 40 s"},
-		{10 * time.Minute, "10 min"},
-		{104 * time.Minute, "104 min"},
-	} {
-		assert.Equal(t, tc.want, formatGap(tc.gap), "%v", tc.gap)
-	}
-}
-
 func TestRunsTitle(t *testing.T) {
 	assert.Equal(t, "Runs to North", runsTitle(reporting.DirectionGaps{DirectionID: ptr(0), Headsign: "North"}))
 	assert.Equal(t, "Runs to Zoo", runsTitle(reporting.DirectionGaps{Headsign: "Zoo"}))

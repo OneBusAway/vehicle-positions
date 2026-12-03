@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -23,8 +25,8 @@ func TestAlertsPage_NotStarted(t *testing.T) {
 	now := time.Now()
 	// A service day four hours or more under way, so that every time below
 	// falls after its start; GTFS counts the hours past midnight on from 24.
-	serviceDate := now.In(feedZone).Add(-4 * time.Hour).Format("20060102")
-	dayStart, err := rider.ServiceDayStart(serviceDate, feedZone)
+	serviceDate := now.In(alertingtest.FeedZone).Add(-4 * time.Hour).Format("20060102")
+	dayStart, err := rider.ServiceDayStart(serviceDate, alertingtest.FeedZone)
 	require.NoError(t, err)
 	clock := func(fromNow time.Duration) string {
 		d := now.Sub(dayStart).Truncate(time.Second) + fromNow
@@ -38,7 +40,7 @@ func TestAlertsPage_NotStarted(t *testing.T) {
 			cal := strings.Replace(string(body), "WEEKDAY,1,1,1,1,1,0,0", "WEEKDAY,1,1,1,1,1,1,1", 1)
 			return []byte(strings.Replace(cal, "SAT,0,0,0,0,0,1,0", "SAT,0,0,0,0,0,0,0", 1))
 		case "trips.txt":
-			return blockEdit(name, body)
+			return alertingtest.BlockEdit(name, body)
 		case "stop_times.txt":
 			var kept []string
 			for _, line := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
@@ -58,11 +60,11 @@ func TestAlertsPage_NotStarted(t *testing.T) {
 		}
 		return body
 	})
-	run := blockRun(7, "van-7", "T1", now.Add(-39*time.Minute), now.Add(-29*time.Minute))
-	store := &blockTripsStore{recent: []model.TripSummary{run}}
-	w := newAlertWatcher(store, notStartedSettings)
-	w.watchRoutes(func() *rider.Index { return ix })
-	w.watchBlocks(store)
+	run := alertingtest.BlockRun(7, "van-7", "T1", now.Add(-39*time.Minute), now.Add(-29*time.Minute))
+	store := &alertingtest.BlockTripsStore{Recent: []model.TripSummary{run}}
+	w := alerting.NewAlertWatcher(store, alertingtest.NotStartedSettings)
+	w.WatchRoutes(func() *rider.Index { return ix })
+	w.WatchBlocks(store)
 	mux := newAlertsMux(t, w)
 
 	body := getAdminPage(t, mux, "/admin/alerts")
@@ -87,7 +89,7 @@ func TestAlertsPage_NotStarted(t *testing.T) {
 // TestAlertsPage_EmptyMentionsBlocks: the empty page says the blocks are fine
 // too.
 func TestAlertsPage_EmptyMentionsBlocks(t *testing.T) {
-	mux := newAlertsMux(t, newAlertWatcher(&fakeTripLister{}, notStartedSettings))
+	mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.NotStartedSettings))
 
 	body := getAdminPage(t, mux, "/admin/alerts")
 

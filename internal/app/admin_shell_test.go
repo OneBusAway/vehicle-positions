@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/web"
@@ -208,7 +210,7 @@ func TestShell_AlertCountInThreePlaces(t *testing.T) {
 	})
 
 	t.Run("without alerts", func(t *testing.T) {
-		mux := newAlertsMux(t, newAlertWatcher(&fakeTripLister{}, testAlertSettings))
+		mux := newAlertsMux(t, alerting.NewAlertWatcher(&fakeTripLister{}, alertingtest.Settings))
 
 		body := getAdminPage(t, mux, "/admin/vehicles")
 
@@ -345,14 +347,14 @@ func TestAccountMenuWithoutPopovers(t *testing.T) {
 
 func TestQuietVehicles(t *testing.T) {
 	now := time.Now()
-	quiet := alertEntry{Kind: alertQuiet, DurationSeconds: 240, Trip: alertTrip("bus-2", now)}
-	alerts := []alertEntry{
-		{Kind: alertNotMoving, Trip: alertTrip("bus-1", now)},
+	quiet := alerting.AlertEntry{Kind: alerting.AlertQuiet, DurationSeconds: 240, Trip: alertingtest.AlertTrip("bus-2", now)}
+	alerts := []alerting.AlertEntry{
+		{Kind: alerting.AlertNotMoving, Trip: alertingtest.AlertTrip("bus-1", now)},
 		quiet,
-		{Kind: alertOffRoute, Trip: alertTrip("bus-3", now)},
+		{Kind: alerting.AlertOffRoute, Trip: alertingtest.AlertTrip("bus-3", now)},
 	}
 
-	assert.Equal(t, map[string]alertEntry{"bus-2": quiet}, quietVehicles(alerts), "only a quiet alert makes a vehicle quiet")
+	assert.Equal(t, map[string]alerting.AlertEntry{"bus-2": quiet}, quietVehicles(alerts), "only a quiet alert makes a vehicle quiet")
 	assert.Empty(t, quietVehicles(nil))
 }
 

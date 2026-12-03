@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -88,8 +89,8 @@ type adminUI struct {
 	signIns        audit.SignInRecorder
 	failedSignIns  FailedSignInNoter
 	tracker        *tracking.Tracker
-	alerts         *alertWatcher
-	clearedAlerts  ClearedAlertLister
+	alerts         *alerting.AlertWatcher
+	clearedAlerts  alerting.ClearedAlertLister
 	alertsRaised   AlertsRaisedLister
 	reports        *reporting.ServiceReporter
 	health         *feedhealth.FeedHealth
@@ -127,7 +128,7 @@ type adminUI struct {
 // it with context and exit cleanly. store supplies the user, stats, active
 // trips, and vehicle dependencies (it implements appStore, a superset of all
 // of them).
-func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
+func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
 	static, err := embeddedStatic()
 	if err != nil {
 		return nil, err
@@ -388,7 +389,7 @@ func (ui *adminUI) renderAdmin(w http.ResponseWriter, r *http.Request, status in
 
 // renderAdminWithAlerts is renderAdmin for a page that has listed the open
 // alerts itself, so the shell counts the same list the page shows.
-func (ui *adminUI) renderAdminWithAlerts(w http.ResponseWriter, r *http.Request, status int, view string, data map[string]interface{}, alerts []alertEntry) {
+func (ui *adminUI) renderAdminWithAlerts(w http.ResponseWriter, r *http.Request, status int, view string, data map[string]interface{}, alerts []alerting.AlertEntry) {
 	data["Flash"] = takeFlash(w, r)
 	data["Shell"] = ui.shell(r, alerts)
 	renderInto(w, status, ui.tmpl.admin, view, "base.html", data)
@@ -432,7 +433,7 @@ func (ui *adminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 	ui.renderAdmin(w, r, http.StatusOK, "map.html", map[string]interface{}{
 		"Title":      "Live map",
 		"Page":       "map",
-		"QuietAfter": int(ui.alerts.Settings().quietAfter / time.Second),
+		"QuietAfter": int(ui.alerts.Settings().QuietAfter / time.Second),
 		// The on-time window, so the card calls a vehicle early, late or on
 		// time as the trip page and the Trips list do
 		// (reporting.ReportSettings.Verdict). The page names them

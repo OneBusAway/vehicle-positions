@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -15,14 +17,14 @@ import (
 func TestAlertsPage_OffRoute(t *testing.T) {
 	now := time.Now()
 	trips := &fakeTripLister{}
-	w := newAlertWatcher(trips, offRouteSettings)
+	w := alerting.NewAlertWatcher(trips, alertingtest.OffRouteSettings)
 	w.SetWatchingSince(now.Add(-time.Hour))
 	ix := ridertest.PlainFixtureIndex(t)
-	w.watchRoutes(func() *rider.Index { return ix })
-	trip := alertTrip("bus-7", now.Add(-time.Hour))
-	w.report(onRun(routeFix("T1", ridertest.AlongT1(10, 3), nil), trip.StartTime), now.Add(-7*time.Minute))
-	w.report(onRun(routeFix("T1", ridertest.AlongT1(100, 200), nil), trip.StartTime), now.Add(-6*time.Minute))
-	w.report(onRun(routeFix("T1", ridertest.AlongT1(400, 200), nil), trip.StartTime), now)
+	w.WatchRoutes(func() *rider.Index { return ix })
+	trip := alertingtest.AlertTrip("bus-7", now.Add(-time.Hour))
+	w.Report(alertingtest.OnRun(alertingtest.RouteFix("T1", ridertest.AlongT1(10, 3), nil), trip.StartTime), now.Add(-7*time.Minute))
+	w.Report(alertingtest.OnRun(alertingtest.RouteFix("T1", ridertest.AlongT1(100, 200), nil), trip.StartTime), now.Add(-6*time.Minute))
+	w.Report(alertingtest.OnRun(alertingtest.RouteFix("T1", ridertest.AlongT1(400, 200), nil), trip.StartTime), now)
 	trip.VehicleLabel = "Van 7"
 	trips.trips = []model.TripSummary{trip}
 	mux := newAlertsMux(t, w)

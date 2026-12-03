@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -76,17 +77,17 @@ type clearedAlertRow struct {
 // alertKinds are the kinds in the order the chips show them, with each kind
 // in words and its symbol.
 var alertKinds = []struct{ kind, title, icon string }{
-	{alertQuiet, "Gone quiet", "signal_disconnected"},
-	{alertNotMoving, "Not moving", "stop_circle"},
-	{alertOffRoute, "Off route", "wrong_location"},
-	{alertNotStarted, "Not started", "pending_actions"},
-	{alertBunched, "Bunched", "layers"},
+	{alerting.AlertQuiet, "Gone quiet", "signal_disconnected"},
+	{alerting.AlertNotMoving, "Not moving", "stop_circle"},
+	{alerting.AlertOffRoute, "Off route", "wrong_location"},
+	{alerting.AlertNotStarted, "Not started", "pending_actions"},
+	{alerting.AlertBunched, "Bunched", "layers"},
 }
 
 // newAlertRow is a's row, with the off-route distance from settings, the
 // route's badge and the trip's headsign from the schedule ix (nil when none
 // is loaded), and its time on the clock loc.
-func newAlertRow(a alertEntry, settings alertSettings, ix *rider.Index, loc *time.Location) alertRow {
+func newAlertRow(a alerting.AlertEntry, settings alerting.AlertSettings, ix *rider.Index, loc *time.Location) alertRow {
 	duration := humanizeDuration(time.Duration(a.DurationSeconds) * time.Second)
 	row := alertRow{
 		Kind:         a.Kind,
@@ -100,11 +101,11 @@ func newAlertRow(a alertEntry, settings alertSettings, ix *rider.Index, loc *tim
 	}
 	routeID := a.Trip.RouteID
 	switch a.Kind {
-	case alertQuiet:
+	case alerting.AlertQuiet:
 		row.Detail = "No report for " + duration
-	case alertOffRoute:
-		row.Detail = fmt.Sprintf("Over %.0f m from its route for %s", settings.offRouteDistance, duration)
-	case alertNotStarted:
+	case alerting.AlertOffRoute:
+		row.Detail = fmt.Sprintf("Over %.0f m from its route for %s", settings.OffRouteDistance, duration)
+	case alerting.AlertNotStarted:
 		// The vehicle and driver are the last trip's, the route and trip the
 		// one not started. The vehicle has no trip running for Trip to open,
 		// so it opens all of the vehicle's trips.
@@ -112,10 +113,10 @@ func newAlertRow(a alertEntry, settings alertSettings, ix *rider.Index, loc *tim
 		routeID = a.NextTrip.RouteID
 		row.GtfsTripID = a.NextTrip.GtfsTripID
 		row.TripURL = tripsPageURL("", a.Trip.VehicleID, "", 1)
-	case alertBunched:
-		row.Detail = aheadWords(a.Ahead)
+	case alerting.AlertBunched:
+		row.Detail = alerting.AheadWords(a.Ahead)
 	default:
-		row.Detail = fmt.Sprintf("Under %.0f m in %s", stoppedRadius, duration)
+		row.Detail = fmt.Sprintf("Under %.0f m in %s", alerting.StoppedRadius, duration)
 	}
 	for _, k := range alertKinds {
 		if k.kind == a.Kind {
@@ -137,7 +138,7 @@ func newAlertRow(a alertEntry, settings alertSettings, ix *rider.Index, loc *tim
 
 // newClearedAlertRow is a's row, with the route's badge from the schedule ix
 // (nil when none is loaded) and its times on the clock loc, as of now.
-func newClearedAlertRow(a clearedAlert, ix *rider.Index, loc *time.Location, now time.Time) clearedAlertRow {
+func newClearedAlertRow(a alerting.ClearedAlert, ix *rider.Index, loc *time.Location, now time.Time) clearedAlertRow {
 	row := clearedAlertRow{
 		VehicleID:    a.VehicleID,
 		VehicleLabel: cmp.Or(a.VehicleLabel, a.VehicleID),
@@ -178,7 +179,7 @@ type webhookPostView struct {
 
 // newWebhookView is the card for s, the webhook's state; nil s is the
 // webhook unset. Times are on the clock loc, as of now.
-func newWebhookView(s *alertWebhookStatus, loc *time.Location, now time.Time) webhookView {
+func newWebhookView(s *alerting.AlertWebhookStatus, loc *time.Location, now time.Time) webhookView {
 	if s == nil {
 		return webhookView{}
 	}
@@ -266,7 +267,7 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	page := adminPageNumber(query)
 
 	now := time.Now()
-	alerts, err := ui.alerts.list(r.Context(), now)
+	alerts, err := ui.alerts.List(r.Context(), now)
 	if err != nil {
 		slog.Error("alerts: list alerts", "error", err)
 		alertsUnavailable(w, r)
@@ -326,13 +327,13 @@ func (ui *adminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"HasMore":          hasMore,
 		"PrevURL":          clearedAlertsURL(kind, page-1),
 		"NextURL":          clearedAlertsURL(kind, page+1),
-		"QuietAfter":       humanizeDuration(ui.alerts.Settings().quietAfter),
-		"StoppedAfter":     humanizeDuration(ui.alerts.Settings().stoppedAfter),
-		"StoppedRadius":    fmt.Sprintf("%.0f m", stoppedRadius),
-		"OffRouteDistance": fmt.Sprintf("%.0f m", ui.alerts.Settings().offRouteDistance),
-		"OffRouteAfter":    humanizeDuration(ui.alerts.Settings().offRouteAfter),
-		"NotStartedAfter":  humanizeDuration(ui.alerts.Settings().notStartedAfter),
-		"BunchedAfter":     humanizeDuration(ui.alerts.Settings().bunchedAfter),
+		"QuietAfter":       humanizeDuration(ui.alerts.Settings().QuietAfter),
+		"StoppedAfter":     humanizeDuration(ui.alerts.Settings().StoppedAfter),
+		"StoppedRadius":    fmt.Sprintf("%.0f m", alerting.StoppedRadius),
+		"OffRouteDistance": fmt.Sprintf("%.0f m", ui.alerts.Settings().OffRouteDistance),
+		"OffRouteAfter":    humanizeDuration(ui.alerts.Settings().OffRouteAfter),
+		"NotStartedAfter":  humanizeDuration(ui.alerts.Settings().NotStartedAfter),
+		"BunchedAfter":     humanizeDuration(ui.alerts.Settings().BunchedAfter),
 		"Webhook":          newWebhookView(webhook, loc, now),
 	}), alerts)
 }

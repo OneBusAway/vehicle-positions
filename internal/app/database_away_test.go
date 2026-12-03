@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -98,7 +100,7 @@ func TestServer_DatabaseAway(t *testing.T) {
 	limiter := NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
 	mux := newMux(serverStore{away, &noopStore{}}, tracker, limiter, testSecret, testTTLs, time.Now(), nil, nil, false, false, "",
-		nil, testCatalog(t), nil, newAlertWatcher(&noopStore{}, testAlertSettings), nil, feedhealth.NewFeedHealth(time.Now))
+		nil, testCatalog(t), nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	checked := map[int]int{}
 	for _, route := range extractRegisteredRoutes(t) {

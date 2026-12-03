@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -149,7 +150,7 @@ func requireMetricsTokenWith(token string, trustProxy bool, refusals *metricsRef
 // commit. The GTFS source URL is left out, since an agency's feed URL can
 // carry its API key. Working out the alerts reads the active and recent trips,
 // the same two queries the Alerts page makes each time it reloads.
-func handleMetrics(catalog *gtfsCatalog, alerts *alertWatcher, health *feedhealth.FeedHealth) http.HandlerFunc {
+func handleMetrics(catalog *gtfsCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var out bytes.Buffer
 		snap := health.Snapshot()
@@ -194,7 +195,7 @@ func handleMetrics(catalog *gtfsCatalog, alerts *alertWatcher, health *feedhealt
 		}
 
 		listed := uint64(1)
-		open, err := alerts.list(r.Context(), time.Now())
+		open, err := alerts.List(r.Context(), time.Now())
 		if err != nil {
 			// The rest of the scrape still goes out: failing it would read as
 			// the whole server down when only the database is.
@@ -228,8 +229,8 @@ func scheduleOf(catalog *gtfsCatalog) *rider.Index {
 // alertCounts counts the open alerts by kind. Every kind the server raises is
 // listed, at zero when none is open, so a query for a kind finds 0 rather than
 // no data; a kind not in that list still counts under its own name.
-func alertCounts(open []alertEntry) []metricSample {
-	counts := map[string]uint64{alertQuiet: 0, alertNotMoving: 0, alertOffRoute: 0, alertNotStarted: 0, alertBunched: 0}
+func alertCounts(open []alerting.AlertEntry) []metricSample {
+	counts := map[string]uint64{alerting.AlertQuiet: 0, alerting.AlertNotMoving: 0, alerting.AlertOffRoute: 0, alerting.AlertNotStarted: 0, alerting.AlertBunched: 0}
 	for _, a := range open {
 		counts[a.Kind]++
 	}

@@ -1335,8 +1335,8 @@ func newReportRunGap(g *reporting.StopGap, runs map[int64]routeRun) reportRunGap
 	}
 	ahead := runs[g.Ahead]
 	gap := reportRunGap{
-		Text:  formatGap(g.Gap) + " after " + cmp.Or(ahead.VehicleLabel, ahead.VehicleID),
-		Every: "every " + formatGap(g.Scheduled),
+		Text:  reporting.FormatGap(g.Gap) + " after " + cmp.Or(ahead.VehicleLabel, ahead.VehicleID),
+		Every: "every " + reporting.FormatGap(g.Scheduled),
 	}
 	switch {
 	case g.Bunched():
@@ -1347,23 +1347,9 @@ func newReportRunGap(g *reporting.StopGap, runs map[int64]routeRun) reportRunGap
 	return gap
 }
 
-// formatGap is a gap between vehicles in minutes and seconds, "2 min 10 s",
-// the seconds left out when there are none and the minutes when there are
-// none.
-func formatGap(d time.Duration) string {
-	m, sec := int(d/time.Minute), int(d%time.Minute/time.Second)
-	switch {
-	case m == 0:
-		return fmt.Sprintf("%d s", sec)
-	case sec == 0:
-		return fmt.Sprintf("%d min", m)
-	}
-	return fmt.Sprintf("%d min %d s", m, sec)
-}
-
 // frequencyWords says how often a trip in frequencies.txt runs and when,
 // "every 10 min, 06:00 to 22:00", a window at a time joined by "then", and
-// how many of its runs ran, "41 of 48 runs". The headway is in formatGap's
+// how many of its runs ran, "41 of 48 runs". The headway is in reporting.FormatGap's
 // words, as each run's scheduled gap in the same card is.
 func frequencyWords(f *reporting.TripFrequencies, loc *time.Location, day time.Time) (scheduled, runs string) {
 	windows := make([]string, 0, len(f.Windows))
@@ -1374,7 +1360,7 @@ func frequencyWords(f *reporting.TripFrequencies, loc *time.Location, day time.T
 			continue
 		}
 		windows = append(windows, fmt.Sprintf("every %s, %s to %s",
-			formatGap(time.Duration(w.HeadwayS)*time.Second), from, formatScheduledTime(w.End, loc, day)))
+			reporting.FormatGap(time.Duration(w.HeadwayS)*time.Second), from, formatScheduledTime(w.End, loc, day)))
 	}
 	return strings.Join(windows, ", then "), fmt.Sprintf("%d of %s", f.RunsRun, countOf(f.RunsScheduled, "run", "runs"))
 }

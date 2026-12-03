@@ -1,0 +1,787 @@
+package alerting_test
+
+import (
+	"bufio"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+)
+
+// idleWebhookTiming never checks by itself: the test calls check.
+func idleWebhookTiming() alerting.AlertWebhookTiming {
+	timing := alertingtest.WebhookTiming()
+	timing.Interval = time.Hour
+	return timing
+}
+
+// waitForChecks waits until the webhook has read the alerts n more times.
+func waitForChecks(t *testing.T, s *alertingtest.ScriptedAlerts, n int) {
+	t.Helper()
+	target := s.CallCount() + n
+	require.Eventually(t, func() bool { return s.CallCount() >= target }, 5*time.Second, time.Millisecond)
+}
+
+// eventsOf is each payload's event and kind, as "raised quiet".
+func eventsOf(payloads []map[string]any) []string {
+	out := make([]string, 0, len(payloads))
+	for _, p := range payloads {
+		out = append(out, fmt.Sprintf("%v %v", p["event"], p["kind"]))
+	}
+	return out
+}
+
+// startWebhook starts a webhook reading source, naming routes from ix, nil
+// for none, and stops it when the test ends.
+func startWebhook(t *testing.T, cfg alerting.AlertWebhookConfig, source alerting.AlertSource, ix *rider.Index, timing alerting.AlertWebhookTiming) *alerting.AlertWebhook {
+	t.Helper()
+	h := alerting.NewAlertWebhook(cfg, source, alertingtest.OffRouteSettings, func() *rider.Index { return ix }, timing)
+	t.Cleanup(h.Stop)
+	return h
+}
+
+// alertOn is a quiet alert on vehicleID's trip id.
+func alertOn(vehicleID string, id int64) alerting.AlertEntry {
+	trip := alertingtest.AlertTrip(vehicleID, alertingtest.AlertT0)
+	trip.ID = id
+	return alertingtest.Alert(alerting.AlertQuiet, alertingtest.AlertT0, trip, alertingtest.AlertT0.Add(5*time.Minute))
+}
+
+func TestAlertWebhook_RaisedThenCleared(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, alertingtest.WebhookTiming())
+
+	receiver.WaitFor(t, 1)
+	waitForChecks(t, source, 5)
+	assert.Equal(t, 1, receiver.Count(), "an alert that stays is posted once")
+
+	source.Set(nil)
+	receiver.WaitFor(t, 2)
+	waitForChecks(t, source, 5)
+	assert.Equal(t, 2, receiver.Count(), "a cleared alert is posted once")
+	assert.Equal(t, []string{"raised quiet", "cleared quiet"}, eventsOf(receiver.Payloads(t)))
+}
+
+func TestAlertWebhook_NoRepeatWhileTheAlertStays(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+
+	// A not-moving vehicle whose GPS creeps has its since move on while the
+	// alert stays.
+	for _, since := range []time.Duration{2 * time.Minute, 3 * time.Minute, time.Minute} {
+		alert := alertingtest.WebhookAlert(alerting.AlertNotMoving)
+		alert.Since = alertingtest.AlertT0.Add(since)
+		source.Set(nil, alert)
+		h.Check(alertingtest.AlertT0.Add(15 * time.Minute))
+	}
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0.Add(16 * time.Minute))
+
+	// Posts go out in order, so once the clear is in nothing is still to come.
+	receiver.WaitFor(t, 2)
+	assert.Equal(t, []string{"raised not_moving", "cleared not_moving"}, eventsOf(receiver.Payloads(t)))
+	assert.Equal(t, "2026-11-14T09:02:00Z", receiver.Payloads(t)[1]["since"], "the clear names the since it was raised with")
+}
+
+func TestAlertWebhook_ClearsBeforeRaises(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertNotMoving), alertOn("bus-8", 8))
+	h.Check(alertingtest.AlertT0)
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet), alertOn("bus-8", 8))
+	h.Check(alertingtest.AlertT0)
+
+	receiver.WaitFor(t, 4)
+	assert.Equal(t, []string{"raised not_moving", "raised quiet", "cleared not_moving", "raised quiet"}, eventsOf(receiver.Payloads(t)))
+	assert.Equal(t, []any{"bus-7", "bus-8", "bus-7", "bus-7"}, valuesOf(receiver.Payloads(t), "vehicle_id"))
+}
+
+func TestAlertWebhook_ClearsLongestRunningFirst(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+
+	alerts := make([]alerting.AlertEntry, 0, 6)
+	want := make([]any, 0, 6)
+	for i := int64(1); i <= 6; i++ {
+		alert := alertOn("bus-"+strconv.FormatInt(i, 10), i)
+		alert.Since = alertingtest.AlertT0.Add(time.Duration(i) * time.Minute)
+		alerts = append(alerts, alert)
+		want = append(want, alert.Trip.VehicleID)
+	}
+	source.Set(nil, alerts...)
+	h.Check(alertingtest.AlertT0)
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0)
+
+	receiver.WaitFor(t, 12)
+	assert.Equal(t, want, valuesOf(receiver.Payloads(t)[6:], "vehicle_id"))
+}
+
+func valuesOf(payloads []map[string]any, key string) []any {
+	out := make([]any, 0, len(payloads))
+	for _, p := range payloads {
+		out = append(out, p[key])
+	}
+	return out
+}
+
+func TestAlertWebhook_FailedCheckChangesNothing(t *testing.T) {
+	logs := alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	source.Set(errors.New("database down"))
+	h.Check(alertingtest.AlertT0)
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0)
+
+	receiver.WaitFor(t, 2)
+	assert.Equal(t, []string{"raised quiet", "cleared quiet"}, eventsOf(receiver.Payloads(t)))
+	assert.Contains(t, logs.String(), "alert webhook: list alerts")
+	assert.Contains(t, logs.String(), "database down")
+}
+
+func TestAlertWebhook_Payload(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	cfg.PublicURL = "https://tracker.example.org"
+	h := startWebhook(t, cfg, source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	post := receiver.Post(0)
+	assert.Equal(t, "application/json", post.Header.Get("Content-Type"))
+	assert.Empty(t, post.Header.Get("X-Alert-Signature"), "unsigned without a secret")
+	assert.Empty(t, post.Header.Get("X-Alert-Timestamp"))
+	// The whole body, so a field added later has to be added here on purpose.
+	assert.Equal(t, map[string]any{
+		"event":            "raised",
+		"kind":             "quiet",
+		"vehicle_id":       "bus-7",
+		"vehicle_label":    "Bus 7",
+		"route_id":         "R1",
+		"route_short_name": "1",
+		"gtfs_trip_id":     "T1",
+		"trip_id":          float64(7),
+		"since":            "2026-11-14T09:02:00Z",
+		"link":             "https://tracker.example.org/admin/trips/7",
+		// 09:02 UTC is 01:02 in the feed's Los Angeles.
+		"text": "Bus 7 on route 1 has gone quiet: no report since 01:02. https://tracker.example.org/admin/trips/7",
+	}, receiver.Payloads(t)[0])
+}
+
+func TestAlertWebhook_NoDriverOrPosition(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
+
+	alert := alertingtest.WebhookAlert(alerting.AlertOffRoute)
+	require.Equal(t, "Achieng", alert.Trip.DriverName, "the alert names a driver for the body to leave out")
+	source.Set(nil, alert)
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	body := strings.ToLower(string(receiver.Post(0).Body))
+	for _, leaked := range []string{"achieng", "driver", "email", "user", "lat", "lon", "position"} {
+		assert.NotContains(t, body, leaked)
+	}
+}
+
+func TestAlertWebhook_NoLinkWithoutPublicURL(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	payload := receiver.Payloads(t)[0]
+	_, hasLink := payload["link"]
+	assert.False(t, hasLink)
+	assert.Equal(t, "Bus 7 on route 1 has gone quiet: no report since 01:02.", payload["text"])
+}
+
+func TestAlertWebhook_Text(t *testing.T) {
+	notStarted := alertingtest.WebhookAlert(alerting.AlertNotStarted)
+	notStarted.NextTrip = &alerting.AlertNextTrip{GtfsTripID: "T5", RouteID: "R2", BlockID: "B1"}
+	unlabelled := alertingtest.WebhookAlert(alerting.AlertQuiet)
+	unlabelled.Trip.VehicleLabel = ""
+	routeOnly := alertingtest.WebhookAlert(alerting.AlertQuiet)
+	routeOnly.Trip.RouteID = ""
+	unknownRoute := alertingtest.WebhookAlert(alerting.AlertQuiet)
+	unknownRoute.Trip.RouteID = "R9"
+	bunched := alertingtest.WebhookAlert(alerting.AlertBunched)
+	bunched.Ahead = &alerting.AlertAhead{VehicleID: "bus-12", VehicleLabel: "Bus 12", SpacingS: 75, ScheduledGapS: 600}
+	bunchedBehindUnlabelled := alertingtest.WebhookAlert(alerting.AlertBunched)
+	bunchedBehindUnlabelled.Ahead = &alerting.AlertAhead{VehicleID: "bus-12", SpacingS: 45, ScheduledGapS: 300}
+
+	tests := []struct {
+		name  string
+		event string
+		alert alerting.AlertEntry
+		noIx  bool
+		text  string
+	}{
+		{"quiet raised", alerting.AlertRaised, alertingtest.WebhookAlert(alerting.AlertQuiet), false, "Bus 7 on route 1 has gone quiet: no report since 01:02."},
+		{"quiet cleared", alerting.AlertCleared, alertingtest.WebhookAlert(alerting.AlertQuiet), false, "Cleared: Bus 7 on route 1, gone quiet since 01:02."},
+		{"not moving raised", alerting.AlertRaised, alertingtest.WebhookAlert(alerting.AlertNotMoving), false, "Bus 7 on route 1 is not moving: under 50 m since 01:02."},
+		{"not moving cleared", alerting.AlertCleared, alertingtest.WebhookAlert(alerting.AlertNotMoving), false, "Cleared: Bus 7 on route 1, not moving since 01:02."},
+		{"off route raised", alerting.AlertRaised, alertingtest.WebhookAlert(alerting.AlertOffRoute), false, "Bus 7 on route 1 is off route: over 60 m from it since 01:02."},
+		{"off route cleared", alerting.AlertCleared, alertingtest.WebhookAlert(alerting.AlertOffRoute), false, "Cleared: Bus 7 on route 1, off route since 01:02."},
+		{"not started raised", alerting.AlertRaised, notStarted, false, "Bus 7 has not started its next trip: route 2, block B1, due at 01:02."},
+		{"not started cleared", alerting.AlertCleared, notStarted, false, "Cleared: Bus 7, next trip not started: route 2, block B1, due at 01:02."},
+		{"bunched raised", alerting.AlertRaised, bunched, false, "Bus 7 on route 1 is bunched: 1 min 15 s behind Bus 12, every 10 min, since 01:02."},
+		{"bunched cleared", alerting.AlertCleared, bunched, false, "Cleared: Bus 7 on route 1, bunched since 01:02."},
+		{"bunched behind a vehicle with no label", alerting.AlertRaised, bunchedBehindUnlabelled, false, "Bus 7 on route 1 is bunched: 45 s behind bus-12, every 5 min, since 01:02."},
+		{"no label", alerting.AlertRaised, unlabelled, false, "bus-7 on route 1 has gone quiet: no report since 01:02."},
+		{"no route", alerting.AlertRaised, routeOnly, false, "Bus 7 has gone quiet: no report since 01:02."},
+		{"route not in the schedule", alerting.AlertRaised, unknownRoute, false, "Bus 7 on route R9 has gone quiet: no report since 01:02."},
+		{"no schedule", alerting.AlertRaised, alertingtest.WebhookAlert(alerting.AlertQuiet), true, "Bus 7 on route R1 has gone quiet: no report since 09:02."},
+	}
+	ix := ridertest.PlainFixtureIndex(t)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			index := ix
+			if tc.noIx {
+				index = nil
+			}
+			h := alerting.WordingWebhook(alerting.AlertWebhookConfig{}, alertingtest.OffRouteSettings, func() *rider.Index { return index })
+			assert.Equal(t, tc.text, h.Event(tc.event, tc.alert).Payload().Text)
+		})
+	}
+}
+
+func TestAlertWebhook_NotStartedNamesTheTripNotStarted(t *testing.T) {
+	alert := alertingtest.WebhookAlert(alerting.AlertNotStarted)
+	alert.NextTrip = &alerting.AlertNextTrip{GtfsTripID: "T5", RouteID: "R2", BlockID: "B1"}
+	ix := ridertest.PlainFixtureIndex(t)
+	h := alerting.WordingWebhook(alerting.AlertWebhookConfig{PublicURL: "https://tracker.example.org"}, alertingtest.OffRouteSettings, func() *rider.Index { return ix })
+
+	p := h.Event(alerting.AlertRaised, alert).Payload()
+	assert.Equal(t, "R2", p.RouteID)
+	assert.Equal(t, "2", p.RouteShortName)
+	assert.Equal(t, "T5", p.GtfsTripID)
+	assert.Equal(t, int64(7), p.TripID, "the trip whose page opens is the vehicle's last")
+	assert.Equal(t, "https://tracker.example.org/admin/trips/7", p.Link)
+}
+
+func TestAlertWebhook_GoogleChatGetsTextOnly(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	cfg.TextOnly = true
+	h := startWebhook(t, cfg, source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	assert.Equal(t, map[string]any{"text": "Bus 7 on route 1 has gone quiet: no report since 01:02."}, receiver.Payloads(t)[0])
+}
+
+func TestAlertWebhook_Signature(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	cfg.Secret = []byte("webhook-signing-secret")
+	h := startWebhook(t, cfg, source, nil, idleWebhookTiming())
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	post := receiver.Post(0)
+	timestamp := post.Header.Get("X-Alert-Timestamp")
+	sent, err := strconv.ParseInt(timestamp, 10, 64)
+	require.NoError(t, err, "the timestamp is Unix seconds")
+	assert.InDelta(t, time.Now().Unix(), sent, 10)
+
+	// Verified the way configuration.md tells a receiver to.
+	mac := hmac.New(sha256.New, []byte("webhook-signing-secret"))
+	mac.Write([]byte(timestamp + "." + string(post.Body)))
+	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	got := post.Header.Get("X-Alert-Signature")
+	assert.True(t, hmac.Equal([]byte(want), []byte(got)), "signature %q, want %q", got, want)
+
+	other := hmac.New(sha256.New, []byte("another-secret"))
+	other.Write([]byte(timestamp + "." + string(post.Body)))
+	assert.NotEqual(t, "sha256="+hex.EncodeToString(other.Sum(nil)), got)
+}
+
+// TestAlertWebhook_Retries posts one alert and then its clear, which the
+// receiver always takes. The clear is sent only once the alert's post has
+// settled, so its arrival says every retry has been made.
+func TestAlertWebhook_Retries(t *testing.T) {
+	tests := []struct {
+		name     string
+		answers  []int
+		attempts int
+		logged   string
+	}{
+		{"5xx then success", []int{503, 502}, 3, ""},
+		{"5xx every time", []int{500, 503, 502, 504}, 4, "answered 504"},
+		{"429 is retried", []int{429}, 2, ""},
+		{"400 is not", []int{400}, 1, "answered 400"},
+		{"404 is not", []int{404}, 1, "answered 404"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := alertingtest.CaptureWebhookLogs(t)
+			receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK, tc.answers...)
+			source := &alertingtest.ScriptedAlerts{}
+			h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+
+			source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+			h.Check(alertingtest.AlertT0)
+			source.Set(nil)
+			h.Check(alertingtest.AlertT0)
+
+			receiver.WaitFor(t, tc.attempts+1)
+			events := eventsOf(receiver.Payloads(t))
+			require.Len(t, events, tc.attempts+1)
+			for _, e := range events[:tc.attempts] {
+				assert.Equal(t, "raised quiet", e)
+			}
+			assert.Equal(t, "cleared quiet", events[tc.attempts])
+			if tc.logged == "" {
+				assert.NotContains(t, logs.String(), "post failed")
+				return
+			}
+			assert.Equal(t, 1, logs.Count("alert webhook: post failed"))
+			assert.Contains(t, logs.String(), tc.logged)
+		})
+	}
+}
+
+func TestAlertWebhook_Timeout(t *testing.T) {
+	logs := alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	timing := idleWebhookTiming()
+	timing.Timeout = 50 * time.Millisecond
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, timing)
+
+	start := time.Now()
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+
+	require.Eventually(t, func() bool { return logs.Count("post failed") == 1 }, 5*time.Second, time.Millisecond)
+	assert.Equal(t, 1+len(timing.Backoff), receiver.Count(), "a timeout is retried")
+	assert.Contains(t, logs.String(), `error="no answer within 50ms"`)
+	assert.Less(t, time.Since(start), 2*time.Second, "each attempt gave up at the timeout")
+}
+
+func TestAlertWebhook_QueueFullDropsTheOldest(t *testing.T) {
+	logs := alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	release := receiver.HoldPosts()
+	timing := idleWebhookTiming()
+	timing.QueueSize = 2
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), &alertingtest.ScriptedAlerts{}, nil, timing)
+
+	h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-1", 1)))
+	// bus-1's post is with the receiver, so the queue is empty again.
+	receiver.WaitFor(t, 1)
+	for i := int64(2); i <= 5; i++ {
+		h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-"+strconv.FormatInt(i, 10), i)))
+	}
+	assert.Equal(t, 2, logs.Count("queue full"))
+	assert.Contains(t, logs.String(), "vehicle_id=bus-2")
+	assert.Contains(t, logs.String(), "vehicle_id=bus-3")
+
+	close(release)
+	receiver.WaitFor(t, 3)
+	assert.Equal(t, []any{"bus-1", "bus-4", "bus-5"}, valuesOf(receiver.Payloads(t), "vehicle_id"))
+}
+
+func TestAlertWebhook_RedirectIsNotFollowed(t *testing.T) {
+	logs := alertingtest.CaptureWebhookLogs(t)
+	var followed, posted atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		followed.Add(1)
+	}))
+	t.Cleanup(elsewhere.Close)
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posted.Add(1)
+		http.Redirect(w, r, elsewhere.URL, http.StatusFound)
+	}))
+	t.Cleanup(redirecting.Close)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alerting.AlertWebhookConfig{}.PostingTo(redirecting.URL), source, nil, idleWebhookTiming())
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+
+	require.Eventually(t, func() bool { return logs.Count("post failed") == 1 }, 5*time.Second, time.Millisecond)
+	assert.Contains(t, logs.String(), "a redirect, which is not followed")
+	assert.Equal(t, int32(1), posted.Load(), "a redirect is not retried")
+	assert.Zero(t, followed.Load())
+}
+
+// failuresFor counts the logged post failures for vehicleID.
+func failuresFor(logs *alertingtest.LockedLogs, vehicleID string) int {
+	n := 0
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "alert webhook: post failed") && strings.Contains(line, "vehicle_id="+vehicleID+" ") {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAlertWebhook_LogsOncePerAlert fails every post: bus-7's alert and its
+// clear log one line between them, and the same alert raised again is a new
+// alert that logs one more.
+func TestAlertWebhook_LogsOncePerAlert(t *testing.T) {
+	logs := alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusInternalServerError)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+
+	source.Set(nil, alertOn("bus-7", 7))
+	h.Check(alertingtest.AlertT0)
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0)
+	source.Set(nil, alertOn("bus-7", 7))
+	h.Check(alertingtest.AlertT0)
+	source.Set(nil, alertOn("bus-7", 7), alertOn("bus-8", 8))
+	h.Check(alertingtest.AlertT0)
+
+	// bus-8's post is the last, so once it has failed every other has.
+	require.Eventually(t, func() bool { return failuresFor(logs, "bus-8") == 1 }, 5*time.Second, time.Millisecond)
+	attempts := 1 + len(idleWebhookTiming().Backoff)
+	events := eventsOf(receiver.Payloads(t))
+	require.Len(t, events, 4*attempts)
+	assert.Equal(t, "cleared quiet", events[attempts])
+	assert.Equal(t, 2, failuresFor(logs, "bus-7"))
+}
+
+// TestAlertWebhook_DroppedClearEndsTheAlert drops bus-7's clear from a full
+// queue: the alert is over, so when it is raised again its failure is logged
+// again.
+func TestAlertWebhook_DroppedClearEndsTheAlert(t *testing.T) {
+	logs := alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusInternalServerError)
+	timing := idleWebhookTiming()
+	timing.QueueSize = 1
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), &alertingtest.ScriptedAlerts{}, nil, timing)
+	attempts := 1 + len(timing.Backoff)
+
+	h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-7", 7)))
+	require.Eventually(t, func() bool { return failuresFor(logs, "bus-7") == 1 }, 5*time.Second, time.Millisecond)
+
+	release := receiver.HoldPosts()
+	h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-8", 8)))
+	receiver.WaitFor(t, attempts+1)
+	h.Enqueue(h.Event(alerting.AlertCleared, alertOn("bus-7", 7)))
+	h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-9", 9)))
+	require.Equal(t, 1, logs.Count("queue full"))
+	close(release)
+
+	h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-7", 7)))
+	require.Eventually(t, func() bool { return failuresFor(logs, "bus-7") == 2 }, 5*time.Second, time.Millisecond)
+}
+
+// newEchoServer answers every connection with the first line of its request
+// and hangs up: a reply that is not HTTP, and that quotes the URL's path.
+func newEchoServer(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				line, _ := bufio.NewReader(conn).ReadString('\n')
+				_, _ = io.WriteString(conn, line+"\r\n")
+			}()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
+// TestAlertWebhook_LogsNeitherTheURLNorTheSecret fails a post each way it can
+// fail, with receivers that quote the path back where they can, and checks
+// the log says why with nothing of the path or the secret.
+func TestAlertWebhook_LogsNeitherTheURLNorTheSecret(t *testing.T) {
+	const token = "XyZ0webhookToken"
+	const secret = "s3cret-signing-key"
+	// A receiver that does not know the webhook, saying so with its path.
+	notFound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no webhook at "+r.URL.Path, http.StatusNotFound)
+	}))
+	t.Cleanup(notFound.Close)
+	failing := alertingtest.NewWebhookReceiver(t, http.StatusInternalServerError)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(untrusted.Close)
+
+	tests := []struct {
+		name   string
+		base   string
+		logged string
+	}{
+		{"404 quoting the path", notFound.URL, `error="answered 404"`},
+		{"5xx", failing.URL, `error="answered 500"`},
+		{"reply not HTTP, quoting the request", newEchoServer(t), `error="no valid HTTP answer"`},
+		{"unreachable", closed.URL, "connection refused"},
+		{"untrusted certificate", untrusted.URL, "failed to verify certificate"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := alertingtest.CaptureWebhookLogs(t)
+			base, err := url.Parse(tc.base)
+			require.NoError(t, err)
+			source := &alertingtest.ScriptedAlerts{}
+			cfg := alerting.AlertWebhookConfig{
+				Host:   base.Host,
+				Secret: []byte(secret),
+			}.PostingTo(tc.base + "/services/T000/B000/" + token)
+			h := startWebhook(t, cfg, source, nil, idleWebhookTiming())
+
+			source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+			h.Check(alertingtest.AlertT0)
+
+			require.Eventually(t, func() bool { return logs.Count("post failed") == 1 }, 5*time.Second, time.Millisecond)
+			assert.Contains(t, logs.String(), "host="+cfg.Host)
+			assert.Contains(t, logs.String(), tc.logged)
+			assert.NotContains(t, logs.String(), token)
+			assert.NotContains(t, logs.String(), "/services/")
+			assert.NotContains(t, logs.String(), secret)
+		})
+	}
+}
+
+func TestAlertWebhook_StopIsIdempotent(t *testing.T) {
+	logs := alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, alertingtest.WebhookTiming())
+
+	// A post in flight and checks still ticking.
+	receiver.WaitFor(t, 1)
+	waitForChecks(t, source, 2)
+
+	stopReturns(t, h)
+	stopReturns(t, h)
+	checks := source.CallCount()
+	assert.NotContains(t, logs.String(), "post failed", "a post cut short by Stop did not fail")
+	assert.Equal(t, checks, source.CallCount())
+	assert.Equal(t, 1, receiver.Count())
+}
+
+func TestAlertWebhook_StopDuringBackoff(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusServiceUnavailable)
+	source := &alertingtest.ScriptedAlerts{}
+	timing := idleWebhookTiming()
+	timing.Backoff = []time.Duration{time.Hour}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, timing)
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	stopReturns(t, h)
+	assert.Equal(t, 1, receiver.Count())
+}
+
+// stopReturns calls h.Stop and fails the test unless it returns: Stop waits for
+// both of the webhook's goroutines, so its return says neither is left.
+func stopReturns(t *testing.T, h *alerting.AlertWebhook) {
+	t.Helper()
+	stopped := make(chan struct{})
+	go func() {
+		h.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return")
+	}
+}
+
+// lastPost waits for h to settle a post and returns it.
+func lastPost(t *testing.T, h *alerting.AlertWebhook) alerting.AlertWebhookDelivery {
+	t.Helper()
+	require.Eventually(t, func() bool { return h.Status().Last != nil }, 5*time.Second, time.Millisecond)
+	return *h.Status().Last
+}
+
+func TestAlertWebhook_StatusBeforeAnyPost(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	before := time.Now()
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), &alertingtest.ScriptedAlerts{}, nil, idleWebhookTiming())
+
+	s := h.Status()
+	assert.Equal(t, alertingtest.ConfigFor(t, receiver).Host, s.Host)
+	assert.Nil(t, s.Last)
+	assert.Zero(t, s.Waiting)
+	assert.False(t, s.Sending)
+	assert.WithinDuration(t, before, s.Started, time.Second)
+}
+
+func TestAlertWebhook_StatusAfterASend(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	before := time.Now()
+	h.Check(alertingtest.AlertT0)
+
+	last := lastPost(t, h)
+	assert.True(t, last.Sent)
+	assert.Zero(t, last.Status)
+	assert.Empty(t, last.Problem)
+	assert.Equal(t, []string{alerting.AlertRaised, alerting.AlertQuiet, "bus-7"}, []string{last.Event, last.Kind, last.VehicleID})
+	assert.WithinDuration(t, before, last.At, time.Second)
+}
+
+// A post that fails says why in plain words, and the status the receiver
+// answered: a 4xx at once, a 5xx after its retries.
+func TestAlertWebhook_StatusAfterAFailure(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		problem string
+	}{
+		{http.StatusNotFound, "Answered 404 Not Found"},
+		{http.StatusInternalServerError, "Answered 500 Internal Server Error"},
+		{599, "Answered 599"},
+		{http.StatusMovedPermanently, "Answered 301, a redirect, which is not followed. Set ALERT_WEBHOOK_URL to where it leads."},
+	} {
+		t.Run(tc.problem, func(t *testing.T) {
+			alertingtest.CaptureWebhookLogs(t)
+			receiver := alertingtest.NewWebhookReceiver(t, tc.status)
+			source := &alertingtest.ScriptedAlerts{}
+			h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+			source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+			h.Check(alertingtest.AlertT0)
+
+			last := lastPost(t, h)
+			assert.False(t, last.Sent)
+			assert.Equal(t, tc.status, last.Status)
+			assert.Equal(t, tc.problem, last.Problem)
+		})
+	}
+}
+
+func TestAlertWebhook_StatusAfterNoAnswer(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	t.Run("nothing listening", func(t *testing.T) {
+		gone := httptest.NewServer(http.NotFoundHandler())
+		cfg := alerting.AlertWebhookConfig{Host: strings.TrimPrefix(gone.URL, "http://")}.PostingTo(gone.URL + "/hook")
+		gone.Close()
+		source := &alertingtest.ScriptedAlerts{}
+		h := startWebhook(t, cfg, source, nil, idleWebhookTiming())
+		source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+		h.Check(alertingtest.AlertT0)
+
+		last := lastPost(t, h)
+		assert.False(t, last.Sent)
+		assert.Zero(t, last.Status, "no answer, so no status")
+		assert.Equal(t, "Could not connect to "+cfg.Host, last.Problem)
+	})
+	t.Run("too slow", func(t *testing.T) {
+		receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+		receiver.HoldPosts()
+		timing := idleWebhookTiming()
+		timing.Timeout = 20 * time.Millisecond
+		source := &alertingtest.ScriptedAlerts{}
+		h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, timing)
+		source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+		h.Check(alertingtest.AlertT0)
+
+		last := lastPost(t, h)
+		assert.Zero(t, last.Status)
+		assert.Equal(t, "No answer within 20ms", last.Problem)
+	})
+}
+
+// The posts waiting are counted, and the one being sent is told apart.
+func TestAlertWebhook_StatusCountsThePostsWaiting(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	release := receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, idleWebhookTiming())
+	source.Set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2), alertOn("bus-3", 3))
+	h.Check(alertingtest.AlertT0)
+
+	require.Eventually(t, func() bool { s := h.Status(); return s.Sending && s.Waiting == 2 }, 5*time.Second, time.Millisecond,
+		"one held at the receiver, two behind it")
+	close(release)
+	require.Eventually(t, func() bool { s := h.Status(); return !s.Sending && s.Waiting == 0 }, 5*time.Second, time.Millisecond)
+	assert.True(t, h.Status().Last.Sent)
+}
+
+// Read while the sender works, under -race: the page takes its snapshot
+// under the webhook's own lock.
+func TestAlertWebhook_StatusWhileSending(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK, http.StatusInternalServerError, http.StatusOK, http.StatusNotFound)
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, alertingtest.ConfigFor(t, receiver), source, nil, alertingtest.WebhookTiming())
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 20 {
+			source.Set(nil, alertOn(fmt.Sprintf("bus-%d", i%4), int64(i%4)))
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	for {
+		s := h.Status()
+		if s.Last != nil {
+			_ = s.Last.Problem
+		}
+		select {
+		case <-done:
+			require.Eventually(t, func() bool { return h.Status().Last != nil }, 5*time.Second, time.Millisecond)
+			return
+		default:
+		}
+	}
+}

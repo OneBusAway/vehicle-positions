@@ -1,4 +1,4 @@
-package app
+package alerting
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 type AlertHistoryStore interface {
 	// RaiseAlert opens a's row and returns its id. An alert that already has
 	// an open row keeps it, and the time it was raised.
-	RaiseAlert(ctx context.Context, a alertEntry) (int64, error)
+	RaiseAlert(ctx context.Context, a AlertEntry) (int64, error)
 	// ClearAlert records that the alert of row id cleared at at.
 	ClearAlert(ctx context.Context, id int64, at time.Time) error
 	// ClearAlertsLeftOpen records every open alert but the rows in keep as
@@ -26,11 +26,11 @@ type AlertHistoryStore interface {
 type ClearedAlertLister interface {
 	// ListClearedAlerts lists the cleared alerts of kind, or of every kind
 	// for "", newest cleared first.
-	ListClearedAlerts(ctx context.Context, kind string, limit, offset int) ([]clearedAlert, error)
+	ListClearedAlerts(ctx context.Context, kind string, limit, offset int) ([]ClearedAlert, error)
 }
 
-// clearedAlert is one alert that has cleared, as alert_history has it.
-type clearedAlert struct {
+// ClearedAlert is one alert that has cleared, as alert_history has it.
+type ClearedAlert struct {
 	ID           int64
 	Kind         string
 	VehicleID    string
@@ -45,7 +45,7 @@ type clearedAlert struct {
 	ClearedAt  time.Time
 }
 
-// alertRecorder records each alert in alert_history when it is raised and
+// AlertRecorder records each alert in alert_history when it is raised and
 // when it clears, whether or not the webhook is on. Like the webhook, it works
 // the alerts out every interval and compares them with the ones it has open,
 // and a check that fails changes nothing. An alert is raised at its since.
@@ -59,9 +59,9 @@ type clearedAlert struct {
 // keeps its row, and the others are cleared at the start: each went while the
 // server was down, or the watcher cannot see it again, and the start is the
 // most the server can say of when.
-type alertRecorder struct {
+type AlertRecorder struct {
 	store    AlertHistoryStore
-	source   alertSource
+	source   AlertSource
 	interval time.Duration
 	started  time.Time
 	settle   time.Duration
@@ -95,16 +95,16 @@ type openAlert struct {
 // failedRaise is an alert whose raise failed, and once it is no longer
 // listed, the check that first found it gone.
 type failedRaise struct {
-	alert  alertEntry
+	alert  AlertEntry
 	goneAt time.Time
 }
 
-// startAlertJobs starts what follows the alerts the watcher works out: the
+// StartAlertJobs starts what follows the alerts the watcher works out: the
 // recorder, always, and the webhook, which posts them to cfg's URL, when cfg
 // is set. Both work the alerts out every timing.Interval, so an alert is
 // recorded as raised and cleared when the webhook posts it. stop stops both.
-func startAlertJobs(store AlertHistoryStore, alerts *alertWatcher, index func() *rider.Index, cfg *alertWebhookConfig, timing alertWebhookTiming) (stop func()) {
-	recorder := newAlertRecorder(store, alerts, alerts.watchingSince, alertHistorySettle(alerts.settings), timing.Interval)
+func StartAlertJobs(store AlertHistoryStore, alerts *AlertWatcher, index func() *rider.Index, cfg *AlertWebhookConfig, timing AlertWebhookTiming) (stop func()) {
+	recorder := NewAlertRecorder(store, alerts, alerts.watchingSince, alertHistorySettle(alerts.settings), timing.Interval)
 	if cfg == nil {
 		return recorder.Stop
 	}
@@ -120,19 +120,19 @@ func startAlertJobs(store AlertHistoryStore, alerts *alertWatcher, index func() 
 // settings, has seen every alert open at the start again: the longest of the
 // thresholds, and a minute more for the reports that show it, which come
 // about every 10 seconds, and the check that finds it.
-func alertHistorySettle(settings alertSettings) time.Duration {
-	return max(settings.quietAfter, settings.stoppedAfter, settings.offRouteAfter, settings.bunchedAfter) + time.Minute
+func alertHistorySettle(settings AlertSettings) time.Duration {
+	return max(settings.QuietAfter, settings.StoppedAfter, settings.OffRouteAfter, settings.BunchedAfter) + time.Minute
 }
 
-// newAlertRecorder starts the recorder: alerts are read from source every
+// NewAlertRecorder starts the recorder: alerts are read from source every
 // interval and kept in store. started is when the watcher started. The server
-// starts it through startAlertJobs. The tests that run the recorder against
+// starts it through StartAlertJobs. The tests that run the recorder against
 // the real store start it here, with an interval that never comes, and call
 // check themselves.
-func newAlertRecorder(store AlertHistoryStore, source alertSource, started time.Time, settle, interval time.Duration) *alertRecorder {
+func NewAlertRecorder(store AlertHistoryStore, source AlertSource, started time.Time, settle, interval time.Duration) *AlertRecorder {
 	// A background job outlives any request, so it owns its context.
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &alertRecorder{
+	r := &AlertRecorder{
 		store:        store,
 		source:       source,
 		interval:     interval,
@@ -150,18 +150,18 @@ func newAlertRecorder(store AlertHistoryStore, source alertSource, started time.
 // Stop cancels a check in flight and waits for the goroutine to exit. The
 // alerts open stay open in alert_history, for the next start to find. Safe to
 // call more than once.
-func (r *alertRecorder) Stop() {
+func (r *AlertRecorder) Stop() {
 	r.once.Do(r.cancel)
 	r.wg.Wait()
 }
 
-func (r *alertRecorder) checkEvery() {
+func (r *AlertRecorder) checkEvery() {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			r.check(time.Now())
+			r.Check(time.Now())
 		case <-r.ctx.Done():
 			return
 		}
@@ -171,21 +171,21 @@ func (r *alertRecorder) checkEvery() {
 // logFailure logs a read or a write of a check that failed, unless the
 // recorder is stopping: Stop cancels a check in flight, and what that cuts
 // short is not an error.
-func (r *alertRecorder) logFailure(msg string, args ...any) {
+func (r *AlertRecorder) logFailure(msg string, args ...any) {
 	if r.ctx.Err() == nil {
 		slog.Error(msg, args...)
 	}
 }
 
-// check works the alerts out at now, records as cleared each alert open that
+// Check works the alerts out at now, records as cleared each alert open that
 // is not listed, at the check that first found it gone, and raises each
 // listed that is not open, or that is open but whose clear failed. A write
 // that fails is tried again at the next check, a raise even when its alert
 // has gone by then.
-func (r *alertRecorder) check(now time.Time) {
+func (r *AlertRecorder) Check(now time.Time) {
 	ctx, cancel := context.WithTimeout(r.ctx, r.interval)
 	defer cancel()
-	alerts, err := r.source.list(ctx, now)
+	alerts, err := r.source.List(ctx, now)
 	if err != nil {
 		r.logFailure("alert history: list alerts", "error", err)
 		return

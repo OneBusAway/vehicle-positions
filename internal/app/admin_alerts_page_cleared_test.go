@@ -12,20 +12,23 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 )
 
 // fakeClearedAlerts is a ClearedAlertLister that returns alerts as they are
 // and records what it was asked for.
 type fakeClearedAlerts struct {
 	mu     sync.Mutex
-	alerts []clearedAlert
+	alerts []alerting.ClearedAlert
 	err    error
 	kind   string
 	limit  int
 	offset int
 }
 
-func (f *fakeClearedAlerts) ListClearedAlerts(_ context.Context, kind string, limit, offset int) ([]clearedAlert, error) {
+func (f *fakeClearedAlerts) ListClearedAlerts(_ context.Context, kind string, limit, offset int) ([]alerting.ClearedAlert, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.kind, f.limit, f.offset = kind, limit, offset
@@ -34,7 +37,7 @@ func (f *fakeClearedAlerts) ListClearedAlerts(_ context.Context, kind string, li
 
 // newClearedAlertsMux serves the admin UI with no open alert and cleared as
 // the cleared ones.
-func newClearedAlertsMux(t *testing.T, cleared ClearedAlertLister) *http.ServeMux {
+func newClearedAlertsMux(t *testing.T, cleared alerting.ClearedAlertLister) *http.ServeMux {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.clearedAlerts = cleared
@@ -45,8 +48,8 @@ func newClearedAlertsMux(t *testing.T, cleared ClearedAlertLister) *http.ServeMu
 
 // clearedAt is a cleared alert of kind on vehicleID's trip 7 on route R1,
 // raised at raised and lasting lasted.
-func clearedAt(kind, vehicleID string, raised time.Time, lasted time.Duration) clearedAlert {
-	return clearedAlert{
+func clearedAt(kind, vehicleID string, raised time.Time, lasted time.Duration) alerting.ClearedAlert {
+	return alerting.ClearedAlert{
 		Kind:         kind,
 		VehicleID:    vehicleID,
 		VehicleLabel: "Bus " + strings.TrimPrefix(vehicleID, "bus-"),
@@ -74,9 +77,9 @@ func clearedRows(body string) [][2]string {
 
 func TestAlertsPage_ListsClearedAlerts(t *testing.T) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	cleared := &fakeClearedAlerts{alerts: []clearedAlert{
-		clearedAt(alertOffRoute, "bus-12", today.Add(9*time.Hour+2*time.Minute), 18*time.Minute),
-		clearedAt(alertNotStarted, "bus-4", today.Add(8*time.Hour+30*time.Minute), 95*time.Minute),
+	cleared := &fakeClearedAlerts{alerts: []alerting.ClearedAlert{
+		clearedAt(alerting.AlertOffRoute, "bus-12", today.Add(9*time.Hour+2*time.Minute), 18*time.Minute),
+		clearedAt(alerting.AlertNotStarted, "bus-4", today.Add(8*time.Hour+30*time.Minute), 95*time.Minute),
 	}}
 	mux := newClearedAlertsMux(t, cleared)
 
@@ -109,23 +112,23 @@ func TestAlertsPage_ClearedOfOneKind(t *testing.T) {
 
 	body := getAdminPage(t, mux, "/admin/alerts?kind=off_route")
 
-	assert.Equal(t, alertOffRoute, cleared.kind)
+	assert.Equal(t, alerting.AlertOffRoute, cleared.kind)
 	assert.Contains(t, body, `<a class="chip" href="/admin/alerts?kind=off_route#cleared" aria-current="true">Off route</a>`)
 	assert.Contains(t, body, `<a class="chip" href="/admin/alerts#cleared">All</a>`)
 	assert.Contains(t, body, "No cleared alerts here")
 }
 
 func TestAlertsPage_ClearedPages(t *testing.T) {
-	alerts := make([]clearedAlert, adminPageSize+1)
+	alerts := make([]alerting.ClearedAlert, adminPageSize+1)
 	for i := range alerts {
-		alerts[i] = clearedAt(alertQuiet, "bus-7", alertT0, time.Minute)
+		alerts[i] = clearedAt(alerting.AlertQuiet, "bus-7", alertingtest.AlertT0, time.Minute)
 	}
 	cleared := &fakeClearedAlerts{alerts: alerts}
 	mux := newClearedAlertsMux(t, cleared)
 
 	body := getAdminPage(t, mux, "/admin/alerts?kind=quiet&page=2")
 
-	assert.Equal(t, alertQuiet, cleared.kind)
+	assert.Equal(t, alerting.AlertQuiet, cleared.kind)
 	assert.Equal(t, adminPageSize, cleared.offset)
 	assert.Len(t, clearedRows(body), adminPageSize, "the row past the page only says there is a next")
 	assert.Contains(t, body, "50 cleared alerts shown, page 2")
@@ -154,7 +157,7 @@ func TestAlertsPage_UnknownKind(t *testing.T) {
 }
 
 func TestAlertsPage_ClearedListError(t *testing.T) {
-	captureWebhookLogs(t)
+	alertingtest.CaptureWebhookLogs(t)
 	mux := newClearedAlertsMux(t, &fakeClearedAlerts{err: errors.New("database down")})
 
 	w := requestAdminPage(t, mux, "/admin/alerts")
@@ -167,14 +170,14 @@ func TestClearedAlertsURL(t *testing.T) {
 	assert.Equal(t, "/admin/alerts#cleared", clearedAlertsURL("", 1))
 	assert.Equal(t, "/admin/alerts#cleared", clearedAlertsURL("", 0), "page 0 is page 1")
 	assert.Equal(t, "/admin/alerts?page=2#cleared", clearedAlertsURL("", 2))
-	assert.Equal(t, "/admin/alerts?kind=not_moving&page=3#cleared", clearedAlertsURL(alertNotMoving, 3))
+	assert.Equal(t, "/admin/alerts?kind=not_moving&page=3#cleared", clearedAlertsURL(alerting.AlertNotMoving, 3))
 }
 
 func TestNewClearedAlertRow_VehicleWithNoLabel(t *testing.T) {
-	a := clearedAt(alertQuiet, "bus-7", alertT0, 3*time.Minute)
+	a := clearedAt(alerting.AlertQuiet, "bus-7", alertingtest.AlertT0, 3*time.Minute)
 	a.VehicleLabel = ""
 
-	row := newClearedAlertRow(a, nil, time.UTC, alertT0)
+	row := newClearedAlertRow(a, nil, time.UTC, alertingtest.AlertT0)
 
 	assert.Equal(t, "bus-7", row.VehicleLabel, "the id stands in for a vehicle with no label")
 	assert.Equal(t, "Gone quiet", row.Title)
@@ -185,8 +188,8 @@ func TestAlertsPage_ClearedFromTheStore(t *testing.T) {
 	store := newTestStore(t)
 	trip := startAlertTrip(t, store)
 	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
-	for i, kind := range []string{alertQuiet, alertOffRoute, alertNotMoving, alertQuiet} {
-		a := testAlert(kind, at.Add(time.Duration(i)*time.Minute), trip, at)
+	for i, kind := range []string{alerting.AlertQuiet, alerting.AlertOffRoute, alerting.AlertNotMoving, alerting.AlertQuiet} {
+		a := alertingtest.Alert(kind, at.Add(time.Duration(i)*time.Minute), trip, at)
 		id, err := store.RaiseAlert(context.Background(), a)
 		require.NoError(t, err)
 		require.NoError(t, store.ClearAlert(context.Background(), id, at.Add(time.Duration(10+i)*time.Minute)))

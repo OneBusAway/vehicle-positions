@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -808,7 +810,7 @@ func newReportsHandler(t *testing.T, r *reporting.ServiceReporter) http.Handler 
 	t.Cleanup(ll.Stop)
 	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		newAlertWatcher(&noopStore{}, testAlertSettings), r, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), r, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	return h
 }

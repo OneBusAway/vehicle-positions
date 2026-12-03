@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -94,10 +95,10 @@ type fleetCounts struct {
 // quietVehicles are the vehicles an open alert calls quiet, each with its
 // alert. It is the one place that says which vehicles are quiet, for the top
 // bar, the Overview and the Vehicles list alike.
-func quietVehicles(alerts []alertEntry) map[string]alertEntry {
-	quiet := make(map[string]alertEntry)
+func quietVehicles(alerts []alerting.AlertEntry) map[string]alerting.AlertEntry {
+	quiet := make(map[string]alerting.AlertEntry)
 	for _, a := range alerts {
-		if a.Kind == alertQuiet {
+		if a.Kind == alerting.AlertQuiet {
 			quiet[a.Trip.VehicleID] = a
 		}
 	}
@@ -109,7 +110,7 @@ func quietVehicles(alerts []alertEntry) map[string]alertEntry {
 // passes, so it is taken out of the reporting count by its id rather than
 // counted on both sides. The tracker drops a vehicle when its trip ends, so
 // the vehicles counted here are the ones on a trip that the Overview counts.
-func (ui *adminUI) fleetNow(alerts []alertEntry) fleetCounts {
+func (ui *adminUI) fleetNow(alerts []alerting.AlertEntry) fleetCounts {
 	quiet := quietVehicles(alerts)
 	reporting := 0
 	for _, v := range ui.tracker.ActiveVehicles() {
@@ -121,7 +122,7 @@ func (ui *adminUI) fleetNow(alerts []alertEntry) fleetCounts {
 }
 
 // shell works out the shell's data from the open alerts and the tracker.
-func (ui *adminUI) shell(r *http.Request, alerts []alertEntry) shellData {
+func (ui *adminUI) shell(r *http.Request, alerts []alerting.AlertEntry) shellData {
 	return shellData{
 		Nav:         adminNav,
 		AlertCount:  len(alerts),
@@ -236,8 +237,8 @@ func (s stepLine) FillRight() string {
 // listAlertsForShell is the open alerts for a page that does not show them
 // itself. A badge is not worth failing a page over, so an error is logged
 // and the shell drawn with no alerts.
-func (ui *adminUI) listAlertsForShell(r *http.Request) []alertEntry {
-	alerts, err := ui.alerts.list(r.Context(), time.Now())
+func (ui *adminUI) listAlertsForShell(r *http.Request) []alerting.AlertEntry {
+	alerts, err := ui.alerts.List(r.Context(), time.Now())
 	if err != nil {
 		slog.Error("sidebar: list alerts", "error", err)
 		return nil
