@@ -127,11 +127,6 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 	}
 }
 
-const (
-	defaultTripListLimit = 50
-	maxTripListLimit     = 200
-)
-
 // TripTrailStore is the store interface required to serve a single trip's
 // summary and location trail, for the admin trip detail/map view.
 type TripTrailStore interface {
@@ -175,7 +170,7 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 			return
 		}
 
-		limit, offset, err := parsePage(q, defaultTripListLimit, maxTripListLimit)
+		limit, offset, err := parsePage(q, httpx.DefaultListLimit, httpx.MaxListLimit)
 		if err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

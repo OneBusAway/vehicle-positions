@@ -3928,14 +3928,14 @@ components:
           description: Null while the ride is still active.
 
     # Named so the drift guard has a stable address to pin against
-    # defaultListLimit / maxListLimit in handlers.go.
+    # httpx.DefaultListLimit / httpx.MaxListLimit in internal/httpx/list.go.
     ListLimit:
       type: integer
       minimum: 1
       maximum: 200
       default: 50
 
-    # maxListOffset is math.MaxInt32: the paged queries take an int32 offset,
+    # httpx.MaxListOffset is math.MaxInt32: the paged queries take an int32 offset,
     # and a larger value would wrap negative and surface as a 500 rather than
     # a 400.
     ListOffset:
@@ -3945,7 +3945,8 @@ components:
       default: 0
 
     # Named so the drift guard has a stable address to pin against
-    # defaultTripListLimit / maxTripListLimit in admin_live_handlers.go.
+    # httpx.DefaultListLimit / httpx.MaxListLimit, which the trip lists share
+    # with the other list endpoints.
     TripListLimit:
       type: integer
       minimum: 1

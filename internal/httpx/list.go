@@ -10,9 +10,8 @@ import (
 
 const (
 	// DefaultListLimit and MaxListLimit bound the limit query param on the
-	// admin vehicle and user list endpoints, mirroring
-	// defaultTripListLimit/maxTripListLimit (admin_live_handlers.go) so every
-	// admin list endpoint bounds a page the same way.
+	// list endpoints: vehicles, users, API keys, the audit log and both trip
+	// lists, so every one bounds a page the same way.
 	DefaultListLimit = 50
 	MaxListLimit     = 200
 
