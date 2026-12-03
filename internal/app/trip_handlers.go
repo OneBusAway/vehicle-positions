@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,35 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
-	"github.com/golang-jwt/jwt/v5"
 )
-
-// claimsError is why a request's JWT claims gave no user ID, with the status
-// to answer it with.
-type claimsError struct {
-	status int
-	msg    string
-}
-
-func (e *claimsError) Error() string { return e.msg }
-
-// userIDFromClaims extracts the user ID from JWT claims on the request
-// context. The error is nil when it has one.
-func userIDFromClaims(r *http.Request) (int64, *claimsError) {
-	claims, ok := r.Context().Value(claimsKey).(jwt.MapClaims)
-	if !ok {
-		return 0, &claimsError{http.StatusInternalServerError, "internal server error"}
-	}
-	sub, ok := claims["sub"].(string)
-	if !ok || sub == "" {
-		return 0, &claimsError{http.StatusUnauthorized, "invalid token: missing subject"}
-	}
-	userID, err := strconv.ParseInt(sub, 10, 64)
-	if err != nil {
-		return 0, &claimsError{http.StatusUnauthorized, "invalid token: invalid subject"}
-	}
-	return userID, nil
-}
 
 // StartTripRequest is the JSON payload for POST /api/v1/trips/start.
 type StartTripRequest struct {
