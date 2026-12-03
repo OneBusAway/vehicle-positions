@@ -15,7 +15,9 @@ enum class AdherenceStatus {
 
     /**
      * On the route, on a trip frequencies.txt runs ([TripGeometry.fromFrequencies]): its stops' times are the pattern
-     * each run follows, so there are no times to judge this run by. The feed calls such a trip UNSCHEDULED too.
+     * each run follows, so there are no times to judge this run by. The feed calls a run by headway (exact_times 0 or
+     * blank) UNSCHEDULED. It times an exact_times=1 run from its frequencies.txt row's departures, which the app isn't
+     * sent, so the app judges neither kind.
      */
     UNSCHEDULED,
 }
