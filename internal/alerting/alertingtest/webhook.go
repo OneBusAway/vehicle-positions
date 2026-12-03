@@ -191,10 +191,14 @@ func CaptureWebhookLogs(t *testing.T) *LockedLogs {
 }
 
 // WebhookConfigAt is the webhook's settings as the server reads them with
-// ALERT_WEBHOOK_URL set to url.
+// ALERT_WEBHOOK_URL set to url, and PUBLIC_URL and ALERT_WEBHOOK_SECRET unset
+// whatever the shell running the tests exports. A test that wants a link or
+// a signature sets PublicURL or Secret on what it returns.
 func WebhookConfigAt(t *testing.T, url string) alerting.AlertWebhookConfig {
 	t.Helper()
 	t.Setenv("ALERT_WEBHOOK_URL", url)
+	t.Setenv("PUBLIC_URL", "")
+	t.Setenv("ALERT_WEBHOOK_SECRET", "")
 	cfg, err := alerting.AlertWebhookConfigFromEnv()
 	require.NoError(t, err)
 	require.NotNil(t, cfg)

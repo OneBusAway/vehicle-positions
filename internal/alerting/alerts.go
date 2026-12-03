@@ -107,6 +107,22 @@ func AlertSettingsFromEnv(maxShapeDistance float64) AlertSettings {
 	}
 }
 
+// DefaultAlertSettings are the thresholds AlertSettingsFromEnv gives when no
+// ALERT_ variable is set, with the off-route distance at maxShapeDistance.
+// The server never calls it: the tests of the alerts and of the pages that
+// show them start from it, so an ALERT_ variable exported in the shell that
+// runs them changes nothing they check.
+func DefaultAlertSettings(maxShapeDistance float64) AlertSettings {
+	return AlertSettings{
+		QuietAfter:       defaultAlertQuietAfter,
+		StoppedAfter:     defaultAlertStoppedAfter,
+		OffRouteDistance: maxShapeDistance,
+		OffRouteAfter:    defaultAlertOffRouteAfter,
+		NotStartedAfter:  defaultAlertNotStartedAfter,
+		BunchedAfter:     defaultAlertBunchedAfter,
+	}
+}
+
 // AlertEntry is one alert: a vehicle on an active trip that has gone quiet, is
 // off route, is not moving or is bunched behind the vehicle ahead of it, or a
 // vehicle working a block that has not started the block's next trip, since
