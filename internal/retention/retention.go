@@ -18,9 +18,9 @@ import (
 // LocationPruner periodically deletes location points older than the configured
 // retention period, in bounded batches, until the backlog is drained.
 //
-// Shutdown follows the same shape as VehicleRateLimiter, with one addition: the
-// worker owns a cancellable context, so Stop aborts a delete already running on
-// the database rather than only stopping the next one.
+// Shutdown follows the same shape as auth.VehicleRateLimiter, with one addition:
+// the worker owns a cancellable context, so Stop aborts a delete already running
+// on the database rather than only stopping the next one.
 type LocationPruner struct {
 	store     store.LocationPruneStore
 	retention time.Duration
