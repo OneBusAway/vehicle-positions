@@ -67,6 +67,8 @@ func TestLoginNext(t *testing.T) {
 		want string
 	}{
 		{"a page", "/admin/trips/42", "/admin/trips/42"},
+		// The live map's link signs in again when its session has ended.
+		{"the live map", "/admin/map", "/admin/map"},
 		{"keeps the query", "/admin/trips?status=active&page=2", "/admin/trips?status=active&page=2"},
 		{"cleans a dot segment that stays in /admin", "/admin/users/../trips", "/admin/trips"},
 		// http.Redirect cleans the raw text, where %2F is not a separator, so

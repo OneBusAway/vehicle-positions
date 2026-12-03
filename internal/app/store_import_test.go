@@ -112,12 +112,12 @@ func TestAdminImport_DatabaseRoundTrip(t *testing.T) {
 	store := storetest.NewImportTestStore(t)
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ui, err := newAdminUI(serverStore{store, &noopStore{}}, tracker, alerting.NewAlertWatcher(store, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), authtest.TestSecret, auth.NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
-	require.NoError(t, err)
-	t.Cleanup(ui.loginLimiter.Stop)
+	limiter := auth.NewLoginRateLimiter()
+	t.Cleanup(limiter.Stop)
 	// The test session's admin isn't in the database, which the session check
 	// would refuse; everything else is the real store.
-	ui.tokenChecker = authtest.NewFakeRevocations()
+	ui, err := newAdminUI(sessionlessStore{databaseStore{store}, authtest.NewFakeRevocations()}, tracker, alerting.NewAlertWatcher(store, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), authtest.TestSecret, limiter, adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
+	require.NoError(t, err)
 
 	preview := uploadImport(t, ui, "vehicles", vehiclesHeader+"imp-101,Bus 101,north\nimp-102,Bus 102,north\n")
 	require.Equal(t, http.StatusOK, preview.Code, pageText(preview))
@@ -187,4 +187,19 @@ func TestStore_Import_PreviewImportedOnce(t *testing.T) {
 	assert.ErrorIs(t, err, store.ErrPreviewImported)
 	n, _, _ := storetest.CountImportRows(t, st)
 	assert.Equal(t, 1, n, "only imp-v1; the deleted vehicle isn't made again")
+}
+
+// sessionlessStore is the database with the session check answered by
+// revocations, which knows the test session's admin.
+type sessionlessStore struct {
+	databaseStore
+	revocations *authtest.FakeRevocations
+}
+
+func (s sessionlessStore) IsTokenRevoked(ctx context.Context, jti string) (bool, error) {
+	return s.revocations.IsTokenRevoked(ctx, jti)
+}
+
+func (s sessionlessStore) IsUserActiveInRole(ctx context.Context, userID int64, role string, issuedAt time.Time) (bool, error) {
+	return s.revocations.IsUserActiveInRole(ctx, userID, role, issuedAt)
 }

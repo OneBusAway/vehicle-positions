@@ -53,6 +53,24 @@ func assetURL(t *testing.T, name string) string {
 	return u
 }
 
+// siteAssetVersion is the version in the addresses the site's pages give
+// their static files, as the login page names its stylesheet.
+func siteAssetVersion(t *testing.T, h http.Handler) string {
+	t.Helper()
+	page := request(h, http.MethodGet, "/admin/login")
+	require.Equal(t, http.StatusOK, page.Code)
+	m := regexp.MustCompile(`"/static/([0-9a-f]{12})/css/admin\.css"`).FindStringSubmatch(page.Body.String())
+	require.NotNil(t, m, "the login page names the stylesheet at its versioned address")
+	return m[1]
+}
+
+// siteAssetURL is the address the site's pages ask h for the static file
+// name at.
+func siteAssetURL(t *testing.T, h http.Handler, name string) string {
+	t.Helper()
+	return "/static/" + siteAssetVersion(t, h) + "/" + name
+}
+
 // embeddedStaticFiles is every file under web/static, by its path below it.
 func embeddedStaticFiles(t *testing.T) map[string][]byte {
 	t.Helper()
@@ -132,7 +150,7 @@ func TestStaticAssets_AVersionedAddressIsKeptForAYear(t *testing.T) {
 	}
 
 	for name, body := range embeddedStaticFiles(t) {
-		address := assetURL(t, name)
+		address := siteAssetURL(t, h, name)
 		require.Regexp(t, `^/static/[0-9a-f]{12}/`+regexp.QuoteMeta(name)+`$`, address)
 
 		w := request(h, http.MethodGet, address)
@@ -184,7 +202,7 @@ func TestStaticAssets_SendsTextCompressed(t *testing.T) {
 		body := embedded[name]
 		require.NotEmpty(t, body, name)
 
-		w := request(h, http.MethodGet, assetURL(t, name), "Accept-Encoding", "gzip, deflate, br")
+		w := request(h, http.MethodGet, siteAssetURL(t, h, name), "Accept-Encoding", "gzip, deflate, br")
 
 		require.Equal(t, http.StatusOK, w.Code, name)
 		require.Equal(t, "gzip", w.Header().Get("Content-Encoding"), name)
@@ -197,20 +215,20 @@ func TestStaticAssets_SendsTextCompressed(t *testing.T) {
 		// A weak ETag: the same file in other bytes. It answers a 304 too.
 		etag := w.Header().Get("ETag")
 		require.Regexp(t, `^W/"[0-9a-f]{16}"$`, etag, name)
-		same := request(h, http.MethodGet, assetURL(t, name), "Accept-Encoding", "gzip", "If-None-Match", etag)
+		same := request(h, http.MethodGet, siteAssetURL(t, h, name), "Accept-Encoding", "gzip", "If-None-Match", etag)
 		assert.Equal(t, http.StatusNotModified, same.Code, name)
 		assert.Empty(t, same.Body.String(), name)
 
 		// A client that does not ask gets the file as it is, and a cache
 		// between is still told the answer depends on what was asked.
-		plain := request(h, http.MethodGet, assetURL(t, name))
+		plain := request(h, http.MethodGet, siteAssetURL(t, h, name))
 		assert.Empty(t, plain.Header().Get("Content-Encoding"), name)
 		assert.Equal(t, "Accept-Encoding", plain.Header().Get("Vary"), name)
 		assert.Equal(t, strings.TrimPrefix(etag, "W/"), plain.Header().Get("ETag"), name)
 		assert.True(t, string(body) == plain.Body.String(), "%s is not the embedded file", name)
 	}
 
-	head := request(h, http.MethodHead, assetURL(t, "css/admin.css"), "Accept-Encoding", "gzip")
+	head := request(h, http.MethodHead, siteAssetURL(t, h, "css/admin.css"), "Accept-Encoding", "gzip")
 	assert.Equal(t, http.StatusOK, head.Code)
 	assert.Equal(t, "gzip", head.Header().Get("Content-Encoding"))
 	assert.Empty(t, head.Body.String())
@@ -223,7 +241,7 @@ func TestStaticAssets_SendsCompressedFilesAsTheyAre(t *testing.T) {
 	embedded := embeddedStaticFiles(t)
 
 	for _, name := range []string{"fonts/google-sans-flex.woff2", "vendor/leaflet/images/marker-icon.png"} {
-		w := request(h, http.MethodGet, assetURL(t, name), "Accept-Encoding", "gzip")
+		w := request(h, http.MethodGet, siteAssetURL(t, h, name), "Accept-Encoding", "gzip")
 
 		require.Equal(t, http.StatusOK, w.Code, name)
 		assert.Empty(t, w.Header().Get("Content-Encoding"), name)
@@ -235,7 +253,7 @@ func TestStaticAssets_SendsCompressedFilesAsTheyAre(t *testing.T) {
 // A folder is no file: the listing the standard file server gave is gone.
 func TestStaticAssets_NotFound(t *testing.T) {
 	h := newTestHandler(t, true)
-	version := embeddedAssets(t).version
+	version := siteAssetVersion(t, h)
 
 	for _, address := range []string{
 		"/static/",
@@ -501,7 +519,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		budget, ok := budgets[name]
 		require.True(t, ok, "%s is a new static file: give it a budget here", name)
 
-		w := request(h, http.MethodGet, assetURL(t, name), "Accept-Encoding", "gzip")
+		w := request(h, http.MethodGet, siteAssetURL(t, h, name), "Accept-Encoding", "gzip")
 
 		require.Equal(t, http.StatusOK, w.Code, name)
 		assert.LessOrEqual(t, w.Body.Len(), budget, "%s as sent", name)

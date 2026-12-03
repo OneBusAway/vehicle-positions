@@ -24,7 +24,6 @@ func TestPagesSaySignedOutNotNoAnswer(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnauthorized, w.Code, "a poll with no session is answered, with a 401")
-	require.Equal(t, "/admin/map", loginNext("/admin/map"), "signing in again can come back to the map")
 
 	read := func(name string) string {
 		t.Helper()

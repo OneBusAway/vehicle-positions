@@ -271,8 +271,8 @@ func TestHealthPage_ServedPageAgreesWithTheAPI(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Empty(t, w.Header().Get("Refresh"))
 	page := w.Body.String()
-	assert.Contains(t, page, `data-reload="`+healthPageRefresh+`"`)
-	assert.Contains(t, page, `<noscript><meta http-equiv="refresh" content="`+healthPageRefresh+`; url=/admin/health"></noscript>`)
+	assert.Contains(t, page, `data-reload="60"`)
+	assert.Contains(t, page, `<noscript><meta http-equiv="refresh" content="60; url=/admin/health"></noscript>`)
 	assert.Contains(t, page, "<title>Feed health")
 
 	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
