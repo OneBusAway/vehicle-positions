@@ -393,13 +393,13 @@ func (ui *adminUI) renderAdminWithAlerts(w http.ResponseWriter, r *http.Request,
 	renderInto(w, status, ui.tmpl.admin, view, "base.html", data)
 }
 
-// reloadData has the page data renders reload itself every seconds. The
-// browser keeps an address's fragment (the Alerts page's #cleared), and told
-// by a Refresh header to reload such an address it only scrolls to it, so the
-// page goes on unchanged. So the page is marked instead: app.js reloads it
-// with location.reload(), which asks for it again and keeps the reader's
-// place, and without scripts a <noscript> refresh asks for the address
-// without its fragment.
+// reloadData has the page data renders reload itself every `seconds`
+// seconds. The browser keeps an address's fragment (the Alerts page's
+// #cleared), and told by a Refresh header to reload such an address it only
+// scrolls to it, so the page goes on unchanged. So the page is marked
+// instead: app.js reloads it with location.reload(), which asks for it again
+// and keeps the reader's place, and without scripts a <noscript> refresh asks
+// for the address without its fragment.
 func reloadData(r *http.Request, seconds string, data map[string]interface{}) map[string]interface{} {
 	data["Reload"] = seconds
 	data["ReloadURL"] = reloadURL(r)
