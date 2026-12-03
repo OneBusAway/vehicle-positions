@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,7 @@ func TestHandleLiveVehicles_NoLabelGoesByItsID(t *testing.T) {
 }
 
 func TestTripDetailPage_NoLabelGoesByItsID(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.VehicleLabel = ""
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)

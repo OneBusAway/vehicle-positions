@@ -1,4 +1,4 @@
-package app
+package reporting
 
 import (
 	"math"
@@ -8,22 +8,22 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
-// frequentSpacing is the longest spacing between two departures in a row of
+// FrequentSpacing is the longest spacing between two departures in a row of
 // a stop's timetable that makes frequent service there: every 12 minutes,
 // five or more an hour, TfL's line for high-frequency routes. Riders turn up
 // at random at a stop served that often, so the gap between vehicles is what
 // they wait. Served less often, they time their trips by the timetable, and
 // On time already says how well it was kept.
-const frequentSpacing = 12 * time.Minute
+const FrequentSpacing = 12 * time.Minute
 
-// stopSchedule is the frequent service at one stop of a route's direction:
+// StopSchedule is the frequent service at one stop of a route's direction:
 // the frequencies.txt windows of each trip that serves it, shifted to when
 // that trip's runs reach the stop, and its timetable where it runs every
-// frequentSpacing or more often.
-type stopSchedule struct {
+// FrequentSpacing or more often.
+type StopSchedule struct {
 	trips []windowSet
 	// timetable is a window for each two departures in a row of the
-	// timetable no more than frequentSpacing apart, and timetabled those
+	// timetable no more than FrequentSpacing apart, and timetabled those
 	// departures, both in time order.
 	timetable  []stopWindow
 	timetabled []time.Time
@@ -106,16 +106,16 @@ type timeSpan struct {
 	from, to time.Time
 }
 
-// scheduleStops lays out the frequent service at each stop in schedules from
+// ScheduleStops lays out the frequent service at each stop in schedules from
 // a direction's trips on the service day starting at dayStart, keys being
-// each trip's stopKeys. Every trip that serves a stop other than as its last,
+// each trip's StopKeys. Every trip that serves a stop other than as its last,
 // where nobody boards, counts there: a trip in frequencies.txt adds its
 // windows, shifted to when its runs reach the stop, and a timetabled trip its
 // departure to the stop's timetable. Analytics lays out the stops it measures
 // gaps at this way, and the bunched alert the stop a vehicle is heading to,
 // so the two agree on how often a stop is served.
-func scheduleStops(schedules map[stopKey]*stopSchedule, trips []*rider.TripInfo, keys [][]stopKey, dayStart time.Time) {
-	departures := make(map[stopKey][]time.Time)
+func ScheduleStops(schedules map[StopKey]*StopSchedule, trips []*rider.TripInfo, keys [][]StopKey, dayStart time.Time) {
+	departures := make(map[StopKey][]time.Time)
 	for j, trip := range trips {
 		rows := trip.Frequencies()
 		for i, key := range keys[j][:len(keys[j])-1] {
@@ -138,7 +138,7 @@ func scheduleStops(schedules map[stopKey]*stopSchedule, trips []*rider.TripInfo,
 // addTrip adds a trip's frequencies.txt rows on the service day starting at
 // dayStart, its runs reaching the stop offset after leaving the first. A row
 // with no headway is a single run, which sets no gap between vehicles.
-func (s *stopSchedule) addTrip(rows []rider.Frequency, dayStart time.Time, offset time.Duration) {
+func (s *StopSchedule) addTrip(rows []rider.Frequency, dayStart time.Time, offset time.Duration) {
 	windows := make([]stopWindow, 0, len(rows))
 	for _, row := range rows {
 		if row.Headway <= 0 {
@@ -152,7 +152,7 @@ func (s *stopSchedule) addTrip(rows []rider.Frequency, dayStart time.Time, offse
 // setTimetable sets the stop's timetable: when the direction's timetabled
 // trips are due to leave it, in any order. Two trips due at the same time
 // are one departure, as a rider waiting there sees them. Where two
-// departures in a row are no more than frequentSpacing apart, the timetable
+// departures in a row are no more than FrequentSpacing apart, the timetable
 // is frequent service, and their spacing is the scheduled gap of a vehicle
 // passing nearer the later of them than any other departure: from halfway
 // after the earlier up to halfway to the next. So a vehicle on time, or a
@@ -161,12 +161,12 @@ func (s *stopSchedule) addTrip(rows []rider.Frequency, dayStart time.Time, offse
 // from its first departure, and the last up to its last departure, then a
 // spacing more, as a frequencies.txt window is held past its end. Further
 // apart, the timetable is not measured by gaps.
-func (s *stopSchedule) setTimetable(departures []time.Time) {
+func (s *StopSchedule) setTimetable(departures []time.Time) {
 	times := slices.SortedFunc(slices.Values(departures), time.Time.Compare)
 	times = slices.CompactFunc(times, time.Time.Equal)
 	// frequent reports whether the spacing up to the i'th departure is.
 	frequent := func(i int) bool {
-		return i > 0 && i < len(times) && times[i].Sub(times[i-1]) <= frequentSpacing
+		return i > 0 && i < len(times) && times[i].Sub(times[i-1]) <= FrequentSpacing
 	}
 	halfway := func(i int) time.Time { return times[i-1].Add(times[i].Sub(times[i-1]) / 2) }
 	s.timetable = make([]stopWindow, 0, len(times))
@@ -190,17 +190,17 @@ func (s *stopSchedule) setTimetable(departures []time.Time) {
 	s.timetableRuns = runsOf(s.timetable)
 }
 
-// timetabledAt reports whether a timetabled trip due to leave the stop at at
+// TimetabledAt reports whether a timetabled trip due to leave the stop at at
 // is part of the timetable's frequent service there. Its runs are then in
 // the order of vehicles at the stop; otherwise On time alone judges them.
-func (s *stopSchedule) timetabledAt(at time.Time) bool {
+func (s *StopSchedule) TimetabledAt(at time.Time) bool {
 	_, found := slices.BinarySearchFunc(s.timetabled, at, time.Time.Compare)
 	return found
 }
 
 // due are the sets of windows whose rates add at the stop: each trip's, and
 // the timetable's.
-func (s *stopSchedule) due() []windowSet {
+func (s *StopSchedule) due() []windowSet {
 	return append(slices.Clip(s.trips), windowSet{s.timetable, s.timetableRuns})
 }
 
@@ -209,7 +209,7 @@ func (s *stopSchedule) due() []windowSet {
 // counts, joined where they meet or overlap. A gap is judged only between two
 // passings in one stretch, so the evening's first run is not a gap after the
 // morning's last.
-func (s *stopSchedule) stretches() []timeSpan {
+func (s *StopSchedule) stretches() []timeSpan {
 	var spans []timeSpan
 	for _, set := range s.due() {
 		for _, w := range set.windows {
@@ -237,7 +237,7 @@ func stretchAt(stretches []timeSpan, t time.Time) int {
 	})
 }
 
-// gapAt is the scheduled gap at the stop at t, to the second: one over the
+// GapAt is the scheduled gap at the stop at t, to the second: one over the
 // sum of the rates of the trips and the timetable due there then, so two
 // patterns every 10 minutes that share the stop make it every 5. A trip's
 // rate is one run a headway in the window that holds t or, failing that, in
@@ -247,7 +247,7 @@ func stretchAt(stretches []timeSpan, t time.Time) int {
 // Either counts only until another trip or the timetable takes over from
 // that window (takenOver). It is zero when nothing is due, which no stretch
 // holds, and a second at the least.
-func (s *stopSchedule) gapAt(t time.Time) time.Duration {
+func (s *StopSchedule) GapAt(t time.Time) time.Duration {
 	due := s.due()
 	found := make([]int, len(due))
 	for i, set := range due {

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -358,7 +359,7 @@ func TestQuietVehicles(t *testing.T) {
 // TestFleetNow_AgreesWithTheOverview: the top bar and the Overview count the
 // same vehicles as reporting and as quiet.
 func TestFleetNow_AgreesWithTheOverview(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	in := overviewTestInput(t, ix)
 	ui := newTestAdminUI(t)
 	for _, v := range in.tracked {

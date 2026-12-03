@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -51,7 +52,7 @@ var fixtureDays = []time.Time{
 }
 
 func TestNewAnalyticsAlerts_CountsEachDayByKind(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	alerts := []raisedAlert{
 		raised(alertQuiet, "R1", laTime(t, ix, 9, 1, 10, 0), time.Minute),
 		// Before 03:00, still the day before's service.
@@ -110,7 +111,7 @@ func TestNewAnalyticsAlerts_CountsEachDayByKind(t *testing.T) {
 // TestNewAnalyticsAlerts_OneDayHasNoCharts: a day is one bar a kind, which
 // says nothing the count does not.
 func TestNewAnalyticsAlerts_OneDayHasNoCharts(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	got := newAnalyticsAlerts([]raisedAlert{raised(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), time.Minute)}, ix, fixtureDays[1:2])
 	assert.Equal(t, 1, got.Raised)
 	assert.Nil(t, got.Days, "no table of one day")
@@ -121,7 +122,7 @@ func TestNewAnalyticsAlerts_OneDayHasNoCharts(t *testing.T) {
 }
 
 func TestNewAnalyticsAlerts_TimeToClear(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	at := laTime(t, ix, 9, 2, 10, 0)
 	for _, tc := range []struct {
 		name            string
@@ -171,7 +172,7 @@ func TestNewAnalyticsAlerts_TimeToClear(t *testing.T) {
 }
 
 func TestNewAnalyticsAlerts_TopRoutes(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	at := laTime(t, ix, 9, 2, 10, 0)
 	var alerts []raisedAlert
 	add := func(routeID, kind string, n int) {
@@ -211,7 +212,7 @@ func TestNewAnalyticsAlerts_TopRoutes(t *testing.T) {
 }
 
 func TestNewAnalyticsAlerts_EmptyPeriod(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	got := newAnalyticsAlerts(nil, ix, fixtureDays)
 	assert.Zero(t, got.Raised)
 	assert.Zero(t, got.Open)
@@ -231,7 +232,7 @@ func TestNewAnalyticsAlerts_EmptyPeriod(t *testing.T) {
 // raised from 03:00 on the period's first day to 03:00 after its last, the
 // instants ServiceDate turns the day at, and for no others.
 func TestAddAnalyticsAlerts_ReadsThePeriod(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	for _, tc := range []struct {
 		name     string
 		query    analyticsQuery
@@ -259,7 +260,7 @@ func TestAddAnalyticsAlerts_ReadsThePeriod(t *testing.T) {
 }
 
 func TestAddAnalyticsAlerts_NotForARoute(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	store := &fakeAlertsRaised{}
 	data := map[string]interface{}{}
 	require.NoError(t, addAnalyticsAlerts(context.Background(), store, ix, analyticsQuery{Date: "2026-09-02", Days: 1, RouteID: "R1"}, data))
@@ -270,7 +271,7 @@ func TestAddAnalyticsAlerts_NotForARoute(t *testing.T) {
 // TestNewAnalyticsAlerts_LeavesOutAnUnknownKind: a kind this server does not
 // know, from a newer one sharing the database, is counted nowhere.
 func TestNewAnalyticsAlerts_LeavesOutAnUnknownKind(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	got := newAnalyticsAlerts([]raisedAlert{
 		stillOpen("speeding", "R1", laTime(t, ix, 9, 2, 10, 0)),
 		stillOpen(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0)),
@@ -291,14 +292,14 @@ func TestAddAnalyticsAlerts_NoSchedule(t *testing.T) {
 }
 
 func TestAddAnalyticsAlerts_StoreError(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	boom := errors.New("boom")
 	err := addAnalyticsAlerts(context.Background(), &fakeAlertsRaised{err: boom}, ix, analyticsQuery{Date: "2026-09-02", Days: 7}, map[string]interface{}{})
 	assert.ErrorIs(t, err, boom)
 }
 
 func TestReportsContent_AlertsSection(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	data, status := reportsView(t, r, "date=2026-09-02")
 	require.Equal(t, http.StatusOK, status)
 	store := &fakeAlertsRaised{alerts: []raisedAlert{
@@ -333,7 +334,7 @@ func TestReportsContent_AlertsSection(t *testing.T) {
 // TestReportsPage_ShowsAlerts: the page reads the alerts through the admin
 // UI's store, and a failed read is the page's error.
 func TestReportsPage_ShowsAlerts(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportFixtureNow)
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	ui := newTestAdminUI(t)
 	ui.reports = r
 	store := &fakeAlertsRaised{alerts: []raisedAlert{raised(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute)}}

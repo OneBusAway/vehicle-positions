@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -43,7 +44,7 @@ type bunchTest struct {
 }
 
 func newBunchTest(t *testing.T, heard time.Time) *bunchTest {
-	b := &bunchTest{t: t, ix: gapFixtureIndex(t), heard: heard}
+	b := &bunchTest{t: t, ix: reportingtest.GapFixtureIndex(t), heard: heard}
 	b.w = newAlertWatcher(&fakeTripLister{}, bunchedSettings)
 	b.w.watchingSince = heard.Add(-time.Hour)
 	b.w.watchRoutes(func() *rider.Index { return b.ix })
@@ -302,7 +303,7 @@ type trackerBunchTest struct {
 }
 
 func newTrackerBunchTest(t *testing.T, settings alertSettings) *trackerBunchTest {
-	ix := gapFixtureIndex(t)
+	ix := reportingtest.GapFixtureIndex(t)
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))

@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 )
 
 // serviceReportCSVHeader names the CSV's columns: the route rows of the JSON
@@ -57,7 +58,7 @@ func handleServiceReport(reports *serviceReporter) http.HandlerFunc {
 // writeServiceReportCSV writes the report's route rows. Route ids and names
 // come from the agency's GTFS, text no one here checked, so they are escaped
 // against formula injection like any other free text in a CSV export.
-func writeServiceReportCSV(w http.ResponseWriter, rep *serviceReport) {
+func writeServiceReportCSV(w http.ResponseWriter, rep *reporting.ServiceReport) {
 	w.Header().Set("Content-Type", "text/csv")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="service-report-%s.csv"`, rep.Date))
 	w.WriteHeader(http.StatusOK)

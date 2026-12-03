@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -36,15 +37,15 @@ const readOnTimeTile = `(() => {
 func TestOverview_InABrowser(t *testing.T) {
 	b := openBrowser(t)
 
-	ix := reportFixtureIndex(t)
-	trips, trails := reportFixtureTrips(t, ix)
+	ix := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	store := &fakeReportStore{}
 	reports := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
 	// From noon on the fixture's day, so that day is today. The Overview keeps
 	// today's report for a minute by this clock, so each change below moves
 	// it on two.
 	var clock atomic.Int64
-	clock.Store(reportDayStart.Add(12 * time.Hour).UnixNano())
+	clock.Store(reportingtest.ReportDayStart.Add(12 * time.Hour).UnixNano())
 	reports.SetClock(func() time.Time { return time.Unix(0, clock.Load()) })
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = reports

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -179,7 +180,7 @@ func (ui *adminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 // driven, judged against ix as the Reports page judges it with s. ix is nil
 // when no schedule is loaded. A gap is a stretch of more than gapAfter with no
 // report.
-func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rider.Index, s reportSettings, gapAfter time.Duration, now time.Time) tripDetail {
+func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rider.Index, s reporting.ReportSettings, gapAfter time.Duration, now time.Time) tripDetail {
 	loc := time.UTC
 	if ix != nil {
 		loc = ix.Timezone()
@@ -211,9 +212,9 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 			Stops:      make([]tripMapStop, 0),
 		},
 		GapAfter:    humanizeDuration(gapAfter),
-		OnTimeEarly: humanizeDuration(s.onTimeEarly),
-		OnTimeLate:  humanizeDuration(s.onTimeLate),
-		FixWindow:   humanizeDuration(reportFixWindow),
+		OnTimeEarly: humanizeDuration(s.OnTimeEarly),
+		OnTimeLate:  humanizeDuration(s.OnTimeLate),
+		FixWindow:   humanizeDuration(reporting.ReportFixWindow),
 	}
 	if d.Route.Color != "" {
 		d.Map.Color = d.Route.Color
@@ -256,19 +257,19 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 	}
 	// A shape drawn through the stops cuts every corner, so it is left off
 	// the map rather than drawn as the way the trip goes.
-	var fixes []placedFix
+	var fixes []reporting.PlacedFix
 	reached := math.Inf(1)
 	if !info.ShapeFromStops {
 		for _, p := range info.Shape.Points {
 			d.Map.Shape = append(d.Map.Shape, [2]float64{p.Lat, p.Lon})
 		}
-		fixes = placeFixes(info, points, s.maxShapeDistance)
+		fixes = reporting.PlaceFixes(info, points, s.MaxShapeDistance)
 		// A running trip has not got past the furthest it has been placed,
 		// so a stop beyond that is still ahead of it, not unknown.
 		if d.Active {
 			reached = 0
 			for _, f := range fixes {
-				reached = math.Max(reached, f.along)
+				reached = math.Max(reached, f.Along)
 			}
 		}
 	}
@@ -290,12 +291,12 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 	dayStart, _ := rider.ServiceDayStart(date, loc)
 	day, _ := time.Parse(model.GtfsDateLayout, date)
 
-	tr := newTripReport(info, dayStart, []model.TripSummary{trip})
-	tr.setEvaluation(evaluateRuns(info, dayStart, [][]model.LocationPoint{points}, s))
-	rep := &serviceReport{
-		OnTimeEarlyS: int(s.onTimeEarly / time.Second),
-		OnTimeLateS:  int(s.onTimeLate / time.Second),
-		location:     loc,
+	tr := reporting.NewTripReport(info, dayStart, []model.TripSummary{trip})
+	tr.SetEvaluation(reporting.EvaluateRuns(info, dayStart, [][]model.LocationPoint{points}, s))
+	rep := &reporting.ServiceReport{
+		OnTimeEarlyS: int(s.OnTimeEarly / time.Second),
+		OnTimeLateS:  int(s.OnTimeLate / time.Second),
+		Location:     loc,
 	}
 	d.Timetable = true
 	d.Summary = newReportTripRow(rep, tr, day)
@@ -311,7 +312,7 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 // about the stops as a whole. The counts are tr's, the trip as the Analytics
 // page judges it, so the two pages cannot disagree; a stop with no report is
 // one the vehicle has gone past without being placed at it.
-func (d *tripDetail) summarizeStops(tr tripReport) {
+func (d *tripDetail) summarizeStops(tr reporting.TripReport) {
 	judged := tr.StopsOnTime + tr.StopsEarly + tr.StopsLate
 	noReport := 0
 	for i := range d.Stops {
@@ -350,19 +351,19 @@ func (d *tripDetail) summarizeStops(tr tripReport) {
 // service day's start, and the on-time window.
 type tripTimetable struct {
 	dayStart time.Time
-	settings reportSettings
+	settings reporting.ReportSettings
 }
 
 // tripStopRows is a row for each of trip's stops: when the vehicle placed at
 // fixes passed it and, with a timetable, how that compares with the time it
 // was due. A stop is passed when the vehicle leaves it and the last stop when
-// it reaches it, the moments evaluateRuns judges them at, so each row agrees
-// with the Reports page. A stop the vehicle has not been placed as far as,
-// reached metres along the shape, is still ahead of it. day is the calendar
-// day a time is "next day" after.
-func tripStopRows(trip *rider.TripInfo, fixes []placedFix, reached float64, tt *tripTimetable, loc *time.Location, day time.Time) []tripStopRow {
+// it reaches it, the moments reporting.EvaluateRuns judges them at, so each
+// row agrees with the Reports page. A stop the vehicle has not been placed as
+// far as, reached metres along the shape, is still ahead of it. day is the
+// calendar day a time is "next day" after.
+func tripStopRows(trip *rider.TripInfo, fixes []reporting.PlacedFix, reached float64, tt *tripTimetable, loc *time.Location, day time.Time) []tripStopRow {
 	timed := make(map[int]struct{}, len(trip.StopTimes))
-	for _, i := range judgedStops(trip.StopTimes) {
+	for _, i := range reporting.JudgedStops(trip.StopTimes) {
 		timed[i] = struct{}{}
 	}
 
@@ -377,7 +378,7 @@ func tripStopRows(trip *rider.TripInfo, fixes []placedFix, reached float64, tt *
 		}
 		_, isTimed := timed[i]
 		row := tripStopRow{Sequence: stop.Sequence, Name: stop.StopName, Timed: isTimed}
-		at, passed := passedAt(fixes, target)
+		at, passed := reporting.PassedAt(fixes, target)
 		if passed {
 			row.Passed = formatPassedTime(at, loc, day)
 			row.PassedAt = at.Unix()

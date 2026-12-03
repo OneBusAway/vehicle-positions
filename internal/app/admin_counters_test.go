@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -77,7 +78,7 @@ func tileLabel(t *testing.T, page, key string) string {
 // its numbers up, every number is in a tile with a key, and each key holds one
 // number.
 func TestCounters_EveryNumberIsUnderItsOwnTilesKey(t *testing.T) {
-	reporter, _, _ := newFixtureReporter(t, reportDayStart.Add(12*time.Hour))
+	reporter, _, _ := newFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
 	overview, overviewMux := newOverviewMux(t, 14, 5)
 	overview.reports = reporter
 

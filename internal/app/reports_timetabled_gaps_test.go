@@ -3,99 +3,31 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
-	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
-
-// timetableFixtureIndex is the report fixture with two more routes north
-// along S1 through ST1, ST2 and ST3, each trip leaving ST2 five minutes after
-// ST1. Route 6 runs by timetable alone, leaving ST1 at 06:30 (6A), every 10
-// minutes from 07:00 to 07:30 (6B to 6E), at 07:42 (6F), 12 minutes later,
-// and at 07:55 (6G), 13 minutes after that: frequent from 07:00 to 07:42.
-// Route 7 mixes the two: 7F runs from frequencies.txt every 20 minutes from
-// 08:00 to 09:00, and 7B, 7C and 7D by timetable at 08:05, 08:15 and 08:25,
-// so a vehicle is due every 6m40s while both run.
-func timetableFixtureIndex(t *testing.T) *rider.Index {
-	t.Helper()
-	trips := make([]string, 0)
-	stopTimes := make([]string, 0)
-	add := func(route, trip string, leave time.Duration) {
-		trips = append(trips, route+",WEEKDAY,"+trip+",S1,North,0")
-		for i, along := range []string{"0.000000", "500.000000", "1001.000000"} {
-			at := serviceClock(leave + time.Duration(i)*5*time.Minute)
-			stopTimes = append(stopTimes, fmt.Sprintf("%s,%s,%s,ST%d,%d,%s", trip, at, at, i+1, i+1, along))
-		}
-	}
-	for i, leave := range []time.Duration{hms(6, 30, 0), hms(7, 0, 0), hms(7, 10, 0), hms(7, 20, 0), hms(7, 30, 0), hms(7, 42, 0), hms(7, 55, 0)} {
-		add("R6", "6"+string(rune('A'+i)), leave)
-	}
-	add("R7", "7F", hms(6, 0, 0))
-	for i, leave := range []time.Duration{hms(8, 5, 0), hms(8, 15, 0), hms(8, 25, 0)} {
-		add("R7", "7"+string(rune('B'+i)), leave)
-	}
-	zip := reportFixtureZip(t, func(name string, body []byte) []byte {
-		switch name {
-		case "routes.txt":
-			return append(body, "R6,A,6,Peak by timetable,3,6,,\nR7,A,7,Mixed,3,7,,\n"...)
-		case "trips.txt":
-			return append(body, strings.Join(trips, "\n")+"\n"...)
-		case "stop_times.txt":
-			return append(body, strings.Join(stopTimes, "\n")+"\n"...)
-		}
-		return body
-	}, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\n7F,08:00:00,09:00:00,1200,0\n"})
-	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
-	require.NoError(t, err)
-	return ix
-}
-
-// timetableDayRuns are routes 6 and 7 on the day, every run leaving ST2 five
-// minutes after ST1. Route 6: 6A on time at 06:30, alone and so On time's
-// only; 6B on time; 6C two minutes late, 12 minutes after 6B; 6D six minutes
-// early, bunched 2 minutes behind 6C; 6E on time, 16 minutes after 6D, long
-// against the 10 minutes up to its departure; 6F a minute late, 13 minutes
-// after 6E against 12; and 6G five minutes early at 07:50, inside the
-// stretch but not in the order, its departure 13 minutes after 6F's. Route
-// 7: 7F's runs on the headway at 08:00, 08:20 and 08:40, 7B and 7D on time
-// and 7C a minute late, 11 minutes after 7B and long against every 6m40s.
-var timetableDayRuns = []gapRun{
-	{name: "6A", tripID: "6A", legs: north(hms(6, 30, 0), hms(6, 35, 0))},
-	{name: "6B", tripID: "6B", legs: north(hms(7, 0, 0), hms(7, 5, 0))},
-	{name: "6C", tripID: "6C", legs: north(hms(7, 12, 0), hms(7, 17, 0))},
-	{name: "6D", tripID: "6D", legs: north(hms(7, 14, 0), hms(7, 19, 0))},
-	{name: "6E", tripID: "6E", legs: north(hms(7, 30, 0), hms(7, 35, 0))},
-	{name: "6F", tripID: "6F", legs: north(hms(7, 43, 0), hms(7, 48, 0))},
-	{name: "6G", tripID: "6G", legs: north(hms(7, 50, 0), hms(7, 55, 0))},
-	{name: "F1", tripID: "7F", legs: north(hms(8, 0, 0), hms(8, 5, 0))},
-	{name: "7B", tripID: "7B", legs: north(hms(8, 5, 0), hms(8, 10, 0))},
-	{name: "7C", tripID: "7C", legs: north(hms(8, 16, 0), hms(8, 21, 0))},
-	{name: "F2", tripID: "7F", legs: north(hms(8, 20, 0), hms(8, 25, 0))},
-	{name: "7D", tripID: "7D", legs: north(hms(8, 25, 0), hms(8, 30, 0))},
-	{name: "F3", tripID: "7F", legs: north(hms(8, 40, 0), hms(8, 45, 0))},
-}
 
 // newTimetableReporter is a reporter over the report fixture's day with
 // routes 6 and 7 run, its clock at the fixture's now.
 func newTimetableReporter(t *testing.T) (*serviceReporter, *fakeReportStore) {
 	t.Helper()
-	ix := timetableFixtureIndex(t)
-	trips, trails := reportFixtureTrips(t, ix)
-	more, moreTrails := gapTrips(t, ix, 200, timetableDayRuns)
+	ix := reportingtest.TimetableFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
+	more, moreTrails := reportingtest.GapTrips(t, ix, 200, reportingtest.TimetableDayRuns)
 	for id, points := range moreTrails {
 		trails[id] = points
 	}
 	store := &fakeReportStore{trips: append(trips, more...), trails: trails}
 	r := newServiceReporter(store, func() *rider.Index { return ix }, testReportSettings)
-	r.SetClock(func() time.Time { return reportFixtureNow })
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r, store
 }
 
@@ -139,7 +71,7 @@ func TestNewDayTotals_TimetabledGaps(t *testing.T) {
 	r, _ := newTimetableReporter(t)
 	rep, err := r.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
-	encoded, err := json.Marshal(newDayTotals(rep, testReportSettings))
+	encoded, err := json.Marshal(reporting.NewDayTotals(rep, testReportSettings))
 	require.NoError(t, err)
 	var totals struct {
 		Routes []struct {
@@ -173,7 +105,7 @@ func TestReportsPage_KeptDaysBeforeTimetabledGapsAreWorkedOutAgain(t *testing.T)
 	r, store := newTimetableReporter(t)
 	reportsView(t, r, "date=2026-09-02&range=day")
 	kept := store.days["2026-09-02"]
-	require.Equal(t, dayTotalsVersion, kept.Totals.Version)
+	require.Equal(t, reporting.DayTotalsVersion, kept.Totals.Version)
 	want := kept.Totals
 
 	// What version 3 kept: no gaps on route 6, which has no trip in
@@ -181,15 +113,15 @@ func TestReportsPage_KeptDaysBeforeTimetabledGapsAreWorkedOutAgain(t *testing.T)
 	old := kept
 	old.Totals.Version = 3
 	old.Totals.Routes = slices.Clone(want.Routes)
-	i := slices.IndexFunc(old.Totals.Routes, func(route routeDayTotals) bool { return route.RouteID == "R6" })
+	i := slices.IndexFunc(old.Totals.Routes, func(route reporting.RouteDayTotals) bool { return route.RouteID == "R6" })
 	require.GreaterOrEqual(t, i, 0)
-	old.Totals.Routes[i].Gaps = make([]directionGapTotals, 0)
+	old.Totals.Routes[i].Gaps = make([]reporting.DirectionGapTotals, 0)
 	store.days["2026-09-02"] = old
 	reads, saves := store.reads, store.saves
 
 	again := newServiceReporter(store, r.index, testReportSettings)
 	again.SetClock(r.Now)
-	days, err := again.storedDays(context.Background(), reportDay, reportDay)
+	days, err := again.storedDays(context.Background(), reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	assert.Empty(t, days, "a day kept before timetabled gaps is not read as kept")
 

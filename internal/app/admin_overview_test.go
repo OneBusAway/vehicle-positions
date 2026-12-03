@@ -13,6 +13,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -26,31 +28,31 @@ func TestOverviewHeadline(t *testing.T) {
 }
 
 // stopsReport is a report with one route whose stops were judged so.
-func stopsReport(onTime, early, late int) *serviceReport {
-	return &serviceReport{Routes: []routeReport{{StopsOnTime: onTime, StopsEarly: early, StopsLate: late}}}
+func stopsReport(onTime, early, late int) *reporting.ServiceReport {
+	return &reporting.ServiceReport{Routes: []reporting.RouteReport{{StopsOnTime: onTime, StopsEarly: early, StopsLate: late}}}
 }
 
 func TestOnTimeShares(t *testing.T) {
-	assert.Equal(t, onTimeSplit{}, onTimeShares(stopsReport(0, 0, 0)), "nothing judged says nothing")
-	assert.Equal(t, onTimeSplit{Known: true, Percent: 86, Early: 3, Late: 11}, onTimeShares(stopsReport(86, 3, 11)))
+	assert.Equal(t, reporting.OnTimeSplit{}, onTimeShares(stopsReport(0, 0, 0)), "nothing judged says nothing")
+	assert.Equal(t, reporting.OnTimeSplit{Known: true, Percent: 86, Early: 3, Late: 11}, onTimeShares(stopsReport(86, 3, 11)))
 
-	assert.Equal(t, onTimeSplit{Known: true, Percent: 33, Early: 33, Late: 33}, onTimeShares(stopsReport(1, 1, 1)), "each share is rounded on its own")
+	assert.Equal(t, reporting.OnTimeSplit{Known: true, Percent: 33, Early: 33, Late: 33}, onTimeShares(stopsReport(1, 1, 1)), "each share is rounded on its own")
 
-	two := &serviceReport{Routes: []routeReport{{StopsOnTime: 3, StopsLate: 1}, {StopsOnTime: 5, StopsEarly: 1}}}
-	assert.Equal(t, onTimeSplit{Known: true, Percent: 80, Early: 10, Late: 10}, onTimeShares(two), "summed over routes")
+	two := &reporting.ServiceReport{Routes: []reporting.RouteReport{{StopsOnTime: 3, StopsLate: 1}, {StopsOnTime: 5, StopsEarly: 1}}}
+	assert.Equal(t, reporting.OnTimeSplit{Known: true, Percent: 80, Early: 10, Late: 10}, onTimeShares(two), "summed over routes")
 }
 
 func TestOverviewLede(t *testing.T) {
-	today := onTimeSplit{Known: true, Percent: 86}
+	today := reporting.OnTimeSplit{Known: true, Percent: 86}
 	for _, tc := range []struct {
 		name        string
 		hasSchedule bool
-		today       onTimeSplit
-		yesterday   *serviceReport
+		today       reporting.OnTimeSplit
+		yesterday   *reporting.ServiceReport
 		want        string
 	}{
-		{"no schedule", false, onTimeSplit{}, nil, "No schedule is loaded, so nothing is judged against a timetable."},
-		{"nothing judged", true, onTimeSplit{}, stopsReport(9, 0, 1), "No stop has been passed yet today."},
+		{"no schedule", false, reporting.OnTimeSplit{}, nil, "No schedule is loaded, so nothing is judged against a timetable."},
+		{"nothing judged", true, reporting.OnTimeSplit{}, stopsReport(9, 0, 1), "No stop has been passed yet today."},
 		{"no yesterday", true, today, nil, "86% of the stops passed today were on time."},
 		{"yesterday not judged", true, today, stopsReport(0, 0, 0), "86% of the stops passed today were on time."},
 		{"up", true, today, stopsReport(83, 0, 17), "86% of the stops passed today were on time, 3 points up on yesterday."},
@@ -105,7 +107,7 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 	t.Helper()
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	quarter := t1.Shape.Length / 4
-	now := reportFixtureNow
+	now := reportingtest.ReportFixtureNow
 	quietTrip := alertTrip("bus-2", now.Add(-time.Hour))
 	quietTrip.VehicleLabel, quietTrip.RouteID, quietTrip.GtfsTripID = "Bus 2", "R1", "T1"
 	stillTrip := alertTrip("bus-1", now.Add(-time.Hour))
@@ -128,7 +130,7 @@ func overviewTestInput(t *testing.T, ix *rider.Index) overviewInput {
 			{Kind: alertQuiet, Since: now.Add(-6 * time.Minute), DurationSeconds: 360, Trip: quietTrip},
 		},
 		settings: testAlertSettings,
-		today:    &serviceReport{Date: "2026-09-02", Routes: []routeReport{{RouteID: "R1", TripsRun: 2, StopsOnTime: 86, StopsEarly: 3, StopsLate: 11, OnTimePercent: ptrFloat(87.6), Trips: []tripReport{{ScheduledDeparture: now.Add(-time.Hour), Runs: []tripRun{{ID: 5}}}, {ScheduledDeparture: now, Runs: []tripRun{{ID: 8}}}, {ScheduledDeparture: now.Add(time.Minute)}}}}},
+		today:    &reporting.ServiceReport{Date: "2026-09-02", Routes: []reporting.RouteReport{{RouteID: "R1", TripsRun: 2, StopsOnTime: 86, StopsEarly: 3, StopsLate: 11, OnTimePercent: ptrFloat(87.6), Trips: []reporting.TripReport{{ScheduledDeparture: now.Add(-time.Hour), Runs: []reporting.TripRun{{ID: 5}}}, {ScheduledDeparture: now, Runs: []reporting.TripRun{{ID: 8}}}, {ScheduledDeparture: now.Add(time.Minute)}}}}},
 		health:   feedhealth.FeedHealthResponse{},
 	}
 }
@@ -140,14 +142,14 @@ func ptrFloat(v float64) *float64 { return &v }
 // few minutes before it leaves. That trip is counted as run once it is due, so
 // the tile never reads more trips run than scheduled, such as "1 of 0".
 func TestNewOverviewView_TripsStartedEarly(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	in := overviewTestInput(t, ix)
 	now := in.now
-	run := []tripRun{{ID: 1, VehicleID: "bus-1"}}
-	in.today = &serviceReport{Date: "2026-09-02", Routes: []routeReport{{
+	run := []reporting.TripRun{{ID: 1, VehicleID: "bus-1"}}
+	in.today = &reporting.ServiceReport{Date: "2026-09-02", Routes: []reporting.RouteReport{{
 		RouteID:  "R1",
 		TripsRun: 4,
-		Trips: []tripReport{
+		Trips: []reporting.TripReport{
 			{ScheduledDeparture: now.Add(-time.Hour), Runs: run},
 			{ScheduledDeparture: now.Add(-time.Hour)},
 			// Due in three minutes, and its driver has started it already.
@@ -156,8 +158,8 @@ func TestNewOverviewView_TripsStartedEarly(t *testing.T) {
 			// In frequencies.txt: one run due and run, and the next run
 			// started two minutes before its slot.
 			{
-				Frequencies: &tripFrequencies{RunsScheduled: 3, RunsRun: 2},
-				slots:       []runSlot{{at: now.Add(-10 * time.Minute), run: true}, {at: now.Add(2 * time.Minute), run: true}, {at: now.Add(20 * time.Minute)}},
+				Frequencies: &reporting.TripFrequencies{RunsScheduled: 3, RunsRun: 2},
+				Slots:       []reporting.RunSlot{{At: now.Add(-10 * time.Minute), Run: true}, {At: now.Add(2 * time.Minute), Run: true}, {At: now.Add(20 * time.Minute)}},
 			},
 		},
 	}}}
@@ -173,7 +175,7 @@ func TestNewOverviewView_TripsStartedEarly(t *testing.T) {
 }
 
 func TestNewOverviewView(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	v := newOverviewView(overviewTestInput(t, ix))
 
 	assert.Equal(t, "2 of 3 vehicles are reporting", v.Headline, "a quiet vehicle is on a trip and not reporting")
@@ -184,7 +186,7 @@ func TestNewOverviewView(t *testing.T) {
 	assert.Equal(t, []string{"seg-ok", "seg-ok", "seg-warn"}, v.Units)
 	assert.Equal(t, "America/Los_Angeles", v.Timezone)
 
-	assert.Equal(t, onTimeSplit{Known: true, Percent: 86, Early: 3, Late: 11}, v.OnTime)
+	assert.Equal(t, reporting.OnTimeSplit{Known: true, Percent: 86, Early: 3, Late: 11}, v.OnTime)
 	assert.Equal(t, "/admin/reports?date=2026-09-02&range=day", v.ReportsURL)
 	assert.Equal(t, 2, v.TripsRun)
 	assert.Equal(t, 2, v.TripsScheduled, "the trip due in a minute is not scheduled so far; the one due now is")
@@ -219,7 +221,7 @@ func TestNewOverviewView(t *testing.T) {
 }
 
 func TestNewOverviewView_NothingWrong(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	in := overviewTestInput(t, ix)
 	in.alerts = nil
 	in.tracked = append(in.tracked, &tracking.VehicleState{VehicleID: "bus-2", TripID: "T1"})
@@ -235,7 +237,7 @@ func TestNewOverviewView_NothingWrong(t *testing.T) {
 }
 
 func TestNewOverviewView_AlertsButNoneQuiet(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	in := overviewTestInput(t, ix)
 	in.alerts = in.alerts[:1]
 
@@ -246,7 +248,7 @@ func TestNewOverviewView_AlertsButNoneQuiet(t *testing.T) {
 }
 
 func TestNewOverviewView_NoSchedule(t *testing.T) {
-	in := overviewTestInput(t, reportFixtureIndex(t))
+	in := overviewTestInput(t, reportingtest.ReportFixtureIndex(t))
 	in.ix, in.today = nil, nil
 
 	v := newOverviewView(in)
@@ -267,7 +269,7 @@ func TestNewOverviewView_NoSchedule(t *testing.T) {
 // TestNewOverviewView_ManyVehicles: past overviewMaxUnits the first tile
 // draws the two counts in proportion, not a mark for each vehicle.
 func TestNewOverviewView_ManyVehicles(t *testing.T) {
-	in := overviewInput{now: reportFixtureNow, trips: map[string]ActiveTripInfo{}}
+	in := overviewInput{now: reportingtest.ReportFixtureNow, trips: map[string]ActiveTripInfo{}}
 	for i := 0; i <= overviewMaxUnits; i++ {
 		in.trips["bus-"+string(rune('a'+i))] = ActiveTripInfo{RouteID: "R1"}
 	}
@@ -279,7 +281,7 @@ func TestNewOverviewView_ManyVehicles(t *testing.T) {
 }
 
 func TestLineStops(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	assert.Equal(t, []string{"0.0", "50.0", "100.0"}, lineStops(t1))
 
@@ -299,8 +301,8 @@ func TestLineStops(t *testing.T) {
 }
 
 func TestOverviewSystem(t *testing.T) {
-	ix := reportFixtureIndex(t)
-	now := reportFixtureNow
+	ix := reportingtest.ReportFixtureIndex(t)
+	now := reportingtest.ReportFixtureNow
 	minute := now.Truncate(time.Minute)
 	in := overviewInput{now: now, ix: ix}
 
@@ -334,17 +336,17 @@ func TestOverviewSystem(t *testing.T) {
 // TestReportCache: today's report is worked out once a minute, however often
 // the Overview asks, and again for another day or a reloaded schedule.
 func TestReportCache(t *testing.T) {
-	ix := reportFixtureIndex(t)
-	trips, trails := reportFixtureTrips(t, ix)
+	ix := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	store := &fakeReportStore{trips: trips, trails: trails}
 	index := ix
 	// Noon on the fixture day: its service is not over, so the reporter
 	// keeps nothing itself.
-	now := reportDayStart.Add(12 * time.Hour)
+	now := reportingtest.ReportDayStart.Add(12 * time.Hour)
 	r := newServiceReporter(store, func() *rider.Index { return index }, testReportSettings)
 	r.SetClock(func() time.Time { return now })
 	var cache reportCache
-	get := func(date string) *serviceReport {
+	get := func(date string) *reporting.ServiceReport {
 		rep, err := cache.get(context.Background(), r, index, date)
 		require.NoError(t, err)
 		return rep
@@ -366,7 +368,7 @@ func TestReportCache(t *testing.T) {
 	get("2026-09-01")
 	assert.Equal(t, 3, store.reads, "another day")
 
-	index = refreshedReportFixtureIndex(t)
+	index = reportingtest.RefreshedReportFixtureIndex(t)
 	get("2026-09-01")
 	assert.Equal(t, 4, store.reads, "the schedule was loaded again")
 
@@ -426,10 +428,10 @@ func TestDashboardPage_WelcomeUntilThereIsAVehicleAndADriver(t *testing.T) {
 // it.
 func TestDashboardPage_Overview(t *testing.T) {
 	// Noon on the fixture day, so that day is today.
-	r, _, ix := newFixtureReporter(t, reportDayStart.Add(12*time.Hour))
+	r, _, ix := newFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
 	ui, mux := newOverviewMux(t, 14, 5)
 	ui.reports = r
-	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, testReportSettings.maxShapeDistance))
+	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, testReportSettings.MaxShapeDistance))
 	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
@@ -466,7 +468,7 @@ func TestDashboardPage_Errors(t *testing.T) {
 		assert.NotContains(t, w.Body.String(), "database down")
 	})
 	t.Run("the report", func(t *testing.T) {
-		r, store, _ := newFixtureReporter(t, reportFixtureNow)
+		r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 		store.err = errors.New("database down")
 		ui, mux := newOverviewMux(t, 1, 1)
 		ui.reports = r
@@ -485,19 +487,19 @@ func TestDashboardPage_Errors(t *testing.T) {
 // stops on time, all of them read 45%: the route's OnTimePercent is 45.5,
 // rounded to a tenth already, and must not be rounded up again to 46.
 func TestNewOverviewView_RouteShareIsTheTiles(t *testing.T) {
-	in := overviewTestInput(t, reportFixtureIndex(t))
-	route := routeReport{RouteID: "R1", StopsOnTime: 5, StopsLate: 6, OnTimePercent: percent(5, 11)}
-	in.today = &serviceReport{Date: "2026-09-02", Routes: []routeReport{route}}
+	in := overviewTestInput(t, reportingtest.ReportFixtureIndex(t))
+	route := reporting.RouteReport{RouteID: "R1", StopsOnTime: 5, StopsLate: 6, OnTimePercent: reporting.Percent(5, 11)}
+	in.today = &reporting.ServiceReport{Date: "2026-09-02", Routes: []reporting.RouteReport{route}}
 
 	v := newOverviewView(in)
 
 	require.NotEmpty(t, v.Routes)
 	require.Equal(t, "R1", v.Routes[0].Route.ID)
 	assert.Equal(t, 45, v.OnTime.Percent, "the tile")
-	assert.Equal(t, 45, routeCounts(route).split().Percent, "the route's day on Analytics")
+	assert.Equal(t, 45, routeCounts(route).Split().Percent, "the route's day on Analytics")
 	assert.Equal(t, "45%", v.Routes[0].OnTime, "the route's row")
 
-	in.today.Routes[0] = routeReport{RouteID: "R1"}
+	in.today.Routes[0] = reporting.RouteReport{RouteID: "R1"}
 	v = newOverviewView(in)
 	assert.Empty(t, v.Routes[0].OnTime, "no stop judged yet, so no share")
 }

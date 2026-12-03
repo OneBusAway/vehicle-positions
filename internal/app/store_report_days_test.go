@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 )
 
 // TestStore_ServiceDays: a day saved is read back as it was, a range is read
@@ -24,23 +26,23 @@ func TestStore_ServiceDays(t *testing.T) {
 	clear()
 	t.Cleanup(clear)
 
-	busy := dayTotals{
-		Version: dayTotalsVersion,
-		Routes: []routeDayTotals{{RouteID: "R1", ShortName: "1", LongName: "Straight", Hours: []hourTotals{
+	busy := reporting.DayTotals{
+		Version: reporting.DayTotalsVersion,
+		Routes: []reporting.RouteDayTotals{{RouteID: "R1", ShortName: "1", LongName: "Straight", Hours: []reporting.HourTotals{
 			{Hour: 8, Scheduled: 2, Run: 1, OnTime: 5, Early: 1, Late: 2, Unknown: 1},
 			{Hour: 25, Scheduled: 1},
-		}, Gaps: []directionGapTotals{
-			{DirectionID: ptr(0), Headsign: "North", Hours: []gapHourTotals{
-				{Hour: 7, gapCounts: gapCounts{Gaps: 2, Bunched: 1, LongGaps: 1, Unknown: 1, SumGapS: 1200, SumGapSq: 1180800, SumScheduledS: 1200, SumScheduledSq: 720000}},
+		}, Gaps: []reporting.DirectionGapTotals{
+			{DirectionID: ptr(0), Headsign: "North", Hours: []reporting.GapHourTotals{
+				{Hour: 7, GapCounts: reporting.GapCounts{Gaps: 2, Bunched: 1, LongGaps: 1, Unknown: 1, SumGapS: 1200, SumGapSq: 1180800, SumScheduledS: 1200, SumScheduledSq: 720000}},
 			}},
-			{Headsign: "Loop", Hours: make([]gapHourTotals, 0)},
+			{Headsign: "Loop", Hours: make([]reporting.GapHourTotals, 0)},
 		}}},
-		Arrivals:        []arrivalMinute{{Minute: -3, Early: 1}, {Minute: 4, OnTime: 1, Late: 1}},
+		Arrivals:        []reporting.ArrivalMinute{{Minute: -3, Early: 1}, {Minute: 4, OnTime: 1, Late: 1}},
 		ArrivalsLeftOut: 1,
-		GapRatios:       []gapRatioCount{{Tenth: 2, Gaps: 1}, {Tenth: 18, Gaps: 1}},
+		GapRatios:       []reporting.GapRatioCount{{Tenth: 2, Gaps: 1}, {Tenth: 18, Gaps: 1}},
 	}
-	quiet := dayTotals{Routes: make([]routeDayTotals, 0), Arrivals: make([]arrivalMinute, 0), GapRatios: make([]gapRatioCount, 0)}
-	window := func(d time.Time, totals dayTotals, late time.Duration) storedServiceDay {
+	quiet := reporting.DayTotals{Routes: make([]reporting.RouteDayTotals, 0), Arrivals: make([]reporting.ArrivalMinute, 0), GapRatios: make([]reporting.GapRatioCount, 0)}
+	window := func(d time.Time, totals reporting.DayTotals, late time.Duration) storedServiceDay {
 		return storedServiceDay{Date: d, OnTimeEarly: time.Minute, OnTimeLate: late, Totals: totals}
 	}
 	require.NoError(t, store.SaveServiceDay(ctx, window(day(3), busy, 5*time.Minute)))
@@ -88,7 +90,7 @@ func TestStore_ServiceDaysSkipsARowThatDoesNotDecode(t *testing.T) {
 
 	kept := func(d time.Time) storedServiceDay {
 		return storedServiceDay{Date: d, OnTimeEarly: time.Minute, OnTimeLate: 5 * time.Minute,
-			Totals: dayTotals{Routes: []routeDayTotals{{RouteID: "R1", Hours: []hourTotals{{Hour: 8, Scheduled: 1}}}}, Arrivals: make([]arrivalMinute, 0)}}
+			Totals: reporting.DayTotals{Routes: []reporting.RouteDayTotals{{RouteID: "R1", Hours: []reporting.HourTotals{{Hour: 8, Scheduled: 1}}}}, Arrivals: make([]reporting.ArrivalMinute, 0)}}
 	}
 	require.NoError(t, store.SaveServiceDay(ctx, kept(day(3))))
 	require.NoError(t, store.SaveServiceDay(ctx, kept(day(5))))

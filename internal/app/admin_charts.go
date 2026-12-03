@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 )
 
 // chartBar is one bar of a bar chart: a count, a second count stacked on it
@@ -629,8 +631,8 @@ type ratioChartRow struct {
 }
 
 // newRatioChart draws tenths, the gaps judged in each tenth of their
-// scheduled gap from the first, under 10%, to gapRatioTop, which holds 300%
-// and over.
+// scheduled gap from the first, under 10%, to reporting.GapRatioTop, which
+// holds 300% and over.
 func newRatioChart(tenths []int) ratioChartView {
 	const width, height, padBottom, padTop = 560.0, 190.0, 22.0, 8.0
 	px := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
@@ -655,8 +657,8 @@ func newRatioChart(tenths []int) ratioChartView {
 	slot := width / float64(len(tenths))
 	// Where a share of the scheduled gap sits along the bottom.
 	at := func(ratio float64) float64 { return ratio * 10 * slot }
-	view.BunchedW, view.BunchedLabelX = px(at(bunchedBelow)), px(at(bunchedBelow)/2)
-	view.LongX, view.LongW, view.LongLabelX = px(at(longGapAbove)), px(width-at(longGapAbove)), px((at(longGapAbove)+width)/2)
+	view.BunchedW, view.BunchedLabelX = px(at(reporting.BunchedBelow)), px(at(reporting.BunchedBelow)/2)
+	view.LongX, view.LongW, view.LongLabelX = px(at(reporting.LongGapAbove)), px(width-at(reporting.LongGapAbove)), px((at(reporting.LongGapAbove)+width)/2)
 
 	for i, n := range tenths {
 		left := float64(i) * slot

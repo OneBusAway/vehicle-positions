@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -179,7 +180,7 @@ func addAnalyticsAlerts(ctx context.Context, store AlertsRaisedLister, ix *rider
 	if query.RouteID != "" || ix == nil {
 		return nil
 	}
-	last, err := time.Parse(reportDateLayout, query.Date)
+	last, err := time.Parse(reporting.ReportDateLayout, query.Date)
 	if err != nil {
 		return fmt.Errorf("alerts raised: %w", err)
 	}

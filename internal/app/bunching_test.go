@@ -10,17 +10,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // bunchClock is 07:20 on the report fixture's day, while route 5's GN runs
-// every 10 minutes (gapFixtureIndex): its runs reach ST2, 500 m along S1 and
-// five minutes after ST1, every 10 minutes from 07:05 to 08:05. Between ST1
-// and ST2 its timetable gives 0.6 s a metre, so a vehicle 125 m behind
-// another is 75 s behind it.
-var bunchClock = reportDayStart.Add(hms(7, 20, 0))
+// every 10 minutes (reportingtest.GapFixtureIndex): its runs reach ST2, 500 m
+// along S1 and five minutes after ST1, every 10 minutes from 07:05 to 08:05.
+// Between ST1 and ST2 its timetable gives 0.6 s a metre, so a vehicle 125 m
+// behind another is 75 s behind it.
+var bunchClock = reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 20, 0))
 
 // liveCar is one vehicle of a bunching test: bus-<name>, "Bus <name>", on GTFS
 // trip trip, along metres up its shape, its fix taken fix after the test's
@@ -66,7 +68,7 @@ func liveCars(t *testing.T, ix *rider.Index, fixClock, heardClock time.Time, car
 		states = append(states, v)
 		trips = append(trips, model.TripSummary{
 			ID: int64(i + 1), VehicleID: v.VehicleID, VehicleLabel: v.VehicleLabel, RouteID: info.RouteID,
-			GtfsTripID: c.trip, StartTime: reportDayStart.Add(c.startedAt), Status: "active",
+			GtfsTripID: c.trip, StartTime: reportingtest.ReportDayStart.Add(c.startedAt), Status: "active",
 		})
 	}
 	return trips, states
@@ -102,7 +104,7 @@ func foundOf(found map[string]vehicleSpacing) map[string]bunchedFound {
 // ST2.
 func shortTurnFixtureIndex(t *testing.T) *rider.Index {
 	t.Helper()
-	zip := reportFixtureZip(t, func(name string, body []byte) []byte {
+	zip := reportingtest.ReportFixtureZip(t, func(name string, body []byte) []byte {
 		switch name {
 		case "routes.txt":
 			return append(body, "R8,A,8,Short turns,3,8,,\n"...)
@@ -132,7 +134,7 @@ func shortTurnFixtureIndex(t *testing.T) *rider.Index {
 // along S3, so ST2 is served every 5 minutes then.
 func twoShapesFixtureIndex(t *testing.T) *rider.Index {
 	t.Helper()
-	zip := reportFixtureZip(t, func(name string, body []byte) []byte {
+	zip := reportingtest.ReportFixtureZip(t, func(name string, body []byte) []byte {
 		switch name {
 		case "routes.txt":
 			return append(body, "R9,A,9,Two shapes,3,9,,\n"...)
@@ -156,9 +158,9 @@ func twoShapesFixtureIndex(t *testing.T) *rider.Index {
 }
 
 func TestStopSchedules_Bunched(t *testing.T) {
-	gapIx, timetableIx, shortIx, twoShapesIx := gapFixtureIndex(t), timetableFixtureIndex(t), shortTurnFixtureIndex(t), twoShapesFixtureIndex(t)
+	gapIx, timetableIx, shortIx, twoShapesIx := reportingtest.GapFixtureIndex(t), reportingtest.TimetableFixtureIndex(t), shortTurnFixtureIndex(t), twoShapesFixtureIndex(t)
 	quiet := -(defaultAlertQuietAfter + time.Second)
-	evening := reportDayStart.Add(hms(19, 20, 0))
+	evening := reportingtest.ReportDayStart.Add(reportingtest.HMS(19, 20, 0))
 
 	tests := []struct {
 		name      string
@@ -285,13 +287,13 @@ func TestStopSchedules_Bunched(t *testing.T) {
 		},
 		{
 			name:  "outside frequent service nothing is judged",
-			clock: reportDayStart.Add(hms(9, 0, 0)),
+			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 0, 0)),
 			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name:  "nor is a vehicle level with the vehicle ahead",
-			clock: reportDayStart.Add(hms(9, 0, 0)),
+			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 0, 0)),
 			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "L", trip: "GN", along: 250, fix: 2 * time.Minute}},
 			want:  map[string]bunchedFound{},
 		},
@@ -309,21 +311,21 @@ func TestStopSchedules_Bunched(t *testing.T) {
 		},
 		{
 			name:  "a timetabled trip apart from the frequent service is passed over",
-			clock: reportDayStart.Add(hms(7, 38, 0)),
+			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 38, 0)),
 			cars:  []liveCar{{name: "F", trip: "GN", along: 125}, {name: "X", trip: "GX", along: 250}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name:  "and is not judged",
-			clock: reportDayStart.Add(hms(7, 38, 0)),
+			clock: reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 38, 0)),
 			cars:  []liveCar{{name: "X", trip: "GX", along: 125}, {name: "F", trip: "GN", along: 250}},
 			want:  map[string]bunchedFound{},
 		},
 		{
 			name: "a run dated by its trip's start",
 			cars: []liveCar{
-				{name: "F", trip: "GN", along: 125, noStartDate: true, startedAt: hms(7, 18, 0)},
-				{name: "L", trip: "GN", along: 250, noStartDate: true, startedAt: hms(7, 17, 0)},
+				{name: "F", trip: "GN", along: 125, noStartDate: true, startedAt: reportingtest.HMS(7, 18, 0)},
+				{name: "L", trip: "GN", along: 250, noStartDate: true, startedAt: reportingtest.HMS(7, 17, 0)},
 			},
 			want: map[string]bunchedFound{"bus-F": {"bus-L", 75, 600}},
 		},
@@ -335,7 +337,7 @@ func TestStopSchedules_Bunched(t *testing.T) {
 		{
 			name:      "a timetable every 10 minutes: 6D 2 minutes behind 6C",
 			timetable: true,
-			clock:     reportDayStart.Add(hms(7, 16, 0)),
+			clock:     reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 16, 0)),
 			cars:      []liveCar{{name: "6D", trip: "6D", along: 200}, {name: "6C", trip: "6C", along: 400}},
 			want:      map[string]bunchedFound{"bus-6D": {"bus-6C", 120, 600}},
 		},
@@ -360,7 +362,7 @@ func TestStopSchedules_Bunched(t *testing.T) {
 		{
 			name:      "a timetabled departure 13 minutes after the one before is not judged",
 			timetable: true,
-			clock:     reportDayStart.Add(hms(7, 57, 0)),
+			clock:     reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 57, 0)),
 			cars:      []liveCar{{name: "6G", trip: "6G", along: 200}, {name: "6F", trip: "6F", along: 300}},
 			want:      map[string]bunchedFound{},
 		},
@@ -399,7 +401,7 @@ func reversed(cars []liveCar) []liveCar {
 // TestStopSchedules_BunchedSpacing: what is found is the vehicle ahead's trip,
 // the follower's, and when the two were last heard from.
 func TestStopSchedules_BunchedSpacing(t *testing.T) {
-	ix := gapFixtureIndex(t)
+	ix := reportingtest.GapFixtureIndex(t)
 	trips, states := liveCars(t, ix, bunchClock, bunchClock,
 		liveCar{name: "F", trip: "GN", along: 125, heard: -20 * time.Second},
 		liveCar{name: "L", trip: "GN", along: 250, heard: -5 * time.Second})
@@ -425,7 +427,7 @@ func TestStopSchedules_BunchedSpacing(t *testing.T) {
 // TestStopSchedules_BunchedNeeds pins what the check reads: a schedule, and a
 // vehicle in the tracker on the trip running.
 func TestStopSchedules_BunchedNeeds(t *testing.T) {
-	ix := gapFixtureIndex(t)
+	ix := reportingtest.GapFixtureIndex(t)
 	trips, states := liveCars(t, ix, bunchClock, bunchClock,
 		liveCar{name: "F", trip: "GN", along: 125}, liveCar{name: "L", trip: "GN", along: 250})
 	require.Len(t, (&stopSchedules{}).bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter), 1)
@@ -451,15 +453,15 @@ func ptrTo[T any](v T) *T { return &v }
 // the next look, for the service dates the look used, and laid out again for
 // a new schedule.
 func TestStopSchedules_KeepsOnlyTheLatestDates(t *testing.T) {
-	ix := gapFixtureIndex(t)
+	ix := reportingtest.GapFixtureIndex(t)
 	c := &stopSchedules{}
 	trips, states := liveCars(t, ix, bunchClock, bunchClock,
 		liveCar{name: "F", trip: "GN", along: 125}, liveCar{name: "L", trip: "GN", along: 250})
 	c.bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter)
 	require.Len(t, c.byStop, 1)
-	var laidOut *stopSchedule
+	var laidOut *reporting.StopSchedule
 	for key, s := range c.byStop {
-		assert.Equal(t, stopScheduleKey{"R5", directionKey{id: 0}, stopKey{"ST2", 0}, "20260902"}, key)
+		assert.Equal(t, stopScheduleKey{"R5", reporting.DirectionKey{ID: 0}, reporting.StopKey{StopID: "ST2", Visit: 0}, "20260902"}, key)
 		laidOut = s
 	}
 
@@ -477,43 +479,12 @@ func TestStopSchedules_KeepsOnlyTheLatestDates(t *testing.T) {
 		assert.Equal(t, "20260903", key.date, "the day before is dropped")
 	}
 
-	refreshed := gapFixtureIndex(t)
+	refreshed := reportingtest.GapFixtureIndex(t)
 	c.bunched(refreshed, trips, states, nextDay, defaultAlertQuietAfter)
 	assert.Same(t, refreshed, c.ix)
 	for _, s := range c.byStop {
 		assert.NotSame(t, laidOut, s)
 	}
-}
-
-// TestScheduleStops_OneStop: laid out alone, as the bunched alert lays out
-// the stop a vehicle is heading to, a stop gets the scheduled gap Analytics
-// judges by there.
-func TestScheduleStops_OneStop(t *testing.T) {
-	ix := gapFixtureIndex(t)
-	var north []*rider.TripInfo
-	var keys [][]stopKey
-	for _, trip := range ix.TripsOnRoute("R5", "20260902") {
-		if directionOf(trip) == (directionKey{id: 0}) {
-			north = append(north, trip)
-			keys = append(keys, stopKeys(trip.StopTimes))
-		}
-	}
-	require.Len(t, north, 3, "GN, GT and GX")
-	at := func(h, m int) time.Time { return reportDayStart.Add(hms(h, m, 0)) }
-
-	laidOut := func(stop string) *stopSchedule {
-		s := &stopSchedule{}
-		scheduleStops(map[stopKey]*stopSchedule{{stop, 0}: s}, north, keys, reportDayStart)
-		return s
-	}
-	st1, st2, st3 := laidOut("ST1"), laidOut("ST2"), laidOut("ST3")
-
-	assert.Equal(t, 10*time.Minute, st2.gapAt(at(7, 20)), "GN every 10 minutes, reaching ST2 five minutes after it leaves")
-	assert.Equal(t, 10*time.Minute, st2.gapAt(at(7, 40)), "GX's 07:40 alone is no frequent timetable")
-	assert.Equal(t, 10*time.Minute, st2.gapAt(at(19, 30)), "GT turns short at ST2, so it adds nothing there")
-	assert.Equal(t, 5*time.Minute, st1.gapAt(at(19, 30)), "but does at ST1")
-	assert.Zero(t, st3.gapAt(at(7, 20)), "every trip ends at ST3, where nobody boards")
-	assert.Empty(t, st3.trips)
 }
 
 // TestStopSchedules_BunchedOnALoop: on a loop that ends at the stop it
@@ -522,7 +493,7 @@ func TestScheduleStops_OneStop(t *testing.T) {
 // report fixture's loop T3 (LP1, LP2, LP3, then LP1 again) runs every 10
 // minutes here from 07:00 to 08:00.
 func TestStopSchedules_BunchedOnALoop(t *testing.T) {
-	zip := reportFixtureZip(t, nil, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT3,07:00:00,08:00:00,600,0\n"})
+	zip := reportingtest.ReportFixtureZip(t, nil, ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT3,07:00:00,08:00:00,600,0\n"})
 	ix, err := rider.IndexFromBytes(zip, "edited", ridertest.CatalogNow)
 	require.NoError(t, err)
 	stops := ridertest.MustTrip(t, ix, "T3").StopTimes

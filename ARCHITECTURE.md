@@ -232,7 +232,7 @@ graph TD
 
 ### 4.2 Core System Components
 
-The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
+The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`; the reporter that reads the day's trips and trails, caches its report and keeps its totals is in `internal/app/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
 
 #### 4.2.1 `main.go` — Entry Point & Wiring
 

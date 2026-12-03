@@ -1,4 +1,4 @@
-package app
+package reporting
 
 import (
 	"cmp"
@@ -11,80 +11,80 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
-// reportFixWindow is how close in time a fix must be, on each side, to the
+// ReportFixWindow is how close in time a fix must be, on each side, to the
 // moment a vehicle passed a stop for that moment to count as known. Two
 // minutes is two report intervals of slack for either driver app, and short
 // enough that a vehicle cannot have stood at the stop for long unseen. A stop
 // with a wider gap around it is unknown, not late: the phone lost signal or
 // the app stopped, and the report cannot tell how the vehicle ran there.
-const reportFixWindow = 2 * time.Minute
+const ReportFixWindow = 2 * time.Minute
 
-// stopVerdict is how a run passed one stop.
-type stopVerdict int
+// StopVerdict is how a run passed one stop.
+type StopVerdict int
 
 const (
-	stopUnknown stopVerdict = iota
-	stopOnTime
-	stopEarly
-	stopLate
+	StopUnknown StopVerdict = iota
+	StopOnTime
+	StopEarly
+	StopLate
 )
 
-// placedFix is a location point placed on its trip's shape.
-type placedFix struct {
+// PlacedFix is a location point placed on its trip's shape.
+type PlacedFix struct {
 	at    time.Time
-	along float64
+	Along float64
 }
 
-// runEvaluation is how one run of a scheduled trip kept to the schedule.
-type runEvaluation struct {
+// RunEvaluation is how one run of a scheduled trip kept to the schedule.
+type RunEvaluation struct {
 	// departure is how far from schedule the run left its first stop, and
 	// arrival how far from schedule it reached its last; positive is late.
 	// Each is nil when unknown.
 	departure *time.Duration
 	arrival   *time.Duration
-	counts    stopCounts
+	counts    StopCounts
 }
 
-// stopCounts tallies the verdicts at the stops a run is judged at.
-type stopCounts struct {
-	onTime, early, late, unknown int
+// StopCounts tallies the verdicts at the stops a run is judged at.
+type StopCounts struct {
+	onTime, early, late, Unknown int
 }
 
-func (c *stopCounts) add(v stopVerdict) {
+func (c *StopCounts) Add(v StopVerdict) {
 	switch v {
-	case stopOnTime:
+	case StopOnTime:
 		c.onTime++
-	case stopEarly:
+	case StopEarly:
 		c.early++
-	case stopLate:
+	case StopLate:
 		c.late++
 	default:
-		c.unknown++
+		c.Unknown++
 	}
 }
 
-func (c *stopCounts) merge(o stopCounts) {
+func (c *StopCounts) merge(o StopCounts) {
 	c.onTime += o.onTime
 	c.early += o.early
 	c.late += o.late
-	c.unknown += o.unknown
+	c.Unknown += o.Unknown
 }
 
-// onTimePercent is the share of the stops with a known passing time that were
+// OnTimePercent is the share of the stops with a known passing time that were
 // passed on time, or nil when none is known.
-func (c stopCounts) onTimePercent() *float64 {
-	return percent(c.onTime, c.onTime+c.early+c.late)
+func (c StopCounts) OnTimePercent() *float64 {
+	return Percent(c.onTime, c.onTime+c.early+c.late)
 }
 
 // unknownPercent is the share of the judged stops with no known passing
 // time, or nil when no stop was judged.
-func (c stopCounts) unknownPercent() *float64 {
-	return percent(c.unknown, c.onTime+c.early+c.late+c.unknown)
+func (c StopCounts) unknownPercent() *float64 {
+	return Percent(c.Unknown, c.onTime+c.early+c.late+c.Unknown)
 }
 
-// percent is part of whole as a percentage to one decimal place, or nil when
+// Percent is part of whole as a percentage to one decimal place, or nil when
 // whole is zero.
-func percent(part, whole int) *float64 {
+func Percent(part, whole int) *float64 {
 	if whole == 0 {
 		return nil
 	}
@@ -92,19 +92,19 @@ func percent(part, whole int) *float64 {
 	return &p
 }
 
-// verdict judges a deviation from schedule, positive late, against the
+// Verdict judges a deviation from schedule, positive late, against the
 // on-time window. Both ends of the window are on time.
-func (s reportSettings) verdict(deviation time.Duration) stopVerdict {
+func (s ReportSettings) Verdict(deviation time.Duration) StopVerdict {
 	switch {
-	case deviation < -s.onTimeEarly:
-		return stopEarly
-	case deviation > s.onTimeLate:
-		return stopLate
+	case deviation < -s.OnTimeEarly:
+		return StopEarly
+	case deviation > s.OnTimeLate:
+		return StopLate
 	}
-	return stopOnTime
+	return StopOnTime
 }
 
-// evaluateRuns judges trip on the service day starting at dayStart from the
+// EvaluateRuns judges trip on the service day starting at dayStart from the
 // trails of the driver trips that ran it, one trail a run. A run leaves the first stop when it is more than
 // tracking.StoppedAtDistance past it, the distance at which the feed stops calling it
 // STOPPED_AT the stop, so a driver waiting at the first stop before departure
@@ -120,11 +120,11 @@ func (s reportSettings) verdict(deviation time.Duration) stopVerdict {
 // have passed it. Each run is placed and followed on its own: two vehicles'
 // points put together read as one vehicle jumping between them, and a time
 // worked out across the jump is one that neither vehicle kept.
-func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.LocationPoint, s reportSettings) runEvaluation {
-	var runs [][]placedFix
+func EvaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.LocationPoint, s ReportSettings) RunEvaluation {
+	var runs [][]PlacedFix
 	if !trip.ShapeFromStops {
 		for _, points := range trails {
-			runs = append(runs, placeFixes(trip, points, s.maxShapeDistance))
+			runs = append(runs, PlaceFixes(trip, points, s.MaxShapeDistance))
 		}
 	}
 
@@ -139,23 +139,23 @@ func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.Loc
 		return at.Sub(dayStart.Add(stop.Arrival)), ok
 	}
 
-	var eval runEvaluation
+	var eval RunEvaluation
 	if d, ok := departure(0); ok {
 		eval.departure = &d
 	}
 	if d, ok := arrival(last); ok {
 		eval.arrival = &d
 	}
-	for _, i := range judgedStops(trip.StopTimes) {
+	for _, i := range JudgedStops(trip.StopTimes) {
 		judge := departure
 		if i == last {
 			judge = arrival
 		}
-		verdict := stopUnknown
+		verdict := StopUnknown
 		if d, ok := judge(i); ok {
-			verdict = s.verdict(d)
+			verdict = s.Verdict(d)
 		}
-		eval.counts.add(verdict)
+		eval.counts.Add(verdict)
 	}
 	return eval
 }
@@ -168,9 +168,9 @@ func leftStopAt(trip *rider.TripInfo, i int) float64 {
 	return math.Min(trip.StopTimes[i].AlongShape+tracking.StoppedAtDistance, trip.Shape.Length)
 }
 
-// judgedStops returns the indexes of the stops a run is judged at: the
+// JudgedStops returns the indexes of the stops a run is judged at: the
 // timepoints, or all of them when the feed marks none.
-func judgedStops(stops []rider.StopTimeInfo) []int {
+func JudgedStops(stops []rider.StopTimeInfo) []int {
 	judged := make([]int, 0, len(stops))
 	for i, stop := range stops {
 		if stop.Timepoint {
@@ -186,17 +186,17 @@ func judgedStops(stops []rider.StopTimeInfo) []int {
 	return judged
 }
 
-// placeFixes places a trip's points on its shape as tracking.TripLocator places a
+// PlaceFixes places a trip's points on its shape as tracking.TripLocator places a
 // driver vehicle's reports: in time order, each projected from where the one
 // before it was placed, the first from the start of the shape, and a point
 // further from the shape than the off-route distance plus its own accuracy
 // left out with the hint carried past it. The hint keeps the two legs of an
 // out-and-back, and the two passes of a loop, apart.
-func placeFixes(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDistance float64) []placedFix {
+func PlaceFixes(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDistance float64) []PlacedFix {
 	sorted := slices.Clone(points)
 	slices.SortStableFunc(sorted, func(a, b model.LocationPoint) int { return cmp.Compare(a.Timestamp, b.Timestamp) })
 
-	fixes := make([]placedFix, 0, len(sorted))
+	fixes := make([]PlacedFix, 0, len(sorted))
 	hint := 0.0
 	for _, p := range sorted {
 		proj := trip.Shape.Project(rider.LatLon{Lat: p.Latitude, Lon: p.Longitude}, &hint)
@@ -207,7 +207,7 @@ func placeFixes(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDist
 		if proj.DistanceToShape > tolerance {
 			continue
 		}
-		fixes = append(fixes, placedFix{at: time.Unix(p.Timestamp, 0), along: proj.AlongShape})
+		fixes = append(fixes, PlacedFix{at: time.Unix(p.Timestamp, 0), Along: proj.AlongShape})
 		hint = proj.AlongShape
 	}
 	return fixes
@@ -215,34 +215,34 @@ func placeFixes(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDist
 
 // firstPassedAt is when the first of a trip's runs got target metres along
 // the shape, unknown when no run's passing time is known.
-func firstPassedAt(runs [][]placedFix, target float64) (time.Time, bool) {
+func firstPassedAt(runs [][]PlacedFix, target float64) (time.Time, bool) {
 	var first time.Time
 	known := false
 	for _, fixes := range runs {
-		if at, ok := passedAt(fixes, target); ok && (!known || at.Before(first)) {
+		if at, ok := PassedAt(fixes, target); ok && (!known || at.Before(first)) {
 			first, known = at, true
 		}
 	}
 	return first, known
 }
 
-// passedAt is when the vehicle first got target metres along the shape,
+// PassedAt is when the vehicle first got target metres along the shape,
 // interpolated between the last fix short of it and the first fix at or past
 // it, to the second. It is unknown when no fix got that far, when the first
-// fix was already there, and when either fix is more than reportFixWindow
+// fix was already there, and when either fix is more than ReportFixWindow
 // from the moment.
-func passedAt(fixes []placedFix, target float64) (time.Time, bool) {
+func PassedAt(fixes []PlacedFix, target float64) (time.Time, bool) {
 	for j, fix := range fixes {
-		if fix.along < target {
+		if fix.Along < target {
 			continue
 		}
 		if j == 0 {
 			return time.Time{}, false
 		}
 		before := fixes[j-1]
-		fraction := (target - before.along) / (fix.along - before.along)
+		fraction := (target - before.Along) / (fix.Along - before.Along)
 		at := before.at.Add(time.Duration(fraction * float64(fix.at.Sub(before.at)))).Round(time.Second)
-		if at.Sub(before.at) > reportFixWindow || fix.at.Sub(at) > reportFixWindow {
+		if at.Sub(before.at) > ReportFixWindow || fix.at.Sub(at) > ReportFixWindow {
 			return time.Time{}, false
 		}
 		return at, true

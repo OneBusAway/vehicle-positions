@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -34,7 +35,7 @@ func runningFixtureTrip(t *testing.T, ix *rider.Index, id int64, at time.Duratio
 	t.Helper()
 	trip, points := fixtureTrip(t, ix, id)
 	trip.Status = "active"
-	cut := reportDayStart.Add(at).Unix()
+	cut := reportingtest.ReportDayStart.Add(at).Unix()
 	sofar := make([]model.LocationPoint, 0, len(points))
 	for _, p := range points {
 		if p.Timestamp <= cut {
@@ -67,15 +68,15 @@ func assertNoLateness(t *testing.T, cell string, why string) {
 // and one that has ended show nothing, and only the running trips the
 // schedule has are read.
 func TestTripsPage_RunningTripLateness(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	// T1 has left ST1 6 s late and is on its way to ST2.
-	onTime, onTimeTrail := runningFixtureTrip(t, ix, 1, hms(8, 1, 0))
+	onTime, onTimeTrail := runningFixtureTrip(t, ix, 1, reportingtest.HMS(8, 1, 0))
 	// RE left ST1 2:54 early and ST2 6:14 early; the last stop is what shows.
-	early, earlyTrail := runningFixtureTrip(t, ix, 2, hms(8, 59, 0))
+	early, earlyTrail := runningFixtureTrip(t, ix, 2, reportingtest.HMS(8, 59, 0))
 	// RL left ST1 and ST2 7:06 late.
-	late, lateTrail := runningFixtureTrip(t, ix, 3, hms(11, 12, 30))
+	late, lateTrail := runningFixtureTrip(t, ix, 3, reportingtest.HMS(11, 12, 30))
 	// RG is still waiting at ST1.
-	waiting, waitingTrail := runningFixtureTrip(t, ix, 4, hms(12, 59, 0))
+	waiting, waitingTrail := runningFixtureTrip(t, ix, 4, reportingtest.HMS(12, 59, 0))
 	// RL's whole trail, under a trip the schedule does not have and under one
 	// that has ended: either would show a figure if it were worked out.
 	_, rlTrail := fixtureTrip(t, ix, 3)
@@ -113,8 +114,8 @@ func TestTripsPage_RunningTripLateness(t *testing.T) {
 // TestTripsPage_LatenessOnlyForTheShownPage: the one more trip the list asks
 // for, to know there is a next page, is not shown and not read.
 func TestTripsPage_LatenessOnlyForTheShownPage(t *testing.T) {
-	ix := reportFixtureIndex(t)
-	running, trail := runningFixtureTrip(t, ix, 1, hms(8, 1, 0))
+	ix := reportingtest.ReportFixtureIndex(t)
+	running, trail := runningFixtureTrip(t, ix, 1, reportingtest.HMS(8, 1, 0))
 	trips := make([]model.TripSummary, 0, adminPageSize+1)
 	trails := make(map[int64][]model.LocationPoint, adminPageSize+1)
 	shown := make([]int64, 0, adminPageSize)
@@ -139,8 +140,8 @@ func TestTripsPage_LatenessOnlyForTheShownPage(t *testing.T) {
 // TestTripsPage_LatenessWithoutASchedule: with no schedule there is nothing
 // to judge against, so no trail is read.
 func TestTripsPage_LatenessWithoutASchedule(t *testing.T) {
-	ix := reportFixtureIndex(t)
-	running, trail := runningFixtureTrip(t, ix, 3, hms(11, 12, 30))
+	ix := reportingtest.ReportFixtureIndex(t)
+	running, trail := runningFixtureTrip(t, ix, 3, reportingtest.HMS(11, 12, 30))
 	mux, store := newLatenessMux(t, nil, []model.TripSummary{running}, map[int64][]model.LocationPoint{running.ID: trail})
 
 	body := getAdminPage(t, mux, "/admin/trips")
@@ -152,7 +153,7 @@ func TestTripsPage_LatenessWithoutASchedule(t *testing.T) {
 // TestTripsPage_LatenessWithNoTripRunning: a page of ended trips reads no
 // trail.
 func TestTripsPage_LatenessWithNoTripRunning(t *testing.T) {
-	ix := reportFixtureIndex(t)
+	ix := reportingtest.ReportFixtureIndex(t)
 	trip, trail := fixtureTrip(t, ix, 3)
 	mux, store := newLatenessMux(t, ix, []model.TripSummary{trip}, map[int64][]model.LocationPoint{trip.ID: trail})
 
@@ -166,8 +167,8 @@ func TestTripsPage_LatenessWithNoTripRunning(t *testing.T) {
 // is shown all the same, without its lateness lines and with End trip on the
 // running trip, and the page does not say what went wrong.
 func TestTripsPage_LatenessReadFails(t *testing.T) {
-	ix := reportFixtureIndex(t)
-	running, trail := runningFixtureTrip(t, ix, 3, hms(11, 12, 30))
+	ix := reportingtest.ReportFixtureIndex(t)
+	running, trail := runningFixtureTrip(t, ix, 3, reportingtest.HMS(11, 12, 30))
 	ended, endedTrail := fixtureTrip(t, ix, 4)
 	mux, store := newLatenessMux(t, ix, []model.TripSummary{running, ended}, map[int64][]model.LocationPoint{running.ID: trail, ended.ID: endedTrail})
 	store.trailErr = errors.New("connection refused")

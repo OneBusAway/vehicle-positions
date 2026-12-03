@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -40,7 +41,7 @@ type reportRouteRow struct {
 	// whole numbers, which the row's bar is drawn from.
 	Early    int
 	Late     int
-	Split    onTimeSplit
+	Split    reporting.OnTimeSplit
 	TripsURL string
 }
 
@@ -78,17 +79,6 @@ type reportDeviation struct {
 	Signed string
 }
 
-// The measures of the Analytics page, as ?metric= names them.
-const (
-	metricOnTime   = "on_time"
-	metricTripsRun = "trips_run"
-	metricEarly    = "early"
-	metricLate     = "late"
-	metricNoReport = "no_report"
-	metricBunched  = "bunched"
-	metricLongGaps = "long_gaps"
-)
-
 // analyticsMetrics are the measures in the order of their tabs. Those of the
 // gaps between vehicles, marked Gaps, are shown only for a period with
 // headway service.
@@ -96,13 +86,13 @@ var analyticsMetrics = []struct {
 	Key, Label, Tone string
 	Gaps             bool
 }{
-	{metricOnTime, "On time", "ok", false},
-	{metricTripsRun, "Trips run", "", false},
-	{metricEarly, "Early", "early", false},
-	{metricLate, "Late", "late", false},
-	{metricNoReport, "Stops with no report", "", false},
-	{metricBunched, "Bunched", "early", true},
-	{metricLongGaps, "Long gaps", "late", true},
+	{reporting.MetricOnTime, "On time", "ok", false},
+	{reporting.MetricTripsRun, "Trips run", "", false},
+	{reporting.MetricEarly, "Early", "early", false},
+	{reporting.MetricLate, "Late", "late", false},
+	{reporting.MetricNoReport, "Stops with no report", "", false},
+	{reporting.MetricBunched, "Bunched", "early", true},
+	{reporting.MetricLongGaps, "Long gaps", "late", true},
 }
 
 // gapMetric reports whether metric is one of the gaps between vehicles.
@@ -139,7 +129,7 @@ func parseAnalyticsQuery(q url.Values) analyticsQuery {
 		Date:    q.Get("date"),
 		RouteID: q.Get("route_id"),
 		Days:    analyticsPeriods[0],
-		Metric:  metricOnTime,
+		Metric:  reporting.MetricOnTime,
 		Compare: q.Get("compare") != "off",
 	}
 	// Any other days is the period the page opens on, as an unknown metric
@@ -176,7 +166,7 @@ func (q analyticsQuery) URL() string {
 		if d := q.daysParam(); d != "" {
 			v.Set("days", d)
 		}
-		if q.Metric != metricOnTime {
+		if q.Metric != reporting.MetricOnTime {
 			v.Set("metric", q.Metric)
 		}
 		if !q.Compare {
@@ -241,7 +231,7 @@ type analyticsTrendRow struct {
 // analyticsTiles are the four tiles of a single day, and two more for its
 // gaps between vehicles.
 type analyticsTiles struct {
-	Split     onTimeSplit
+	Split     reporting.OnTimeSplit
 	Ran       int
 	Scheduled int
 	NotRun    int
@@ -262,134 +252,45 @@ type gapTiles struct {
 	LongNote    string
 }
 
-// reportCounts are the counts the page takes its shares from: a route's, a
-// day's, an hour's or a whole period's.
-type reportCounts struct {
-	Scheduled int
-	Run       int
-	OnTime    int
-	Early     int
-	Late      int
-	Unknown   int
-	// Gaps is the gaps between vehicles on headway trips.
-	Gaps gapCounts
-}
-
-func (c *reportCounts) add(o reportCounts) {
-	c.Scheduled += o.Scheduled
-	c.Run += o.Run
-	c.OnTime += o.OnTime
-	c.Early += o.Early
-	c.Late += o.Late
-	c.Unknown += o.Unknown
-	c.Gaps.addCounts(o.Gaps)
-}
-
-// addCounts adds o's gaps to c's.
-func (c *gapCounts) addCounts(o gapCounts) {
-	c.Gaps += o.Gaps
-	c.Bunched += o.Bunched
-	c.LongGaps += o.LongGaps
-	c.Unknown += o.Unknown
-	c.SumGapS += o.SumGapS
-	c.SumGapSq += o.SumGapSq
-	c.SumScheduledS += o.SumScheduledS
-	c.SumScheduledSq += o.SumScheduledSq
-}
-
-// judged is the stops known to be on time, early or late.
-func (c reportCounts) judged() int { return c.OnTime + c.Early + c.Late }
-
-// measure is one of the page's measures as a percentage, nil when there is
-// nothing to take it of.
-func (c reportCounts) measure(metric string) *float64 {
-	switch metric {
-	case metricTripsRun:
-		return share(c.Run, c.Scheduled)
-	case metricEarly:
-		return share(c.Early, c.judged())
-	case metricLate:
-		return share(c.Late, c.judged())
-	case metricNoReport:
-		return share(c.Unknown, c.judged()+c.Unknown)
-	case metricBunched:
-		return share(c.Gaps.Bunched, c.Gaps.Gaps)
-	case metricLongGaps:
-		return share(c.Gaps.LongGaps, c.Gaps.Gaps)
-	}
-	return share(c.OnTime, c.judged())
-}
-
-func share(n, of int) *float64 {
-	if of == 0 {
-		return nil
-	}
-	p := float64(n) * 100 / float64(of)
-	return &p
-}
-
 // routeCounts is a route's counts on its day, with the gaps between vehicles
 // in each of its directions.
-func routeCounts(r routeReport) reportCounts {
-	c := reportCounts{
+func routeCounts(r reporting.RouteReport) reporting.ReportCounts {
+	c := reporting.ReportCounts{
 		Scheduled: r.TripsScheduled, Run: r.TripsRun,
 		OnTime: r.StopsOnTime, Early: r.StopsEarly, Late: r.StopsLate, Unknown: r.StopsUnknown,
 	}
 	for _, d := range r.Gaps {
-		for _, h := range d.hours {
-			c.Gaps.addCounts(h.gapCounts)
+		for _, h := range d.Hours {
+			c.Gaps.AddCounts(h.GapCounts)
 		}
 	}
 	return c
 }
 
 // dayCounts adds up a day's routes.
-func dayCounts(rep *serviceReport) reportCounts {
-	var c reportCounts
+func dayCounts(rep *reporting.ServiceReport) reporting.ReportCounts {
+	var c reporting.ReportCounts
 	for _, route := range rep.Routes {
-		c.add(routeCounts(route))
+		c.Add(routeCounts(route))
 	}
 	return c
 }
 
-// onTimeSplit is how stops stood against the timetable, as whole percentages
-// of the stops judged. Known is false when none was judged, and the shares
-// then say nothing.
-type onTimeSplit struct {
-	Known   bool
-	Percent int
-	Early   int
-	Late    int
-}
-
-// newOnTimeSplit rounds each share on its own, so each is the number the
-// page shows for it elsewhere; the three can add up to 99 or 101.
-func newOnTimeSplit(onTime, early, late int) onTimeSplit {
-	judged := onTime + early + late
-	if judged == 0 {
-		return onTimeSplit{}
-	}
-	whole := func(n int) int { return int(math.Round(float64(n) * 100 / float64(judged))) }
-	return onTimeSplit{Known: true, Percent: whole(onTime), Early: whole(early), Late: whole(late)}
-}
-
-func (c reportCounts) split() onTimeSplit { return newOnTimeSplit(c.OnTime, c.Early, c.Late) }
-
 // analyticsTotals adds up each of the days that end on last, oldest first.
 // The days the reporter keeps totals for are read in one go; the others,
 // yesterday and today and any day not kept yet, are worked out.
-func analyticsTotals(ctx context.Context, reports *serviceReporter, recent *overviewReports, ix *rider.Index, today, last time.Time, days int) ([]dayTotals, error) {
+func analyticsTotals(ctx context.Context, reports *serviceReporter, recent *overviewReports, ix *rider.Index, today, last time.Time, days int) ([]reporting.DayTotals, error) {
 	first := last.AddDate(0, 0, 1-days)
 	stored, err := reports.storedDays(ctx, first, last)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]dayTotals, days)
+	out := make([]reporting.DayTotals, days)
 	var missing []time.Time
 	var at []int
 	for i := range out {
 		day := first.AddDate(0, 0, i)
-		if totals, ok := stored[day.Format(reportDateLayout)]; ok {
+		if totals, ok := stored[day.Format(reporting.ReportDateLayout)]; ok {
 			out[i] = totals
 			continue
 		}
@@ -401,7 +302,7 @@ func analyticsTotals(ctx context.Context, reports *serviceReporter, recent *over
 		return nil, err
 	}
 	for j, rep := range reps {
-		out[at[j]] = newDayTotals(rep, reports.settings)
+		out[at[j]] = reporting.NewDayTotals(rep, reports.settings)
 	}
 	return out, nil
 }
@@ -413,8 +314,8 @@ func analyticsTotals(ctx context.Context, reports *serviceReporter, recent *over
 // day that fails, or the request ending, stops the days not started yet and
 // gives up those under way, whose reads stop unless another request waits for
 // them.
-func analyticsDays(ctx context.Context, reports *serviceReporter, recent *overviewReports, ix *rider.Index, today time.Time, days []time.Time) ([]*serviceReport, error) {
-	out := make([]*serviceReport, len(days))
+func analyticsDays(ctx context.Context, reports *serviceReporter, recent *overviewReports, ix *rider.Index, today time.Time, days []time.Time) ([]*reporting.ServiceReport, error) {
+	out := make([]*reporting.ServiceReport, len(days))
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(reportReadsAtOnce)
 	for i, day := range days {
@@ -474,8 +375,8 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 
 	// A route's trips are listed from the day's report; everything else adds
 	// up the days' totals.
-	var rep *serviceReport
-	var days, before []dayTotals
+	var rep *reporting.ServiceReport
+	var days, before []reporting.DayTotals
 	if query.RouteID != "" {
 		rep, err = recent.report(ctx, reports, ix, today, day)
 	} else {
@@ -494,17 +395,17 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 	// them is on time, as an unknown one is.
 	directions := gapTotals(days)
 	if len(directions) == 0 && gapMetric(query.Metric) {
-		query.Metric = metricOnTime
-		data["Metric"] = metricOnTime
+		query.Metric = reporting.MetricOnTime
+		data["Metric"] = reporting.MetricOnTime
 	}
 
-	date := day.Format(reportDateLayout)
+	date := day.Format(reporting.ReportDateLayout)
 	query.Date = date
 	settings := reports.settings
 	data["Date"] = date
-	data["OnTimeEarly"] = humanizeDuration(settings.onTimeEarly)
-	data["OnTimeLate"] = humanizeDuration(settings.onTimeLate)
-	data["FixWindow"] = humanizeDuration(reportFixWindow)
+	data["OnTimeEarly"] = humanizeDuration(settings.OnTimeEarly)
+	data["OnTimeLate"] = humanizeDuration(settings.OnTimeLate)
+	data["FixWindow"] = humanizeDuration(reporting.ReportFixWindow)
 
 	oneDay := query
 	oneDay.RouteID, oneDay.Days = "", 1
@@ -517,12 +418,12 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 	data["Range"] = periods
 	data["AllRoutesURL"] = oneDay.URL()
 	earlier := query
-	earlier.Date = day.AddDate(0, 0, -query.Days).Format(reportDateLayout)
+	earlier.Date = day.AddDate(0, 0, -query.Days).Format(reporting.ReportDateLayout)
 	data["PrevURL"] = earlier.URL()
 	// Nothing has run after today, so the page does not step past it.
 	if day.Before(today) {
 		later := query
-		later.Date = minTime(day.AddDate(0, 0, query.Days), today).Format(reportDateLayout)
+		later.Date = minTime(day.AddDate(0, 0, query.Days), today).Format(reporting.ReportDateLayout)
 		data["NextURL"] = later.URL()
 	}
 	switch {
@@ -563,9 +464,9 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 			if len(route.Gaps) > 0 {
 				data["RouteRuns"] = &reportRouteRuns{
 					Directions:      newReportRunDirections(rep, route, day),
-					BunchedBelow:    percentOf(bunchedBelow),
-					LongAbove:       percentOf(longGapAbove),
-					FrequentSpacing: humanizeDuration(frequentSpacing),
+					BunchedBelow:    percentOf(reporting.BunchedBelow),
+					LongAbove:       percentOf(reporting.LongGapAbove),
+					FrequentSpacing: humanizeDuration(reporting.FrequentSpacing),
 				}
 			}
 			return data, http.StatusOK, nil
@@ -580,7 +481,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 	rows := make([]reportRouteRow, 0, len(routes))
 	var gapRows []reportGapRow
 	for _, r := range routes {
-		row := newReportRouteRow(ix, date, r.ID, r.ShortName, r.LongName, r.reportCounts)
+		row := newReportRouteRow(ix, date, r.ID, r.ShortName, r.LongName, r.ReportCounts)
 		rows = append(rows, row)
 		for _, d := range directions[r.ID] {
 			gapRows = append(gapRows, newReportGapRow(row, d))
@@ -590,7 +491,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 	data["Headline"] = analyticsHeadline(total, when, isToday)
 
 	var sentences []string
-	var totalBefore *reportCounts
+	var totalBefore *reporting.ReportCounts
 	if len(before) > 0 {
 		_, was := routeTotals(before)
 		totalBefore = &was
@@ -602,7 +503,7 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 		sentences = append(sentences, s)
 	}
 	// Under a headline of gaps, which a period with no stop judged has.
-	if !total.split().Known {
+	if !total.Split().Known {
 		if s := mostBunchedSentence(routes, total); s != "" {
 			sentences = append(sentences, s)
 		}
@@ -615,12 +516,12 @@ func reportsPageView(ctx context.Context, reports *serviceReporter, recent *over
 		data["Metrics"] = newAnalyticsMetrics(query, total, totalBefore, headway)
 		data["Trend"] = newAnalyticsTrend(query, days, before)
 	}
-	if total.judged() > 0 {
+	if total.Judged() > 0 {
 		data["Hours"] = newHourChart(hoursOfDay(days), tripHours)
 	}
 	buckets, leftOut := deviationBuckets(days, settings)
 	if buckets != nil {
-		data["Histogram"] = newHistChart(buckets, settings.onTimeEarly, settings.onTimeLate)
+		data["Histogram"] = newHistChart(buckets, settings.OnTimeEarly, settings.OnTimeLate)
 	}
 	data["HistogramLeftOut"] = leftOut
 	if headway {
@@ -665,8 +566,8 @@ func periodPhrase(day, today time.Time, days int) string {
 // analyticsHeadline is the page's one sentence: the on-time share of the
 // stops judged; with none judged, the shares of the gaps between vehicles
 // bunched and long, a period run only by headway; or why there is neither.
-func analyticsHeadline(total reportCounts, when string, isToday bool) string {
-	split := total.split()
+func analyticsHeadline(total reporting.ReportCounts, when string, isToday bool) string {
+	split := total.Split()
 	bunched, long := wholeShare(total.Gaps.Bunched, total.Gaps.Gaps), wholeShare(total.Gaps.LongGaps, total.Gaps.Gaps)
 	switch {
 	case split.Known && isToday:
@@ -693,8 +594,8 @@ func analyticsHeadline(total reportCounts, when string, isToday bool) string {
 
 // comparedSentence sets a period's on-time share against the period
 // before's; "" when either has none.
-func comparedSentence(total, before reportCounts, days int) string {
-	now, was := total.split(), before.split()
+func comparedSentence(total, before reporting.ReportCounts, days int) string {
+	now, was := total.Split(), before.Split()
 	if !now.Known || !was.Known {
 		return ""
 	}
@@ -709,9 +610,9 @@ func comparedSentence(total, before reportCounts, days int) string {
 
 // routeDaySentences are a route's day in words: its on-time share, when a
 // stop was judged, and how many of its trips ran.
-func routeDaySentences(c reportCounts, isToday bool) []string {
+func routeDaySentences(c reporting.ReportCounts, isToday bool) []string {
 	var out []string
-	if split := c.split(); split.Known {
+	if split := c.Split(); split.Known {
 		out = append(out, fmt.Sprintf("%d%% of stops were on time.", split.Percent))
 	}
 	trips := "scheduled trips"
@@ -733,34 +634,13 @@ type routeTotal struct {
 	ID        string
 	ShortName string
 	LongName  string
-	reportCounts
-}
-
-// allCounts is the route's counts as counts adds them up from its hours,
-// with the gaps between vehicles in each of its directions.
-func (r routeDayTotals) allCounts() reportCounts {
-	c := r.counts()
-	for _, d := range r.Gaps {
-		for _, h := range d.Hours {
-			c.Gaps.addCounts(h.gapCounts)
-		}
-	}
-	return c
-}
-
-// allCounts adds up the day's routes with their gaps between vehicles.
-func (d dayTotals) allCounts() reportCounts {
-	var c reportCounts
-	for _, r := range d.Routes {
-		c.add(r.allCounts())
-	}
-	return c
+	reporting.ReportCounts
 }
 
 // routeTotals adds each route up over days, and all of them together. The
 // routes are in the newest day's order, then those only older days have.
-func routeTotals(days []dayTotals) ([]routeTotal, reportCounts) {
-	var total reportCounts
+func routeTotals(days []reporting.DayTotals) ([]routeTotal, reporting.ReportCounts) {
+	var total reporting.ReportCounts
 	at := make(map[string]int)
 	routes := make([]routeTotal, 0)
 	for i := len(days) - 1; i >= 0; i-- {
@@ -771,9 +651,9 @@ func routeTotals(days []dayTotals) ([]routeTotal, reportCounts) {
 				at[route.RouteID] = n
 				routes = append(routes, routeTotal{ID: route.RouteID, ShortName: route.ShortName, LongName: route.LongName})
 			}
-			c := route.allCounts()
-			routes[n].add(c)
-			total.add(c)
+			c := route.AllCounts()
+			routes[n].Add(c)
+			total.Add(c)
 		}
 	}
 	return routes, total
@@ -792,20 +672,20 @@ func routeTitle(id, shortName, longName string) string {
 // most of its misses were and, when over half of them were on trips that
 // left within two hours of each other, when. It is "" unless two routes
 // have a share and they differ.
-func worstRouteSentence(days []dayTotals, routes []routeTotal, total reportCounts) string {
+func worstRouteSentence(days []reporting.DayTotals, routes []routeTotal, total reporting.ReportCounts) string {
 	var worst *routeTotal
 	judged := 0
 	for i := range routes {
 		r := &routes[i]
-		if r.judged() == 0 {
+		if r.Judged() == 0 {
 			continue
 		}
 		judged++
-		if worst == nil || *r.measure(metricOnTime) < *worst.measure(metricOnTime) {
+		if worst == nil || *r.Measure(reporting.MetricOnTime) < *worst.Measure(reporting.MetricOnTime) {
 			worst = r
 		}
 	}
-	if judged < 2 || *worst.measure(metricOnTime) >= *total.measure(metricOnTime) {
+	if judged < 2 || *worst.Measure(reporting.MetricOnTime) >= *total.Measure(reporting.MetricOnTime) {
 		return ""
 	}
 
@@ -814,7 +694,7 @@ func worstRouteSentence(days []dayTotals, routes []routeTotal, total reportCount
 		kind, missed = "early", worst.Early
 	}
 	sentence := fmt.Sprintf("%s is the route pulling it down: %d%% of its stops were %s",
-		routeTitle(worst.ID, worst.ShortName, worst.LongName), int(math.Round(float64(missed)*100/float64(worst.judged()))), kind)
+		routeTitle(worst.ID, worst.ShortName, worst.LongName), int(math.Round(float64(missed)*100/float64(worst.Judged()))), kind)
 
 	byHour := make(map[int]int)
 	for _, d := range days {
@@ -849,11 +729,11 @@ func worstRouteSentence(days []dayTotals, routes []routeTotal, total reportCount
 // often bunched, the first in the newest day's order of those as often. It
 // is "" unless its share, in the whole percent the page shows, is over the
 // headline's, which a route alone never is.
-func mostBunchedSentence(routes []routeTotal, total reportCounts) string {
+func mostBunchedSentence(routes []routeTotal, total reporting.ReportCounts) string {
 	var most *routeTotal
 	for i := range routes {
 		r := &routes[i]
-		if r.Gaps.Gaps > 0 && (most == nil || *r.measure(metricBunched) > *most.measure(metricBunched)) {
+		if r.Gaps.Gaps > 0 && (most == nil || *r.Measure(reporting.MetricBunched) > *most.Measure(reporting.MetricBunched)) {
 			most = r
 		}
 	}
@@ -875,19 +755,19 @@ type directionTotal struct {
 	// tells the directions apart.
 	DirectionID *int
 	Headsign    string
-	gapCounts
+	reporting.GapCounts
 }
 
 // gapTotals adds up each direction of each route's headway service over
 // days, by route id, in the order the day's report lists them: by
 // direction_id, then by headsign for a feed with none. A direction is named
 // by the newest day's headsign. It is empty when no day has headway service.
-func gapTotals(days []dayTotals) map[string][]directionTotal {
+func gapTotals(days []reporting.DayTotals) map[string][]directionTotal {
 	type key struct {
 		id       int
 		headsign string
 	}
-	keyOf := func(d directionGapTotals) key {
+	keyOf := func(d reporting.DirectionGapTotals) key {
 		if d.DirectionID != nil {
 			return key{id: *d.DirectionID}
 		}
@@ -906,7 +786,7 @@ func gapTotals(days []dayTotals) map[string][]directionTotal {
 					byKey[route.RouteID][keyOf(d)] = t
 				}
 				for _, h := range d.Hours {
-					t.addCounts(h.gapCounts)
+					t.AddCounts(h.GapCounts)
 				}
 			}
 		}
@@ -946,9 +826,9 @@ func newReportGapRow(route reportRouteRow, d directionTotal) reportGapRow {
 		Route:     route,
 		Judged:    d.Gaps,
 		Unknown:   d.Unknown,
-		Bunched:   formatPercent(share(d.Bunched, d.Gaps)),
-		LongGaps:  formatPercent(share(d.LongGaps, d.Gaps)),
-		ExtraWait: formatExtraWait(d.extraWait()),
+		Bunched:   formatPercent(reporting.Share(d.Bunched, d.Gaps)),
+		LongGaps:  formatPercent(reporting.Share(d.LongGaps, d.Gaps)),
+		ExtraWait: formatExtraWait(d.ExtraWait()),
 	}
 	switch {
 	case d.Headsign != "":
@@ -986,8 +866,8 @@ type analyticsGaps struct {
 	Ratios       *ratioChartView
 }
 
-func newAnalyticsGaps(rows []reportGapRow, days []dayTotals, total gapCounts) *analyticsGaps {
-	gaps := &analyticsGaps{Rows: rows, BunchedBelow: percentOf(bunchedBelow), LongAbove: percentOf(longGapAbove)}
+func newAnalyticsGaps(rows []reportGapRow, days []reporting.DayTotals, total reporting.GapCounts) *analyticsGaps {
+	gaps := &analyticsGaps{Rows: rows, BunchedBelow: percentOf(reporting.BunchedBelow), LongAbove: percentOf(reporting.LongGapAbove)}
 	if total.Gaps > 0 {
 		hours := newHourChart(gapHoursOfDay(days), gapHours)
 		ratios := newRatioChart(gapRatios(days))
@@ -997,14 +877,14 @@ func newAnalyticsGaps(rows []reportGapRow, days []dayTotals, total gapCounts) *a
 }
 
 // gapRatios adds up the gaps judged on days by the tenth of their scheduled
-// gap each was in, from under 10% to gapRatioTop, 300% and over. A tenth
-// outside those, which no kept day of this version has, is left out rather
-// than drawn off the chart.
-func gapRatios(days []dayTotals) []int {
-	tenths := make([]int, gapRatioTop+1)
+// gap each was in, from under 10% to reporting.GapRatioTop, 300% and over. A
+// tenth outside those, which no kept day of this version has, is left out
+// rather than drawn off the chart.
+func gapRatios(days []reporting.DayTotals) []int {
+	tenths := make([]int, reporting.GapRatioTop+1)
 	for _, d := range days {
 		for _, r := range d.GapRatios {
-			if r.Tenth >= 0 && r.Tenth <= gapRatioTop {
+			if r.Tenth >= 0 && r.Tenth <= reporting.GapRatioTop {
 				tenths[r.Tenth] += r.Gaps
 			}
 		}
@@ -1012,20 +892,10 @@ func gapRatios(days []dayTotals) []int {
 	return tenths
 }
 
-// serviceHour is the hour of rep's service day that t falls in, on the
-// agency's clock: 24 and up after midnight, so the last trips of a day sort
-// after its evening.
-func serviceHour(rep *serviceReport, t time.Time) int {
-	day, _ := time.Parse(reportDateLayout, rep.Date)
-	local := t.In(rep.location)
-	y, m, d := local.Date()
-	return local.Hour() + 24*int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Sub(day).Hours()/24)
-}
-
 // hoursOfDay groups the trips of days by the hour they were scheduled to
 // leave in, from the first hour with a trip to the last with none left out,
 // and splits their stops judged: late, early and on time.
-func hoursOfDay(days []dayTotals) []hourSplit {
+func hoursOfDay(days []reporting.DayTotals) []hourSplit {
 	byHour := make(map[int]hourSplit)
 	for _, d := range days {
 		for _, route := range d.Routes {
@@ -1046,7 +916,7 @@ func hoursOfDay(days []dayTotals) []hourSplit {
 // their later vehicle left in, from the first hour with a gap, judged or
 // not, to the last with none left out, and splits them: long, bunched and
 // neither.
-func gapHoursOfDay(days []dayTotals) []hourSplit {
+func gapHoursOfDay(days []reporting.DayTotals) []hourSplit {
 	byHour := make(map[int]hourSplit)
 	for _, d := range days {
 		for _, route := range d.Routes {
@@ -1086,9 +956,9 @@ func everyHour(byHour map[int]hourSplit) []hourSplit {
 // on-time window to eight after it. It also returns how many trips that ran
 // had no report at the last stop and are in no bucket. The buckets are nil
 // when no trip is in one.
-func deviationBuckets(days []dayTotals, s reportSettings) ([]deviationBucket, int) {
-	first := -int(math.Ceil(s.onTimeEarly.Minutes())) - 3
-	last := int(math.Ceil(s.onTimeLate.Minutes())) + 7
+func deviationBuckets(days []reporting.DayTotals, s reporting.ReportSettings) ([]deviationBucket, int) {
+	first := -int(math.Ceil(s.OnTimeEarly.Minutes())) - 3
+	last := int(math.Ceil(s.OnTimeLate.Minutes())) + 7
 	buckets := make([]deviationBucket, last-first+1)
 	for i := range buckets {
 		buckets[i].Minute = first + i
@@ -1112,9 +982,9 @@ func deviationBuckets(days []dayTotals, s reportSettings) ([]deviationBucket, in
 
 // newAnalyticsTiles is a day's tiles, with those of its gaps between
 // vehicles when it has headway service.
-func newAnalyticsTiles(c reportCounts, headway bool) analyticsTiles {
+func newAnalyticsTiles(c reporting.ReportCounts, headway bool) analyticsTiles {
 	tiles := analyticsTiles{
-		Split:     c.split(),
+		Split:     c.Split(),
 		Ran:       c.Run,
 		Scheduled: c.Scheduled,
 		NotRun:    c.Scheduled - c.Run,
@@ -1126,8 +996,8 @@ func newAnalyticsTiles(c reportCounts, headway bool) analyticsTiles {
 			Known:       c.Gaps.Gaps > 0,
 			Bunched:     wholeShare(c.Gaps.Bunched, c.Gaps.Gaps),
 			Long:        wholeShare(c.Gaps.LongGaps, c.Gaps.Gaps),
-			BunchedNote: countOf(c.Gaps.Bunched, "gap", "gaps") + " under " + percentOf(bunchedBelow) + " of the scheduled gap",
-			LongNote:    countOf(c.Gaps.LongGaps, "gap", "gaps") + " over " + percentOf(longGapAbove) + " of the scheduled gap",
+			BunchedNote: countOf(c.Gaps.Bunched, "gap", "gaps") + " under " + percentOf(reporting.BunchedBelow) + " of the scheduled gap",
+			LongNote:    countOf(c.Gaps.LongGaps, "gap", "gaps") + " over " + percentOf(reporting.LongGapAbove) + " of the scheduled gap",
 		}
 	}
 	return tiles
@@ -1135,7 +1005,7 @@ func newAnalyticsTiles(c reportCounts, headway bool) analyticsTiles {
 
 // wholeShare is n as a whole percentage of of, 0 when of is.
 func wholeShare(n, of int) int {
-	if p := share(n, of); p != nil {
+	if p := reporting.Share(n, of); p != nil {
 		return int(math.Round(*p))
 	}
 	return 0
@@ -1150,16 +1020,16 @@ func percentOf(f float64) string {
 // between vehicles for a period with headway service. A tab's note is how
 // the measure moved against the period before, in points, when there is one
 // to set it against, and otherwise the counts it is a share of.
-func newAnalyticsMetrics(query analyticsQuery, total reportCounts, before *reportCounts, headway bool) []analyticsMetric {
+func newAnalyticsMetrics(query analyticsQuery, total reporting.ReportCounts, before *reporting.ReportCounts, headway bool) []analyticsMetric {
 	stops := func(n int) string { return countOf(n, "stop", "stops") }
 	counts := map[string]string{
-		metricOnTime:   fmt.Sprintf("%d of %s", total.OnTime, stops(total.judged())),
-		metricTripsRun: fmt.Sprintf("%d of %d a day", int(math.Round(float64(total.Run)/float64(query.Days))), int(math.Round(float64(total.Scheduled)/float64(query.Days)))),
-		metricEarly:    stops(total.Early),
-		metricLate:     stops(total.Late),
-		metricNoReport: fmt.Sprintf("%d of %s", total.Unknown, stops(total.judged()+total.Unknown)),
-		metricBunched:  fmt.Sprintf("%d of %s", total.Gaps.Bunched, countOf(total.Gaps.Gaps, "gap", "gaps")),
-		metricLongGaps: fmt.Sprintf("%d of %s", total.Gaps.LongGaps, countOf(total.Gaps.Gaps, "gap", "gaps")),
+		reporting.MetricOnTime:   fmt.Sprintf("%d of %s", total.OnTime, stops(total.Judged())),
+		reporting.MetricTripsRun: fmt.Sprintf("%d of %d a day", int(math.Round(float64(total.Run)/float64(query.Days))), int(math.Round(float64(total.Scheduled)/float64(query.Days)))),
+		reporting.MetricEarly:    stops(total.Early),
+		reporting.MetricLate:     stops(total.Late),
+		reporting.MetricNoReport: fmt.Sprintf("%d of %s", total.Unknown, stops(total.Judged()+total.Unknown)),
+		reporting.MetricBunched:  fmt.Sprintf("%d of %s", total.Gaps.Bunched, countOf(total.Gaps.Gaps, "gap", "gaps")),
+		reporting.MetricLongGaps: fmt.Sprintf("%d of %s", total.Gaps.LongGaps, countOf(total.Gaps.Gaps, "gap", "gaps")),
 	}
 	out := make([]analyticsMetric, 0, len(analyticsMetrics))
 	for _, m := range analyticsMetrics {
@@ -1174,12 +1044,12 @@ func newAnalyticsMetrics(query analyticsQuery, total reportCounts, before *repor
 		if m.Tone == "early" || m.Tone == "late" {
 			metric.Tone = m.Tone
 		}
-		now := total.measure(m.Key)
+		now := total.Measure(m.Key)
 		if now != nil {
 			metric.Value = percentTip(now)
 		}
-		if before != nil && m.Key != metricTripsRun {
-			if was := before.measure(m.Key); now != nil && was != nil {
+		if before != nil && m.Key != reporting.MetricTripsRun {
+			if was := before.Measure(m.Key); now != nil && was != nil {
 				switch diff := int(math.Round(*now)) - int(math.Round(*was)); {
 				case diff > 0:
 					metric.Note = countOf(diff, "point", "points") + " up"
@@ -1197,21 +1067,21 @@ func newAnalyticsMetrics(query analyticsQuery, total reportCounts, before *repor
 
 // newAnalyticsTrend is the chosen measure day by day, over the same days of
 // the period before when there is one.
-func newAnalyticsTrend(query analyticsQuery, days, before []dayTotals) analyticsTrend {
+func newAnalyticsTrend(query analyticsQuery, days, before []reporting.DayTotals) analyticsTrend {
 	trend := analyticsTrend{Rows: make([]analyticsTrendRow, 0, len(days))}
 	for _, m := range analyticsMetrics {
 		if m.Key == query.Metric {
 			trend.Label, trend.Tone = m.Label, m.Tone
 		}
 	}
-	date := func(d dayTotals, layout string) string {
-		day, _ := time.Parse(reportDateLayout, d.Date)
+	date := func(d reporting.DayTotals, layout string) string {
+		day, _ := time.Parse(reporting.ReportDateLayout, d.Date)
 		return day.Format(layout)
 	}
-	measures := func(days []dayTotals) []*float64 {
+	measures := func(days []reporting.DayTotals) []*float64 {
 		out := make([]*float64, 0, len(days))
 		for _, d := range days {
-			out = append(out, d.allCounts().measure(query.Metric))
+			out = append(out, d.AllCounts().Measure(query.Metric))
 		}
 		return out
 	}
@@ -1240,7 +1110,7 @@ func newAnalyticsTrend(query analyticsQuery, days, before []dayTotals) analytics
 		}
 	}
 	o := lineChartOptions{Name: fmt.Sprintf("%s by day, %s", trend.Label, trend.Period), Min: 0, Max: max(10, int(math.Ceil(high/10))*10)}
-	if query.Metric == metricOnTime || query.Metric == metricTripsRun {
+	if query.Metric == reporting.MetricOnTime || query.Metric == reporting.MetricTripsRun {
 		o.Min, o.Max = max(0, min(60, int(math.Floor((low-5)/20))*20)), 100
 	}
 	trend.Chart = newLineChart(labels, series, prev, o)
@@ -1268,7 +1138,7 @@ func (ui *adminUI) reportsPage(w http.ResponseWriter, r *http.Request) {
 	ui.renderAdmin(w, r, status, "reports.html", data)
 }
 
-func newReportRouteRow(ix *rider.Index, date, routeID, shortName, longName string, c reportCounts) reportRouteRow {
+func newReportRouteRow(ix *rider.Index, date, routeID, shortName, longName string, c reporting.ReportCounts) reportRouteRow {
 	badge := routeBadge(ix, routeID)
 	// A route the schedule no longer has keeps the short name the report
 	// gave it.
@@ -1281,27 +1151,27 @@ func newReportRouteRow(ix *rider.Index, date, routeID, shortName, longName strin
 		Badge:      badge,
 		Scheduled:  c.Scheduled,
 		Ran:        c.Run,
-		OnTime:     formatPercent(c.measure(metricOnTime)),
-		EarlyShare: formatPercent(c.measure(metricEarly)),
-		LateShare:  formatPercent(c.measure(metricLate)),
-		Unknown:    formatPercent(c.measure(metricNoReport)),
+		OnTime:     formatPercent(c.Measure(reporting.MetricOnTime)),
+		EarlyShare: formatPercent(c.Measure(reporting.MetricEarly)),
+		LateShare:  formatPercent(c.Measure(reporting.MetricLate)),
+		Unknown:    formatPercent(c.Measure(reporting.MetricNoReport)),
 		Early:      c.Early,
 		Late:       c.Late,
-		Split:      c.split(),
+		Split:      c.Split(),
 		TripsURL:   reportsPageURL(date, routeID),
 	}
 }
 
-func newReportTripRow(rep *serviceReport, trip tripReport, day time.Time) reportTripRow {
-	settings := reportSettings{
-		onTimeEarly: time.Duration(rep.OnTimeEarlyS) * time.Second,
-		onTimeLate:  time.Duration(rep.OnTimeLateS) * time.Second,
+func newReportTripRow(rep *reporting.ServiceReport, trip reporting.TripReport, day time.Time) reportTripRow {
+	settings := reporting.ReportSettings{
+		OnTimeEarly: time.Duration(rep.OnTimeEarlyS) * time.Second,
+		OnTimeLate:  time.Duration(rep.OnTimeLateS) * time.Second,
 	}
 	row := reportTripRow{
 		GtfsTripID: trip.GtfsTripID,
 		Headsign:   trip.Headsign,
-		Scheduled: formatScheduledTime(trip.ScheduledDeparture, rep.location, day) + " to " +
-			formatScheduledTime(trip.ScheduledArrival, rep.location, day),
+		Scheduled: formatScheduledTime(trip.ScheduledDeparture, rep.Location, day) + " to " +
+			formatScheduledTime(trip.ScheduledArrival, rep.Location, day),
 		Runs:     make([]reportRunRow, 0, len(trip.Runs)),
 		OnTime:   formatPercent(trip.OnTimePercent),
 		NoReport: trip.StopsUnknown,
@@ -1388,30 +1258,30 @@ type reportRunGap struct {
 // routeRun is a driver trip that ran one of a route's trips.
 type routeRun struct {
 	gtfsTripID string
-	tripRun
+	reporting.TripRun
 }
 
 // newReportRunDirections is a card for each direction of route's frequent
 // service on its day, the last marked.
-func newReportRunDirections(rep *serviceReport, route routeReport, day time.Time) []reportRunDirection {
-	trips := make(map[string]tripReport, len(route.Trips))
+func newReportRunDirections(rep *reporting.ServiceReport, route reporting.RouteReport, day time.Time) []reportRunDirection {
+	trips := make(map[string]reporting.TripReport, len(route.Trips))
 	runs := make(map[int64]routeRun)
 	for _, trip := range route.Trips {
 		trips[trip.GtfsTripID] = trip
 		for _, run := range trip.Runs {
-			runs[run.ID] = routeRun{gtfsTripID: trip.GtfsTripID, tripRun: run}
+			runs[run.ID] = routeRun{gtfsTripID: trip.GtfsTripID, TripRun: run}
 		}
 	}
 	out := make([]reportRunDirection, 0, len(route.Gaps))
 	for _, d := range route.Gaps {
-		dir := reportRunDirection{Title: runsTitle(d), Runs: make([]reportRunGapRow, 0, len(d.runs))}
-		for _, id := range d.trips {
+		dir := reportRunDirection{Title: runsTitle(d), Runs: make([]reportRunGapRow, 0, len(d.Runs))}
+		for _, id := range d.Trips {
 			if f := trips[id].Frequencies; f != nil {
-				scheduled, count := frequencyWords(f, rep.location, day)
+				scheduled, count := frequencyWords(f, rep.Location, day)
 				dir.Schedules = append(dir.Schedules, reportHeadwayTrip{GtfsTripID: id, Scheduled: scheduled, RunCount: count})
 			}
 		}
-		for _, r := range d.runs {
+		for _, r := range d.Runs {
 			dir.Runs = append(dir.Runs, newReportRunGapRow(rep, r, runs, day))
 		}
 		out = append(out, dir)
@@ -1423,7 +1293,7 @@ func newReportRunDirections(rep *serviceReport, route routeReport, day time.Time
 }
 
 // runsTitle names a direction's card.
-func runsTitle(d directionGaps) string {
+func runsTitle(d reporting.DirectionGaps) string {
 	switch {
 	case d.Headsign != "":
 		return "Runs to " + d.Headsign
@@ -1435,26 +1305,26 @@ func runsTitle(d directionGaps) string {
 
 // newReportRunGapRow is run r in its direction's card, the vehicles named
 // from runs, the route's runs by id.
-func newReportRunGapRow(rep *serviceReport, r runGaps, runs map[int64]routeRun, day time.Time) reportRunGapRow {
-	run := runs[r.id]
+func newReportRunGapRow(rep *reporting.ServiceReport, r reporting.RunGaps, runs map[int64]routeRun, day time.Time) reportRunGapRow {
+	run := runs[r.ID]
 	row := reportRunGapRow{
 		GtfsTripID: run.gtfsTripID,
 		Vehicle:    cmp.Or(run.VehicleLabel, run.VehicleID),
 		Driver:     run.DriverName,
-		TrailURL:   "/admin/trips/" + strconv.FormatInt(r.id, 10),
+		TrailURL:   "/admin/trips/" + strconv.FormatInt(r.ID, 10),
 	}
 	switch {
-	case !r.served:
+	case !r.Served:
 		row.Left = "did not leave"
-	case r.left.IsZero():
+	case r.Left.IsZero():
 		row.Left, row.Gap.Text = "not known", "unknown"
 	default:
-		row.Left, row.LeftKnown = formatPassedTime(r.left, rep.location, day), true
-		row.Gap = newReportRunGap(r.gap, runs)
+		row.Left, row.LeftKnown = formatPassedTime(r.Left, rep.Location, day), true
+		row.Gap = newReportRunGap(r.Gap, runs)
 	}
-	if r.judged > 0 {
-		row.BunchedAt = fmt.Sprintf("%d of %s", r.bunched, countOf(r.judged, "stop", "stops"))
-		row.Bunched = r.bunched > 0
+	if r.Judged > 0 {
+		row.BunchedAt = fmt.Sprintf("%d of %s", r.Bunched, countOf(r.Judged, "stop", "stops"))
+		row.Bunched = r.Bunched > 0
 	}
 	return row
 }
@@ -1462,22 +1332,22 @@ func newReportRunGapRow(rep *serviceReport, r runGaps, runs map[int64]routeRun, 
 // newReportRunGap is the gap g before a run that left the first stop, nil
 // when it was the first of a stretch of service there, the run ahead named
 // from runs.
-func newReportRunGap(g *stopGap, runs map[int64]routeRun) reportRunGap {
+func newReportRunGap(g *reporting.StopGap, runs map[int64]routeRun) reportRunGap {
 	switch {
 	case g == nil:
 		return reportRunGap{Text: "no gap"}
-	case g.unknown:
+	case g.Unknown:
 		return reportRunGap{Text: "unknown"}
 	}
-	ahead := runs[g.ahead]
+	ahead := runs[g.Ahead]
 	gap := reportRunGap{
-		Text:  formatGap(g.gap) + " after " + cmp.Or(ahead.VehicleLabel, ahead.VehicleID),
-		Every: "every " + formatGap(g.scheduled),
+		Text:  formatGap(g.Gap) + " after " + cmp.Or(ahead.VehicleLabel, ahead.VehicleID),
+		Every: "every " + formatGap(g.Scheduled),
 	}
 	switch {
-	case g.bunched():
+	case g.Bunched():
 		gap.Tone = "bunched"
-	case g.long():
+	case g.Long():
 		gap.Tone = "long"
 	}
 	return gap
@@ -1501,7 +1371,7 @@ func formatGap(d time.Duration) string {
 // "every 10 min, 06:00 to 22:00", a window at a time joined by "then", and
 // how many of its runs ran, "41 of 48 runs". The headway is in formatGap's
 // words, as each run's scheduled gap in the same card is.
-func frequencyWords(f *tripFrequencies, loc *time.Location, day time.Time) (scheduled, runs string) {
+func frequencyWords(f *reporting.TripFrequencies, loc *time.Location, day time.Time) (scheduled, runs string) {
 	windows := make([]string, 0, len(f.Windows))
 	for _, w := range f.Windows {
 		from := formatScheduledTime(w.Start, loc, day)
@@ -1528,7 +1398,7 @@ func formatScheduledTime(t time.Time, loc *time.Location, day time.Time) string 
 
 // formatDeviation is a deviation in seconds, positive late, as minutes and
 // seconds early or late.
-func formatDeviation(seconds *int, s reportSettings) reportDeviation {
+func formatDeviation(seconds *int, s reporting.ReportSettings) reportDeviation {
 	if seconds == nil {
 		return reportDeviation{Text: "unknown", Tone: "unknown"}
 	}
@@ -1544,20 +1414,7 @@ func formatDeviation(seconds *int, s reportSettings) reportDeviation {
 		signed = "-" + text
 		text += " early"
 	}
-	return reportDeviation{Text: text, Tone: s.verdict(d).tone(), Signed: signed}
-}
-
-// tone names a verdict for the page to colour by.
-func (v stopVerdict) tone() string {
-	switch v {
-	case stopOnTime:
-		return "on-time"
-	case stopEarly:
-		return "early"
-	case stopLate:
-		return "late"
-	}
-	return "unknown"
+	return reportDeviation{Text: text, Tone: s.Verdict(d).Tone(), Signed: signed}
 }
 
 func formatPercent(p *float64) string {

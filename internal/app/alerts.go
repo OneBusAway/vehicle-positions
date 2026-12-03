@@ -13,6 +13,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -637,8 +638,8 @@ func (w *alertWatcher) notStarted(active, recent []model.TripSummary, now time.T
 		// or a breakdown, the one started later has the block. Compared on
 		// the start rather than relying on recent's order.
 		run, ok := latestOfBlock[key]
-		if !ok || departs(info) > departs(run.info) ||
-			(departs(info) == departs(run.info) && trip.StartTime.After(run.trip.StartTime)) {
+		if !ok || reporting.Departs(info) > reporting.Departs(run.info) ||
+			(reporting.Departs(info) == reporting.Departs(run.info) && trip.StartTime.After(run.trip.StartTime)) {
 			latestOfBlock[key] = blockRun{trip, info}
 		}
 	}
@@ -653,7 +654,7 @@ func (w *alertWatcher) notStarted(active, recent []model.TripSummary, now time.T
 		if blocks == nil {
 			blocks = tripsByBlock(ix)
 		}
-		next := nextOnBlock(ix, blocks[key.block], key.serviceDate, departs(run.info))
+		next := nextOnBlock(ix, blocks[key.block], key.serviceDate, reporting.Departs(run.info))
 		if next == nil {
 			continue
 		}
@@ -661,8 +662,8 @@ func (w *alertWatcher) notStarted(active, recent []model.TripSummary, now time.T
 		if err != nil {
 			continue
 		}
-		due := dayStart.Add(departs(next))
-		if now.Sub(due) > w.settings.notStartedAfter && now.Before(dayStart.Add(arrives(next))) {
+		due := dayStart.Add(reporting.Departs(next))
+		if now.Sub(due) > w.settings.notStartedAfter && now.Before(dayStart.Add(reporting.Arrives(next))) {
 			alert := newAlert(alertNotStarted, due, run.trip, now)
 			alert.NextTrip = &alertNextTrip{GtfsTripID: next.ID, RouteID: next.RouteID, BlockID: next.BlockID}
 			alerts = append(alerts, alert)
@@ -688,7 +689,7 @@ func tripsByBlock(ix *rider.Index) map[string][]*rider.TripInfo {
 func nextOnBlock(ix *rider.Index, block []*rider.TripInfo, serviceDate string, after time.Duration) *rider.TripInfo {
 	var next *rider.TripInfo
 	for _, trip := range block {
-		if departs(trip) > after && ix.ActiveOn(trip, serviceDate) && (next == nil || departs(trip) < departs(next)) {
+		if reporting.Departs(trip) > after && ix.ActiveOn(trip, serviceDate) && (next == nil || reporting.Departs(trip) < reporting.Departs(next)) {
 			next = trip
 		}
 	}
@@ -696,14 +697,6 @@ func nextOnBlock(ix *rider.Index, block []*rider.TripInfo, serviceDate string, a
 		return nil
 	}
 	return next
-}
-
-// departs and arrives are when a trip leaves its first stop and reaches its
-// last, from the start of its service day.
-func departs(trip *rider.TripInfo) time.Duration { return trip.StopTimes[0].Departure }
-
-func arrives(trip *rider.TripInfo) time.Duration {
-	return trip.StopTimes[len(trip.StopTimes)-1].Arrival
 }
 
 // alertFeed is the LocationStore that POST /api/v1/locations saves through, so

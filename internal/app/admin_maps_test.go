@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 )
 
 // The live map and a trip's map are set up by one script, maps.js: their
@@ -34,7 +36,7 @@ func deferredScripts(page string) []string {
 // three have to run in that order. The shell's script comes before all of
 // them, since the live map asks through it.
 func TestMaps_BothPagesRunTheSharedSetupBeforeTheirOwnScript(t *testing.T) {
-	reporter, _, ix := newFixtureReporter(t, reportFixtureNow)
+	reporter, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	tripPage := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, reporter)
 	_, shell := newShellMux(t)

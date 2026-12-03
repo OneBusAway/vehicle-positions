@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -38,7 +39,7 @@ var mapFileScripts = []string{"vendor/pmtiles/pmtiles.js", "vendor/protomaps-lea
 // each page ends with.
 func mapPages(t *testing.T, fileURL string) map[string]string {
 	t.Helper()
-	reporter, _, ix := newFixtureReporter(t, reportFixtureNow)
+	reporter, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	ui := newTestAdminUI(t)
 	ui.tripTrails = &fakeTripTrailStore{trip: &trip, points: points}

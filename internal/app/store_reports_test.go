@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -80,7 +82,7 @@ func TestStore_ListTripsStartedBetween(t *testing.T) {
 func clearKeptReportDay(t *testing.T, store *Store) {
 	t.Helper()
 	clear := func() {
-		_, err := store.pool.Exec(context.Background(), `DELETE FROM service_day_totals WHERE service_date = $1`, reportDay)
+		_, err := store.pool.Exec(context.Background(), `DELETE FROM service_day_totals WHERE service_date = $1`, reportingtest.ReportDay)
 		require.NoError(t, err)
 	}
 	clear()
@@ -99,8 +101,8 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 	clearKeptReportDay(t, store)
 	ctx := context.Background()
 
-	ix := reportFixtureIndex(t)
-	trips, trails := reportFixtureTrips(t, ix)
+	ix := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	storeReportDay(t, store, trips, trails)
 
 	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
@@ -116,10 +118,10 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 	// The day is long settled, so its totals were kept, and read back the
 	// same through service_day_totals.
 	fromStore.saving.Wait()
-	kept, err := store.ListServiceDays(ctx, reportDay, reportDay)
+	kept, err := store.ListServiceDays(ctx, reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	require.Len(t, kept, 1)
-	assert.Equal(t, newDayTotals(want, testReportSettings), kept[0].Totals)
+	assert.Equal(t, reporting.NewDayTotals(want, testReportSettings), kept[0].Totals)
 }
 
 // TestServiceReporter_ReadsTheHeadwayGapsFromTheStore: route 5's gaps are
@@ -133,8 +135,8 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 	clearKeptReportDay(t, store)
 	ctx := context.Background()
 
-	ix := gapFixtureIndex(t)
-	trips, trails := gapFixtureTrips(t, ix)
+	ix := reportingtest.GapFixtureIndex(t)
+	trips, trails := reportingtest.GapFixtureTrips(t, ix)
 	storeReportDay(t, store, trips, trails)
 
 	memory := newServiceReporter(&fakeReportStore{trips: trips, trails: trails}, func() *rider.Index { return ix }, testReportSettings)
@@ -148,10 +150,10 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 	assertSameReport(t, want, got)
 
 	fromStore.saving.Wait()
-	kept, err := store.ListServiceDays(ctx, reportDay, reportDay)
+	kept, err := store.ListServiceDays(ctx, reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	require.Len(t, kept, 1)
-	assert.Equal(t, newDayTotals(want, testReportSettings), kept[0].Totals)
+	assert.Equal(t, reporting.NewDayTotals(want, testReportSettings), kept[0].Totals)
 	encoded, err := json.Marshal(kept[0].Totals)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"gap_ratios":[{"tenth":2,"gaps":5}`)
@@ -195,7 +197,7 @@ func storeReportDay(t *testing.T, store *Store, trips []model.TripSummary, trail
 
 // assertSameReport holds a report worked out from the database to the one
 // worked out from memory, route by route.
-func assertSameReport(t *testing.T, want, got *serviceReport) {
+func assertSameReport(t *testing.T, want, got *reporting.ServiceReport) {
 	t.Helper()
 	require.Len(t, got.Routes, len(want.Routes))
 	for i := range want.Routes {
@@ -213,11 +215,11 @@ func assertSameReport(t *testing.T, want, got *serviceReport) {
 			}
 		}
 		for _, d := range gotRoute.Gaps {
-			for r := range d.runs {
-				run := &d.runs[r]
-				run.id = ids[run.id]
-				if run.gap != nil {
-					run.gap.run, run.gap.ahead = ids[run.gap.run], ids[run.gap.ahead]
+			for r := range d.Runs {
+				run := &d.Runs[r]
+				run.ID = ids[run.ID]
+				if run.Gap != nil {
+					run.Gap.Run, run.Gap.Ahead = ids[run.Gap.Run], ids[run.Gap.Ahead]
 				}
 			}
 		}

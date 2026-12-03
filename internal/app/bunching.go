@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -20,7 +21,7 @@ type liveVehicle struct {
 	// the index in info.StopTimes of the stop it is at or heading to.
 	along float64
 	next  int
-	keys  []stopKey
+	keys  []reporting.StopKey
 	// date and dayStart are the service day of the vehicle's run.
 	date     string
 	dayStart time.Time
@@ -30,7 +31,7 @@ type liveVehicle struct {
 // direction and one shape, since a place is metres along a shape.
 type liveGroup struct {
 	routeID   string
-	direction directionKey
+	direction reporting.DirectionKey
 	shape     *rider.ShapeGeom
 }
 
@@ -81,7 +82,7 @@ func placeLive(ix *rider.Index, trip model.TripSummary, v *tracking.VehicleState
 	}
 	return liveVehicle{
 		trip: trip, state: v, info: info,
-		along: *v.AlongShape, next: next, keys: stopKeys(info.StopTimes),
+		along: *v.AlongShape, next: next, keys: reporting.StopKeys(info.StopTimes),
 		date: date, dayStart: dayStart,
 	}, true
 }
@@ -90,9 +91,9 @@ func placeLive(ix *rider.Index, trip model.TripSummary, v *tracking.VehicleState
 // directionStops puts runs in it for Analytics: its trip serves the stop
 // other than as its last, and is in frequencies.txt or due to leave the stop
 // as part of the timetable's frequent service there.
-func inOrder(v liveVehicle, stop stopKey, s *stopSchedule) bool {
+func inOrder(v liveVehicle, stop reporting.StopKey, s *reporting.StopSchedule) bool {
 	i := slices.Index(v.keys[:len(v.keys)-1], stop)
-	return i >= 0 && (v.info.InFrequencies() || s.timetabledAt(v.dayStart.Add(v.info.StopTimes[i].Departure)))
+	return i >= 0 && (v.info.InFrequencies() || s.TimetabledAt(v.dayStart.Add(v.info.StopTimes[i].Departure)))
 }
 
 // spacingBehind is how far behind ahead, the vehicle in front of it on the
@@ -119,37 +120,37 @@ func spacingBehind(v, ahead liveVehicle) (time.Duration, bool) {
 // route's trips. Only the service dates of the latest look are kept.
 type stopSchedules struct {
 	ix     *rider.Index
-	byStop map[stopScheduleKey]*stopSchedule
+	byStop map[stopScheduleKey]*reporting.StopSchedule
 }
 
 type stopScheduleKey struct {
 	routeID   string
-	direction directionKey
-	stop      stopKey
+	direction reporting.DirectionKey
+	stop      reporting.StopKey
 	date      string
 }
 
 // at is the frequent service at stop of the route's trips in direction on
 // date, whose service day starts at dayStart, laid out as Analytics lays out
-// the stops it measures (scheduleStops).
-func (c *stopSchedules) at(ix *rider.Index, group liveGroup, stop stopKey, date string, dayStart time.Time) *stopSchedule {
+// the stops it measures (reporting.ScheduleStops).
+func (c *stopSchedules) at(ix *rider.Index, group liveGroup, stop reporting.StopKey, date string, dayStart time.Time) *reporting.StopSchedule {
 	if c.ix != ix {
-		c.ix, c.byStop = ix, make(map[stopScheduleKey]*stopSchedule)
+		c.ix, c.byStop = ix, make(map[stopScheduleKey]*reporting.StopSchedule)
 	}
 	key := stopScheduleKey{group.routeID, group.direction, stop, date}
 	if s, ok := c.byStop[key]; ok {
 		return s
 	}
 	var trips []*rider.TripInfo
-	var keys [][]stopKey
+	var keys [][]reporting.StopKey
 	for _, trip := range ix.TripsOnRoute(group.routeID, date) {
-		if directionOf(trip) == group.direction {
+		if reporting.DirectionOf(trip) == group.direction {
 			trips = append(trips, trip)
-			keys = append(keys, stopKeys(trip.StopTimes))
+			keys = append(keys, reporting.StopKeys(trip.StopTimes))
 		}
 	}
-	s := &stopSchedule{}
-	scheduleStops(map[stopKey]*stopSchedule{stop: s}, trips, keys, dayStart)
+	s := &reporting.StopSchedule{}
+	reporting.ScheduleStops(map[reporting.StopKey]*reporting.StopSchedule{stop: s}, trips, keys, dayStart)
 	c.byStop[key] = s
 	return s
 }
@@ -172,12 +173,12 @@ func (c *stopSchedules) keepDates(dates map[string]struct{}) {
 // at the stop it is at or heading to, other than its trip's last, and only
 // where Analytics would put its run in that stop's order: a trip in
 // frequencies.txt, or a timetabled trip due there as part of a timetable
-// every frequentSpacing or more often. Its spacing is taken to the nearest
-// vehicle ahead of it whose run is also in that order (spacingBehind), and it
-// is bunched when that is under bunchedBelow of the stop's scheduled gap at
-// its latest report, the gap Analytics judges by. Vehicles ahead whose runs
-// are not in the order, such as one that does not stop there, are passed
-// over, as Analytics passes over their passings.
+// every reporting.FrequentSpacing or more often. Its spacing is taken to the
+// nearest vehicle ahead of it whose run is also in that order (spacingBehind),
+// and it is bunched when that is under reporting.BunchedBelow of the stop's
+// scheduled gap at its latest report, the gap Analytics judges by. Vehicles
+// ahead whose runs are not in the order, such as one that does not stop there,
+// are passed over, as Analytics passes over their passings.
 func (c *stopSchedules) bunched(ix *rider.Index, active []model.TripSummary, tracked []*tracking.VehicleState, now time.Time, quietAfter time.Duration) map[string]vehicleSpacing {
 	found := make(map[string]vehicleSpacing)
 	if ix == nil {
@@ -198,7 +199,7 @@ func (c *stopSchedules) bunched(ix *rider.Index, active []model.TripSummary, tra
 		if !ok {
 			continue
 		}
-		group := liveGroup{v.info.RouteID, directionOf(v.info), v.info.Shape}
+		group := liveGroup{v.info.RouteID, reporting.DirectionOf(v.info), v.info.Shape}
 		groups[group] = append(groups[group], v)
 		dates[v.date] = struct{}{}
 	}
@@ -215,7 +216,7 @@ func (c *stopSchedules) bunched(ix *rider.Index, active []model.TripSummary, tra
 			if !inOrder(v, stop, s) {
 				continue
 			}
-			scheduled := s.gapAt(time.Unix(v.state.Timestamp, 0))
+			scheduled := s.GapAt(time.Unix(v.state.Timestamp, 0))
 			if scheduled == 0 {
 				continue
 			}
@@ -225,7 +226,7 @@ func (c *stopSchedules) bunched(ix *rider.Index, active []model.TripSummary, tra
 					continue
 				}
 				spacing, ok := spacingBehind(v, ahead)
-				if ok && isBunched(int64(spacing/time.Second), int64(scheduled/time.Second)) {
+				if ok && reporting.IsBunched(int64(spacing/time.Second), int64(scheduled/time.Second)) {
 					found[v.trip.VehicleID] = vehicleSpacing{
 						tripID:    v.trip.ID,
 						ahead:     ahead.trip,
