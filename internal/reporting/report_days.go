@@ -105,7 +105,7 @@ func (h HourTotals) counts() ReportCounts {
 	return ReportCounts{Scheduled: h.Scheduled, Run: h.Run, OnTime: h.OnTime, Early: h.Early, Late: h.Late, Unknown: h.Unknown}
 }
 
-func (r RouteDayTotals) Counts() ReportCounts {
+func (r RouteDayTotals) counts() ReportCounts {
 	var c ReportCounts
 	for _, h := range r.Hours {
 		c.Add(h.counts())
@@ -116,7 +116,7 @@ func (r RouteDayTotals) Counts() ReportCounts {
 func (d DayTotals) counts() ReportCounts {
 	var c ReportCounts
 	for _, r := range d.Routes {
-		c.Add(r.Counts())
+		c.Add(r.counts())
 	}
 	return c
 }
@@ -145,10 +145,10 @@ func NewDayTotals(rep *ServiceReport, s ReportSettings) DayTotals {
 		}
 		for _, trip := range route.Trips {
 			if trip.Frequencies != nil {
-				for _, slot := range trip.Slots {
-					h := inHour(slot.At)
+				for _, slot := range trip.slots {
+					h := inHour(slot.at)
 					h.Scheduled++
-					if slot.Run {
+					if slot.run {
 						h.Run++
 					}
 				}
@@ -178,9 +178,9 @@ func NewDayTotals(rep *ServiceReport, s ReportSettings) DayTotals {
 				arrivals[minute] = a
 			}
 			switch s.Verdict(d) {
-			case StopEarly:
+			case stopEarly:
 				a.Early++
-			case StopLate:
+			case stopLate:
 				a.Late++
 			default:
 				a.OnTime++

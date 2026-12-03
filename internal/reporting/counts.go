@@ -108,7 +108,7 @@ func (c ReportCounts) Split() OnTimeSplit { return newOnTimeSplit(c.OnTime, c.Ea
 // AllCounts is the route's counts as counts adds them up from its hours,
 // with the gaps between vehicles in each of its directions.
 func (r RouteDayTotals) AllCounts() ReportCounts {
-	c := r.Counts()
+	c := r.counts()
 	for _, d := range r.Gaps {
 		for _, h := range d.Hours {
 			c.Gaps.AddCounts(h.GapCounts)
@@ -139,11 +139,11 @@ func serviceHour(rep *ServiceReport, t time.Time) int {
 // Tone names a verdict for the page to colour by.
 func (v StopVerdict) Tone() string {
 	switch v {
-	case StopOnTime:
+	case stopOnTime:
 		return "on-time"
-	case StopEarly:
+	case stopEarly:
 		return "early"
-	case StopLate:
+	case stopLate:
 		return "late"
 	}
 	return "unknown"

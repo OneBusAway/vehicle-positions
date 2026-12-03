@@ -374,7 +374,9 @@ func TestNewDayTotals_HeadwayRunsByHour(t *testing.T) {
 			{Hour: 24, Scheduled: 2, Run: 1},
 			{Hour: 25, Scheduled: 2},
 		}, route.Hours)
-		assert.Equal(t, reporting.ReportCounts{Scheduled: 28, Run: 8}, route.Counts(), "the hours add up to the route's row")
+		row := route.AllCounts()
+		row.Gaps = reporting.GapCounts{}
+		assert.Equal(t, reporting.ReportCounts{Scheduled: 28, Run: 8}, row, "the hours add up to the route's row")
 		return
 	}
 	t.Fatal("R4 is not in the totals")

@@ -23,10 +23,10 @@ const ReportFixWindow = 2 * time.Minute
 type StopVerdict int
 
 const (
-	StopUnknown StopVerdict = iota
-	StopOnTime
-	StopEarly
-	StopLate
+	stopUnknown StopVerdict = iota
+	stopOnTime
+	stopEarly
+	stopLate
 )
 
 // PlacedFix is a location point placed on its trip's shape.
@@ -42,49 +42,49 @@ type RunEvaluation struct {
 	// Each is nil when unknown.
 	departure *time.Duration
 	arrival   *time.Duration
-	counts    StopCounts
+	counts    stopCounts
 }
 
-// StopCounts tallies the verdicts at the stops a run is judged at.
-type StopCounts struct {
-	onTime, early, late, Unknown int
+// stopCounts tallies the verdicts at the stops a run is judged at.
+type stopCounts struct {
+	onTime, early, late, unknown int
 }
 
-func (c *StopCounts) Add(v StopVerdict) {
+func (c *stopCounts) add(v StopVerdict) {
 	switch v {
-	case StopOnTime:
+	case stopOnTime:
 		c.onTime++
-	case StopEarly:
+	case stopEarly:
 		c.early++
-	case StopLate:
+	case stopLate:
 		c.late++
 	default:
-		c.Unknown++
+		c.unknown++
 	}
 }
 
-func (c *StopCounts) merge(o StopCounts) {
+func (c *stopCounts) merge(o stopCounts) {
 	c.onTime += o.onTime
 	c.early += o.early
 	c.late += o.late
-	c.Unknown += o.Unknown
+	c.unknown += o.unknown
 }
 
-// OnTimePercent is the share of the stops with a known passing time that were
+// onTimePercent is the share of the stops with a known passing time that were
 // passed on time, or nil when none is known.
-func (c StopCounts) OnTimePercent() *float64 {
-	return Percent(c.onTime, c.onTime+c.early+c.late)
+func (c stopCounts) onTimePercent() *float64 {
+	return percent(c.onTime, c.onTime+c.early+c.late)
 }
 
 // unknownPercent is the share of the judged stops with no known passing
 // time, or nil when no stop was judged.
-func (c StopCounts) unknownPercent() *float64 {
-	return Percent(c.Unknown, c.onTime+c.early+c.late+c.Unknown)
+func (c stopCounts) unknownPercent() *float64 {
+	return percent(c.unknown, c.onTime+c.early+c.late+c.unknown)
 }
 
-// Percent is part of whole as a percentage to one decimal place, or nil when
+// percent is part of whole as a percentage to one decimal place, or nil when
 // whole is zero.
-func Percent(part, whole int) *float64 {
+func percent(part, whole int) *float64 {
 	if whole == 0 {
 		return nil
 	}
@@ -97,11 +97,11 @@ func Percent(part, whole int) *float64 {
 func (s ReportSettings) Verdict(deviation time.Duration) StopVerdict {
 	switch {
 	case deviation < -s.OnTimeEarly:
-		return StopEarly
+		return stopEarly
 	case deviation > s.OnTimeLate:
-		return StopLate
+		return stopLate
 	}
-	return StopOnTime
+	return stopOnTime
 }
 
 // EvaluateRuns judges trip on the service day starting at dayStart from the
@@ -151,11 +151,11 @@ func EvaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.Loc
 		if i == last {
 			judge = arrival
 		}
-		verdict := StopUnknown
+		verdict := stopUnknown
 		if d, ok := judge(i); ok {
 			verdict = s.Verdict(d)
 		}
-		eval.counts.Add(verdict)
+		eval.counts.add(verdict)
 	}
 	return eval
 }

@@ -87,8 +87,8 @@ type TripReport struct {
 	// Frequencies is nil for a trip run by timetable.
 	Frequencies *TripFrequencies `json:"frequencies"`
 
-	// Slots are the runs a trip in frequencies.txt is scheduled to run.
-	Slots []RunSlot `json:"-"`
+	// slots are the runs a trip in frequencies.txt is scheduled to run.
+	slots []runSlot
 }
 
 // TripFrequencies is a trip that frequencies.txt runs, by headway or at exact
@@ -110,11 +110,11 @@ type FrequencyWindow struct {
 	ExactTimes bool      `json:"exact_times"`
 }
 
-// RunSlot is one run a trip's windows schedule: when it is due to leave the
+// runSlot is one run a trip's windows schedule: when it is due to leave the
 // first stop, and whether a driver ran it.
-type RunSlot struct {
-	At  time.Time
-	Run bool
+type runSlot struct {
+	at  time.Time
+	run bool
 }
 
 // TripRun is a driver's trip that ran a scheduled trip.
@@ -155,7 +155,7 @@ func BuildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 			LongName:  route.LongName,
 			Trips:     make([]TripReport, 0, len(scheduled)),
 		}
-		var counts StopCounts
+		var counts stopCounts
 		for _, trip := range scheduled {
 			if trip.InFrequencies() {
 				tr := newFrequencyTripReport(trip, dayStart, runs[trip.ID])
@@ -180,8 +180,8 @@ func BuildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 			}
 			row.Trips = append(row.Trips, tr)
 		}
-		row.StopsOnTime, row.StopsEarly, row.StopsLate, row.StopsUnknown = counts.onTime, counts.early, counts.late, counts.Unknown
-		row.OnTimePercent, row.UnknownPercent = counts.OnTimePercent(), counts.unknownPercent()
+		row.StopsOnTime, row.StopsEarly, row.StopsLate, row.StopsUnknown = counts.onTime, counts.early, counts.late, counts.unknown
+		row.OnTimePercent, row.UnknownPercent = counts.onTimePercent(), counts.unknownPercent()
 		row.Gaps = routeGaps(rep, scheduled, dayStart, runs, trails, s)
 		rep.Routes = append(rep.Routes, row)
 	}
@@ -224,9 +224,9 @@ func newFrequencyTripReport(trip *rider.TripInfo, dayStart time.Time, runs []mod
 	}
 	slots := scheduledRuns(rows, dayStart)
 	filled := fillRuns(slots, starts)
-	tr.Slots = make([]RunSlot, 0, len(slots))
+	tr.slots = make([]runSlot, 0, len(slots))
 	for i, at := range slots {
-		tr.Slots = append(tr.Slots, RunSlot{At: at, Run: filled[i]})
+		tr.slots = append(tr.slots, runSlot{at: at, run: filled[i]})
 		if filled[i] {
 			f.RunsRun++
 		}
@@ -292,15 +292,15 @@ func (tr TripReport) ScheduledBy(t time.Time) int {
 		return 1
 	}
 	n := 0
-	for _, slot := range tr.Slots {
-		if !slot.At.After(t) {
+	for _, slot := range tr.slots {
+		if !slot.at.After(t) {
 			n++
 		}
 	}
 	return n
 }
 
-// RunBy is how many of the runs scheduledBy counts a driver has run: the
+// RunBy is how many of the runs ScheduledBy counts a driver has run: the
 // trips run "of those due to have left by now", as the Overview's Trips today
 // tile says. A trip a driver starts before it is due counts once it is due,
 // so the tile never reads more trips run than scheduled.
@@ -312,8 +312,8 @@ func (tr TripReport) RunBy(t time.Time) int {
 		return 1
 	}
 	n := 0
-	for _, slot := range tr.Slots {
-		if slot.Run && !slot.At.After(t) {
+	for _, slot := range tr.slots {
+		if slot.run && !slot.at.After(t) {
 			n++
 		}
 	}
@@ -323,8 +323,8 @@ func (tr TripReport) RunBy(t time.Time) int {
 func (tr *TripReport) SetEvaluation(eval RunEvaluation) {
 	tr.DepartureDeviationS = durationSeconds(eval.departure)
 	tr.ArrivalDeviationS = durationSeconds(eval.arrival)
-	tr.StopsOnTime, tr.StopsEarly, tr.StopsLate, tr.StopsUnknown = eval.counts.onTime, eval.counts.early, eval.counts.late, eval.counts.Unknown
-	tr.OnTimePercent, tr.UnknownPercent = eval.counts.OnTimePercent(), eval.counts.unknownPercent()
+	tr.StopsOnTime, tr.StopsEarly, tr.StopsLate, tr.StopsUnknown = eval.counts.onTime, eval.counts.early, eval.counts.late, eval.counts.unknown
+	tr.OnTimePercent, tr.UnknownPercent = eval.counts.onTimePercent(), eval.counts.unknownPercent()
 }
 
 func durationSeconds(d *time.Duration) *int {

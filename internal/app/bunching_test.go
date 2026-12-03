@@ -459,9 +459,13 @@ func TestStopSchedules_KeepsOnlyTheLatestDates(t *testing.T) {
 		liveCar{name: "F", trip: "GN", along: 125}, liveCar{name: "L", trip: "GN", along: 250})
 	c.bunched(ix, trips, states, bunchClock, defaultAlertQuietAfter)
 	require.Len(t, c.byStop, 1)
+	// GN is in direction 0, and ST2 is its second stop, visited once.
+	gn := ridertest.MustTrip(t, ix, "GN")
+	require.Equal(t, 0, gn.DirectionID)
+	require.Equal(t, "ST2", gn.StopTimes[1].StopID)
 	var laidOut *reporting.StopSchedule
 	for key, s := range c.byStop {
-		assert.Equal(t, stopScheduleKey{"R5", reporting.DirectionKey{ID: 0}, reporting.StopKey{StopID: "ST2", Visit: 0}, "20260902"}, key)
+		assert.Equal(t, stopScheduleKey{"R5", reporting.DirectionOf(gn), reporting.StopKeys(gn.StopTimes)[1], "20260902"}, key)
 		laidOut = s
 	}
 
