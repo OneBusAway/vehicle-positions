@@ -1098,3 +1098,22 @@ func TestHandlePostLocation_DeactivationDuringReportKeepsVehicleOut(t *testing.T
 	assert.True(t, store.saved)
 	assert.Empty(t, tracker.ActiveVehicles(), "but the deactivated vehicle stays out of the feed")
 }
+
+// TestHandlePostLocation_TypeMismatchSanitized: a field of the wrong type is
+// reported without the server's Go struct name, as every other JSON endpoint
+// reports it.
+func TestHandlePostLocation_TypeMismatchSanitized(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	handler := handlePostLocation(&mockStore{}, tracker, NewVehicleRateLimiter())
+
+	body := []byte(`{"vehicle_id":"bus-1","latitude":"north","longitude":2,"timestamp":100}`)
+	w := postLocationWithBody(handler, body, "application/json")
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	var resp map[string]string
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Contains(t, resp["error"], "invalid JSON:")
+	assert.NotContains(t, resp["error"], "Go struct field")
+	assert.NotContains(t, resp["error"], "LocationReport")
+}

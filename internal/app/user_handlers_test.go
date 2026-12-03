@@ -1309,3 +1309,17 @@ func TestHandleUpdateUser_DeactivateAlreadyInactiveAdminAllowed(t *testing.T) {
 	require.True(t, ok, "SetUserActiveAndRevokeSessions must be called")
 	assert.False(t, active)
 }
+
+func TestHandleCreateUser_TypeMismatchSanitized(t *testing.T) {
+	handler := handleCreateUser(&mockUserCreator{user: newSampleUser()})
+	req := httptest.NewRequest("POST", "/api/v1/admin/users", bytes.NewReader([]byte(`{"name":7}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	var resp map[string]string
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Contains(t, resp["error"], "invalid JSON:")
+	assert.NotContains(t, resp["error"], "Go struct field")
+}

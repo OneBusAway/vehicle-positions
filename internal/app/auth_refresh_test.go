@@ -779,3 +779,17 @@ func TestLoginRefreshLogoutFlow(t *testing.T) {
 		"logging out must invalidate the refresh token, not just the access token")
 	assert.Equal(t, invalidRefreshTokenMessage, errorBody(t, after))
 }
+
+func TestHandleRefresh_TypeMismatchSanitized(t *testing.T) {
+	f, _ := refreshStoreWithUser(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", bytes.NewReader([]byte(`{"refresh_token":7}`)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handleRefreshToken(f, testSecret, testTTLs, nil, false)(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	var resp map[string]string
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Contains(t, resp["error"], "invalid JSON:")
+	assert.NotContains(t, resp["error"], "Go struct field")
+}
