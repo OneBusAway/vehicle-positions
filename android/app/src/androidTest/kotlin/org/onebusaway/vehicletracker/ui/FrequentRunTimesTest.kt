@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -26,6 +27,8 @@ import org.onebusaway.vehicletracker.service.TrackingNotification
 import org.onebusaway.vehicletracker.service.notificationText
 import org.onebusaway.vehicletracker.ui.theme.AppTheme
 import org.onebusaway.vehicletracker.ui.tracking.StatusArea
+import org.onebusaway.vehicletracker.ui.tracking.TrackingScreenContent
+import org.onebusaway.vehicletracker.ui.tracking.TrackingUiState
 import org.onebusaway.vehicletracker.ui.tracking.formatClock
 import org.onebusaway.vehicletracker.ui.tracking.statusCardModel
 import java.time.Instant
@@ -55,16 +58,17 @@ private val timetabled = TripGeometry(
 private val frequent = timetabled.copy(fromFrequencies = true)
 
 /**
- * On a run frequencies.txt runs, neither the status card nor the notification shows a stop's time, on the route or off
- * it: the times are the pattern's, and this run started four hours after it. The timetabled trip's time does show, so
- * the checks can see one.
+ * On a run frequencies.txt runs, neither the status card, the trip panel, the end-trip dialog nor the notification shows a
+ * stop's time, before the first fix, on the route or off it: the times are the pattern's, and this run started four
+ * hours after it. The timetabled trip's time does show, so the checks can see one.
  */
 @RunWith(AndroidJUnit4::class)
 class FrequentRunTimesTest {
     @get:Rule val compose = createComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val trip = ActiveTrip(7L, "T1", "4317", "R1", "20261116", 100L)
+    // Started a minute ago, so the trip bar's running time can't read as one of the stops' times.
+    private val trip = ActiveTrip(7L, "T1", "4317", "R1", "20261116", System.currentTimeMillis() / 1000 - 60)
 
     /** At 12:05, between the first two stops: on the line, or 0.010° of longitude east of it, about 750 m. */
     private fun tracking(geometry: TripGeometry, offRoute: Boolean): TrackingState {
@@ -90,13 +94,32 @@ class FrequentRunTimesTest {
         }
     }
 
+    private fun assertNoPatternTime() {
+        for (time in patternTimes) {
+            compose.onAllNodesWithText(time, substring = true, useUnmergedTree = true).assertCountEquals(0)
+        }
+    }
+
+    /** The whole Tracking screen, with no map behind it. */
+    private fun showTracking(tracking: TrackingState) {
+        compose.setContent {
+            AppTheme(darkTheme = false) {
+                TrackingScreenContent(
+                    state = TrackingUiState(tracking = tracking, activeTrip = trip),
+                    onEndTripClick = {},
+                    onEndTripLocallyClick = {},
+                    onDismissError = {},
+                    onReauthClick = {},
+                )
+            }
+        }
+    }
+
     /** The card's last line on such a run: how far the next stop is, and nothing more. */
     private fun assertDistanceAndNoTime(tracking: TrackingState) {
         val metres = requireNotNull(tracking.adherence).distanceToNextStopM.roundToInt()
         compose.onNodeWithText(context.getString(R.string.tracking_adherence_distance_m, metres), useUnmergedTree = true).assertExists()
-        for (time in patternTimes) {
-            compose.onAllNodesWithText(time, substring = true, useUnmergedTree = true).assertCountEquals(0)
-        }
+        assertNoPatternTime()
     }
 
     private fun notificationLine(tracking: TrackingState): String {
@@ -130,6 +153,58 @@ class FrequentRunTimesTest {
 
         compose.onNodeWithText(clock(requireNotNull(tracking.adherence).nextStop.arrivalAt), substring = true, useUnmergedTree = true)
             .assertExists()
+    }
+
+    @Test
+    fun beforeTheFirstFix_theCardNamesTheFirstStopAndTheVehicle_andNoTime() {
+        showCard(TrackingState(active = true, geometry = frequent))
+
+        compose.onNodeWithText("Stop ST1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.resume_bus, "4317"), useUnmergedTree = true).assertExists()
+        assertNoPatternTime()
+    }
+
+    @Test
+    fun beforeTheFirstFix_aTimetabledTripsCard_showsTheRunsStart() {
+        showCard(TrackingState(active = true, geometry = timetabled))
+
+        compose.onNodeWithText(clock(timetabled.stops.first().departureAt), substring = true, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun theTripPanelsRunRow_namesTheVehicle_andNoTime() {
+        showTracking(tracking(frequent, offRoute = false))
+
+        compose.onNodeWithText(context.getString(R.string.resume_bus, "4317"), useUnmergedTree = true).assertExists()
+        assertNoPatternTime()
+    }
+
+    @Test
+    fun aTimetabledTripsRunRow_showsTheRunsStart() {
+        showTracking(tracking(timetabled, offRoute = false))
+
+        val run = context.getString(R.string.tracking_fact_run_vehicle, clock(timetabled.stops.first().departureAt), "4317")
+        compose.onNodeWithText(run, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun endingTheTrip_asksWithoutATime() {
+        showTracking(tracking(frequent, offRoute = false))
+
+        compose.onNodeWithText(context.getString(R.string.tracking_end_trip_button)).performClick()
+
+        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.tracking_end_trip_dialog_message_no_run, 0, 0)).assertExists()
+        assertNoPatternTime()
+    }
+
+    @Test
+    fun endingATimetabledTrip_namesItsRunByItsStart() {
+        showTracking(tracking(timetabled, offRoute = false))
+
+        compose.onNodeWithText(context.getString(R.string.tracking_end_trip_button)).performClick()
+
+        val message = context.resources.getQuantityString(R.plurals.tracking_end_trip_dialog_message, 0, "7", clock(timetabled.stops.first().departureAt), 0)
+        compose.onNodeWithText(message).assertExists()
     }
 
     @Test

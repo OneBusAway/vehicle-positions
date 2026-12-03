@@ -119,8 +119,15 @@ class StatusCardModelTest {
     @Test fun `with the trip but no fix yet it waits, from the first stop`() {
         val model = statusCardModel(TrackingState(active = true, geometry = t1), vehicleId = "4317")
 
-        assertEquals(StatusCardModel.WaitingForGps(firstStop = t1.stops.first(), zone = t1.timezone, vehicleId = "4317"), model)
+        assertEquals(StatusCardModel.WaitingForGps(firstStop = t1.stops.first(), zone = t1.timezone, vehicleId = "4317", fromFrequencies = false), model)
         assertEquals(StatusTone.NEUTRAL, model.tone)
+    }
+
+    /** So the card can leave out the first stop's time, which is the pattern's, not this run's start. */
+    @Test fun `before the first fix on a run frequencies txt runs it says so`() {
+        val model = statusCardModel(TrackingState(active = true, geometry = t1.copy(fromFrequencies = true)), vehicleId = "4317")
+
+        assertEquals(StatusCardModel.WaitingForGps(firstStop = t1.stops.first(), zone = t1.timezone, vehicleId = "4317", fromFrequencies = true), model)
     }
 
     @Test fun `reporting with no trip to judge against has no schedule`() {
@@ -130,6 +137,6 @@ class StatusCardModelTest {
     @Test fun `before the service has started there is nothing to name yet`() {
         val model = statusCardModel(TrackingState(active = false, geometry = null), vehicleId = null)
 
-        assertEquals(StatusCardModel.WaitingForGps(firstStop = null, zone = null, vehicleId = null), model)
+        assertEquals(StatusCardModel.WaitingForGps(firstStop = null, zone = null, vehicleId = null, fromFrequencies = false), model)
     }
 }

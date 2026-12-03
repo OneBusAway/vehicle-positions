@@ -136,14 +136,18 @@ internal fun TripPanel(
                 .graphicsLayer { alpha = rowsAlpha() },
         ) {
             OccupancyRow(selected = state.activeTrip?.occupancy, onClick = onOccupancyClick)
-            val firstStop = geometry?.stops?.firstOrNull()
-            if (geometry != null && firstStop != null) {
-                val startsAt = formatClock(firstStop.departureAt, geometry.timezone, LocalLocale.current.platformLocale)
-                FactRow(
-                    icon = R.drawable.ic_directions_bus,
-                    label = stringResource(R.string.tracking_fact_run),
-                    value = state.activeTrip?.vehicleId?.let { stringResource(R.string.tracking_fact_run_vehicle, startsAt, isolated(it)) } ?: startsAt,
-                )
+            if (geometry != null && geometry.stops.isNotEmpty()) {
+                val vehicleId = state.activeTrip?.vehicleId
+                val startsAt = runStartsAt(geometry)?.let { formatClock(it, geometry.timezone, LocalLocale.current.platformLocale) }
+                val run = when {
+                    // A run frequencies.txt runs has no start time of its own, so only the vehicle.
+                    startsAt == null -> vehicleId?.let { stringResource(R.string.resume_bus, isolated(it)) }
+                    vehicleId == null -> startsAt
+                    else -> stringResource(R.string.tracking_fact_run_vehicle, startsAt, isolated(vehicleId))
+                }
+                if (run != null) {
+                    FactRow(icon = R.drawable.ic_directions_bus, label = stringResource(R.string.tracking_fact_run), value = run)
+                }
             }
             FactRow(
                 icon = reportingIcon(reporting),

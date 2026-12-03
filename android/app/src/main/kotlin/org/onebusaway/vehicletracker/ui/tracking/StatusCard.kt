@@ -251,10 +251,15 @@ private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?) {
             if (firstStop != null && zone != null) {
                 line1 = stringResource(R.string.tracking_adherence_from)
                 line1Emphasis = firstStop.name
-                val startsAt = formatClock(firstStop.departureAt, zone, LocalLocale.current.platformLocale)
-                line2 = model.vehicleId
-                    ?.let { stringResource(R.string.tracking_adherence_run_vehicle, startsAt, isolated(it)) }
-                    ?: stringResource(R.string.tracking_adherence_run, startsAt)
+                line2 = if (model.fromFrequencies) {
+                    // The first stop's time is the pattern's, not when this run starts, so only the vehicle.
+                    model.vehicleId?.let { stringResource(R.string.resume_bus, isolated(it)) }.orEmpty()
+                } else {
+                    val startsAt = formatClock(firstStop.departureAt, zone, LocalLocale.current.platformLocale)
+                    model.vehicleId
+                        ?.let { stringResource(R.string.tracking_adherence_run_vehicle, startsAt, isolated(it)) }
+                        ?: stringResource(R.string.tracking_adherence_run, startsAt)
+                }
             } else {
                 // The trip's stops have not loaded yet. Empty lines keep the card its usual height.
                 line1 = ""

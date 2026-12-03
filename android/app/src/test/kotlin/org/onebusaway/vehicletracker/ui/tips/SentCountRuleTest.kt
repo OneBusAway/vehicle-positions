@@ -12,8 +12,8 @@ class SentCountRuleTest {
     private val zone = TripFixtures.pacific
     private val nextStop = TripFixtures.t1.stops[1]
 
-    private val waitingBeforeTheTripLoads = StatusCardModel.WaitingForGps(firstStop = null, zone = null, vehicleId = null)
-    private val waiting = StatusCardModel.WaitingForGps(TripFixtures.t1.stops[0], zone, vehicleId = "4317")
+    private val waitingBeforeTheTripLoads = StatusCardModel.WaitingForGps(firstStop = null, zone = null, vehicleId = null, fromFrequencies = false)
+    private val waiting = StatusCardModel.WaitingForGps(TripFixtures.t1.stops[0], zone, vehicleId = "4317", fromFrequencies = false)
     private val onTime = StatusCardModel.Adherence(StatusTone.ON_TIME, AdherenceStatus.ON_TIME, 0.0, nextStop, 300.0, zone)
     private val late = StatusCardModel.Adherence(StatusTone.LATE, AdherenceStatus.LATE, 420.0, nextStop, 300.0, zone)
     private val early = StatusCardModel.Adherence(StatusTone.EARLY, AdherenceStatus.EARLY, -180.0, nextStop, 300.0, zone)

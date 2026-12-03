@@ -24,6 +24,7 @@ import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.service.ServiceController
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
 import org.onebusaway.vehicletracker.ui.tracking.TripEnder
+import org.onebusaway.vehicletracker.ui.tracking.runStartsAt
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
@@ -31,8 +32,9 @@ import javax.inject.Inject
 /**
  * The open trip as the driver knows it: the route's badge, where it is headed and the run's start time, from the
  * schedule the phone kept. [headsign] and [runStartsAt] are null when the phone has none for the trip, as for one
- * started by an older build; the badge then shows the route's id. Times are read in [zone], the agency's, or the
- * phone's without a schedule.
+ * started by an older build; the badge then shows the route's id. [runStartsAt] is null too on a run frequencies.txt
+ * runs, whose first stop's time is the pattern's. Times are read in [zone], the agency's, or the phone's without a
+ * schedule.
  */
 @Immutable
 data class ResumeCard(
@@ -47,7 +49,7 @@ data class ResumeCard(
         fun of(trip: ActiveTrip, geometry: TripGeometry?, phoneZone: ZoneId) = ResumeCard(
             route = RouteBadgeModel.forTrip(trip, geometry),
             headsign = geometry?.headsign?.ifEmpty { null },
-            runStartsAt = geometry?.stops?.firstOrNull()?.departureAt,
+            runStartsAt = geometry?.let { runStartsAt(it) },
             vehicleId = trip.vehicleId,
             startedAt = Instant.ofEpochSecond(trip.startedAtEpochSec),
             zone = geometry?.timezone ?: phoneZone,

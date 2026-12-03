@@ -28,6 +28,12 @@ internal enum class StopKind { PASSED, NEXT, UPCOMING, LAST }
 internal fun stopRowTime(stop: TripStop, trip: TripGeometry): Instant? = if (trip.fromFrequencies) null else stop.arrivalAt
 
 /**
+ * When the run starts, by which the driver knows it: its first stop's departure. None on a run frequencies.txt runs,
+ * whose first stop's time is the pattern's and not when this run starts, nor for a trip with no stops.
+ */
+internal fun runStartsAt(trip: TripGeometry): Instant? = if (trip.fromFrequencies) null else trip.stops.firstOrNull()?.departureAt
+
+/**
  * The panel's stop list: the stops passed before the last one, folded into one row (with, [unfolded], the stops
  * it stands for under it, so that it can fold them again), the stop the vehicle last passed, the vehicle, the
  * next stop, and the rest to the end of the line. Before the first fix, [nextStopIndex] is null and there is no

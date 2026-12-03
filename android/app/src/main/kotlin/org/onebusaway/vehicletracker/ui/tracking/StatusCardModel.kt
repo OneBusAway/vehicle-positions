@@ -65,9 +65,15 @@ internal sealed interface StatusCardModel {
 
     /**
      * No fix judged yet. The first stop and its zone are null only before the trip's shape and stops have
-     * loaded; [vehicleId] is null when there is no stored trip to read it from.
+     * loaded; [vehicleId] is null when there is no stored trip to read it from. On a run frequencies.txt runs
+     * ([fromFrequencies]) the first stop's time is the pattern's, not this run's start, so the card leaves it out.
      */
-    data class WaitingForGps(val firstStop: TripStop?, val zone: ZoneId?, val vehicleId: String?) : StatusCardModel {
+    data class WaitingForGps(
+        val firstStop: TripStop?,
+        val zone: ZoneId?,
+        val vehicleId: String?,
+        val fromFrequencies: Boolean,
+    ) : StatusCardModel {
         override val tone get() = StatusTone.NEUTRAL
     }
 
@@ -83,7 +89,12 @@ internal fun statusCardModel(tracking: TrackingState, vehicleId: String?): Statu
     return when {
         adherence != null && geometry != null -> judged(adherence, geometry)
         tracking.active && geometry == null -> StatusCardModel.NoSchedule
-        else -> StatusCardModel.WaitingForGps(geometry?.stops?.firstOrNull(), geometry?.timezone, vehicleId)
+        else -> StatusCardModel.WaitingForGps(
+            geometry?.stops?.firstOrNull(),
+            geometry?.timezone,
+            vehicleId,
+            fromFrequencies = geometry?.fromFrequencies == true,
+        )
     }
 }
 

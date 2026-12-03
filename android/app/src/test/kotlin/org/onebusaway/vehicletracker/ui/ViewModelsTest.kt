@@ -2703,6 +2703,15 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun aRunFromFrequenciesTxtHasNoStartTime() = runTest(dispatcher) {
+        // Its first stop's time is the pattern's, not when this run started.
+        withResumeShiftViewModel(geometry = TripFixtures.t1.copy(headsign = "North", fromFrequencies = true)) { f ->
+            val card = f.vm.uiState.value.card
+            assertEquals("North", card?.headsign)
+            assertNull(card?.runStartsAt)
+        }
+    }
+
     @Test fun aTripWithNoScheduleOnThePhoneIsNamedByItsRouteId() = runTest(dispatcher) {
         withResumeShiftViewModel(geometry = null) { f ->
             val card = f.vm.uiState.value.card
