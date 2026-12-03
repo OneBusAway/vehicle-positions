@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 )
 
 // listMyTrips asks handler for the trips of the account sub names.
@@ -189,15 +190,15 @@ func (s *ownTripsStore) ListTrips(_ context.Context, f model.TripFilter) ([]mode
 // TestStore_ListTrips_OneDriversOwn: with two drivers' trips in the database, a
 // driver's list has only theirs, newest first, the running one included.
 func TestStore_ListTrips_OneDriversOwn(t *testing.T) {
-	store := newTestStore(t)
-	clearTripTestData(t, store)
-	t.Cleanup(func() { clearTripTestData(t, store) })
+	store := storetest.New(t)
+	storetest.ClearTripTestData(t, store)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, store) })
 	ctx := context.Background()
-	ana := setupTripUser(t, store, "Ana Driver", "ana-own@test.com", "bus-list-1", "Bus List 1")
-	bo := setupTripUser(t, store, "Bo Driver", "bo-own@test.com", "bus-list-2", "Bus List 2")
+	ana := storetest.SetupTripUser(t, store, "Ana Driver", "ana-own@test.com", "bus-list-1", "Bus List 1")
+	bo := storetest.SetupTripUser(t, store, "Bo Driver", "bo-own@test.com", "bus-list-2", "Bus List 2")
 	first, err := store.StartTrip(ctx, ana, "bus-list-1", "R1", "T1")
 	require.NoError(t, err)
-	mustEndTrip(t, store, ctx, first.ID, ana)
+	storetest.MustEndTrip(t, store, ctx, first.ID, ana)
 	_, err = store.StartTrip(ctx, bo, "bus-list-2", "R2", "T3")
 	require.NoError(t, err)
 	running, err := store.StartTrip(ctx, ana, "bus-list-1", "R1", "T4")

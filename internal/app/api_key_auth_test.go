@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +32,7 @@ func (f *fakeAPIKeyStore) GetAPIKeyByHash(_ context.Context, keyHash string) (*m
 		return nil, f.getErr
 	}
 	if f.key == nil || f.key.KeyHash != keyHash {
-		return nil, ErrAPIKeyNotFound
+		return nil, store.ErrAPIKeyNotFound
 	}
 	return f.key, nil
 }
@@ -45,16 +45,16 @@ func (f *fakeAPIKeyStore) UpdateAPIKeyLastUsed(_ context.Context, id int64) erro
 
 // storeWithKey returns a fake holding one key with the given raw value.
 func storeWithKey(rawKey string, active bool) *fakeAPIKeyStore {
-	return &fakeAPIKeyStore{key: &model.APIKey{ID: 7, Name: "consumer", KeyHash: hashAPIKey(rawKey), Active: active}}
+	return &fakeAPIKeyStore{key: &model.APIKey{ID: 7, Name: "consumer", KeyHash: store.HashAPIKey(rawKey), Active: active}}
 }
 
 // serveFeedAuth runs a request through requireAPIKey and reports whether the
 // wrapped handler ran.
-func serveFeedAuth(store APIKeyStore, req *http.Request) (*httptest.ResponseRecorder, bool) {
+func serveFeedAuth(store store.APIKeyStore, req *http.Request) (*httptest.ResponseRecorder, bool) {
 	return serveFeedAuthTrusting(store, req, false)
 }
 
-func serveFeedAuthTrusting(store APIKeyStore, req *http.Request, trustProxy bool) (*httptest.ResponseRecorder, bool) {
+func serveFeedAuthTrusting(store store.APIKeyStore, req *http.Request, trustProxy bool) (*httptest.ResponseRecorder, bool) {
 	reached := false
 	handler := requireAPIKey(store, trustProxy)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		reached = true
@@ -63,28 +63,6 @@ func serveFeedAuthTrusting(store APIKeyStore, req *http.Request, trustProxy bool
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	return w, reached
-}
-
-func TestHashAPIKey(t *testing.T) {
-	// Published SHA-256 vectors: the hash must stay interoperable with any
-	// key hashed by an earlier release.
-	assert.Equal(t, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hashAPIKey("abc"))
-	assert.Equal(t, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", hashAPIKey(""))
-	assert.Equal(t, hashAPIKey("repeat-me"), hashAPIKey("repeat-me"), "hashing must be deterministic")
-	assert.NotEqual(t, hashAPIKey("key-a"), hashAPIKey("key-b"))
-}
-
-func TestGenerateAPIKey(t *testing.T) {
-	first, err := generateAPIKey()
-	require.NoError(t, err)
-	second, err := generateAPIKey()
-	require.NoError(t, err)
-
-	assert.Len(t, first, 64, "32 random bytes hex-encoded")
-	raw, err := hex.DecodeString(first)
-	require.NoError(t, err)
-	assert.Len(t, raw, 32)
-	assert.NotEqual(t, first, second, "keys must not repeat")
 }
 
 func TestRequireAPIKey_Denials(t *testing.T) {
@@ -183,7 +161,7 @@ func TestRequireAPIKey_UpdateLastUsedFailure(t *testing.T) {
 // given key through a single requireAPIKey middleware whose last_used_at
 // throttle reads the time from clock. It reports whether the feed handler
 // ran, and is safe to call from several goroutines at once.
-func serveWithStampClock(store APIKeyStore, clock *time.Time) func(key string) bool {
+func serveWithStampClock(store store.APIKeyStore, clock *time.Time) func(key string) bool {
 	stamped := newStampedAPIKeys(apiKeyStampInterval)
 	stamped.now = func() time.Time { return *clock }
 	handler := requireAPIKeyWith(store, false, newValidatedAPIKeys(apiKeyGrace), stamped)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -222,7 +200,7 @@ func TestRequireAPIKey_StampsLastUsedOncePerMinute(t *testing.T) {
 	require.True(t, serve("key-a"))
 	assert.Equal(t, 2, st.lastUsedCalls, "a request a minute after the last write writes again")
 
-	st.key = &model.APIKey{ID: 8, Name: "other-consumer", KeyHash: hashAPIKey("key-b"), Active: true}
+	st.key = &model.APIKey{ID: 8, Name: "other-consumer", KeyHash: store.HashAPIKey("key-b"), Active: true}
 	require.True(t, serve("key-b"))
 	assert.Equal(t, 3, st.lastUsedCalls, "another key is not held back by key-a's minute")
 	assert.Equal(t, int64(8), st.lastUsedID)
@@ -297,7 +275,7 @@ func TestRequireAPIKey_RawKeyNeverLogged(t *testing.T) {
 	logged := buf.String()
 	require.NotEmpty(t, logged, "the denial must be logged")
 	assert.NotContains(t, logged, rawKey, "the raw key must never reach the logs")
-	assert.NotContains(t, logged, hashAPIKey(rawKey), "the key hash must not reach the logs either")
+	assert.NotContains(t, logged, store.HashAPIKey(rawKey), "the key hash must not reach the logs either")
 }
 
 // TestRequireAPIKey_LogsForwardedClientIP checks that denial logs name the

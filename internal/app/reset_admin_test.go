@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +16,7 @@ import (
 // fakeResetAdminStore holds at most one user, keyed by email.
 type fakeResetAdminStore struct {
 	user     *model.User
-	created  *UserResponse
+	created  *store.UserResponse
 	calls    []string
 	password string
 	// passwordErr fails the password write.
@@ -24,22 +25,22 @@ type fakeResetAdminStore struct {
 
 func (f *fakeResetAdminStore) GetUserByEmail(_ context.Context, email string) (*model.User, error) {
 	if f.user == nil || f.user.Email != email {
-		return nil, ErrUserNotFound
+		return nil, store.ErrUserNotFound
 	}
 	return f.user, nil
 }
 
-func (f *fakeResetAdminStore) CreateUser(_ context.Context, name, email, password, role string) (*UserResponse, error) {
+func (f *fakeResetAdminStore) CreateUser(_ context.Context, name, email, password, role string) (*store.UserResponse, error) {
 	f.calls = append(f.calls, "create")
 	f.password = password
-	f.created = &UserResponse{ID: 1, Name: name, Email: email, Role: role, Active: true}
+	f.created = &store.UserResponse{ID: 1, Name: name, Email: email, Role: role, Active: true}
 	return f.created, nil
 }
 
-func (f *fakeResetAdminStore) UpdateUser(_ context.Context, _ int64, _, _, role string) (*UserResponse, error) {
+func (f *fakeResetAdminStore) UpdateUser(_ context.Context, _ int64, _, _, role string) (*store.UserResponse, error) {
 	f.calls = append(f.calls, "role:"+role)
 	f.user.Role = role
-	return &UserResponse{}, nil
+	return &store.UserResponse{}, nil
 }
 
 func (f *fakeResetAdminStore) SetUserPasswordAndRevokeSessions(_ context.Context, _ int64, password string) error {

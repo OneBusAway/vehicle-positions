@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -287,7 +288,7 @@ type overviewInput struct {
 	now       time.Time
 	ix        *rider.Index
 	vehicles  int
-	trips     map[string]ActiveTripInfo
+	trips     map[string]store.ActiveTripInfo
 	tracked   []*tracking.VehicleState
 	alerts    []alerting.AlertEntry
 	settings  alerting.AlertSettings
@@ -434,7 +435,7 @@ func onTimeShares(rep *reporting.ServiceReport) reporting.OnTimeSplit {
 // A vehicle is placed where the tracker last put it along its trip's shape; a
 // vehicle not yet placed, or gone from the tracker, is counted on its route
 // and not drawn.
-func overviewRoutes(ix *rider.Index, trips map[string]ActiveTripInfo, tracked map[string]*tracking.VehicleState, quiet map[string]alerting.AlertEntry, today *reporting.ServiceReport) []overviewRoute {
+func overviewRoutes(ix *rider.Index, trips map[string]store.ActiveTripInfo, tracked map[string]*tracking.VehicleState, quiet map[string]alerting.AlertEntry, today *reporting.ServiceReport) []overviewRoute {
 	byRoute := make(map[string][]string)
 	for vehicleID, trip := range trips {
 		byRoute[trip.RouteID] = append(byRoute[trip.RouteID], vehicleID)

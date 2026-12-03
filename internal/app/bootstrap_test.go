@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,12 +31,12 @@ func (f *fakeBootstrapStore) CountUsersByRole(_ context.Context, role string) (i
 	return 0, nil
 }
 
-func (f *fakeBootstrapStore) CreateUser(_ context.Context, name, email, _, role string) (*UserResponse, error) {
+func (f *fakeBootstrapStore) CreateUser(_ context.Context, name, email, _, role string) (*store.UserResponse, error) {
 	if f.createErr != nil {
 		return nil, f.createErr
 	}
 	f.created = append(f.created, email)
-	return &UserResponse{Name: name, Email: email, Role: role}, nil
+	return &store.UserResponse{Name: name, Email: email, Role: role}, nil
 }
 
 func TestBootstrapAdminCreatesWhenZeroAdmins(t *testing.T) {
@@ -97,7 +99,7 @@ func TestBootstrapAdminPropagatesCountError(t *testing.T) {
 // Concurrent startup: both instances read zero admins, one INSERT wins on the
 // email unique index, the other must not fail startup.
 func TestBootstrapAdminTreatsDuplicateEmailAsAlreadyBootstrapped(t *testing.T) {
-	store := &fakeBootstrapStore{adminCount: 0, createErr: ErrDuplicateEmail}
+	store := &fakeBootstrapStore{adminCount: 0, createErr: store.ErrDuplicateEmail}
 	err := bootstrapAdmin(context.Background(), store, "admin@example.com", "supersecret123")
 	require.NoError(t, err)
 }
@@ -114,8 +116,8 @@ func TestBootstrapAdminPropagatesCreateError(t *testing.T) {
 // bootstrapAdmin runs the real CountUsersByRole/CreateUser SQL without error
 // — it does not assert whether a new admin was actually created.
 func TestBootstrapAdminRealStore(t *testing.T) {
-	store := newTestStore(t)
-	email := uniqueEmail(t)
+	store := storetest.New(t)
+	email := storetest.UniqueEmail(t)
 	err := bootstrapAdmin(context.Background(), store, email, "supersecret123")
 	require.NoError(t, err)
 }

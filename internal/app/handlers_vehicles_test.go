@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -23,12 +24,12 @@ import (
 )
 
 type mockVehicleStore struct {
-	vehicles map[string]*VehicleResponse
+	vehicles map[string]*store.VehicleResponse
 	err      error
 
 	// Recorded by ListVehiclesPage so paging and filter tests can assert
 	// what the handler asked the store for.
-	gotFilter VehicleFilter
+	gotFilter store.VehicleFilter
 }
 
 // pageSlice returns the limit/offset window of s, mirroring SQL LIMIT/OFFSET
@@ -46,14 +47,14 @@ func pageSlice[T any](s []T, limit, offset int32) []T {
 }
 
 func newMockVehicleStore() *mockVehicleStore {
-	return &mockVehicleStore{vehicles: make(map[string]*VehicleResponse)}
+	return &mockVehicleStore{vehicles: make(map[string]*store.VehicleResponse)}
 }
 
-func (m *mockVehicleStore) ListVehicles(_ context.Context) ([]VehicleResponse, error) {
+func (m *mockVehicleStore) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
-	result := make([]VehicleResponse, 0, len(m.vehicles))
+	result := make([]store.VehicleResponse, 0, len(m.vehicles))
 	for _, v := range m.vehicles {
 		result = append(result, *v)
 	}
@@ -64,7 +65,7 @@ func (m *mockVehicleStore) ListVehicles(_ context.Context) ([]VehicleResponse, e
 // orders by created_at DESC with an id tiebreaker. Only the totality of the
 // order matters to the handler. Q and AgencyTag are recorded rather than
 // applied — matching them is the store's job, tested against Postgres.
-func (m *mockVehicleStore) ListVehiclesPage(_ context.Context, filter VehicleFilter) ([]VehicleResponse, error) {
+func (m *mockVehicleStore) ListVehiclesPage(_ context.Context, filter store.VehicleFilter) ([]store.VehicleResponse, error) {
 	m.gotFilter = filter
 	if m.err != nil {
 		return nil, m.err
@@ -75,7 +76,7 @@ func (m *mockVehicleStore) ListVehiclesPage(_ context.Context, filter VehicleFil
 	}
 	sort.Strings(ids)
 
-	all := make([]VehicleResponse, 0, len(ids))
+	all := make([]store.VehicleResponse, 0, len(ids))
 	for _, id := range ids {
 		v := m.vehicles[id]
 		if !filter.IncludeInactive && !v.Active {
@@ -90,11 +91,11 @@ func (m *mockVehicleStore) ListVehiclesPage(_ context.Context, filter VehicleFil
 // the handler must not depend on that to keep "vehicles" from encoding as null.
 type nilVehiclePager struct{}
 
-func (nilVehiclePager) ListVehiclesPage(context.Context, VehicleFilter) ([]VehicleResponse, error) {
+func (nilVehiclePager) ListVehiclesPage(context.Context, store.VehicleFilter) ([]store.VehicleResponse, error) {
 	return nil, nil
 }
 
-func (m *mockVehicleStore) GetVehicle(_ context.Context, id string) (*VehicleResponse, error) {
+func (m *mockVehicleStore) GetVehicle(_ context.Context, id string) (*store.VehicleResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -105,7 +106,7 @@ func (m *mockVehicleStore) GetVehicle(_ context.Context, id string) (*VehicleRes
 	return v, nil
 }
 
-func (m *mockVehicleStore) UpsertVehicle(_ context.Context, id, label, agencyTag string) (*VehicleResponse, error) {
+func (m *mockVehicleStore) UpsertVehicle(_ context.Context, id, label, agencyTag string) (*store.VehicleResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -117,7 +118,7 @@ func (m *mockVehicleStore) UpsertVehicle(_ context.Context, id, label, agencyTag
 		v.UpdatedAt = now
 		return v, nil
 	}
-	v := &VehicleResponse{
+	v := &store.VehicleResponse{
 		ID:        id,
 		Label:     label,
 		AgencyTag: agencyTag,
@@ -152,8 +153,8 @@ func postVehicle(handler http.HandlerFunc, body []byte) *httptest.ResponseRecord
 func TestHandleListVehicles_WithVehicles(t *testing.T) {
 	st := newMockVehicleStore()
 	now := time.Now()
-	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
-	st.vehicles["bus-2"] = &VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &store.VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-2"] = &store.VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: true, CreatedAt: now, UpdatedAt: now}
 
 	handler := handleListVehicles(st)
 	req := httptest.NewRequest("GET", "/api/v1/admin/vehicles", nil)
@@ -176,7 +177,7 @@ func TestHandleListVehicles_WithVehicles(t *testing.T) {
 func TestHandleListVehicles_EmptyPage(t *testing.T) {
 	tests := []struct {
 		name  string
-		store VehiclePager
+		store store.VehiclePager
 	}{
 		{name: "empty slice from the store", store: newMockVehicleStore()},
 		{name: "nil slice from the store", store: nilVehiclePager{}},
@@ -217,7 +218,7 @@ func TestHandleListVehicles_HasMore(t *testing.T) {
 			now := time.Now()
 			for i := 1; i <= tt.rows; i++ {
 				id := fmt.Sprintf("bus-%d", i)
-				st.vehicles[id] = &VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
+				st.vehicles[id] = &store.VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
 			}
 
 			handler := handleListVehicles(st)
@@ -298,7 +299,7 @@ func TestHandleListVehicles_PagesResults(t *testing.T) {
 	st := newMockVehicleStore()
 	now := time.Now()
 	for _, id := range []string{"bus-1", "bus-2", "bus-3"} {
-		st.vehicles[id] = &VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
+		st.vehicles[id] = &store.VehicleResponse{ID: id, Label: id, Active: true, CreatedAt: now, UpdatedAt: now}
 	}
 
 	handler := handleListVehicles(st)
@@ -320,8 +321,8 @@ func TestHandleListVehicles_PagesResults(t *testing.T) {
 func TestHandleListVehicles_IncludesInactive(t *testing.T) {
 	st := newMockVehicleStore()
 	now := time.Now()
-	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
-	st.vehicles["bus-2"] = &VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: false, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &store.VehicleResponse{ID: "bus-1", Label: "Bus 1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-2"] = &store.VehicleResponse{ID: "bus-2", Label: "Bus 2", Active: false, CreatedAt: now, UpdatedAt: now}
 
 	handler := handleListVehicles(st)
 	req := httptest.NewRequest("GET", "/api/v1/admin/vehicles", nil)
@@ -354,7 +355,7 @@ func TestHandleListVehicles_StoreError(t *testing.T) {
 func TestHandleGetVehicle_Found(t *testing.T) {
 	st := newMockVehicleStore()
 	now := time.Now()
-	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Bus 1", AgencyTag: "nairobi", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &store.VehicleResponse{ID: "bus-1", Label: "Bus 1", AgencyTag: "nairobi", Active: true, CreatedAt: now, UpdatedAt: now}
 
 	handler := handleGetVehicle(st)
 	req := httptest.NewRequest("GET", "/api/v1/admin/vehicles/bus-1", nil)
@@ -364,7 +365,7 @@ func TestHandleGetVehicle_Found(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var vehicle VehicleResponse
+	var vehicle store.VehicleResponse
 	err := json.NewDecoder(w.Body).Decode(&vehicle)
 	require.NoError(t, err)
 	assert.Equal(t, "bus-1", vehicle.ID)
@@ -452,7 +453,7 @@ func TestHandleUpsertVehicle_CreateNew(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var vehicle VehicleResponse
+	var vehicle store.VehicleResponse
 	err := json.NewDecoder(w.Body).Decode(&vehicle)
 	require.NoError(t, err)
 	assert.Equal(t, "bus-1", vehicle.ID)
@@ -464,7 +465,7 @@ func TestHandleUpsertVehicle_CreateNew(t *testing.T) {
 func TestHandleUpsertVehicle_UpdateExisting(t *testing.T) {
 	st := newMockVehicleStore()
 	now := time.Now()
-	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Label: "Old Label", AgencyTag: "old-tag", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &store.VehicleResponse{ID: "bus-1", Label: "Old Label", AgencyTag: "old-tag", Active: true, CreatedAt: now, UpdatedAt: now}
 
 	handler := handleUpsertVehicle(st)
 	body := []byte(`{"id":"bus-1","label":"New Label","agency_tag":"new-tag"}`)
@@ -472,7 +473,7 @@ func TestHandleUpsertVehicle_UpdateExisting(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var vehicle VehicleResponse
+	var vehicle store.VehicleResponse
 	err := json.NewDecoder(w.Body).Decode(&vehicle)
 	require.NoError(t, err)
 	assert.Equal(t, "bus-1", vehicle.ID)
@@ -624,7 +625,7 @@ func TestHandleUpsertVehicle_MinimalFields(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var vehicle VehicleResponse
+	var vehicle store.VehicleResponse
 	err := json.NewDecoder(w.Body).Decode(&vehicle)
 	require.NoError(t, err)
 	assert.Equal(t, "bus-1", vehicle.ID)
@@ -702,7 +703,7 @@ func TestHandleUpsertVehicle_TypeMismatchSanitized(t *testing.T) {
 func TestHandleDeactivateVehicle_HappyPath(t *testing.T) {
 	st := newMockVehicleStore()
 	now := time.Now()
-	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &store.VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
 
 	handler := handleDeactivateVehicle(st, tracking.NewTracker(5*time.Minute))
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/vehicles/bus-1", nil)
@@ -717,7 +718,7 @@ func TestHandleDeactivateVehicle_HappyPath(t *testing.T) {
 func TestHandleDeactivateVehicle_RemovesFromFeed(t *testing.T) {
 	st := newMockVehicleStore()
 	now := time.Now()
-	st.vehicles["bus-1"] = &VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
+	st.vehicles["bus-1"] = &store.VehicleResponse{ID: "bus-1", Active: true, CreatedAt: now, UpdatedAt: now}
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now.Unix()})

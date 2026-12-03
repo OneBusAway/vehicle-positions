@@ -19,12 +19,14 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// rawAPIKeyPattern matches a raw key as generateAPIKey makes it: 32 random
+// rawAPIKeyPattern matches a raw key as GenerateAPIKey makes it: 32 random
 // bytes, hex-encoded.
 var rawAPIKeyPattern = regexp.MustCompile(`[0-9a-f]{64}`)
 
@@ -241,7 +243,7 @@ func TestAPIKeyCreate_ShowsKeyOnce(t *testing.T) {
 
 	require.Len(t, st.keys, 1)
 	assert.Equal(t, "OneBusAway", st.keys[0].Name)
-	assert.Equal(t, hashAPIKey(rawKey), st.keys[0].KeyHash, "the key on the page must be the one whose hash was stored")
+	assert.Equal(t, store.HashAPIKey(rawKey), st.keys[0].KeyHash, "the key on the page must be the one whose hash was stored")
 	assert.NotContains(t, body, st.keys[0].KeyHash)
 
 	assert.Contains(t, body, `<h2 class="h1">1 key is active</h2>`, "the headline counts the key just made")
@@ -393,7 +395,7 @@ func TestAPIKeyDeactivate(t *testing.T) {
 }
 
 func TestAPIKeyDeactivate_NotFound(t *testing.T) {
-	store := &fakeAPIKeyManager{deactivateErr: ErrAPIKeyNotFound}
+	store := &fakeAPIKeyManager{deactivateErr: store.ErrAPIKeyNotFound}
 	mux := newAPIKeysMux(t, store)
 
 	w := postAdminForm(t, mux, "/admin/api-keys/999/deactivate", "")
@@ -560,9 +562,9 @@ func TestAPIKeyRoutes_SignedOutGoToLogin(t *testing.T) {
 // page, and the page before it must link there, or it can be neither seen nor
 // deactivated from the admin UI.
 func TestAPIKeysPage_ReachesEveryKey(t *testing.T) {
-	store := newTestStore(t)
-	clearAPIKeys(t, store)
-	t.Cleanup(func() { clearAPIKeys(t, store) })
+	store := storetest.New(t)
+	storetest.ClearAPIKeys(t, store)
+	t.Cleanup(func() { storetest.ClearAPIKeys(t, store) })
 
 	// 1001 keys, one a minute apart, "Consumer 0001" the oldest.
 	_, err := store.Pool().Exec(context.Background(), `

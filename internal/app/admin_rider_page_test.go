@@ -20,12 +20,13 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // newRiderPageMux serves the admin UI with source as the rider service,
 // rides as the rides store, and ix as the schedule.
-func newRiderPageMux(t *testing.T, source riderPageSource, rides RideLister, ix *rider.Index) (*http.ServeMux, *adminUI) {
+func newRiderPageMux(t *testing.T, source riderPageSource, rides store.RideLister, ix *rider.Index) (*http.ServeMux, *adminUI) {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.rider = source
@@ -61,17 +62,17 @@ func enabledRiderStatus() riderStatusResponse {
 // recordingRideLister is a RideLister that serves rides as the store does
 // and remembers what it was asked for.
 type recordingRideLister struct {
-	rides []Ride
+	rides []store.Ride
 	err   error
 	calls []string
 }
 
-func (f *recordingRideLister) ListRides(_ context.Context, status string, limit, offset int) ([]Ride, error) {
+func (f *recordingRideLister) ListRides(_ context.Context, status string, limit, offset int) ([]store.Ride, error) {
 	f.calls = append(f.calls, fmt.Sprintf("%s limit=%d offset=%d", status, limit, offset))
 	if f.err != nil {
 		return nil, f.err
 	}
-	var out []Ride
+	var out []store.Ride
 	for _, r := range f.rides {
 		if status == "" || r.Status == status {
 			out = append(out, r)
@@ -144,7 +145,7 @@ func TestRiderPage_RequiresAdminSession(t *testing.T) {
 }
 
 func TestRiderPage_Off(t *testing.T) {
-	rides := &recordingRideLister{rides: []Ride{{ID: "r1", TripID: "T1", Status: "active"}}}
+	rides := &recordingRideLister{rides: []store.Ride{{ID: "r1", TripID: "T1", Status: "active"}}}
 	mux, _ := newRiderPageMux(t, riderOff{}, rides, nil)
 
 	body := getAdminPage(t, mux, "/admin/rider")
@@ -211,8 +212,8 @@ func TestRiderPage_OnWithRides(t *testing.T) {
 	require.Equal(t, http.StatusOK, env.do(t, "POST", "/api/v1/rider/rides/"+arrived.RideID+"/end", endedTok, map[string]any{"reason": "arrived"}).Code)
 
 	ended := time.Date(2026, 9, 2, 16, 30, 0, 0, time.UTC)
-	env.store.riders["r-rejected"] = &Rider{ID: "r-rejected", Tier: "blocked"}
-	env.store.rides["rejected"] = &Ride{ID: "rejected", RiderID: "r-rejected", TripID: "T4", StartDate: "20260902", RouteID: "R1",
+	env.store.riders["r-rejected"] = &store.Rider{ID: "r-rejected", Tier: "blocked"}
+	env.store.rides["rejected"] = &store.Ride{ID: "rejected", RiderID: "r-rejected", TripID: "T4", StartDate: "20260902", RouteID: "R1",
 		Status: "ended", State: "rejected", EndReason: "off_route", PointsTotal: 9, PointsMatched: 2,
 		StartedAt: ended.Add(-20 * time.Minute), EndedAt: &ended}
 
@@ -320,11 +321,11 @@ func TestRiderPage_TrustedFeeds(t *testing.T) {
 }
 
 func TestRiderPage_Paging(t *testing.T) {
-	var rides []Ride
+	var rides []store.Ride
 	start := time.Date(2026, 9, 2, 15, 0, 0, 0, time.UTC)
 	for i := 0; i < adminPageSize+1; i++ {
 		end := start.Add(time.Duration(i) * time.Minute)
-		rides = append(rides, Ride{ID: fmt.Sprintf("r%d", i), TripID: fmt.Sprintf("trip-%03d", i), Status: "ended", State: "verified", StartedAt: end.Add(-time.Minute), EndedAt: &end})
+		rides = append(rides, store.Ride{ID: fmt.Sprintf("r%d", i), TripID: fmt.Sprintf("trip-%03d", i), Status: "ended", State: "verified", StartedAt: end.Add(-time.Minute), EndedAt: &end})
 	}
 	store := &recordingRideLister{rides: rides}
 	mux, _ := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, store, nil)
@@ -365,7 +366,7 @@ func TestRiderPage_DriverTripLink(t *testing.T) {
 	ix := ridertest.LoadFixtureIndex(t)
 	pacific := ix.Timezone()
 	now := time.Now()
-	st := &recordingRideLister{rides: []Ride{
+	st := &recordingRideLister{rides: []store.Ride{
 		{ID: "a", TripID: "T1", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 		{ID: "b", TripID: "T4", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 		{ID: "c", TripID: "T2", StartDate: "20260905", Status: "active", State: "pending", StartedAt: now},
@@ -375,7 +376,7 @@ func TestRiderPage_DriverTripLink(t *testing.T) {
 		{ID: "f", TripID: "T3", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 	}}
 	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, st, ix)
-	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{
+	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{
 		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 7, 58, 0, 0, pacific)},
 		"veh-2": {TripID: 43, GtfsTripID: "T4", StartTime: time.Date(2026, 9, 2, 9, 57, 0, 0, pacific)},
 		"veh-3": {TripID: 44, GtfsTripID: "T4", StartTime: time.Date(2026, 9, 2, 9, 59, 0, 0, pacific)},
@@ -411,11 +412,11 @@ func TestRiderPage_DriverTripLink(t *testing.T) {
 // driver trip's run cannot be dated, so no ride is linked to one.
 func TestRiderPage_DriverTripLinkWithoutASchedule(t *testing.T) {
 	now := time.Now()
-	st := &recordingRideLister{rides: []Ride{
+	st := &recordingRideLister{rides: []store.Ride{
 		{ID: "a", TripID: "T1", StartDate: "20260902", Status: "active", State: "verified", StartedAt: now},
 	}}
 	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, st, nil)
-	ui.activeTrips = &fakeActiveTrips{m: map[string]ActiveTripInfo{
+	ui.activeTrips = &fakeActiveTrips{m: map[string]store.ActiveTripInfo{
 		"veh-1": {TripID: 42, GtfsTripID: "T1", StartTime: time.Date(2026, 9, 2, 14, 58, 0, 0, time.UTC)},
 	}}
 
@@ -429,7 +430,7 @@ func TestRiderPage_EscapesRiderText(t *testing.T) {
 	status := enabledRiderStatus()
 	status.GTFS.Source = `<script>alert("source")</script>`
 	status.TrustedFeeds = []riderFeedStatus{{URL: `https://feed.example/?q=<script>alert("url")</script>`, LastError: `<img src=x onerror=alert("error")>`}}
-	store := &recordingRideLister{rides: []Ride{
+	store := &recordingRideLister{rides: []store.Ride{
 		{ID: "a", TripID: `<script>alert("trip")</script>`, StartDate: `<b>date</b>`, RouteID: `"><img src=x onerror=alert("route")>`, Status: "ended", State: `<i>state</i>`, EndReason: `<b>reason</b>`, StartedAt: now, EndedAt: &now},
 	}}
 	mux, _ := newRiderPageMux(t, fakeRiderPageSource{status: status}, store, nil)
@@ -454,11 +455,11 @@ func TestRiderPage_EscapesRiderText(t *testing.T) {
 
 func TestRiderPage_Errors(t *testing.T) {
 	now := time.Now()
-	active := []Ride{{ID: "a", TripID: "T1", Status: "active", State: "pending", StartedAt: now}}
+	active := []store.Ride{{ID: "a", TripID: "T1", Status: "active", State: "pending", StartedAt: now}}
 	tests := []struct {
 		name       string
 		source     riderPageSource
-		rides      RideLister
+		rides      store.RideLister
 		trips      ActiveTripLister
 		path       string
 		wantStatus int

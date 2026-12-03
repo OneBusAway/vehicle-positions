@@ -1001,6 +1001,7 @@ func structJSONFields(t *testing.T) map[string][]structJSONField {
 	files = append(files, packageFiles(t, "../feedhealth")...)
 	files = append(files, packageFiles(t, "../reporting")...)
 	files = append(files, packageFiles(t, "../alerting")...)
+	files = append(files, packageFiles(t, "../store")...)
 	for _, parsed := range files {
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			spec, ok := node.(*ast.TypeSpec)

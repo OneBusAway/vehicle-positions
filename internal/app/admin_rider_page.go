@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // riderPageSource is what the Rider mode page reads from the rider service:
@@ -120,7 +121,7 @@ func (ui *adminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	// progress are matched with what is on the road now.
 	ix := ui.reports.Index()
 	driverTrips := map[rider.TripKey]int64{}
-	if slices.ContainsFunc(rides, func(ride Ride) bool { return ride.Status == "active" }) {
+	if slices.ContainsFunc(rides, func(ride store.Ride) bool { return ride.Status == "active" }) {
 		active, err := ui.activeTrips.ListActiveTripsByVehicle(ctx)
 		if err != nil {
 			slog.Error("rider page: list active trips by vehicle", "error", err)
@@ -223,12 +224,12 @@ func (ui *adminUI) riderUse(ctx context.Context, ix *rider.Index) (riderUseView,
 
 // newRiderUse draws days, which may leave out a day with no ride, as a bar
 // for each of the riderUseDays service days from first.
-func newRiderUse(days []RideDay, first time.Time) riderUseView {
-	byDate := make(map[string]RideDay, len(days))
+func newRiderUse(days []store.RideDay, first time.Time) riderUseView {
+	byDate := make(map[string]store.RideDay, len(days))
 	for _, d := range days {
 		byDate[d.StartDate] = d
 	}
-	var total RideDay
+	var total store.RideDay
 	bars := make([]chartBar, 0, riderUseDays)
 	rows := make([]riderUseDay, 0, riderUseDays)
 	for i := range riderUseDays {
@@ -266,7 +267,7 @@ func newRiderUse(days []RideDay, first time.Time) riderUseView {
 
 // newRiderRideRow is ride as the page lists it, its route named and coloured
 // from ix when the schedule has it, and its times on loc.
-func newRiderRideRow(ride Ride, ix *rider.Index, loc *time.Location) riderRideRow {
+func newRiderRideRow(ride store.Ride, ix *rider.Index, loc *time.Location) riderRideRow {
 	row := riderRideRow{
 		TripID:        ride.TripID,
 		StartDay:      ride.StartDate,
@@ -300,7 +301,7 @@ func newRiderRideRow(ride Ride, ix *rider.Index, loc *time.Location) riderRideRo
 // A driver trip the schedule cannot date has no entry: one with only a
 // route, one whose trip ix does not have, and every one while no schedule is
 // loaded. A ride can't start without its trip in the schedule.
-func soleDriverTrips(active map[string]ActiveTripInfo, ix *rider.Index) map[rider.TripKey]int64 {
+func soleDriverTrips(active map[string]store.ActiveTripInfo, ix *rider.Index) map[rider.TripKey]int64 {
 	byRun := make(map[rider.TripKey]int64, len(active))
 	if ix == nil {
 		return byRun

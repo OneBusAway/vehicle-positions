@@ -23,6 +23,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -315,93 +317,13 @@ func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 	}
 }
 
-// TestStore_AuditLog_SignOutRecordedOnce: the second sign-out of a token adds
-// nothing to the revocation list, so it records nothing either, whether it
-// comes after the first or at the same time.
-func TestStore_AuditLog_SignOutRecordedOnce(t *testing.T) {
-	store := newAuditTestStore(t)
-	fx := newAuditFixture(t, store)
-	ctx := signingThrough(asTestAdmin(), audit.AuditViaAPI)
-	signOut := func(jti string) error {
-		return store.RevokeToken(ctx, jti, fx.userID, time.Now().Add(time.Hour))
-	}
-
-	t.Run("one after the other", func(t *testing.T) {
-		mark := lastAuditID(t, store)
-		require.NoError(t, signOut("aud-twice"))
-		require.NoError(t, signOut("aud-twice"))
-		rows := auditRowsAfter(t, store, mark)
-		require.Len(t, rows, 1)
-		assert.Equal(t, audit.AuditSignOut, rows[0].Action)
-	})
-
-	t.Run("at the same time", func(t *testing.T) {
-		mark := lastAuditID(t, store)
-		const tabs = 6
-		errs := make(chan error, tabs)
-		for range tabs {
-			go func() { errs <- signOut("aud-tabs") }()
-		}
-		for range tabs {
-			require.NoError(t, <-errs)
-		}
-		assert.Len(t, auditRowsAfter(t, store, mark), 1)
-	})
-}
-
-// TestStore_AuditLog_OtherSessionsRecordNothing: a driver signs in and out
-// with no row, and so even while none can be written. Neither does an actor
-// that is making a change, not signing in or out.
-func TestStore_AuditLog_OtherSessionsRecordNothing(t *testing.T) {
-	store := newAuditTestStore(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
-	driver := &model.User{ID: 7, Email: "aud-ana@example.org", Role: model.RoleDriver}
-	for name, ctx := range map[string]context.Context{
-		"a driver":                 audit.WithSessionActor(req, driver, audit.AuditViaAPI, false),
-		"an admin making a change": asTestAdmin(),
-	} {
-		t.Run(name, func(t *testing.T) {
-			fx := newAuditFixture(t, store)
-			failWrites(t, store, "BEFORE INSERT", "audit_log", "true", `RAISE EXCEPTION 'test failure';`)
-			mark := lastAuditID(t, store)
-
-			_, err := store.CreateRefreshToken(ctx, "aud-hash", checkedUser(t, store, fx.userID), time.Now().Add(time.Hour))
-			require.NoError(t, err)
-			require.NoError(t, store.RevokeToken(ctx, "aud-jti", fx.userID, time.Now().Add(time.Hour)))
-
-			assert.Empty(t, auditRowsAfter(t, store, mark))
-			assert.Equal(t, 1, countRefreshRows(t, store, "aud-hash"))
-			assert.Equal(t, 1, countRevocationRows(t, store, "aud-jti"))
-		})
-	}
-}
-
-// TestStore_AuditLog_RenewalRecordsNothing: a token renewed is not a sign-in,
-// even by an account whose sign-ins are recorded.
-func TestStore_AuditLog_RenewalRecordsNothing(t *testing.T) {
-	store := newAuditTestStore(t)
-	fx := newAuditFixture(t, store)
-	ctx := signingThrough(asTestAdmin(), audit.AuditViaAPI)
-	_, err := store.CreateRefreshToken(ctx, "aud-first", checkedUser(t, store, fx.userID), time.Now().Add(time.Hour))
-	require.NoError(t, err)
-	first, err := store.GetRefreshToken(ctx, "aud-first")
-	require.NoError(t, err)
-	mark := lastAuditID(t, store)
-
-	_, rotated, err := store.RotateRefreshToken(ctx, first.ID, "aud-second", fx.userID, time.Now().Add(time.Hour))
-	require.NoError(t, err)
-	require.True(t, rotated)
-
-	assert.Empty(t, auditRowsAfter(t, store, mark))
-}
-
 // TestAuditLog_SessionsThroughTheServer is the whole path against the
 // database: an admin, a viewer and a driver sign in and out every way they
 // can, and the log has a row for each time the first two did.
 func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
-	st := newAuditTestStore(t)
+	st := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
-	accounts := make(map[string]*UserResponse)
+	accounts := make(map[string]*store.UserResponse)
 	for role, name := range map[string]string{model.RoleAdmin: "Ana Diaz", model.RoleViewer: "Vic Viewer", model.RoleDriver: "Dee Driver"} {
 		u, err := st.CreateUser(ctx, name, "aud-"+role+"@example.org", sessionPassword, role)
 		require.NoError(t, err)
@@ -432,7 +354,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 		return w
 	}
 
-	mark := lastAuditID(t, st)
+	mark := storetest.LastAuditID(t, st)
 	for _, role := range []string{model.RoleAdmin, model.RoleViewer, model.RoleDriver} {
 		// The API: sign in, and out twice with the same token. The second is
 		// refused, as a revoked token always is.
@@ -460,10 +382,10 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	}
 
 	got := make([]string, 0)
-	for _, r := range auditRowsAfter(t, st, mark) {
+	for _, r := range storetest.AuditRowsAfter(t, st, mark) {
 		require.NotNil(t, r.ActorID)
 		assert.Equal(t, audit.AuditSession, r.ObjectType)
-		assert.Equal(t, idText(*r.ActorID), r.ObjectID, "the row is about the account it is by")
+		assert.Equal(t, storetest.IDText(*r.ActorID), r.ObjectID, "the row is about the account it is by")
 		assert.Equal(t, "198.51.100.41", r.ActorIP)
 		assert.Empty(t, r.Before)
 		got = append(got, r.ActorEmail+" "+r.Action+" "+r.After)
@@ -482,7 +404,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	// The Audit log names the account, as it is called now.
 	_, err = st.UpdateUser(ctx, accounts[model.RoleAdmin].ID, "Ana Maria Diaz", "aud-admin@example.org", model.RoleAdmin)
 	require.NoError(t, err)
-	id := idText(accounts[model.RoleAdmin].ID)
+	id := storetest.IDText(accounts[model.RoleAdmin].ID)
 	session, err := generateJWT(&model.User{ID: accounts[model.RoleAdmin].ID, Email: "aud-admin@example.org", Role: model.RoleAdmin}, testSecret, sessionLifetime)
 	require.NoError(t, err)
 	w := serve(http.MethodGet, "/admin/audit?type=session&id="+id, "", func(r *http.Request) {

@@ -26,6 +26,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -36,7 +37,7 @@ import (
 type noopStore struct{}
 
 func (n *noopStore) GetUserByEmail(_ context.Context, _ string) (*model.User, error) {
-	return nil, ErrUserNotFound
+	return nil, store.ErrUserNotFound
 }
 func (n *noopStore) UpdateUserLastSeen(_ context.Context, _ int64) error { return nil }
 func (n *noopStore) RaiseAlert(_ context.Context, _ alerting.AlertEntry) (int64, error) {
@@ -49,37 +50,37 @@ func (n *noopStore) ClearAlertsLeftOpen(_ context.Context, _ []int64, _ time.Tim
 func (n *noopStore) ListClearedAlerts(_ context.Context, _ string, _, _ int) ([]alerting.ClearedAlert, error) {
 	return make([]alerting.ClearedAlert, 0), nil
 }
-func (n *noopStore) ListAlertsRaisedBetween(_ context.Context, _, _ time.Time) ([]raisedAlert, error) {
-	return make([]raisedAlert, 0), nil
+func (n *noopStore) ListAlertsRaisedBetween(_ context.Context, _, _ time.Time) ([]store.RaisedAlert, error) {
+	return make([]store.RaisedAlert, 0), nil
 }
-func (n *noopStore) ListUsers(_ context.Context) ([]UserResponse, error) {
-	return make([]UserResponse, 0), nil
+func (n *noopStore) ListUsers(_ context.Context) ([]store.UserResponse, error) {
+	return make([]store.UserResponse, 0), nil
 }
-func (n *noopStore) ListUsersPage(_ context.Context, _ UserFilter) ([]UserResponse, error) {
-	return make([]UserResponse, 0), nil
+func (n *noopStore) ListUsersPage(_ context.Context, _ store.UserFilter) ([]store.UserResponse, error) {
+	return make([]store.UserResponse, 0), nil
 }
-func (n *noopStore) GetUser(_ context.Context, _ int64) (*UserResponse, error) {
-	return &UserResponse{}, nil
+func (n *noopStore) GetUser(_ context.Context, _ int64) (*store.UserResponse, error) {
+	return &store.UserResponse{}, nil
 }
-func (n *noopStore) CreateUser(_ context.Context, _, _, _, _ string) (*UserResponse, error) {
+func (n *noopStore) CreateUser(_ context.Context, _, _, _, _ string) (*store.UserResponse, error) {
 	return nil, nil
 }
-func (n *noopStore) UpdateUser(_ context.Context, _ int64, _, _, _ string) (*UserResponse, error) {
+func (n *noopStore) UpdateUser(_ context.Context, _ int64, _, _, _ string) (*store.UserResponse, error) {
 	return nil, nil
 }
 func (n *noopStore) DeleteUser(_ context.Context, _ int64) error {
 	return nil
 }
-func (n *noopStore) ListVehicles(_ context.Context) ([]VehicleResponse, error) {
-	return make([]VehicleResponse, 0), nil
+func (n *noopStore) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
+	return make([]store.VehicleResponse, 0), nil
 }
-func (n *noopStore) ListVehiclesPage(_ context.Context, _ VehicleFilter) ([]VehicleResponse, error) {
-	return make([]VehicleResponse, 0), nil
+func (n *noopStore) ListVehiclesPage(_ context.Context, _ store.VehicleFilter) ([]store.VehicleResponse, error) {
+	return make([]store.VehicleResponse, 0), nil
 }
-func (n *noopStore) GetVehicle(_ context.Context, _ string) (*VehicleResponse, error) {
+func (n *noopStore) GetVehicle(_ context.Context, _ string) (*store.VehicleResponse, error) {
 	return nil, nil
 }
-func (n *noopStore) UpsertVehicle(_ context.Context, _, _, _ string) (*VehicleResponse, error) {
+func (n *noopStore) UpsertVehicle(_ context.Context, _, _, _ string) (*store.VehicleResponse, error) {
 	return nil, nil
 }
 func (n *noopStore) DeactivateVehicle(_ context.Context, _ string) error {
@@ -94,19 +95,19 @@ func (n *noopStore) SaveLocation(_ context.Context, _ *model.LocationReport) err
 func (n *noopStore) SaveLocationHistory(_ context.Context, _ int64, _ string, _ []*model.LocationReport) (int, error) {
 	return 0, nil
 }
-func (n *noopStore) CreateAssignment(_ context.Context, _ int64, _ string) (*AssignmentResponse, error) {
+func (n *noopStore) CreateAssignment(_ context.Context, _ int64, _ string) (*store.AssignmentResponse, error) {
 	return nil, nil
 }
 func (n *noopStore) DeleteAssignment(_ context.Context, _ int64, _ string) error {
 	return nil
 }
-func (n *noopStore) ListAssignmentsByUser(_ context.Context, _ int64) ([]AssignmentResponse, error) {
-	return make([]AssignmentResponse, 0), nil
+func (n *noopStore) ListAssignmentsByUser(_ context.Context, _ int64) ([]store.AssignmentResponse, error) {
+	return make([]store.AssignmentResponse, 0), nil
 }
-func (n *noopStore) ListAssignmentsByVehicle(_ context.Context, _ string) ([]AssignmentResponse, error) {
-	return make([]AssignmentResponse, 0), nil
+func (n *noopStore) ListAssignmentsByVehicle(_ context.Context, _ string) ([]store.AssignmentResponse, error) {
+	return make([]store.AssignmentResponse, 0), nil
 }
-func (n *noopStore) StartTrip(_ context.Context, _ int64, _, _, _ string) (*TripResponse, error) {
+func (n *noopStore) StartTrip(_ context.Context, _ int64, _, _, _ string) (*store.TripResponse, error) {
 	return nil, nil
 }
 func (n *noopStore) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string, error) {
@@ -116,7 +117,7 @@ func (n *noopStore) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string
 // EndTripByID reports no such trip, so TestAdminEndTripRoute_Registered can
 // assert a 404 body that only handleAdminEndTrip writes.
 func (n *noopStore) EndTripByID(_ context.Context, _ int64) (*model.TripSummary, error) {
-	return nil, ErrTripNotFound
+	return nil, store.ErrTripNotFound
 }
 func (n *noopStore) Ping(_ context.Context) error {
 	return nil
@@ -130,8 +131,8 @@ func (n *noopStore) VehicleExists(_ context.Context, _ string) (bool, error) {
 func (n *noopStore) CreateVehicle(_ context.Context, _, _, _ string) (bool, error) {
 	return true, nil
 }
-func (n *noopStore) ListActiveVehiclesByUser(_ context.Context, _ int64) ([]VehicleResponse, error) {
-	return make([]VehicleResponse, 0), nil
+func (n *noopStore) ListActiveVehiclesByUser(_ context.Context, _ int64) ([]store.VehicleResponse, error) {
+	return make([]store.VehicleResponse, 0), nil
 }
 func (n *noopStore) SetUserActiveAndRevokeSessions(_ context.Context, _ int64, _ bool) error {
 	return nil
@@ -142,7 +143,7 @@ func (n *noopStore) SetUserPasswordAndRevokeSessions(_ context.Context, _ int64,
 func (n *noopStore) GetUserCredentials(_ context.Context, _ int64) (string, string, error) {
 	return "", "", nil
 }
-func (n *noopStore) ChangeOwnPassword(_ context.Context, _ passwordChange) error { return nil }
+func (n *noopStore) ChangeOwnPassword(_ context.Context, _ store.PasswordChange) error { return nil }
 func (n *noopStore) CountUsersByRole(_ context.Context, _ string) (int, error) {
 	return 0, nil
 }
@@ -170,11 +171,11 @@ func (n *noopStore) GetTripSummary(_ context.Context, _ int64) (*model.TripSumma
 func (n *noopStore) ListTripLocations(_ context.Context, _ int64) ([]model.LocationPoint, error) {
 	return nil, nil
 }
-func (n *noopStore) ListActiveTripsByVehicle(_ context.Context) (map[string]ActiveTripInfo, error) {
+func (n *noopStore) ListActiveTripsByVehicle(_ context.Context) (map[string]store.ActiveTripInfo, error) {
 	return nil, nil
 }
 func (n *noopStore) GetAPIKeyByHash(_ context.Context, _ string) (*model.APIKey, error) {
-	return nil, ErrAPIKeyNotFound
+	return nil, store.ErrAPIKeyNotFound
 }
 func (n *noopStore) UpdateAPIKeyLastUsed(_ context.Context, _ int64) error {
 	return nil
@@ -214,8 +215,8 @@ func (n *noopStore) CreateRefreshToken(_ context.Context, _ string, _ *model.Use
 // GetRefreshToken reports every token as unknown. That is the safe stub for
 // wiring assertions: the refresh handler answers 401 instead of dereferencing
 // a nil token.
-func (n *noopStore) GetRefreshToken(_ context.Context, _ string) (*RefreshToken, error) {
-	return nil, ErrRefreshTokenNotFound
+func (n *noopStore) GetRefreshToken(_ context.Context, _ string) (*store.RefreshToken, error) {
+	return nil, store.ErrRefreshTokenNotFound
 }
 func (n *noopStore) RotateRefreshToken(_ context.Context, _ int64, _ string, _ int64, _ time.Time) (time.Time, bool, error) {
 	return time.Time{}, false, nil
@@ -227,28 +228,28 @@ func (n *noopStore) DeleteRefreshTokensForUser(_ context.Context, _ int64) error
 // Rider-mode store methods. Rider routes are not registered on a mux built
 // with a nil rider service, so only the two admin rider endpoints reach these;
 // the rest exist to satisfy appStore.
-func (n *noopStore) RegisterRider(_ context.Context, _, _, _, _ string) (*Rider, bool, error) {
+func (n *noopStore) RegisterRider(_ context.Context, _, _, _, _ string) (*store.Rider, bool, error) {
 	return nil, false, nil
 }
-func (n *noopStore) GetRider(_ context.Context, _ string) (*Rider, error) {
-	return nil, ErrRiderNotFound
+func (n *noopStore) GetRider(_ context.Context, _ string) (*store.Rider, error) {
+	return nil, store.ErrRiderNotFound
 }
-func (n *noopStore) StartRide(_ context.Context, _ *Ride) error {
+func (n *noopStore) StartRide(_ context.Context, _ *store.Ride) error {
 	return nil
 }
-func (n *noopStore) RecordRidePoints(_ context.Context, _, _ string, _ []RidePointRecord, _ RideProgress) error {
+func (n *noopStore) RecordRidePoints(_ context.Context, _, _ string, _ []store.RidePointRecord, _ store.RideProgress) error {
 	return nil
 }
-func (n *noopStore) FinishRide(_ context.Context, _ string, _ RideOutcome) (*Rider, error) {
-	return nil, ErrRideNotFound
+func (n *noopStore) FinishRide(_ context.Context, _ string, _ store.RideOutcome) (*store.Rider, error) {
+	return nil, store.ErrRideNotFound
 }
 func (n *noopStore) EndAllActiveRides(_ context.Context, _ string) (int64, error) {
 	return 0, nil
 }
-func (n *noopStore) ListRides(_ context.Context, _ string, _, _ int) ([]Ride, error) {
+func (n *noopStore) ListRides(_ context.Context, _ string, _, _ int) ([]store.Ride, error) {
 	return nil, nil
 }
-func (n *noopStore) CountRidesByDay(_ context.Context, _, _ string) ([]RideDay, error) {
+func (n *noopStore) CountRidesByDay(_ context.Context, _, _ string) ([]store.RideDay, error) {
 	return nil, nil
 }
 func (n *noopStore) CountRidersByTier(_ context.Context) (map[string]int, error) {
@@ -408,7 +409,7 @@ func TestLiveVehiclesRoute_DoesNotHitGetVehicle(t *testing.T) {
 type endedTripStore struct{ noopStore }
 
 func (e *endedTripStore) EndTripByID(_ context.Context, _ int64) (*model.TripSummary, error) {
-	return nil, ErrTripNotActive
+	return nil, store.ErrTripNotActive
 }
 
 // TestAdminEndTripRoute_Registered verifies POST /api/v1/admin/trips/{id}/end
@@ -599,12 +600,12 @@ const deactivatedFeedKey = "deactivated-feed-key"
 
 func (s *apiKeyStubStore) GetAPIKeyByHash(_ context.Context, keyHash string) (*model.APIKey, error) {
 	switch keyHash {
-	case hashAPIKey(s.rawKey):
+	case store.HashAPIKey(s.rawKey):
 		return &model.APIKey{ID: 1, Name: "feed consumer", KeyHash: keyHash, Active: true}, nil
-	case hashAPIKey(deactivatedFeedKey):
+	case store.HashAPIKey(deactivatedFeedKey):
 		return &model.APIKey{ID: 2, Name: "old consumer", KeyHash: keyHash, Active: false}, nil
 	}
-	return nil, ErrAPIKeyNotFound
+	return nil, store.ErrAPIKeyNotFound
 }
 
 // TestFeedRoute_Wiring verifies that FEED_AUTH_ENABLED actually gates both

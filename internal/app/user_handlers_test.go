@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,17 +23,17 @@ import (
 // --- Mock stores ---
 
 type mockUserPager struct {
-	users []UserResponse
+	users []store.UserResponse
 	err   error
 
 	// Recorded by ListUsersPage so paging and filter tests can assert what
 	// the handler asked the store for.
-	gotFilter UserFilter
+	gotFilter store.UserFilter
 }
 
 // Role, Q and ActiveOnly are recorded rather than applied — matching them is
 // the store's job, tested against Postgres.
-func (m *mockUserPager) ListUsersPage(_ context.Context, filter UserFilter) ([]UserResponse, error) {
+func (m *mockUserPager) ListUsersPage(_ context.Context, filter store.UserFilter) ([]store.UserResponse, error) {
 	m.gotFilter = filter
 	if m.err != nil {
 		return nil, m.err
@@ -44,37 +45,37 @@ func (m *mockUserPager) ListUsersPage(_ context.Context, filter UserFilter) ([]U
 // handler must not depend on that to keep "users" from encoding as null.
 type nilUserPager struct{}
 
-func (nilUserPager) ListUsersPage(context.Context, UserFilter) ([]UserResponse, error) {
+func (nilUserPager) ListUsersPage(context.Context, store.UserFilter) ([]store.UserResponse, error) {
 	return nil, nil
 }
 
 type mockUserGetter struct {
-	user *UserResponse
+	user *store.UserResponse
 	err  error
 }
 
-func (m *mockUserGetter) GetUser(ctx context.Context, id int64) (*UserResponse, error) {
+func (m *mockUserGetter) GetUser(ctx context.Context, id int64) (*store.UserResponse, error) {
 	return m.user, m.err
 }
 
 type mockUserCreator struct {
-	user *UserResponse
+	user *store.UserResponse
 	err  error
 }
 
-func (m *mockUserCreator) CreateUser(ctx context.Context, name, email, password, role string) (*UserResponse, error) {
+func (m *mockUserCreator) CreateUser(ctx context.Context, name, email, password, role string) (*store.UserResponse, error) {
 	return m.user, m.err
 }
 
 type mockUserUpdater struct {
-	user        *UserResponse
+	user        *store.UserResponse
 	err         error
 	passwordErr error
 	activeErr   error
 
 	// getUserResp / getUserErr control the GetUser stub used by the
 	// last-admin deactivation guard.
-	getUserResp *UserResponse
+	getUserResp *store.UserResponse
 	getUserErr  error
 
 	// countAdmins / countAdminsErr control the CountActiveUsersByRole
@@ -89,7 +90,7 @@ type mockUserUpdater struct {
 	calls           []string // "profile" / "password" / "active", in call order
 }
 
-func (m *mockUserUpdater) UpdateUser(ctx context.Context, id int64, name, email, role string) (*UserResponse, error) {
+func (m *mockUserUpdater) UpdateUser(ctx context.Context, id int64, name, email, role string) (*store.UserResponse, error) {
 	m.updateUserCalls++
 	m.calls = append(m.calls, "profile")
 	return m.user, m.err
@@ -119,7 +120,7 @@ func (m *mockUserUpdater) SetUserActiveAndRevokeSessions(_ context.Context, id i
 	return nil
 }
 
-func (m *mockUserUpdater) GetUser(_ context.Context, _ int64) (*UserResponse, error) {
+func (m *mockUserUpdater) GetUser(_ context.Context, _ int64) (*store.UserResponse, error) {
 	m.calls = append(m.calls, "getUser")
 	return m.getUserResp, m.getUserErr
 }
@@ -148,7 +149,7 @@ func decodeErrorResponse(t *testing.T, w *httptest.ResponseRecorder) string {
 
 // putUser builds and runs a PUT /api/v1/admin/users/{id} request against
 // handleUpdateUser, returning the recorder for assertions.
-func putUser(t *testing.T, store UserUpdater, id int64, body string) *httptest.ResponseRecorder {
+func putUser(t *testing.T, store store.UserUpdater, id int64, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	handler := handleUpdateUser(store)
 	idStr := strconv.FormatInt(id, 10)
@@ -160,8 +161,8 @@ func putUser(t *testing.T, store UserUpdater, id int64, body string) *httptest.R
 	return w
 }
 
-func newSampleUser() *UserResponse {
-	return &UserResponse{
+func newSampleUser() *store.UserResponse {
+	return &store.UserResponse{
 		ID:        1,
 		Name:      "Alice",
 		Email:     "alice@example.com",
@@ -179,9 +180,9 @@ func newSampleUser() *UserResponse {
 func TestHandleListUsers_EmptyPage(t *testing.T) {
 	tests := []struct {
 		name  string
-		store UserPager
+		store store.UserPager
 	}{
-		{name: "empty slice from the store", store: &mockUserPager{users: make([]UserResponse, 0)}},
+		{name: "empty slice from the store", store: &mockUserPager{users: make([]store.UserResponse, 0)}},
 		{name: "nil slice from the store", store: nilUserPager{}},
 	}
 
@@ -199,7 +200,7 @@ func TestHandleListUsers_EmptyPage(t *testing.T) {
 }
 
 func TestHandleListUsers_WithUsers(t *testing.T) {
-	users := []UserResponse{
+	users := []store.UserResponse{
 		{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin"},
 		{ID: 2, Name: "Bob", Email: "bob@example.com", Role: "driver"},
 	}
@@ -225,7 +226,7 @@ func TestHandleListUsers_WithUsers(t *testing.T) {
 // has_more and the row is trimmed off the page, while exactly limit rows is a
 // complete last page.
 func TestHandleListUsers_HasMore(t *testing.T) {
-	all := []UserResponse{
+	all := []store.UserResponse{
 		{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin"},
 		{ID: 2, Name: "Bob", Email: "bob@example.com", Role: "driver"},
 		{ID: 3, Name: "Carol", Email: "carol@example.com", Role: "driver"},
@@ -295,7 +296,7 @@ func TestHandleListUsers_PagingParams(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := &mockUserPager{users: make([]UserResponse, 0)}
+			store := &mockUserPager{users: make([]store.UserResponse, 0)}
 			handler := handleListUsers(store)
 			req := httptest.NewRequest("GET", "/api/v1/admin/users"+tt.query, nil)
 			w := httptest.NewRecorder()
@@ -315,7 +316,7 @@ func TestHandleListUsers_PagingParams(t *testing.T) {
 // TestHandleListUsers_PagesResults verifies limit/offset actually narrow the
 // response rather than only being validated.
 func TestHandleListUsers_PagesResults(t *testing.T) {
-	users := []UserResponse{
+	users := []store.UserResponse{
 		{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin"},
 		{ID: 2, Name: "Bob", Email: "bob@example.com", Role: "driver"},
 		{ID: 3, Name: "Carol", Email: "carol@example.com", Role: "driver"},
@@ -334,7 +335,7 @@ func TestHandleListUsers_PagesResults(t *testing.T) {
 }
 
 func TestHandleListUsers_NoPasswordInResponse(t *testing.T) {
-	users := []UserResponse{
+	users := []store.UserResponse{
 		{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin"},
 	}
 	handler := handleListUsers(&mockUserPager{users: users})
@@ -368,7 +369,7 @@ func TestHandleGetUser_Found(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var result UserResponse
+	var result store.UserResponse
 	err := json.NewDecoder(w.Body).Decode(&result)
 	require.NoError(t, err)
 	assert.Equal(t, "Alice", result.Name)
@@ -388,7 +389,7 @@ func TestHandleGetUser_NoPasswordInResponse(t *testing.T) {
 }
 
 func TestHandleGetUser_NotFound(t *testing.T) {
-	handler := handleGetUser(&mockUserGetter{err: ErrUserNotFound})
+	handler := handleGetUser(&mockUserGetter{err: store.ErrUserNotFound})
 	req := httptest.NewRequest("GET", "/api/v1/admin/users/999", nil)
 	req.SetPathValue("id", "999")
 	w := httptest.NewRecorder()
@@ -447,7 +448,7 @@ func TestHandleCreateUser_HappyPath(t *testing.T) {
 
 	assert.Equal(t, http.StatusCreated, w.Code)
 
-	var result UserResponse
+	var result store.UserResponse
 	err := json.NewDecoder(w.Body).Decode(&result)
 	require.NoError(t, err)
 	assert.Equal(t, "Alice", result.Name)
@@ -533,7 +534,7 @@ func TestHandleCreateUser_Validation(t *testing.T) {
 }
 
 func TestHandleCreateUser_DuplicateEmail(t *testing.T) {
-	handler := handleCreateUser(&mockUserCreator{err: ErrDuplicateEmail})
+	handler := handleCreateUser(&mockUserCreator{err: store.ErrDuplicateEmail})
 	body := `{"name":"Alice","email":"alice@example.com","password":"securepass","role":"admin"}`
 	req := httptest.NewRequest("POST", "/api/v1/admin/users", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
@@ -652,10 +653,10 @@ func TestHandleCreateUser_BodyTooLarge(t *testing.T) {
 // --- Update User ---
 
 func TestHandleUpdateUser_HappyPath(t *testing.T) {
-	updated := &UserResponse{ID: 1, Name: "Alice Updated", Email: "alice2@example.com", Role: "driver"}
+	updated := &store.UserResponse{ID: 1, Name: "Alice Updated", Email: "alice2@example.com", Role: "driver"}
 	handler := handleUpdateUser(&mockUserUpdater{
 		user:        updated,
-		getUserResp: &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true},
 	})
 	body := `{"name":"Alice Updated","email":"alice2@example.com","role":"driver"}`
 	req := httptest.NewRequest("PUT", "/api/v1/admin/users/1", bytes.NewReader([]byte(body)))
@@ -666,7 +667,7 @@ func TestHandleUpdateUser_HappyPath(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var result UserResponse
+	var result store.UserResponse
 	err := json.NewDecoder(w.Body).Decode(&result)
 	require.NoError(t, err)
 	assert.Equal(t, "Alice Updated", result.Name)
@@ -675,7 +676,7 @@ func TestHandleUpdateUser_HappyPath(t *testing.T) {
 }
 
 func TestHandleUpdateUser_NotFound(t *testing.T) {
-	handler := handleUpdateUser(&mockUserUpdater{getUserErr: ErrUserNotFound})
+	handler := handleUpdateUser(&mockUserUpdater{getUserErr: store.ErrUserNotFound})
 	body := `{"name":"Alice","email":"a@b.com","role":"driver"}`
 	req := httptest.NewRequest("PUT", "/api/v1/admin/users/999", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
@@ -689,8 +690,8 @@ func TestHandleUpdateUser_NotFound(t *testing.T) {
 
 func TestHandleUpdateUser_DuplicateEmail(t *testing.T) {
 	handler := handleUpdateUser(&mockUserUpdater{
-		err:         ErrDuplicateEmail,
-		getUserResp: &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true},
+		err:         store.ErrDuplicateEmail,
+		getUserResp: &store.UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true},
 	})
 	body := `{"name":"Alice","email":"taken@example.com","role":"driver"}`
 	req := httptest.NewRequest("PUT", "/api/v1/admin/users/1", bytes.NewReader([]byte(body)))
@@ -843,7 +844,7 @@ func TestHandleUpdateUser_UnknownFieldRejected(t *testing.T) {
 func TestHandleUpdateUser_DBError(t *testing.T) {
 	handler := handleUpdateUser(&mockUserUpdater{
 		err:         errors.New("database down"),
-		getUserResp: &UserResponse{ID: 1, Name: "Alice", Email: "a@b.com", Role: "driver", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Alice", Email: "a@b.com", Role: "driver", Active: true},
 	})
 	body := `{"name":"Alice","email":"a@b.com","role":"driver"}`
 	req := httptest.NewRequest("PUT", "/api/v1/admin/users/1", bytes.NewReader([]byte(body)))
@@ -872,8 +873,8 @@ func TestHandleUpdateUser_BodyTooLarge(t *testing.T) {
 func TestHandleUpdateUser_PasswordOptional(t *testing.T) {
 	t.Run("blank password leaves the hash alone", func(t *testing.T) {
 		store := &mockUserUpdater{
-			user:        &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"},
-			getUserResp: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
+			user:        &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"},
+			getUserResp: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
 		}
 		rr := putUser(t, store, 1, `{"name":"N","email":"n@test.com","role":"driver"}`)
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
@@ -881,8 +882,8 @@ func TestHandleUpdateUser_PasswordOptional(t *testing.T) {
 	})
 	t.Run("new password is applied after the profile update", func(t *testing.T) {
 		store := &mockUserUpdater{
-			user:        &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"},
-			getUserResp: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
+			user:        &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"},
+			getUserResp: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
 		}
 		rr := putUser(t, store, 1, `{"name":"N","email":"n@test.com","role":"driver","password":"newlongpassword"}`)
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
@@ -891,7 +892,7 @@ func TestHandleUpdateUser_PasswordOptional(t *testing.T) {
 		assert.Equal(t, []string{"getUser", "profile", "password"}, store.calls)
 	})
 	t.Run("short password is rejected before any write", func(t *testing.T) {
-		store := &mockUserUpdater{user: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"}}
+		store := &mockUserUpdater{user: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"}}
 		rr := putUser(t, store, 1, `{"name":"N","email":"n@test.com","role":"driver","password":"short"}`)
 		require.Equal(t, http.StatusBadRequest, rr.Code)
 		assert.Contains(t, rr.Body.String(), "password must be at least 8 characters")
@@ -899,7 +900,7 @@ func TestHandleUpdateUser_PasswordOptional(t *testing.T) {
 		assert.Zero(t, store.updateUserCalls, "profile must not be updated when the password is rejected")
 	})
 	t.Run("password over bcrypt's 72-byte limit is rejected before any write", func(t *testing.T) {
-		store := &mockUserUpdater{user: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"}}
+		store := &mockUserUpdater{user: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver"}}
 		body := `{"name":"N","email":"n@test.com","role":"driver","password":"` + strings.Repeat("a", 73) + `"}`
 		rr := putUser(t, store, 1, body)
 		require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
@@ -922,7 +923,7 @@ func TestHandleDeleteUser_HappyPath(t *testing.T) {
 }
 
 func TestHandleDeleteUser_NotFound(t *testing.T) {
-	handler := handleDeleteUser(&mockUserDeleter{err: ErrUserNotFound})
+	handler := handleDeleteUser(&mockUserDeleter{err: store.ErrUserNotFound})
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/users/999", nil)
 	req.SetPathValue("id", "999")
 	w := httptest.NewRecorder()
@@ -955,7 +956,7 @@ func TestHandleDeleteUser_DBError(t *testing.T) {
 }
 
 func TestHandleDeleteUser_UserHasTrips(t *testing.T) {
-	handler := handleDeleteUser(&mockUserDeleter{err: ErrUserHasTrips})
+	handler := handleDeleteUser(&mockUserDeleter{err: store.ErrUserHasTrips})
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/users/1", nil)
 	req.SetPathValue("id", "1")
 	w := httptest.NewRecorder()
@@ -968,7 +969,7 @@ func TestHandleDeleteUser_UserHasTrips(t *testing.T) {
 // TestHandleDeleteUser_LastActiveAdmin: the delete is refused as the update
 // refuses to deactivate or demote that account, with the same status.
 func TestHandleDeleteUser_LastActiveAdmin(t *testing.T) {
-	handler := handleDeleteUser(&mockUserDeleter{err: ErrLastActiveAdmin})
+	handler := handleDeleteUser(&mockUserDeleter{err: store.ErrLastActiveAdmin})
 	req := httptest.NewRequest("DELETE", "/api/v1/admin/users/1", nil)
 	req.SetPathValue("id", "1")
 	w := httptest.NewRecorder()
@@ -1052,7 +1053,7 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 // deactivated users, which it has always done — the admin page's active-only
 // filter must not leak into the API.
 func TestHandleListUsers_IncludesInactive(t *testing.T) {
-	store := &mockUserPager{users: []UserResponse{
+	store := &mockUserPager{users: []store.UserResponse{
 		{ID: 1, Name: "Active", Email: "active@example.com", Role: "driver", Active: true},
 		{ID: 2, Name: "Retired", Email: "retired@example.com", Role: "driver", Active: false},
 	}}
@@ -1078,7 +1079,7 @@ func TestHandleUpdateUser_PasswordResetFailureIs500(t *testing.T) {
 	store := &mockUserUpdater{
 		user:        newSampleUser(),
 		passwordErr: errors.New("database unavailable"),
-		getUserResp: &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin", Active: true},
 	}
 	rr := putUser(t, store, 1, `{"name":"Alice","email":"alice@example.com","role":"admin","password":"new-password"}`)
 
@@ -1091,8 +1092,8 @@ func TestHandleUpdateUser_PasswordResetFailureIs500(t *testing.T) {
 func TestHandleUpdateUser_PasswordResetUnknownUserIs404(t *testing.T) {
 	store := &mockUserUpdater{
 		user:        newSampleUser(),
-		passwordErr: ErrUserNotFound,
-		getUserResp: &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin", Active: true},
+		passwordErr: store.ErrUserNotFound,
+		getUserResp: &store.UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "admin", Active: true},
 	}
 	rr := putUser(t, store, 1, `{"name":"Alice","email":"alice@example.com","role":"admin","password":"new-password"}`)
 
@@ -1104,34 +1105,34 @@ func TestHandleUpdateUser_PasswordResetUnknownUserIs404(t *testing.T) {
 
 func TestHandleUpdateUser_ActiveDeactivate(t *testing.T) {
 	st := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
-		getUserResp: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
+		user:        &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
 	}
 	rr := putUser(t, st, 1, `{"name":"N","email":"n@test.com","role":"driver","active":false}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Equal(t, false, st.activeUpdates[1])
-	var resp UserResponse
+	var resp store.UserResponse
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
 	assert.False(t, resp.Active)
 }
 
 func TestHandleUpdateUser_ActiveReactivate(t *testing.T) {
 	st := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: false},
-		getUserResp: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: false},
+		user:        &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: false},
+		getUserResp: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: false},
 	}
 	rr := putUser(t, st, 1, `{"name":"N","email":"n@test.com","role":"driver","active":true}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Equal(t, true, st.activeUpdates[1])
-	var resp UserResponse
+	var resp store.UserResponse
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
 	assert.True(t, resp.Active)
 }
 
 func TestHandleUpdateUser_ActiveOmittedLeavesUnchanged(t *testing.T) {
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
-		getUserResp: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
+		user:        &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true},
 	}
 	rr := putUser(t, store, 1, `{"name":"N","email":"n@test.com","role":"driver"}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
@@ -1142,7 +1143,7 @@ func TestHandleUpdateUser_ActiveErrorIs500(t *testing.T) {
 	store := &mockUserUpdater{
 		user:        newSampleUser(),
 		activeErr:   errors.New("db unavailable"),
-		getUserResp: &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true},
 	}
 	rr := putUser(t, store, 1, `{"name":"Alice","email":"alice@example.com","role":"admin","active":false}`)
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
@@ -1150,9 +1151,9 @@ func TestHandleUpdateUser_ActiveErrorIs500(t *testing.T) {
 }
 
 func TestHandleUpdateUser_ActiveUnknownUserIs404(t *testing.T) {
-	st := &mockUserUpdater{user: newSampleUser(), activeErr: ErrUserNotFound}
+	st := &mockUserUpdater{user: newSampleUser(), activeErr: store.ErrUserNotFound}
 	// getUserResp must still succeed for the guard check to reach the store call.
-	st.getUserResp = &UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true}
+	st.getUserResp = &store.UserResponse{ID: 1, Name: "Alice", Email: "alice@example.com", Role: "driver", Active: true}
 	st.countAdmins = 2
 	rr := putUser(t, st, 1, `{"name":"Alice","email":"alice@example.com","role":"admin","active":false}`)
 	assert.Equal(t, http.StatusNotFound, rr.Code)
@@ -1160,9 +1161,9 @@ func TestHandleUpdateUser_ActiveUnknownUserIs404(t *testing.T) {
 }
 
 func TestHandleUpdateUser_ActiveWithPasswordOrdering(t *testing.T) {
-	st := &mockUserUpdater{user: &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}}
+	st := &mockUserUpdater{user: &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}}
 	// Guard: target is a driver, so the admin-count branch is skipped.
-	st.getUserResp = &UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}
+	st.getUserResp = &store.UserResponse{ID: 1, Name: "N", Email: "n@test.com", Role: "driver", Active: true}
 	rr := putUser(t, st, 1, `{"name":"N","email":"n@test.com","role":"driver","password":"newlongpassword","active":false}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Equal(t, []string{"getUser", "profile", "password", "active"}, st.calls, "getUser -> profile -> password -> active ordering")
@@ -1172,8 +1173,8 @@ func TestHandleUpdateUser_ActiveWithPasswordOrdering(t *testing.T) {
 
 func TestHandleUpdateUser_DeactivateLastAdminReturns422(t *testing.T) {
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
-		getUserResp: &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		user:        &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
 		countAdmins: 1,
 	}
 	rr := putUser(t, store, 1, `{"name":"Admin","email":"admin@test.com","role":"admin","active":false}`)
@@ -1192,8 +1193,8 @@ func TestHandleUpdateUser_DeactivateLastAdminReturns422(t *testing.T) {
 // that does both is reported as a deactivation.
 func TestHandleUpdateUser_DemoteLastAdminReturns422(t *testing.T) {
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
-		getUserResp: &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		user:        &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
 		countAdmins: 1,
 	}
 	// Demote to driver AND deactivate in one request
@@ -1209,8 +1210,8 @@ func TestHandleUpdateUser_DemoteLastAdminReturns422(t *testing.T) {
 // still removes the last active admin.
 func TestHandleUpdateUser_DemoteLastAdminWithoutDeactivateReturns422(t *testing.T) {
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
-		getUserResp: &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		user:        &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
 		countAdmins: 1,
 	}
 	// Demote to driver but don't change active — still removes the last admin
@@ -1223,8 +1224,8 @@ func TestHandleUpdateUser_DemoteLastAdminWithoutDeactivateReturns422(t *testing.
 
 func TestHandleUpdateUser_DeactivateAdminWithMultipleAdminsAllowed(t *testing.T) {
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
-		getUserResp: &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		user:        &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
 		countAdmins: 2,
 	}
 	rr := putUser(t, store, 1, `{"name":"Admin","email":"admin@test.com","role":"admin","active":false}`)
@@ -1237,8 +1238,8 @@ func TestHandleUpdateUser_DeactivateAdminWithMultipleAdminsAllowed(t *testing.T)
 
 func TestHandleUpdateUser_DeactivateDriverNotGuarded(t *testing.T) {
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 2, Name: "Driver", Email: "driver@test.com", Role: "driver", Active: true},
-		getUserResp: &UserResponse{ID: 2, Name: "Driver", Email: "driver@test.com", Role: "driver", Active: true},
+		user:        &store.UserResponse{ID: 2, Name: "Driver", Email: "driver@test.com", Role: "driver", Active: true},
+		getUserResp: &store.UserResponse{ID: 2, Name: "Driver", Email: "driver@test.com", Role: "driver", Active: true},
 		countAdmins: 1, // only one admin exists, but the target is a driver
 	}
 	rr := putUser(t, store, 2, `{"name":"Driver","email":"driver@test.com","role":"driver","active":false}`)
@@ -1251,8 +1252,8 @@ func TestHandleUpdateUser_DeactivateDriverNotGuarded(t *testing.T) {
 
 func TestHandleUpdateUser_ReactivateNotGuarded(t *testing.T) {
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
-		getUserResp: &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
+		user:        &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
 	}
 	rr := putUser(t, store, 1, `{"name":"Admin","email":"admin@test.com","role":"admin","active":true}`)
 
@@ -1262,7 +1263,7 @@ func TestHandleUpdateUser_ReactivateNotGuarded(t *testing.T) {
 
 func TestHandleUpdateUser_DeactivateGuardGetUserError(t *testing.T) {
 	store := &mockUserUpdater{
-		user:       &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		user:       &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
 		getUserErr: errors.New("db timeout"),
 	}
 	rr := putUser(t, store, 1, `{"name":"Admin","email":"admin@test.com","role":"admin","active":false}`)
@@ -1273,8 +1274,8 @@ func TestHandleUpdateUser_DeactivateGuardGetUserError(t *testing.T) {
 
 func TestHandleUpdateUser_DeactivateGuardGetUserNotFound(t *testing.T) {
 	store := &mockUserUpdater{
-		user:       &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
-		getUserErr: ErrUserNotFound,
+		user:       &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		getUserErr: store.ErrUserNotFound,
 	}
 	rr := putUser(t, store, 1, `{"name":"Admin","email":"admin@test.com","role":"admin","active":false}`)
 
@@ -1284,8 +1285,8 @@ func TestHandleUpdateUser_DeactivateGuardGetUserNotFound(t *testing.T) {
 
 func TestHandleUpdateUser_DeactivateGuardCountError(t *testing.T) {
 	store := &mockUserUpdater{
-		user:           &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
-		getUserResp:    &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		user:           &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
+		getUserResp:    &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: true},
 		countAdminsErr: errors.New("db timeout"),
 	}
 	rr := putUser(t, store, 1, `{"name":"Admin","email":"admin@test.com","role":"admin","active":false}`)
@@ -1298,8 +1299,8 @@ func TestHandleUpdateUser_DeactivateAlreadyInactiveAdminAllowed(t *testing.T) {
 	// An admin who is already inactive is not counted as "active", so
 	// deactivating them again must not trigger the guard.
 	store := &mockUserUpdater{
-		user:        &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
-		getUserResp: &UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
+		user:        &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
+		getUserResp: &store.UserResponse{ID: 1, Name: "Admin", Email: "admin@test.com", Role: "admin", Active: false},
 		countAdmins: 1,
 	}
 	rr := putUser(t, store, 1, `{"name":"Admin","email":"admin@test.com","role":"admin","active":false}`)

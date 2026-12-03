@@ -13,6 +13,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,7 +81,7 @@ func (f *fakeAPIKeyManager) DeactivateAPIKey(_ context.Context, id int64) error 
 
 // createAPIKeyRequestWith posts a raw body to handleCreateAPIKey under the
 // given Content-Type.
-func createAPIKeyRequestWith(store APIKeyManager, contentType, body string) *httptest.ResponseRecorder {
+func createAPIKeyRequestWith(store store.APIKeyManager, contentType, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/api-keys", strings.NewReader(body))
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
@@ -216,7 +218,7 @@ func TestHandleCreateAPIKey_ReturnsRawKeyOnce(t *testing.T) {
 	assert.Nil(t, resp.LastUsedAt, "a new key has never been used")
 
 	require.Len(t, st.keys, 1)
-	assert.Equal(t, hashAPIKey(resp.Key), st.keys[0].KeyHash, "only the hash is stored")
+	assert.Equal(t, store.HashAPIKey(resp.Key), st.keys[0].KeyHash, "only the hash is stored")
 	assert.NotContains(t, st.keys[0].KeyHash, resp.Key)
 }
 
@@ -234,11 +236,11 @@ func TestHandleCreateAPIKey_OversizedBodyRejected(t *testing.T) {
 	assert.Equal(t, "request body too large", decodeError(t, w))
 }
 
-func listAPIKeys(store APIKeyManager) *httptest.ResponseRecorder {
+func listAPIKeys(store store.APIKeyManager) *httptest.ResponseRecorder {
 	return listAPIKeysAt(store, "/api/v1/admin/api-keys")
 }
 
-func listAPIKeysAt(store APIKeyManager, target string) *httptest.ResponseRecorder {
+func listAPIKeysAt(store store.APIKeyManager, target string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	w := httptest.NewRecorder()
 	handleListAPIKeys(store)(w, req)
@@ -284,7 +286,7 @@ func TestHandleListAPIKeys_StoreError(t *testing.T) {
 	assert.Equal(t, "internal server error", decodeError(t, w))
 }
 
-func deactivateAPIKey(store APIKeyManager, id string) *httptest.ResponseRecorder {
+func deactivateAPIKey(store store.APIKeyManager, id string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/api-keys/"+id, nil)
 	req.SetPathValue("id", id)
 	w := httptest.NewRecorder()
@@ -303,7 +305,7 @@ func TestHandleDeactivateAPIKey_Success(t *testing.T) {
 }
 
 func TestHandleDeactivateAPIKey_NotFound(t *testing.T) {
-	w := deactivateAPIKey(&fakeAPIKeyManager{deactivateErr: ErrAPIKeyNotFound}, "404")
+	w := deactivateAPIKey(&fakeAPIKeyManager{deactivateErr: store.ErrAPIKeyNotFound}, "404")
 
 	require.Equal(t, http.StatusNotFound, w.Code)
 	assert.Equal(t, "api key not found", decodeError(t, w))
@@ -394,9 +396,9 @@ func TestHandleListAPIKeys_BadPageParams(t *testing.T) {
 // TestHandleListAPIKeys_ReachesEveryKey asks the real store for the oldest of
 // 1001 keys, past the 1000 rows the endpoint used to stop at.
 func TestHandleListAPIKeys_ReachesEveryKey(t *testing.T) {
-	store := newTestStore(t)
-	clearAPIKeys(t, store)
-	t.Cleanup(func() { clearAPIKeys(t, store) })
+	store := storetest.New(t)
+	storetest.ClearAPIKeys(t, store)
+	t.Cleanup(func() { storetest.ClearAPIKeys(t, store) })
 
 	// 1001 keys, one a minute apart, "Consumer 0001" the oldest.
 	_, err := store.Pool().Exec(context.Background(), `

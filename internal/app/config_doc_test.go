@@ -142,7 +142,10 @@ func parseModule(t *testing.T, testFiles bool) []*ast.File {
 			}
 			return nil
 		}
-		if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") != testFiles {
+		// A package of test support, such as storetest, is test code though
+		// its files are not named _test.go: only tests import it.
+		isTest := strings.HasSuffix(path, "_test.go") || strings.HasSuffix(filepath.Base(filepath.Dir(path)), "test")
+		if filepath.Ext(path) != ".go" || isTest != testFiles {
 			return nil
 		}
 		parsed, parseErr := parser.ParseFile(fset, path, nil, 0)

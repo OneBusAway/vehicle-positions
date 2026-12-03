@@ -24,6 +24,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -33,7 +35,7 @@ type fakePasswordChanger struct {
 	hash      string
 	getErr    error
 	changeErr error
-	changes   []passwordChange
+	changes   []store.PasswordChange
 	actors    []audit.AuditActor
 }
 
@@ -48,7 +50,7 @@ func (f *fakePasswordChanger) GetUserCredentials(context.Context, int64) (string
 	return "ana@test.com", f.hash, f.getErr
 }
 
-func (f *fakePasswordChanger) ChangeOwnPassword(ctx context.Context, change passwordChange) error {
+func (f *fakePasswordChanger) ChangeOwnPassword(ctx context.Context, change store.PasswordChange) error {
 	f.changes = append(f.changes, change)
 	actor, _ := ctx.Value(audit.AuditActorKey).(audit.AuditActor)
 	f.actors = append(f.actors, actor)
@@ -77,7 +79,7 @@ func TestHandleChangePassword(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	assert.Empty(t, w.Body.String())
 	require.Len(t, st.changes, 1)
-	assert.Equal(t, passwordChange{UserID: 42, CheckedHash: st.hash, NewPassword: "new password", KeepTokenHash: hashRefreshToken("r1")}, st.changes[0])
+	assert.Equal(t, store.PasswordChange{UserID: 42, CheckedHash: st.hash, NewPassword: "new password", KeepTokenHash: store.HashRefreshToken("r1")}, st.changes[0])
 	assert.Equal(t, audit.AuditActor{UserID: 42, Email: "ana@test.com", IP: "203.0.113.9"}, st.actors[0])
 }
 
@@ -112,11 +114,11 @@ func TestHandleChangePassword_Refuses(t *testing.T) {
 		{"a new password too long", "42", jsonType, body("old password", strings.Repeat("n", 73), "r1"), nil, nil, http.StatusBadRequest, "new_password must be at most 72 bytes"},
 		// Not a 401, which the apps read as a sign-in that is over.
 		{"a wrong current password", "42", jsonType, body("not it", "new password", "r1"), nil, nil, http.StatusUnprocessableEntity, "current password is wrong"},
-		{"an account that is gone", "42", jsonType, changeBody, ErrUserNotFound, nil, http.StatusUnauthorized, "invalid token"},
+		{"an account that is gone", "42", jsonType, changeBody, store.ErrUserNotFound, nil, http.StatusUnauthorized, "invalid token"},
 		{"a lookup that fails", "42", jsonType, changeBody, errors.New("boom"), nil, http.StatusInternalServerError, "internal server error"},
-		{"a password changed meanwhile", "42", jsonType, changeBody, nil, ErrPasswordChangedMeanwhile, http.StatusUnprocessableEntity, "current password is wrong"},
-		{"a token that can't be kept", "42", jsonType, changeBody, nil, ErrRefreshTokenNotFound, http.StatusConflict, "refresh_token is not a current one of this account's"},
-		{"an account deleted meanwhile", "42", jsonType, changeBody, nil, ErrUserNotFound, http.StatusUnauthorized, "invalid token"},
+		{"a password changed meanwhile", "42", jsonType, changeBody, nil, store.ErrPasswordChangedMeanwhile, http.StatusUnprocessableEntity, "current password is wrong"},
+		{"a token that can't be kept", "42", jsonType, changeBody, nil, store.ErrRefreshTokenNotFound, http.StatusConflict, "refresh_token is not a current one of this account's"},
+		{"an account deleted meanwhile", "42", jsonType, changeBody, nil, store.ErrUserNotFound, http.StatusUnauthorized, "invalid token"},
 		{"a change that fails", "42", jsonType, changeBody, nil, errors.New("boom"), http.StatusInternalServerError, "internal server error"},
 	}
 	for _, tt := range tests {
@@ -178,7 +180,7 @@ type signedIn struct{ access, refresh string }
 // works in the same second. The new password signs in and the old one doesn't.
 // Not safe for t.Parallel(); uses global logger.
 func TestChangePassword_ThroughTheServer(t *testing.T) {
-	st := newAuditTestStore(t)
+	st := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
 	ana, err := st.CreateUser(ctx, "Ana", "aud-ana@example.org", "old password", model.RoleDriver)
 	require.NoError(t, err)
@@ -212,27 +214,27 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	}
 	// Tokens issued just now, most likely in the same second as the change, and
 	// one a server issued before it said to the microsecond when.
-	issued := func(user *UserResponse) string {
+	issued := func(user *store.UserResponse) string {
 		token, err := generateJWT(&model.User{ID: user.ID, Email: user.Email, Role: model.RoleDriver}, testSecret, defaultAccessTokenTTL)
 		require.NoError(t, err)
 		return token
 	}
-	older := func(user *UserResponse) string {
+	older := func(user *store.UserResponse) string {
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-			"sub": strconv.FormatInt(user.ID, 10), "email": user.Email, "role": model.RoleDriver, "jti": uniqueJTI(t),
+			"sub": strconv.FormatInt(user.ID, 10), "email": user.Email, "role": model.RoleDriver, "jti": storetest.UniqueJTI(t),
 			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "iss": "vehicle-positions-api",
 		}).SignedString(testSecret)
 		require.NoError(t, err)
 		return token
 	}
-	refreshToken := func(user *UserResponse) string {
-		token, _ := newStoredRefreshToken(t, st, user.ID, time.Now().Add(time.Hour))
+	refreshToken := func(user *store.UserResponse) string {
+		token, _ := storetest.NewStoredRefreshToken(t, st, user.ID, time.Now().Add(time.Hour))
 		return token
 	}
 	first, second := signedIn{issued(ana), refreshToken(ana)}, signedIn{issued(ana), refreshToken(ana)}
 	third := older(ana)
 	boPhone := signedIn{issued(bo), refreshToken(bo)}
-	mark := lastAuditID(t, st)
+	mark := storetest.LastAuditID(t, st)
 	change := func(access, current, next, refresh string) *httptest.ResponseRecorder {
 		body, err := json.Marshal(ChangePasswordRequest{CurrentPassword: current, NewPassword: next, RefreshToken: refresh})
 		require.NoError(t, err)
@@ -251,7 +253,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, change(first.access, "old password", "new password", "no such token").Code)
 	assert.Equal(t, http.StatusConflict, change(first.access, "old password", "new password", boPhone.refresh).Code, "another account's")
 	assert.Equal(t, http.StatusUnauthorized, change("", "old password", "new password", first.refresh).Code)
-	assert.Empty(t, auditRowsAfter(t, st, mark))
+	assert.Empty(t, storetest.AuditRowsAfter(t, st, mark))
 	require.Equal(t, http.StatusOK, vehicles(second.access))
 	require.Equal(t, http.StatusOK, vehicles(third))
 
@@ -272,117 +274,15 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, login("old password"))
 	assert.Equal(t, http.StatusOK, login("new password"))
 
-	rows := auditRowsAfter(t, st, mark)
+	rows := storetest.AuditRowsAfter(t, st, mark)
 	require.Len(t, rows, 1)
-	assert.Equal(t, storedAuditRow{
+	assert.Equal(t, storetest.StoredAuditRow{
 		ActorID: &ana.ID, ActorEmail: "aud-ana@example.org", ActorIP: "198.51.100.40",
 		ObjectType: audit.AuditUser, ObjectID: strconv.FormatInt(ana.ID, 10), Action: audit.AuditPassword,
 	}, rows[0])
 	for _, secret := range []string{"old password", "new password", "not it", first.refresh} {
 		assert.NotContains(t, logs.String(), secret)
 	}
-}
-
-// TestStore_ChangeOwnPassword_Refuses: a change the account's current state
-// does not allow leaves the password and every token as they were.
-func TestStore_ChangeOwnPassword_Refuses(t *testing.T) {
-	store := newTestStore(t)
-	ctx := context.Background()
-	userID := insertRefreshTestUser(t, store)
-	_, checked, err := store.GetUserCredentials(ctx, userID)
-	require.NoError(t, err)
-	_, live := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
-	_, expired := newStoredRefreshToken(t, store, userID, time.Now().Add(-time.Minute))
-	_, spent := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
-	token, err := store.GetRefreshToken(ctx, spent)
-	require.NoError(t, err)
-	_, next := newRefreshHash(t)
-	_, rotated, err := store.RotateRefreshToken(ctx, token.ID, next, userID, time.Now().Add(time.Hour))
-	require.NoError(t, err)
-	require.True(t, rotated)
-	_, others := newStoredRefreshToken(t, store, insertRefreshTestUser(t, store), time.Now().Add(time.Hour))
-
-	tests := []struct {
-		name   string
-		change passwordChange
-		want   error
-	}{
-		{"an unknown account", passwordChange{UserID: -1, CheckedHash: checked, KeepTokenHash: live}, ErrUserNotFound},
-		{"a password changed since it was checked", passwordChange{UserID: userID, CheckedHash: "another", KeepTokenHash: live}, ErrPasswordChangedMeanwhile},
-		{"an unknown token", passwordChange{UserID: userID, CheckedHash: checked, KeepTokenHash: "nothing"}, ErrRefreshTokenNotFound},
-		{"another account's token", passwordChange{UserID: userID, CheckedHash: checked, KeepTokenHash: others}, ErrRefreshTokenNotFound},
-		{"an expired token", passwordChange{UserID: userID, CheckedHash: checked, KeepTokenHash: expired}, ErrRefreshTokenNotFound},
-		{"a spent token", passwordChange{UserID: userID, CheckedHash: checked, KeepTokenHash: spent}, ErrRefreshTokenNotFound},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.change.NewPassword = "new password"
-			assert.ErrorIs(t, store.ChangeOwnPassword(ctx, tt.change), tt.want)
-			_, hash, err := store.GetUserCredentials(ctx, userID)
-			require.NoError(t, err)
-			assert.Equal(t, checked, hash)
-			assert.Equal(t, 4, countUserRefreshRows(t, store, userID))
-			assert.Equal(t, 1, countRefreshRows(t, store, live))
-		})
-	}
-	_, _, err = store.GetUserCredentials(ctx, -1)
-	assert.ErrorIs(t, err, ErrUserNotFound)
-}
-
-// TestStore_ChangeOwnPassword_KeepsALaterEnd: an end set for later than the
-// change, as by a clock that ran ahead, is not brought forward, which would
-// make tokens it ended good again.
-func TestStore_ChangeOwnPassword_KeepsALaterEnd(t *testing.T) {
-	store := newTestStore(t)
-	ctx := context.Background()
-	userID := insertRefreshTestUser(t, store)
-	_, checked, err := store.GetUserCredentials(ctx, userID)
-	require.NoError(t, err)
-	_, live := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
-	later := time.Now().Add(time.Hour).Truncate(time.Microsecond)
-	_, err = store.Pool().Exec(ctx, `UPDATE users SET sessions_valid_after = $2 WHERE id = $1`, userID, later)
-	require.NoError(t, err)
-
-	require.NoError(t, store.ChangeOwnPassword(ctx, passwordChange{UserID: userID, CheckedHash: checked, NewPassword: "new password", KeepTokenHash: live}))
-	var end time.Time
-	require.NoError(t, store.Pool().QueryRow(ctx, `SELECT sessions_valid_after FROM users WHERE id = $1`, userID).Scan(&end))
-	assert.True(t, later.Equal(end), "%s, not %s", later, end)
-}
-
-// TestStore_ChangeOwnPassword_OrdersRefreshes: a refresh's access token counts
-// as issued under the user lock, whenever it is made. A change ends the one of a
-// refresh that came before it, and not the one of a refresh after it, which
-// waited for it.
-func TestStore_ChangeOwnPassword_OrdersRefreshes(t *testing.T) {
-	store := newTestStore(t)
-	ctx := context.Background()
-	userID := insertRefreshTestUser(t, store)
-	_, checked, err := store.GetUserCredentials(ctx, userID)
-	require.NoError(t, err)
-	_, live := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
-	_, other := newStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
-	refresh := func(hash string) time.Time {
-		t.Helper()
-		token, err := store.GetRefreshToken(ctx, hash)
-		require.NoError(t, err)
-		_, next := newRefreshHash(t)
-		at, rotated, err := store.RotateRefreshToken(ctx, token.ID, next, userID, time.Now().Add(time.Hour))
-		require.NoError(t, err)
-		require.True(t, rotated)
-		return at
-	}
-	good := func(issuedAt time.Time) bool {
-		t.Helper()
-		ok, err := store.IsUserActiveInRole(ctx, userID, model.RoleDriver, issuedAt)
-		require.NoError(t, err)
-		return ok
-	}
-
-	before := refresh(other)
-	require.True(t, good(before))
-	require.NoError(t, store.ChangeOwnPassword(ctx, passwordChange{UserID: userID, CheckedHash: checked, NewPassword: "new password", KeepTokenHash: live}))
-	assert.False(t, good(before), "a refresh before the change, however late its token is made")
-	assert.True(t, good(refresh(live)), "a refresh after it")
 }
 
 // TestDriverPasswordRoute_Wiring: a viewer, as everywhere in the driver API, is
@@ -401,20 +301,4 @@ func TestDriverPasswordRoute_Wiring(t *testing.T) {
 		mux.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	}
-}
-
-// uniqueJTI is a token id no other test has.
-func uniqueJTI(t *testing.T) string {
-	t.Helper()
-	value, err := newRefreshTokenValue()
-	require.NoError(t, err)
-	return value
-}
-
-// newRefreshHash is a refresh token that is not stored, and its hash.
-func newRefreshHash(t *testing.T) (string, string) {
-	t.Helper()
-	token, err := newRefreshTokenValue()
-	require.NoError(t, err)
-	return token, hashRefreshToken(token)
 }

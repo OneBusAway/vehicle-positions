@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -193,7 +194,7 @@ func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 		}
 		user, err := ui.userManager.GetUser(r.Context(), id)
 		if err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+			if errors.Is(err, store.ErrUserNotFound) {
 				http.NotFound(w, r)
 				return
 			}
@@ -210,7 +211,7 @@ func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 		data["User"] = user
 	}
 
-	drivers, err := ui.userPager.ListUsersPage(r.Context(), UserFilter{Role: model.RoleDriver, ActiveOnly: true, Limit: maxSheetDrivers + 1})
+	drivers, err := ui.userPager.ListUsersPage(r.Context(), store.UserFilter{Role: model.RoleDriver, ActiveOnly: true, Limit: maxSheetDrivers + 1})
 	if err != nil {
 		slog.Error("driver setup: list drivers", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -220,13 +221,13 @@ func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 		drivers = drivers[:maxSheetDrivers]
 		data["MoreDrivers"] = maxSheetDrivers
 	}
-	slices.SortFunc(drivers, func(a, b UserResponse) int {
+	slices.SortFunc(drivers, func(a, b store.UserResponse) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Email, b.Email))
 	})
 	// A user the picker doesn't list, reached from their row, stays chosen,
 	// so changing the address keeps their sheet.
-	if user, ok := data["User"].(*UserResponse); ok && !slices.ContainsFunc(drivers, func(d UserResponse) bool { return d.ID == user.ID }) {
-		drivers = append([]UserResponse{*user}, drivers...)
+	if user, ok := data["User"].(*store.UserResponse); ok && !slices.ContainsFunc(drivers, func(d store.UserResponse) bool { return d.ID == user.ID }) {
+		drivers = append([]store.UserResponse{*user}, drivers...)
 	}
 	data["Drivers"] = drivers
 
@@ -244,7 +245,7 @@ func (ui *adminUI) driverSetupPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data["Setup"] = setup
 	sheet := setupSheet{Setup: setup, Server: server}
-	if user, ok := data["User"].(*UserResponse); ok {
+	if user, ok := data["User"].(*store.UserResponse); ok {
 		sheet.Name, sheet.Email = user.Name, user.Email
 	}
 	data["Sheet"] = sheet

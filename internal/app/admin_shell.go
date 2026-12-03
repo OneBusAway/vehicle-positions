@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -154,7 +155,7 @@ func (ui *adminUI) account(r *http.Request) shellAccount {
 	id, err := strconv.ParseInt(sub, 10, 64)
 	if err != nil {
 		slog.Warn("account menu: session sub is not a user id", "sub", sub, "error", err)
-	} else if user, err := ui.userManager.GetUser(r.Context(), id); errors.Is(err, ErrUserNotFound) {
+	} else if user, err := ui.userManager.GetUser(r.Context(), id); errors.Is(err, store.ErrUserNotFound) {
 		// The account was deleted while its session was still good.
 		slog.Warn("account menu: the session's user no longer exists", "user_id", id)
 	} else if err != nil {

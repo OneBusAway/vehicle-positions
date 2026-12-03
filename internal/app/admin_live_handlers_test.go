@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 	"github.com/golang-jwt/jwt/v5"
@@ -21,36 +22,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type fakeVehicleLister struct{ vehicles []VehicleResponse }
+type fakeVehicleLister struct{ vehicles []store.VehicleResponse }
 
-func (f *fakeVehicleLister) ListVehicles(_ context.Context) ([]VehicleResponse, error) {
+func (f *fakeVehicleLister) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
 	return f.vehicles, nil
 }
-func (f *fakeVehicleLister) GetVehicle(_ context.Context, _ string) (*VehicleResponse, error) {
+func (f *fakeVehicleLister) GetVehicle(_ context.Context, _ string) (*store.VehicleResponse, error) {
 	panic("not implemented")
 }
-func (f *fakeVehicleLister) UpsertVehicle(_ context.Context, _, _, _ string) (*VehicleResponse, error) {
+func (f *fakeVehicleLister) UpsertVehicle(_ context.Context, _, _, _ string) (*store.VehicleResponse, error) {
 	panic("not implemented")
 }
 func (f *fakeVehicleLister) DeactivateVehicle(_ context.Context, _ string) error {
 	panic("not implemented")
 }
 
-type fakeActiveTrips struct{ m map[string]ActiveTripInfo }
+type fakeActiveTrips struct {
+	m map[string]store.ActiveTripInfo
+}
 
-func (f *fakeActiveTrips) ListActiveTripsByVehicle(_ context.Context) (map[string]ActiveTripInfo, error) {
+func (f *fakeActiveTrips) ListActiveTripsByVehicle(_ context.Context) (map[string]store.ActiveTripInfo, error) {
 	return f.m, nil
 }
 
 type errVehicleLister struct{}
 
-func (f *errVehicleLister) ListVehicles(_ context.Context) ([]VehicleResponse, error) {
+func (f *errVehicleLister) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
 	return nil, assert.AnError
 }
-func (f *errVehicleLister) GetVehicle(_ context.Context, _ string) (*VehicleResponse, error) {
+func (f *errVehicleLister) GetVehicle(_ context.Context, _ string) (*store.VehicleResponse, error) {
 	panic("not implemented")
 }
-func (f *errVehicleLister) UpsertVehicle(_ context.Context, _, _, _ string) (*VehicleResponse, error) {
+func (f *errVehicleLister) UpsertVehicle(_ context.Context, _, _, _ string) (*store.VehicleResponse, error) {
 	panic("not implemented")
 }
 func (f *errVehicleLister) DeactivateVehicle(_ context.Context, _ string) error {
@@ -59,7 +62,7 @@ func (f *errVehicleLister) DeactivateVehicle(_ context.Context, _ string) error 
 
 type errActiveTrips struct{}
 
-func (f *errActiveTrips) ListActiveTripsByVehicle(_ context.Context) (map[string]ActiveTripInfo, error) {
+func (f *errActiveTrips) ListActiveTripsByVehicle(_ context.Context) (map[string]store.ActiveTripInfo, error) {
 	return nil, assert.AnError
 }
 
@@ -70,8 +73,8 @@ func TestHandleLiveVehicles(t *testing.T) {
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "gtfs-77", Latitude: -1.29, Longitude: 36.82, Speed: &speed, Timestamp: 1752566400})
 	tracker.Update(&model.LocationReport{VehicleID: "ghost-9", TripID: "", Latitude: 0.1, Longitude: 0.2, Timestamp: 1752566400})
 
-	vehicles := &fakeVehicleLister{vehicles: []VehicleResponse{{ID: "bus-1", Label: "Bus One", Active: true}}}
-	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{
+	vehicles := &fakeVehicleLister{vehicles: []store.VehicleResponse{{ID: "bus-1", Label: "Bus One", Active: true}}}
+	trips := &fakeActiveTrips{m: map[string]store.ActiveTripInfo{
 		"bus-1": {TripID: 42, RouteID: "5", GtfsTripID: "gtfs-77", UserID: 3, DriverName: "Asha"},
 	}}
 
@@ -117,7 +120,7 @@ func TestHandleLiveVehicles_Sorted(t *testing.T) {
 	}
 
 	vehicles := &fakeVehicleLister{}
-	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{}}
+	trips := &fakeActiveTrips{m: map[string]store.ActiveTripInfo{}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil)
 	w := httptest.NewRecorder()
@@ -142,7 +145,7 @@ func TestHandleLiveVehicles_Empty(t *testing.T) {
 	defer tracker.Stop()
 
 	vehicles := &fakeVehicleLister{}
-	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{}}
+	trips := &fakeActiveTrips{m: map[string]store.ActiveTripInfo{}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil)
 	w := httptest.NewRecorder()
@@ -166,7 +169,7 @@ func TestHandleLiveVehicles_UpdatedAtFormat(t *testing.T) {
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
 	vehicles := &fakeVehicleLister{}
-	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{}}
+	trips := &fakeActiveTrips{m: map[string]store.ActiveTripInfo{}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil)
 	w := httptest.NewRecorder()
@@ -190,7 +193,7 @@ func TestHandleLiveVehicles_VehicleStoreError(t *testing.T) {
 	defer tracker.Stop()
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 1, Timestamp: 1752566400})
 
-	trips := &fakeActiveTrips{m: map[string]ActiveTripInfo{}}
+	trips := &fakeActiveTrips{m: map[string]store.ActiveTripInfo{}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil)
 	w := httptest.NewRecorder()
@@ -377,7 +380,7 @@ func TestHandleListTrips_StoreError(t *testing.T) {
 // TestHandleTripLocations_NotFound verifies ErrTripNotFound from
 // GetTripSummary produces a 404.
 func TestHandleTripLocations_NotFound(t *testing.T) {
-	fake := &fakeTripTrailStore{tripErr: ErrTripNotFound}
+	fake := &fakeTripTrailStore{tripErr: store.ErrTripNotFound}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/999/locations", nil)
 	req.SetPathValue("id", "999")
 	w := httptest.NewRecorder()
@@ -562,7 +565,7 @@ func TestHandleGetTrip_ActiveTripOmitsEndTime(t *testing.T) {
 
 // TestHandleGetTrip_NotFound verifies an unknown id produces a 404.
 func TestHandleGetTrip_NotFound(t *testing.T) {
-	fake := &fakeTripTrailStore{tripErr: ErrTripNotFound}
+	fake := &fakeTripTrailStore{tripErr: store.ErrTripNotFound}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/999", nil)
 	req.SetPathValue("id", "999")
 	w := httptest.NewRecorder()
@@ -704,7 +707,7 @@ func TestHandleAdminEndTrip_InvalidID(t *testing.T) {
 }
 
 func TestHandleAdminEndTrip_NoSuchTrip(t *testing.T) {
-	fake := &fakeTripByIDEnder{err: ErrTripNotFound}
+	fake := &fakeTripByIDEnder{err: store.ErrTripNotFound}
 	w := httptest.NewRecorder()
 	handleAdminEndTrip(fake, newTestTracker(t)).ServeHTTP(w, adminEndTripRequest("999"))
 
@@ -715,7 +718,7 @@ func TestHandleAdminEndTrip_NoSuchTrip(t *testing.T) {
 // TestHandleAdminEndTrip_AlreadyEnded verifies an ended trip is a 409, not a
 // 404, so a client can tell "already done" from "wrong id".
 func TestHandleAdminEndTrip_AlreadyEnded(t *testing.T) {
-	fake := &fakeTripByIDEnder{err: ErrTripNotActive}
+	fake := &fakeTripByIDEnder{err: store.ErrTripNotActive}
 	w := httptest.NewRecorder()
 	handleAdminEndTrip(fake, newTestTracker(t)).ServeHTTP(w, adminEndTripRequest("5"))
 
@@ -758,8 +761,8 @@ func TestHandleAdminEndTrip_FailedEndLeavesFeed(t *testing.T) {
 		err        error
 		wantStatus int
 	}{
-		{"no such trip", ErrTripNotFound, http.StatusNotFound},
-		{"already ended", ErrTripNotActive, http.StatusConflict},
+		{"no such trip", store.ErrTripNotFound, http.StatusNotFound},
+		{"already ended", store.ErrTripNotActive, http.StatusConflict},
 		{"store error", errors.New("end trip by id: connection refused"), http.StatusInternalServerError},
 	}
 

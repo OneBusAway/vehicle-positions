@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,7 +66,7 @@ func TestVehicleText_HeldToItsLengthEverywhere(t *testing.T) {
 			assert.Equal(t, tt.agencyTag, store.vehicles["bus-1"].AgencyTag)
 		})
 		t.Run("edit form, "+tt.name, func(t *testing.T) {
-			store := newFakeVehicleStore(VehicleResponse{ID: "bus-1", Label: "Old label", AgencyTag: "old-tag", Active: true})
+			store := newFakeVehicleStore(store.VehicleResponse{ID: "bus-1", Label: "Old label", AgencyTag: "old-tag", Active: true})
 			w := post(t, "/admin/vehicles/bus-1", store)
 			if tt.problem != "" {
 				refused(t, w)
@@ -145,7 +146,7 @@ func TestVehicleID_OnlyDotsCanStillBeDeactivated(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("DELETE /api/v1/admin/vehicles/{id}", handleDeactivateVehicle(st, tracker))
 	for id, path := range map[string]string{".": "%2e", "..": "%2e%2e"} {
-		st.vehicles[id] = &VehicleResponse{ID: id, Active: true}
+		st.vehicles[id] = &store.VehicleResponse{ID: id, Active: true}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/vehicles/"+path, nil))
 		assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())

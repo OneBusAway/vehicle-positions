@@ -13,13 +13,14 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // resetAdminStore is what reset-admin needs from the store.
 type resetAdminStore interface {
 	GetUserByEmail(ctx context.Context, email string) (*model.User, error)
-	CreateUser(ctx context.Context, name, email, password, role string) (*UserResponse, error)
-	UpdateUser(ctx context.Context, id int64, name, email, role string) (*UserResponse, error)
+	CreateUser(ctx context.Context, name, email, password, role string) (*store.UserResponse, error)
+	UpdateUser(ctx context.Context, id int64, name, email, role string) (*store.UserResponse, error)
 	SetUserPasswordAndRevokeSessions(ctx context.Context, id int64, password string) error
 	SetUserActiveAndRevokeSessions(ctx context.Context, id int64, active bool) error
 }
@@ -39,7 +40,7 @@ func resetAdmin(ctx context.Context, st resetAdminStore, email, password string)
 		return err
 	}
 	user, err := st.GetUserByEmail(ctx, email)
-	if errors.Is(err, ErrUserNotFound) {
+	if errors.Is(err, store.ErrUserNotFound) {
 		if _, err := st.CreateUser(ctx, "Administrator", email, password, model.RoleAdmin); err != nil {
 			return fmt.Errorf("create admin: %w", err)
 		}
@@ -112,7 +113,7 @@ func runResetAdmin(args []string, stdin io.Reader, stderr io.Writer) int {
 
 	ctx := context.Background()
 	databaseURL := config.EnvOrDefault("DATABASE_URL", defaultDatabaseURL)
-	store, err := NewStore(ctx, databaseURL)
+	store, err := store.NewStore(ctx, databaseURL)
 	if err != nil {
 		fmt.Fprintln(stderr, "reset-admin:", err)
 		return 1

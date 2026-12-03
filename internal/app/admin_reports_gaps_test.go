@@ -14,6 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 )
 
 // gapsOf is the "Gaps between vehicles" section of a page's data.
@@ -461,22 +462,22 @@ func TestReportsPage_EscapesGapRows(t *testing.T) {
 // service_day_totals, with the trips they came from gone, as it worked them
 // out from memory.
 func TestReportsPage_GapsFromTheStore(t *testing.T) {
-	store := newTestStore(t)
+	store := storetest.New(t)
 	ctx := context.Background()
 	clearKept := func() {
 		_, err := store.Pool().Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, reportingtest.ReportDay.AddDate(0, 0, -13), reportingtest.ReportDay)
 		require.NoError(t, err)
 	}
-	clearTripTestData(t, store)
+	storetest.ClearTripTestData(t, store)
 	clearKept()
 	t.Cleanup(func() {
-		clearTripTestData(t, store)
+		storetest.ClearTripTestData(t, store)
 		clearKept()
 	})
 
 	ix := reportingtest.GapFixtureIndex(t)
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
-	storeReportDay(t, store, trips, trails)
+	storetest.StoreReportDay(t, store, trips, trails)
 	index := func() *rider.Index { return ix }
 	clock := func() time.Time { return reportingtest.ReportFixtureNow }
 
@@ -487,7 +488,7 @@ func TestReportsPage_GapsFromTheStore(t *testing.T) {
 	first := reporting.NewServiceReporter(store, index, reportertest.Settings)
 	first.SetClock(clock)
 	reportsView(t, first, "date=2026-09-02")
-	clearTripTestData(t, store)
+	storetest.ClearTripTestData(t, store)
 
 	kept := reporting.NewServiceReporter(store, index, reportertest.Settings)
 	kept.SetClock(clock)

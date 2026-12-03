@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // RefreshRequest is the JSON payload for POST /api/v1/auth/refresh.
@@ -29,12 +30,12 @@ const invalidRefreshTokenMessage = "invalid or expired refresh token"
 // issueRefreshToken mints a refresh token for user's sign-in and stores its
 // hash, returning the plaintext — the only moment the server holds a value it
 // could not reconstruct — and when the sign-in counts as done.
-func issueRefreshToken(ctx context.Context, creator RefreshTokenCreator, user *model.User, ttl time.Duration) (token string, signedInAt time.Time, err error) {
-	token, err = newRefreshTokenValue()
+func issueRefreshToken(ctx context.Context, creator store.RefreshTokenCreator, user *model.User, ttl time.Duration) (token string, signedInAt time.Time, err error) {
+	token, err = store.NewRefreshTokenValue()
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	signedInAt, err = creator.CreateRefreshToken(ctx, hashRefreshToken(token), user, time.Now().Add(ttl))
+	signedInAt, err = creator.CreateRefreshToken(ctx, store.HashRefreshToken(token), user, time.Now().Add(ttl))
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -57,10 +58,10 @@ func newLoginResponse(accessToken, refreshToken string, accessTTL time.Duration)
 // look up its owner, rotate it, and revoke the owner's tokens when a spent one
 // is presented.
 type RefreshStore interface {
-	RefreshTokenGetter
-	RefreshTokenRotator
-	RefreshTokenDeleter
-	UserGetter
+	store.RefreshTokenGetter
+	store.RefreshTokenRotator
+	store.RefreshTokenDeleter
+	store.UserGetter
 	UserSeenRecorder
 }
 
@@ -120,9 +121,9 @@ func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter 
 			return
 		}
 
-		stored, err := st.GetRefreshToken(r.Context(), hashRefreshToken(req.RefreshToken))
+		stored, err := st.GetRefreshToken(r.Context(), store.HashRefreshToken(req.RefreshToken))
 		if err != nil {
-			if errors.Is(err, ErrRefreshTokenNotFound) {
+			if errors.Is(err, store.ErrRefreshTokenNotFound) {
 				slog.Warn("refresh: unknown token presented", "ip", ip)
 				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 				return
@@ -164,7 +165,7 @@ func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter 
 
 		user, err := st.GetUser(r.Context(), stored.UserID)
 		if err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+			if errors.Is(err, store.ErrUserNotFound) {
 				slog.Warn("refresh: token belongs to a deleted user", "sub", stored.UserID)
 				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
 				return
@@ -182,14 +183,14 @@ func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter 
 			return
 		}
 
-		newRefresh, err := newRefreshTokenValue()
+		newRefresh, err := store.NewRefreshTokenValue()
 		if err != nil {
 			slog.Error("refresh: token generation failed", "sub", stored.UserID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
-		rotatedAt, rotated, err := st.RotateRefreshToken(r.Context(), stored.ID, hashRefreshToken(newRefresh),
+		rotatedAt, rotated, err := st.RotateRefreshToken(r.Context(), stored.ID, store.HashRefreshToken(newRefresh),
 			stored.UserID, time.Now().Add(ttls.refresh))
 		if err != nil {
 			slog.Error("refresh: rotation failed", "sub", stored.UserID, "error", err)

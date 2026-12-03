@@ -17,25 +17,26 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // fakeRiderStore is an in-memory riderStore for handler tests.
 type fakeRiderStore struct {
 	mu       sync.Mutex
-	riders   map[string]*Rider // by id
-	byInst   map[string]string // installation → id
-	rides    map[string]*Ride
-	points   map[string][]RidePointRecord
+	riders   map[string]*store.Rider // by id
+	byInst   map[string]string       // installation → id
+	rides    map[string]*store.Ride
+	points   map[string][]store.RidePointRecord
 	failNext error // returned once by the next mutating call
 }
 
 func newFakeRiderStore() *fakeRiderStore {
-	return &fakeRiderStore{riders: map[string]*Rider{}, byInst: map[string]string{}, rides: map[string]*Ride{}, points: map[string][]RidePointRecord{}}
+	return &fakeRiderStore{riders: map[string]*store.Rider{}, byInst: map[string]string{}, rides: map[string]*store.Ride{}, points: map[string][]store.RidePointRecord{}}
 }
 
 func (f *fakeRiderStore) takeErr() error { e := f.failNext; f.failNext = nil; return e }
 
-func (f *fakeRiderStore) RegisterRider(_ context.Context, inst, platform, appID, appVersion string) (*Rider, bool, error) {
+func (f *fakeRiderStore) RegisterRider(_ context.Context, inst, platform, appID, appVersion string) (*store.Rider, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.takeErr(); err != nil {
@@ -47,22 +48,22 @@ func (f *fakeRiderStore) RegisterRider(_ context.Context, inst, platform, appID,
 		r.LastSeenAt = time.Now()
 		return r, false, nil
 	}
-	r := &Rider{ID: uuid.NewString(), InstallationID: inst, Platform: platform, AppID: appID, AppVersion: appVersion, Tier: "new", CreatedAt: time.Now(), LastSeenAt: time.Now()}
+	r := &store.Rider{ID: uuid.NewString(), InstallationID: inst, Platform: platform, AppID: appID, AppVersion: appVersion, Tier: "new", CreatedAt: time.Now(), LastSeenAt: time.Now()}
 	f.riders[r.ID] = r
 	f.byInst[inst] = r.ID
 	return r, true, nil
 }
 
-func (f *fakeRiderStore) GetRider(_ context.Context, id string) (*Rider, error) {
+func (f *fakeRiderStore) GetRider(_ context.Context, id string) (*store.Rider, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r, ok := f.riders[id]; ok {
 		return r, nil
 	}
-	return nil, ErrRiderNotFound
+	return nil, store.ErrRiderNotFound
 }
 
-func (f *fakeRiderStore) StartRide(_ context.Context, ride *Ride) error {
+func (f *fakeRiderStore) StartRide(_ context.Context, ride *store.Ride) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.takeErr(); err != nil {
@@ -74,7 +75,7 @@ func (f *fakeRiderStore) StartRide(_ context.Context, ride *Ride) error {
 	return nil
 }
 
-func (f *fakeRiderStore) RecordRidePoints(_ context.Context, rideID, riderID string, pts []RidePointRecord, p RideProgress) error {
+func (f *fakeRiderStore) RecordRidePoints(_ context.Context, rideID, riderID string, pts []store.RidePointRecord, p store.RideProgress) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.takeErr(); err != nil {
@@ -82,14 +83,14 @@ func (f *fakeRiderStore) RecordRidePoints(_ context.Context, rideID, riderID str
 	}
 	r, ok := f.rides[rideID]
 	if !ok {
-		return ErrRideNotFound
+		return store.ErrRideNotFound
 	}
 	f.points[rideID] = append(f.points[rideID], pts...)
 	r.State, r.Corroborated, r.PointsTotal, r.PointsMatched, r.PointsCorroborated, r.PointsContradicted = p.State, p.Corroborated, p.PointsTotal, p.PointsMatched, p.PointsCorroborated, p.PointsContradicted
 	return nil
 }
 
-func (f *fakeRiderStore) FinishRide(_ context.Context, rideID string, o RideOutcome) (*Rider, error) {
+func (f *fakeRiderStore) FinishRide(_ context.Context, rideID string, o store.RideOutcome) (*store.Rider, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.takeErr(); err != nil {
@@ -97,7 +98,7 @@ func (f *fakeRiderStore) FinishRide(_ context.Context, rideID string, o RideOutc
 	}
 	r, ok := f.rides[rideID]
 	if !ok || r.Status != "active" {
-		return nil, ErrRideNotFound
+		return nil, store.ErrRideNotFound
 	}
 	now := time.Now()
 	r.Status, r.EndedAt, r.EndReason = "ended", &now, o.EndReason
@@ -129,10 +130,10 @@ func (f *fakeRiderStore) EndAllActiveRides(_ context.Context, reason string) (in
 	return n, nil
 }
 
-func (f *fakeRiderStore) ListRides(_ context.Context, status string, limit, offset int) ([]Ride, error) {
+func (f *fakeRiderStore) ListRides(_ context.Context, status string, limit, offset int) ([]store.Ride, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []Ride
+	var out []store.Ride
 	for _, r := range f.rides {
 		if status == "" || r.Status == status {
 			out = append(out, *r)

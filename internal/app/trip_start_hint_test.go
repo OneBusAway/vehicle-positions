@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 )
@@ -30,7 +31,7 @@ func startNextTrip(t *testing.T, tracker *tracking.Tracker, tripID string) {
 	require.Equal(t, http.StatusOK, tripRequest(t, end, "42", EndTripRequest{TripID: 1}).Code)
 	require.Empty(t, tracker.ActiveVehicles(), "ending the trip takes the vehicle out of the feed")
 
-	starter := &mockTripStarter{trip: &TripResponse{ID: 2, UserID: 42, VehicleID: "bus-1", GtfsTripID: tripID, Status: "active"}}
+	starter := &mockTripStarter{trip: &store.TripResponse{ID: 2, UserID: 42, VehicleID: "bus-1", GtfsTripID: tripID, Status: "active"}}
 	start := handleStartTrip(starter, nil, tracker)
 	require.Equal(t, http.StatusCreated, tripRequest(t, start, "42", StartTripRequest{VehicleID: "bus-1", GtfsTripID: tripID}).Code)
 }
@@ -102,7 +103,7 @@ func TestHandleStartTrip_RefusedStartKeepsTheRunningTripsPlace(t *testing.T) {
 
 	require.Equal(t, 4, trackingtest.ReportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(t3.Shape.Length-30)).StopSequence)
 
-	start := handleStartTrip(&mockTripStarter{err: ErrVehicleBusy}, nil, tracker)
+	start := handleStartTrip(&mockTripStarter{err: store.ErrVehicleBusy}, nil, tracker)
 	require.Equal(t, http.StatusConflict, tripRequest(t, start, "43", StartTripRequest{VehicleID: "bus-1"}).Code)
 
 	assert.Equal(t, 4, trackingtest.ReportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3)).StopSequence)
@@ -111,8 +112,8 @@ func TestHandleStartTrip_RefusedStartKeepsTheRunningTripsPlace(t *testing.T) {
 // tripsOnBus1 is a store whose driver starts and ends every trip on bus-1.
 type tripsOnBus1 struct{ noopStore }
 
-func (*tripsOnBus1) StartTrip(_ context.Context, userID int64, vehicleID, routeID, gtfsTripID string) (*TripResponse, error) {
-	return &TripResponse{ID: 2, UserID: userID, VehicleID: vehicleID, RouteID: routeID, GtfsTripID: gtfsTripID, Status: "active"}, nil
+func (*tripsOnBus1) StartTrip(_ context.Context, userID int64, vehicleID, routeID, gtfsTripID string) (*store.TripResponse, error) {
+	return &store.TripResponse{ID: 2, UserID: userID, VehicleID: vehicleID, RouteID: routeID, GtfsTripID: gtfsTripID, Status: "active"}, nil
 }
 
 func (*tripsOnBus1) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string, error) {

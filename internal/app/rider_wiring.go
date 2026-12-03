@@ -13,6 +13,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -183,7 +184,7 @@ func (rt *riderRuntime) reapLoop(ctx context.Context) {
 }
 
 // retentionLoop enforces the ride-point retention window (spec §4.1).
-func (rt *riderRuntime) retentionLoop(ctx context.Context, store RidePointPruner) {
+func (rt *riderRuntime) retentionLoop(ctx context.Context, store store.RidePointPruner) {
 	rider.TickUntilDone(ctx, riderRetentionInterval, func(now time.Time) {
 		deleted, err := store.DeleteRidePointsBefore(ctx, now.Add(-rt.cfg.PointRetention))
 		if err != nil {

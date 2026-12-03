@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,11 +20,11 @@ import (
 // --- mock implementations ---
 
 type mockAssignmentCreator struct {
-	assignment *AssignmentResponse
+	assignment *store.AssignmentResponse
 	err        error
 }
 
-func (m *mockAssignmentCreator) CreateAssignment(ctx context.Context, userID int64, vehicleID string) (*AssignmentResponse, error) {
+func (m *mockAssignmentCreator) CreateAssignment(ctx context.Context, userID int64, vehicleID string) (*store.AssignmentResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -39,11 +40,11 @@ func (m *mockAssignmentDeleter) DeleteAssignment(ctx context.Context, userID int
 }
 
 type mockAssignmentListerByUser struct {
-	assignments []AssignmentResponse
+	assignments []store.AssignmentResponse
 	err         error
 }
 
-func (m *mockAssignmentListerByUser) ListAssignmentsByUser(ctx context.Context, userID int64) ([]AssignmentResponse, error) {
+func (m *mockAssignmentListerByUser) ListAssignmentsByUser(ctx context.Context, userID int64) ([]store.AssignmentResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -51,11 +52,11 @@ func (m *mockAssignmentListerByUser) ListAssignmentsByUser(ctx context.Context, 
 }
 
 type mockAssignmentListerByVehicle struct {
-	assignments []AssignmentResponse
+	assignments []store.AssignmentResponse
 	err         error
 }
 
-func (m *mockAssignmentListerByVehicle) ListAssignmentsByVehicle(ctx context.Context, vehicleID string) ([]AssignmentResponse, error) {
+func (m *mockAssignmentListerByVehicle) ListAssignmentsByVehicle(ctx context.Context, vehicleID string) ([]store.AssignmentResponse, error) {
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -113,7 +114,7 @@ func decodeAssignmentError(t *testing.T, w *httptest.ResponseRecorder) string {
 func TestHandleCreateAssignment_Success(t *testing.T) {
 	now := time.Now()
 	mock := &mockAssignmentCreator{
-		assignment: &AssignmentResponse{UserID: 1, VehicleID: "bus-1", CreatedAt: now},
+		assignment: &store.AssignmentResponse{UserID: 1, VehicleID: "bus-1", CreatedAt: now},
 	}
 	handler := handleCreateAssignment(mock)
 
@@ -122,7 +123,7 @@ func TestHandleCreateAssignment_Success(t *testing.T) {
 
 	assert.Equal(t, http.StatusCreated, w.Code)
 
-	var resp AssignmentResponse
+	var resp store.AssignmentResponse
 	err := json.NewDecoder(w.Body).Decode(&resp)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), resp.UserID)
@@ -204,7 +205,7 @@ func TestHandleCreateAssignment_VehicleID50CharsAccepted(t *testing.T) {
 	now := time.Now()
 	vehicleID := strings.Repeat("a", 50)
 	mock := &mockAssignmentCreator{
-		assignment: &AssignmentResponse{UserID: 1, VehicleID: vehicleID, CreatedAt: now},
+		assignment: &store.AssignmentResponse{UserID: 1, VehicleID: vehicleID, CreatedAt: now},
 	}
 	handler := handleCreateAssignment(mock)
 
@@ -215,7 +216,7 @@ func TestHandleCreateAssignment_VehicleID50CharsAccepted(t *testing.T) {
 }
 
 func TestHandleCreateAssignment_DuplicateAssignment(t *testing.T) {
-	mock := &mockAssignmentCreator{err: ErrAssignmentExists}
+	mock := &mockAssignmentCreator{err: store.ErrAssignmentExists}
 	handler := handleCreateAssignment(mock)
 
 	body, _ := json.Marshal(AssignmentRequest{UserID: 1, VehicleID: "bus-1"})
@@ -227,7 +228,7 @@ func TestHandleCreateAssignment_DuplicateAssignment(t *testing.T) {
 }
 
 func TestHandleCreateAssignment_UserNotFound(t *testing.T) {
-	mock := &mockAssignmentCreator{err: ErrUserNotFoundFK}
+	mock := &mockAssignmentCreator{err: store.ErrUserNotFoundFK}
 	handler := handleCreateAssignment(mock)
 
 	body, _ := json.Marshal(AssignmentRequest{UserID: 999, VehicleID: "bus-1"})
@@ -239,7 +240,7 @@ func TestHandleCreateAssignment_UserNotFound(t *testing.T) {
 }
 
 func TestHandleCreateAssignment_VehicleNotFound(t *testing.T) {
-	mock := &mockAssignmentCreator{err: ErrVehicleNotFoundFK}
+	mock := &mockAssignmentCreator{err: store.ErrVehicleNotFoundFK}
 	handler := handleCreateAssignment(mock)
 
 	body, _ := json.Marshal(AssignmentRequest{UserID: 1, VehicleID: "nonexistent"})
@@ -360,7 +361,7 @@ func TestHandleCreateAssignment_TypeMismatchSanitized(t *testing.T) {
 func TestHandleCreateAssignment_ContentTypeWithCharset(t *testing.T) {
 	now := time.Now()
 	mock := &mockAssignmentCreator{
-		assignment: &AssignmentResponse{UserID: 1, VehicleID: "bus-1", CreatedAt: now},
+		assignment: &store.AssignmentResponse{UserID: 1, VehicleID: "bus-1", CreatedAt: now},
 	}
 	handler := handleCreateAssignment(mock)
 
@@ -387,7 +388,7 @@ func TestHandleDeleteAssignment_Success(t *testing.T) {
 }
 
 func TestHandleDeleteAssignment_NotFound(t *testing.T) {
-	mock := &mockAssignmentDeleter{err: ErrAssignmentNotFound}
+	mock := &mockAssignmentDeleter{err: store.ErrAssignmentNotFound}
 	handler := handleDeleteAssignment(mock)
 
 	w := deleteAssignment(handler, "1", "bus-1")
@@ -398,7 +399,7 @@ func TestHandleDeleteAssignment_NotFound(t *testing.T) {
 }
 
 func TestHandleDeleteAssignment_ActiveTrip(t *testing.T) {
-	handler := handleDeleteAssignment(&mockAssignmentDeleter{err: ErrAssignmentInUse})
+	handler := handleDeleteAssignment(&mockAssignmentDeleter{err: store.ErrAssignmentInUse})
 
 	w := deleteAssignment(handler, "1", "bus-1")
 
@@ -464,7 +465,7 @@ func TestHandleDeleteAssignment_DBError(t *testing.T) {
 // --- List User Vehicles tests ---
 
 func TestHandleListUserVehicles_Empty(t *testing.T) {
-	mock := &mockAssignmentListerByUser{assignments: make([]AssignmentResponse, 0)}
+	mock := &mockAssignmentListerByUser{assignments: make([]store.AssignmentResponse, 0)}
 	handler := handleListUserVehicles(mock)
 
 	w := listUserVehicles(handler, "1")
@@ -479,7 +480,7 @@ func TestHandleListUserVehicles_Empty(t *testing.T) {
 func TestHandleListUserVehicles_WithAssignments(t *testing.T) {
 	now := time.Now()
 	mock := &mockAssignmentListerByUser{
-		assignments: []AssignmentResponse{
+		assignments: []store.AssignmentResponse{
 			{UserID: 1, VehicleID: "bus-1", CreatedAt: now},
 			{UserID: 1, VehicleID: "bus-2", CreatedAt: now},
 		},
@@ -490,7 +491,7 @@ func TestHandleListUserVehicles_WithAssignments(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var resp []AssignmentResponse
+	var resp []store.AssignmentResponse
 	err := json.NewDecoder(w.Body).Decode(&resp)
 	require.NoError(t, err)
 	assert.Len(t, resp, 2)
@@ -534,7 +535,7 @@ func TestHandleListUserVehicles_DBError(t *testing.T) {
 // --- List Vehicle Users tests ---
 
 func TestHandleListVehicleUsers_Empty(t *testing.T) {
-	mock := &mockAssignmentListerByVehicle{assignments: make([]AssignmentResponse, 0)}
+	mock := &mockAssignmentListerByVehicle{assignments: make([]store.AssignmentResponse, 0)}
 	handler := handleListVehicleUsers(mock)
 
 	w := listVehicleUsers(handler, "bus-1")
@@ -548,7 +549,7 @@ func TestHandleListVehicleUsers_Empty(t *testing.T) {
 func TestHandleListVehicleUsers_WithAssignments(t *testing.T) {
 	now := time.Now()
 	mock := &mockAssignmentListerByVehicle{
-		assignments: []AssignmentResponse{
+		assignments: []store.AssignmentResponse{
 			{UserID: 1, VehicleID: "bus-1", CreatedAt: now},
 			{UserID: 2, VehicleID: "bus-1", CreatedAt: now},
 		},
@@ -559,7 +560,7 @@ func TestHandleListVehicleUsers_WithAssignments(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var resp []AssignmentResponse
+	var resp []store.AssignmentResponse
 	err := json.NewDecoder(w.Body).Decode(&resp)
 	require.NoError(t, err)
 	assert.Len(t, resp, 2)
@@ -601,7 +602,7 @@ func TestHandleListVehicleUsers_DBError(t *testing.T) {
 }
 
 func TestHandleCreateAssignment_InactiveVehicle(t *testing.T) {
-	mock := &mockAssignmentCreator{err: ErrVehicleInactive}
+	mock := &mockAssignmentCreator{err: store.ErrVehicleInactive}
 	handler := handleCreateAssignment(mock)
 
 	body, _ := json.Marshal(AssignmentRequest{UserID: 1, VehicleID: "bus-retired"})

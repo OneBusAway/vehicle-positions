@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 const (
@@ -38,7 +39,7 @@ type locationEntry struct {
 	ReceivedAt string   `json:"received_at"`
 }
 
-func handleGetLocationHistory(lister LocationHistoryLister, checker VehicleChecker) http.HandlerFunc {
+func handleGetLocationHistory(lister store.LocationHistoryLister, checker store.VehicleChecker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vehicleID := r.PathValue("vehicleID")
 		if vehicleID == "" {

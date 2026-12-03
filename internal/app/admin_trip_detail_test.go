@@ -23,6 +23,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // newTripDetailMux serves the admin UI with store's trip and r's schedule.
@@ -85,7 +86,7 @@ func TestTripDetailPage_RequiresAdminSession(t *testing.T) {
 
 func TestTripDetailPage_UnknownTrip(t *testing.T) {
 	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
-	mux := newTripDetailMux(t, &fakeTripTrailStore{tripErr: ErrTripNotFound}, r)
+	mux := newTripDetailMux(t, &fakeTripTrailStore{tripErr: store.ErrTripNotFound}, r)
 
 	for _, path := range []string{"/admin/trips/999", "/admin/trips/not-a-number"} {
 		assert.Equal(t, http.StatusNotFound, requestAdminPage(t, mux, path).Code, path)

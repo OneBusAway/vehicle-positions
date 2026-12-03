@@ -25,12 +25,14 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // recordedFailure is one row a fakeFailedSignInStore was told to write.
 type recordedFailure struct {
-	failedSignIn
+	store.FailedSignIn
 	attempts int
 }
 
@@ -46,7 +48,7 @@ type fakeFailedSignInStore struct {
 	errs    []error
 }
 
-func (f *fakeFailedSignInStore) RecordFailedSignIns(ctx context.Context, s failedSignIn, attempts int) error {
+func (f *fakeFailedSignInStore) RecordFailedSignIns(ctx context.Context, s store.FailedSignIn, attempts int) error {
 	f.mu.Lock()
 	f.started++
 	f.mu.Unlock()
@@ -150,7 +152,7 @@ func TestFailedSignIns_FirstAtOnceThenCounted(t *testing.T) {
 
 	fail()
 	h.settle(t)
-	want := failedSignIn{userID: 9, ip: "198.51.100.9", via: audit.AuditViaAdmin}
+	want := store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}
 	assert.Equal(t, []recordedFailure{{want, 1}}, h.store.recorded(), "written at once")
 
 	for range 37 {
@@ -211,10 +213,10 @@ func TestFailedSignIns_CountedApart(t *testing.T) {
 	h.settle(t)
 
 	assert.Equal(t, []recordedFailure{
-		{failedSignIn{9, "198.51.100.9", audit.AuditViaAdmin}, 1},
-		{failedSignIn{10, "198.51.100.9", audit.AuditViaAdmin}, 1},
-		{failedSignIn{9, "198.51.100.10", audit.AuditViaAdmin}, 1},
-		{failedSignIn{9, "198.51.100.9", audit.AuditViaAPI}, 1},
+		{store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, 1},
+		{store.FailedSignIn{UserID: 10, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, 1},
+		{store.FailedSignIn{UserID: 9, IP: "198.51.100.10", Via: audit.AuditViaAdmin}, 1},
+		{store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAPI}, 1},
 	}, h.store.recorded())
 }
 
@@ -266,7 +268,7 @@ func TestFailedSignIns_Bounded(t *testing.T) {
 	logs := captureLogs(t)
 	h := newRecorderHarness(t, &fakeFailedSignInStore{})
 	for i := range maxTrackedLogins - 1 {
-		h.windows[failedSignIn{userID: int64(100 + i), ip: "203.0.113.5", via: audit.AuditViaAPI}] = &failedWindow{opened: feedhealthtest.HealthTestStart}
+		h.windows[store.FailedSignIn{UserID: int64(100 + i), IP: "203.0.113.5", Via: audit.AuditViaAPI}] = &failedWindow{opened: feedhealthtest.HealthTestStart}
 	}
 	h.NoteFailedSignIn(failingAdmin, "198.51.100.9", audit.AuditViaAdmin)
 	h.NoteFailedSignIn(failingViewer, "198.51.100.9", audit.AuditViaAdmin)
@@ -275,7 +277,7 @@ func TestFailedSignIns_Bounded(t *testing.T) {
 	assert.Contains(t, logs.String(), "dropped=1")
 
 	h.Stop()
-	want := failedSignIn{9, "198.51.100.9", audit.AuditViaAdmin}
+	want := store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}
 	assert.Equal(t, []recordedFailure{{want, 1}, {want, 1}}, h.store.recorded(),
 		"the last window there was room for, and the count of the one that followed in it")
 }
@@ -291,7 +293,7 @@ func TestFailedSignIns_WriteThatFails(t *testing.T) {
 	h.settle(t)
 
 	assert.Contains(t, logs.String(), `level=ERROR msg="audit log: failed sign-ins not recorded" sub=9 attempts=1 error="connection refused"`)
-	assert.Equal(t, []recordedFailure{{failedSignIn{10, "198.51.100.9", audit.AuditViaAdmin}, 1}}, h.store.recorded())
+	assert.Equal(t, []recordedFailure{{store.FailedSignIn{UserID: 10, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, 1}}, h.store.recorded())
 }
 
 // TestFailedSignIns_StopFlushes: what is queued and what is counted is written
@@ -311,7 +313,7 @@ func TestFailedSignIns_StopFlushes(t *testing.T) {
 	close(st.hold)
 	<-stopped
 
-	admin, viewer := failedSignIn{9, "198.51.100.9", audit.AuditViaAdmin}, failedSignIn{10, "198.51.100.9", audit.AuditViaAPI}
+	admin, viewer := store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: audit.AuditViaAdmin}, store.FailedSignIn{UserID: 10, IP: "198.51.100.9", Via: audit.AuditViaAPI}
 	assert.ElementsMatch(t, []recordedFailure{{admin, 1}, {viewer, 1}, {admin, 3}}, st.recorded())
 	h.Stop()
 }
@@ -457,7 +459,7 @@ func TestFailedSignIns_WhichAreRecorded(t *testing.T) {
 				h.Stop()
 				assert.Equal(t, tc.want, h.store.attempts())
 				for _, row := range h.store.recorded() {
-					assert.Equal(t, failedSignIn{userID: 9, ip: "198.51.100.9", via: way.via}, row.failedSignIn)
+					assert.Equal(t, store.FailedSignIn{UserID: 9, IP: "198.51.100.9", Via: way.via}, row.FailedSignIn)
 				}
 			})
 		}
@@ -538,34 +540,11 @@ func TestAuditPage_FailedSignInRows(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "198.51.100.")
 }
 
-// TestStore_RecordFailedSignIns pins the row: about the account, by no one,
-// from the address.
-func TestStore_RecordFailedSignIns(t *testing.T) {
-	store := newAuditTestStore(t)
-	fx := newAuditFixture(t, store)
-	mark := lastAuditID(t, store)
-
-	f := failedSignIn{userID: fx.userID, ip: "198.51.100.9", via: audit.AuditViaAdmin}
-	require.NoError(t, store.RecordFailedSignIns(context.Background(), f, 37))
-
-	rows := auditRowsAfter(t, store, mark)
-	require.Len(t, rows, 1)
-	assert.JSONEq(t, `{"via":"admin","attempts":37}`, rows[0].After)
-	rows[0].After = ""
-	assert.Equal(t, storedAuditRow{ActorIP: "198.51.100.9", ObjectType: audit.AuditSession, ObjectID: idText(fx.userID), Action: audit.AuditSignInFail}, rows[0])
-
-	entries, err := store.ListAuditEntries(context.Background(), audit.AuditFilter{ObjectType: audit.AuditSession, ObjectID: idText(fx.userID), Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Nil(t, entries[0].ActorID)
-	assert.Equal(t, "Ana", entries[0].AccountName)
-}
-
 // TestAuditLog_FailedSignInsThroughTheServer is the whole path against the
 // database: wrong passwords both ways in, read back on the page and through
 // the API, with nothing that was typed kept.
 func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
-	store := newAuditTestStore(t)
+	store := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
 	admin, err := store.CreateUser(ctx, "Ana Diaz", "aud-ana@example.org", sessionPassword, model.RoleAdmin)
 	require.NoError(t, err)
@@ -605,7 +584,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, serve(req).Code)
 	}
 
-	mark := lastAuditID(t, store)
+	mark := storetest.LastAuditID(t, store)
 	tryAPI("AUD-ana@example.org")
 	for range 3 {
 		trySite("AUD-ana@example.org")
@@ -617,10 +596,10 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	recorder.Stop()
 
 	got := make([]string, 0)
-	for _, r := range auditRowsAfter(t, store, mark) {
+	for _, r := range storetest.AuditRowsAfter(t, store, mark) {
 		assert.Nil(t, r.ActorID)
 		assert.Empty(t, r.ActorEmail)
-		assert.Equal(t, idText(admin.ID), r.ObjectID)
+		assert.Equal(t, storetest.IDText(admin.ID), r.ObjectID)
 		got = append(got, r.ActorIP+" "+r.Action+" "+r.After)
 	}
 	assert.Equal(t, []string{
@@ -642,12 +621,12 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		return w.Body.String()
 	}
-	query := "?type=session&id=" + idText(admin.ID)
+	query := "?type=session&id=" + storetest.IDText(admin.ID)
 	page := read("/admin/audit" + query)
 	assert.Contains(t, page, "Sign-ins for Ana Diaz")
 	assert.Contains(t, page, "2 failed sign-ins as <a")
 	assert.Contains(t, page, `<span class="muted">Unknown</span><span class="sub num">198.51.100.52</span>`)
 	api := read("/api/v1/admin/audit" + query)
 	assert.Contains(t, api, `"actor_id":null,"actor_email":"","actor_ip":"198.51.100.52"`)
-	assert.Contains(t, read("/api/v1/admin/audit?actor="+idText(admin.ID)), `"entries":[]`, "no one knows they were this admin's")
+	assert.Contains(t, read("/api/v1/admin/audit?actor="+storetest.IDText(admin.ID)), `"entries":[]`, "no one knows they were this admin's")
 }

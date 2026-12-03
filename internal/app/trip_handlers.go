@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -62,7 +63,7 @@ type EndTripRequest struct {
 
 // handleStartTrip also marks the trip's vehicle as starting a trip, so the
 // feed places its first report at the start of the trip.
-func handleStartTrip(st TripStarter, catalog *gtfsCatalog, tracker *tracking.Tracker) http.HandlerFunc {
+func handleStartTrip(st store.TripStarter, catalog *gtfsCatalog, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -129,19 +130,19 @@ func handleStartTrip(st TripStarter, catalog *gtfsCatalog, tracker *tracking.Tra
 
 		trip, err := st.StartTrip(r.Context(), userID, req.VehicleID, req.RouteID, req.GtfsTripID)
 		if err != nil {
-			if errors.Is(err, ErrNotAssigned) {
+			if errors.Is(err, store.ErrNotAssigned) {
 				httpx.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "driver is not assigned to this vehicle"})
 				return
 			}
-			if errors.Is(err, ErrActiveTripExists) {
+			if errors.Is(err, store.ErrActiveTripExists) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "driver already has an active trip"})
 				return
 			}
-			if errors.Is(err, ErrVehicleBusy) {
+			if errors.Is(err, store.ErrVehicleBusy) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "vehicle already has an active trip"})
 				return
 			}
-			if errors.Is(err, ErrVehicleInactive) {
+			if errors.Is(err, store.ErrVehicleInactive) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "vehicle is inactive"})
 				return
 			}
@@ -158,7 +159,7 @@ func handleStartTrip(st TripStarter, catalog *gtfsCatalog, tracker *tracking.Tra
 // handleEndTrip also drops the trip's vehicle from the tracker, so the feed
 // stops publishing a bus that is out of service now rather than when its last
 // report goes stale.
-func handleEndTrip(st TripEnder, tracker *tracking.Tracker) http.HandlerFunc {
+func handleEndTrip(st store.TripEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -212,7 +213,7 @@ func handleEndTrip(st TripEnder, tracker *tracking.Tracker) http.HandlerFunc {
 
 		vehicleID, err := st.EndTrip(r.Context(), req.TripID, userID, endTime)
 		if err != nil {
-			if errors.Is(err, ErrTripNotFound) {
+			if errors.Is(err, store.ErrTripNotFound) {
 				slog.Warn("end trip: no matching active trip", "trip_id", req.TripID, "user_id", userID)
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "active trip not found"})
 				return

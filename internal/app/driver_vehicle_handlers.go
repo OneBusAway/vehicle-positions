@@ -5,12 +5,13 @@ import (
 	"net/http"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // handleListMyVehicles returns the calling driver's assigned, active vehicles.
 // Unlike the admin listing (handleListUserVehicles), the user ID comes from the
 // JWT claims, so any authenticated driver can call it — no admin role required.
-func handleListMyVehicles(st DriverVehicleLister) http.HandlerFunc {
+func handleListMyVehicles(st store.DriverVehicleLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, claimsErr := userIDFromClaims(r)
 		if claimsErr != nil {
@@ -26,7 +27,7 @@ func handleListMyVehicles(st DriverVehicleLister) http.HandlerFunc {
 			return
 		}
 		if vehicles == nil {
-			vehicles = []VehicleResponse{}
+			vehicles = []store.VehicleResponse{}
 		}
 
 		httpx.WriteJSON(w, http.StatusOK, vehicles)

@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
 
@@ -24,12 +26,12 @@ type filteringUserStore struct {
 	*fakeUserStore
 }
 
-func (f filteringUserStore) ListUsersPage(ctx context.Context, filter UserFilter) ([]UserResponse, error) {
-	all, err := f.fakeUserStore.ListUsersPage(ctx, UserFilter{Limit: 1 << 20})
+func (f filteringUserStore) ListUsersPage(ctx context.Context, filter store.UserFilter) ([]store.UserResponse, error) {
+	all, err := f.fakeUserStore.ListUsersPage(ctx, store.UserFilter{Limit: 1 << 20})
 	if err != nil {
 		return nil, err
 	}
-	var out []UserResponse
+	var out []store.UserResponse
 	for _, u := range all {
 		if (filter.Role == "" || u.Role == filter.Role) && (!filter.ActiveOnly || u.Active) {
 			out = append(out, u)
@@ -59,10 +61,10 @@ func pickerOptions(t *testing.T, body string) (options [][2]string, selected str
 
 func pickerUsers() *fakeUserStore {
 	return newFakeUserStore(
-		UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: model.RoleDriver, Active: true},
-		UserResponse{ID: 8, Name: "Old Driver", Email: "old@agency.example", Role: model.RoleDriver, Active: false},
-		UserResponse{ID: 9, Name: "Ada Admin", Email: "ada@agency.example", Role: "admin", Active: true},
-		UserResponse{ID: 10, Name: "aaron Bello", Email: "aaron@agency.example", Role: model.RoleDriver, Active: true},
+		store.UserResponse{ID: 7, Name: "Asha Rao", Email: "asha.rao@agency.example", Role: model.RoleDriver, Active: true},
+		store.UserResponse{ID: 8, Name: "Old Driver", Email: "old@agency.example", Role: model.RoleDriver, Active: false},
+		store.UserResponse{ID: 9, Name: "Ada Admin", Email: "ada@agency.example", Role: "admin", Active: true},
+		store.UserResponse{ID: 10, Name: "aaron Bello", Email: "aaron@agency.example", Role: model.RoleDriver, Active: true},
 	)
 }
 
@@ -116,12 +118,12 @@ func TestDriverSetupPage_PickerKeepsTheDriver(t *testing.T) {
 // lists: the cap, not the cap plus a user the picker adds because ?user= named
 // them.
 func TestDriverSetupPage_PickerCapCount(t *testing.T) {
-	users := make([]UserResponse, 0, maxSheetDrivers+2)
+	users := make([]store.UserResponse, 0, maxSheetDrivers+2)
 	for i := 1; i <= maxSheetDrivers+1; i++ {
-		users = append(users, UserResponse{ID: int64(i), Name: fmt.Sprintf("Driver %04d", i), Email: fmt.Sprintf("d%d@agency.example", i), Role: model.RoleDriver, Active: true})
+		users = append(users, store.UserResponse{ID: int64(i), Name: fmt.Sprintf("Driver %04d", i), Email: fmt.Sprintf("d%d@agency.example", i), Role: model.RoleDriver, Active: true})
 	}
 	adminID := int64(maxSheetDrivers + 2)
-	users = append(users, UserResponse{ID: adminID, Name: "Ada Admin", Email: "ada@agency.example", Role: "admin", Active: true})
+	users = append(users, store.UserResponse{ID: adminID, Name: "Ada Admin", Email: "ada@agency.example", Role: "admin", Active: true})
 	store := newFakeUserStore(users...)
 	ui := newTestAdminUI(t)
 	wireFakeUserStore(ui, store, newFakeAssignmentStore())
@@ -162,7 +164,7 @@ func sheetOf(t *testing.T, body string) string {
 // The picker reads the store's own filter: an admin and a deactivated driver
 // are not offered.
 func TestDriverSetupPage_PickerFromStore(t *testing.T) {
-	store := newTestStore(t)
+	store := storetest.New(t)
 	ctx := context.Background()
 	suffix := time.Now().Format("150405.000000000")
 	driver, err := store.CreateUser(ctx, "Picker Driver "+suffix, "picker-driver-"+suffix+"@example.org", "a-long-password-1", model.RoleDriver)
@@ -192,11 +194,11 @@ func TestDriverSetupPage_PickerFromStore(t *testing.T) {
 // imported driver, each with its driver's name and email, and a new driver's
 // one-time password on theirs alone.
 func TestImportConfirm_PrintAllSheets(t *testing.T) {
-	imp := &fakeImporter{planned: []importOutcome{
-		{Status: importNew},
-		{Status: importUpdate, Changes: []string{"adds 102"}},
-		{Status: importNew},
-		{Status: importUnchanged},
+	imp := &fakeImporter{planned: []store.ImportOutcome{
+		{Status: store.ImportNew},
+		{Status: store.ImportUpdate, Changes: []string{"adds 102"}},
+		{Status: store.ImportNew},
+		{Status: store.ImportUnchanged},
 	}}
 	ui := newImportTestUI(t, imp)
 	file := driversHeader + "ana@example.org,Ana,101\nbo@example.org,Bo,102\ncy@example.org,Cy,\ndee@example.org,Dee,\n"
@@ -254,14 +256,14 @@ func TestImportConfirm_PrintAllSheets(t *testing.T) {
 // which the Driver setup page would answer with a 404, nor prints them one
 // telling them to sign in.
 func TestImportConfirm_NoSheetForADeactivatedDriver(t *testing.T) {
-	imp := &fakeImporter{imported: []importOutcome{
-		{Status: importNew, UserID: 7, Password: "k7mq-x4tr-9whp"},
-		{Status: importUpdate, Changes: []string{"name was Old Name"}, Note: "stays deactivated", Deactivated: true, UserID: 8},
+	imp := &fakeImporter{imported: []store.ImportOutcome{
+		{Status: store.ImportNew, UserID: 7, Password: "k7mq-x4tr-9whp"},
+		{Status: store.ImportUpdate, Changes: []string{"name was Old Name"}, Note: "stays deactivated", Deactivated: true, UserID: 8},
 	}}
 	ui := newImportTestUI(t, imp)
 	users := newFakeUserStore(
-		UserResponse{ID: 7, Name: "Ana", Email: "ana@example.org", Role: model.RoleDriver, Active: true},
-		UserResponse{ID: 8, Name: "Gone Driver", Email: "gone@example.org", Role: model.RoleDriver, Active: false},
+		store.UserResponse{ID: 7, Name: "Ana", Email: "ana@example.org", Role: model.RoleDriver, Active: true},
+		store.UserResponse{ID: 8, Name: "Gone Driver", Email: "gone@example.org", Role: model.RoleDriver, Active: false},
 	)
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.userPager = filteringUserStore{users}
@@ -324,7 +326,7 @@ func TestImportConfirm_PasswordOnlyOnTheResult(t *testing.T) {
 	pw := passwords[0]
 	assert.Equal(t, 2, strings.Count(w.Body.String(), pw), "the table and the driver's sheet")
 
-	users := newFakeUserStore(UserResponse{ID: 100, Name: "Ana", Email: "ana@example.org", Role: model.RoleDriver, Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 100, Name: "Ana", Email: "ana@example.org", Role: model.RoleDriver, Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.userPager = filteringUserStore{users}
 	for _, target := range []string{"/admin/driver-setup", "/admin/driver-setup?user=100"} {

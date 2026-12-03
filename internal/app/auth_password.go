@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -31,7 +32,7 @@ type ChangePasswordRequest struct {
 // A wrong current password is a 422: the apps read a 401 as a sign-in that is
 // over. Guesses at it use up the account's and the address's login budget, so a
 // phone left signed in is no way round the login's limit.
-func handleChangePassword(st OwnPasswordChanger, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
+func handleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
@@ -76,7 +77,7 @@ func handleChangePassword(st OwnPasswordChanger, limiter *LoginRateLimiter, trus
 
 		email, hash, err := st.GetUserCredentials(r.Context(), userID)
 		if err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+			if errors.Is(err, store.ErrUserNotFound) {
 				httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 				return
 			}
@@ -110,17 +111,17 @@ func handleChangePassword(st OwnPasswordChanger, limiter *LoginRateLimiter, trus
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
-		err = st.ChangeOwnPassword(r.Context(), passwordChange{
+		err = st.ChangeOwnPassword(r.Context(), store.PasswordChange{
 			UserID: userID, CheckedHash: hash, NewPassword: req.NewPassword,
-			KeepTokenHash: hashRefreshToken(req.RefreshToken),
+			KeepTokenHash: store.HashRefreshToken(req.RefreshToken),
 		})
 		switch {
-		case errors.Is(err, ErrPasswordChangedMeanwhile):
+		case errors.Is(err, store.ErrPasswordChangedMeanwhile):
 			writeWrongCurrentPassword(w, userID, ip)
-		case errors.Is(err, ErrRefreshTokenNotFound):
+		case errors.Is(err, store.ErrRefreshTokenNotFound):
 			slog.Warn("change password: refresh token is not a live one of the account's", "sub", userID, "ip", ip)
 			httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "refresh_token is not a current one of this account's"})
-		case errors.Is(err, ErrUserNotFound):
+		case errors.Is(err, store.ErrUserNotFound):
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 		case err != nil:
 			slog.Error("change password failed", "sub", userID, "error", err)

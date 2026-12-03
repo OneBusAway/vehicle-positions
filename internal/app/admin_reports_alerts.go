@@ -12,6 +12,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // analyticsAlertRoutes is how many routes the Alerts section lists.
@@ -61,7 +62,7 @@ type analyticsAlertDay struct {
 // newAnalyticsAlerts counts alerts over days, the service dates the page
 // shows, oldest first. An alert counts on the service date ix puts its
 // raising on, and the routes are badged from ix.
-func newAnalyticsAlerts(alerts []raisedAlert, ix *rider.Index, days []time.Time) analyticsAlerts {
+func newAnalyticsAlerts(alerts []store.RaisedAlert, ix *rider.Index, days []time.Time) analyticsAlerts {
 	out := analyticsAlerts{
 		Kinds:  make([]analyticsAlertKind, 0, len(alertKinds)),
 		Routes: make([]analyticsAlertRoute, 0),
@@ -176,7 +177,7 @@ func formatClearTime(d time.Duration) string {
 // page settled on. A route's day lists its trips and has no section. Only
 // the alerts raised in those days are read, from 03:00 on the first, when
 // ServiceDate turns to it, to 03:00 after the last.
-func addAnalyticsAlerts(ctx context.Context, store AlertsRaisedLister, ix *rider.Index, query analyticsQuery, data map[string]interface{}) error {
+func addAnalyticsAlerts(ctx context.Context, store store.AlertsRaisedLister, ix *rider.Index, query analyticsQuery, data map[string]interface{}) error {
 	if query.RouteID != "" || ix == nil {
 		return nil
 	}

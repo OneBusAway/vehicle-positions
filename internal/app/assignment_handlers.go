@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // AssignmentRequest is the JSON payload for creating a user-vehicle assignment.
@@ -19,7 +20,7 @@ type AssignmentRequest struct {
 	VehicleID string `json:"vehicle_id"`
 }
 
-func handleCreateAssignment(st AssignmentCreator) http.HandlerFunc {
+func handleCreateAssignment(st store.AssignmentCreator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		contentType := r.Header.Get("Content-Type")
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -61,24 +62,24 @@ func handleCreateAssignment(st AssignmentCreator) http.HandlerFunc {
 
 		assignment, err := st.CreateAssignment(r.Context(), req.UserID, req.VehicleID)
 		if err != nil {
-			if errors.Is(err, ErrAssignmentExists) {
+			if errors.Is(err, store.ErrAssignmentExists) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "assignment already exists"})
 				return
 			}
-			if errors.Is(err, ErrUserNotFoundFK) {
+			if errors.Is(err, store.ErrUserNotFoundFK) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
 				return
 			}
-			if errors.Is(err, ErrVehicleNotFoundFK) {
+			if errors.Is(err, store.ErrVehicleNotFoundFK) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "vehicle not found"})
 				return
 			}
-			if errors.Is(err, ErrVehicleInactive) {
+			if errors.Is(err, store.ErrVehicleInactive) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "vehicle is inactive"})
 				return
 			}
-			if errors.Is(err, ErrAssignToViewer) {
-				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": ErrAssignToViewer.Error()})
+			if errors.Is(err, store.ErrAssignToViewer) {
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": store.ErrAssignToViewer.Error()})
 				return
 			}
 			slog.Error("failed to create assignment", "user_id", req.UserID, "vehicle_id", req.VehicleID, "error", err)
@@ -90,7 +91,7 @@ func handleCreateAssignment(st AssignmentCreator) http.HandlerFunc {
 	}
 }
 
-func handleDeleteAssignment(st AssignmentDeleter) http.HandlerFunc {
+func handleDeleteAssignment(st store.AssignmentDeleter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userIDStr := r.PathValue("userID")
 		userID, err := strconv.ParseInt(userIDStr, 10, 64)
@@ -107,11 +108,11 @@ func handleDeleteAssignment(st AssignmentDeleter) http.HandlerFunc {
 
 		err = st.DeleteAssignment(r.Context(), userID, vehicleID)
 		if err != nil {
-			if errors.Is(err, ErrAssignmentNotFound) {
+			if errors.Is(err, store.ErrAssignmentNotFound) {
 				httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "assignment not found"})
 				return
 			}
-			if errors.Is(err, ErrAssignmentInUse) {
+			if errors.Is(err, store.ErrAssignmentInUse) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "driver has an active trip on this vehicle"})
 				return
 			}
@@ -124,7 +125,7 @@ func handleDeleteAssignment(st AssignmentDeleter) http.HandlerFunc {
 	}
 }
 
-func handleListUserVehicles(st AssignmentListerByUser) http.HandlerFunc {
+func handleListUserVehicles(st store.AssignmentListerByUser) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		idStr := r.PathValue("id")
 		userID, err := strconv.ParseInt(idStr, 10, 64)
@@ -140,14 +141,14 @@ func handleListUserVehicles(st AssignmentListerByUser) http.HandlerFunc {
 			return
 		}
 		if assignments == nil {
-			assignments = []AssignmentResponse{}
+			assignments = []store.AssignmentResponse{}
 		}
 
 		httpx.WriteJSON(w, http.StatusOK, assignments)
 	}
 }
 
-func handleListVehicleUsers(st AssignmentListerByVehicle) http.HandlerFunc {
+func handleListVehicleUsers(st store.AssignmentListerByVehicle) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vehicleID := r.PathValue("id")
 		if err := validateVehicleID(vehicleID); err != nil {
@@ -162,7 +163,7 @@ func handleListVehicleUsers(st AssignmentListerByVehicle) http.HandlerFunc {
 			return
 		}
 		if assignments == nil {
-			assignments = []AssignmentResponse{}
+			assignments = []store.AssignmentResponse{}
 		}
 
 		httpx.WriteJSON(w, http.StatusOK, assignments)

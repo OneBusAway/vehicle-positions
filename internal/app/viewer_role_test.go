@@ -27,6 +27,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
@@ -131,7 +132,7 @@ func TestRequireAdminPage_Viewer(t *testing.T) {
 }
 
 func TestAdminLogin_Viewer(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), store.BcryptCost)
 	require.NoError(t, err)
 	viewer := &model.User{ID: 4, Email: "look@test.com", PasswordHash: string(hash), Role: model.RoleViewer, Active: true}
 	driver := &model.User{ID: 2, Email: "drv@test.com", PasswordHash: string(hash), Role: model.RoleDriver, Active: true}
@@ -178,26 +179,26 @@ func TestAdminLogin_Viewer(t *testing.T) {
 // assign, a deactivated viewer, a running trip, an API key and an audit row.
 type viewerPagesStore struct{ noopStore }
 
-var viewerPagesVehicles = []VehicleResponse{
+var viewerPagesVehicles = []store.VehicleResponse{
 	{ID: "bus-1", Label: "Bus 1", Active: true},
 	{ID: "bus-2", Label: "Bus 2", Active: false},
 	{ID: "bus-3", Label: "Bus 3", Active: true},
 }
 
-func (s *viewerPagesStore) ListVehicles(_ context.Context) ([]VehicleResponse, error) {
+func (s *viewerPagesStore) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
 	return viewerPagesVehicles, nil
 }
-func (s *viewerPagesStore) ListVehiclesPage(_ context.Context, _ VehicleFilter) ([]VehicleResponse, error) {
+func (s *viewerPagesStore) ListVehiclesPage(_ context.Context, _ store.VehicleFilter) ([]store.VehicleResponse, error) {
 	return viewerPagesVehicles, nil
 }
-func (s *viewerPagesStore) GetVehicle(_ context.Context, id string) (*VehicleResponse, error) {
-	return &VehicleResponse{ID: id, Label: "Bus 1", Active: true}, nil
+func (s *viewerPagesStore) GetVehicle(_ context.Context, id string) (*store.VehicleResponse, error) {
+	return &store.VehicleResponse{ID: id, Label: "Bus 1", Active: true}, nil
 }
 func (s *viewerPagesStore) VehicleExists(_ context.Context, _ string) (bool, error) {
 	return true, nil
 }
-func (s *viewerPagesStore) ListUsersPage(_ context.Context, _ UserFilter) ([]UserResponse, error) {
-	return []UserResponse{
+func (s *viewerPagesStore) ListUsersPage(_ context.Context, _ store.UserFilter) ([]store.UserResponse, error) {
+	return []store.UserResponse{
 		{ID: 1, Name: "Ana Driver", Email: "ana@example.org", Role: model.RoleDriver, Active: true},
 		{ID: 2, Name: "Vic Viewer", Email: "vic@example.org", Role: model.RoleViewer, Active: false},
 	}, nil
@@ -205,20 +206,20 @@ func (s *viewerPagesStore) ListUsersPage(_ context.Context, _ UserFilter) ([]Use
 
 // GetUser: account 2 is a viewer with no vehicles, account 4 a viewer still
 // holding one, and any other id the driver Ana.
-func (s *viewerPagesStore) GetUser(_ context.Context, id int64) (*UserResponse, error) {
+func (s *viewerPagesStore) GetUser(_ context.Context, id int64) (*store.UserResponse, error) {
 	switch id {
 	case 2:
-		return &UserResponse{ID: id, Name: "Vic Viewer", Email: "vic@example.org", Role: model.RoleViewer, Active: true}, nil
+		return &store.UserResponse{ID: id, Name: "Vic Viewer", Email: "vic@example.org", Role: model.RoleViewer, Active: true}, nil
 	case 4:
-		return &UserResponse{ID: id, Name: "Val Viewer", Email: "val@example.org", Role: model.RoleViewer, Active: true}, nil
+		return &store.UserResponse{ID: id, Name: "Val Viewer", Email: "val@example.org", Role: model.RoleViewer, Active: true}, nil
 	}
-	return &UserResponse{ID: id, Name: "Ana Driver", Email: "ana@example.org", Role: model.RoleDriver, Active: true}, nil
+	return &store.UserResponse{ID: id, Name: "Ana Driver", Email: "ana@example.org", Role: model.RoleDriver, Active: true}, nil
 }
-func (s *viewerPagesStore) ListAssignmentsByUser(_ context.Context, id int64) ([]AssignmentResponse, error) {
+func (s *viewerPagesStore) ListAssignmentsByUser(_ context.Context, id int64) ([]store.AssignmentResponse, error) {
 	if id == 2 {
-		return make([]AssignmentResponse, 0), nil
+		return make([]store.AssignmentResponse, 0), nil
 	}
-	return []AssignmentResponse{{UserID: id, VehicleID: "bus-1"}}, nil
+	return []store.AssignmentResponse{{UserID: id, VehicleID: "bus-1"}}, nil
 }
 
 var viewerPagesTrip = model.TripSummary{ID: 1, VehicleID: "bus-1", VehicleLabel: "Bus 1", UserID: 1, DriverName: "Ana Driver", RouteID: "R1", Status: "active"}
@@ -582,7 +583,7 @@ func TestUserHandlers_AcceptViewer(t *testing.T) {
 	handleCreateUser(&mockUserCreator{user: created})(w, req)
 	assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 
-	updater := &mockUserUpdater{user: created, getUserResp: &UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
+	updater := &mockUserUpdater{user: created, getUserResp: &store.UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
 	w = putUser(t, updater, 1, `{"name":"Vic","email":"vic@example.com","role":"viewer"}`)
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, 1, updater.updateUserCalls)
@@ -598,7 +599,7 @@ func TestUserHandlers_AcceptViewer(t *testing.T) {
 // TestUserHandlers_LastAdminCannotBecomeAViewer: a viewer is not an admin, so
 // the last active admin cannot be made one, through the API or the form.
 func TestUserHandlers_LastAdminCannotBecomeAViewer(t *testing.T) {
-	updater := &mockUserUpdater{user: newSampleUser(), getUserResp: &UserResponse{ID: 1, Role: model.RoleAdmin, Active: true}, countAdmins: 1}
+	updater := &mockUserUpdater{user: newSampleUser(), getUserResp: &store.UserResponse{ID: 1, Role: model.RoleAdmin, Active: true}, countAdmins: 1}
 	w := putUser(t, updater, 1, `{"name":"Alice","email":"alice@example.com","role":"viewer"}`)
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	assert.Equal(t, "cannot demote the last active admin", decodeErrorResponse(t, w))
@@ -632,16 +633,16 @@ func TestViewerAccountPage_NoVehicles(t *testing.T) {
 // assignment as the real one answers one for a viewer.
 type viewerAssignments struct{ *fakeAssignmentStore }
 
-func (viewerAssignments) CreateAssignment(context.Context, int64, string) (*AssignmentResponse, error) {
-	return nil, ErrAssignToViewer
+func (viewerAssignments) CreateAssignment(context.Context, int64, string) (*store.AssignmentResponse, error) {
+	return nil, store.ErrAssignToViewer
 }
 
 // viewerOnTripUsers is the page tests' user store answering a change as the
 // real one answers a change to viewer while the account has a trip running.
 type viewerOnTripUsers struct{ *fakeUserStore }
 
-func (viewerOnTripUsers) UpdateUser(context.Context, int64, string, string, string) (*UserResponse, error) {
-	return nil, ErrViewerWithTrip
+func (viewerOnTripUsers) UpdateUser(context.Context, int64, string, string, string) (*store.UserResponse, error) {
+	return nil, store.ErrViewerWithTrip
 }
 
 // TestAssigningToAViewer_Refused: the API and the Assign form both refuse a
@@ -650,12 +651,12 @@ func (viewerOnTripUsers) UpdateUser(context.Context, int64, string, string, stri
 func TestAssigningToAViewer_Refused(t *testing.T) {
 	body, err := json.Marshal(AssignmentRequest{UserID: 2, VehicleID: "bus-1"})
 	require.NoError(t, err)
-	w := postAssignment(handleCreateAssignment(&mockAssignmentCreator{err: ErrAssignToViewer}), body, "application/json")
+	w := postAssignment(handleCreateAssignment(&mockAssignmentCreator{err: store.ErrAssignToViewer}), body, "application/json")
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Equal(t, "a viewer can't drive, so no vehicles can be assigned to one", decodeAssignmentError(t, w))
 
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 2, Name: "Vic Viewer", Email: "vic@test.com", Role: model.RoleViewer, Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 2, Name: "Vic Viewer", Email: "vic@test.com", Role: model.RoleViewer, Active: true})
 	assignments := newFakeAssignmentStore()
 	wireFakeUserStore(ui, users, assignments)
 	ui.assignments = viewerAssignments{assignments}
@@ -675,13 +676,13 @@ func TestAssigningToAViewer_Refused(t *testing.T) {
 // refuse to make an account a viewer while it has a trip running, with a 409
 // saying to end the trip.
 func TestChangeToViewerWithATrip_Refused(t *testing.T) {
-	updater := &mockUserUpdater{err: ErrViewerWithTrip, getUserResp: &UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
+	updater := &mockUserUpdater{err: store.ErrViewerWithTrip, getUserResp: &store.UserResponse{ID: 1, Role: model.RoleDriver, Active: true}}
 	w := putUser(t, updater, 1, `{"name":"Ana","email":"ana@example.com","role":"viewer"}`)
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Equal(t, "end this account's running trip before making it a viewer", decodeErrorResponse(t, w))
 
 	ui := newTestAdminUI(t)
-	users := newFakeUserStore(UserResponse{ID: 1, Name: "Ana Driver", Email: "ana@test.com", Role: model.RoleDriver, Active: true})
+	users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Ana Driver", Email: "ana@test.com", Role: model.RoleDriver, Active: true})
 	wireFakeUserStore(ui, users, newFakeAssignmentStore())
 	ui.userManager = viewerOnTripUsers{users}
 	wireFakeVehicleStore(ui, newFakeVehicleStore())

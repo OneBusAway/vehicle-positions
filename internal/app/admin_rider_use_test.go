@@ -11,17 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // recordingRideDays serves days as the store adds them up and remembers the
 // periods it was asked for.
 type recordingRideDays struct {
-	days  []RideDay
+	days  []store.RideDay
 	err   error
 	calls []string
 }
 
-func (f *recordingRideDays) CountRidesByDay(_ context.Context, first, last string) ([]RideDay, error) {
+func (f *recordingRideDays) CountRidesByDay(_ context.Context, first, last string) ([]store.RideDay, error) {
 	f.calls = append(f.calls, first+" to "+last)
 	return f.days, f.err
 }
@@ -40,7 +41,7 @@ func riderUsePage(t *testing.T, days *recordingRideDays, now time.Time) string {
 func TestRiderPage_UseByDay(t *testing.T) {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	require.NoError(t, err)
-	days := &recordingRideDays{days: []RideDay{
+	days := &recordingRideDays{days: []store.RideDay{
 		{StartDate: "20260806", Rides: 1, Trips: 1, PointsMatched: 4, PointsTotal: 5},
 		{StartDate: "20260901", Rides: 3, Trips: 2, PointsMatched: 8, PointsTotal: 12},
 		{StartDate: "20260902", Rides: 2, Trips: 2, PointsMatched: 3, PointsTotal: 3},

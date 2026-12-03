@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,14 +141,14 @@ func TestHandleLogin_ReturnsRefreshToken(t *testing.T) {
 	require.NotEmpty(t, resp.RefreshToken)
 	assert.Equal(t, 1, refreshTokens.createCalls, "login must store exactly one refresh token")
 
-	stored, err := refreshTokens.GetRefreshToken(context.Background(), hashRefreshToken(resp.RefreshToken))
+	stored, err := refreshTokens.GetRefreshToken(context.Background(), store.HashRefreshToken(resp.RefreshToken))
 	require.NoError(t, err, "the stored row must be findable by the hash of the returned token")
 	assert.Equal(t, int64(1), stored.UserID)
 	assert.Nil(t, stored.UsedAt)
 	assert.WithinDuration(t, time.Now().Add(defaultRefreshTokenTTL), stored.ExpiresAt, time.Minute)
 
 	_, err = refreshTokens.GetRefreshToken(context.Background(), resp.RefreshToken)
-	assert.ErrorIs(t, err, ErrRefreshTokenNotFound, "the token itself must never be stored, only its hash")
+	assert.ErrorIs(t, err, store.ErrRefreshTokenNotFound, "the token itself must never be stored, only its hash")
 }
 
 // TestHandleLogin_RefreshTokenStoreError covers review item 4 on #62: the
@@ -186,7 +187,7 @@ func TestHandleLogin_WrongPassword(t *testing.T) {
 }
 
 func TestHandleLogin_DeactivatedUser(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), store.BcryptCost)
 	require.NoError(t, err)
 	store := &mockUserStore{user: &model.User{
 		ID:           7,
@@ -208,7 +209,7 @@ func TestHandleLogin_DeactivatedUser(t *testing.T) {
 }
 
 func TestHandleLogin_UserNotFound(t *testing.T) {
-	store := &mockUserStore{err: ErrUserNotFound}
+	store := &mockUserStore{err: store.ErrUserNotFound}
 
 	handler := handleLogin(store, newFakeRefreshTokens(), &noopStore{}, testSecret, testTTLs, nil, false)
 	w := postLogin(handler, "nobody@test.com", "password")
@@ -659,8 +660,8 @@ func (f *fakeRevocations) RevokeToken(ctx context.Context, jti string, userID in
 	return nil
 }
 
-var _ TokenChecker = (*fakeRevocations)(nil)
-var _ TokenRevoker = (*fakeRevocations)(nil)
+var _ store.TokenChecker = (*fakeRevocations)(nil)
+var _ store.TokenRevoker = (*fakeRevocations)(nil)
 
 // jtiOf extracts the jti claim from a signed token.
 func jtiOf(t *testing.T, tokenStr string) string {
@@ -973,10 +974,10 @@ func TestHandleLogout_DeletesRefreshTokens(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, []int64{5}, refreshTokens.deletedUsers, "only the caller's tokens may be deleted")
 
-	_, err = refreshTokens.GetRefreshToken(context.Background(), hashRefreshToken(revoked))
-	assert.ErrorIs(t, err, ErrRefreshTokenNotFound, "the caller's refresh token must be gone")
+	_, err = refreshTokens.GetRefreshToken(context.Background(), store.HashRefreshToken(revoked))
+	assert.ErrorIs(t, err, store.ErrRefreshTokenNotFound, "the caller's refresh token must be gone")
 
-	_, err = refreshTokens.GetRefreshToken(context.Background(), hashRefreshToken(kept))
+	_, err = refreshTokens.GetRefreshToken(context.Background(), store.HashRefreshToken(kept))
 	assert.NoError(t, err, "another user's refresh token must survive")
 }
 
@@ -1038,7 +1039,7 @@ func TestHandleLogout_StoreError(t *testing.T) {
 // TestLoginLogoutRevokeFlow walks the whole lifecycle through the real mux:
 // log in, use the token, log out, then find the same token rejected.
 func TestLoginLogoutRevokeFlow(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("password"), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte("password"), store.BcryptCost)
 	require.NoError(t, err)
 	users := &mockUserStore{user: &model.User{
 		ID:           11,

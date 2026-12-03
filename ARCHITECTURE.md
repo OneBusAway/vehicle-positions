@@ -54,7 +54,7 @@ The service must fulfil the following capabilities:
 The service follows a single-binary, layered architecture with no external web framework dependencies beyond the Go standard library. All components run in one process. The design separates concerns across three thin layers:
 
 - **HTTP Handlers** (`handlers.go`) — parse requests, validate input, coordinate store and tracker, and serialize responses.
-- **Store** (`store.go`) — wraps PostgreSQL via `pgxpool`; runs embedded migrations and sqlc-generated queries inside transactions.
+- **Store** (`internal/store/store.go`) — wraps PostgreSQL via `pgxpool`; runs embedded migrations and sqlc-generated queries inside transactions.
 - **Tracker** (`internal/tracking/tracker.go`) — an in-memory map protected by `sync.RWMutex`, cleaned up on a background ticker.
 
 There is no service layer, repository pattern, or middleware chain. Handlers call the store and tracker directly.
@@ -232,7 +232,7 @@ graph TD
 
 ### 4.2 Core System Components
 
-The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`, which also has the reporter that reads the day's trips and trails, caches its report and keeps its totals. The alerts the Alerts page and `GET /api/v1/admin/alerts` list are worked out by the `alerting` package in `internal/alerting/`, which also has the recorder that keeps each in `alert_history` and the webhook that posts each to `ALERT_WEBHOOK_URL`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
+The server's code is the `app` package in `internal/app/`, and the files named in this section are there, apart from the tracker (§4.2.4), which is the `tracking` package in `internal/tracking/`, and the GTFS-RT feeds, which are the `feeds` package in `internal/feeds/`. A service day's report, which the Analytics page and `GET /api/v1/admin/reports/service` show, is worked out by the `reporting` package in `internal/reporting/`, which also has the reporter that reads the day's trips and trails, caches its report and keeps its totals. The alerts the Alerts page and `GET /api/v1/admin/alerts` list are worked out by the `alerting` package in `internal/alerting/`, which also has the recorder that keeps each in `alert_history` and the webhook that posts each to `ALERT_WEBHOOK_URL`. PostgreSQL is the `store` package in `internal/store/` (§4.2.3), the only package that uses the generated code in `internal/store/db/`. `cmd/server/main.go` is the entry point and only calls `app.Main`.
 
 #### 4.2.1 `main.go` — Entry Point & Wiring
 
@@ -242,7 +242,9 @@ Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENE
 
 Contains the handler factories `handlePostLocation` and `handleAdminStatus`. The feed endpoint's `HandleGetFeed`, with the `buildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
 
-#### 4.2.3 `store.go` — PostgreSQL Persistence
+#### 4.2.3 `internal/store/` — PostgreSQL Persistence
+
+The `store` package. `store.go` has the pool, the migrations and the location writes described here, and each other file has the queries of one area: `store_trips.go`, `user_store.go`, `store_vehicles.go`, `assignment_store.go`, `rider_store.go` and so on. It implements the small store interfaces the other packages declare, such as `reporting.ServiceReportStore`, and never imports `internal/app`.
 
 Wraps a `pgxpool` connection pool. `Migrate()` runs embedded SQL migrations through `golang-migrate`'s `iofs` source and treats `migrate.ErrNoChange` as success. `SaveLocation()` inserts the vehicle's row when it has none, then the point on `location_points`, inside a single transaction with deferred rollback on failure. A vehicle that has a row is only read, never rewritten by a report. `GetRecentLocations()` queries the latest position per vehicle since a given cutoff timestamp using `DISTINCT ON (vehicle_id)` ordered by `received_at DESC`.
 
@@ -513,9 +515,9 @@ All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real da
 
 Tests cover: `Update` and overwrite semantics, multi-vehicle tracking, staleness filtering, concurrent read/write safety (100-goroutine stress), concurrent cleanup interaction, constructor panics for non-positive `maxAge`, background cleanup, `Stop` idempotency, and `Status` aggregation.
 
-#### `store_test.go` — PostgreSQL Integration Tests
+#### `internal/store/store_test.go` — PostgreSQL Integration Tests
 
-Skipped automatically when `DATABASE_URL` is not set. Tests require a live PostgreSQL instance and cover: store creation and migration, `SaveLocation` happy path with verification, a second report neither adding nor rewriting the vehicle row, `GetRecentLocations()` with `DISTINCT ON` and cutoff filtering, DB constraint violations with rollback verification, numeric field round-trips, and migration idempotency.
+Skipped automatically when `DATABASE_URL` is not set. The store's tests and the server's are two packages on one test database, which `go test ./...` runs at the same time. Both reach it through `internal/store/storetest`, where a test binary's first database test takes a lock it holds until the binary exits, so the two never clear each other's rows. Tests require a live PostgreSQL instance and cover: store creation and migration, `SaveLocation` happy path with verification, a second report neither adding nor rewriting the vehicle row, `GetRecentLocations()` with `DISTINCT ON` and cutoff filtering, DB constraint violations with rollback verification, numeric field round-trips, and migration idempotency.
 
 At the time this document was written, `go test ./...` passes locally without a database by skipping the PostgreSQL integration tests when `DATABASE_URL` is unset.
 
@@ -566,7 +568,7 @@ or the database.
 | `rider.Refresher` / `rider.TrustedFeed` | `internal/rider/loader.go`, `internal/rider/trusted.go` | Reload the schedule on a timer; poll the agency's own GTFS-RT VehiclePositions feeds conditionally. |
 | `riderService` | `rider_handlers.go` | The HTTP surface: registration, ride lifecycle, position batches, trip status. |
 | `riderRuntime` | `rider_wiring.go` | Configuration, startup and the background tickers. |
-| `Store` rider methods | `rider_store.go` | `riders`, `rides` and `ride_points` persistence, including the reputation update. |
+| `Store` rider methods | `internal/store/rider_store.go` | `riders`, `rides` and `ride_points` persistence, including the reputation update. |
 
 `main.go` grows by one block for all of it: read `riderConfigFromEnv()`, and if
 enabled build a `riderRuntime`, defer its `Stop`, and hand its `*riderService`

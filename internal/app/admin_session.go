@@ -12,6 +12,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -63,7 +64,7 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, trus
 // out. It returns an error only when the revocation write fails, the one case
 // where the token is still live and the session must be kept. A missing
 // cookie, or one that no longer validates, has nothing to revoke.
-func revokeSessionCookie(r *http.Request, secret []byte, revoker TokenRevoker, trustProxy bool) error {
+func revokeSessionCookie(r *http.Request, secret []byte, revoker store.TokenRevoker, trustProxy bool) error {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || c.Value == "" {
 		return nil
@@ -124,7 +125,7 @@ func clearSessionCookie(w http.ResponseWriter) {
 // carry the same JWT, so a token revoked through POST /api/v1/auth/logout must
 // end the admin session too. A checker error is treated as "no session" —
 // fail closed, matching requireAuth.
-func adminClaimsFromCookie(r *http.Request, secret []byte, checker TokenChecker) (jwt.MapClaims, bool) {
+func adminClaimsFromCookie(r *http.Request, secret []byte, checker store.TokenChecker) (jwt.MapClaims, bool) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || c.Value == "" {
 		return nil, false
@@ -155,7 +156,7 @@ func adminClaimsFromCookie(r *http.Request, secret []byte, checker TokenChecker)
 // bare 403, which errorPages turns into the page that says why.
 // Like requireAdmin, it names the admin as the actor of any change the
 // request makes, for the audit log.
-func requireAdminPage(secret []byte, checker TokenChecker, trustProxy bool) func(http.Handler) http.Handler {
+func requireAdminPage(secret []byte, checker store.TokenChecker, trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			claims, ok := adminClaimsFromCookie(r, secret, checker)
