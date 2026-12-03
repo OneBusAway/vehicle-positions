@@ -333,14 +333,14 @@ func TestMapPageLiveMode(t *testing.T) {
 		quietAfter, onEarly, onLate time.Duration
 		want                        string
 	}{
-		{"default", defaultAlertQuietAfter, reporting.DefaultReportOnTimeEarly, reporting.DefaultReportOnTimeLate,
+		{"default", testAlertSettings.quietAfter, reporting.DefaultReportOnTimeEarly, reporting.DefaultReportOnTimeLate,
 			`data-quiet-after="180" data-window-early="60" data-window-late="300"`},
 		{"set", 4 * time.Minute, 0, 150 * time.Second,
 			`data-quiet-after="240" data-window-early="0" data-window-late="150"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ui := newTestAdminUI(t)
-			ui.alerts.settings.quietAfter = tc.quietAfter
+			ui.alerts = newAlertWatcher(&noopStore{}, alertSettings{quietAfter: tc.quietAfter})
 			ui.reports.SetOnTimeWindow(tc.onEarly, tc.onLate)
 			mux := http.NewServeMux()
 			registerAdminUI(mux, ui)

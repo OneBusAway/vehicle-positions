@@ -16,7 +16,7 @@ func TestAlertsPage_OffRoute(t *testing.T) {
 	now := time.Now()
 	trips := &fakeTripLister{}
 	w := newAlertWatcher(trips, offRouteSettings)
-	w.watchingSince = now.Add(-time.Hour)
+	w.SetWatchingSince(now.Add(-time.Hour))
 	ix := ridertest.PlainFixtureIndex(t)
 	w.watchRoutes(func() *rider.Index { return ix })
 	trip := alertTrip("bus-7", now.Add(-time.Hour))

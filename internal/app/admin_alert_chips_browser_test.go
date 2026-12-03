@@ -25,8 +25,8 @@ func TestAlertsPage_AChipPickedOnceStaysLeft(t *testing.T) {
 	quietOnly := func() *alertWatcher {
 		trips := &fakeTripLister{}
 		w := newAlertWatcher(trips, testAlertSettings)
-		w.watchingSince = now.Add(-time.Hour)
-		w.record("bus-quiet", alertStop, now.Add(-5*time.Minute))
+		w.SetWatchingSince(now.Add(-time.Hour))
+		reportAt(w, "bus-quiet", alertStop, now.Add(-5*time.Minute))
 		trips.trips = []model.TripSummary{alertTrip("bus-quiet", now.Add(-time.Hour))}
 		return w
 	}

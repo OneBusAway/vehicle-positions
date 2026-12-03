@@ -83,7 +83,7 @@ func TestStore_AlertRecorder_ARaiseWhoseReplyWasLost(t *testing.T) {
 			}
 
 			lossy.lose = true
-			source.set(nil, newAlert(alertQuiet, tc.since, trip, tc.since.Add(3*time.Minute)))
+			source.set(nil, testAlert(alertQuiet, tc.since, trip, tc.since.Add(3*time.Minute)))
 			r.check(tc.since.Add(3 * time.Minute))
 			lossy.lose = false
 			source.set(nil)
@@ -104,7 +104,7 @@ func TestStore_AlertHistory_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	trip := startAlertTrip(t, store)
 
-	id, err := store.RaiseAlert(ctx, newAlert(alertQuiet, historyTime, trip, historyTime.Add(4*time.Minute)))
+	id, err := store.RaiseAlert(ctx, testAlert(alertQuiet, historyTime, trip, historyTime.Add(4*time.Minute)))
 	require.NoError(t, err)
 	listed, err := store.ListClearedAlerts(ctx, "", 10, 0)
 	require.NoError(t, err)
@@ -132,7 +132,7 @@ func TestStore_RaiseAlert_NotStartedNamesTheTripNotStarted(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	trip := startAlertTrip(t, store)
-	a := newAlert(alertNotStarted, historyTime, trip, historyTime.Add(10*time.Minute))
+	a := testAlert(alertNotStarted, historyTime, trip, historyTime.Add(10*time.Minute))
 	a.NextTrip = &alertNextTrip{GtfsTripID: "T2", RouteID: "R2", BlockID: "B1"}
 
 	id, err := store.RaiseAlert(ctx, a)
@@ -154,7 +154,7 @@ func TestStore_RaiseAlert_Bunched(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	trip := startAlertTrip(t, store)
-	a := newAlert(alertBunched, historyTime, trip, historyTime.Add(4*time.Minute))
+	a := testAlert(alertBunched, historyTime, trip, historyTime.Add(4*time.Minute))
 	a.Ahead = &alertAhead{VehicleID: "bus-trip-2", VehicleLabel: "Bus 2", SpacingS: 60, ScheduledGapS: 600}
 
 	id, err := store.RaiseAlert(ctx, a)
@@ -181,11 +181,11 @@ func TestStore_RaiseAlert_KeepsTheOpenRow(t *testing.T) {
 	ctx := context.Background()
 	trip := startAlertTrip(t, store)
 
-	first, err := store.RaiseAlert(ctx, newAlert(alertNotMoving, historyTime, trip, historyTime))
+	first, err := store.RaiseAlert(ctx, testAlert(alertNotMoving, historyTime, trip, historyTime))
 	require.NoError(t, err)
-	again, err := store.RaiseAlert(ctx, newAlert(alertNotMoving, historyTime.Add(5*time.Minute), trip, historyTime))
+	again, err := store.RaiseAlert(ctx, testAlert(alertNotMoving, historyTime.Add(5*time.Minute), trip, historyTime))
 	require.NoError(t, err)
-	other, err := store.RaiseAlert(ctx, newAlert(alertOffRoute, historyTime, trip, historyTime))
+	other, err := store.RaiseAlert(ctx, testAlert(alertOffRoute, historyTime, trip, historyTime))
 	require.NoError(t, err)
 
 	assert.Equal(t, first, again, "the same alert, still open, keeps its row")
@@ -195,7 +195,7 @@ func TestStore_RaiseAlert_KeepsTheOpenRow(t *testing.T) {
 	assert.Equal(t, historyTime, rows[0].RaisedAt.UTC(), "and the time it was raised")
 
 	require.NoError(t, store.ClearAlert(ctx, first, historyTime.Add(20*time.Minute)))
-	later, err := store.RaiseAlert(ctx, newAlert(alertNotMoving, historyTime.Add(30*time.Minute), trip, historyTime))
+	later, err := store.RaiseAlert(ctx, testAlert(alertNotMoving, historyTime.Add(30*time.Minute), trip, historyTime))
 	require.NoError(t, err)
 	assert.NotEqual(t, first, later, "once cleared, the same alert raised again is a new row")
 }
@@ -206,7 +206,7 @@ func TestStore_ClearAlertsLeftOpen(t *testing.T) {
 	trip := startAlertTrip(t, store)
 	ids := make(map[string]int64)
 	for _, kind := range []string{alertQuiet, alertNotMoving, alertOffRoute} {
-		id, err := store.RaiseAlert(ctx, newAlert(kind, historyTime, trip, historyTime))
+		id, err := store.RaiseAlert(ctx, testAlert(kind, historyTime, trip, historyTime))
 		require.NoError(t, err)
 		ids[kind] = id
 	}
@@ -237,7 +237,7 @@ func TestStore_ListClearedAlerts_NewestFirstOfAKind(t *testing.T) {
 	trip := startAlertTrip(t, store)
 	for i, kind := range []string{alertQuiet, alertOffRoute, alertQuiet, alertNotMoving} {
 		at := historyTime.Add(time.Duration(i) * time.Hour)
-		id, err := store.RaiseAlert(ctx, newAlert(kind, at, trip, at))
+		id, err := store.RaiseAlert(ctx, testAlert(kind, at, trip, at))
 		require.NoError(t, err)
 		require.NoError(t, store.ClearAlert(ctx, id, at.Add(10*time.Minute)))
 	}
@@ -262,13 +262,13 @@ func TestStore_PruneClearedAlerts(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	trip := startAlertTrip(t, store)
-	old, err := store.RaiseAlert(ctx, newAlert(alertQuiet, historyTime, trip, historyTime))
+	old, err := store.RaiseAlert(ctx, testAlert(alertQuiet, historyTime, trip, historyTime))
 	require.NoError(t, err)
 	require.NoError(t, store.ClearAlert(ctx, old, historyTime.Add(10*time.Minute)))
-	recent, err := store.RaiseAlert(ctx, newAlert(alertOffRoute, historyTime, trip, historyTime))
+	recent, err := store.RaiseAlert(ctx, testAlert(alertOffRoute, historyTime, trip, historyTime))
 	require.NoError(t, err)
 	require.NoError(t, store.ClearAlert(ctx, recent, historyTime.Add(3*time.Hour)))
-	open, err := store.RaiseAlert(ctx, newAlert(alertNotMoving, historyTime, trip, historyTime))
+	open, err := store.RaiseAlert(ctx, testAlert(alertNotMoving, historyTime, trip, historyTime))
 	require.NoError(t, err)
 
 	n, err := store.PruneClearedAlerts(ctx, historyTime.Add(time.Hour))
@@ -285,8 +285,8 @@ func TestStore_PruneClearedAlerts(t *testing.T) {
 func TestAlertRecorder_RestartKeepsTheRows(t *testing.T) {
 	store := newTestStore(t)
 	trip := startAlertTrip(t, store)
-	quiet := newAlert(alertQuiet, historyTime, trip, historyTime)
-	offRoute := newAlert(alertOffRoute, historyTime, trip, historyTime)
+	quiet := testAlert(alertQuiet, historyTime, trip, historyTime)
+	offRoute := testAlert(alertOffRoute, historyTime, trip, historyTime)
 	source := &scriptedAlerts{}
 
 	// The first run raises both, and stops with them open.
@@ -303,7 +303,7 @@ func TestAlertRecorder_RestartKeepsTheRows(t *testing.T) {
 	t.Cleanup(next.Stop)
 	source.set(nil)
 	next.check(start.Add(time.Minute))
-	reQuiet := newAlert(alertQuiet, start, trip, start.Add(4*time.Minute))
+	reQuiet := testAlert(alertQuiet, start, trip, start.Add(4*time.Minute))
 	source.set(nil, reQuiet)
 	next.check(start.Add(4 * time.Minute))
 
@@ -379,14 +379,14 @@ func TestAlertRecorder_ClearThatFailed(t *testing.T) {
 			r := newAlertRecorder(lost, source, historyTime, 11*time.Minute, time.Hour)
 			t.Cleanup(r.Stop)
 
-			source.set(nil, newAlert(alertQuiet, historyTime, trip, historyTime))
+			source.set(nil, testAlert(alertQuiet, historyTime, trip, historyTime))
 			r.check(historyTime.Add(5 * time.Minute))
 			lost.fail = true
 			source.set(nil)
 			r.check(historyTime.Add(6 * time.Minute))
 			lost.fail = false
 			if tc.back {
-				source.set(nil, newAlert(alertQuiet, historyTime.Add(7*time.Minute), trip, historyTime.Add(7*time.Minute)))
+				source.set(nil, testAlert(alertQuiet, historyTime.Add(7*time.Minute), trip, historyTime.Add(7*time.Minute)))
 			}
 			r.check(historyTime.Add(7 * time.Minute))
 			source.set(nil)

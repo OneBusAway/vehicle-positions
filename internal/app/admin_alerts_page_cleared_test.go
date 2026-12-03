@@ -186,7 +186,7 @@ func TestAlertsPage_ClearedFromTheStore(t *testing.T) {
 	trip := startAlertTrip(t, store)
 	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	for i, kind := range []string{alertQuiet, alertOffRoute, alertNotMoving, alertQuiet} {
-		a := newAlert(kind, at.Add(time.Duration(i)*time.Minute), trip, at)
+		a := testAlert(kind, at.Add(time.Duration(i)*time.Minute), trip, at)
 		id, err := store.RaiseAlert(context.Background(), a)
 		require.NoError(t, err)
 		require.NoError(t, store.ClearAlert(context.Background(), id, at.Add(time.Duration(10+i)*time.Minute)))

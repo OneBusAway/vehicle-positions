@@ -29,8 +29,8 @@ func TestAlerts_NotMovingCountsOnlyReportedTime(t *testing.T) {
 	})
 
 	t.Run("one report with a setting under the quiet one", func(t *testing.T) {
-		w := newAlertWatcher(&noopStore{}, alertSettings{quietAfter: 3 * time.Minute, stoppedAfter: time.Minute})
-		w.watchingSince = alertT0.Add(-time.Hour)
+		w := newAlertWatcher(&lockedTripLister{}, alertSettings{quietAfter: 3 * time.Minute, stoppedAfter: time.Minute})
+		w.SetWatchingSince(alertT0.Add(-time.Hour))
 		w.record("bus-7", alertStop, firstReport)
 
 		got := w.alerts([]model.TripSummary{alertTrip("bus-7", alertT0)}, firstReport.Add(2*time.Minute))

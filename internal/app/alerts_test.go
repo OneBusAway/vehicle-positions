@@ -20,9 +20,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// alertDefaults are the thresholds main reads when no ALERT_ variable is set,
+// as none is where the tests run.
+var alertDefaults = alertSettingsFromEnv(rider.DefaultThresholds().MaxShapeDistance)
+
 // testAlertSettings are main's defaults, for the tests that wire a mux or the
 // admin UI.
-var testAlertSettings = alertSettings{quietAfter: defaultAlertQuietAfter, stoppedAfter: defaultAlertStoppedAfter}
+var testAlertSettings = alertSettings{quietAfter: alertDefaults.quietAfter, stoppedAfter: alertDefaults.stoppedAfter}
 
 // alertT0 is when the alert tests' trips start.
 var alertT0 = time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
@@ -33,8 +37,8 @@ var alertStop = rider.LatLon{Lat: -1.2921, Lon: 36.8219}
 // newTestWatcher is a watcher that started an hour before alertT0, so that
 // only the tests about a restart see its start.
 func newTestWatcher() *alertWatcher {
-	w := newAlertWatcher(&noopStore{}, testAlertSettings)
-	w.watchingSince = alertT0.Add(-time.Hour)
+	w := newAlertWatcher(&lockedTripLister{}, testAlertSettings)
+	w.SetWatchingSince(alertT0.Add(-time.Hour))
 	return w
 }
 
@@ -52,11 +56,23 @@ func alertTrip(vehicleID string, start time.Time) model.TripSummary {
 	}
 }
 
+// testAlert is the alert of kind on trip since since, as the watcher words
+// one at now.
+func testAlert(kind string, since time.Time, trip model.TripSummary, now time.Time) alertEntry {
+	return alertEntry{Kind: kind, Since: since.UTC(), DurationSeconds: int64(now.Sub(since) / time.Second), Trip: trip}
+}
+
+// reportAt has vehicleID report from pos, accepted at at. The report names no
+// trip, so it is not judged against a route.
+func reportAt(w *alertWatcher, vehicleID string, pos rider.LatLon, at time.Time) {
+	w.report(&model.LocationReport{VehicleID: vehicleID, Latitude: pos.Lat, Longitude: pos.Lon}, at)
+}
+
 // reportEvery records a report from pos every interval from from to to,
 // both included.
 func reportEvery(w *alertWatcher, vehicleID string, pos rider.LatLon, from, to time.Time, interval time.Duration) {
 	for at := from; !at.After(to); at = at.Add(interval) {
-		w.record(vehicleID, pos, at)
+		reportAt(w, vehicleID, pos, at)
 	}
 }
 
@@ -122,7 +138,7 @@ func TestAlerts_GoneQuietWithNoReportOnTheTrip(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newTestWatcher()
-			w.watchingSince = tc.watchingSince
+			w.SetWatchingSince(tc.watchingSince)
 			if tc.lastTrip {
 				w.record("bus-7", alertStop, alertT0.Add(-time.Minute))
 			}
@@ -361,36 +377,52 @@ func TestAlerts_LongestRunningFirst(t *testing.T) {
 	assert.Equal(t, "bus-c", got[2].Trip.VehicleID)
 }
 
+// quietSinceAnHour is a watcher that has heard nothing from bus-7, on a trip
+// for the last hour, so it lists bus-7 as quiet until a report of it is
+// recorded.
+func quietSinceAnHour(t *testing.T) *alertWatcher {
+	t.Helper()
+	start := time.Now().Add(-time.Hour)
+	w := newAlertWatcher(&lockedTripLister{trips: []model.TripSummary{alertTrip("bus-7", start)}}, testAlertSettings)
+	w.SetWatchingSince(start)
+	require.Len(t, listedAlerts(t, w), 1, "quiet before any report")
+	return w
+}
+
+// listedAlerts is what w lists now.
+func listedAlerts(t *testing.T, w *alertWatcher) []alertEntry {
+	t.Helper()
+	alerts, err := w.list(context.Background(), time.Now())
+	require.NoError(t, err)
+	return alerts
+}
+
 func TestAlertFeed_RecordsOnlySavedReports(t *testing.T) {
 	loc := &model.LocationReport{VehicleID: "bus-7", Latitude: alertStop.Lat, Longitude: alertStop.Lon, Timestamp: time.Now().Unix()}
 
 	t.Run("saved", func(t *testing.T) {
-		w := newAlertWatcher(&noopStore{}, testAlertSettings)
-		before := time.Now()
+		w := quietSinceAnHour(t)
 		require.NoError(t, alertFeed{LocationStore: &mockStore{}, alerts: w}.SaveLocation(context.Background(), loc))
 
-		samples := w.history["bus-7"]
-		require.Len(t, samples, 1)
-		assert.Equal(t, alertStop, samples[0].pos)
-		assert.False(t, samples[0].at.Before(before), "a report is recorded when the server accepts it")
+		assert.Empty(t, listedAlerts(t, w), "a report is recorded when the server accepts it, so the vehicle is quiet no longer")
 	})
 
 	t.Run("not saved", func(t *testing.T) {
-		w := newAlertWatcher(&noopStore{}, testAlertSettings)
+		w := quietSinceAnHour(t)
 		saveErr := errors.New("database down")
 		err := alertFeed{LocationStore: &mockStore{err: saveErr}, alerts: w}.SaveLocation(context.Background(), loc)
 
 		assert.ErrorIs(t, err, saveErr)
-		assert.Empty(t, w.history)
+		assert.Len(t, listedAlerts(t, w), 1, "nothing was recorded, so the vehicle is still quiet")
 	})
 }
 
 // TestAlerts_ListReadsEveryActiveTrip pins the read: active trips only, and
 // all of them, since a page of them would leave the rest unchecked.
 func TestAlerts_ListReadsEveryActiveTrip(t *testing.T) {
-	trips := &fakeTripLister{trips: []model.TripSummary{alertTrip("bus-7", alertT0)}}
+	trips := &lockedTripLister{trips: []model.TripSummary{alertTrip("bus-7", alertT0)}}
 	w := newAlertWatcher(trips, testAlertSettings)
-	w.watchingSince = alertT0
+	w.SetWatchingSince(alertT0)
 
 	got, err := w.list(context.Background(), alertT0.Add(time.Hour))
 
@@ -398,7 +430,7 @@ func TestAlerts_ListReadsEveryActiveTrip(t *testing.T) {
 	assert.Len(t, got, 1)
 	assert.Equal(t, model.TripFilter{Status: "active", Limit: math.MaxInt32}, trips.captured)
 
-	_, err = newAlertWatcher(&fakeTripLister{err: errors.New("database down")}, testAlertSettings).list(context.Background(), alertT0)
+	_, err = newAlertWatcher(&lockedTripLister{err: errors.New("database down")}, testAlertSettings).list(context.Background(), alertT0)
 	assert.ErrorContains(t, err, "list active trips: database down")
 }
 
@@ -422,8 +454,8 @@ func TestHandleListAlerts(t *testing.T) {
 		start := now.Add(-time.Hour)
 		trips := &fakeTripLister{}
 		w := newAlertWatcher(trips, testAlertSettings)
-		w.watchingSince = start
-		w.record("bus-quiet", alertStop, now.Add(-5*time.Minute))
+		w.SetWatchingSince(start)
+		reportAt(w, "bus-quiet", alertStop, now.Add(-5*time.Minute))
 		reportEvery(w, "bus-still", alertStop, now.Add(-12*time.Minute), now, 5*time.Second)
 		quiet := alertTrip("bus-quiet", start)
 		still := alertTrip("bus-still", start)
@@ -482,7 +514,7 @@ func TestLocationRoute_FeedsAlerts(t *testing.T) {
 	defer tracker.Stop()
 	limiter := NewVehicleRateLimiter()
 	defer limiter.Stop()
-	alerts := newAlertWatcher(&noopStore{}, testAlertSettings)
+	alerts := quietSinceAnHour(t)
 	mux := newMux(&noopStore{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
 	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
@@ -495,7 +527,7 @@ func TestLocationRoute_FeedsAlerts(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	assert.Len(t, alerts.history["bus-7"], 1)
+	assert.Empty(t, listedAlerts(t, alerts), "the watcher heard the report, so the vehicle is quiet no longer")
 }
 
 // TestAlerts_FromStore runs the alerts over real active trips: the trip
@@ -510,7 +542,7 @@ func TestAlerts_FromStore(t *testing.T) {
 	w := newAlertWatcher(store, testAlertSettings)
 	// The database and the test can disagree on the clock by a little, so
 	// everything is timed from the trip's own start.
-	w.watchingSince = trip.StartTime
+	w.SetWatchingSince(trip.StartTime)
 
 	got, err := w.list(ctx, trip.StartTime.Add(testAlertSettings.quietAfter-time.Second))
 	require.NoError(t, err)

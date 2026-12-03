@@ -101,10 +101,10 @@ type failedRaise struct {
 
 // startAlertJobs starts what follows the alerts the watcher works out: the
 // recorder, always, and the webhook, which posts them to cfg's URL, when cfg
-// is set. Both work the alerts out every timing.interval, so an alert is
+// is set. Both work the alerts out every timing.Interval, so an alert is
 // recorded as raised and cleared when the webhook posts it. stop stops both.
 func startAlertJobs(store AlertHistoryStore, alerts *alertWatcher, index func() *rider.Index, cfg *alertWebhookConfig, timing alertWebhookTiming) (stop func()) {
-	recorder := newAlertRecorder(store, alerts, alerts.watchingSince, alertHistorySettle(alerts.settings), timing.interval)
+	recorder := newAlertRecorder(store, alerts, alerts.watchingSince, alertHistorySettle(alerts.settings), timing.Interval)
 	if cfg == nil {
 		return recorder.Stop
 	}
@@ -125,7 +125,10 @@ func alertHistorySettle(settings alertSettings) time.Duration {
 }
 
 // newAlertRecorder starts the recorder: alerts are read from source every
-// interval and kept in store. started is when the watcher started.
+// interval and kept in store. started is when the watcher started. The server
+// starts it through startAlertJobs. The tests that run the recorder against
+// the real store start it here, with an interval that never comes, and call
+// check themselves.
 func newAlertRecorder(store AlertHistoryStore, source alertSource, started time.Time, settle, interval time.Duration) *alertRecorder {
 	// A background job outlives any request, so it owns its context.
 	ctx, cancel := context.WithCancel(context.Background())

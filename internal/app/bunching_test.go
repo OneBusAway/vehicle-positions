@@ -440,14 +440,13 @@ func TestStopSchedules_BunchedNeeds(t *testing.T) {
 	onAnother[0].GtfsTripID = "GX"
 	assert.Empty(t, (&stopSchedules{}).bunched(ix, onAnother, states, bunchClock, defaultAlertQuietAfter), "the tracker has the vehicle on another trip")
 
-	notInSchedule := []*tracking.VehicleState{ptrTo(*states[0]), states[1]}
+	follower := *states[0]
+	notInSchedule := []*tracking.VehicleState{&follower, states[1]}
 	notInSchedule[0].TripID = "ZZ"
 	unknown := slices.Clone(trips)
 	unknown[0].GtfsTripID = "ZZ"
 	assert.Empty(t, (&stopSchedules{}).bunched(ix, unknown, notInSchedule, bunchClock, defaultAlertQuietAfter), "a trip the schedule does not have")
 }
-
-func ptrTo[T any](v T) *T { return &v }
 
 // TestStopSchedules_KeepsOnlyTheLatestDates: the stops laid out are kept for
 // the next look, for the service dates the look used, and laid out again for

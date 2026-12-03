@@ -232,6 +232,12 @@ func newAlertWatcher(trips model.TripLister, settings alertSettings) *alertWatch
 	}
 }
 
+// SetWatchingSince makes the watcher count a quiet vehicle from since at the
+// earliest, as though it had started then. The server never calls it: a
+// watcher starts when it is made. It lets a test whose trips start at a time
+// it chose give the watcher a start to match.
+func (w *alertWatcher) SetWatchingSince(since time.Time) { w.watchingSince = since }
+
 // Settings are the thresholds the watcher judges by. The pages that word an
 // alert, or say what the thresholds are, read them.
 func (w *alertWatcher) Settings() alertSettings { return w.settings }

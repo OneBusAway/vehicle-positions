@@ -646,3 +646,5 @@ func TestHandleEndTrip_NotFoundLeavesFeedAlone(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.Len(t, tracker.ActiveVehicles(), 1)
 }
+
+func ptrTo[T any](v T) *T { return &v }
