@@ -21,7 +21,7 @@ func TestFeedValidation_E001_TimestampsInPOSIXSeconds(t *testing.T) {
 	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	entityTs := feed.Entity[0].Vehicle.GetTimestamp()
 	assert.Less(t, entityTs, uint64(10_000_000_000), "E001: timestamp should be in seconds, not ms")
@@ -36,7 +36,7 @@ func TestFeedValidation_E012_HeaderTimestampGEEntityTimestamps(t *testing.T) {
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now - 30},
 		{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: now - 10},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	headerTs := feed.Header.GetTimestamp()
 	for _, e := range feed.Entity {
@@ -52,7 +52,7 @@ func TestFeedValidation_E012_FutureEntityTimestamp(t *testing.T) {
 	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: futureTs},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	headerTs := feed.Header.GetTimestamp()
 	entityTs := feed.Entity[0].Vehicle.GetTimestamp()
@@ -71,7 +71,7 @@ func TestFeedValidation_E012_AllPastEntities(t *testing.T) {
 	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: pastTs},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	headerTs := feed.Header.GetTimestamp()
 	now := uint64(time.Now().Unix())
@@ -88,7 +88,7 @@ func TestFeedValidation_E026_ValidCoordinates(t *testing.T) {
 		{VehicleID: "nairobi", Latitude: -1.2921, Longitude: 36.8219, Timestamp: now},
 		{VehicleID: "nyc", Latitude: 40.7128, Longitude: -74.0060, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations)
 }
@@ -101,7 +101,7 @@ func TestFeedValidation_E026_BoundaryCoordinates(t *testing.T) {
 		{VehicleID: "dateline-east", Latitude: 0.001, Longitude: 180, Timestamp: now},
 		{VehicleID: "dateline-west", Latitude: 0.001, Longitude: -180, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations, "boundary coordinates should be valid")
 }
@@ -111,7 +111,7 @@ func TestFeedValidation_E027_ValidBearing(t *testing.T) {
 	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Bearing: float64ptr(180), Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations)
 }
@@ -124,14 +124,14 @@ func TestFeedValidation_E027_BearingBoundaries(t *testing.T) {
 		{VehicleID: "south", Latitude: 5, Longitude: 6, Bearing: float64ptr(180), Timestamp: now},
 		{VehicleID: "wrap", Latitude: 7, Longitude: 8, Bearing: float64ptr(360), Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations, "all bearings 0-360 should be valid")
 }
 
 func TestFeedValidation_E038_ValidVersion(t *testing.T) {
-	feed := BuildFeed(nil, nil)
+	feed := buildFeed(nil, nil)
 	assert.Equal(t, "2.0", feed.Header.GetGtfsRealtimeVersion())
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations)
@@ -142,7 +142,7 @@ func TestFeedValidation_E039_NoIsDeletedInFullDataset(t *testing.T) {
 	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	for _, e := range feed.Entity {
 		assert.Nil(t, e.IsDeleted, "E039: is_deleted must not be set in FULL_DATASET")
@@ -152,13 +152,13 @@ func TestFeedValidation_E039_NoIsDeletedInFullDataset(t *testing.T) {
 }
 
 func TestFeedValidation_E048_HeaderTimestampPopulated(t *testing.T) {
-	feed := BuildFeed(nil, nil)
+	feed := buildFeed(nil, nil)
 	assert.NotNil(t, feed.Header.Timestamp, "E048: header timestamp required for v2.0")
 	assert.NotZero(t, feed.Header.GetTimestamp())
 }
 
 func TestFeedValidation_E049_IncrementalityPopulated(t *testing.T) {
-	feed := BuildFeed(nil, nil)
+	feed := buildFeed(nil, nil)
 	assert.NotNil(t, feed.Header.Incrementality, "E049: incrementality required for v2.0")
 	assert.Equal(t, gtfsrt.FeedHeader_FULL_DATASET, feed.Header.GetIncrementality())
 }
@@ -170,17 +170,17 @@ func TestFeedValidation_E050_TimestampsNotFarFuture(t *testing.T) {
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 		{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: now - 30},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations, "current/past timestamps should not trigger E050")
 }
 
 func TestFeedValidation_E050_RejectsEntityFarInFuture(t *testing.T) {
 	now := time.Now().Unix()
-	feed := BuildFeed([]*tracking.VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}, nil)
-	// BuildFeed caps entity timestamps at now+60, so set this one by hand.
+	// buildFeed caps entity timestamps at now+60, so set this one by hand.
 	feed.Entity[0].Vehicle.Timestamp = proto.Uint64(uint64(now + 120))
 
 	violations := feedstest.ValidateFeedCompliance(t, feed)
@@ -189,7 +189,7 @@ func TestFeedValidation_E050_RejectsEntityFarInFuture(t *testing.T) {
 
 func TestFeedValidation_E050_IngestWindowGap(t *testing.T) {
 	// Ingest accepts a report up to now+300s, but E050 rejects anything past
-	// now+60s, so BuildFeed caps the entity and the header follows it.
+	// now+60s, so buildFeed caps the entity and the header follows it.
 	now := time.Now().Unix()
 	fast := &model.LocationReport{VehicleID: "fast-clock", Latitude: 1, Longitude: 2, Timestamp: now + 120}
 	require.NoError(t, fast.Validate(), "ingest must accept a report at now+120")
@@ -202,7 +202,7 @@ func TestFeedValidation_E050_IngestWindowGap(t *testing.T) {
 	tracker.Update(onTime)
 
 	before := uint64(time.Now().Unix())
-	feed := BuildFeed(tracker.ActiveVehicles(), nil)
+	feed := buildFeed(tracker.ActiveVehicles(), nil)
 	after := uint64(time.Now().Unix())
 
 	assert.Empty(t, feedstest.ValidateFeedCompliance(t, feed))
@@ -228,17 +228,17 @@ func TestFeedValidation_E052_UniqueVehicleIDs(t *testing.T) {
 		{VehicleID: "bus-2", Latitude: 3, Longitude: 4, Timestamp: now},
 		{VehicleID: "bus-3", Latitude: 5, Longitude: 6, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations, "unique IDs should not trigger E052")
 }
 
 func TestFeedValidation_E052_RejectsDuplicateIDs(t *testing.T) {
 	now := time.Now().Unix()
-	feed := BuildFeed([]*tracking.VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}, nil)
-	// The Tracker dedups by VehicleID upstream (tracker.go), so BuildFeed
+	// The Tracker dedups by VehicleID upstream (tracker.go), so buildFeed
 	// never emits duplicate IDs in practice — inject a raw entity to exercise E052.
 	dup := &gtfsrt.FeedEntity{
 		Id: proto.String("bus-1"),
@@ -262,7 +262,7 @@ func TestFeedValidation_E052_RiderVehicleIDsUniqueAcrossStartDates(t *testing.T)
 	// vehicle.id was just "rider:<trip_id>" both entities claimed one vehicle.
 	yesterday := feedstest.SampleEstimate()
 	yesterday.Key.StartDate = "20260901"
-	feed := BuildFeed(nil, []rider.TripEstimate{feedstest.SampleEstimate(), yesterday})
+	feed := buildFeed(nil, []rider.TripEstimate{feedstest.SampleEstimate(), yesterday})
 	require.Len(t, feed.Entity, 2)
 	assert.Equal(t, "rider:T1:20260902", feed.Entity[0].GetVehicle().GetVehicle().GetId())
 	assert.Equal(t, "rider:T1:20260901", feed.Entity[1].GetVehicle().GetVehicle().GetId())
@@ -271,7 +271,7 @@ func TestFeedValidation_E052_RiderVehicleIDsUniqueAcrossStartDates(t *testing.T)
 
 func TestFeedValidation_E052_RejectsDuplicateVehicleIDs(t *testing.T) {
 	now := time.Now().Unix()
-	feed := BuildFeed([]*tracking.VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}, nil)
 	// Distinct entity id, same vehicle.id: exactly what E052 forbids.
@@ -294,7 +294,7 @@ func TestFeedValidation_W001_TimestampsPopulated(t *testing.T) {
 	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	for _, e := range feed.Entity {
 		assert.NotZero(t, e.Vehicle.GetTimestamp(), "W001: entity timestamp must be populated")
@@ -308,7 +308,7 @@ func TestFeedValidation_W002_VehicleIDPopulated(t *testing.T) {
 	vehicles := []*tracking.VehicleState{
 		{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	for _, e := range feed.Entity {
 		assert.NotEmpty(t, e.Vehicle.GetVehicle().GetId(), "W002: vehicle.id must be populated")
@@ -323,12 +323,12 @@ func TestFeedValidation_SpeedNonNegative(t *testing.T) {
 		{VehicleID: "stationary", Latitude: 1, Longitude: 2, Speed: float64ptr(0), Timestamp: now},
 		{VehicleID: "moving", Latitude: 3, Longitude: 4, Speed: float64ptr(15.5), Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations, "zero and positive speeds should be valid")
 }
 
-// BuildFeed cannot produce any of these, so each case breaks one field of a
+// buildFeed cannot produce any of these, so each case breaks one field of a
 // compliant feed to prove the helper would catch that regression.
 func TestFeedValidation_RejectsBrokenFeed(t *testing.T) {
 	cases := []struct {
@@ -391,7 +391,7 @@ func TestFeedValidation_RejectsBrokenFeed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			feed := BuildFeed([]*tracking.VehicleState{
+			feed := buildFeed([]*tracking.VehicleState{
 				{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()},
 			}, nil)
 			require.Empty(t, feedstest.ValidateFeedCompliance(t, feed), "the feed must be compliant before it is broken")
@@ -403,7 +403,7 @@ func TestFeedValidation_RejectsBrokenFeed(t *testing.T) {
 }
 
 func TestFeedValidation_EmptyFeedValid(t *testing.T) {
-	feed := BuildFeed(nil, nil)
+	feed := buildFeed(nil, nil)
 	violations := feedstest.ValidateFeedCompliance(t, feed)
 	assert.Empty(t, violations, "empty feed should be valid: %v", violations)
 
@@ -445,7 +445,7 @@ func TestFeedValidation_FullFeedCompliance(t *testing.T) {
 		},
 	}
 
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	// Run full compliance check
 	violations := feedstest.ValidateFeedCompliance(t, feed)
@@ -482,7 +482,7 @@ func TestFeedValidation_DriverStopFields(t *testing.T) {
 			StopID: "ST1", StopSequence: 0, StoppedAt: true, Timestamp: now},
 		{VehicleID: "unplaced", TripID: "T1", Latitude: 47.7, Longitude: -122.33, Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, []rider.TripEstimate{feedstest.SampleEstimate()})
+	feed := buildFeed(vehicles, []rider.TripEstimate{feedstest.SampleEstimate()})
 	assert.Empty(t, feedstest.ValidateFeedCompliance(t, feed))
 
 	byID := make(map[string]*gtfsrt.VehiclePosition)
@@ -508,7 +508,7 @@ func TestFeedValidation_ZeroTimestampVehicleSkipped(t *testing.T) {
 		{VehicleID: "zero-ts", Latitude: 3, Longitude: 4, Timestamp: 0},
 		{VehicleID: "negative-ts", Latitude: 5, Longitude: 6, Timestamp: -100},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	// Only the valid vehicle should appear in the feed
 	require.Len(t, feed.Entity, 1)
@@ -524,7 +524,7 @@ func TestFeedValidation_FeedSerializesCleanly(t *testing.T) {
 		{VehicleID: "bus-1", TripID: "trip-1", Latitude: -1.29, Longitude: 36.82,
 			Bearing: float64ptr(180), Speed: float64ptr(8.5), Timestamp: now},
 	}
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	// Verify protobuf round-trip: marshal then unmarshal
 	data, err := proto.Marshal(feed)
@@ -546,11 +546,11 @@ func TestFeedValidation_FeedSerializesCleanly(t *testing.T) {
 
 func TestFeedValidation_TripDescriptorNeedsTripOrRoute(t *testing.T) {
 	now := time.Now().Unix()
-	good := BuildFeed([]*tracking.VehicleState{{VehicleID: "a", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
+	good := buildFeed([]*tracking.VehicleState{{VehicleID: "a", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
 	assert.Empty(t, feedstest.ValidateFeedCompliance(t, good))
 
-	// Hand-build a bad descriptor: BuildFeed can no longer produce one.
-	bad := BuildFeed([]*tracking.VehicleState{{VehicleID: "b", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
+	// Hand-build a bad descriptor: buildFeed can no longer produce one.
+	bad := buildFeed([]*tracking.VehicleState{{VehicleID: "b", Latitude: 1, Longitude: 1, Timestamp: now}}, nil)
 	bad.Entity[0].Vehicle.Trip = &gtfsrt.TripDescriptor{StartDate: proto.String("20260906")}
 	v := feedstest.ValidateFeedCompliance(t, bad)
 	require.NotEmpty(t, v)
@@ -559,7 +559,7 @@ func TestFeedValidation_TripDescriptorNeedsTripOrRoute(t *testing.T) {
 
 func TestFeedValidation_W009_ScheduleRelationship(t *testing.T) {
 	now := time.Now().Unix()
-	feed := BuildFeed([]*tracking.VehicleState{
+	feed := buildFeed([]*tracking.VehicleState{
 		{VehicleID: "on-trip", TripID: "T1", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now},
 		{VehicleID: "trip-only", TripID: "T1", Latitude: 1, Longitude: 1, Timestamp: now},
 		{VehicleID: "route-only", RouteID: "R1", StartDate: "20260906", Latitude: 1, Longitude: 1, Timestamp: now},
@@ -574,6 +574,6 @@ func TestFeedValidation_W009_ScheduleRelationship(t *testing.T) {
 	scheduled := gtfsrt.TripDescriptor_SCHEDULED.Enum()
 	assert.Equal(t, scheduled, trips["on-trip"].ScheduleRelationship)
 	assert.Equal(t, scheduled, trips["trip-only"].ScheduleRelationship)
-	assert.Equal(t, scheduled, trips[RiderEntityID(feedstest.SampleEstimate())].ScheduleRelationship)
+	assert.Equal(t, scheduled, trips[riderEntityID(feedstest.SampleEstimate())].ScheduleRelationship)
 	assert.Nil(t, trips["route-only"].ScheduleRelationship, "a route-only report names no trip to be SCHEDULED against")
 }

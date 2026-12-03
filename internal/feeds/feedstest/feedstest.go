@@ -18,7 +18,7 @@ import (
 // MobilityData GTFS-RT validator rules for VehiclePosition feeds.
 // Returns a slice of rule violation strings. Empty = compliant.
 //
-// Callers typically build a feed via feeds.BuildFeed() and pass the result here.
+// Callers pass the feed the feeds package built or served.
 func ValidateFeedCompliance(t *testing.T, feed *gtfsrt.FeedMessage) []string {
 	t.Helper()
 	var violations []string
@@ -105,7 +105,7 @@ func ValidateFeedCompliance(t *testing.T, feed *gtfsrt.FeedMessage) []string {
 			}
 
 			// E027: bearing 0..360 (inclusive per MobilityData E027 rule).
-			// Bearing is optional; feeds.BuildFeed() leaves pos.Bearing nil when the
+			// Bearing is optional; the feed leaves pos.Bearing nil when the
 			// source vehicle has no bearing, so the nil guard is required.
 			if pos.Bearing != nil {
 				if b := pos.GetBearing(); b < 0 || b > 360 {

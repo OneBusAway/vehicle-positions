@@ -15,7 +15,7 @@ import (
 
 func TestBuildFeed_RiderEntities(t *testing.T) {
 	driver := &tracking.VehicleState{VehicleID: "bus-1", TripID: "T9", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
-	feed := BuildFeed([]*tracking.VehicleState{driver}, []rider.TripEstimate{feedstest.SampleEstimate()})
+	feed := buildFeed([]*tracking.VehicleState{driver}, []rider.TripEstimate{feedstest.SampleEstimate()})
 	require.Len(t, feed.Entity, 2)
 	e := feed.Entity[1]
 	assert.Equal(t, "rider:T1:20260902", e.GetId())
@@ -37,7 +37,7 @@ func TestBuildFeed_RiderEntities(t *testing.T) {
 func TestBuildFeed_RiderEntity_NoSpeedNoStop(t *testing.T) {
 	est := feedstest.SampleEstimate()
 	est.Speed, est.StopID, est.StopSequence, est.RouteID = nil, "", 0, ""
-	feed := BuildFeed(nil, []rider.TripEstimate{est})
+	feed := buildFeed(nil, []rider.TripEstimate{est})
 	vp := feed.Entity[0].GetVehicle()
 	assert.Nil(t, vp.GetPosition().Speed)
 	assert.Nil(t, vp.StopId)
@@ -49,7 +49,7 @@ func TestBuildFeed_RiderEntity_NoSpeedNoStop(t *testing.T) {
 
 func TestBuildFeed_HeaderTimestampCoversRiderEntities(t *testing.T) {
 	est := feedstest.SampleEstimate()
-	est.Timestamp = time.Now().Add(30 * time.Second) // aggregator clamps to now; BuildFeed must still satisfy E012
-	feed := BuildFeed(nil, []rider.TripEstimate{est})
+	est.Timestamp = time.Now().Add(30 * time.Second) // aggregator clamps to now; buildFeed must still satisfy E012
+	feed := buildFeed(nil, []rider.TripEstimate{est})
 	assert.GreaterOrEqual(t, feed.Header.GetTimestamp(), feed.Entity[0].GetVehicle().GetTimestamp())
 }

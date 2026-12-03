@@ -21,7 +21,7 @@ func TestBuildFeed_ConcurrentRiderRunsAreTwoVehicles(t *testing.T) {
 	late.StartTime, late.FrequencyBased = "08:05:00", true
 	timetabled.Key.TripID = "T3"
 
-	feed := BuildFeed(nil, []rider.TripEstimate{early, late, timetabled})
+	feed := buildFeed(nil, []rider.TripEstimate{early, late, timetabled})
 	require.Len(t, feed.Entity, 3)
 	var ids, vehicleIDs []string
 	for _, e := range feed.Entity {

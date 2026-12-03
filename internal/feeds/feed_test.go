@@ -18,7 +18,7 @@ func float64ptr(v float64) *float64 {
 }
 
 func TestBuildFeed_Empty(t *testing.T) {
-	feed := BuildFeed(nil, nil)
+	feed := buildFeed(nil, nil)
 
 	require.NotNil(t, feed.Header)
 	assert.Equal(t, "2.0", feed.Header.GetGtfsRealtimeVersion())
@@ -60,7 +60,7 @@ func TestBuildFeed_WithVehicles(t *testing.T) {
 		},
 	}
 
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 
 	require.Len(t, feed.Entity, 3)
 
@@ -117,7 +117,7 @@ func TestBuildFeed_VehicleLabel(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			feed := BuildFeed([]*tracking.VehicleState{{
+			feed := buildFeed([]*tracking.VehicleState{{
 				VehicleID:    "vehicle-042",
 				VehicleLabel: tc.label,
 				Latitude:     -1.2921,
@@ -152,7 +152,7 @@ func TestBuildFeed_TripDescriptorFields(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			feed := BuildFeed([]*tracking.VehicleState{tc.state}, nil)
+			feed := buildFeed([]*tracking.VehicleState{tc.state}, nil)
 			require.Len(t, feed.Entity, 1)
 			trip := feed.Entity[0].Vehicle.Trip
 			if !tc.wantDescriptor {
@@ -184,7 +184,7 @@ func TestBuildFeed_PreservesExplicitZeroBearingAndSpeed(t *testing.T) {
 		},
 	}
 
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	require.Len(t, feed.Entity, 1)
 
 	pos := feed.Entity[0].Vehicle.Position
@@ -205,7 +205,7 @@ func TestBuildFeed_OmitsUnsetBearingAndSpeed(t *testing.T) {
 		},
 	}
 
-	feed := BuildFeed(vehicles, nil)
+	feed := buildFeed(vehicles, nil)
 	require.Len(t, feed.Entity, 1)
 
 	pos := feed.Entity[0].Vehicle.Position
