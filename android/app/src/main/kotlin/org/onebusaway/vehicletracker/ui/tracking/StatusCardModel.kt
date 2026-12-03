@@ -7,6 +7,7 @@ import org.onebusaway.vehicletracker.engine.AdherenceStatus
 import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.engine.TripStop
 import org.onebusaway.vehicletracker.ui.theme.StatusTone
+import java.time.Instant
 import java.time.ZoneId
 
 /**
@@ -65,14 +66,14 @@ internal sealed interface StatusCardModel {
 
     /**
      * No fix judged yet. The first stop and its zone are null only before the trip's shape and stops have
-     * loaded; [vehicleId] is null when there is no stored trip to read it from. On a run frequencies.txt runs
-     * ([fromFrequencies]) the first stop's time is the pattern's, not this run's start, so the card leaves it out.
+     * loaded; [vehicleId] is null when there is no stored trip to read it from. [runStartsAt] is null on a run
+     * frequencies.txt runs, which has no start of its own, so the card leaves the time out.
      */
     data class WaitingForGps(
         val firstStop: TripStop?,
         val zone: ZoneId?,
         val vehicleId: String?,
-        val fromFrequencies: Boolean,
+        val runStartsAt: Instant?,
     ) : StatusCardModel {
         override val tone get() = StatusTone.NEUTRAL
     }
@@ -93,7 +94,7 @@ internal fun statusCardModel(tracking: TrackingState, vehicleId: String?): Statu
             geometry?.stops?.firstOrNull(),
             geometry?.timezone,
             vehicleId,
-            fromFrequencies = geometry?.fromFrequencies == true,
+            runStartsAt = geometry?.let(::runStartsAt),
         )
     }
 }
