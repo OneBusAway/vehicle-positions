@@ -208,7 +208,7 @@ func DirectionOf(trip *rider.TripInfo) DirectionKey {
 // timetable every FrequentSpacing or more often at a stop it is measured at,
 // and none for a route with neither. trips are the route's trips that day in
 // order of departure, runs the driver trips that ran each and trails the
-// trail of each run, as BuildServiceReport takes them.
+// trail of each run, as buildServiceReport takes them.
 func routeGaps(rep *ServiceReport, trips []*rider.TripInfo, dayStart time.Time, runs map[string][]model.TripSummary, trails map[string][][]model.LocationPoint, s ReportSettings) []DirectionGaps {
 	groups := make(map[DirectionKey][]*rider.TripInfo)
 	for _, trip := range trips {

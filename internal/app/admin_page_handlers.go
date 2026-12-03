@@ -20,6 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
@@ -90,7 +91,7 @@ type adminUI struct {
 	alerts         *alertWatcher
 	clearedAlerts  ClearedAlertLister
 	alertsRaised   AlertsRaisedLister
-	reports        *serviceReporter
+	reports        *reporting.ServiceReporter
 	health         *feedhealth.FeedHealth
 	overview       overviewReports
 	stats          adminStatsStore
@@ -126,7 +127,7 @@ type adminUI struct {
 // it with context and exit cleanly. store supplies the user, stats, active
 // trips, and vehicle dependencies (it implements appStore, a superset of all
 // of them).
-func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alertWatcher, reports *serviceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
+func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
 	static, err := embeddedStatic()
 	if err != nil {
 		return nil, err

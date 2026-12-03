@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -46,7 +47,7 @@ func TestSearch_InABrowser(t *testing.T) {
 	t.Cleanup(tracker.Stop)
 	limiter := NewLoginRateLimiter()
 	t.Cleanup(limiter.Stop)
-	reports := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	h, err := newHandler(&searchTripStore{}, tracker, nil, limiter, limiter, nil, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, &driverAppConfig{},
 		newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))

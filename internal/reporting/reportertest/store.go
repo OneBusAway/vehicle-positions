@@ -144,3 +144,7 @@ var Settings = reporting.ReportSettings{
 	OnTimeLate:       reporting.DefaultReportOnTimeLate,
 	MaxShapeDistance: rider.DefaultThresholds().MaxShapeDistance,
 }
+
+// TotalsVersion is the version NewDayTotals gives the totals it adds up, the
+// one a kept day must have for the reporter to read it.
+var TotalsVersion = reporting.NewDayTotals(&reporting.ServiceReport{}, Settings).Version

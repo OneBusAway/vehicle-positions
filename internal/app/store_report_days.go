@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-var _ serviceReportStore = (*Store)(nil)
+var _ reporting.ServiceReportStore = (*Store)(nil)
 
 // ListServiceDays returns the days kept from first to last, both included,
 // oldest first.

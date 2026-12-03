@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,13 +79,13 @@ func tileLabel(t *testing.T, page, key string) string {
 // its numbers up, every number is in a tile with a key, and each key holds one
 // number.
 func TestCounters_EveryNumberIsUnderItsOwnTilesKey(t *testing.T) {
-	reporter, _, _ := newFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
+	reporter, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportDayStart.Add(12*time.Hour))
 	overview, overviewMux := newOverviewMux(t, 14, 5)
 	overview.reports = reporter
 
 	riderMux, _ := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, &recordingRideLister{}, nil)
 
-	gaps, _, _ := newGapReporter(t)
+	gaps, _, _ := reportertest.NewGapReporter(t)
 	analytics, status := reportsView(t, gaps, "date=2026-09-02&range=day")
 	require.Equal(t, 200, status)
 
@@ -115,7 +116,7 @@ func TestCounters_EveryNumberIsUnderItsOwnTilesKey(t *testing.T) {
 // that remain are then under the keys they are under on a full page, so each
 // counts from its own old value and not from a neighbour's.
 func TestCounters_ANumberKeepsItsKeyWhenOthersAreNotThere(t *testing.T) {
-	gaps, _, _ := newGapReporter(t)
+	gaps, _, _ := reportertest.NewGapReporter(t)
 	data, _ := reportsView(t, gaps, "date=2026-09-02&range=day")
 	full := renderReportsContent(t, data)
 

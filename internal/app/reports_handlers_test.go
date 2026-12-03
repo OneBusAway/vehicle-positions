@@ -20,7 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 )
 
-func getServiceReport(t *testing.T, r *serviceReporter, query string) *httptest.ResponseRecorder {
+func getServiceReport(t *testing.T, r *reporting.ServiceReporter, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/service"+query, nil)
 	rec := httptest.NewRecorder()
@@ -29,7 +29,7 @@ func getServiceReport(t *testing.T, r *serviceReporter, query string) *httptest.
 }
 
 func TestHandleServiceReport_JSON(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	rec := getServiceReport(t, r, "?date=2026-09-02")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -72,7 +72,7 @@ func TestHandleServiceReport_JSON(t *testing.T) {
 }
 
 func TestHandleServiceReport_CSVMatchesJSON(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	jsonRec := getServiceReport(t, r, "?date=2026-09-02")
 	require.Equal(t, http.StatusOK, jsonRec.Code)
@@ -115,7 +115,7 @@ func TestHandleServiceReport_CSVEscapesFormulas(t *testing.T) {
 		}
 		return body
 	})
-	r := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return ix }, reportertest.Settings)
 
 	rec := getServiceReport(t, r, "?date=2026-09-02&format=csv")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -133,7 +133,7 @@ func TestHandleServiceReport_CSVEscapesFormulas(t *testing.T) {
 }
 
 func TestHandleServiceReport_EmptyDay(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow.AddDate(0, 0, 10))
 
 	rec := getServiceReport(t, r, "?date=2026-09-06")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -147,7 +147,7 @@ func TestHandleServiceReport_EmptyDay(t *testing.T) {
 }
 
 func TestHandleServiceReport_DefaultsToYesterday(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	rec := getServiceReport(t, r, "")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -155,10 +155,10 @@ func TestHandleServiceReport_DefaultsToYesterday(t *testing.T) {
 }
 
 func TestHandleServiceReport_Errors(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	cases := []struct {
 		name    string
-		r       *serviceReporter
+		r       *reporting.ServiceReporter
 		query   string
 		status  int
 		message string
@@ -167,7 +167,7 @@ func TestHandleServiceReport_Errors(t *testing.T) {
 		{"a date that does not exist", r, "?date=2026-02-30", http.StatusBadRequest, "date must be YYYY-MM-DD"},
 		{"a year too far out to read the days around", r, "?date=9999-12-31", http.StatusBadRequest, "date must be YYYY-MM-DD"},
 		{"an unknown format", r, "?date=2026-09-02&format=xml", http.StatusBadRequest, "format must be json or csv"},
-		{"no schedule loaded", newServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings), "?date=2026-09-02", http.StatusServiceUnavailable, "schedule data unavailable"},
+		{"no schedule loaded", reporting.NewServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings), "?date=2026-09-02", http.StatusServiceUnavailable, "schedule data unavailable"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

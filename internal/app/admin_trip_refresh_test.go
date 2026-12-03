@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/web"
 )
@@ -19,7 +20,7 @@ import (
 // for the dialog to close, and finds the control the keyboard was on again in
 // the fresh copy instead of dropping focus to the page.
 func TestTripPageRefreshKeepsWhatIsInUse(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.Status = "active"
 	body := getAdminPage(t, newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r), "/admin/trips/1")

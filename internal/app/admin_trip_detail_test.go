@@ -26,7 +26,7 @@ import (
 )
 
 // newTripDetailMux serves the admin UI with store's trip and r's schedule.
-func newTripDetailMux(t *testing.T, store TripTrailStore, r *serviceReporter) *http.ServeMux {
+func newTripDetailMux(t *testing.T, store TripTrailStore, r *reporting.ServiceReporter) *http.ServeMux {
 	t.Helper()
 	ui := newTestAdminUI(t)
 	ui.tripTrails = store
@@ -62,7 +62,7 @@ func pageTripMap(t *testing.T, body string) tripMap {
 }
 
 func TestTripDetailPage_RequiresAdminSession(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
 
@@ -84,7 +84,7 @@ func TestTripDetailPage_RequiresAdminSession(t *testing.T) {
 }
 
 func TestTripDetailPage_UnknownTrip(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	mux := newTripDetailMux(t, &fakeTripTrailStore{tripErr: ErrTripNotFound}, r)
 
 	for _, path := range []string{"/admin/trips/999", "/admin/trips/not-a-number"} {
@@ -93,7 +93,7 @@ func TestTripDetailPage_UnknownTrip(t *testing.T) {
 }
 
 func TestTripDetailPage_StoreErrors(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip := &model.TripSummary{ID: 1, VehicleID: "bus-1", Status: "completed"}
 	for name, store := range map[string]*fakeTripTrailStore{
 		"trip":  {tripErr: errors.New("boom")},
@@ -111,7 +111,7 @@ func TestTripDetailPage_StoreErrors(t *testing.T) {
 // row itself, and the stop rows must reach the same first and last stop times
 // and the same on-time and unknown shares.
 func TestTripDetail_AgreesWithTheReportsPage(t *testing.T) {
-	r, store, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, store, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	reportRows := make(map[string]reportTripRow)
 	for _, route := range []string{"R1", "R2", "R3"} {
@@ -536,7 +536,7 @@ func renderTripDetailContent(t *testing.T, d tripDetail) string {
 }
 
 func TestTripDetailPage_CompletedTrip(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	end := trip.StartTime.Add(15 * time.Minute)
 	trip.EndTime = &end
@@ -577,7 +577,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 }
 
 func TestTripDetailPage_ActiveTrip(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	trip.Status = "active"
 	mux := newTripDetailMux(t, &fakeTripTrailStore{trip: &trip, points: points}, r)
@@ -606,7 +606,7 @@ func TestTripDetail_VehicleIDWhenItDiffers(t *testing.T) {
 }
 
 func TestTripDetailPage_Gaps(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	trip, points := fixtureTrip(t, ix, 1)
 	// The phone is silent for six minutes from 07:58.
 	points = reportingtest.WithoutFixes(points, reportingtest.ReportDayStart, reportingtest.HMS(7, 58, 0), reportingtest.HMS(8, 4, 10))

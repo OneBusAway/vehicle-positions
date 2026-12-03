@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -190,7 +191,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	}
 	refreshLimiter := NewRefreshRateLimiter()
 	t.Cleanup(refreshLimiter.Stop)
-	reports := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, newLimiter(), newLimiter(), refreshLimiter, testSecret, testTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		newAlertWatcher(store, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))

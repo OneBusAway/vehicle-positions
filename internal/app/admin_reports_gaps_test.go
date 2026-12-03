@@ -29,7 +29,7 @@ func gapsOf(t *testing.T, data map[string]interface{}) *analyticsGaps {
 // two charts, with the numbers the day's report gives
 // (TestServiceReporter_HeadwayGaps).
 func TestReportsPage_GapsDay(t *testing.T) {
-	r, _, _ := newGapReporter(t)
+	r, _, _ := reportertest.NewGapReporter(t)
 
 	data, status := reportsView(t, r, "date=2026-09-02&range=day")
 	require.Equal(t, 200, status)
@@ -101,7 +101,7 @@ func TestReportsPage_GapsDay(t *testing.T) {
 // TestReportsPage_GapsPeriod: over seven days Bunched and Long gaps are two
 // more figures, each drawn day by day when picked.
 func TestReportsPage_GapsPeriod(t *testing.T) {
-	r, _, _ := newGapReporter(t)
+	r, _, _ := reportertest.NewGapReporter(t)
 
 	data, _ := reportsView(t, r, "date=2026-09-02")
 	metrics := data["Metrics"].([]analyticsMetric)
@@ -142,7 +142,7 @@ func TestReportsPage_GapsPeriod(t *testing.T) {
 // TestReportsPage_NoGapsWithoutHeadwayService: an agency run only by
 // timetable sees the page as before, and a measure of gaps is on time there.
 func TestReportsPage_NoGapsWithoutHeadwayService(t *testing.T) {
-	r, _, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 
 	data, _ := reportsView(t, r, "date=2026-09-02&range=day")
 	assert.Nil(t, data["Gaps"])
@@ -167,7 +167,7 @@ func TestReportsPage_NoGapsWithoutHeadwayService(t *testing.T) {
 // TestReportsPage_GapsWithNoGapJudged: a day route 5 was scheduled but not
 // run has its rows, and nothing to draw.
 func TestReportsPage_GapsWithNoGapJudged(t *testing.T) {
-	r, _, _ := newGapReporter(t)
+	r, _, _ := reportertest.NewGapReporter(t)
 
 	data, _ := reportsView(t, r, "date=2026-09-01&range=day")
 	assert.Equal(t, "No scheduled trip ran on Tuesday 1 September", data["Headline"])
@@ -186,12 +186,12 @@ func TestReportsPage_GapsWithNoGapJudged(t *testing.T) {
 
 // newHeadwayOnlyReporter is route 5's day with nothing else run, not even
 // its timetabled trip: no stop is judged against a timetable.
-func newHeadwayOnlyReporter(t *testing.T) *serviceReporter {
+func newHeadwayOnlyReporter(t *testing.T) *reporting.ServiceReporter {
 	t.Helper()
 	ix := reportingtest.GapFixtureIndex(t)
 	runs := slices.DeleteFunc(slices.Clone(reportingtest.GapDayRuns), func(run reportingtest.GapRun) bool { return run.TripID == "GX" })
 	trips, trails := reportingtest.GapTrips(t, ix, 200, runs)
-	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r
 }
@@ -224,16 +224,16 @@ func headwayRoute(id string, gaps, bunched, long int) reporting.RouteDayTotals {
 // keptDayReporter is a reporter over the report fixture's schedule whose
 // store keeps day's totals, so the page reads them as they are; it works out
 // the period's other days from no trips at all.
-func keptDayReporter(t *testing.T, day reporting.DayTotals) *serviceReporter {
+func keptDayReporter(t *testing.T, day reporting.DayTotals) *reporting.ServiceReporter {
 	t.Helper()
 	ix := reportingtest.ReportFixtureIndex(t)
 	date, err := time.Parse(reporting.ReportDateLayout, day.Date)
 	require.NoError(t, err)
-	day.Version = reporting.DayTotalsVersion
+	day.Version = reportertest.TotalsVersion
 	store := &reportertest.Store{Days: map[string]reporting.StoredServiceDay{day.Date: {
 		Date: date, OnTimeEarly: reportertest.Settings.OnTimeEarly, OnTimeLate: reportertest.Settings.OnTimeLate, Totals: day,
 	}}}
-	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	return r
 }
@@ -447,7 +447,7 @@ func TestReportCounts_Gaps(t *testing.T) {
 // TestReportsPage_EscapesGapRows: a route's name and a direction's headsign
 // come from the agency's feed; neither reaches the page as markup.
 func TestReportsPage_EscapesGapRows(t *testing.T) {
-	r, _, _ := newGapReporter(t)
+	r, _, _ := reportertest.NewGapReporter(t)
 	data, _ := reportsView(t, r, "date=2026-09-02&range=day")
 	gaps := gapsOf(t, data)
 	gaps.Rows[0].Route.Name, gaps.Rows[0].Direction = `<img src=x>`, `to "><script>`
@@ -480,16 +480,16 @@ func TestReportsPage_GapsFromTheStore(t *testing.T) {
 	index := func() *rider.Index { return ix }
 	clock := func() time.Time { return reportingtest.ReportFixtureNow }
 
-	memory := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, index, reportertest.Settings)
+	memory := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, index, reportertest.Settings)
 	memory.SetClock(clock)
 	want, _ := reportsView(t, memory, "date=2026-09-02")
 
-	first := newServiceReporter(store, index, reportertest.Settings)
+	first := reporting.NewServiceReporter(store, index, reportertest.Settings)
 	first.SetClock(clock)
 	reportsView(t, first, "date=2026-09-02")
 	clearTripTestData(t, store)
 
-	kept := newServiceReporter(store, index, reportertest.Settings)
+	kept := reporting.NewServiceReporter(store, index, reportertest.Settings)
 	kept.SetClock(clock)
 	got, _ := reportsView(t, kept, "date=2026-09-02")
 

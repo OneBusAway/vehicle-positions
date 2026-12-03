@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 )
 
 // TestStore_ServiceDays: a day saved is read back as it was, a range is read
@@ -27,7 +28,7 @@ func TestStore_ServiceDays(t *testing.T) {
 	t.Cleanup(clear)
 
 	busy := reporting.DayTotals{
-		Version: reporting.DayTotalsVersion,
+		Version: reportertest.TotalsVersion,
 		Routes: []reporting.RouteDayTotals{{RouteID: "R1", ShortName: "1", LongName: "Straight", Hours: []reporting.HourTotals{
 			{Hour: 8, Scheduled: 2, Run: 1, OnTime: 5, Early: 1, Late: 2, Unknown: 1},
 			{Hour: 25, Scheduled: 1},

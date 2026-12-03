@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -27,7 +28,7 @@ func newRiderPageMux(t *testing.T, source riderPageSource, rides RideLister, ix 
 	ui := newTestAdminUI(t)
 	ui.rider = source
 	ui.rides = rides
-	ui.reports = newServiceReporter(&reportertest.Store{}, func() *rider.Index { return ix }, reportertest.Settings)
+	ui.reports = reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return ix }, reportertest.Settings)
 	mux := http.NewServeMux()
 	registerAdminUI(mux, ui)
 	return mux, ui
@@ -493,7 +494,7 @@ func TestRiderPage_ServedFromTheRiderService(t *testing.T) {
 	t.Cleanup(tracker.Stop)
 	ll := NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	reports := newServiceReporter(&reportertest.Store{}, func() *rider.Index { return env.index }, reportertest.Settings)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return env.index }, reportertest.Settings)
 	build := func(svc *riderService) http.Handler {
 		h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", svc, nil, nil, newAlertWatcher(&noopStore{}, testAlertSettings), reports, feedhealth.NewFeedHealth(time.Now))
 		require.NoError(t, err)

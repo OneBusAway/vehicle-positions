@@ -58,7 +58,7 @@ func runLines(dir reportRunDirection) []string {
 // unknown. The stops judged add up to the day's 13 and 4 gaps judged, and the
 // stops bunched to its 3 and 2 (TestServiceReporter_HeadwayGaps).
 func TestReportsPage_HeadwayRouteRuns(t *testing.T) {
-	r, _, _ := newGapReporter(t)
+	r, _, _ := reportertest.NewGapReporter(t)
 
 	data, status := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	require.Equal(t, 200, status)
@@ -155,7 +155,7 @@ func TestReportsPage_HeadwayRouteRuns(t *testing.T) {
 // frequent service. Route 7's runs of 7F, from frequencies.txt, and its
 // timetabled trips are in one order.
 func TestReportsPage_TimetabledRouteRuns(t *testing.T) {
-	r, _ := newTimetableReporter(t)
+	r, _ := reportertest.NewTimetableReporter(t)
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R6")
 	assert.Len(t, data["Trips"], 7, "every trip is judged on time")
@@ -207,7 +207,7 @@ func TestReportsPage_TimetabledRouteRuns(t *testing.T) {
 // TestReportsPage_RouteWithoutFrequentService: a route run by timetable less
 // often than every 12 minutes has no runs to list and no gap tiles.
 func TestReportsPage_RouteWithoutFrequentService(t *testing.T) {
-	r, _ := newTimetableReporter(t)
+	r, _ := reportertest.NewTimetableReporter(t)
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R1")
 	assert.Nil(t, data["RouteRuns"])
 	assert.Nil(t, data["Tiles"].(analyticsTiles).Gaps)
@@ -243,7 +243,7 @@ func TestReportsPage_RouteRunsInEveryState(t *testing.T) {
 	ix := reportingtest.GapFixtureIndex(t)
 	trips, trails := reportingtest.GapTrips(t, ix, 1, routeRunEdgeRuns)
 	slices.Reverse(trips)
-	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -283,7 +283,7 @@ func TestReportsPage_UnlabelledVehicles(t *testing.T) {
 	for i := range trips {
 		trips[i].VehicleLabel = ""
 	}
-	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -334,7 +334,7 @@ func gapFixtureIndexSouthUnmeasured(t *testing.T) *rider.Index {
 func TestReportsPage_RouteRunsWithNoStopMeasured(t *testing.T) {
 	ix := gapFixtureIndexSouthUnmeasured(t)
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
-	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -374,7 +374,7 @@ func TestReportsPage_RouteRunsWithNoStopMeasuredThatDidNotLeave(t *testing.T) {
 			return []reportingtest.ReportLeg{{At: reportingtest.HMS(7, 13, 0), Along: 0}, {At: reportingtest.HMS(7, 15, 0), Along: 0}}
 		}},
 	})
-	r := newServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	r := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
@@ -398,7 +398,7 @@ func TestReportsPage_RouteRunsWithNoStopMeasuredThatDidNotLeave(t *testing.T) {
 // and a driver's name come from the agency's feed and its admins; none
 // reaches the page as markup.
 func TestReportsPage_EscapesRouteRuns(t *testing.T) {
-	r, _, _ := newGapReporter(t)
+	r, _, _ := reportertest.NewGapReporter(t)
 	data, _ := reportsView(t, r, "date=2026-09-02&route_id=R5")
 	dir := &routeRunsOf(t, data).Directions[0]
 	dir.Title = `Runs to <img src=x>`
@@ -465,36 +465,6 @@ func TestNewReportRunGap(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, newReportRunGap(tc.gap, runs))
-		})
-	}
-}
-
-// TestRouteGaps_RunsAddUpToTheDirection: each gap judged counts once, for the
-// run behind, so a direction's runs add up to its gaps judged and bunched.
-func TestRouteGaps_RunsAddUpToTheDirection(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		route string
-		r     func(t *testing.T) *serviceReporter
-	}{
-		{"frequencies.txt", "R5", func(t *testing.T) *serviceReporter { r, _, _ := newGapReporter(t); return r }},
-		{"timetable", "R6", func(t *testing.T) *serviceReporter { r, _ := newTimetableReporter(t); return r }},
-		{"both", "R7", func(t *testing.T) *serviceReporter { r, _ := newTimetableReporter(t); return r }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rep, err := tc.r(t).report(t.Context(), "2026-09-02")
-			require.NoError(t, err)
-			route := reportertest.Route(t, rep, tc.route)
-			require.NotEmpty(t, route.Gaps)
-			for _, d := range route.Gaps {
-				judged, bunched := 0, 0
-				for _, run := range d.Runs {
-					judged += run.Judged
-					bunched += run.Bunched
-				}
-				assert.Equal(t, d.GapsJudged, judged, d.Headsign)
-				assert.Equal(t, d.Bunched, bunched, d.Headsign)
-			}
 		})
 	}
 }

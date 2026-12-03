@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
@@ -299,7 +300,7 @@ func TestAddAnalyticsAlerts_StoreError(t *testing.T) {
 }
 
 func TestReportsContent_AlertsSection(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	data, status := reportsView(t, r, "date=2026-09-02")
 	require.Equal(t, http.StatusOK, status)
 	store := &fakeAlertsRaised{alerts: []raisedAlert{
@@ -334,7 +335,7 @@ func TestReportsContent_AlertsSection(t *testing.T) {
 // TestReportsPage_ShowsAlerts: the page reads the alerts through the admin
 // UI's store, and a failed read is the page's error.
 func TestReportsPage_ShowsAlerts(t *testing.T) {
-	r, _, ix := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	ui := newTestAdminUI(t)
 	ui.reports = r
 	store := &fakeAlertsRaised{alerts: []raisedAlert{raised(alertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute)}}
