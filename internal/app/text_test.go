@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin"
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
@@ -73,8 +75,8 @@ func newTextServer(t *testing.T) *textServer {
 		return l
 	}
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	s.Handler, err = newHandler(serverStore{store, &noopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
-		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
+	s.Handler, err = newHandler(serverStore{store, &admintest.NoopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
+		admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	s.logs = captureLogs(t)
@@ -207,7 +209,7 @@ func TestServer_BodiesPostgresCannotHold(t *testing.T) {
 		{"vehicles", "id,label,agency_tag\naud-new,N,\naud-x,a\x00,\n", "label" + cannotBeSaved},
 		{"vehicles", "id,label,agency_tag\naud-x,,a\x00\n", "agency_tag" + cannotBeSaved},
 	} {
-		contentType, body := multipartFile(t, []byte(tt.file))
+		contentType, body := admintest.MultipartFile(t, []byte(tt.file))
 		file, err := io.ReadAll(body)
 		require.NoError(t, err)
 		w := s.send(http.MethodPost, "/admin/import/"+tt.kind, contentType, string(file), s.admin)

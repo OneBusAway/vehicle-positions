@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin"
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
@@ -25,7 +27,7 @@ func newTestHandler(t *testing.T, enabled bool) http.Handler {
 	t.Cleanup(tracker.Stop)
 	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), adminUIConfig{enabled: enabled, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), admin.AdminUIConfig{Enabled: enabled, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	return h
 }

@@ -8,22 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/web"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/OneBusAway/vehicle-positions/web"
 )
-
-// The admin's motion comes from one short scale of times and curves, set once
-// in the stylesheet. These tests read the built stylesheet, which is the file a
-// browser gets.
-
-func builtStylesheet(t *testing.T) string {
-	t.Helper()
-	css, err := fs.ReadFile(web.Files, "static/css/admin.css")
-	require.NoError(t, err)
-	return string(css)
-}
 
 // motionTime is the time a custom property such as --t-hover is set to.
 func motionTime(t *testing.T, css, name string) int {
@@ -46,62 +35,11 @@ func ruleBody(t *testing.T, css, selector string) string {
 	return rule[1]
 }
 
-// whereMotionIsWanted splits the stylesheet into the rules for someone who has
-// not asked their computer for less motion, and all the rest.
-func whereMotionIsWanted(t *testing.T, css string) (wanted, always string) {
-	t.Helper()
-	const open = "@media (prefers-reduced-motion:no-preference){"
-	var in, out strings.Builder
-	for {
-		at := strings.Index(css, open)
-		if at < 0 {
-			break
-		}
-		out.WriteString(css[:at])
-		end := at + len(open)
-		for depth := 1; depth > 0; end++ {
-			require.Less(t, end, len(css), "a block that never closes")
-			switch css[end] {
-			case '{':
-				depth++
-			case '}':
-				depth--
-			}
-		}
-		in.WriteString(css[at+len(open) : end-1])
-		css = css[end:]
-	}
-	out.WriteString(css)
-	require.NotEmpty(t, in.String())
-	return in.String(), out.String()
-}
-
-// splitOutsideBrackets splits a value at the commas that are not inside
-// brackets, so the commas of a cubic-bezier() stay with it.
-func splitOutsideBrackets(value string) []string {
-	var parts []string
-	depth, start := 0, 0
-	for i, r := range value {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth == 0 {
-				parts = append(parts, strings.TrimSpace(value[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	return append(parts, strings.TrimSpace(value[start:]))
-}
-
 // transitions returns every transition the stylesheet sets, one per property.
 func transitions(css string) []string {
 	var all []string
 	for _, set := range regexp.MustCompile(`[{;]transition:([^;}]*)`).FindAllStringSubmatch(css, -1) {
-		all = append(all, splitOutsideBrackets(set[1])...)
+		all = append(all, admintest.SplitOutsideBrackets(set[1])...)
 	}
 	return all
 }
@@ -116,7 +54,7 @@ var pollGlides = []string{"left 10s linear", "transform 10s linear"}
 // a browser drops the whole declaration for a name that is not there, and the
 // change then happens with no motion at all.
 func TestMotion_EveryTransitionIsOnTheScale(t *testing.T) {
-	css := builtStylesheet(t)
+	css := admintest.BuiltStylesheet(t)
 	onTheScale := regexp.MustCompile(`^[a-z-]+ var\(--t-[a-z]+\) (ease-out|linear|var\(--ease-[a-z]+\)|var\(--spring\))$`)
 	keptDrawn := regexp.MustCompile(`^(display|overlay) var\(--t-exit\) allow-discrete$`)
 	found := transitions(css)
@@ -143,7 +81,7 @@ func TestMotion_EveryTransitionIsOnTheScale(t *testing.T) {
 // times a day and a chip or a toggle dozens. Slower than this and the site
 // feels heavy however smooth each one is.
 func TestMotion_FrequentChangesStayQuick(t *testing.T) {
-	css := builtStylesheet(t)
+	css := admintest.BuiltStylesheet(t)
 	hover, state := motionTime(t, css, "--t-hover"), motionTime(t, css, "--t-state")
 	assert.LessOrEqual(t, hover, 150, "hover and press")
 	assert.LessOrEqual(t, state, 250, "a chip, a toggle, a tooltip")
@@ -176,7 +114,7 @@ var layoutMoves = map[string]bool{"transition left": true, "keyframes pic-glide 
 // TestMotion_NothingElseAnimatesLayout: every transition and every keyframe
 // changes only what a browser can animate without laying the page out again.
 func TestMotion_NothingElseAnimatesLayout(t *testing.T) {
-	css := builtStylesheet(t)
+	css := admintest.BuiltStylesheet(t)
 	seen := map[string]bool{}
 	for _, one := range transitions(css) {
 		property := strings.Fields(strings.TrimSuffix(one, "!important"))[0]
@@ -207,7 +145,7 @@ func TestMotion_NothingElseAnimatesLayout(t *testing.T) {
 // chip changing, a whole page longer than that, and nothing is slow enough to
 // wait for.
 func TestMotion_LargerMovesTakeLonger(t *testing.T) {
-	css := builtStylesheet(t)
+	css := admintest.BuiltStylesheet(t)
 	state, enter, page, move := motionTime(t, css, "--t-state"), motionTime(t, css, "--t-enter"), motionTime(t, css, "--t-page"), motionTime(t, css, "--t-move")
 	assert.Less(t, state, enter)
 	assert.Less(t, motionTime(t, css, "--t-exit"), enter, "what leaves is out of the way sooner than it came")
@@ -219,7 +157,7 @@ func TestMotion_LargerMovesTakeLonger(t *testing.T) {
 // TestMotion_TheSpringDoesNotBounce: what turns or lands comes to rest without
 // passing its place and coming back.
 func TestMotion_TheSpringDoesNotBounce(t *testing.T) {
-	css := builtStylesheet(t)
+	css := admintest.BuiltStylesheet(t)
 	spring := regexp.MustCompile(`--spring:linear\(([^)]*)\)`).FindStringSubmatch(css)
 	require.NotNil(t, spring)
 	points := strings.Split(spring[1], ",")
@@ -244,8 +182,8 @@ func TestMotion_TheSpringDoesNotBounce(t *testing.T) {
 // one that comes fades in and rises into place, and the menu and the bar on
 // top stay where they are. Nothing slides sideways.
 func TestMotion_APageChangeIsACrossFadeWithARise(t *testing.T) {
-	css := builtStylesheet(t)
-	wanted, always := whereMotionIsWanted(t, css)
+	css := admintest.BuiltStylesheet(t)
+	wanted, always := admintest.WhereMotionIsWanted(t, css)
 
 	assert.Contains(t, wanted, "@view-transition{navigation:auto}")
 	assert.NotContains(t, always, "view-transition", "a page just loads for someone who asked for less motion")
@@ -267,7 +205,7 @@ func TestMotion_APageChangeIsACrossFadeWithARise(t *testing.T) {
 // menu and the rows of a list all arrive in the same time on the same curve,
 // and a list's rows follow each other 40 ms apart, to at most 200 ms.
 func TestMotion_ThingsComeInOnOneCurve(t *testing.T) {
-	wanted, _ := whereMotionIsWanted(t, builtStylesheet(t))
+	wanted, _ := admintest.WhereMotionIsWanted(t, admintest.BuiltStylesheet(t))
 	const arrive = "transition:opacity var(--t-enter) var(--ease-enter), transform var(--t-enter) var(--ease-enter)"
 	for _, rule := range []string{
 		".rise>*{animation:rise-in var(--t-enter) var(--ease-enter) both}",
@@ -291,8 +229,8 @@ func TestMotion_ThingsComeInOnOneCurve(t *testing.T) {
 // vanish. Each is kept drawn while it leaves, and the three drawn over the
 // page only where the browser can keep them there.
 func TestMotion_WhatComesInGoesOut(t *testing.T) {
-	css := builtStylesheet(t)
-	wanted, always := whereMotionIsWanted(t, css)
+	css := admintest.BuiltStylesheet(t)
+	wanted, always := admintest.WhereMotionIsWanted(t, css)
 	for _, lingers := range []string{"allow-discrete", "--t-exit)", "@starting-style"} {
 		assert.NotContains(t, always, lingers, "nothing arrives or lingers for someone who asked for less motion")
 	}
@@ -341,7 +279,7 @@ func TestMotion_WhatComesInGoesOut(t *testing.T) {
 // fades out must come in by a transition too: with a keyframe entrance it
 // vanishes when closed, as it did before.
 func TestMotion_NothingThatLeavesIsHeldByKeyframes(t *testing.T) {
-	css := builtStylesheet(t)
+	css := admintest.BuiltStylesheet(t)
 	leaves := regexp.MustCompile(`dialog|\.account-menu|\.toast|\.map-list|\.map-detail`)
 	for _, rule := range regexp.MustCompile(`([^{}]+)\{[^{}]*?animation:([^;}]*)`).FindAllStringSubmatch(css, -1) {
 		assert.False(t, leaves.MatchString(rule[1]), "%s plays the keyframes %s", rule[1], rule[2])
@@ -364,7 +302,7 @@ func TestMotion_NothingThatLeavesIsHeldByKeyframes(t *testing.T) {
 // along the top with no growth, the next two are switched off by name, and the
 // last is the top bar's shadow, which follows the scroll and is not played.
 func TestMotion_OnlyWhereMotionIsWanted(t *testing.T) {
-	_, always := whereMotionIsWanted(t, builtStylesheet(t))
+	_, always := admintest.WhereMotionIsWanted(t, admintest.BuiltStylesheet(t))
 	played := map[string]bool{}
 	for _, rule := range regexp.MustCompile(`([^{}]+)\{[^{}]*?animation:([^;}]*)`).FindAllStringSubmatch(always, -1) {
 		if rule[2] != "none" {

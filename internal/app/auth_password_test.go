@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin"
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
@@ -55,8 +57,8 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 	refreshLimiter := auth.NewRefreshRateLimiter()
 	t.Cleanup(refreshLimiter.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, newLimiter(), newLimiter(), refreshLimiter, authtest.TestSecret, authtest.TestTTLs, time.Now(),
-		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
+	h, err := newHandler(serverStore{st, &admintest.NoopStore{}}, tracker, nil, newLimiter(), newLimiter(), refreshLimiter, authtest.TestSecret, authtest.TestTTLs, time.Now(),
+		admin.AdminUIConfig{Enabled: true, TrustProxy: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	logs := captureLogs(t)
@@ -147,7 +149,7 @@ func TestChangePassword_ThroughTheServer(t *testing.T) {
 // TestDriverPasswordRoute_Wiring: a viewer, as everywhere in the driver API, is
 // refused, and so is a rider.
 func TestDriverPasswordRoute_Wiring(t *testing.T) {
-	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	riderToken, err := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
 	require.NoError(t, err)
 	viewerToken, err := authtest.GenerateJWT(&model.User{ID: 3, Email: "v@test.com", Role: model.RoleViewer}, authtest.TestSecret, auth.DefaultAccessTokenTTL)

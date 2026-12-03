@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
@@ -60,7 +61,7 @@ const (
 // them (a trip paired with a different vehicle.id in each feed), only on a
 // message that carries both.
 //
-// The feeds are the production mux's. noopStore stands in for Postgres, so
+// The feeds are the production mux's. admintest.NoopStore stands in for Postgres, so
 // every report is authorized and none is saved; the rest, from the auth
 // middleware to the protobuf bytes, is what a deployed server runs.
 func TestWriteFeedSnapshots(t *testing.T) {
@@ -105,7 +106,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	const rideID = "snapshot-ride"
 	agg.Add(rider.NewSession(rideID, "snapshot-rider", rider.TripKey{TripID: t1.ID, StartDate: startDate}, t1, rider.TierTrusted, time.Now()))
 
-	srv := httptest.NewServer(newMux(&noopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now)))
+	srv := httptest.NewServer(newMux(&admintest.NoopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now)))
 	t.Cleanup(srv.Close)
 
 	// One driver per vehicle: the report limiter is keyed on the token's subject.

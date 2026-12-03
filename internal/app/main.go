@@ -15,6 +15,7 @@ import (
 	// ships no zoneinfo, so the database is compiled in.
 	_ "time/tzdata"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
@@ -222,25 +223,26 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 // and cross-cutting middleware come together.
 func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter,
 	loginLimiter, adminLoginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time,
-	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
+	cfg admin.AdminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
 
-	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.trustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
+	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.TrustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 
-	if cfg.enabled {
-		ui, err := newAdminUI(store, tracker, alerts, reports, health, jwtSecret, adminLoginLimiter, cfg)
+	if cfg.Enabled {
+		ui, err := admin.NewAdminUI(store, tracker, alerts, reports, health, jwtSecret, adminLoginLimiter, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("init admin UI: %w", err)
 		}
-		// newAdminUI starts from api.RiderOff; a nil *api.RiderService must not take
-		// its place, or the Rider mode page gets a nil pointer in an interface.
+		// admin.NewAdminUI starts from api.RiderOff; a nil *api.RiderService
+		// must not take its place, or the Rider mode page gets a nil pointer in
+		// an interface.
 		if riderSvc != nil {
 			ui.SetRider(riderSvc)
 		}
 		if appConfig != nil {
-			ui.SetMapFile(newMapFile(appConfig.MapPMTilesURL))
+			ui.SetMapFile(admin.NewMapFile(appConfig.MapPMTilesURL))
 		}
 		mux.Handle("GET /static/", ui.Static())
-		registerAdminUI(mux, ui)
+		admin.RegisterAdminUI(mux, ui)
 	}
 
 	// CSRF: rejects browser cross-origin non-safe requests; clients without
@@ -506,7 +508,7 @@ func Main() {
 	defer healthHours.Stop()
 
 	handler, err := newHandler(serverStore{store, failedSignIns}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		adminUIConfig{enabled: adminUIEnabled(), trustProxy: httpx.TrustProxyHeaders(), stalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
+		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)

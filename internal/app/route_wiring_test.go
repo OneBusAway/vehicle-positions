@@ -11,16 +11,11 @@ import (
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
-
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
-	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -32,236 +27,11 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
-
-// noopStore satisfies appStore with no-op method bodies.
-// For driver-token tests, auth.RequireAdmin short-circuits before any store
-// method is called. For admin-token tests, handlers do reach the store; stubs
-// return zero values, which is safe for wiring-only assertions.
-type noopStore struct{}
-
-func (n *noopStore) GetUserByEmail(_ context.Context, _ string) (*model.User, error) {
-	return nil, store.ErrUserNotFound
-}
-func (n *noopStore) UpdateUserLastSeen(_ context.Context, _ int64) error { return nil }
-func (n *noopStore) RaiseAlert(_ context.Context, _ alerting.AlertEntry) (int64, error) {
-	return 0, nil
-}
-func (n *noopStore) ClearAlert(_ context.Context, _ int64, _ time.Time) error { return nil }
-func (n *noopStore) ClearAlertsLeftOpen(_ context.Context, _ []int64, _ time.Time) (int64, error) {
-	return 0, nil
-}
-func (n *noopStore) ListClearedAlerts(_ context.Context, _ string, _, _ int) ([]alerting.ClearedAlert, error) {
-	return make([]alerting.ClearedAlert, 0), nil
-}
-func (n *noopStore) ListAlertsRaisedBetween(_ context.Context, _, _ time.Time) ([]store.RaisedAlert, error) {
-	return make([]store.RaisedAlert, 0), nil
-}
-func (n *noopStore) ListUsers(_ context.Context) ([]store.UserResponse, error) {
-	return make([]store.UserResponse, 0), nil
-}
-func (n *noopStore) ListUsersPage(_ context.Context, _ store.UserFilter) ([]store.UserResponse, error) {
-	return make([]store.UserResponse, 0), nil
-}
-func (n *noopStore) GetUser(_ context.Context, _ int64) (*store.UserResponse, error) {
-	return &store.UserResponse{}, nil
-}
-func (n *noopStore) CreateUser(_ context.Context, _, _, _, _ string) (*store.UserResponse, error) {
-	return nil, nil
-}
-func (n *noopStore) UpdateUser(_ context.Context, _ int64, _, _, _ string) (*store.UserResponse, error) {
-	return nil, nil
-}
-func (n *noopStore) DeleteUser(_ context.Context, _ int64) error {
-	return nil
-}
-func (n *noopStore) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
-	return make([]store.VehicleResponse, 0), nil
-}
-func (n *noopStore) ListVehiclesPage(_ context.Context, _ store.VehicleFilter) ([]store.VehicleResponse, error) {
-	return make([]store.VehicleResponse, 0), nil
-}
-func (n *noopStore) GetVehicle(_ context.Context, _ string) (*store.VehicleResponse, error) {
-	return nil, nil
-}
-func (n *noopStore) UpsertVehicle(_ context.Context, _, _, _ string) (*store.VehicleResponse, error) {
-	return nil, nil
-}
-func (n *noopStore) DeactivateVehicle(_ context.Context, _ string) error {
-	return nil
-}
-func (n *noopStore) AuthorizeLocation(_ context.Context, _ *model.LocationReport) error {
-	return nil
-}
-func (n *noopStore) SaveLocation(_ context.Context, _ *model.LocationReport) error {
-	return nil
-}
-func (n *noopStore) SaveLocationHistory(_ context.Context, _ int64, _ string, _ []*model.LocationReport) (int, error) {
-	return 0, nil
-}
-func (n *noopStore) CreateAssignment(_ context.Context, _ int64, _ string) (*store.AssignmentResponse, error) {
-	return nil, nil
-}
-func (n *noopStore) DeleteAssignment(_ context.Context, _ int64, _ string) error {
-	return nil
-}
-func (n *noopStore) ListAssignmentsByUser(_ context.Context, _ int64) ([]store.AssignmentResponse, error) {
-	return make([]store.AssignmentResponse, 0), nil
-}
-func (n *noopStore) ListAssignmentsByVehicle(_ context.Context, _ string) ([]store.AssignmentResponse, error) {
-	return make([]store.AssignmentResponse, 0), nil
-}
-func (n *noopStore) StartTrip(_ context.Context, _ int64, _, _, _ string) (*store.TripResponse, error) {
-	return nil, nil
-}
-func (n *noopStore) EndTrip(_ context.Context, _, _ int64, _ *time.Time) (string, error) {
-	return "", nil
-}
-
-// EndTripByID reports no such trip, so TestAdminEndTripRoute_Registered can
-// assert a 404 body that only api.HandleAdminEndTrip writes.
-func (n *noopStore) EndTripByID(_ context.Context, _ int64) (*model.TripSummary, error) {
-	return nil, store.ErrTripNotFound
-}
-func (n *noopStore) Ping(_ context.Context) error {
-	return nil
-}
-func (n *noopStore) GetLocationHistory(_ context.Context, _ string, _, _ int64, _ int) ([]model.LocationPoint, error) {
-	return make([]model.LocationPoint, 0), nil
-}
-func (n *noopStore) VehicleExists(_ context.Context, _ string) (bool, error) {
-	return false, nil
-}
-func (n *noopStore) CreateVehicle(_ context.Context, _, _, _ string) (bool, error) {
-	return true, nil
-}
-func (n *noopStore) ListActiveVehiclesByUser(_ context.Context, _ int64) ([]store.VehicleResponse, error) {
-	return make([]store.VehicleResponse, 0), nil
-}
-func (n *noopStore) SetUserActiveAndRevokeSessions(_ context.Context, _ int64, _ bool) error {
-	return nil
-}
-func (n *noopStore) SetUserPasswordAndRevokeSessions(_ context.Context, _ int64, _ string) error {
-	return nil
-}
-func (n *noopStore) GetUserCredentials(_ context.Context, _ int64) (string, string, error) {
-	return "", "", nil
-}
-func (n *noopStore) ChangeOwnPassword(_ context.Context, _ store.PasswordChange) error { return nil }
-func (n *noopStore) CountUsersByRole(_ context.Context, _ string) (int, error) {
-	return 0, nil
-}
-func (n *noopStore) CountActiveUsersByRole(_ context.Context, _ string) (int, error) {
-	return 0, nil
-}
-func (n *noopStore) UpdateVehicleInfo(_ context.Context, _, _, _ string) error {
-	return nil
-}
-func (n *noopStore) SetVehicleActive(_ context.Context, _ string, _ bool) error {
-	return nil
-}
-func (n *noopStore) CountActiveVehicles(_ context.Context) (int, error) {
-	return 0, nil
-}
-func (n *noopStore) CountActiveTrips(_ context.Context) (int, error) {
-	return 0, nil
-}
-func (n *noopStore) ListTrips(_ context.Context, _ model.TripFilter) ([]model.TripSummary, error) {
-	return nil, nil
-}
-func (n *noopStore) GetTripSummary(_ context.Context, _ int64) (*model.TripSummary, error) {
-	return nil, nil
-}
-func (n *noopStore) ListTripLocations(_ context.Context, _ int64) ([]model.LocationPoint, error) {
-	return nil, nil
-}
-func (n *noopStore) ListActiveTripsByVehicle(_ context.Context) (map[string]store.ActiveTripInfo, error) {
-	return nil, nil
-}
-func (n *noopStore) GetAPIKeyByHash(_ context.Context, _ string) (*model.APIKey, error) {
-	return nil, store.ErrAPIKeyNotFound
-}
-func (n *noopStore) UpdateAPIKeyLastUsed(_ context.Context, _ int64) error {
-	return nil
-}
-func (n *noopStore) CreateAPIKey(_ context.Context, _, _ string) (*model.APIKey, error) {
-	return &model.APIKey{}, nil
-}
-func (n *noopStore) ListAPIKeysPage(_ context.Context, _, _ int) ([]model.APIKey, error) {
-	return make([]model.APIKey, 0), nil
-}
-func (n *noopStore) CountActiveAPIKeys(_ context.Context) (int, error) {
-	return 0, nil
-}
-func (n *noopStore) ListAuditEntries(_ context.Context, _ audit.AuditFilter) ([]audit.AuditEntry, error) {
-	return make([]audit.AuditEntry, 0), nil
-}
-func (n *noopStore) RecordSignIn(_ context.Context, _ *model.User) (time.Time, error) {
-	return time.Now(), nil
-}
-func (n *noopStore) NoteFailedSignIn(_ *model.User, _, _ string) {}
-func (n *noopStore) DeactivateAPIKey(_ context.Context, _ int64) error {
-	return nil
-}
-func (n *noopStore) RevokeToken(_ context.Context, _ string, _ int64, _ time.Time) error {
-	return nil
-}
-func (n *noopStore) IsTokenRevoked(_ context.Context, _ string) (bool, error) {
-	return false, nil
-}
-func (n *noopStore) IsUserActiveInRole(_ context.Context, _ int64, _ string, _ time.Time) (bool, error) {
-	return true, nil
-}
-func (n *noopStore) CreateRefreshToken(_ context.Context, _ string, _ *model.User, _ time.Time) (time.Time, error) {
-	return time.Now(), nil
-}
-
-// GetRefreshToken reports every token as unknown. That is the safe stub for
-// wiring assertions: the refresh handler answers 401 instead of dereferencing
-// a nil token.
-func (n *noopStore) GetRefreshToken(_ context.Context, _ string) (*store.RefreshToken, error) {
-	return nil, store.ErrRefreshTokenNotFound
-}
-func (n *noopStore) RotateRefreshToken(_ context.Context, _ int64, _ string, _ int64, _ time.Time) (time.Time, bool, error) {
-	return time.Time{}, false, nil
-}
-func (n *noopStore) DeleteRefreshTokensForUser(_ context.Context, _ int64) error {
-	return nil
-}
-
-// Rider-mode store methods. Rider routes are not registered on a mux built
-// with a nil rider service, so only the two admin rider endpoints reach these;
-// the rest exist to satisfy appStore.
-func (n *noopStore) RegisterRider(_ context.Context, _, _, _, _ string) (*store.Rider, bool, error) {
-	return nil, false, nil
-}
-func (n *noopStore) GetRider(_ context.Context, _ string) (*store.Rider, error) {
-	return nil, store.ErrRiderNotFound
-}
-func (n *noopStore) StartRide(_ context.Context, _ *store.Ride) error {
-	return nil
-}
-func (n *noopStore) RecordRidePoints(_ context.Context, _, _ string, _ []store.RidePointRecord, _ store.RideProgress) error {
-	return nil
-}
-func (n *noopStore) FinishRide(_ context.Context, _ string, _ store.RideOutcome) (*store.Rider, error) {
-	return nil, store.ErrRideNotFound
-}
-func (n *noopStore) EndAllActiveRides(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-func (n *noopStore) ListRides(_ context.Context, _ string, _, _ int) ([]store.Ride, error) {
-	return nil, nil
-}
-func (n *noopStore) CountRidesByDay(_ context.Context, _, _ string) ([]store.RideDay, error) {
-	return nil, nil
-}
-func (n *noopStore) CountRidersByTier(_ context.Context) (map[string]int, error) {
-	return nil, nil
-}
-func (n *noopStore) DeleteRidePointsBefore(_ context.Context, _ time.Time) (int64, error) {
-	return 0, nil
-}
 
 // adminRoutes is every /api/v1/admin/* route newMux registers. Both admin
 // route tests below run off this one table, so a new admin route only needs
@@ -310,7 +80,7 @@ func TestAdminRoutes_DriverTokenRejected(t *testing.T) {
 
 	// nil tracker and rateLimiter are safe: adminMiddleware rejects driver
 	// tokens before any handler body runs, so neither is dereferenced.
-	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	for _, tc := range adminRoutes {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -329,10 +99,10 @@ func TestAdminRoutes_DriverTokenRejected(t *testing.T) {
 	}
 }
 
-// existingRecordsStore is a noopStore whose vehicle and trip lookups succeed,
+// existingRecordsStore is a admintest.NoopStore whose vehicle and trip lookups succeed,
 // so no admin handler answers 404 for a missing record and a 404 can only
 // come from the mux.
-type existingRecordsStore struct{ noopStore }
+type existingRecordsStore struct{ admintest.NoopStore }
 
 func (s *existingRecordsStore) VehicleExists(_ context.Context, _ string) (bool, error) {
 	return true, nil
@@ -360,7 +130,7 @@ func TestAdminRoutes_AdminTokenAllowed(t *testing.T) {
 	// With no schedule the reports handler answers 503, which is enough to
 	// show the route reached it.
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	mux := newMux(&existingRecordsStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&existingRecordsStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 
 	for _, tc := range adminRoutes {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -380,7 +150,7 @@ func TestAdminRoutes_AdminTokenAllowed(t *testing.T) {
 // TestLiveVehiclesRoute_DoesNotHitGetVehicle verifies that Go's 1.22+ mux
 // routes GET /api/v1/admin/vehicles/live to api.HandleLiveVehicles rather than
 // treating "live" as the {id} path parameter of GET
-// /api/v1/admin/vehicles/{id} (api.HandleGetVehicle). A noopStore GetVehicle
+// /api/v1/admin/vehicles/{id} (api.HandleGetVehicle). A admintest.NoopStore GetVehicle
 // stub returns (nil, nil), which api.HandleGetVehicle would serialize as a
 // literal JSON "null" body with 200 OK; api.HandleLiveVehicles always returns
 // an object with "count" and "vehicles" keys, so decoding into that shape is
@@ -392,7 +162,7 @@ func TestLiveVehiclesRoute_DoesNotHitGetVehicle(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
 
-	mux := newMux(&noopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -409,8 +179,8 @@ func TestLiveVehiclesRoute_DoesNotHitGetVehicle(t *testing.T) {
 	assert.True(t, hasVehicles, "response must have a \"vehicles\" key, proving api.HandleLiveVehicles served the request, not api.HandleGetVehicle")
 }
 
-// endedTripStore is a noopStore whose trips have all ended already.
-type endedTripStore struct{ noopStore }
+// endedTripStore is a admintest.NoopStore whose trips have all ended already.
+type endedTripStore struct{ admintest.NoopStore }
 
 func (e *endedTripStore) EndTripByID(_ context.Context, _ int64) (*model.TripSummary, error) {
 	return nil, store.ErrTripNotActive
@@ -431,13 +201,13 @@ func TestAdminEndTripRoute_Registered(t *testing.T) {
 		wantStatus int
 		wantError  string
 	}{
-		{"no such trip", &noopStore{}, http.StatusNotFound, "trip not found"},
+		{"no such trip", &admintest.NoopStore{}, http.StatusNotFound, "trip not found"},
 		{"already ended", &endedTripStore{}, http.StatusConflict, "trip is not active"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			mux := newMux(tc.store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+			mux := newMux(tc.store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/trips/1/end", nil)
 			req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -453,7 +223,7 @@ func TestAdminEndTripRoute_Registered(t *testing.T) {
 }
 
 // TestAdminPageRoutes_Wiring verifies every protected /admin/* page and POST
-// route registered by registerAdminUI (Tasks 8, 15, 16, 17) enforces
+// route registered by admin.RegisterAdminUI (Tasks 8, 15, 16, 17) enforces
 // requireAdminPage: an unauthenticated visitor and a driver-role session
 // cookie are both redirected (303) to /admin/login rather than reaching the
 // handler. This is the page-route counterpart to
@@ -513,16 +283,16 @@ func TestAdminPageRoutes_Wiring(t *testing.T) {
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			assert.Equal(t, http.StatusSeeOther, w.Code, "unauthenticated request to %s %s must redirect", tc.method, tc.path)
-			assert.Equal(t, loginLocation(tc.method, tc.path), w.Header().Get("Location"), "%s %s", tc.method, tc.path)
+			assert.Equal(t, admintest.LoginLocation(tc.method, tc.path), w.Header().Get("Location"), "%s %s", tc.method, tc.path)
 		})
 
 		t.Run("driver session "+tc.method+" "+tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)
-			req.AddCookie(cookieFor(t, "driver"))
+			req.AddCookie(admintest.CookieFor(t, "driver"))
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			assert.Equal(t, http.StatusSeeOther, w.Code, "driver session on %s %s must redirect, not reach the handler", tc.method, tc.path)
-			assert.Equal(t, loginLocation(tc.method, tc.path), w.Header().Get("Location"), "%s %s", tc.method, tc.path)
+			assert.Equal(t, admintest.LoginLocation(tc.method, tc.path), w.Header().Get("Location"), "%s %s", tc.method, tc.path)
 		})
 	}
 }
@@ -534,7 +304,7 @@ func TestLogoutRoute_Wiring(t *testing.T) {
 	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 
-	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	tests := []struct {
 		name       string
@@ -567,7 +337,7 @@ func TestDriverVehiclesRoute_Wiring(t *testing.T) {
 	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 
-	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	tests := []struct {
 		name       string
@@ -592,11 +362,11 @@ func TestDriverVehiclesRoute_Wiring(t *testing.T) {
 	}
 }
 
-// apiKeyStubStore is a noopStore that recognizes exactly one API key, so the
+// apiKeyStubStore is a admintest.NoopStore that recognizes exactly one API key, so the
 // wired feed route can be exercised with a key that actually validates, and
 // one deactivated key, which it knows but refuses.
 type apiKeyStubStore struct {
-	noopStore
+	admintest.NoopStore
 	rawKey string
 }
 
@@ -648,7 +418,7 @@ func TestFeedRoute_Wiring(t *testing.T) {
 				defer tracker.Stop()
 				tracker.Update(&model.LocationReport{VehicleID: "bus-1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()})
 
-				mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, tc.feedAuthEnabled, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+				mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, tc.feedAuthEnabled, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 				asJSON := strings.HasSuffix(tc.name, "JSON")
 				url := path
@@ -681,7 +451,7 @@ func TestFeedRoute_Wiring(t *testing.T) {
 }
 
 func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
-	without := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	without := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	rec := httptest.NewRecorder()
 	without.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/gtfs/routes", nil))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
@@ -692,7 +462,7 @@ func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
 	// T1 is weekday-only in the fixture calendar: pin the clock so this test
 	// never depends on the day of the week it happens to run on.
 	catalog.SetClock(func() time.Time { return ridertest.CatalogNow })
-	with := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, catalog, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	with := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, catalog, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	driverTok, _ := authtest.GenerateJWT(&model.User{ID: 1, Email: "d@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	riderTok, _ := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
@@ -724,7 +494,7 @@ func TestGTFSRoutes_RegisteredOnlyWithACatalog(t *testing.T) {
 // the status: auth.RequireAuth and the handler both answer 401, and only the
 // handler's message proves the request reached it.
 func TestRefreshRoute_Wiring(t *testing.T) {
-	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh",
 		strings.NewReader(`{"refresh_token":"nosuchtoken"}`))
@@ -747,7 +517,7 @@ func TestServiceReportRoute_Wiring(t *testing.T) {
 	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return reportingtest.ReportFixtureIndex(t) }, reportertest.Settings)
-	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/service?date=tomorrow", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -794,7 +564,7 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 		t.Run(fmt.Sprintf("feed auth %t", feedAuthEnabled), func(t *testing.T) {
 			tracker := tracking.NewTracker(5 * time.Minute)
 			defer tracker.Stop()
-			mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, feedAuthEnabled, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+			mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, feedAuthEnabled, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 			require.Equal(t, http.StatusUnauthorized, serve(mux, http.MethodPost, "/api/v1/locations", ""))
 			require.Equal(t, http.StatusUnauthorized, serve(mux, http.MethodPost, "/api/v1/locations/history", ""))
