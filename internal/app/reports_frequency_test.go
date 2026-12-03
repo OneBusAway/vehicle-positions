@@ -395,7 +395,7 @@ func TestReportsPage_KeptDaysOfAnOlderShapeAreWorkedOutAgain(t *testing.T) {
 	store.Days["2026-09-02"] = old
 	reads, saves := store.Reads, store.Saves
 
-	again := newServiceReporter(store, r.index, reportertest.Settings)
+	again := newServiceReporter(store, r.Index, reportertest.Settings)
 	again.SetClock(r.Now)
 	days, err := again.storedDays(context.Background(), reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)

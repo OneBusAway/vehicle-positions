@@ -58,7 +58,7 @@ func TestReportsPage_KeptDaysGiveTheLiveNumbers(t *testing.T) {
 			require.NotZero(t, store.Saves)
 			reads := store.Reads
 
-			restarted := newServiceReporter(store, r.index, reportertest.Settings)
+			restarted := newServiceReporter(store, r.Index, reportertest.Settings)
 			restarted.SetClock(r.Now)
 			kept, _ := reportsView(t, restarted, query)
 			assert.Equal(t, reads, store.Reads, "the days came from the store")
@@ -101,7 +101,7 @@ func TestReportsPage_TodayAndYesterdayStayLive(t *testing.T) {
 	reportsView(t, r, "date=2026-09-04&compare=off")
 	assert.Equal(t, []string{"2026-08-29", "2026-08-30", "2026-08-31", "2026-09-01", "2026-09-02"}, keptDates(store))
 
-	restarted := newServiceReporter(store, r.index, reportertest.Settings)
+	restarted := newServiceReporter(store, r.Index, reportertest.Settings)
 	restarted.SetClock(r.Now)
 	reads := store.Reads
 	reportsView(t, restarted, "date=2026-09-04&compare=off")
@@ -112,12 +112,16 @@ func TestReportsPage_TodayAndYesterdayStayLive(t *testing.T) {
 // against the timetable it ran to; a schedule reload empties the reporter's
 // memory but does not work the day out again.
 func TestReportsPage_AReloadedScheduleKeepsTheKeptDays(t *testing.T) {
-	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
+	// The reporter reads the schedule through ix, so setting it is a reload.
+	ix := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
+	store := &reportertest.Store{Trips: trips, Trails: trails}
+	r := newServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
 	before, _ := reportsView(t, r, "date=2026-09-02&compare=off")
 	reads, saves := store.Reads, store.Saves
 
-	refreshed := reportingtest.RefreshedReportFixtureIndex(t)
-	r.index = func() *rider.Index { return refreshed }
+	ix = reportingtest.RefreshedReportFixtureIndex(t)
 	after, _ := reportsView(t, r, "date=2026-09-02&compare=off")
 	assert.Equal(t, reads, store.Reads)
 	assert.Equal(t, saves, store.Saves)
@@ -152,13 +156,13 @@ func TestReportsPage_ALateReportLeavesAKeptDay(t *testing.T) {
 	store.Trails[900] = reportingtest.DriveTrip(notRun, reportingtest.ReportDayStart, []reportingtest.ReportLeg{{At: first - time.Minute, Along: 0}, {At: first, Along: 0}, {At: last, Along: notRun.Shape.Length}}, nil)
 	store.Mu.Unlock()
 
-	restarted := newServiceReporter(store, r.index, reportertest.Settings)
+	restarted := newServiceReporter(store, r.Index, reportertest.Settings)
 	restarted.SetClock(r.Now)
 	after, _ := reportsView(t, restarted, "date=2026-09-02&range=day")
 	assert.Equal(t, analyticsFigures(before), analyticsFigures(after))
 
 	// Worked out again, the day would count the late run.
-	fresh := newServiceReporter(&reportertest.Store{Trips: store.Trips, Trails: store.Trails}, r.index, reportertest.Settings)
+	fresh := newServiceReporter(&reportertest.Store{Trips: store.Trips, Trails: store.Trails}, r.Index, reportertest.Settings)
 	fresh.SetClock(r.Now)
 	relive, _ := reportsView(t, fresh, "date=2026-09-02&range=day")
 	assert.NotEqual(t, analyticsFigures(before), analyticsFigures(relive))
@@ -212,11 +216,11 @@ func TestServiceReporter_ALateRunStaysOutOfAKeptDayAskedForAgain(t *testing.T) {
 	store.Trails[900] = reportingtest.DriveTrip(notRun, reportingtest.ReportDayStart, []reportingtest.ReportLeg{{At: first - time.Minute, Along: 0}, {At: first, Along: 0}, {At: last, Along: notRun.Shape.Length}}, nil)
 	store.Mu.Unlock()
 
-	restarted := newServiceReporter(store, r.index, reportertest.Settings)
+	restarted := newServiceReporter(store, r.Index, reportertest.Settings)
 	restarted.SetClock(r.Now)
 	again, err := restarted.report(context.Background(), "2026-09-02")
 	require.NoError(t, err)
-	restarted.saving.Wait()
+	restarted.WaitForSaves()
 	require.NotEqual(t, reporting.NewDayTotals(rep, reportertest.Settings), reporting.NewDayTotals(again, reportertest.Settings),
 		"worked out again, the day counts the late run")
 
@@ -252,7 +256,7 @@ func TestReportsPage_AnotherOnTimeWindowWorksTheDaysOutAgain(t *testing.T) {
 
 	strict := reportertest.Settings
 	strict.OnTimeLate = time.Minute
-	again := newServiceReporter(store, r.index, strict)
+	again := newServiceReporter(store, r.Index, strict)
 	again.SetClock(r.Now)
 	data, _ := reportsView(t, again, "date=2026-09-02&range=day")
 	assert.Equal(t, reads+1, store.Reads)
@@ -278,7 +282,7 @@ func TestReportsPage_FillsMissingDaysOnce(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	r.saving.Wait()
+	r.WaitForSaves()
 	assert.Len(t, keptDates(store), 14, "the 7 days and the 7 before them")
 	assert.Equal(t, 14, store.Saves, "each kept once")
 	reads := store.Reads
@@ -345,18 +349,32 @@ func TestServiceReporter_WarmKeepsTheDaysThePageOpensOn(t *testing.T) {
 		Totals: reporting.DayTotals{Version: reporting.DayTotalsVersion, Routes: make([]reporting.RouteDayTotals, 0), Arrivals: make([]reporting.ArrivalMinute, 0)},
 	}))
 
-	require.NoError(t, r.warm(context.Background()))
-	waitForSaves(r)
-	assert.Equal(t, warmedDays(), keptDates(store), "the longest period and the one before, to the day before yesterday")
+	// A warmer warms once as it starts, keeping each day before the next.
+	w := startReportWarmer(r, time.Hour)
+	require.Eventually(t, func() bool { return slices.Equal(warmedDays(), keptDates(store)) }, 5*time.Second, time.Millisecond,
+		"the longest period and the one before, to the day before yesterday")
+	w.Stop()
+	r.WaitForSaves()
 	assert.Equal(t, 54, store.Reads, "every one of them but the day already kept")
 
-	require.NoError(t, r.warm(context.Background()))
+	// Another warmer warms again: it reads which days are kept, and that is all.
+	passes := keptDayReads(store)
+	w = startReportWarmer(r, time.Hour)
+	require.Eventually(t, func() bool { return keptDayReads(store) > passes }, 5*time.Second, time.Millisecond)
+	w.Stop()
 	assert.Equal(t, 54, store.Reads, "warmed again, nothing is missing")
 
 	// The page now opens on kept days and works out only yesterday and today.
 	reads := store.Reads
 	reportsView(t, r, "date=2026-09-03&days=28")
 	assert.Equal(t, reads+1, store.Reads, "yesterday only")
+}
+
+// keptDayReads is how often the store was asked which days it keeps.
+func keptDayReads(store *reportertest.Store) int {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	return store.DayReads
 }
 
 // Warming takes one of the reporter's two slots at a time, newest day first,
@@ -463,7 +481,7 @@ func TestServiceReporter_WarmStopsAtTheRetentionCutoff(t *testing.T) {
 	r, store, _ := newFixtureReporter(t, reportingtest.ReportFixtureNow)
 	// 12:00 PDT on 4 September less 20 days is 12:00 on 15 August, so 16
 	// August is the first day the pruner has deleted none of.
-	r.retention = 20 * 24 * time.Hour
+	r.SetRetention(20 * 24 * time.Hour)
 
 	require.NoError(t, r.warm(context.Background()))
 	waitForSaves(r)

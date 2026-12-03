@@ -118,7 +118,7 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 
 	// The day is long settled, so its totals were kept, and read back the
 	// same through service_day_totals.
-	fromStore.saving.Wait()
+	fromStore.WaitForSaves()
 	kept, err := store.ListServiceDays(ctx, reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	require.Len(t, kept, 1)
@@ -150,7 +150,7 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 	assert.Contains(t, reportertest.RouteGapsJSON(t, reportertest.Route(t, got, "R5")), `"gaps_judged":13`)
 	assertSameReport(t, want, got)
 
-	fromStore.saving.Wait()
+	fromStore.WaitForSaves()
 	kept, err := store.ListServiceDays(ctx, reportingtest.ReportDay, reportingtest.ReportDay)
 	require.NoError(t, err)
 	require.Len(t, kept, 1)

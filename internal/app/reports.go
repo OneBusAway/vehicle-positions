@@ -175,6 +175,28 @@ func (r *serviceReporter) Trails(ctx context.Context, tripIDs []int64) (map[int6
 	return r.store.ListTrails(ctx, tripIDs)
 }
 
+// WaitForSaves waits for the days' totals being saved now. A day's totals
+// are saved in the background after its report is handed out, so a request
+// never waits for the write. The server never calls it. It lets a test read
+// the store as the request left it.
+func (r *serviceReporter) WaitForSaves() { r.saving.Wait() }
+
+// Waiting is how many requests wait now for the report of date, YYYY-MM-DD,
+// which is being worked out; zero when it is not. The server never calls it.
+// It lets a test hold one request until another has joined its read.
+func (r *serviceReporter) Waiting(date string) int {
+	day, err := time.Parse(reporting.ReportDateLayout, date)
+	if err != nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if read, ok := r.reading[day.Format(model.GtfsDateLayout)]; ok {
+		return read.waiting
+	}
+	return 0
+}
+
 // report returns the report for date, YYYY-MM-DD, or for yesterday in the
 // agency's timezone when date is empty.
 func (r *serviceReporter) report(ctx context.Context, date string) (*reporting.ServiceReport, error) {

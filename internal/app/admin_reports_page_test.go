@@ -47,7 +47,7 @@ func reportsView(t *testing.T, r *serviceReporter, query string) (map[string]int
 	require.NoError(t, err)
 	// The days are saved after the page has them; wait, so a test reads
 	// the store as the page left it.
-	r.saving.Wait()
+	r.WaitForSaves()
 	return data, status
 }
 
@@ -1015,17 +1015,6 @@ func reportDates(reps []*reporting.ServiceReport) []string {
 	return dates
 }
 
-// waitingFor is how many requests wait for the read of date under way.
-func waitingFor(r *serviceReporter, date string) int {
-	day, _ := time.Parse(reporting.ReportDateLayout, date)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if read, ok := r.reading[day.Format(model.GtfsDateLayout)]; ok {
-		return read.waiting
-	}
-	return 0
-}
-
 // Two cold loads of the same week, say an admin refreshing a slow page, read
 // each day once between them, two at a time.
 func TestAnalyticsDays_TwoRequestsForTheSameWeekShareItsReads(t *testing.T) {
@@ -1107,7 +1096,7 @@ func TestAnalyticsDays_ASharedReadOutlivesTheRequestThatStartedIt(t *testing.T) 
 	first := startAnalyticsWeek(ctx, r, ix, reportingtest.ReportDay)
 	require.Eventually(t, func() bool { return len(store.HeldDays()) == reportReadsAtOnce }, 5*time.Second, time.Millisecond)
 	second := startAnalyticsWeek(context.Background(), r, ix, reportingtest.ReportDay)
-	require.Eventually(t, func() bool { return waitingFor(r, heldWeek[0]) == 2 && waitingFor(r, heldWeek[1]) == 2 }, 5*time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return r.Waiting(heldWeek[0]) == 2 && r.Waiting(heldWeek[1]) == 2 }, 5*time.Second, time.Millisecond,
 		"the second request waits for the first one's reads")
 	cancel()
 
