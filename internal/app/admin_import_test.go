@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,7 +164,7 @@ func confirmImport(t *testing.T, ui *adminUI, kind string, form url.Values) *htt
 
 // signedForm is a confirm form carrying file, signed as a preview would sign it.
 func signedForm(kind, file string, at time.Time) url.Values {
-	tok := signImport(testSecret, kind, at, []byte(file))
+	tok := signImport(authtest.TestSecret, kind, at, []byte(file))
 	return url.Values{"data": {tok.Data}, "issued": {tok.Issued}, "sig": {tok.Sig}}
 }
 
@@ -637,7 +639,7 @@ func TestImportConfirm_RefusesAChangedOrStalePreview(t *testing.T) {
 func TestOpenImport(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	data := []byte(vehiclesHeader + "bus-1,Bus 1,\n")
-	tok := signImport(testSecret, "vehicles", now, data)
+	tok := signImport(authtest.TestSecret, "vehicles", now, data)
 	form := func(issued, data, sig string) url.Values {
 		return url.Values{"issued": {issued}, "data": {data}, "sig": {sig}}
 	}
@@ -653,11 +655,11 @@ func TestOpenImport(t *testing.T) {
 		{"issued not a number", form("soon", tok.Data, tok.Sig), now, false},
 		{"data not base64", form(tok.Issued, "%%%", tok.Sig), now, false},
 		{"signature not base64", form(tok.Issued, tok.Data, "%%%"), now, false},
-		{"signature of other data", form(tok.Issued, tok.Data, signImport(testSecret, "vehicles", now, []byte("x")).Sig), now, false},
+		{"signature of other data", form(tok.Issued, tok.Data, signImport(authtest.TestSecret, "vehicles", now, []byte("x")).Sig), now, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, preview, err := openImport(testSecret, "vehicles", tc.form, tc.at)
+			got, preview, err := openImport(authtest.TestSecret, "vehicles", tc.form, tc.at)
 			if tc.ok {
 				require.NoError(t, err)
 				assert.Equal(t, data, got)
@@ -759,7 +761,7 @@ func TestGenerateDriverPassword(t *testing.T) {
 	for range 2000 {
 		pw := generateDriverPassword()
 		require.Regexp(t, driverPasswordPattern, pw)
-		require.NoError(t, validatePassword(pw), "a made-up password must pass the policy every other password does")
+		require.NoError(t, auth.ValidatePassword(pw), "a made-up password must pass the policy every other password does")
 		seen[pw] = struct{}{}
 		for _, c := range strings.ReplaceAll(pw, "-", "") {
 			counts[c]++

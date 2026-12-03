@@ -1,4 +1,4 @@
-package app
+package auth
 
 import (
 	"context"
@@ -16,9 +16,9 @@ const (
 	// the same account, from the same address and through the same way in,
 	// are counted rather than written one by one.
 	failedSignInWindow = 10 * time.Minute
-	// failedSignInSweep is how often the ended windows are looked for, so a
+	// FailedSignInSweep is how often the ended windows are looked for, so a
 	// count is written at most this long after its window ends.
-	failedSignInSweep = 30 * time.Second
+	FailedSignInSweep = 30 * time.Second
 	// failedSignInQueue is how many failed sign-ins may wait for the worker.
 	// Each sign-in limiter lets loginEmailLimit a minute through for an
 	// account, so it fills only while the database is slow or not answering.
@@ -49,7 +49,7 @@ type failedWindow struct {
 	more   int
 }
 
-// failedSignInRecorder writes failed sign-ins to the audit log off the request
+// FailedSignInRecorder writes failed sign-ins to the audit log off the request
 // path. Written on it, a wrong password for an admin's email would take longer
 // to answer than one for an email no account has, which writes nothing, and
 // the sign-in form would tell an attacker which emails exist. So the request
@@ -61,7 +61,7 @@ type failedWindow struct {
 // two rows a window for each account, address and way in, not one a try.
 //
 // The worker owns its context, and windows belongs to it alone.
-type failedSignInRecorder struct {
+type FailedSignInRecorder struct {
 	store   FailedSignInStore
 	now     func() time.Time
 	queue   chan store.FailedSignIn
@@ -77,15 +77,15 @@ type failedSignInRecorder struct {
 	once   sync.Once
 }
 
-var _ FailedSignInNoter = (*failedSignInRecorder)(nil)
+var _ FailedSignInNoter = (*FailedSignInRecorder)(nil)
 
-// newFailedSignInRecorder starts the worker. now is its clock, and sweep ticks
+// NewFailedSignInRecorder starts the worker. now is its clock, and sweep ticks
 // when it should look for ended windows.
-func newFailedSignInRecorder(st FailedSignInStore, now func() time.Time, sweep <-chan time.Time) *failedSignInRecorder {
+func NewFailedSignInRecorder(st FailedSignInStore, now func() time.Time, sweep <-chan time.Time) *FailedSignInRecorder {
 	// A background job outlives any single request, so it owns its context
 	// rather than borrowing a request's.
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &failedSignInRecorder{
+	r := &FailedSignInRecorder{
 		store:        st,
 		now:          now,
 		queue:        make(chan store.FailedSignIn, failedSignInQueue),
@@ -104,7 +104,7 @@ func newFailedSignInRecorder(st FailedSignInStore, now func() time.Time, sweep <
 // waits: with the queue full, the failure is dropped and counted, and the
 // worker logs the count. A role that may not use the admin UI is not recorded,
 // as its sign-ins are not.
-func (r *failedSignInRecorder) NoteFailedSignIn(user *model.User, ip, via string) {
+func (r *FailedSignInRecorder) NoteFailedSignIn(user *model.User, ip, via string) {
 	if !model.AdminUIRole(user.Role) {
 		return
 	}
@@ -118,12 +118,12 @@ func (r *failedSignInRecorder) NoteFailedSignIn(user *model.User, ip, via string
 // Pending is how many failures wait for the worker to take them. The server
 // never calls it. It lets a test wait until the recorder has dealt with
 // everything noted so far.
-func (r *failedSignInRecorder) Pending() int { return len(r.queue) }
+func (r *FailedSignInRecorder) Pending() int { return len(r.queue) }
 
 // Stop writes what is queued and counted and waits for the worker to exit,
 // for failedSignInFlushTimeout at most: writes still going then are cancelled
 // and what is left is lost. Safe to call more than once.
-func (r *failedSignInRecorder) Stop() {
+func (r *FailedSignInRecorder) Stop() {
 	r.once.Do(func() {
 		deadline := time.AfterFunc(r.flushTimeout, r.cancel)
 		close(r.stop)
@@ -134,7 +134,7 @@ func (r *failedSignInRecorder) Stop() {
 	<-r.done
 }
 
-func (r *failedSignInRecorder) run(sweep <-chan time.Time) {
+func (r *FailedSignInRecorder) run(sweep <-chan time.Time) {
 	defer close(r.done)
 
 	for {
@@ -152,7 +152,7 @@ func (r *failedSignInRecorder) run(sweep <-chan time.Time) {
 
 // count adds one failure: to its window when one is open, and as a row of its
 // own, opening one, when none is.
-func (r *failedSignInRecorder) count(f store.FailedSignIn) {
+func (r *FailedSignInRecorder) count(f store.FailedSignIn) {
 	now := r.now()
 	if w, ok := r.windows[f]; ok {
 		if now.Sub(w.opened) < failedSignInWindow {
@@ -171,7 +171,7 @@ func (r *failedSignInRecorder) count(f store.FailedSignIn) {
 }
 
 // close ends a window, writing the failures that followed its first.
-func (r *failedSignInRecorder) close(f store.FailedSignIn, w *failedWindow) {
+func (r *FailedSignInRecorder) close(f store.FailedSignIn, w *failedWindow) {
 	delete(r.windows, f)
 	if w.more > 0 {
 		r.write(f, w.more)
@@ -180,7 +180,7 @@ func (r *failedSignInRecorder) close(f store.FailedSignIn, w *failedWindow) {
 
 // writeEnded closes every window that has ended, until Stop's deadline, and
 // says how many failures were dropped since it last did.
-func (r *failedSignInRecorder) writeEnded() {
+func (r *FailedSignInRecorder) writeEnded() {
 	now := r.now()
 	for f, w := range r.windows {
 		if r.ctx.Err() != nil {
@@ -194,7 +194,7 @@ func (r *failedSignInRecorder) writeEnded() {
 }
 
 // flush writes everything queued and counted, until Stop's deadline.
-func (r *failedSignInRecorder) flush() {
+func (r *FailedSignInRecorder) flush() {
 	for len(r.queue) > 0 && r.ctx.Err() == nil {
 		r.count(<-r.queue)
 	}
@@ -210,13 +210,13 @@ func (r *failedSignInRecorder) flush() {
 	r.logDropped()
 }
 
-func (r *failedSignInRecorder) logDropped() {
+func (r *FailedSignInRecorder) logDropped() {
 	if n := r.dropped.Swap(0); n > 0 {
 		slog.Warn("audit log: failed sign-ins dropped, too many to record", "dropped", n)
 	}
 }
 
-func (r *failedSignInRecorder) write(f store.FailedSignIn, attempts int) {
+func (r *FailedSignInRecorder) write(f store.FailedSignIn, attempts int) {
 	ctx, cancel := context.WithTimeout(r.ctx, failedSignInWriteTimeout)
 	defer cancel()
 	if err := r.store.RecordFailedSignIns(ctx, f, attempts); err != nil {

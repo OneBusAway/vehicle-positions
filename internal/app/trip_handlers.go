@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -43,10 +44,10 @@ func handleStartTrip(st store.TripStarter, catalog *gtfsCatalog, tracker *tracki
 			return
 		}
 
-		userID, claimsErr := userIDFromClaims(r)
+		userID, claimsErr := auth.UserIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleStartTrip: invalid claims", "error", claimsErr)
-			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.Status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 
@@ -139,10 +140,10 @@ func handleEndTrip(st store.TripEnder, tracker *tracking.Tracker) http.HandlerFu
 			return
 		}
 
-		userID, claimsErr := userIDFromClaims(r)
+		userID, claimsErr := auth.UserIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleEndTrip: invalid claims", "error", claimsErr)
-			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.Status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -23,7 +24,7 @@ import (
 func TestFeed_FrequencyRunWithoutStartDateGetsOne(t *testing.T) {
 	ix := ridertest.FrequencyFixtureIndex(t)
 	tracker := trackingtest.NewPlacingTracker(t, ix)
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	dayStart, err := rider.ServiceDayStart("20260902", ix.Timezone())
 	require.NoError(t, err)
@@ -56,7 +57,7 @@ func TestFeed_FrequencyRunWithoutStartDateGetsOne(t *testing.T) {
 func TestFeed_FrequencyRunOnADayItDoesNotRunGetsNoStartDate(t *testing.T) {
 	ix := ridertest.FrequencyFixtureIndex(t)
 	tracker := trackingtest.NewPlacingTracker(t, ix)
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	saturday, err := rider.ServiceDayStart("20260905", ix.Timezone())
 	require.NoError(t, err)
@@ -87,7 +88,7 @@ func TestFeed_OvernightFrequencyRunWithoutStartDate(t *testing.T) {
 	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
 		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,06:00:00,26:00:00,600,0\n"})
 	tracker := trackingtest.NewPlacingTracker(t, ix)
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	wednesday, err := rider.ServiceDayStart("20260902", ix.Timezone())
 	require.NoError(t, err)

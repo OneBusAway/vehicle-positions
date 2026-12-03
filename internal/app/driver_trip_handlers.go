@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
@@ -36,10 +37,10 @@ type myTripListResponse struct {
 // driver can list no one else's.
 func handleListMyTrips(store model.TripLister, catalog *gtfsCatalog) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, claimsErr := userIDFromClaims(r)
+		userID, claimsErr := auth.UserIDFromClaims(r)
 		if claimsErr != nil {
 			slog.Warn("handleListMyTrips: invalid claims", "error", claimsErr)
-			httpx.WriteJSON(w, claimsErr.status, map[string]string{"error": claimsErr.Error()})
+			httpx.WriteJSON(w, claimsErr.Status, map[string]string{"error": claimsErr.Error()})
 			return
 		}
 		// TripFilter reads 0 as every driver.

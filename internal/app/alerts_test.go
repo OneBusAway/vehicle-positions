@@ -13,6 +13,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -138,11 +140,11 @@ func TestHandleListAlerts(t *testing.T) {
 func TestLocationRoute_FeedsAlerts(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	limiter := NewVehicleRateLimiter()
+	limiter := auth.NewVehicleRateLimiter()
 	defer limiter.Stop()
 	alerts := quietSinceAnHour(t)
-	mux := newMux(&noopStore{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
-	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	mux := newMux(&noopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
+	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	body := `{"vehicle_id":"bus-7","latitude":-1.2921,"longitude":36.8219,"timestamp":` + strconv.FormatInt(time.Now().Unix(), 10) + `}`

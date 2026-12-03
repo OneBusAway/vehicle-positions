@@ -22,6 +22,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -61,7 +63,7 @@ func newTestAdminUI(t *testing.T) *adminUI {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	ui, err := newAdminUI(&noopStore{}, tracker, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), testSecret, NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
+	ui, err := newAdminUI(&noopStore{}, tracker, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), authtest.TestSecret, auth.NewLoginRateLimiter(), adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute})
 	require.NoError(t, err)
 	t.Cleanup(ui.loginLimiter.Stop)
 	return ui
@@ -146,7 +148,7 @@ func TestAdminLoginFlow(t *testing.T) {
 		assert.Equal(t, http.StatusSeeOther, w.Code)
 		assert.Equal(t, "/admin/map", w.Header().Get("Location"))
 		require.NotEmpty(t, w.Result().Cookies())
-		assert.Equal(t, sessionCookieName, w.Result().Cookies()[0].Name)
+		assert.Equal(t, auth.SessionCookieName, w.Result().Cookies()[0].Name)
 	})
 	t.Run("wrong password re-renders 401", func(t *testing.T) {
 		w := post(admin.Email, "nope")
@@ -205,7 +207,7 @@ func TestAdminLogout(t *testing.T) {
 // the same cookie value must no longer open an admin page.
 func TestAdminLogoutRevokesSession(t *testing.T) {
 	ui := newTestAdminUI(t)
-	revocations := newFakeRevocations()
+	revocations := authtest.NewFakeRevocations()
 	ui.tokenChecker = revocations
 	ui.tokenRevoker = revocations
 	mux := http.NewServeMux()
@@ -224,7 +226,7 @@ func TestAdminLogoutRevokesSession(t *testing.T) {
 	logoutRec := httptest.NewRecorder()
 	mux.ServeHTTP(logoutRec, logout)
 	require.Equal(t, http.StatusSeeOther, logoutRec.Code)
-	assert.Contains(t, revocations.revoked, jtiOf(t, cookie.Value), "sign-out must revoke the session token")
+	assert.Contains(t, revocations.Revoked, authtest.JtiOf(t, cookie.Value), "sign-out must revoke the session token")
 
 	after := httptest.NewRequest(http.MethodGet, "/admin/dashboard", nil)
 	after.AddCookie(cookie)
@@ -240,8 +242,8 @@ func TestAdminLogoutRevokesSession(t *testing.T) {
 // Not safe for t.Parallel(); uses global logger.
 func TestAdminLogoutKeepsSessionWhenRevocationFails(t *testing.T) {
 	ui := newTestAdminUI(t)
-	revocations := newFakeRevocations()
-	revocations.revokeErr = errors.New("database unavailable")
+	revocations := authtest.NewFakeRevocations()
+	revocations.RevokeErr = errors.New("database unavailable")
 	ui.tokenChecker = revocations
 	ui.tokenRevoker = revocations
 	mux := http.NewServeMux()
@@ -263,7 +265,7 @@ func TestAdminLogoutKeepsSessionWhenRevocationFails(t *testing.T) {
 	assert.Contains(t, logs.String(), "revocation failed")
 	var flash *http.Cookie
 	for _, c := range logoutRec.Result().Cookies() {
-		assert.NotEqual(t, sessionCookieName, c.Name, "the session cookie must not be cleared")
+		assert.NotEqual(t, auth.SessionCookieName, c.Name, "the session cookie must not be cleared")
 		if c.Name == flashCookieName {
 			flash = c
 		}
@@ -2355,35 +2357,6 @@ func TestUsersPage_RejectsInvalidFilters(t *testing.T) {
 
 			require.Equal(t, http.StatusBadRequest, w.Code)
 			assert.Contains(t, w.Body.String(), tt.want)
-		})
-	}
-}
-
-func TestValidatePassword(t *testing.T) {
-	cases := []struct {
-		name     string
-		password string
-		wantErr  string
-	}{
-		{"one short of the minimum", strings.Repeat("a", 7), "password must be at least 8 characters"},
-		{"exactly the minimum", strings.Repeat("a", 8), ""},
-		// The minimum is characters, not bytes: 7 two-byte characters are 14 bytes.
-		{"multi-byte characters one short of the minimum", strings.Repeat("é", 7), "password must be at least 8 characters"},
-		{"multi-byte characters at the minimum", strings.Repeat("é", 8), ""},
-		{"exactly bcrypt's limit", strings.Repeat("a", 72), ""},
-		{"one byte over bcrypt's limit", strings.Repeat("a", 73), "password must be at most 72 bytes"},
-		// The limit is bytes, not characters: 37 two-byte characters are 74 bytes.
-		{"multi-byte characters over the byte limit", strings.Repeat("é", 37), "password must be at most 72 bytes"},
-		{"multi-byte characters under the byte limit", strings.Repeat("é", 36), ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validatePassword(tc.password)
-			if tc.wantErr == "" {
-				assert.NoError(t, err)
-				return
-			}
-			assert.EqualError(t, err, tc.wantErr)
 		})
 	}
 }

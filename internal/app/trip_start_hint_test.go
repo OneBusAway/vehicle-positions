@@ -14,6 +14,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -127,10 +129,10 @@ func TestTripRoutes_NewTripStartsAtItsFirstStop(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
 	t3 := ridertest.MustTrip(t, ix, "T3")
 	tracker := trackingtest.NewPlacingTracker(t, ix)
-	limiter := NewVehicleRateLimiter()
+	limiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
-	mux := newMux(&tripsOnBus1{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
-	token, err := generateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	mux := newMux(&tripsOnBus1{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	token, err := authtest.GenerateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	post := func(path string, body any) *httptest.ResponseRecorder {
 		data, err := json.Marshal(body)

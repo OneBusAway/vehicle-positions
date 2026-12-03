@@ -18,6 +18,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -92,27 +94,27 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 			name := role + ", " + address.name
 			t.Run("API sign-in: "+name, func(t *testing.T) {
 				user := sessionAccount(t, role)
-				tokens := newFakeRefreshTokens()
+				tokens := authtest.NewFakeRefreshTokens()
 				body := strings.NewReader(`{"email":"` + user.Email + `","password":"` + sessionPassword + `"}`)
 				w := httptest.NewRecorder()
-				handleLogin(&mockUserStore{user: user}, tokens, &noopStore{}, testSecret, testTTLs, nil, address.trustProxy)(w,
+				auth.HandleLogin(&authtest.MockUserStore{User: user}, tokens, &noopStore{}, authtest.TestSecret, authtest.TestTTLs, nil, address.trustProxy)(w,
 					sentThroughProxy(httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", body)))
 
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-				assert.Equal(t, 1, tokens.createCalls)
-				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAPI), tokens.signIns)
+				assert.Equal(t, 1, tokens.CreateCalls)
+				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAPI), tokens.SignIns)
 			})
 
 			t.Run("API sign-out: "+name, func(t *testing.T) {
-				token, err := generateJWT(sessionAccount(t, role), testSecret, defaultAccessTokenTTL)
+				token, err := authtest.GenerateJWT(sessionAccount(t, role), authtest.TestSecret, auth.DefaultAccessTokenTTL)
 				require.NoError(t, err)
-				revocations := newFakeRevocations()
+				revocations := authtest.NewFakeRevocations()
 				w := httptest.NewRecorder()
-				handleLogout(revocations, newFakeRefreshTokens(), address.trustProxy)(w, sentThroughProxy(logoutRequest(t, token)))
+				auth.HandleLogout(revocations, authtest.NewFakeRefreshTokens(), address.trustProxy)(w, sentThroughProxy(authtest.LogoutRequest(t, token)))
 
 				require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
-				assert.Equal(t, 1, revocations.revokeCalls)
-				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAPI), revocations.signOuts)
+				assert.Equal(t, 1, revocations.RevokeCalls)
+				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAPI), revocations.SignOuts)
 			})
 
 			t.Run("admin sign-in: "+name, func(t *testing.T) {
@@ -136,14 +138,14 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 			t.Run("admin sign-out: "+name, func(t *testing.T) {
 				ui := newTestAdminUI(t)
 				ui.cfg.trustProxy = address.trustProxy
-				revocations := newFakeRevocations()
+				revocations := authtest.NewFakeRevocations()
 				ui.tokenRevoker = revocations
 
 				w := postAdminLogout(t, ui, cookieFor(t, role))
 
 				require.Equal(t, http.StatusSeeOther, w.Code)
-				assert.Equal(t, 1, revocations.revokeCalls)
-				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAdmin), revocations.signOuts)
+				assert.Equal(t, 1, revocations.RevokeCalls)
+				assert.Equal(t, sessionActors(role, address.want, audit.AuditViaAdmin), revocations.SignOuts)
 			})
 		}
 	}
@@ -194,10 +196,10 @@ func TestSessions_FailWithoutTheirRow(t *testing.T) {
 
 		t.Run("API sign-in: "+role, func(t *testing.T) {
 			user := sessionAccount(t, role)
-			tokens := newFakeRefreshTokens()
-			tokens.createErr = errors.New("record session 9 sign_in: database unavailable")
+			tokens := authtest.NewFakeRefreshTokens()
+			tokens.CreateErr = errors.New("record session 9 sign_in: database unavailable")
 
-			w := postLogin(handleLogin(&mockUserStore{user: user}, tokens, &noopStore{}, testSecret, testTTLs, nil, false), user.Email, sessionPassword)
+			w := authtest.PostLogin(auth.HandleLogin(&authtest.MockUserStore{User: user}, tokens, &noopStore{}, authtest.TestSecret, authtest.TestTTLs, nil, false), user.Email, sessionPassword)
 
 			assert.Equal(t, http.StatusInternalServerError, w.Code)
 			assert.JSONEq(t, `{"error":"internal server error"}`, w.Body.String(), "no tokens")
@@ -219,11 +221,11 @@ func TestSessions_NotRecorded(t *testing.T) {
 		{"a deactivated account", inactive, sessionPassword},
 	} {
 		t.Run("API sign-in: "+tc.name, func(t *testing.T) {
-			tokens := newFakeRefreshTokens()
-			w := postLogin(handleLogin(&mockUserStore{user: tc.user}, tokens, &noopStore{}, testSecret, testTTLs, nil, false), tc.user.Email, tc.password)
+			tokens := authtest.NewFakeRefreshTokens()
+			w := authtest.PostLogin(auth.HandleLogin(&authtest.MockUserStore{User: tc.user}, tokens, &noopStore{}, authtest.TestSecret, authtest.TestTTLs, nil, false), tc.user.Email, tc.password)
 			require.Equal(t, http.StatusUnauthorized, w.Code)
-			assert.Zero(t, tokens.createCalls)
-			assert.Empty(t, tokens.signIns)
+			assert.Zero(t, tokens.CreateCalls)
+			assert.Empty(t, tokens.SignIns)
 		})
 
 		t.Run("admin sign-in: "+tc.name, func(t *testing.T) {
@@ -245,13 +247,13 @@ func TestSessions_NotRecorded(t *testing.T) {
 
 	t.Run("admin sign-out: an invalid cookie", func(t *testing.T) {
 		ui := newTestAdminUI(t)
-		revocations := newFakeRevocations()
+		revocations := authtest.NewFakeRevocations()
 		ui.tokenRevoker = revocations
 
-		w := postAdminLogout(t, ui, &http.Cookie{Name: sessionCookieName, Value: "garbage"})
+		w := postAdminLogout(t, ui, &http.Cookie{Name: auth.SessionCookieName, Value: "garbage"})
 
 		require.Equal(t, http.StatusSeeOther, w.Code)
-		assert.Empty(t, revocations.signOuts)
+		assert.Empty(t, revocations.SignOuts)
 	})
 }
 
@@ -332,10 +334,10 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ll := NewLoginRateLimiter()
+	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
@@ -360,7 +362,7 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 		// refused, as a revoked token always is.
 		w := serve(http.MethodPost, "/api/v1/auth/login", `{"email":"aud-`+role+`@example.org","password":"`+sessionPassword+`"}`, nil)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		var login LoginResponse
+		var login auth.LoginResponse
 		require.NoError(t, json.NewDecoder(w.Body).Decode(&login))
 		bearer := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+login.AccessToken) }
 		require.Equal(t, http.StatusNoContent, serve(http.MethodPost, "/api/v1/auth/logout", "", bearer).Code)
@@ -405,10 +407,10 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 	_, err = st.UpdateUser(ctx, accounts[model.RoleAdmin].ID, "Ana Maria Diaz", "aud-admin@example.org", model.RoleAdmin)
 	require.NoError(t, err)
 	id := storetest.IDText(accounts[model.RoleAdmin].ID)
-	session, err := generateJWT(&model.User{ID: accounts[model.RoleAdmin].ID, Email: "aud-admin@example.org", Role: model.RoleAdmin}, testSecret, sessionLifetime)
+	session, err := authtest.GenerateJWT(&model.User{ID: accounts[model.RoleAdmin].ID, Email: "aud-admin@example.org", Role: model.RoleAdmin}, authtest.TestSecret, auth.SessionLifetime)
 	require.NoError(t, err)
 	w := serve(http.MethodGet, "/admin/audit?type=session&id="+id, "", func(r *http.Request) {
-		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
+		r.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
 	})
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "Sign-ins for Ana Maria Diaz")

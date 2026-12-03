@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -29,7 +30,7 @@ func driverClaimsRequest(t *testing.T, sub string) *http.Request {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
 	claims := jwt.MapClaims{"sub": sub, "role": "driver"}
-	return req.WithContext(context.WithValue(req.Context(), claimsKey, claims))
+	return req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, claims))
 }
 
 func TestHandleListMyVehicles_ReturnsVehicles(t *testing.T) {
@@ -68,7 +69,7 @@ func TestHandleListMyVehicles_StoreError(t *testing.T) {
 func TestHandleListMyVehicles_BadSubject(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
 	claims := jwt.MapClaims{"sub": "not-a-number", "role": "driver"}
-	req = req.WithContext(context.WithValue(req.Context(), claimsKey, claims))
+	req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, claims))
 	rec := httptest.NewRecorder()
 
 	handleListMyVehicles(&stubDriverVehicleLister{})(rec, req)

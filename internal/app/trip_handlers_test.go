@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -65,7 +66,7 @@ func tripRawRequest(t *testing.T, handler http.HandlerFunc, userID string, body 
 	req := httptest.NewRequest("POST", "/", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	claims := jwt.MapClaims{"sub": userID}
-	ctx := context.WithValue(req.Context(), claimsKey, claims)
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, claims)
 	req = req.WithContext(ctx)
 	w := httptest.NewRecorder()
 	handler(w, req)
@@ -600,7 +601,7 @@ func TestScheduleSwapMidTrip_ReportsStillAccepted(t *testing.T) {
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	report := model.LocationReport{VehicleID: "bus-swap", TripID: "T1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()}
-	w = postLocationWithClaims(handlePostLocation(store, tracker, NewVehicleRateLimiter()), report, jwt.MapClaims{"sub": sub})
+	w = postLocationWithClaims(handlePostLocation(store, tracker, auth.NewVehicleRateLimiter()), report, jwt.MapClaims{"sub": sub})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	vehicles := tracker.ActiveVehicles()
 	require.Len(t, vehicles, 1)

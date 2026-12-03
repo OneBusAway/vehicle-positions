@@ -10,6 +10,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -136,14 +138,14 @@ func TestHandleMapConfig_NullWithoutAMapFile(t *testing.T) {
 // TestMapRoute_Wiring drives the production mux: the route takes a driver or
 // admin token, refuses a rider's, and serves the URL newMux was given.
 func TestMapRoute_Wiring(t *testing.T) {
-	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
-	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
-	riderToken, err := generateRiderJWT("rider-1", testSecret, time.Hour)
+	riderToken, err := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
 	require.NoError(t, err)
 	mapURL := testMapURL
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, &driverAppConfig{mapPMTilesURL: &mapURL}, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, &driverAppConfig{mapPMTilesURL: &mapURL}, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	tests := []struct {
 		name       string
@@ -176,9 +178,9 @@ func TestMapRoute_Wiring(t *testing.T) {
 // a server with no map file still serves the route, with a null URL, so a 404
 // can only mean a server older than the route.
 func TestMapRoute_RegisteredWithoutAMapFile(t *testing.T) {
-	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
-	mux := newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/map", nil)
 	req.Header.Set("Authorization", "Bearer "+driverToken)
@@ -194,12 +196,12 @@ func TestMapRoute_RegisteredWithoutAMapFile(t *testing.T) {
 func TestNewHandler_PassesTheMapURLOn(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	loginLimiter := NewLoginRateLimiter()
+	loginLimiter := auth.NewLoginRateLimiter()
 	t.Cleanup(loginLimiter.Stop)
-	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
+	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	mapURL := testMapURL
-	h, err := newHandler(&noopStore{}, tracker, nil, loginLimiter, loginLimiter, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(&noopStore{}, tracker, nil, loginLimiter, loginLimiter, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, &driverAppConfig{mapPMTilesURL: &mapURL}, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 

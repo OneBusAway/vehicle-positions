@@ -195,7 +195,7 @@ func TestLoginRejectsDeprecatedTokenOnly(t *testing.T) {
 }
 
 // The regression this fixes: reports must carry the session token, because
-// POST /api/v1/locations sits behind requireAuth and 401s without it.
+// POST /api/v1/locations sits behind auth.RequireAuth and 401s without it.
 func TestBearerTransportSetsAuthorizationHeader(t *testing.T) {
 	var gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

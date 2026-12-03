@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -67,7 +68,7 @@ func feedTrips(t *testing.T, tracker *tracking.Tracker) map[string]*gtfsrt.TripD
 func TestFeed_FrequencyRunCarriesStartTime(t *testing.T) {
 	ix := mixedFrequencyFixtureIndex(t)
 	tracker := trackingtest.NewPlacingTracker(t, ix)
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	dayStart, err := rider.ServiceDayStart("20260902", ix.Timezone())
 	require.NoError(t, err)

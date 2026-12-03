@@ -1,4 +1,4 @@
-package app
+package auth
 
 import (
 	"context"
@@ -99,13 +99,13 @@ func (s *stampedAPIKeys) claim(id int64) bool {
 	return true
 }
 
-// requireAPIKey is middleware that gates the GTFS-RT feed on a valid, active
+// RequireAPIKey is middleware that gates the GTFS-RT feed on a valid, active
 // API key sent in the X-API-Key header. trustProxy selects which address the
 // denial logs attribute a request to, matching the rest of the server. When
 // the key lookup fails, a key that validated within apiKeyGrace is still
 // served. Every request is checked against the database, but last_used_at is
 // written at most once per apiKeyStampInterval per key.
-func requireAPIKey(store store.APIKeyStore, trustProxy bool) func(http.Handler) http.Handler {
+func RequireAPIKey(store store.APIKeyStore, trustProxy bool) func(http.Handler) http.Handler {
 	return requireAPIKeyWith(store, trustProxy, newValidatedAPIKeys(apiKeyGrace), newStampedAPIKeys(apiKeyStampInterval))
 }
 

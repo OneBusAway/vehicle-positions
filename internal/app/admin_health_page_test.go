@@ -19,6 +19,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -241,9 +243,9 @@ func newHealthTestHandler(t *testing.T, health *feedhealth.FeedHealth) http.Hand
 	t.Helper()
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ll := NewLoginRateLimiter()
+	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(&noopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, testMetricsToken, nil, nil, nil,
 		alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, health)
 	require.NoError(t, err)
@@ -272,7 +274,7 @@ func TestHealthPage_ServedPageAgreesWithTheAPI(t *testing.T) {
 	assert.Contains(t, page, `<noscript><meta http-equiv="refresh" content="`+healthPageRefresh+`; url=/admin/health"></noscript>`)
 	assert.Contains(t, page, "<title>Feed health")
 
-	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil)
 	req.Header.Set("Authorization", "Bearer "+adminToken)

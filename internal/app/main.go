@@ -17,6 +17,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
@@ -32,7 +33,7 @@ import (
 // appStore is the combined store interface required by newMux and newHandler.
 // *Store implements all embedded interfaces.
 type appStore interface {
-	UserFetcher
+	auth.UserFetcher
 	store.UserLister
 	store.UserPager
 	store.UserGetter
@@ -90,36 +91,36 @@ type appStore interface {
 	store.AlertsRaisedLister
 	audit.AuditLogLister
 	audit.SignInRecorder
-	FailedSignInNoter
+	auth.FailedSignInNoter
 }
 
 // serverStore is what the server runs on: the database, with the failed
 // sign-ins noted for the recorder that writes them to it in the background.
 type serverStore struct {
 	*store.Store
-	FailedSignInNoter
+	auth.FailedSignInNoter
 }
 
 // newMux wires all application routes and returns the configured ServeMux.
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time, loginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
+func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
 	mux := http.NewServeMux()
 
-	authMiddleware := requireAuth(jwtSecret, store)
-	driverMiddleware := requireDriverAPI(jwtSecret, store)
-	reportMiddleware := requireDriverReports(jwtSecret, store)
-	adminMiddleware := requireAdmin(trustProxy)
+	authMiddleware := auth.RequireAuth(jwtSecret, store)
+	driverMiddleware := auth.RequireDriverAPI(jwtSecret, store)
+	reportMiddleware := auth.RequireDriverReports(jwtSecret, store)
+	adminMiddleware := auth.RequireAdmin(trustProxy)
 	if appConfig == nil {
 		appConfig = &driverAppConfig{}
 	}
 	riderEstimates, riderStatus := riderOrOff(riderSvc)
 
-	mux.Handle("POST /api/v1/auth/login", handleLogin(store, store, store, jwtSecret, ttls, loginLimiter, trustProxy))
-	mux.Handle("POST /api/v1/auth/refresh", handleRefreshToken(store, jwtSecret, ttls, refreshLimiter, trustProxy))
-	mux.Handle("POST /api/v1/auth/logout", authMiddleware(handleLogout(store, store, trustProxy)))
-	mux.Handle("POST /api/v1/auth/password", driverMiddleware(handleChangePassword(store, loginLimiter, trustProxy)))
+	mux.Handle("POST /api/v1/auth/login", auth.HandleLogin(store, store, store, jwtSecret, ttls, loginLimiter, trustProxy))
+	mux.Handle("POST /api/v1/auth/refresh", auth.HandleRefreshToken(store, jwtSecret, ttls, refreshLimiter, trustProxy))
+	mux.Handle("POST /api/v1/auth/logout", authMiddleware(auth.HandleLogout(store, store, trustProxy)))
+	mux.Handle("POST /api/v1/auth/password", driverMiddleware(auth.HandleChangePassword(store, loginLimiter, trustProxy)))
 	// Outermost, so a request the auth middleware refuses is counted too.
 	countReports := health.Count(feedhealth.HealthReports)
 	countFeed := health.Count(feedhealth.HealthFeed)
@@ -128,7 +129,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateL
 	if feedAuthEnabled {
 		// One middleware for both feeds, so a consumer polling both shares one
 		// key's grace window and last-used stamp.
-		apiKey := requireAPIKey(store, trustProxy)
+		apiKey := auth.RequireAPIKey(store, trustProxy)
 		mux.Handle("GET /gtfs-rt/vehicle-positions", countFeed(apiKey(positions)))
 		mux.Handle("GET /gtfs-rt/trip-updates", countFeed(apiKey(tripUpdates)))
 	} else {
@@ -164,7 +165,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateL
 	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(handlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
 	// Built here rather than passed in like the others: it lives as long as the mux, and nothing
 	// else needs to reach it.
-	historyLimiter := NewKeyedRateLimiter(historyUploadInterval, historyUploadBurst, false)
+	historyLimiter := auth.NewKeyedRateLimiter(historyUploadInterval, historyUploadBurst, false)
 	mux.Handle("POST /api/v1/locations/history", countReports(reportMiddleware(handlePostLocationHistory(store, historyLimiter))))
 	mux.Handle("POST /api/v1/trips/start", driverMiddleware(handleStartTrip(store, catalog, tracker)))
 	mux.Handle("POST /api/v1/trips/end", driverMiddleware(handleEndTrip(store, tracker)))
@@ -218,8 +219,8 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateL
 // optional server-rendered admin UI (mounted only when cfg.enabled), and
 // CSRF protection wrapping the whole thing. It is the single place routes
 // and cross-cutting middleware come together.
-func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *VehicleRateLimiter,
-	loginLimiter, adminLoginLimiter *LoginRateLimiter, refreshLimiter *RefreshRateLimiter, jwtSecret []byte, ttls tokenTTLs, startTime time.Time,
+func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter,
+	loginLimiter, adminLoginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time,
 	cfg adminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *riderService, catalog *gtfsCatalog, appConfig *driverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
 
 	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.trustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
@@ -326,11 +327,11 @@ func Main() {
 	// only leaves /metrics off: see metricsSettingFromEnv.
 	metricsToken := metricsSettingFromEnv()
 
-	ttls := tokenTTLs{
-		access:  config.EnvDurationOrDefault("ACCESS_TOKEN_TTL", defaultAccessTokenTTL),
-		refresh: config.EnvDurationOrDefault("REFRESH_TOKEN_TTL", defaultRefreshTokenTTL),
+	ttls := auth.TokenTTLs{
+		Access:  config.EnvDurationOrDefault("ACCESS_TOKEN_TTL", auth.DefaultAccessTokenTTL),
+		Refresh: config.EnvDurationOrDefault("REFRESH_TOKEN_TTL", auth.DefaultRefreshTokenTTL),
 	}
-	if err := validateTokenTTLs(ttls); err != nil {
+	if err := auth.ValidateTokenTTLs(ttls); err != nil {
 		slog.Error("invalid token lifetime configuration", "error", err)
 		os.Exit(1)
 	}
@@ -361,24 +362,24 @@ func Main() {
 
 	// Deferred after the store's Close, so it runs first: the failed sign-ins
 	// still to be written need the database.
-	failedSignIns := newFailedSignInRecorder(store, time.Now, time.Tick(failedSignInSweep))
+	failedSignIns := auth.NewFailedSignInRecorder(store, time.Now, time.Tick(auth.FailedSignInSweep))
 	defer failedSignIns.Stop()
 
 	tracker := tracking.NewTracker(maxAge)
 	defer tracker.Stop()
 
-	rateLimiter := NewVehicleRateLimiter()
+	rateLimiter := auth.NewVehicleRateLimiter()
 	defer rateLimiter.Stop()
 
-	loginLimiter := NewLoginRateLimiter()
+	loginLimiter := auth.NewLoginRateLimiter()
 	defer loginLimiter.Stop()
 
 	// The admin sign-in has its own budget: drivers starting a shift behind
 	// the dispatcher's address must not be able to use it up.
-	adminLoginLimiter := NewLoginRateLimiter()
+	adminLoginLimiter := auth.NewLoginRateLimiter()
 	defer adminLoginLimiter.Stop()
 
-	refreshLimiter := NewRefreshRateLimiter()
+	refreshLimiter := auth.NewRefreshRateLimiter()
 	defer refreshLimiter.Stop()
 
 	// Expired refresh tokens are unusable by every path that reads them, and an

@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -53,65 +54,19 @@ func fieldsJSON(t *testing.T, fields any) json.RawMessage {
 	return b
 }
 
-// actorRecorder is a handler that keeps the audit actor its request carried.
-type actorRecorder struct {
-	actor  audit.AuditActor
-	called bool
-}
-
-func (a *actorRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	a.called = true
-	a.actor, _ = r.Context().Value(audit.AuditActorKey).(audit.AuditActor)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// TestRequireAdmin_NamesTheAuditActor checks the JSON API's admin gate hands
-// the admin and their address to the handler behind it, which is how every
-// admin change made through the API is recorded against them.
-func TestRequireAdmin_NamesTheAuditActor(t *testing.T) {
-	token, err := generateJWT(&model.User{ID: 7, Email: "ops@example.org", Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
-	require.NoError(t, err)
-	next := &actorRecorder{}
-
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/vehicles/v1", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("X-Forwarded-For", "198.51.100.9")
-	w := httptest.NewRecorder()
-	requireAuth(testSecret, newFakeRevocations())(requireAdmin(true)(next)).ServeHTTP(w, req)
-
-	require.True(t, next.called)
-	assert.Equal(t, audit.AuditActor{UserID: 7, Email: "ops@example.org", IP: "198.51.100.9"}, next.actor)
-}
-
-// TestRequireAdmin_RefusesAnActorThatIsNoUser checks a request whose claims
-// name no user id is refused rather than recorded against no one. requireAuth
-// refuses such a token first, so this is a token that came some other way.
-func TestRequireAdmin_RefusesAnActorThatIsNoUser(t *testing.T) {
-	next := &actorRecorder{}
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/vehicles/v1", nil)
-	req = req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "ops", "role": model.RoleAdmin}))
-	w := httptest.NewRecorder()
-
-	requireAdmin(false)(next).ServeHTTP(w, req)
-
-	assert.False(t, next.called)
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
-	assert.JSONEq(t, `{"error":"unauthorized"}`, w.Body.String())
-}
-
 // TestRequireAdminPage_NamesTheAuditActor is the same check for the admin
 // pages' gate.
 func TestRequireAdminPage_NamesTheAuditActor(t *testing.T) {
-	next := &actorRecorder{}
+	next := &authtest.ActorRecorder{}
 	req := httptest.NewRequest(http.MethodPost, "/admin/vehicles", nil)
 	req.AddCookie(cookieFor(t, "admin"))
 	w := httptest.NewRecorder()
 
-	requireAdminPage(testSecret, newFakeRevocations(), false)(next).ServeHTTP(w, req)
+	requireAdminPage(authtest.TestSecret, authtest.NewFakeRevocations(), false)(next).ServeHTTP(w, req)
 
-	require.True(t, next.called)
+	require.True(t, next.Called)
 	// httptest's requests come from 192.0.2.1.
-	assert.Equal(t, audit.AuditActor{UserID: 9, Email: "admin@test.com", IP: "192.0.2.1"}, next.actor)
+	assert.Equal(t, audit.AuditActor{UserID: 9, Email: "admin@test.com", IP: "192.0.2.1"}, next.Actor)
 }
 
 func TestAuditDetails(t *testing.T) {
@@ -352,17 +307,17 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 	ctx := context.Background()
 	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
-	token, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, defaultAccessTokenTTL)
+	token, err := authtest.GenerateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
-	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
+	session, err := authtest.GenerateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.SessionLifetime)
 	require.NoError(t, err)
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ll := NewLoginRateLimiter()
+	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
@@ -378,7 +333,7 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/admin/vehicles", strings.NewReader("id=aud-page&label=From+the+page"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Forwarded-For", "198.51.100.22")
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
@@ -395,7 +350,7 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/admin/audit?actor="+storetest.IDText(admin.ID), nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -413,22 +368,22 @@ func TestAuditLog_AnAdminsNewEmail(t *testing.T) {
 	ctx := context.Background()
 	admin, err := store.CreateUser(ctx, "Ops", "aud-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
-	session, err := generateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, testSecret, sessionLifetime)
+	session, err := authtest.GenerateJWT(&model.User{ID: admin.ID, Email: admin.Email, Role: model.RoleAdmin}, authtest.TestSecret, auth.SessionLifetime)
 	require.NoError(t, err)
 
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	ll := NewLoginRateLimiter()
+	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, testSecret, testTTLs, time.Now(),
+	h, err := newHandler(serverStore{store, &noopStore{}}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	serve := func(method, path, form string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(form))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		return w

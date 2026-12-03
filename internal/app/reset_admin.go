@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -36,7 +37,7 @@ func resetAdmin(ctx context.Context, st resetAdminStore, email, password string)
 	if !validEmail(email) {
 		return fmt.Errorf("email %q is not valid", email)
 	}
-	if err := validatePassword(password); err != nil {
+	if err := auth.ValidatePassword(password); err != nil {
 		return err
 	}
 	user, err := st.GetUserByEmail(ctx, email)

@@ -18,6 +18,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -189,7 +191,7 @@ func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
 	agg := rider.NewAggregator(thresholds, ix.Timezone())
 	tracker := trackingtest.NewPlacingTracker(t, ix)
 	trusted := trustedSources{feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), tracker: tracker}
-	riderSvc := newRiderService(newFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, testSecret, defaultRiderJWTTTL, false)
+	riderSvc := newRiderService(newFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, authtest.TestSecret, defaultRiderJWTTTL, false)
 	t.Cleanup(riderSvc.Stop)
 
 	const rideID = "tu-ride"
@@ -206,7 +208,7 @@ func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Published, "the rider's trip must be in the positions feed: %+v", res.Summary)
 
-	mux := newMux(&noopStore{}, tracker, nil, testSecret, testTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&noopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	positions := fetchFeed(t, mux, "/gtfs-rt/vehicle-positions")
 	require.Len(t, positions.GetEntity(), 1)
 	require.Equal(t, "rider:T1:"+startDate, positions.GetEntity()[0].GetId())
@@ -305,7 +307,7 @@ func TestTripUpdates_ThroughThePostedReport(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tracker := trackingtest.NewPlacingTracker(t, ix)
-			rl := NewVehicleRateLimiter()
+			rl := auth.NewVehicleRateLimiter()
 			t.Cleanup(rl.Stop)
 			post := handlePostLocation(&mockStore{}, tracker, rl)
 			w := postLocationWithClaims(post, model.LocationReport{VehicleID: "bus-1", TripID: "TB", StartDate: tc.startDate,

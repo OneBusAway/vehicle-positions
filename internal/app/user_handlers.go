@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -159,7 +160,7 @@ func handleCreateUser(st store.UserCreator) http.HandlerFunc {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "password is required"})
 			return
 		}
-		if err := validatePassword(req.Password); err != nil {
+		if err := auth.ValidatePassword(req.Password); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -231,7 +232,7 @@ func handleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 			return
 		}
 		if req.Password != "" {
-			if err := validatePassword(req.Password); err != nil {
+			if err := auth.ValidatePassword(req.Password); err != nil {
 				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}

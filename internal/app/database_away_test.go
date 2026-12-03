@@ -11,6 +11,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -35,7 +37,7 @@ func newAwayStore(t *testing.T) *store.Store {
 // which both driver apps keep, at each place that asks it something. They drop
 // one answered 500.
 func TestReport_DatabaseAway(t *testing.T) {
-	token, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: model.RoleDriver}, testSecret, defaultAccessTokenTTL)
+	token, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: model.RoleDriver}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
@@ -43,7 +45,7 @@ func TestReport_DatabaseAway(t *testing.T) {
 	live := `{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":` + now + `}`
 	kept := `{"vehicle_id":"bus-1","points":[{"latitude":1,"longitude":2,"timestamp":` + now + `}]}`
 	serve := func(store reportStore, checker store.TokenChecker, body string) (int, string) {
-		limiter := NewVehicleRateLimiter()
+		limiter := auth.NewVehicleRateLimiter()
 		defer limiter.Stop()
 		handler := handlePostLocation(store, tracker, limiter)
 		if body == kept {
@@ -53,10 +55,10 @@ func TestReport_DatabaseAway(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
-		requireDriverReports(testSecret, checker)(handler).ServeHTTP(w, req)
+		auth.RequireDriverReports(authtest.TestSecret, checker)(handler).ServeHTTP(w, req)
 		return w.Code, decodeError(t, w)
 	}
-	away, checked := newAwayStore(t), newFakeRevocations()
+	away, checked := newAwayStore(t), authtest.NewFakeRevocations()
 
 	tests := []struct {
 		name    string
@@ -96,9 +98,9 @@ func TestServer_DatabaseAway(t *testing.T) {
 	away := newAwayStore(t)
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
-	limiter := NewVehicleRateLimiter()
+	limiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
-	mux := newMux(serverStore{away, &noopStore{}}, tracker, limiter, testSecret, testTTLs, time.Now(), nil, nil, false, false, "",
+	mux := newMux(serverStore{away, &noopStore{}}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "",
 		nil, testCatalog(t), nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	checked := map[int]int{}

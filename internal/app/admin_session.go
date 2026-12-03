@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -48,10 +49,10 @@ var flashMessages = map[string]flash{
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, trustProxy bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    token,
 		Path:     "/",
-		MaxAge:   int(sessionLifetime.Seconds()),
+		MaxAge:   int(auth.SessionLifetime.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   httpx.RequestIsSecure(r, trustProxy),
@@ -65,11 +66,11 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, trus
 // where the token is still live and the session must be kept. A missing
 // cookie, or one that no longer validates, has nothing to revoke.
 func revokeSessionCookie(r *http.Request, secret []byte, revoker store.TokenRevoker, trustProxy bool) error {
-	c, err := r.Cookie(sessionCookieName)
+	c, err := r.Cookie(auth.SessionCookieName)
 	if err != nil || c.Value == "" {
 		return nil
 	}
-	claims, err := parseSessionToken(c.Value, secret)
+	claims, err := auth.ParseSessionToken(c.Value, secret)
 	if err != nil {
 		slog.Debug("admin logout: session cookie no longer valid, nothing to revoke", "error", err)
 		return nil
@@ -92,7 +93,7 @@ func revokeSessionCookie(r *http.Request, secret []byte, revoker store.TokenRevo
 		slog.Warn("admin logout: sub claim is not a user ID", "sub", sub, "error", err)
 		return nil
 	}
-	// parseSessionToken requires exp, so a validated token always has one.
+	// auth.ParseSessionToken requires exp, so a validated token always has one.
 	expiresAt, err := claims.GetExpirationTime()
 	if err != nil || expiresAt == nil {
 		slog.Warn("admin logout: unreadable exp claim", "sub", sub, "error", err)
@@ -108,7 +109,7 @@ func revokeSessionCookie(r *http.Request, secret []byte, revoker store.TokenRevo
 
 func clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
@@ -118,23 +119,24 @@ func clearSessionCookie(w http.ResponseWriter) {
 }
 
 // adminClaimsFromCookie validates the session cookie's JWT via the shared
-// parseSessionToken path, rejects a revoked token via the shared checkRevoked
-// path, and additionally requires a role that may use the admin UI.
+// auth.ParseSessionToken path, rejects a revoked token via the shared
+// auth.CheckRevoked path, and additionally requires a role that may use the
+// admin UI.
 //
-// This is the browser half of the revocation enforcement in requireAuth: both
-// carry the same JWT, so a token revoked through POST /api/v1/auth/logout must
-// end the admin session too. A checker error is treated as "no session" —
-// fail closed, matching requireAuth.
+// This is the browser half of the revocation enforcement in auth.RequireAuth:
+// both carry the same JWT, so a token revoked through POST /api/v1/auth/logout
+// must end the admin session too. A checker error is treated as "no session" —
+// fail closed, matching auth.RequireAuth.
 func adminClaimsFromCookie(r *http.Request, secret []byte, checker store.TokenChecker) (jwt.MapClaims, bool) {
-	c, err := r.Cookie(sessionCookieName)
+	c, err := r.Cookie(auth.SessionCookieName)
 	if err != nil || c.Value == "" {
 		return nil, false
 	}
-	claims, err := parseSessionToken(c.Value, secret)
+	claims, err := auth.ParseSessionToken(c.Value, secret)
 	if err != nil {
 		return nil, false
 	}
-	revoked, err := checkRevoked(r.Context(), claims, checker)
+	revoked, err := auth.CheckRevoked(r.Context(), claims, checker)
 	if err != nil {
 		slog.Error("admin session: revocation check failed", "error", err, "path", r.URL.Path)
 		return nil, false
@@ -152,9 +154,9 @@ func adminClaimsFromCookie(r *http.Request, secret []byte, checker store.TokenCh
 // requireAdminPage guards HTML admin pages: unauthenticated or non-admin
 // visitors are redirected to the login page (303) rather than given JSON. A
 // viewer sees every page and is refused every form post, with the same rule
-// requireAdmin applies to the JSON API (model.AdminGateAllows); the refusal is a
-// bare 403, which errorPages turns into the page that says why.
-// Like requireAdmin, it names the admin as the actor of any change the
+// auth.RequireAdmin applies to the JSON API (model.AdminGateAllows); the
+// refusal is a bare 403, which errorPages turns into the page that says why.
+// Like auth.RequireAdmin, it names the admin as the actor of any change the
 // request makes, for the audit log.
 func requireAdminPage(secret []byte, checker store.TokenChecker, trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -170,9 +172,9 @@ func requireAdminPage(secret []byte, checker store.TokenChecker, trustProxy bool
 				http.Error(w, "a viewer account cannot change anything", http.StatusForbidden)
 				return
 			}
-			// checkRevoked has already refused a token whose subject is not
+			// auth.CheckRevoked has already refused a token whose subject is not
 			// a user id, so this cannot fail for a session it let through.
-			withActor, err := audit.WithAuditActor(r.WithContext(contextWithClaims(r.Context(), claims)), claims, trustProxy)
+			withActor, err := audit.WithAuditActor(r.WithContext(auth.ContextWithClaims(r.Context(), claims)), claims, trustProxy)
 			if err != nil {
 				slog.Warn("admin session: no actor for the audit log", "error", err, "path", r.URL.Path)
 				http.Redirect(w, r, loginURL(r), http.StatusSeeOther)

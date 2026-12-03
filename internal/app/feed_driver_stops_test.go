@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds/feedstest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -23,7 +24,7 @@ func TestPostLocation_DriverStopFieldsReachFeed(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	tracker := trackingtest.NewPlacingTracker(t, ix)
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	post := handlePostLocation(&mockStore{}, tracker, rl)
 

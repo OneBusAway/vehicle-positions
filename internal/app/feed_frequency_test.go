@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
@@ -43,7 +44,7 @@ func feedScheduleRelationships(t *testing.T, tracker *tracking.Tracker) map[stri
 func TestFeed_FrequencyBasedTripIsUnscheduled(t *testing.T) {
 	ix := ridertest.FrequencyFixtureIndex(t)
 	tracker := trackingtest.NewPlacingTracker(t, ix)
-	rl := NewVehicleRateLimiter()
+	rl := auth.NewVehicleRateLimiter()
 	t.Cleanup(rl.Stop)
 	post := handlePostLocation(&mockStore{}, tracker, rl)
 

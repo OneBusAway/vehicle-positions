@@ -161,7 +161,7 @@ func toAPIKey(row db.ApiKey) model.APIKey {
 // work factor exists to slow brute force against low-entropy secrets and
 // would only add latency to the feed, the hottest endpoint in the system.
 // Because lookup is by hash there is no secret-dependent comparison, so the
-// timing side-channel that handleLogin guards against does not arise here.
+// timing side-channel that auth.HandleLogin guards against does not arise here.
 func HashAPIKey(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])

@@ -13,126 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
-
-func TestHandleLogin_RecordsLastSeen(t *testing.T) {
-	t.Run("a successful sign-in", func(t *testing.T) {
-		store := loginTestUser()
-		w := postLogin(handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
-		require.Equal(t, http.StatusOK, w.Code)
-		assert.Equal(t, []int64{1}, store.seen)
-	})
-
-	for _, tc := range []struct {
-		name     string
-		store    func() *mockUserStore
-		password string
-	}{
-		{"a wrong password", loginTestUser, "nope"},
-		{"an unknown email", func() *mockUserStore { return &mockUserStore{err: store.ErrUserNotFound} }, "password"},
-		{"a deactivated user", func() *mockUserStore { s := loginTestUser(); s.user.Active = false; return s }, "password"},
-	} {
-		t.Run(tc.name+" is not recorded", func(t *testing.T) {
-			store := tc.store()
-			w := postLogin(handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", tc.password)
-			require.Equal(t, http.StatusUnauthorized, w.Code)
-			assert.Empty(t, store.seen)
-		})
-	}
-
-	t.Run("a rate-limited attempt is not recorded", func(t *testing.T) {
-		store := loginTestUser()
-		limiter := NewLoginRateLimiter()
-		defer limiter.Stop()
-		handler := handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, limiter, false)
-		for range loginEmailLimit {
-			require.Equal(t, http.StatusUnauthorized, postLogin(handler, "driver@test.com", "nope").Code)
-		}
-		require.Equal(t, http.StatusTooManyRequests, postLogin(handler, "driver@test.com", "password").Code)
-		assert.Empty(t, store.seen)
-	})
-
-	t.Run("a sign-in that fails to issue its refresh token is not recorded", func(t *testing.T) {
-		store := loginTestUser()
-		tokens := newFakeRefreshTokens()
-		tokens.createErr = errors.New("database is down")
-		w := postLogin(handleLogin(store, tokens, noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
-		require.Equal(t, http.StatusInternalServerError, w.Code)
-		assert.Empty(t, store.seen)
-	})
-}
-
-// TestHandleLogin_SignsInWhenLastSeenFails: the stamp is a record for the
-// Users page, so a failed write must not cost the driver their sign-in.
-func TestHandleLogin_SignsInWhenLastSeenFails(t *testing.T) {
-	store := loginTestUser()
-	store.seenErr = errors.New("database is down")
-
-	w := postLogin(handleLogin(store, newFakeRefreshTokens(), noFailedSignIns{}, testSecret, testTTLs, nil, false), "driver@test.com", "password")
-
-	require.Equal(t, http.StatusOK, w.Code)
-	resp := decodeTokens(t, w)
-	assert.NotEmpty(t, resp.AccessToken)
-	assert.NotEmpty(t, resp.RefreshToken)
-	assert.Equal(t, []int64{1}, store.seen, "the write was tried")
-}
-
-func TestHandleRefresh_RecordsLastSeen(t *testing.T) {
-	t.Run("a successful refresh, and not the same token spent again", func(t *testing.T) {
-		f, token := refreshStoreWithUser(t)
-		handler := handleRefreshToken(f, testSecret, testTTLs, nil, false)
-		require.Equal(t, http.StatusOK, postRefresh(handler, token).Code)
-		assert.Equal(t, []int64{42}, f.seen)
-
-		require.Equal(t, http.StatusUnauthorized, postRefresh(handler, token).Code)
-		assert.Equal(t, []int64{42}, f.seen)
-	})
-
-	t.Run("a deactivated user is not recorded", func(t *testing.T) {
-		f, token := refreshStoreWithUser(t)
-		f.user.Active = false
-		require.Equal(t, http.StatusUnauthorized, postRefresh(handleRefreshToken(f, testSecret, testTTLs, nil, false), token).Code)
-		assert.Empty(t, f.seen)
-	})
-
-	t.Run("an expired token is not recorded", func(t *testing.T) {
-		f := newFakeRefreshTokens()
-		f.user = &store.UserResponse{ID: 42, Email: "driver@test.com", Role: "driver", Active: true}
-		token := storeRefreshToken(t, f, 42, time.Now().Add(-time.Minute))
-		require.Equal(t, http.StatusUnauthorized, postRefresh(handleRefreshToken(f, testSecret, testTTLs, nil, false), token).Code)
-		assert.Empty(t, f.seen)
-	})
-
-	t.Run("a rate-limited attempt is not recorded", func(t *testing.T) {
-		f, token := refreshStoreWithUser(t)
-		limiter := NewRefreshRateLimiter()
-		defer limiter.Stop()
-		handler := handleRefreshToken(f, testSecret, testTTLs, limiter, false)
-		current := token
-		for range refreshIPLimit {
-			w := postRefresh(handler, current)
-			require.Equal(t, http.StatusOK, w.Code)
-			current = decodeTokens(t, w).RefreshToken
-		}
-		require.Len(t, f.seen, refreshIPLimit)
-
-		require.Equal(t, http.StatusTooManyRequests, postRefresh(handler, current).Code)
-		assert.Len(t, f.seen, refreshIPLimit)
-	})
-}
-
-func TestHandleRefresh_RefreshesWhenLastSeenFails(t *testing.T) {
-	f, token := refreshStoreWithUser(t)
-	f.seenErr = errors.New("database is down")
-
-	w := postRefresh(handleRefreshToken(f, testSecret, testTTLs, nil, false), token)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.NotEmpty(t, decodeTokens(t, w).RefreshToken)
-	assert.Equal(t, []int64{42}, f.seen, "the write was tried")
-}
 
 func TestAdminLogin_RecordsLastSeen(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), store.BcryptCost)
@@ -198,7 +82,7 @@ func TestAdminLogin_RecordsLastSeen(t *testing.T) {
 		w := post(admin.Email, "password123")
 		require.Equal(t, http.StatusSeeOther, w.Code)
 		require.NotEmpty(t, w.Result().Cookies())
-		assert.Equal(t, sessionCookieName, w.Result().Cookies()[0].Name)
+		assert.Equal(t, auth.SessionCookieName, w.Result().Cookies()[0].Name)
 		assert.Equal(t, []int64{admin.ID}, users.seen, "the write was tried")
 	})
 }

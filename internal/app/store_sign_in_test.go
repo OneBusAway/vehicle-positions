@@ -16,6 +16,8 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -70,9 +72,9 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 		use func(h http.Handler, credential string) int
 	}{
 		{"API", audit.AuditViaAPI, func(h http.Handler, password string) *httptest.ResponseRecorder {
-			return postLogin(h.ServeHTTP, "aud-ana@example.org", password)
+			return authtest.PostLogin(h.ServeHTTP, "aud-ana@example.org", password)
 		}, func(t *testing.T, w *httptest.ResponseRecorder) string {
-			var tokens LoginResponse
+			var tokens auth.LoginResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &tokens))
 			return tokens.AccessToken
 		}, http.StatusOK, "invalid email or password", func(h http.Handler, credential string) int {
@@ -91,14 +93,14 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			return w
 		}, func(_ *testing.T, w *httptest.ResponseRecorder) string {
 			for _, c := range w.Result().Cookies() {
-				if c.Name == sessionCookieName {
+				if c.Name == auth.SessionCookieName {
 					return c.Value
 				}
 			}
 			return ""
 		}, http.StatusSeeOther, "Invalid email or password.", func(h http.Handler, credential string) int {
 			req := httptest.NewRequest(http.MethodGet, "/admin/more", nil)
-			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: credential})
+			req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: credential})
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			return w.Code
@@ -111,9 +113,9 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			require.NoError(t, err)
 			noter := &notedSignIns{}
 			racing := &changingStore{serverStore: serverStore{st, noter}}
-			limiter := NewLoginRateLimiter()
+			limiter := auth.NewLoginRateLimiter()
 			t.Cleanup(limiter.Stop)
-			h, err := newHandler(racing, tracker, nil, limiter, limiter, nil, testSecret, testTTLs, time.Now(),
+			h, err := newHandler(racing, tracker, nil, limiter, limiter, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 				adminUIConfig{enabled: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 				alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 			require.NoError(t, err)
@@ -152,7 +154,7 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 func TestSignIn_TokenCountsAsIssuedAtTheSignIn(t *testing.T) {
 	at := time.Now().Add(-3 * time.Minute).Truncate(time.Microsecond)
 	issuedAt := func(t *testing.T, token string) time.Time {
-		claims, err := parseSessionToken(token, testSecret)
+		claims, err := auth.ParseSessionToken(token, authtest.TestSecret)
 		require.NoError(t, err)
 		micros, ok := claims["iat_us"].(float64)
 		require.True(t, ok, "the token says when it was issued, to the microsecond")
@@ -160,13 +162,13 @@ func TestSignIn_TokenCountsAsIssuedAtTheSignIn(t *testing.T) {
 	}
 
 	t.Run("API", func(t *testing.T) {
-		user, tokens := sessionAccount(t, model.RoleAdmin), newFakeRefreshTokens()
-		tokens.signedInAt = at
-		w := postLogin(handleLogin(&mockUserStore{user: user}, tokens, &noopStore{}, testSecret, testTTLs, nil, false), user.Email, sessionPassword)
+		user, tokens := sessionAccount(t, model.RoleAdmin), authtest.NewFakeRefreshTokens()
+		tokens.SignedInAt = at
+		w := authtest.PostLogin(auth.HandleLogin(&authtest.MockUserStore{User: user}, tokens, &noopStore{}, authtest.TestSecret, authtest.TestTTLs, nil, false), user.Email, sessionPassword)
 		require.Equal(t, http.StatusOK, w.Code)
-		issued := issuedAt(t, decodeTokens(t, w).AccessToken)
+		issued := issuedAt(t, authtest.DecodeTokens(t, w).AccessToken)
 		assert.True(t, at.Equal(issued), "%s, not %s", at, issued)
-		assert.Equal(t, []*model.User{user}, tokens.checked)
+		assert.Equal(t, []*model.User{user}, tokens.Checked)
 	})
 
 	t.Run("admin", func(t *testing.T) {
@@ -190,13 +192,13 @@ func TestSignIn_AccountChangedMeanwhile(t *testing.T) {
 	for _, role := range []string{model.RoleAdmin, model.RoleViewer, model.RoleDriver} {
 		user := sessionAccount(t, role)
 		t.Run("API: "+role, func(t *testing.T) {
-			tokens, noter, users := newFakeRefreshTokens(), &notedSignIns{}, &mockUserStore{user: user}
-			tokens.createErr = store.ErrAccountChangedMeanwhile
-			w := postLogin(handleLogin(users, tokens, noter, testSecret, testTTLs, nil, false), user.Email, sessionPassword)
+			tokens, noter, users := authtest.NewFakeRefreshTokens(), &notedSignIns{}, &authtest.MockUserStore{User: user}
+			tokens.CreateErr = store.ErrAccountChangedMeanwhile
+			w := authtest.PostLogin(auth.HandleLogin(users, tokens, noter, authtest.TestSecret, authtest.TestTTLs, nil, false), user.Email, sessionPassword)
 			assert.Equal(t, http.StatusUnauthorized, w.Code)
 			assert.JSONEq(t, `{"error":"invalid email or password"}`, w.Body.String())
 			assert.Equal(t, []store.FailedSignIn{{UserID: 9, IP: "192.0.2.1", Via: audit.AuditViaAPI}}, noter.noted)
-			assert.Empty(t, users.seen, "not a sign-in")
+			assert.Empty(t, users.Seen, "not a sign-in")
 		})
 		if role == model.RoleDriver {
 			continue // refused before it is signed in

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
@@ -33,7 +34,7 @@ func bootstrapAdmin(ctx context.Context, st adminBootstrapStore, email, password
 	if !validEmail(email) {
 		return fmt.Errorf("bootstrap admin: email %q is not valid", email)
 	}
-	if err := validatePassword(password); err != nil {
+	if err := auth.ValidatePassword(password); err != nil {
 		return fmt.Errorf("bootstrap admin: %w", err)
 	}
 	if _, err := st.CreateUser(ctx, "Administrator", email, password, model.RoleAdmin); err != nil {

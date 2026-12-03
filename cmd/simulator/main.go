@@ -42,8 +42,9 @@ type stats struct {
 	totalMS   atomic.Int64
 }
 
-// perDriverReportInterval mirrors rateInterval in ratelimit.go: the server
-// allows one location report per driver per this long, keyed on the JWT sub.
+// perDriverReportInterval mirrors rateInterval in internal/auth/ratelimit.go:
+// the server allows one location report per driver per this long, keyed on the
+// JWT sub.
 const perDriverReportInterval = 5 * time.Second
 
 // provisionStagger spaces the driver logins out and provisionBackoff is how
@@ -239,7 +240,7 @@ func main() {
 }
 
 // bearerTransport attaches the session token to every simulator request.
-// Reports go to POST /api/v1/locations, which sits behind requireAuth, so an
+// Reports go to POST /api/v1/locations, which sits behind auth.RequireAuth, so an
 // unauthenticated run fails with 401 on every single report.
 type bearerTransport struct {
 	token string

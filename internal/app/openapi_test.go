@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -283,8 +284,8 @@ func (s *openAPISpec) mappings() map[string]map[string]any {
 
 // registeredRoute is one mux registration found in the server's Go source,
 // together with the middleware wrapping its handler. auth is set for both
-// staff doors, requireAuth and requireDriverAPI, and driverAPI for the second,
-// which requireDriverReports is too.
+// staff doors, auth.RequireAuth and auth.RequireDriverAPI, and driverAPI for
+// the second, which auth.RequireDriverReports is too.
 type registeredRoute struct {
 	method, path string
 	source       string
@@ -376,16 +377,16 @@ func extractRegisteredRoutes(t *testing.T) []registeredRoute {
 			method, path, ok := strings.Cut(pattern, " ")
 			require.Truef(t, ok, "%s: route pattern %q has no HTTP method prefix", source, pattern)
 
-			driverAPI := wrappedBy(call.Args[1], scope, "requireDriverAPI") || wrappedBy(call.Args[1], scope, "requireDriverReports")
+			driverAPI := wrappedBy(call.Args[1], scope, "RequireDriverAPI") || wrappedBy(call.Args[1], scope, "RequireDriverReports")
 			routes = append(routes, registeredRoute{
 				method:    method,
 				path:      path,
 				source:    source,
-				auth:      driverAPI || wrappedBy(call.Args[1], scope, "requireAuth"),
+				auth:      driverAPI || wrappedBy(call.Args[1], scope, "RequireAuth"),
 				driverAPI: driverAPI,
-				admin:     wrappedBy(call.Args[1], scope, "requireAdmin"),
-				rider:     wrappedBy(call.Args[1], scope, "requireRider"),
-				apiKey:    wrappedBy(call.Args[1], scope, "requireAPIKey"),
+				admin:     wrappedBy(call.Args[1], scope, "RequireAdmin"),
+				rider:     wrappedBy(call.Args[1], scope, "RequireRider"),
+				apiKey:    wrappedBy(call.Args[1], scope, "RequireAPIKey"),
 			})
 			return true
 		})
@@ -418,7 +419,7 @@ func apiRoutes(t *testing.T) []registeredRoute {
 	all := extractRegisteredRoutes(t)
 
 	// A route can be registered more than once behind different middleware —
-	// newMux mounts the feed with requireAPIKey or bare depending on
+	// newMux mounts the feed with auth.RequireAPIKey or bare depending on
 	// FEED_AUTH_ENABLED. Merge those into one route that carries every
 	// middleware any branch applies, so the spec is held to the guarded form.
 	merged := make(map[string]registeredRoute, len(all))
@@ -470,7 +471,21 @@ func stringLiteral(expr ast.Expr) (string, bool) {
 // route is classified by which of these produced the wrapper around its
 // handler, not by what the local variable happens to be called.
 var middlewareConstructors = map[string]struct{}{
-	"requireAuth": {}, "requireDriverAPI": {}, "requireDriverReports": {}, "requireAdmin": {}, "requireRider": {}, "requireAPIKey": {},
+	"RequireAuth": {}, "RequireDriverAPI": {}, "RequireDriverReports": {}, "RequireAdmin": {}, "RequireRider": {}, "RequireAPIKey": {},
+}
+
+// middlewareConstructor is which of middlewareConstructors a call is to, as
+// the server writes it: auth.RequireAuth(...) and the rest.
+func middlewareConstructor(call *ast.CallExpr) (string, bool) {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return "", false
+	}
+	if pkg, ok := selector.X.(*ast.Ident); !ok || pkg.Name != "auth" {
+		return "", false
+	}
+	_, isMiddleware := middlewareConstructors[selector.Sel.Name]
+	return selector.Sel.Name, isMiddleware
 }
 
 // middlewareScope maps the identifiers naming an auth middleware inside one
@@ -481,10 +496,10 @@ type middlewareScope map[string]string
 // identifiers hold an auth middleware.
 //
 // An identifier acquires one two ways. By assignment — `authMiddleware :=
-// requireAuth(jwtSecret)` in newMux, `auth := requireRider(s.jwtSecret)` in
-// registerRiderRoutes. Or by parameter: newMux calls
-// `registerGTFSRoutes(mux, authMiddleware, catalog)`, and the callee knows that
-// same middleware as `auth`.
+// auth.RequireAuth(jwtSecret)` in newMux, `riderAuth :=
+// auth.RequireRider(s.jwtSecret)` in registerRiderRoutes. Or by parameter:
+// newMux calls `registerGTFSRoutes(mux, authMiddleware, catalog)`, and the
+// callee knows that same middleware as `auth`.
 //
 // Following both matters because the alternative is silently wrong in the
 // dangerous direction: an unresolved identifier looks like no middleware at
@@ -565,13 +580,7 @@ func resolveMiddleware(files []*ast.File) map[*ast.FuncDecl]middlewareScope {
 func constructorOf(expr ast.Expr, scope middlewareScope) (string, bool) {
 	switch value := expr.(type) {
 	case *ast.CallExpr:
-		name, ok := value.Fun.(*ast.Ident)
-		if !ok {
-			return "", false
-		}
-		if _, isMiddleware := middlewareConstructors[name.Name]; isMiddleware {
-			return name.Name, true
-		}
+		return middlewareConstructor(value)
 	case *ast.Ident:
 		if constructor, ok := scope[value.Name]; ok {
 			return constructor, true
@@ -613,11 +622,11 @@ func wrappedBy(handler ast.Expr, scope middlewareScope, constructor string) bool
 		if !ok {
 			return true
 		}
-		name, ok := call.Fun.(*ast.Ident)
-		if !ok {
-			return true
+		if direct, ok := middlewareConstructor(call); ok && direct == constructor {
+			wrapped = true
+			return false
 		}
-		if name.Name == constructor || scope[name.Name] == constructor {
+		if name, ok := call.Fun.(*ast.Ident); ok && scope[name.Name] == constructor {
 			wrapped = true
 			return false
 		}
@@ -694,7 +703,8 @@ func TestOpenAPI_NoExtraRoutes(t *testing.T) {
 
 // TestOpenAPI_AuthRequirementsMatchCode ties each operation's security block to
 // the middleware actually wrapping its handler, so moving a route behind
-// requireAuth — or out from behind it — without touching the spec fails here.
+// auth.RequireAuth — or out from behind it — without touching the spec fails
+// here.
 func TestOpenAPI_AuthRequirementsMatchCode(t *testing.T) {
 	t.Parallel()
 	spec := loadOpenAPISpec(t)
@@ -709,52 +719,53 @@ func TestOpenAPI_AuthRequirementsMatchCode(t *testing.T) {
 
 		switch {
 		case route.apiKey:
-			// The feed is mounted behind requireAPIKey only when
+			// The feed is mounted behind auth.RequireAPIKey only when
 			// FEED_AUTH_ENABLED is set, so the spec documents the guarded
 			// form and says when it applies.
 			assert.Truef(t, overridden && declaresScheme(security, "apiKey"),
-				"%s wraps %s in requireAPIKey, so the spec must declare `security: [{apiKey: []}]`",
+				"%s wraps %s in auth.RequireAPIKey, so the spec must declare `security: [{apiKey: []}]`",
 				route.source, route)
 			assert.Containsf(t, operation["responses"], "401",
-				"%s wraps %s in requireAPIKey, so the spec must document a 401 response", route.source, route)
+				"%s wraps %s in auth.RequireAPIKey, so the spec must document a 401 response", route.source, route)
 			assert.Containsf(t, operation["responses"], "500",
-				"%s wraps %s in requireAPIKey, which fails with 500 when the key lookup does, so the spec must document a 500 response",
+				"%s wraps %s in auth.RequireAPIKey, which fails with 500 when the key lookup does, so the spec must document a 500 response",
 				route.source, route)
 
 		case route.rider:
-			// The rider API carries its own token: requireRider accepts a JWT
-			// with the rider role, not the driver/admin one the global scheme
-			// describes, so these operations must name riderAuth explicitly.
+			// The rider API carries its own token: auth.RequireRider accepts a
+			// JWT with the rider role, not the driver/admin one the global
+			// scheme describes, so these operations must name riderAuth
+			// explicitly.
 			assert.Truef(t, overridden && declaresScheme(security, "riderAuth"),
-				"%s wraps %s in requireRider, so the spec must declare `security: [{riderAuth: []}]`",
+				"%s wraps %s in auth.RequireRider, so the spec must declare `security: [{riderAuth: []}]`",
 				route.source, route)
 			assert.Containsf(t, operation["responses"], "401",
-				"%s wraps %s in requireRider, so the spec must document a 401 response", route.source, route)
+				"%s wraps %s in auth.RequireRider, so the spec must document a 401 response", route.source, route)
 			assert.Containsf(t, operation["responses"], "403",
-				"%s wraps %s in requireRider, which rejects a non-rider role, so the spec must document a 403 response",
+				"%s wraps %s in auth.RequireRider, which rejects a non-rider role, so the spec must document a 403 response",
 				route.source, route)
 			assert.Containsf(t, operation["responses"], "500",
-				"%s wraps %s in requireRider, which fails with 500 when the revocation lookup does, so the spec must document a 500 response",
+				"%s wraps %s in auth.RequireRider, which fails with 500 when the revocation lookup does, so the spec must document a 500 response",
 				route.source, route)
 
 		case route.auth:
 			assert.Falsef(t, overridden,
-				"%s wraps %s in requireAuth, so the spec must inherit the global bearerAuth requirement rather than override security",
+				"%s wraps %s in auth.RequireAuth, so the spec must inherit the global bearerAuth requirement rather than override security",
 				route.source, route)
 			assert.Containsf(t, operation["responses"], "401",
-				"%s wraps %s in requireAuth, so the spec must document a 401 response", route.source, route)
-			// requireAuth admits only the staff roles, so a valid token with
+				"%s wraps %s in auth.RequireAuth, so the spec must document a 401 response", route.source, route)
+			// auth.RequireAuth admits only the staff roles, so a valid token with
 			// any other role — a rider token, handed out anonymously — is a
-			// 403 rather than a 401. requireDriverAPI refuses a viewer's the
+			// 403 rather than a 401. auth.RequireDriverAPI refuses a viewer's the
 			// same way.
 			assert.Containsf(t, operation["responses"], "403",
-				"%s wraps %s in requireAuth, which rejects a non-staff role, so the spec must document a 403 response",
+				"%s wraps %s in auth.RequireAuth, which rejects a non-staff role, so the spec must document a 403 response",
 				route.source, route)
 			// Since #98 the token is checked against the revocation list, and a
 			// failed lookup is a 500 — failing closed rather than letting a
 			// possibly-revoked token through.
 			assert.Containsf(t, operation["responses"], "500",
-				"%s wraps %s in requireAuth, which fails with 500 when the revocation lookup does, so the spec must document a 500 response",
+				"%s wraps %s in auth.RequireAuth, which fails with 500 when the revocation lookup does, so the spec must document a 500 response",
 				route.source, route)
 
 		default:
@@ -766,7 +777,7 @@ func TestOpenAPI_AuthRequirementsMatchCode(t *testing.T) {
 }
 
 // TestOpenAPI_AdminRoutesDocumentForbidden asserts that every route behind
-// requireAdmin documents the 403 it can return. This is the check that would
+// auth.RequireAdmin documents the 403 it can return. This is the check that would
 // have caught the spec's stale "the admin-role check is missing from the
 // handler" notes: the moment adminMiddleware was applied to the user routes,
 // the spec owed a 403.
@@ -840,8 +851,8 @@ func TestOpenAPI_ConstraintsMatchCode(t *testing.T) {
 		{riderLimit, "maximum", maxRiderRideListLimit, "maxRiderRideListLimit"},
 		{riderLimit, "default", defaultRiderRideListLimit, "defaultRiderRideListLimit"},
 		{riderBatch, "maxItems", riderMaxBatchSize, "riderMaxBatchSize"},
-		{password, "minLength", minPasswordLength, "minPasswordLength"},
-		{expiresIn, "example", int(defaultAccessTokenTTL.Seconds()), "defaultAccessTokenTTL"},
+		{password, "minLength", auth.MinPasswordLength, "minPasswordLength"},
+		{expiresIn, "example", int(auth.DefaultAccessTokenTTL.Seconds()), "defaultAccessTokenTTL"},
 	}
 
 	for _, constraint := range constraints {
@@ -1002,6 +1013,7 @@ func structJSONFields(t *testing.T) map[string][]structJSONField {
 	files = append(files, packageFiles(t, "../reporting")...)
 	files = append(files, packageFiles(t, "../alerting")...)
 	files = append(files, packageFiles(t, "../store")...)
+	files = append(files, packageFiles(t, "../auth")...)
 	for _, parsed := range files {
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			spec, ok := node.(*ast.TypeSpec)

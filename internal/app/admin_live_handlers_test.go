@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -648,11 +649,11 @@ func feedVehicleIDs(tracker *tracking.Tracker) []string {
 }
 
 // adminEndTripRequest builds the request as it reaches the handler: the path
-// value set by the mux and admin claims set by requireAuth.
+// value set by the mux and admin claims set by auth.RequireAuth.
 func adminEndTripRequest(id string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/trips/"+id+"/end", nil)
 	req.SetPathValue("id", id)
-	return req.WithContext(contextWithClaims(req.Context(), jwt.MapClaims{"sub": "2", "role": model.RoleAdmin}))
+	return req.WithContext(auth.ContextWithClaims(req.Context(), jwt.MapClaims{"sub": "2", "role": model.RoleAdmin}))
 }
 
 // TestHandleAdminEndTrip_EndsTrip verifies the ended trip is returned and the

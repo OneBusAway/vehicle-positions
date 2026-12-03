@@ -17,6 +17,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -85,9 +86,9 @@ type apiKeyPageStore interface {
 type adminUI struct {
 	tmpl           *embeddedTemplates
 	static         *staticAssets
-	users          UserFetcher
+	users          auth.UserFetcher
 	signIns        audit.SignInRecorder
-	failedSignIns  FailedSignInNoter
+	failedSignIns  auth.FailedSignInNoter
 	tracker        *tracking.Tracker
 	alerts         *alerting.AlertWatcher
 	clearedAlerts  alerting.ClearedAlertLister
@@ -116,7 +117,7 @@ type adminUI struct {
 	tokenChecker   store.TokenChecker
 	tokenRevoker   store.TokenRevoker
 	jwtSecret      []byte
-	loginLimiter   *LoginRateLimiter
+	loginLimiter   *auth.LoginRateLimiter
 	cfg            adminUIConfig
 	// mapFile is the agency's map file, which the two map pages draw when
 	// there is one.
@@ -128,7 +129,7 @@ type adminUI struct {
 // it with context and exit cleanly. store supplies the user, stats, active
 // trips, and vehicle dependencies (it implements appStore, a superset of all
 // of them).
-func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
+func newAdminUI(store appStore, tracker *tracking.Tracker, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, jwtSecret []byte, limiter *auth.LoginRateLimiter, cfg adminUIConfig) (*adminUI, error) {
 	static, err := embeddedStatic()
 	if err != nil {
 		return nil, err
@@ -274,10 +275,11 @@ func (ui *adminUI) loginPage(w http.ResponseWriter, r *http.Request) {
 // loginSubmit authenticates the form POST. Failure responses are
 // intentionally identical (401 "Invalid email or password.") for a wrong
 // password, an unknown email, and a deactivated user, and the bcrypt compare
-// against dummyHash on unknown email keeps the timing side-channel closed —
-// this mirrors the JSON login handler in auth.go exactly, including checking
-// Active only after the password compare succeeds. A failure is noted for the
-// audit log without waiting for its row, to keep it closed too.
+// against auth.DummyHash on unknown email keeps the timing side-channel
+// closed — this mirrors the JSON login handler in internal/auth exactly,
+// including checking Active only after the password compare succeeds. A
+// failure is noted for the audit log without waiting for its row, to keep it
+// closed too.
 func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		ui.renderLogin(w, http.StatusBadRequest, "Invalid form submission.", "", "")
@@ -297,7 +299,7 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	user, err := ui.users.GetUserByEmail(r.Context(), email)
 	if err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
-			_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+			_ = bcrypt.CompareHashAndPassword(auth.DummyHash, []byte(password))
 			ui.renderLogin(w, http.StatusUnauthorized, "Invalid email or password.", email, next)
 			return
 		}
@@ -318,7 +320,7 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Successful authentication: legitimate logins aren't counted toward the
-	// brute-force budget (mirrors handleLogin in auth.go).
+	// brute-force budget (mirrors auth.HandleLogin).
 	ui.loginLimiter.RecordSuccess(httpx.ClientIP(r, ui.cfg.trustProxy), email)
 	if !model.AdminUIRole(user.Role) {
 		ui.renderLogin(w, http.StatusForbidden, "Admin access required.", email, next)
@@ -337,14 +339,14 @@ func (ui *adminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		ui.renderLogin(w, http.StatusInternalServerError, "Something went wrong. Try again.", email, next)
 		return
 	}
-	token, err := generateJWTIssuedAt(user, ui.jwtSecret, sessionLifetime, signedInAt)
+	token, err := auth.GenerateJWTIssuedAt(user, ui.jwtSecret, auth.SessionLifetime, signedInAt)
 	if err != nil {
 		slog.Error("admin login: token generation failed", "error", err)
 		ui.renderLogin(w, http.StatusInternalServerError, "Something went wrong. Try again.", email, next)
 		return
 	}
 	setSessionCookie(w, r, token, ui.cfg.trustProxy)
-	recordLastSeen(r.Context(), ui.users, user.ID, "admin login")
+	auth.RecordLastSeen(r.Context(), ui.users, user.ID, "admin login")
 	if next == "" {
 		next = ui.home(r.Context())
 	}
@@ -1089,7 +1091,7 @@ func (ui *adminUI) renderUserForm(w http.ResponseWriter, r *http.Request, status
 		"Title":             title,
 		"Page":              "users",
 		"Form":              data,
-		"MinPasswordLength": minPasswordLength,
+		"MinPasswordLength": auth.MinPasswordLength,
 	})
 }
 
@@ -1126,7 +1128,7 @@ func (ui *adminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email is not valid", ErrorField: "email"})
 		return
 	}
-	if err := validatePassword(password); err != nil {
+	if err := auth.ValidatePassword(password); err != nil {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "password"})
 		return
 	}
@@ -1277,7 +1279,7 @@ func (ui *adminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if password != "" {
-		if err := validatePassword(password); err != nil {
+		if err := auth.ValidatePassword(password); err != nil {
 			ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "password", err.Error())
 			return
 		}

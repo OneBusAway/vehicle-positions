@@ -16,6 +16,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -25,7 +27,7 @@ import (
 // listMyTrips asks handler for the trips of the account sub names.
 func listMyTrips(handler http.HandlerFunc, sub, query string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/trips"+query, nil)
-	req = req.WithContext(context.WithValue(req.Context(), claimsKey, jwt.MapClaims{"sub": sub, "role": model.RoleDriver}))
+	req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": sub, "role": model.RoleDriver}))
 	w := httptest.NewRecorder()
 	handler(w, req)
 	return w
@@ -140,12 +142,12 @@ func TestHandleListMyTrips_Refuses(t *testing.T) {
 // the driver API, is refused.
 func TestDriverTripsRoute_Wiring(t *testing.T) {
 	token := func(role string) string {
-		signed, err := generateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: role}, testSecret, defaultAccessTokenTTL)
+		signed, err := authtest.GenerateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: role}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 		require.NoError(t, err)
 		return "Bearer " + signed
 	}
 	store := &ownTripsStore{}
-	mux := newMux(store, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	tests := []struct {
 		name string
 		auth string

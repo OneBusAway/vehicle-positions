@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -98,8 +99,8 @@ type riderService struct {
 	index        func() *rider.Index // current index (Refresher.Current in production)
 	trusted      trustedLookup
 	regLimiter   registrationLimiter
-	batchLimiter *VehicleRateLimiter
-	rideLimiter  *VehicleRateLimiter
+	batchLimiter *auth.VehicleRateLimiter
+	rideLimiter  *auth.VehicleRateLimiter
 	jwtSecret    []byte
 	jwtTTL       time.Duration
 	trustProxy   bool
@@ -118,9 +119,9 @@ func newRiderService(store riderStore, agg *rider.Aggregator, index func() *ride
 		agg:          agg,
 		index:        index,
 		trusted:      trusted,
-		regLimiter:   NewRegistrationRateLimiter(),
-		batchLimiter: NewKeyedRateLimiter(riderBatchInterval, riderBatchBurst, true),
-		rideLimiter:  NewKeyedRateLimiter(riderRideInterval, riderRideBurst, true),
+		regLimiter:   auth.NewRegistrationRateLimiter(),
+		batchLimiter: auth.NewKeyedRateLimiter(riderBatchInterval, riderBatchBurst, true),
+		rideLimiter:  auth.NewKeyedRateLimiter(riderRideInterval, riderRideBurst, true),
 		jwtSecret:    jwtSecret,
 		jwtTTL:       jwtTTL,
 		trustProxy:   trustProxy,
@@ -298,7 +299,7 @@ func (s *riderService) handleRegister() http.HandlerFunc {
 			return
 		}
 
-		token, err := generateRiderJWT(rd.ID, s.jwtSecret, s.jwtTTL)
+		token, err := auth.GenerateRiderJWT(rd.ID, s.jwtSecret, s.jwtTTL)
 		if err != nil {
 			slog.Error("failed to sign rider token", "rider_id", rd.ID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -345,7 +346,7 @@ func (req *riderRegisterRequest) validate() (string, bool) {
 // the same rider had open.
 func (s *riderService) handleStartRide() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		riderID, ok := riderIDFromContext(r.Context())
+		riderID, ok := auth.RiderIDFromContext(r.Context())
 		if !ok {
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
@@ -532,7 +533,7 @@ func (s *riderService) resolveRide(w http.ResponseWriter, rideID, riderID string
 // handleEndRide closes a ride at the client's request.
 func (s *riderService) handleEndRide() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		riderID, ok := riderIDFromContext(r.Context())
+		riderID, ok := auth.RiderIDFromContext(r.Context())
 		if !ok {
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
@@ -590,7 +591,7 @@ func (s *riderService) handleEndRide() http.HandlerFunc {
 // client cannot tell it is being shadowed and stop reporting.
 func (s *riderService) handlePositions() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		riderID, ok := riderIDFromContext(r.Context())
+		riderID, ok := auth.RiderIDFromContext(r.Context())
 		if !ok {
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
 			return
@@ -1008,10 +1009,10 @@ func tooLong(v string) bool { return utf8.RuneCountInString(v) > riderMaxFieldLe
 // registerRiderRoutes mounts the rider API. Registration is the only route
 // open to an unauthenticated caller.
 func registerRiderRoutes(mux *http.ServeMux, s *riderService, checker store.TokenChecker) {
-	auth := requireRider(s.jwtSecret, checker)
+	riderAuth := auth.RequireRider(s.jwtSecret, checker)
 	mux.Handle("POST /api/v1/rider/register", s.handleRegister())
-	mux.Handle("POST /api/v1/rider/rides", auth(s.handleStartRide()))
-	mux.Handle("POST /api/v1/rider/rides/{id}/positions", auth(s.handlePositions()))
-	mux.Handle("POST /api/v1/rider/rides/{id}/end", auth(s.handleEndRide()))
-	mux.Handle("GET /api/v1/rider/trips/{trip_id}/status", auth(s.handleTripStatus()))
+	mux.Handle("POST /api/v1/rider/rides", riderAuth(s.handleStartRide()))
+	mux.Handle("POST /api/v1/rider/rides/{id}/positions", riderAuth(s.handlePositions()))
+	mux.Handle("POST /api/v1/rider/rides/{id}/end", riderAuth(s.handleEndRide()))
+	mux.Handle("GET /api/v1/rider/trips/{trip_id}/status", riderAuth(s.handleTripStatus()))
 }

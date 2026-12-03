@@ -1,4 +1,4 @@
-package app
+package auth
 
 import (
 	"context"
@@ -65,7 +65,7 @@ type RefreshStore interface {
 	UserSeenRecorder
 }
 
-// handleRefreshToken exchanges a valid refresh token for a new access token
+// HandleRefreshToken exchanges a valid refresh token for a new access token
 // and a new refresh token.
 //
 // The route is unauthenticated by necessity — the access token is expired by
@@ -79,7 +79,7 @@ type RefreshStore interface {
 // legitimate client refreshes. Presenting a token that is already spent
 // revokes every refresh token its user holds, because the server cannot tell
 // a client retrying a lost response from a thief replaying a stolen token.
-func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter *RefreshRateLimiter, trustProxy bool) http.HandlerFunc {
+func HandleRefreshToken(st RefreshStore, secret []byte, ttls TokenTTLs, limiter *RefreshRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || !strings.EqualFold(mediaType, "application/json") {
@@ -176,7 +176,7 @@ func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter 
 		}
 
 		// A deactivated account must not be able to renew its way past
-		// deactivation; handleLogin refuses the same user.
+		// deactivation; HandleLogin refuses the same user.
 		if !user.Active {
 			slog.Warn("refresh: token belongs to a deactivated user", "sub", stored.UserID)
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": invalidRefreshTokenMessage})
@@ -191,7 +191,7 @@ func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter 
 		}
 
 		rotatedAt, rotated, err := st.RotateRefreshToken(r.Context(), stored.ID, store.HashRefreshToken(newRefresh),
-			stored.UserID, time.Now().Add(ttls.refresh))
+			stored.UserID, time.Now().Add(ttls.Refresh))
 		if err != nil {
 			slog.Error("refresh: rotation failed", "sub", stored.UserID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -217,7 +217,7 @@ func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter 
 			return
 		}
 
-		accessToken, err := generateJWTIssuedAt(&model.User{ID: user.ID, Email: user.Email, Role: user.Role}, secret, ttls.access, rotatedAt)
+		accessToken, err := GenerateJWTIssuedAt(&model.User{ID: user.ID, Email: user.Email, Role: user.Role}, secret, ttls.Access, rotatedAt)
 		if err != nil {
 			// The old token is already spent, so this costs the client a
 			// re-login. Nothing to roll back to: reinstating it would undo
@@ -228,7 +228,7 @@ func handleRefreshToken(st RefreshStore, secret []byte, ttls tokenTTLs, limiter 
 		}
 
 		slog.Info("refresh token rotated", "sub", stored.UserID)
-		recordLastSeen(r.Context(), st, stored.UserID, "refresh")
-		httpx.WriteJSON(w, http.StatusOK, newLoginResponse(accessToken, newRefresh, ttls.access))
+		RecordLastSeen(r.Context(), st, stored.UserID, "refresh")
+		httpx.WriteJSON(w, http.StatusOK, newLoginResponse(accessToken, newRefresh, ttls.Access))
 	}
 }

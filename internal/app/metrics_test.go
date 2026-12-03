@@ -21,6 +21,8 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -41,7 +43,7 @@ func metricsMux(t *testing.T, health *feedhealth.FeedHealth, catalog *gtfsCatalo
 // /metrics off.
 func metricsMuxWithToken(t *testing.T, token string, health *feedhealth.FeedHealth, catalog *gtfsCatalog, alerts *alerting.AlertWatcher) *http.ServeMux {
 	t.Helper()
-	return newMux(&noopStore{}, nil, nil, testSecret, testTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health)
+	return newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health)
 }
 
 // quietAlerts is an alert watcher with no trips, for tests that only need
@@ -295,7 +297,7 @@ func TestMain_PassesTheMetricsSetting(t *testing.T) {
 }
 
 func TestMetricsRoute_RequiresTheToken(t *testing.T) {
-	adminToken, err := generateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, testSecret, defaultAccessTokenTTL)
+	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 
 	refused := []struct {
@@ -583,7 +585,7 @@ func TestMetrics_NoSecrets(t *testing.T) {
 	require.Equal(t, "1", m.value(t, `vehicle_positions_alerts{kind="quiet"}`), "the alert holding the driver's address must be counted")
 
 	for _, secret := range []string{
-		testMetricsToken, string(testSecret), gtfsKey, "gtfs.example.org",
+		testMetricsToken, string(authtest.TestSecret), gtfsKey, "gtfs.example.org",
 		"driver.private@agency.example", "@", "bus-quiet", "Bus 7", "T1",
 	} {
 		assert.NotContains(t, m.body, secret)
