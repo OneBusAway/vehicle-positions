@@ -54,7 +54,8 @@ internal fun notificationText(tracking: TrackingState, trip: ActiveTrip?, waitin
     val (nextStop, zone) = when (model) {
         is StatusCardModel.Adherence -> model.nextStop to model.zone
         is StatusCardModel.OffSchedule -> model.nextStop to model.zone
-        is StatusCardModel.OffRoute -> model.nextStop to model.zone
+        // The line gives the next stop's time, which on a run frequencies.txt runs is the pattern's.
+        is StatusCardModel.OffRoute -> if (model.fromFrequencies) null to null else model.nextStop to model.zone
         else -> null to null
     }
     return NotificationText(

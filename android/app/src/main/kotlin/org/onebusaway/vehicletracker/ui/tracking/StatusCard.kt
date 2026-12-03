@@ -232,7 +232,12 @@ private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?) {
         is StatusCardModel.OffRoute -> {
             line1 = stringResource(R.string.tracking_adherence_next_stop)
             line1Emphasis = model.nextStop.name
-            line2 = nextStopDetail(model.nextStop, model.distanceToNextStopM, model.zone)
+            line2 = if (model.fromFrequencies) {
+                // As on the route below: the stop's time is the pattern's.
+                distanceText(model.distanceToNextStopM)
+            } else {
+                nextStopDetail(model.nextStop, model.distanceToNextStopM, model.zone)
+            }
         }
         // The stop's time is the pattern's, not this run's, so only how far it is.
         is StatusCardModel.Unscheduled -> {

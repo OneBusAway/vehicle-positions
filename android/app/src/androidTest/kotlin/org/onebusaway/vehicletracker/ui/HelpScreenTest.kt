@@ -82,7 +82,7 @@ class HelpScreenTest {
         add(StatusCardModel.Adherence(StatusTone.LATE, AdherenceStatus.LATE, 360.0, stop, 300.0, zone) to TrackingProblem.NONE)
         add(StatusCardModel.Adherence(StatusTone.EARLY, AdherenceStatus.EARLY, -180.0, stop, 300.0, zone) to TrackingProblem.NONE)
         add(StatusCardModel.OffSchedule(StatusTone.EARLY, -1200.0, stop, zone) to TrackingProblem.NONE)
-        add(StatusCardModel.OffRoute(StatusTone.NEUTRAL, 750.0, stop, 300.0, zone) to TrackingProblem.NONE)
+        add(StatusCardModel.OffRoute(StatusTone.NEUTRAL, 750.0, stop, 300.0, zone, fromFrequencies = false) to TrackingProblem.NONE)
         add(waiting to TrackingProblem.NONE)
         add(StatusCardModel.NoSchedule to TrackingProblem.NONE)
         add(StatusCardModel.Unscheduled(stop, 300.0) to TrackingProblem.NONE)

@@ -18,7 +18,7 @@ class SentCountRuleTest {
     private val late = StatusCardModel.Adherence(StatusTone.LATE, AdherenceStatus.LATE, 420.0, nextStop, 300.0, zone)
     private val early = StatusCardModel.Adherence(StatusTone.EARLY, AdherenceStatus.EARLY, -180.0, nextStop, 300.0, zone)
     private val offSchedule = StatusCardModel.OffSchedule(StatusTone.EARLY, -3000.0, nextStop, zone)
-    private val offRoute = StatusCardModel.OffRoute(StatusTone.NEUTRAL, 200.0, nextStop, 300.0, zone)
+    private val offRoute = StatusCardModel.OffRoute(StatusTone.NEUTRAL, 200.0, nextStop, 300.0, zone, fromFrequencies = false)
 
     private val waitingCards = listOf(waitingBeforeTheTripLoads, waiting)
     private val judgedCards = listOf(onTime, late, early, offSchedule, offRoute)
