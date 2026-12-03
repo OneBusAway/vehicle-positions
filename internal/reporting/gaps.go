@@ -58,7 +58,7 @@ type DirectionGaps struct {
 	// kept totals keep them.
 	Hours  []GapHourTotals `json:"-"`
 	ratios [GapRatioTop + 1]int
-	// Trips are the GTFS trips of the direction, and runs the runs measured
+	// Trips are the GTFS trips of the direction, and Runs the runs measured
 	// in it and every other run of its trips in frequencies.txt, in the order
 	// they left the first stop each is measured at, the earlier id first of
 	// two at once. A run whose passing there is not known is in the order by
@@ -75,8 +75,8 @@ type DirectionGaps struct {
 type RunGaps struct {
 	ID int64
 	// Left is when the run left that stop, zero when that is not known or
-	// when it ended before leaving, which served false tells apart. A run
-	// measured at no stop has no left, and served false when it ended before
+	// when it ended before leaving, which Served false tells apart. A run
+	// measured at no stop has no Left, and Served false when it ended before
 	// leaving its trip's first stop.
 	Left   time.Time
 	Served bool
@@ -503,7 +503,7 @@ type StopGap struct {
 	at             time.Time
 	Gap, Scheduled time.Duration
 	Unknown        bool
-	// run made the later passing and ahead the earlier.
+	// run made the later passing and Ahead the earlier.
 	run, Ahead int64
 }
 
