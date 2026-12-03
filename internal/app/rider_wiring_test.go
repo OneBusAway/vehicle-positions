@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
@@ -107,7 +108,7 @@ func TestNewRiderRuntime_EndsStaleRidesAndSharesTheIndex(t *testing.T) {
 }
 
 func TestRiderRoutes_NotRegisteredWhenDisabled(t *testing.T) {
-	mux := newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/rider/register", nil))
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -122,10 +123,10 @@ func TestRiderRoutes_NotRegisteredWhenDisabled(t *testing.T) {
 }
 
 func TestRiderRoutes_RoleIsolation(t *testing.T) {
-	env := newServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
+	env := admintest.NewServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
 	tracker := tracking.NewTracker(time.Minute)
 	defer tracker.Stop()
-	mux := newMux(&noopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", env.svc, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", env.Svc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	_, riderTok := env.Register(t)
 	driverTok, _ := authtest.GenerateJWT(&model.User{ID: 1, Email: "d@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	adminTok, _ := authtest.GenerateJWT(&model.User{ID: 2, Email: "a@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)

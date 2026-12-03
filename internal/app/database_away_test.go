@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
@@ -27,8 +28,8 @@ func TestServer_DatabaseAway(t *testing.T) {
 	limiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
 	catalog, _ := serverCatalog(t)
-	mux := newMux(serverStore{away, &noopStore{}}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "",
-		nil, catalog, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(serverStore{away, &admintest.NoopStore{}}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "",
+		nil, catalog, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	checked := map[int]int{}
 	for _, route := range extractRegisteredRoutes(t) {
@@ -39,7 +40,7 @@ func TestServer_DatabaseAway(t *testing.T) {
 		if route.admin {
 			role = model.RoleAdmin
 		}
-		w := serveAs(t, mux, role, route.method, samplePath(t, route.path))
+		w := admintest.ServeAs(t, mux, role, route.method, samplePath(t, route.path))
 		want := http.StatusInternalServerError
 		if strings.HasPrefix(route.path, "/api/v1/locations") {
 			want = http.StatusServiceUnavailable

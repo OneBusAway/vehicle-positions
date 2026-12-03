@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin"
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
@@ -39,19 +41,19 @@ func TestAuditAPI_Gates(t *testing.T) {
 	h.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 
-	driver := serveAs(t, h, model.RoleDriver, http.MethodGet, "/api/v1/admin/audit")
+	driver := admintest.ServeAs(t, h, model.RoleDriver, http.MethodGet, "/api/v1/admin/audit")
 	assert.Equal(t, http.StatusForbidden, driver.Code)
 	assert.Equal(t, "admin access required", apitest.DecodeError(t, driver))
 
-	admin := serveAs(t, h, model.RoleAdmin, http.MethodGet, "/api/v1/admin/audit")
-	require.Equal(t, http.StatusOK, admin.Code, admin.Body.String())
-	assert.Contains(t, admin.Body.String(), `"actor_ip":"`+viewerPagesIP+`"`)
+	asAdmin := admintest.ServeAs(t, h, model.RoleAdmin, http.MethodGet, "/api/v1/admin/audit")
+	require.Equal(t, http.StatusOK, asAdmin.Code, asAdmin.Body.String())
+	assert.Contains(t, asAdmin.Body.String(), `"actor_ip":"`+admintest.ViewerPagesIP+`"`)
 
-	viewer := serveAs(t, h, model.RoleViewer, http.MethodGet, "/api/v1/admin/audit")
+	viewer := admintest.ServeAs(t, h, model.RoleViewer, http.MethodGet, "/api/v1/admin/audit")
 	require.Equal(t, http.StatusOK, viewer.Code, viewer.Body.String())
 	assert.Contains(t, viewer.Body.String(), `"actor_email":"ops@example.org"`)
 	assert.NotContains(t, viewer.Body.String(), "actor_ip")
-	assert.NotContains(t, viewer.Body.String(), viewerPagesIP)
+	assert.NotContains(t, viewer.Body.String(), admintest.ViewerPagesIP)
 }
 
 // TestAuditAPI_ThroughTheServer is the API against the database: an admin's
@@ -61,7 +63,7 @@ func TestAuditAPI_Gates(t *testing.T) {
 func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	st := storetest.NewAuditTestStore(t)
 	ctx := context.Background()
-	admin, err := st.CreateUser(ctx, "Ops", "aud-api-ops@example.org", "a-password", model.RoleAdmin)
+	adminUser, err := st.CreateUser(ctx, "Ops", "aud-api-ops@example.org", "a-password", model.RoleAdmin)
 	require.NoError(t, err)
 	viewer, err := st.CreateUser(ctx, "Watcher", "aud-api-viewer@example.org", "a-password", model.RoleViewer)
 	require.NoError(t, err)
@@ -77,8 +79,8 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	h, err := newHandler(serverStore{st, &noopStore{}}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
-		adminUIConfig{enabled: true, trustProxy: true, stalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
+	h, err := newHandler(serverStore{st, &admintest.NoopStore{}}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
+		admin.AdminUIConfig{Enabled: true, TrustProxy: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
 		alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
 	require.NoError(t, err)
 	send := func(method, path, body, tok string) *httptest.ResponseRecorder {
@@ -92,7 +94,7 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 		return w
 	}
 
-	w := send(http.MethodPost, "/api/v1/admin/vehicles", `{"id":"aud-api-read","label":"Read back"}`, token(admin))
+	w := send(http.MethodPost, "/api/v1/admin/vehicles", `{"id":"aud-api-read","label":"Read back"}`, token(adminUser))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	// auditPage is the answer as a client reads it.
@@ -118,11 +120,11 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 		return page
 	}
 
-	page := read(token(admin), "?type=vehicle&id=aud-api-read")
+	page := read(token(adminUser), "?type=vehicle&id=aud-api-read")
 	require.Equal(t, 1, page.Count)
 	e := page.Entries[0]
 	require.NotNil(t, e.ActorID)
-	assert.Equal(t, admin.ID, *e.ActorID)
+	assert.Equal(t, adminUser.ID, *e.ActorID)
 	assert.Equal(t, "aud-api-ops@example.org", e.ActorEmail)
 	require.NotNil(t, e.ActorIP)
 	assert.Equal(t, "198.51.100.31", *e.ActorIP)
@@ -137,7 +139,7 @@ func TestAuditAPI_ThroughTheServer(t *testing.T) {
 	assert.Nil(t, asViewer.Entries[0].ActorIP)
 	assert.Equal(t, e.ID, asViewer.Entries[0].ID)
 
-	w = send(http.MethodGet, "/api/v1/admin/audit?actor="+storetest.IDText(viewer.ID), "", token(admin))
+	w = send(http.MethodGet, "/api/v1/admin/audit?actor="+storetest.IDText(viewer.ID), "", token(adminUser))
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"count":0,"has_more":false,"entries":[]}`, w.Body.String(), "a viewer made no change")
 }

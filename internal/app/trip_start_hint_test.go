@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
@@ -25,7 +26,7 @@ import (
 )
 
 // tripsOnBus1 is a store whose driver starts and ends every trip on bus-1.
-type tripsOnBus1 struct{ noopStore }
+type tripsOnBus1 struct{ admintest.NoopStore }
 
 func (*tripsOnBus1) StartTrip(_ context.Context, userID int64, vehicleID, routeID, gtfsTripID string) (*store.TripResponse, error) {
 	return &store.TripResponse{ID: 2, UserID: userID, VehicleID: vehicleID, RouteID: routeID, GtfsTripID: gtfsTripID, Status: "active"}, nil
@@ -44,7 +45,7 @@ func TestTripRoutes_NewTripStartsAtItsFirstStop(t *testing.T) {
 	tracker := trackingtest.NewPlacingTracker(t, ix)
 	limiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
-	mux := newMux(&tripsOnBus1{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&tripsOnBus1{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	token, err := authtest.GenerateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	post := func(path string, body any) *httptest.ResponseRecorder {

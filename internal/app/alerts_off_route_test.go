@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
@@ -26,7 +27,7 @@ import (
 
 // startedAtT0Store authorizes every report as on a trip that started at
 // alertingtest.AlertT0, as Store.AuthorizeLocation sets it from the trips row.
-type startedAtT0Store struct{ noopStore }
+type startedAtT0Store struct{ admintest.NoopStore }
 
 func (s *startedAtT0Store) AuthorizeLocation(_ context.Context, loc *model.LocationReport) error {
 	loc.TripStartedAt = alertingtest.AlertT0

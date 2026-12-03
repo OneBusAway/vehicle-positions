@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
@@ -41,7 +42,7 @@ func metricsMux(t *testing.T, health *feedhealth.FeedHealth, catalog *api.GTFSCa
 // /metrics off.
 func metricsMuxWithToken(t *testing.T, token string, health *feedhealth.FeedHealth, catalog *api.GTFSCatalog, alerts *alerting.AlertWatcher) *http.ServeMux {
 	t.Helper()
-	return newMux(&noopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health)
+	return newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health)
 }
 
 // quietAlerts is an alert watcher with no trips, for tests that only need
@@ -447,12 +448,12 @@ func TestMetrics_AgreeWithTheHealthPage(t *testing.T) {
 
 	h := newHealthTestHandler(t, health)
 	req := httptest.NewRequest(http.MethodGet, "/admin/health", nil)
-	req.AddCookie(cookieFor(t, "admin"))
+	req.AddCookie(admintest.CookieFor(t, "admin"))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 	page := w.Body.String()
-	summary := healthTableRows(t, page, "health-summary")
+	summary := admintest.HealthTableRows(t, page, "health-summary")
 	require.Len(t, summary, 9)
 
 	m := scrape(t, h)
@@ -470,7 +471,7 @@ func TestMetrics_AgreeWithTheHealthPage(t *testing.T) {
 			m.value(t, `vehicle_positions_feed_fetches_`+family+`{outcome="server_error"}`),
 		}
 	}
-	lastHour, total := healthColumn(summary, 0), healthColumn(summary, 1)
+	lastHour, total := admintest.HealthColumn(summary, 0), admintest.HealthColumn(summary, 1)
 	require.NotEqual(t, lastHour, total, "the fixture must tell the hour from the total")
 	assert.Equal(t, lastHour, series("last_hour"))
 	assert.Equal(t, total, series("total"))

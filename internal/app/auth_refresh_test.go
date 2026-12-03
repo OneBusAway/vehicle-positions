@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
@@ -20,9 +21,9 @@ import (
 )
 
 // loginStubStore lets a login through the real mux succeed for one user.
-// Refresh tokens are all unknown, as noopStore reports them.
+// Refresh tokens are all unknown, as admintest.NoopStore reports them.
 type loginStubStore struct {
-	noopStore
+	admintest.NoopStore
 	user *model.User
 }
 
@@ -51,7 +52,7 @@ func TestRefresh_DoesNotSpendLoginBudget(t *testing.T) {
 	defer loginLimiter.Stop()
 	refreshLimiter := auth.NewRefreshRateLimiter()
 	defer refreshLimiter.Stop()
-	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, loginLimiter, refreshLimiter, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, loginLimiter, refreshLimiter, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 
 	// Sixty refreshes from one address fit in the limiter's window, so the
 	// one after them is refused.

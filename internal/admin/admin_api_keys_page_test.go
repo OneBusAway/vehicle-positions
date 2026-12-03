@@ -1,0 +1,444 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// newAPIKeysMux serves the admin UI over the given key store.
+func newAPIKeysMux(t *testing.T, keys apiKeyPageStore) *http.ServeMux {
+	t.Helper()
+	ui := newTestAdminUI(t)
+	ui.apiKeys = keys
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+	return mux
+}
+
+// postAdminForm submits a form body to path as a signed-in admin.
+func postAdminForm(t *testing.T, h http.Handler, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(admintest.CookieFor(t, "admin"))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+// captureLogs points the default logger at a buffer for the rest of the test.
+// Not safe for t.Parallel(); uses global logger.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	return &logs
+}
+
+// TestAPIKeysPage_ListsKeys verifies each row's name, created time, last-used
+// time and status, that only an active key can be deactivated, and that the
+// stored hash never reaches the page.
+func TestAPIKeysPage_ListsKeys(t *testing.T) {
+	lastUsed := time.Date(2026, 11, 12, 18, 5, 0, 0, time.UTC)
+	mux := newAPIKeysMux(t, &apitest.FakeAPIKeyManager{Keys: []model.APIKey{
+		{ID: 1, Name: "OneBusAway", KeyHash: "hash-of-the-first-key", Active: true, CreatedAt: time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC), LastUsedAt: &lastUsed},
+		{ID: 2, Name: "Old trip planner", KeyHash: "hash-of-the-second-key", Active: false, CreatedAt: time.Date(2026, 10, 2, 7, 0, 0, 0, time.UTC)},
+	}})
+
+	body := getAdminPage(t, mux, "/admin/api-keys")
+
+	assert.Contains(t, body, `<h2 class="h1">1 key is active</h2>`)
+	assert.Contains(t, body, "2 keys shown, page 1")
+	assert.Contains(t, body, "OneBusAway")
+	assert.Contains(t, body, "2026-11-01 09:30 UTC")
+	assert.Contains(t, body, "2026-11-12 18:05 UTC")
+	assert.Contains(t, body, "Old trip planner")
+	assert.Contains(t, body, "2026-10-02 07:00 UTC")
+	assert.Equal(t, 1, strings.Count(body, ">never<"), "only the key that was never used says so")
+	assert.Equal(t, 1, strings.Count(body, "Deactivated"))
+
+	assert.Contains(t, body, `action="/admin/api-keys/1/deactivate"`)
+	assert.NotContains(t, body, `action="/admin/api-keys/2/deactivate"`, "a deactivated key has nothing left to deactivate")
+	assert.NotContains(t, body, "/activate\"", "the API has no reactivate, so the page must not offer one")
+
+	assert.NotContains(t, body, "hash-of-the")
+	assert.NotContains(t, body, "cannot be shown again", "no key was made on this request")
+}
+
+func TestAPIKeysPage_EmptyState(t *testing.T) {
+	mux := newAPIKeysMux(t, &apitest.FakeAPIKeyManager{})
+
+	body := getAdminPage(t, mux, "/admin/api-keys")
+
+	assert.Contains(t, body, `<h2 class="h1">No keys are active</h2>`)
+	assert.Contains(t, body, "No API keys yet")
+	assert.Contains(t, body, `action="/admin/api-keys"`, "the create form is there before the first key")
+	assert.NotContains(t, body, "/deactivate")
+	assert.NotContains(t, body, "shown, page 1", "one empty page has no pagination")
+}
+
+// TestAPIKeysPage_Paginates verifies the list shows at most one page of keys,
+// that ?page=2 shows the next slice with no row repeated or skipped, and that
+// prev/next links appear only where there's a page to go to.
+func TestAPIKeysPage_Paginates(t *testing.T) {
+	mux := newAPIKeysMux(t, &apitest.FakeAPIKeyManager{Keys: apitest.SeedAPIKeys(adminPageSize + 5)})
+
+	first := getAdminPage(t, mux, "/admin/api-keys")
+	assert.Equal(t, adminPageSize, strings.Count(first, "/deactivate\""), "page 1 must hold exactly one page of rows")
+	assert.Contains(t, first, "Consumer 001")
+	assert.Contains(t, first, fmt.Sprintf("Consumer %03d", adminPageSize))
+	assert.NotContains(t, first, fmt.Sprintf("Consumer %03d", adminPageSize+1), "the next page's first row must not leak onto page 1")
+	assert.Contains(t, first, `href="/admin/api-keys?page=2"`)
+	assert.NotContains(t, first, "Previous", "page 1 has no previous page")
+
+	second := getAdminPage(t, mux, "/admin/api-keys?page=2")
+	assert.Equal(t, 5, strings.Count(second, "/deactivate\""), "the last page holds the remaining rows")
+	assert.Contains(t, second, fmt.Sprintf("Consumer %03d", adminPageSize+1))
+	assert.NotContains(t, second, fmt.Sprintf("Consumer %03d", adminPageSize), "page 1's last row must not repeat on page 2")
+	assert.Contains(t, second, `href="/admin/api-keys?page=1"`)
+	assert.NotContains(t, second, "Next", "the last page has no next page")
+}
+
+// TestAPIKeysPage_ExactlyOnePageHasNoNext pins the boundary: a full page with
+// nothing after it must not offer a next page.
+func TestAPIKeysPage_ExactlyOnePageHasNoNext(t *testing.T) {
+	mux := newAPIKeysMux(t, &apitest.FakeAPIKeyManager{Keys: apitest.SeedAPIKeys(adminPageSize)})
+
+	body := getAdminPage(t, mux, "/admin/api-keys")
+
+	assert.Equal(t, adminPageSize, strings.Count(body, "/deactivate\""))
+	assert.NotContains(t, body, "Next")
+}
+
+// TestAPIKeysPage_PageOutOfRange verifies a page number that is valid but
+// past the last key renders an empty page with a way back, as the other
+// admin lists do, and one that isn't a page number renders page 1.
+func TestAPIKeysPage_PageOutOfRange(t *testing.T) {
+	mux := newAPIKeysMux(t, &apitest.FakeAPIKeyManager{Keys: apitest.SeedAPIKeys(adminPageSize + 5)})
+
+	past := getAdminPage(t, mux, "/admin/api-keys?page=9")
+	assert.Contains(t, past, "No API keys yet")
+	assert.Contains(t, past, "No keys shown, page 9")
+	assert.Contains(t, past, `href="/admin/api-keys?page=8"`)
+	assert.NotContains(t, past, "Next")
+
+	for _, page := range []string{"abc", "0", "-3", "1000001", ""} {
+		t.Run("page="+page, func(t *testing.T) {
+			body := getAdminPage(t, mux, "/admin/api-keys?page="+page)
+			assert.Contains(t, body, "Consumer 001", "an invalid page must render page 1")
+			assert.Contains(t, body, "shown, page 1")
+		})
+	}
+}
+
+func TestAPIKeysPage_StoreError(t *testing.T) {
+	for name, store := range map[string]*apitest.FakeAPIKeyManager{
+		"the list":  {ListErr: errors.New("connection refused")},
+		"the count": {CountErr: errors.New("connection refused")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mux := newAPIKeysMux(t, store)
+
+			w := requestAdminPage(t, mux, "/admin/api-keys")
+
+			assert.Equal(t, http.StatusInternalServerError, w.Code)
+			assert.Contains(t, w.Body.String(), serverErrorTitle)
+			assert.NotContains(t, w.Body.String(), "connection refused")
+		})
+	}
+}
+
+func TestAPIKeysHeadline(t *testing.T) {
+	assert.Equal(t, "No keys are active", apiKeysHeadline(0))
+	assert.Equal(t, "1 key is active", apiKeysHeadline(1))
+	assert.Equal(t, "2 keys are active", apiKeysHeadline(2))
+}
+
+// TestAPIKeysPage_ShowsDeactivatedFlash verifies the code apiKeyDeactivate
+// flashes resolves to a message on the page it redirects to.
+func TestAPIKeysPage_ShowsDeactivatedFlash(t *testing.T) {
+	mux := newAPIKeysMux(t, &apitest.FakeAPIKeyManager{})
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/api-keys", nil)
+	req.AddCookie(admintest.CookieFor(t, "admin"))
+	req.AddCookie(&http.Cookie{Name: flashCookieName, Value: "api_key_deactivated"})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "API key deactivated.")
+}
+
+// TestAdminSidebar_LinksToAPIKeys verifies the sidebar item is on every admin
+// page and is marked as the current one only on its own page.
+func TestAdminSidebar_LinksToAPIKeys(t *testing.T) {
+	mux := newAPIKeysMux(t, &apitest.FakeAPIKeyManager{})
+	for path, want := range map[string]admintest.RailState{
+		"/admin/api-keys":  admintest.RailOpen,
+		"/admin/dashboard": admintest.RailLinked,
+		"/admin/users":     admintest.RailLinked,
+	} {
+		t.Run(path, func(t *testing.T) {
+			body := getAdminPage(t, mux, path)
+			assert.Equal(t, want, admintest.RailLink(body, "/admin/api-keys"))
+			assert.Contains(t, body, `<span class="rail-label">API keys</span>`)
+		})
+	}
+}
+
+// TestAPIKeyCreate_ShowsKeyOnce is the page's main promise: the response to
+// the POST carries the raw key and says it cannot be shown again, the store
+// holds only its hash, and the key appears nowhere else: not in a redirect,
+// a cookie or a log, and not on the list page afterwards.
+// Not safe for t.Parallel(); uses global logger.
+func TestAPIKeyCreate_ShowsKeyOnce(t *testing.T) {
+	st := &apitest.FakeAPIKeyManager{}
+	mux := newAPIKeysMux(t, st)
+	logs := captureLogs(t)
+
+	w := postAdminForm(t, mux, "/admin/api-keys", url.Values{"name": {"OneBusAway"}}.Encode())
+
+	require.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	found := admintest.RawAPIKeyPattern.FindAllString(body, -1)
+	require.Len(t, found, 1, "the page must show the new key, and show it in one place")
+	rawKey := found[0]
+
+	require.Len(t, st.Keys, 1)
+	assert.Equal(t, "OneBusAway", st.Keys[0].Name)
+	assert.Equal(t, store.HashAPIKey(rawKey), st.Keys[0].KeyHash, "the key on the page must be the one whose hash was stored")
+	assert.NotContains(t, body, st.Keys[0].KeyHash)
+
+	assert.Contains(t, body, `<h2 class="h1">1 key is active</h2>`, "the headline counts the key just made")
+	assert.Contains(t, body, `<tr class="tone-in">`, "the new key's row is marked")
+	assert.Contains(t, body, "Key for OneBusAway created.")
+	assert.Contains(t, body, "It cannot be shown again.")
+	assert.Contains(t, body, `action="/admin/api-keys/1/deactivate"`, "the new key must be in the list on the same page")
+
+	assert.Empty(t, w.Header().Get("Location"), "a redirect would have to carry the key in a URL or a cookie")
+	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"), "the browser must not keep a copy of the page")
+	for _, c := range w.Result().Cookies() {
+		assert.NotContains(t, c.Value, rawKey, "cookie %s", c.Name)
+	}
+
+	assert.Contains(t, logs.String(), `msg="api key created"`)
+	assert.Contains(t, logs.String(), "api_key_id=1")
+	assert.NotContains(t, logs.String(), rawKey, "the raw key must never be logged")
+
+	after := getAdminPage(t, mux, "/admin/api-keys")
+	assert.Contains(t, after, "OneBusAway")
+	assert.Empty(t, admintest.RawAPIKeyPattern.FindString(after), "the key must not be shown a second time")
+	assert.NotContains(t, after, "cannot be shown again")
+}
+
+// TestAPIKeyCreate_NewKeyLeadsTheList verifies the new key's row is on the
+// page that shows the key even when the list was already a full page, with
+// the row it pushed off reachable on the next one.
+func TestAPIKeyCreate_NewKeyLeadsTheList(t *testing.T) {
+	store := &apitest.FakeAPIKeyManager{Keys: apitest.SeedAPIKeys(adminPageSize)}
+	mux := newAPIKeysMux(t, store)
+
+	w := postAdminForm(t, mux, "/admin/api-keys", url.Values{"name": {"Newest consumer"}}.Encode())
+
+	require.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Contains(t, body, ">Newest consumer<")
+	assert.Equal(t, adminPageSize, strings.Count(body, "/deactivate\""), "the page still holds one page of rows")
+	assert.NotContains(t, body, fmt.Sprintf("Consumer %03d", adminPageSize), "the last row moves to the next page")
+	assert.Contains(t, body, `href="/admin/api-keys?page=2"`)
+}
+
+// TestAPIKeyCreate_Validation verifies the form refuses what the JSON API
+// refuses, with the API's own messages, and that a refused name makes no key.
+func TestAPIKeyCreate_Validation(t *testing.T) {
+	// Not hex digits, so the name can't be mistaken for a raw key below.
+	tooLong := strings.Repeat("n", httpx.MaxFieldLength+1)
+	tooLongDevanagari := strings.Repeat("ब", httpx.MaxFieldLength+1)
+
+	tests := []struct {
+		name       string
+		body       string
+		wantStatus int
+		wantError  string
+		wantValue  string
+	}{
+		{"empty name", "name=", http.StatusUnprocessableEntity, "name is required", ""},
+		{"no name field", "", http.StatusUnprocessableEntity, "name is required", ""},
+		{"name past the length limit", "name=" + tooLong, http.StatusUnprocessableEntity, "name must be at most 255 characters", tooLong},
+		{"name past the length limit in Devanagari", "name=" + url.QueryEscape(tooLongDevanagari), http.StatusUnprocessableEntity, "name must be at most 255 characters", tooLongDevanagari},
+		{"malformed form", "name=%zz", http.StatusBadRequest, "Invalid form submission.", ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &apitest.FakeAPIKeyManager{Keys: []model.APIKey{{ID: 1, Name: "Existing consumer", Active: true}}}
+			mux := newAPIKeysMux(t, store)
+
+			w := postAdminForm(t, mux, "/admin/api-keys", tc.body)
+
+			assert.Equal(t, tc.wantStatus, w.Code)
+			body := w.Body.String()
+			assert.Contains(t, body, `role="alert">`+tc.wantError+`<`)
+			assert.Contains(t, body, `value="`+tc.wantValue+`"`, "the submitted name must come back in the form")
+			assert.Contains(t, body, "Existing consumer", "the list must still render under the error")
+			assert.Len(t, store.Keys, 1, "a refused name must not make a key")
+			assert.Empty(t, admintest.RawAPIKeyPattern.FindString(body))
+			assert.NotContains(t, body, "cannot be shown again")
+		})
+	}
+}
+
+// TestAPIKeyCreate_NameAtTheLengthLimit is the accepted side of the boundary
+// in TestAPIKeyCreate_Validation.
+func TestAPIKeyCreate_NameAtTheLengthLimit(t *testing.T) {
+	for _, letter := range []string{"a", "ब"} {
+		t.Run(letter, func(t *testing.T) {
+			store := &apitest.FakeAPIKeyManager{}
+			mux := newAPIKeysMux(t, store)
+			name := strings.Repeat(letter, httpx.MaxFieldLength)
+
+			w := postAdminForm(t, mux, "/admin/api-keys", "name="+url.QueryEscape(name))
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Len(t, store.Keys, 1)
+			assert.Equal(t, name, store.Keys[0].Name)
+		})
+	}
+}
+
+func TestAPIKeyCreate_StoreError(t *testing.T) {
+	store := &apitest.FakeAPIKeyManager{CreateErr: errors.New("connection refused")}
+	mux := newAPIKeysMux(t, store)
+
+	w := postAdminForm(t, mux, "/admin/api-keys", "name=OneBusAway")
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Body.String(), serverErrorTitle)
+	assert.NotContains(t, w.Body.String(), "connection refused")
+	assert.Empty(t, admintest.RawAPIKeyPattern.FindString(w.Body.String()), "a key that was not stored must not be shown")
+}
+
+// TestAPIKeyCreate_ListErrorMakesNoKey pins the order in apiKeyCreate: the
+// list and the count are read before the key is made, so a failed read cannot
+// leave behind a key whose only copy was on a page that never rendered.
+func TestAPIKeyCreate_ListErrorMakesNoKey(t *testing.T) {
+	for name, store := range map[string]*apitest.FakeAPIKeyManager{
+		"the list":  {ListErr: errors.New("connection refused")},
+		"the count": {CountErr: errors.New("connection refused")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mux := newAPIKeysMux(t, store)
+
+			w := postAdminForm(t, mux, "/admin/api-keys", "name=OneBusAway")
+
+			assert.Equal(t, http.StatusInternalServerError, w.Code)
+			assert.NotContains(t, w.Body.String(), "connection refused")
+			assert.Empty(t, store.Keys, "no key may be made when the page that shows it cannot be built")
+		})
+	}
+}
+
+// TestAPIKeyDeactivate verifies the success path deactivates the key in the
+// URL, flashes, redirects back to the list, and logs the admin who did it.
+// Not safe for t.Parallel(); uses global logger.
+func TestAPIKeyDeactivate(t *testing.T) {
+	store := &apitest.FakeAPIKeyManager{}
+	mux := newAPIKeysMux(t, store)
+	logs := captureLogs(t)
+
+	w := postAdminForm(t, mux, "/admin/api-keys/3/deactivate", "")
+
+	require.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/admin/api-keys", w.Header().Get("Location"))
+	assert.Equal(t, "api_key_deactivated", flashCodeSet(w))
+	assert.Equal(t, []int64{3}, store.Deactivated)
+	assert.Contains(t, logs.String(), `msg="api key revoked"`)
+	assert.Contains(t, logs.String(), "api_key_id=3")
+	assert.Contains(t, logs.String(), "admin_sub=9")
+}
+
+func TestAPIKeyDeactivate_NotFound(t *testing.T) {
+	store := &apitest.FakeAPIKeyManager{DeactivateErr: store.ErrAPIKeyNotFound}
+	mux := newAPIKeysMux(t, store)
+
+	w := postAdminForm(t, mux, "/admin/api-keys/999/deactivate", "")
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Empty(t, flashCodeSet(w))
+}
+
+func TestAPIKeyDeactivate_InvalidID(t *testing.T) {
+	// The last one overflows int64: ParseInt returns its max along with the
+	// error, so only the error check keeps it from the store.
+	for _, id := range []string{"abc", "0", "-1", "99999999999999999999"} {
+		t.Run(id, func(t *testing.T) {
+			store := &apitest.FakeAPIKeyManager{}
+			mux := newAPIKeysMux(t, store)
+
+			w := postAdminForm(t, mux, "/admin/api-keys/"+id+"/deactivate", "")
+
+			assert.Equal(t, http.StatusNotFound, w.Code)
+			assert.Empty(t, store.Deactivated, "the store must not be asked to deactivate key %q", id)
+		})
+	}
+}
+
+func TestAPIKeyDeactivate_StoreError(t *testing.T) {
+	store := &apitest.FakeAPIKeyManager{DeactivateErr: errors.New("connection refused")}
+	mux := newAPIKeysMux(t, store)
+
+	w := postAdminForm(t, mux, "/admin/api-keys/3/deactivate", "")
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Body.String(), serverErrorTitle)
+	assert.NotContains(t, w.Body.String(), "connection refused")
+	assert.Empty(t, flashCodeSet(w), "a failed deactivation must not reach the flash")
+}
+
+// TestAPIKeysPage_ReachesEveryKey pages through 1001 real keys, one more than
+// a list capped at 1000 rows would hold. The oldest key must still be on a
+// page, and the page before it must link there, or it can be neither seen nor
+// deactivated from the admin UI.
+func TestAPIKeysPage_ReachesEveryKey(t *testing.T) {
+	store := storetest.New(t)
+	storetest.ClearAPIKeys(t, store)
+	t.Cleanup(func() { storetest.ClearAPIKeys(t, store) })
+
+	// 1001 keys, one a minute apart, "Consumer 0001" the oldest.
+	_, err := store.Pool().Exec(context.Background(), `
+		INSERT INTO api_keys (name, key_hash, created_at, updated_at)
+		SELECT 'Consumer ' || lpad(g::text, 4, '0'), md5(g::text) || md5('x' || g::text),
+		       NOW() - (1002 - g) * INTERVAL '1 minute', NOW() - (1002 - g) * INTERVAL '1 minute'
+		FROM generate_series(1, 1001) AS g`)
+	require.NoError(t, err)
+
+	mux := newAPIKeysMux(t, store)
+
+	// 50 a page: keys 1001 to 952 on page 1, 51 to 2 on page 20, 1 on page 21.
+	page20 := getAdminPage(t, mux, "/admin/api-keys?page=20")
+	assert.Contains(t, page20, "Consumer 0002")
+	assert.Contains(t, page20, `href="/admin/api-keys?page=21"`, "page 20 must link to the page holding the oldest key")
+
+	page21 := getAdminPage(t, mux, "/admin/api-keys?page=21")
+	assert.Contains(t, page21, "Consumer 0001", "the oldest key must be on some page so it can be deactivated")
+}

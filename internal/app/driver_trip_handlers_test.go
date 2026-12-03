@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
@@ -28,7 +29,7 @@ func TestDriverTripsRoute_Wiring(t *testing.T) {
 		return "Bearer " + signed
 	}
 	store := &ownTripsStore{}
-	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&noopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
 	tests := []struct {
 		name string
 		auth string
@@ -61,9 +62,9 @@ func TestDriverTripsRoute_Wiring(t *testing.T) {
 	}
 }
 
-// ownTripsStore is a noopStore that records what ListTrips is asked for.
+// ownTripsStore is a admintest.NoopStore that records what ListTrips is asked for.
 type ownTripsStore struct {
-	noopStore
+	admintest.NoopStore
 	captured model.TripFilter
 }
 
