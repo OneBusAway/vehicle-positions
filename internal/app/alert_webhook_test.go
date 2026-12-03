@@ -35,17 +35,17 @@ import (
 // testWebhookTiming checks every few milliseconds and retries almost at once.
 func testWebhookTiming() alertWebhookTiming {
 	return alertWebhookTiming{
-		interval:  5 * time.Millisecond,
-		timeout:   2 * time.Second,
-		backoff:   []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond},
-		queueSize: 100,
+		Interval:  5 * time.Millisecond,
+		Timeout:   2 * time.Second,
+		Backoff:   []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond},
+		QueueSize: 100,
 	}
 }
 
 // idleWebhookTiming never checks by itself: the test calls check.
 func idleWebhookTiming() alertWebhookTiming {
 	timing := testWebhookTiming()
-	timing.interval = time.Hour
+	timing.Interval = time.Hour
 	return timing
 }
 
@@ -222,28 +222,40 @@ func startWebhook(t *testing.T, cfg alertWebhookConfig, source alertSource, ix *
 	return h
 }
 
-func configFor(r *webhookReceiver) alertWebhookConfig {
-	return alertWebhookConfig{url: r.URL + "/hook", host: strings.TrimPrefix(r.URL, "http://")}
+// webhookConfigAt is the webhook's settings as the server reads them with
+// ALERT_WEBHOOK_URL set to url.
+func webhookConfigAt(t *testing.T, url string) alertWebhookConfig {
+	t.Helper()
+	t.Setenv("ALERT_WEBHOOK_URL", url)
+	cfg, err := alertWebhookConfigFromEnv()
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+	return *cfg
+}
+
+func configFor(t *testing.T, r *webhookReceiver) alertWebhookConfig {
+	t.Helper()
+	return webhookConfigAt(t, r.URL+"/hook")
 }
 
 // webhookAlert is a kind alert on bus-7's trip 7 on route R1, since two
 // minutes into the trip.
 func webhookAlert(kind string) alertEntry {
-	return newAlert(kind, alertT0.Add(2*time.Minute), alertTrip("bus-7", alertT0), alertT0.Add(6*time.Minute))
+	return testAlert(kind, alertT0.Add(2*time.Minute), alertTrip("bus-7", alertT0), alertT0.Add(6*time.Minute))
 }
 
 // alertOn is a quiet alert on vehicleID's trip id.
 func alertOn(vehicleID string, id int64) alertEntry {
 	trip := alertTrip(vehicleID, alertT0)
 	trip.ID = id
-	return newAlert(alertQuiet, alertT0, trip, alertT0.Add(5*time.Minute))
+	return testAlert(alertQuiet, alertT0, trip, alertT0.Add(5*time.Minute))
 }
 
 func TestAlertWebhook_RaisedThenCleared(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
 	source.set(nil, webhookAlert(alertQuiet))
-	startWebhook(t, configFor(receiver), source, nil, testWebhookTiming())
+	startWebhook(t, configFor(t, receiver), source, nil, testWebhookTiming())
 
 	receiver.waitFor(t, 1)
 	waitForChecks(t, source, 5)
@@ -259,7 +271,7 @@ func TestAlertWebhook_RaisedThenCleared(t *testing.T) {
 func TestAlertWebhook_NoRepeatWhileTheAlertStays(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 
 	// A not-moving vehicle whose GPS creeps has its since move on while the
 	// alert stays.
@@ -281,7 +293,7 @@ func TestAlertWebhook_NoRepeatWhileTheAlertStays(t *testing.T) {
 func TestAlertWebhook_ClearsBeforeRaises(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 
 	source.set(nil, webhookAlert(alertNotMoving), alertOn("bus-8", 8))
 	h.check(alertT0)
@@ -296,7 +308,7 @@ func TestAlertWebhook_ClearsBeforeRaises(t *testing.T) {
 func TestAlertWebhook_ClearsLongestRunningFirst(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 
 	alerts := make([]alertEntry, 0, 6)
 	want := make([]any, 0, 6)
@@ -327,7 +339,7 @@ func TestAlertWebhook_FailedCheckChangesNothing(t *testing.T) {
 	logs := captureWebhookLogs(t)
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 
 	source.set(nil, webhookAlert(alertQuiet))
 	h.check(alertT0)
@@ -347,7 +359,7 @@ func TestAlertWebhook_FailedCheckChangesNothing(t *testing.T) {
 func TestAlertWebhook_Payload(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	cfg := configFor(receiver)
+	cfg := configFor(t, receiver)
 	cfg.publicURL = "https://tracker.example.org"
 	h := startWebhook(t, cfg, source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
@@ -379,7 +391,7 @@ func TestAlertWebhook_Payload(t *testing.T) {
 func TestAlertWebhook_NoDriverOrPosition(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
 	alert := webhookAlert(alertOffRoute)
 	require.Equal(t, "Achieng", alert.Trip.DriverName, "the alert names a driver for the body to leave out")
@@ -396,7 +408,7 @@ func TestAlertWebhook_NoDriverOrPosition(t *testing.T) {
 func TestAlertWebhook_NoLinkWithoutPublicURL(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
 	source.set(nil, webhookAlert(alertQuiet))
 	h.check(alertT0)
@@ -509,7 +521,7 @@ func TestAlertWebhook_NotStartedNamesTheTripNotStarted(t *testing.T) {
 func TestAlertWebhook_GoogleChatGetsTextOnly(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	cfg := configFor(receiver)
+	cfg := configFor(t, receiver)
 	cfg.textOnly = true
 	h := startWebhook(t, cfg, source, ridertest.PlainFixtureIndex(t), idleWebhookTiming())
 
@@ -523,7 +535,7 @@ func TestAlertWebhook_GoogleChatGetsTextOnly(t *testing.T) {
 func TestAlertWebhook_Signature(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	cfg := configFor(receiver)
+	cfg := configFor(t, receiver)
 	cfg.secret = []byte("webhook-signing-secret")
 	h := startWebhook(t, cfg, source, nil, idleWebhookTiming())
 
@@ -570,7 +582,7 @@ func TestAlertWebhook_Retries(t *testing.T) {
 			logs := captureWebhookLogs(t)
 			receiver := newWebhookReceiver(t, http.StatusOK, tc.answers...)
 			source := &scriptedAlerts{}
-			h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+			h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 
 			source.set(nil, webhookAlert(alertQuiet))
 			h.check(alertT0)
@@ -600,15 +612,15 @@ func TestAlertWebhook_Timeout(t *testing.T) {
 	receiver.holdPosts()
 	source := &scriptedAlerts{}
 	timing := idleWebhookTiming()
-	timing.timeout = 50 * time.Millisecond
-	h := startWebhook(t, configFor(receiver), source, nil, timing)
+	timing.Timeout = 50 * time.Millisecond
+	h := startWebhook(t, configFor(t, receiver), source, nil, timing)
 
 	start := time.Now()
 	source.set(nil, webhookAlert(alertQuiet))
 	h.check(alertT0)
 
 	require.Eventually(t, func() bool { return logs.count("post failed") == 1 }, 5*time.Second, time.Millisecond)
-	assert.Equal(t, 1+len(timing.backoff), receiver.count(), "a timeout is retried")
+	assert.Equal(t, 1+len(timing.Backoff), receiver.count(), "a timeout is retried")
 	assert.Contains(t, logs.String(), `error="no answer within 50ms"`)
 	assert.Less(t, time.Since(start), 2*time.Second, "each attempt gave up at the timeout")
 }
@@ -618,8 +630,8 @@ func TestAlertWebhook_QueueFullDropsTheOldest(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	release := receiver.holdPosts()
 	timing := idleWebhookTiming()
-	timing.queueSize = 2
-	h := startWebhook(t, configFor(receiver), &scriptedAlerts{}, nil, timing)
+	timing.QueueSize = 2
+	h := startWebhook(t, configFor(t, receiver), &scriptedAlerts{}, nil, timing)
 
 	h.enqueue(h.event(alertRaised, alertOn("bus-1", 1)))
 	// bus-1's post is with the receiver, so the queue is empty again.
@@ -678,7 +690,7 @@ func TestAlertWebhook_LogsOncePerAlert(t *testing.T) {
 	logs := captureWebhookLogs(t)
 	receiver := newWebhookReceiver(t, http.StatusInternalServerError)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 
 	source.set(nil, alertOn("bus-7", 7))
 	h.check(alertT0)
@@ -691,7 +703,7 @@ func TestAlertWebhook_LogsOncePerAlert(t *testing.T) {
 
 	// bus-8's post is the last, so once it has failed every other has.
 	require.Eventually(t, func() bool { return failuresFor(logs, "bus-8") == 1 }, 5*time.Second, time.Millisecond)
-	attempts := 1 + len(idleWebhookTiming().backoff)
+	attempts := 1 + len(idleWebhookTiming().Backoff)
 	events := eventsOf(receiver.payloads(t))
 	require.Len(t, events, 4*attempts)
 	assert.Equal(t, "cleared quiet", events[attempts])
@@ -705,9 +717,9 @@ func TestAlertWebhook_DroppedClearEndsTheAlert(t *testing.T) {
 	logs := captureWebhookLogs(t)
 	receiver := newWebhookReceiver(t, http.StatusInternalServerError)
 	timing := idleWebhookTiming()
-	timing.queueSize = 1
-	h := startWebhook(t, configFor(receiver), &scriptedAlerts{}, nil, timing)
-	attempts := 1 + len(timing.backoff)
+	timing.QueueSize = 1
+	h := startWebhook(t, configFor(t, receiver), &scriptedAlerts{}, nil, timing)
+	attempts := 1 + len(timing.Backoff)
 
 	h.enqueue(h.event(alertRaised, alertOn("bus-7", 7)))
 	require.Eventually(t, func() bool { return failuresFor(logs, "bus-7") == 1 }, 5*time.Second, time.Millisecond)
@@ -807,7 +819,7 @@ func TestAlertWebhook_StopIsIdempotent(t *testing.T) {
 	receiver.holdPosts()
 	source := &scriptedAlerts{}
 	source.set(nil, webhookAlert(alertQuiet))
-	h := startWebhook(t, configFor(receiver), source, nil, testWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, testWebhookTiming())
 
 	// A post in flight and checks still ticking.
 	receiver.waitFor(t, 1)
@@ -825,8 +837,8 @@ func TestAlertWebhook_StopDuringBackoff(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusServiceUnavailable)
 	source := &scriptedAlerts{}
 	timing := idleWebhookTiming()
-	timing.backoff = []time.Duration{time.Hour}
-	h := startWebhook(t, configFor(receiver), source, nil, timing)
+	timing.Backoff = []time.Duration{time.Hour}
+	h := startWebhook(t, configFor(t, receiver), source, nil, timing)
 
 	source.set(nil, webhookAlert(alertQuiet))
 	h.check(alertT0)
@@ -913,11 +925,11 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 // keeps the check in step with the Alerts page's reload.
 func TestDefaultAlertWebhookTiming(t *testing.T) {
 	timing := defaultAlertWebhookTiming()
-	assert.Equal(t, 30*time.Second, timing.interval)
-	assert.Equal(t, alertsPageRefresh, strconv.Itoa(int(timing.interval.Seconds())))
-	assert.Equal(t, 5*time.Second, timing.timeout)
-	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}, timing.backoff)
-	assert.Equal(t, 100, timing.queueSize)
+	assert.Equal(t, 30*time.Second, timing.Interval)
+	assert.Equal(t, alertsPageRefresh, strconv.Itoa(int(timing.Interval.Seconds())))
+	assert.Equal(t, 5*time.Second, timing.Timeout)
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}, timing.Backoff)
+	assert.Equal(t, 100, timing.QueueSize)
 }
 
 // lastPost waits for h to settle a post and returns it.
@@ -930,10 +942,10 @@ func lastPost(t *testing.T, h *alertWebhook) alertWebhookDelivery {
 func TestAlertWebhook_StatusBeforeAnyPost(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	before := time.Now()
-	h := startWebhook(t, configFor(receiver), &scriptedAlerts{}, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), &scriptedAlerts{}, nil, idleWebhookTiming())
 
 	s := h.status()
-	assert.Equal(t, configFor(receiver).host, s.Host)
+	assert.Equal(t, configFor(t, receiver).host, s.Host)
 	assert.Nil(t, s.Last)
 	assert.Zero(t, s.Waiting)
 	assert.False(t, s.Sending)
@@ -943,7 +955,7 @@ func TestAlertWebhook_StatusBeforeAnyPost(t *testing.T) {
 func TestAlertWebhook_StatusAfterASend(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 	source.set(nil, webhookAlert(alertQuiet))
 	before := time.Now()
 	h.check(alertT0)
@@ -972,7 +984,7 @@ func TestAlertWebhook_StatusAfterAFailure(t *testing.T) {
 			captureWebhookLogs(t)
 			receiver := newWebhookReceiver(t, tc.status)
 			source := &scriptedAlerts{}
-			h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+			h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 			source.set(nil, webhookAlert(alertQuiet))
 			h.check(alertT0)
 
@@ -1004,9 +1016,9 @@ func TestAlertWebhook_StatusAfterNoAnswer(t *testing.T) {
 		receiver := newWebhookReceiver(t, http.StatusOK)
 		receiver.holdPosts()
 		timing := idleWebhookTiming()
-		timing.timeout = 20 * time.Millisecond
+		timing.Timeout = 20 * time.Millisecond
 		source := &scriptedAlerts{}
-		h := startWebhook(t, configFor(receiver), source, nil, timing)
+		h := startWebhook(t, configFor(t, receiver), source, nil, timing)
 		source.set(nil, webhookAlert(alertQuiet))
 		h.check(alertT0)
 
@@ -1021,7 +1033,7 @@ func TestAlertWebhook_StatusCountsThePostsWaiting(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
 	release := receiver.holdPosts()
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, idleWebhookTiming())
 	source.set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2), alertOn("bus-3", 3))
 	h.check(alertT0)
 
@@ -1038,7 +1050,7 @@ func TestAlertWebhook_StatusWhileSending(t *testing.T) {
 	captureWebhookLogs(t)
 	receiver := newWebhookReceiver(t, http.StatusOK, http.StatusInternalServerError, http.StatusOK, http.StatusNotFound)
 	source := &scriptedAlerts{}
-	h := startWebhook(t, configFor(receiver), source, nil, testWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), source, nil, testWebhookTiming())
 
 	done := make(chan struct{})
 	go func() {

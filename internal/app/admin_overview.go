@@ -267,7 +267,7 @@ func (ui *adminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		trips:     tripsByVehicle,
 		tracked:   ui.tracker.ActiveVehicles(),
 		alerts:    alerts,
-		settings:  ui.alerts.settings,
+		settings:  ui.alerts.Settings(),
 		today:     today,
 		yesterday: yesterday,
 		health:    ui.health.Snapshot(),

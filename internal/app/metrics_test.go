@@ -371,9 +371,9 @@ func TestMetrics_Output(t *testing.T) {
 	now := time.Now()
 	trips := &fakeTripLister{}
 	alerts := newAlertWatcher(trips, testAlertSettings)
-	alerts.watchingSince = now.Add(-time.Hour)
-	alerts.record("bus-quiet", alertStop, now.Add(-5*time.Minute))
-	alerts.record("bus-quiet-2", alertStop, now.Add(-6*time.Minute))
+	alerts.SetWatchingSince(now.Add(-time.Hour))
+	reportAt(alerts, "bus-quiet", alertStop, now.Add(-5*time.Minute))
+	reportAt(alerts, "bus-quiet-2", alertStop, now.Add(-6*time.Minute))
 	reportEvery(alerts, "bus-still", alertStop, now.Add(-12*time.Minute), now, 5*time.Second)
 	quiet, quiet2, still := alertTrip("bus-quiet", now.Add(-time.Hour)), alertTrip("bus-quiet-2", now.Add(-time.Hour)), alertTrip("bus-still", now.Add(-time.Hour))
 	quiet2.ID, still.ID = 8, 9
@@ -568,8 +568,8 @@ func TestMetrics_NoSecrets(t *testing.T) {
 	now := time.Now()
 	trips := &fakeTripLister{}
 	alerts := newAlertWatcher(trips, testAlertSettings)
-	alerts.watchingSince = now.Add(-time.Hour)
-	alerts.record("bus-quiet", alertStop, now.Add(-5*time.Minute))
+	alerts.SetWatchingSince(now.Add(-time.Hour))
+	reportAt(alerts, "bus-quiet", alertStop, now.Add(-5*time.Minute))
 	trip := alertTrip("bus-quiet", now.Add(-time.Hour))
 	trip.DriverName = "driver.private@agency.example"
 	trips.trips = []model.TripSummary{trip}

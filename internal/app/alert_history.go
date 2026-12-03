@@ -2,14 +2,11 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
-	"github.com/OneBusAway/vehicle-positions/internal/store/db"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // AlertHistoryStore is where the alert recorder keeps each alert's row in
@@ -104,10 +101,10 @@ type failedRaise struct {
 
 // startAlertJobs starts what follows the alerts the watcher works out: the
 // recorder, always, and the webhook, which posts them to cfg's URL, when cfg
-// is set. Both work the alerts out every timing.interval, so an alert is
+// is set. Both work the alerts out every timing.Interval, so an alert is
 // recorded as raised and cleared when the webhook posts it. stop stops both.
 func startAlertJobs(store AlertHistoryStore, alerts *alertWatcher, index func() *rider.Index, cfg *alertWebhookConfig, timing alertWebhookTiming) (stop func()) {
-	recorder := newAlertRecorder(store, alerts, alerts.watchingSince, alertHistorySettle(alerts.settings), timing.interval)
+	recorder := newAlertRecorder(store, alerts, alerts.watchingSince, alertHistorySettle(alerts.settings), timing.Interval)
 	if cfg == nil {
 		return recorder.Stop
 	}
@@ -128,7 +125,10 @@ func alertHistorySettle(settings alertSettings) time.Duration {
 }
 
 // newAlertRecorder starts the recorder: alerts are read from source every
-// interval and kept in store. started is when the watcher started.
+// interval and kept in store. started is when the watcher started. The server
+// starts it through startAlertJobs. The tests that run the recorder against
+// the real store start it here, with an interval that never comes, and call
+// check themselves.
 func newAlertRecorder(store AlertHistoryStore, source alertSource, started time.Time, settle, interval time.Duration) *alertRecorder {
 	// A background job outlives any request, so it owns its context.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -263,83 +263,4 @@ func (r *alertRecorder) check(now time.Time) {
 	if cleared > 0 {
 		slog.Info("alert history: cleared the alerts open before the start that did not come back", "cleared", cleared)
 	}
-}
-
-// RaiseAlert opens a's row: the route and GTFS trip are the trip not started
-// for a not-started alert, the trip running for the others.
-func (s *Store) RaiseAlert(ctx context.Context, a alertEntry) (int64, error) {
-	gtfsTripID, routeID := a.Trip.GtfsTripID, a.Trip.RouteID
-	if a.NextTrip != nil {
-		gtfsTripID, routeID = a.NextTrip.GtfsTripID, a.NextTrip.RouteID
-	}
-	id, err := s.queries.RaiseAlert(ctx, db.RaiseAlertParams{
-		Kind:       a.Kind,
-		VehicleID:  a.Trip.VehicleID,
-		TripID:     a.Trip.ID,
-		GtfsTripID: gtfsTripID,
-		RouteID:    routeID,
-		RaisedAt:   pgtype.Timestamptz{Time: a.Since, Valid: true},
-	})
-	if err != nil {
-		return 0, fmt.Errorf("raise alert: %w", err)
-	}
-	return id, nil
-}
-
-func (s *Store) ClearAlert(ctx context.Context, id int64, at time.Time) error {
-	if err := s.queries.ClearAlert(ctx, db.ClearAlertParams{ID: id, ClearedAt: pgtype.Timestamptz{Time: at, Valid: true}}); err != nil {
-		return fmt.Errorf("clear alert: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) ClearAlertsLeftOpen(ctx context.Context, keep []int64, at time.Time) (int64, error) {
-	n, err := s.queries.ClearAlertsLeftOpen(ctx, db.ClearAlertsLeftOpenParams{Keep: keep, ClearedAt: pgtype.Timestamptz{Time: at, Valid: true}})
-	if err != nil {
-		return 0, fmt.Errorf("clear alerts left open: %w", err)
-	}
-	return n, nil
-}
-
-func (s *Store) ListClearedAlerts(ctx context.Context, kind string, limit, offset int) ([]clearedAlert, error) {
-	var rows []db.ListClearedAlertsRow
-	var err error
-	if kind == "" {
-		rows, err = s.queries.ListClearedAlerts(ctx, db.ListClearedAlertsParams{Limit: int32(limit), Offset: int32(offset)})
-	} else {
-		var ofKind []db.ListClearedAlertsOfKindRow
-		ofKind, err = s.queries.ListClearedAlertsOfKind(ctx, db.ListClearedAlertsOfKindParams{Kind: kind, Limit: int32(limit), Offset: int32(offset)})
-		for _, row := range ofKind {
-			rows = append(rows, db.ListClearedAlertsRow(row))
-		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list cleared alerts: %w", err)
-	}
-
-	alerts := make([]clearedAlert, 0, len(rows))
-	for _, row := range rows {
-		alerts = append(alerts, clearedAlert{
-			ID:           row.ID,
-			Kind:         row.Kind,
-			VehicleID:    row.VehicleID,
-			VehicleLabel: row.VehicleLabel,
-			TripID:       row.TripID,
-			GtfsTripID:   row.GtfsTripID,
-			RouteID:      row.RouteID,
-			RaisedAt:     row.RaisedAt.Time,
-			ClearedAt:    row.ClearedAt.Time,
-		})
-	}
-	return alerts, nil
-}
-
-// PruneClearedAlerts deletes the alerts that cleared before cutoff and
-// returns how many it deleted.
-func (s *Store) PruneClearedAlerts(ctx context.Context, cutoff time.Time) (int64, error) {
-	n, err := s.queries.DeleteClearedAlertsBefore(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
-	if err != nil {
-		return 0, fmt.Errorf("prune cleared alerts: %w", err)
-	}
-	return n, nil
 }

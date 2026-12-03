@@ -432,7 +432,7 @@ func (ui *adminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 	ui.renderAdmin(w, r, http.StatusOK, "map.html", map[string]interface{}{
 		"Title":      "Live map",
 		"Page":       "map",
-		"QuietAfter": int(ui.alerts.settings.quietAfter / time.Second),
+		"QuietAfter": int(ui.alerts.Settings().quietAfter / time.Second),
 		// The on-time window, so the card calls a vehicle early, late or on
 		// time as the trip page and the Trips list do
 		// (reporting.ReportSettings.Verdict). The page names them

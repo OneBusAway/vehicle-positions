@@ -43,17 +43,19 @@ const (
 const googleChatHost = "chat.googleapis.com"
 
 // alertWebhookTiming is how often the webhook works the alerts out and how it
-// sends them.
+// sends them. The server always passes defaultAlertWebhookTiming. The fields
+// are there to be set by the tests that start the jobs, which cannot wait 30
+// seconds for a check.
 type alertWebhookTiming struct {
-	// interval is the time between two checks.
-	interval time.Duration
-	// timeout bounds one attempt at a post.
-	timeout time.Duration
-	// backoff is the wait before each retry; there are as many retries as
+	// Interval is the time between two checks.
+	Interval time.Duration
+	// Timeout bounds one attempt at a post.
+	Timeout time.Duration
+	// Backoff is the wait before each retry; there are as many retries as
 	// waits.
-	backoff []time.Duration
-	// queueSize is how many posts may wait to be sent.
-	queueSize int
+	Backoff []time.Duration
+	// QueueSize is how many posts may wait to be sent.
+	QueueSize int
 }
 
 // defaultAlertWebhookTiming is the timing main uses.
@@ -73,10 +75,10 @@ type alertWebhookTiming struct {
 // newest posts are the ones worth keeping.
 func defaultAlertWebhookTiming() alertWebhookTiming {
 	return alertWebhookTiming{
-		interval:  30 * time.Second,
-		timeout:   5 * time.Second,
-		backoff:   []time.Duration{time.Second, 2 * time.Second, 4 * time.Second},
-		queueSize: 100,
+		Interval:  30 * time.Second,
+		Timeout:   5 * time.Second,
+		Backoff:   []time.Duration{time.Second, 2 * time.Second, 4 * time.Second},
+		QueueSize: 100,
 	}
 }
 
@@ -271,7 +273,7 @@ func newAlertWebhook(cfg alertWebhookConfig, source alertSource, settings alertS
 		schedule: index,
 		timing:   timing,
 		client: &http.Client{
-			Timeout: timing.timeout,
+			Timeout: timing.Timeout,
 			// A redirect is not followed: on a 301 or 302 Go would resend the
 			// POST as a GET with no body and count the page it lands on as
 			// sent.
@@ -297,7 +299,7 @@ func (h *alertWebhook) Stop() {
 }
 
 func (h *alertWebhook) checkEvery() {
-	ticker := time.NewTicker(h.timing.interval)
+	ticker := time.NewTicker(h.timing.Interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -315,7 +317,7 @@ func (h *alertWebhook) checkEvery() {
 // other. A check that fails changes nothing: an outage neither raises nor
 // clears an alert.
 func (h *alertWebhook) check(now time.Time) {
-	ctx, cancel := context.WithTimeout(h.ctx, h.timing.interval)
+	ctx, cancel := context.WithTimeout(h.ctx, h.timing.Interval)
 	defer cancel()
 	alerts, err := h.source.list(ctx, now)
 	if err != nil {
@@ -444,7 +446,7 @@ func aheadWords(a *alertAhead) string {
 func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 	h.mu.Lock()
 	var dropped alertWebhookEvent
-	full := len(h.queue) >= h.timing.queueSize
+	full := len(h.queue) >= h.timing.QueueSize
 	if full {
 		dropped = h.queue[0]
 		h.queue = h.queue[1:]
@@ -519,7 +521,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
 	}
 }
 
-// deliver posts p, retrying after each wait in timing.backoff when the
+// deliver posts p, retrying after each wait in timing.Backoff when the
 // receiver could not be reached or timed out, or answered 5xx or 429 Too Many
 // Requests. Any other answer is final: a 4xx says the post itself is wrong, and
 // sending it again gets the same answer.
@@ -539,11 +541,11 @@ func (h *alertWebhook) deliver(p alertWebhookPayload) error {
 
 	for attempt := 0; ; attempt++ {
 		retry, err := h.post(body)
-		if err == nil || !retry || attempt == len(h.timing.backoff) {
+		if err == nil || !retry || attempt == len(h.timing.Backoff) {
 			return err
 		}
 		select {
-		case <-time.After(h.timing.backoff[attempt]):
+		case <-time.After(h.timing.Backoff[attempt]):
 		case <-h.ctx.Done():
 			return h.ctx.Err()
 		}
@@ -602,7 +604,7 @@ func (h *alertWebhook) post(body []byte) (retry bool, err error) {
 func (h *alertWebhook) noAnswer(err error) error {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return &webhookFailure{plain: "No answer within " + h.timing.timeout.String(), err: fmt.Errorf("no answer within %s", h.timing.timeout)}
+		return &webhookFailure{plain: "No answer within " + h.timing.Timeout.String(), err: fmt.Errorf("no answer within %s", h.timing.Timeout)}
 	}
 	var dialErr *net.OpError
 	if errors.As(err, &dialErr) && dialErr.Op == "dial" {

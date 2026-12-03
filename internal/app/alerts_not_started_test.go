@@ -18,11 +18,11 @@ import (
 
 // notStartedSettings are main's defaults.
 var notStartedSettings = alertSettings{
-	quietAfter:       defaultAlertQuietAfter,
-	stoppedAfter:     defaultAlertStoppedAfter,
-	offRouteDistance: rider.DefaultThresholds().MaxShapeDistance,
-	offRouteAfter:    defaultAlertOffRouteAfter,
-	notStartedAfter:  defaultAlertNotStartedAfter,
+	quietAfter:       alertDefaults.quietAfter,
+	stoppedAfter:     alertDefaults.stoppedAfter,
+	offRouteDistance: alertDefaults.offRouteDistance,
+	offRouteAfter:    alertDefaults.offRouteAfter,
+	notStartedAfter:  alertDefaults.notStartedAfter,
 }
 
 // feedZone is the test feed's timezone.
@@ -65,7 +65,7 @@ func blockFixtureIndex(t *testing.T) *rider.Index {
 
 // newBlockWatcher is a watcher with main's defaults, reading the schedule ix.
 func newBlockWatcher(ix *rider.Index) *alertWatcher {
-	w := newAlertWatcher(&fakeTripLister{}, notStartedSettings)
+	w := newAlertWatcher(&lockedTripLister{}, notStartedSettings)
 	w.watchRoutes(func() *rider.Index { return ix })
 	return w
 }
@@ -259,15 +259,15 @@ func TestAlerts_NotStartedNeedsABlock(t *testing.T) {
 	}
 
 	t.Run("watcher never given a schedule", func(t *testing.T) {
-		w := newAlertWatcher(&fakeTripLister{}, notStartedSettings)
+		w := newAlertWatcher(&lockedTripLister{}, notStartedSettings)
 		assert.Empty(t, w.notStarted(nil, []model.TripSummary{t1Run()}, onBlockDay(8, 36, 0)))
 	})
 }
 
-// blockTripsStore lists active trips as fakeTripLister does, and the trips
+// blockTripsStore lists active trips as lockedTripLister does, and the trips
 // started in a window from recent, noting the window it was asked for.
 type blockTripsStore struct {
-	fakeTripLister
+	lockedTripLister
 	recent   []model.TripSummary
 	err      error
 	from, to time.Time
@@ -293,7 +293,7 @@ func TestAlerts_ListIncludesNotStarted(t *testing.T) {
 		store := &blockTripsStore{recent: []model.TripSummary{t1Run(), relief, quiet}}
 		store.trips = []model.TripSummary{quiet}
 		w := newAlertWatcher(store, notStartedSettings)
-		w.watchingSince = onBlockDay(7, 0, 0)
+		w.SetWatchingSince(onBlockDay(7, 0, 0))
 		w.watchRoutes(func() *rider.Index { return ix })
 		w.watchBlocks(store)
 

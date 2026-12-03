@@ -35,8 +35,8 @@ func twoAlerts(now time.Time) *alertWatcher {
 	start := now.Add(-time.Hour)
 	trips := &fakeTripLister{}
 	w := newAlertWatcher(trips, testAlertSettings)
-	w.watchingSince = start
-	w.record("bus-quiet", alertStop, now.Add(-5*time.Minute))
+	w.SetWatchingSince(start)
+	reportAt(w, "bus-quiet", alertStop, now.Add(-5*time.Minute))
 	reportEvery(w, "bus-still", alertStop, now.Add(-12*time.Minute), now, 5*time.Second)
 
 	quiet := alertTrip("bus-quiet", start)
@@ -152,7 +152,7 @@ func TestSidebar_AlertBadge(t *testing.T) {
 func alertsWithWebhook(t *testing.T, cfg *alertWebhookConfig) *http.ServeMux {
 	t.Helper()
 	watcher := quietWatcher()
-	stop := startAlertJobs(&fakeAlertHistory{}, watcher, func() *rider.Index { return nil }, cfg, testWebhookTiming())
+	stop := startAlertJobs(&noopStore{}, watcher, func() *rider.Index { return nil }, cfg, testWebhookTiming())
 	t.Cleanup(stop)
 	return newAlertsMux(t, watcher)
 }
@@ -177,10 +177,10 @@ func TestAlertsPage_WebhookNotSet(t *testing.T) {
 
 func TestAlertsPage_WebhookNothingSentYet(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
-	cfg := configFor(receiver)
+	cfg := configFor(t, receiver)
 	// Nothing to post: no trip is running.
 	watcher := newAlertWatcher(&lockedTripLister{}, offRouteSettings)
-	stop := startAlertJobs(&fakeAlertHistory{}, watcher, func() *rider.Index { return nil }, &cfg, testWebhookTiming())
+	stop := startAlertJobs(&noopStore{}, watcher, func() *rider.Index { return nil }, &cfg, testWebhookTiming())
 	t.Cleanup(stop)
 
 	body := requestAdminPage(t, newAlertsMux(t, watcher), "/admin/alerts").Body.String()
@@ -192,7 +192,7 @@ func TestAlertsPage_WebhookNothingSentYet(t *testing.T) {
 
 func TestAlertsPage_WebhookSent(t *testing.T) {
 	receiver := newWebhookReceiver(t, http.StatusOK)
-	cfg := configFor(receiver)
+	cfg := configFor(t, receiver)
 	body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), `<span class="pill pill-ok">Sent</span>`)
 	assert.Regexp(t, `<span class="pill pill-ok">Sent</span> \d\d:\d\d, \d+ [A-Z][a-z]{2}, Gone quiet for bus-7, raised</td>`, body)
 	assert.NotContains(t, body, "pill-warn\">Failed")
@@ -201,7 +201,7 @@ func TestAlertsPage_WebhookSent(t *testing.T) {
 func TestAlertsPage_WebhookFailing(t *testing.T) {
 	captureWebhookLogs(t)
 	receiver := newWebhookReceiver(t, http.StatusInternalServerError)
-	cfg := configFor(receiver)
+	cfg := configFor(t, receiver)
 	body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), `<span class="pill pill-warn">Failed</span>`)
 	assert.Contains(t, body, `Gone quiet for bus-7, raised<span class="sub">Answered 500 Internal Server Error</span>`)
 }
@@ -209,7 +209,7 @@ func TestAlertsPage_WebhookFailing(t *testing.T) {
 func TestAlertsPage_WebhookCannotConnect(t *testing.T) {
 	captureWebhookLogs(t)
 	gone := httptest.NewServer(http.NotFoundHandler())
-	cfg := alertWebhookConfig{url: gone.URL + "/hook", host: strings.TrimPrefix(gone.URL, "http://")}
+	cfg := webhookConfigAt(t, gone.URL+"/hook")
 	gone.Close()
 	body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), `<span class="pill pill-warn">Failed</span>`)
 	assert.Contains(t, body, `<span class="sub">Could not connect to `+cfg.host+`</span>`)
@@ -222,7 +222,7 @@ func TestAlertsPage_WebhookURLStaysHidden(t *testing.T) {
 	for _, answer := range []int{http.StatusOK, http.StatusForbidden, http.StatusFound} {
 		receiver := newWebhookReceiver(t, answer)
 		host := strings.TrimPrefix(receiver.URL, "http://")
-		cfg := alertWebhookConfig{url: receiver.URL + "/services/T0SECRET/B0SECRET/XSECRETTOKEN?token=QSECRET&key=KSECRET", host: host}
+		cfg := webhookConfigAt(t, receiver.URL+"/services/T0SECRET/B0SECRET/XSECRETTOKEN?token=QSECRET&key=KSECRET")
 		body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), "Gone quiet for bus-7, raised")
 		assert.Contains(t, body, "Posting to "+host)
 		for _, secret := range []string{"SECRET", "/services", "token=", "key=", "/B0", "?" + "token"} {

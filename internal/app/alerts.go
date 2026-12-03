@@ -3,15 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math"
-	"net/http"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
-	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -146,11 +143,6 @@ type alertAhead struct {
 	ScheduledGapS int    `json:"scheduled_gap_s"`
 }
 
-type alertListResponse struct {
-	Count  int          `json:"count"`
-	Alerts []alertEntry `json:"alerts"`
-}
-
 // positionSample is one accepted report: when the server accepted it and
 // where it put the vehicle.
 type positionSample struct {
@@ -238,6 +230,28 @@ func newAlertWatcher(trips model.TripLister, settings alertSettings) *alertWatch
 		history:       make(map[string][]positionSample),
 		routes:        make(map[string]routeState),
 	}
+}
+
+// SetWatchingSince makes the watcher count a quiet vehicle from since at the
+// earliest, as though it had started then. The server never calls it: a
+// watcher starts when it is made. It lets a test whose trips start at a time
+// it chose give the watcher a start to match.
+func (w *alertWatcher) SetWatchingSince(since time.Time) { w.watchingSince = since }
+
+// Settings are the thresholds the watcher judges by. The pages that word an
+// alert, or say what the thresholds are, read them.
+func (w *alertWatcher) Settings() alertSettings { return w.settings }
+
+// WebhookStatus is how the posts to ALERT_WEBHOOK_URL have gone, for the
+// Alerts page, read in one go under the webhook's lock so the page never
+// shows a post half way through being settled. It is nil when the setting is
+// unset.
+func (w *alertWatcher) WebhookStatus() *alertWebhookStatus {
+	if w.webhook == nil {
+		return nil
+	}
+	status := w.webhook.status()
+	return &status
 }
 
 // watchRoutes makes the watcher judge each report against its trip's shape in
@@ -697,37 +711,4 @@ func nextOnBlock(ix *rider.Index, block []*rider.TripInfo, serviceDate string, a
 		return nil
 	}
 	return next
-}
-
-// alertFeed is the LocationStore that POST /api/v1/locations saves through, so
-// the watcher sees every report the server saves. One refused or not saved was
-// answered with an error and is not recorded. A saved report is recorded even
-// when the tracker then refuses it because the vehicle was removed while it was
-// being handled: the report did happen, and the watcher only uses it while the
-// vehicle has an active trip.
-type alertFeed struct {
-	model.LocationStore
-	alerts *alertWatcher
-}
-
-func (f alertFeed) SaveLocation(ctx context.Context, loc *model.LocationReport) error {
-	if err := f.LocationStore.SaveLocation(ctx, loc); err != nil {
-		return err
-	}
-	f.alerts.report(loc, time.Now())
-	return nil
-}
-
-// handleListAlerts returns the current alerts, the same list the admin Alerts
-// page shows.
-func handleListAlerts(alerts *alertWatcher) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		list, err := alerts.list(r.Context(), time.Now())
-		if err != nil {
-			slog.Error("failed to list alerts", "error", err)
-			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list alerts"})
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, alertListResponse{Count: len(list), Alerts: list})
-	}
 }

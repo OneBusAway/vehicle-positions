@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,31 +23,26 @@ import (
 )
 
 // bunchedSettings are main's defaults.
-var bunchedSettings = alertSettings{
-	quietAfter:       defaultAlertQuietAfter,
-	stoppedAfter:     defaultAlertStoppedAfter,
-	offRouteDistance: rider.DefaultThresholds().MaxShapeDistance,
-	offRouteAfter:    defaultAlertOffRouteAfter,
-	notStartedAfter:  defaultAlertNotStartedAfter,
-	bunchedAfter:     defaultAlertBunchedAfter,
-}
+var bunchedSettings = alertDefaults
 
 // bunchTest is a watcher over the gap fixture whose tracker holds the cars
-// of the latest look. Fix times count from bunchClock, and the server's
-// times from heard.
+// of the latest look, and which lists the trips of the latest look or
+// listing. Fix times count from bunchClock, and the server's times from
+// heard.
 type bunchTest struct {
 	t       *testing.T
 	ix      *rider.Index
 	w       *alertWatcher
+	lister  *lockedTripLister
 	heard   time.Time
 	mu      sync.Mutex
 	tracked []*tracking.VehicleState
 }
 
 func newBunchTest(t *testing.T, heard time.Time) *bunchTest {
-	b := &bunchTest{t: t, ix: reportingtest.GapFixtureIndex(t), heard: heard}
-	b.w = newAlertWatcher(&fakeTripLister{}, bunchedSettings)
-	b.w.watchingSince = heard.Add(-time.Hour)
+	b := &bunchTest{t: t, ix: reportingtest.GapFixtureIndex(t), lister: &lockedTripLister{}, heard: heard}
+	b.w = newAlertWatcher(b.lister, bunchedSettings)
+	b.w.SetWatchingSince(heard.Add(-time.Hour))
 	b.w.watchRoutes(func() *rider.Index { return b.ix })
 	b.w.watchBunching(func() []*tracking.VehicleState {
 		b.mu.Lock()
@@ -68,7 +64,7 @@ func (b *bunchTest) report(after time.Duration, cars ...liveCar) []model.TripSum
 	trips, states := liveCars(b.t, b.ix, bunchClock, b.heard, cars...)
 	for _, v := range states {
 		info := ridertest.MustTrip(b.t, b.ix, v.TripID)
-		b.w.record(v.VehicleID, info.Shape.PointAt(*v.AlongShape), v.UpdatedAt)
+		reportAt(b.w, v.VehicleID, info.Shape.PointAt(*v.AlongShape), v.UpdatedAt)
 	}
 	b.mu.Lock()
 	b.tracked = states
@@ -76,9 +72,20 @@ func (b *bunchTest) report(after time.Duration, cars ...liveCar) []model.TripSum
 	return trips
 }
 
-// look works the alerts out after after.
+// look works the alerts out after after, with trips the active ones.
 func (b *bunchTest) look(trips []model.TripSummary, after time.Duration) []alertEntry {
-	return b.w.alerts(trips, b.heard.Add(after))
+	b.t.Helper()
+	b.list(trips)
+	alerts, err := b.w.list(context.Background(), b.heard.Add(after))
+	require.NoError(b.t, err)
+	return alerts
+}
+
+// list makes trips the active ones, for whoever reads the watcher next.
+func (b *bunchTest) list(trips []model.TripSummary) {
+	b.lister.mu.Lock()
+	defer b.lister.mu.Unlock()
+	b.lister.trips = trips
 }
 
 // bunchedPair is bus-F 75 s behind bus-L on GN, every 10 minutes at ST2.
@@ -307,8 +314,8 @@ func newTrackerBunchTest(t *testing.T, settings alertSettings) *trackerBunchTest
 	tracker := tracking.NewTracker(5 * time.Minute)
 	t.Cleanup(tracker.Stop)
 	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance))
-	w := newAlertWatcher(&fakeTripLister{}, settings)
-	w.watchingSince = time.Now().Add(-time.Hour)
+	w := newAlertWatcher(&lockedTripLister{}, settings)
+	w.SetWatchingSince(time.Now().Add(-time.Hour))
 	w.watchRoutes(func() *rider.Index { return ix })
 	w.watchBunching(tracker.ActiveVehicles)
 	start := time.Now().Add(-10 * time.Minute)
@@ -385,10 +392,8 @@ func TestAlerts_BunchedWhileReportsArrive(t *testing.T) {
 func TestHandleListAlerts_Bunched(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	b := newBunchTest(t, now.Add(-4*time.Minute))
-	lister := &fakeTripLister{trips: b.report(0, bunchedPair()...)}
-	b.w.trips = lister
-	b.look(lister.trips, 0)
-	lister.trips = b.report(4*time.Minute, bunchedPair()...)
+	b.look(b.report(0, bunchedPair()...), 0)
+	b.list(b.report(4*time.Minute, bunchedPair()...))
 
 	rec := httptest.NewRecorder()
 	handleListAlerts(b.w)(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/alerts", nil))
@@ -444,21 +449,18 @@ func TestAdminMapCardReadsTheVehicleAhead(t *testing.T) {
 	}
 }
 
-// listedBunch is a bunchTest whose watcher lists its trips from lister, as
-// the recorder, the webhook and the pages read it, with bus-F found bunched
-// at the start and the trips of the latest report listed.
-func listedBunch(t *testing.T, heard time.Time) (*bunchTest, *fakeTripLister) {
+// listedBunch is a bunchTest with bus-F found bunched at the start, as the
+// recorder, the webhook and the pages then read it.
+func listedBunch(t *testing.T, heard time.Time) *bunchTest {
 	b := newBunchTest(t, heard)
-	lister := &fakeTripLister{trips: b.report(0, bunchedPair()...)}
-	b.w.trips = lister
-	b.look(lister.trips, 0)
-	return b, lister
+	b.look(b.report(0, bunchedPair()...), 0)
+	return b
 }
 
 func TestAlertsPage_Bunched(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	b, lister := listedBunch(t, now.Add(-4*time.Minute))
-	lister.trips = b.report(4*time.Minute, bunchedPair()...)
+	b := listedBunch(t, now.Add(-4*time.Minute))
+	b.list(b.report(4*time.Minute, bunchedPair()...))
 	mux := newAlertsMux(t, b.w)
 
 	body := getAdminPage(t, mux, "/admin/alerts")
@@ -507,15 +509,15 @@ func TestOverview_NamesTheVehicleAhead(t *testing.T) {
 // on the vehicle behind's trip, raised at the start of its spell, which a
 // change of the vehicle ahead keeps and spreading out clears.
 func TestAlertRecorder_Bunched(t *testing.T) {
-	b, lister := listedBunch(t, bunchClock)
+	b := listedBunch(t, bunchClock)
 	store := &fakeAlertHistory{}
 	r := newAlertRecorder(store, b.w, bunchClock, time.Hour, time.Hour)
 	t.Cleanup(r.Stop)
 
-	lister.trips = b.report(3*time.Minute, bunchedPair()...)
+	b.list(b.report(3*time.Minute, bunchedPair()...))
 	r.check(bunchClock.Add(3 * time.Minute))
 	behindM := []liveCar{{name: "F", trip: "GN", along: 125}, {name: "M", trip: "GN", along: 225}}
-	lister.trips = b.report(4*time.Minute, behindM...)
+	b.list(b.report(4*time.Minute, behindM...))
 	r.check(bunchClock.Add(4 * time.Minute))
 
 	require.Len(t, store.raised, 1, "one alert while the vehicle ahead changes")
@@ -527,7 +529,7 @@ func TestAlertRecorder_Bunched(t *testing.T) {
 	assert.Equal(t, "bus-F", raised.Trip.VehicleID)
 
 	spreadOut := []liveCar{{name: "F", trip: "GN", along: 125}, {name: "M", trip: "GN", along: 900}}
-	lister.trips = b.report(5*time.Minute, spreadOut...)
+	b.list(b.report(5*time.Minute, spreadOut...))
 	r.check(bunchClock.Add(5 * time.Minute))
 	assert.Equal(t, []historyClear{{1, bunchClock.Add(5 * time.Minute)}}, store.cleared)
 }
@@ -535,13 +537,13 @@ func TestAlertRecorder_Bunched(t *testing.T) {
 // TestAlertWebhook_Bunched posts the watcher's own bunched alert, naming the
 // vehicle ahead, and its clear.
 func TestAlertWebhook_Bunched(t *testing.T) {
-	b, lister := listedBunch(t, bunchClock)
+	b := listedBunch(t, bunchClock)
 	receiver := newWebhookReceiver(t, http.StatusOK)
-	h := startWebhook(t, configFor(receiver), b.w, b.ix, idleWebhookTiming())
+	h := startWebhook(t, configFor(t, receiver), b.w, b.ix, idleWebhookTiming())
 
-	lister.trips = b.report(3*time.Minute, bunchedPair()...)
+	b.list(b.report(3*time.Minute, bunchedPair()...))
 	h.check(bunchClock.Add(3 * time.Minute))
-	lister.trips = b.report(4*time.Minute, bunchedPair()[:1]...)
+	b.list(b.report(4*time.Minute, bunchedPair()[:1]...))
 	h.check(bunchClock.Add(4 * time.Minute))
 	receiver.waitFor(t, 2)
 

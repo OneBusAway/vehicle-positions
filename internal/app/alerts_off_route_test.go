@@ -24,17 +24,17 @@ import (
 // offRouteSettings are main's defaults, with the off-route distance that
 // RIDER_MAX_SHAPE_DISTANCE defaults to.
 var offRouteSettings = alertSettings{
-	quietAfter:       defaultAlertQuietAfter,
-	stoppedAfter:     defaultAlertStoppedAfter,
-	offRouteDistance: rider.DefaultThresholds().MaxShapeDistance,
-	offRouteAfter:    defaultAlertOffRouteAfter,
+	quietAfter:       alertDefaults.quietAfter,
+	stoppedAfter:     alertDefaults.stoppedAfter,
+	offRouteDistance: alertDefaults.offRouteDistance,
+	offRouteAfter:    alertDefaults.offRouteAfter,
 }
 
 // newRouteWatcher is newTestWatcher with offRouteSettings, judging reports
 // against the trips in ix.
 func newRouteWatcher(ix *rider.Index) *alertWatcher {
-	w := newTestWatcher()
-	w.settings = offRouteSettings
+	w := newAlertWatcher(&lockedTripLister{}, offRouteSettings)
+	w.SetWatchingSince(alertT0.Add(-time.Hour))
 	w.watchRoutes(func() *rider.Index { return ix })
 	return w
 }
@@ -371,8 +371,8 @@ func TestAlerts_OffRouteNeedsAShape(t *testing.T) {
 	}
 
 	t.Run("watcher never given a schedule", func(t *testing.T) {
-		w := newTestWatcher()
-		w.settings = offRouteSettings
+		w := newAlertWatcher(&lockedTripLister{}, offRouteSettings)
+		w.SetWatchingSince(alertT0.Add(-time.Hour))
 		firstOff := alertT0.Add(time.Minute)
 		lastOff := firstOff.Add(offRouteSettings.offRouteAfter + time.Minute)
 		driveT1(w, firstOff, lastOff, 50, 200, nil)
@@ -518,10 +518,17 @@ func (s *startedAtT0Store) AuthorizeLocation(_ context.Context, loc *model.Locat
 func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	// Three reports in a row, more than a driver may send at once.
-	limiter := NewKeyedRateLimiter(time.Millisecond, 3, false)
+	// Five reports in a row, more than a driver may send at once.
+	limiter := NewKeyedRateLimiter(time.Millisecond, 5, false)
 	defer limiter.Stop()
-	alerts := newRouteWatcher(ridertest.PlainFixtureIndex(t))
+	// Any two reports from off the route, however close together, raise the
+	// alert, so the test need not wait out ALERT_OFF_ROUTE_AFTER.
+	settings := offRouteSettings
+	settings.offRouteAfter = time.Nanosecond
+	ix := ridertest.PlainFixtureIndex(t)
+	alerts := newAlertWatcher(&lockedTripLister{trips: []model.TripSummary{alertTrip("bus-7", alertT0)}}, settings)
+	alerts.SetWatchingSince(alertT0.Add(-time.Hour))
+	alerts.watchRoutes(func() *rider.Index { return ix })
 	mux := newMux(&startedAtT0Store{}, tracker, limiter, testSecret, testTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
 	driverToken, err := generateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, testSecret, defaultAccessTokenTTL)
 	require.NoError(t, err)
@@ -539,13 +546,17 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	}
 
 	post(ridertest.AlongT1(100, 3), 5)
-	require.Equal(t, alertT0, alerts.routes["bus-7"].tripStart, "joined the route of the trip AuthorizeLocation found")
-
 	post(ridertest.AlongT1(100, 200), 150)
-	assert.True(t, alerts.routes["bus-7"].offSince.IsZero(), "200 m out with 150 m accuracy is not off route")
+	post(ridertest.AlongT1(100, 200), 150)
+	assert.Empty(t, listedAlerts(t, alerts), "200 m out with 150 m accuracy is not off route, twice over")
 
 	post(ridertest.AlongT1(100, 200), 10)
-	assert.False(t, alerts.routes["bus-7"].offSince.IsZero())
+	post(ridertest.AlongT1(100, 200), 10)
+	got := listedAlerts(t, alerts)
+	// The alert is only for a vehicle that joined the route of this trip,
+	// the one that started at alertT0, as AuthorizeLocation found it.
+	require.Len(t, got, 1, "off the route of the trip AuthorizeLocation found")
+	assert.Equal(t, alertOffRoute, got[0].Kind)
 }
 
 // TestAlerts_OffRouteFromStore runs the off-route alert over a real trip: the
@@ -559,7 +570,7 @@ func TestAlerts_OffRouteFromStore(t *testing.T) {
 	trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "R1", "T1")
 	require.NoError(t, err)
 	w := newAlertWatcher(store, offRouteSettings)
-	w.watchingSince = trip.StartTime
+	w.SetWatchingSince(trip.StartTime)
 	ix := ridertest.PlainFixtureIndex(t)
 	w.watchRoutes(func() *rider.Index { return ix })
 	report := func(pos rider.LatLon, at time.Time) {

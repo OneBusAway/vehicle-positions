@@ -220,7 +220,7 @@ func TestAlertRecorder_WritesCutShortByStopAreNotErrors(t *testing.T) {
 
 			// The quiet alert has gone and another has come, so the next check
 			// has a clear and a raise to make, and both fail as cancelled.
-			logs := captureLogs(t)
+			logs := captureWebhookLogs(t)
 			if stopped {
 				r.cancel()
 			}
@@ -371,16 +371,23 @@ func TestAlertHistorySettle(t *testing.T) {
 	assert.Equal(t, 41*time.Minute, alertHistorySettle(settings), "a bunched vehicle is found again only after ALERT_BUNCHED_AFTER")
 }
 
-// lockedTripLister is a TripLister the recorder and the webhook can both read
-// at once.
+// lockedTripLister is the TripLister an alert test's watcher reads its active
+// trips from, which the recorder and the webhook can both read at once. err
+// fails the read, and captured is the filter it was last asked for.
 type lockedTripLister struct {
-	mu    sync.Mutex
-	trips []model.TripSummary
+	mu       sync.Mutex
+	trips    []model.TripSummary
+	err      error
+	captured model.TripFilter
 }
 
-func (l *lockedTripLister) ListTrips(context.Context, model.TripFilter) ([]model.TripSummary, error) {
+func (l *lockedTripLister) ListTrips(_ context.Context, filter model.TripFilter) ([]model.TripSummary, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.captured = filter
+	if l.err != nil {
+		return nil, l.err
+	}
 	return l.trips, nil
 }
 
@@ -389,7 +396,7 @@ func (l *lockedTripLister) ListTrips(context.Context, model.TripFilter) ([]model
 func quietWatcher() *alertWatcher {
 	start := time.Now().Add(-time.Hour)
 	w := newAlertWatcher(&lockedTripLister{trips: []model.TripSummary{alertTrip("bus-7", start)}}, offRouteSettings)
-	w.watchingSince = start
+	w.SetWatchingSince(start)
 	return w
 }
 
@@ -407,7 +414,7 @@ func TestStartAlertJobs(t *testing.T) {
 	t.Run("with one the webhook posts as well", func(t *testing.T) {
 		receiver := newWebhookReceiver(t, http.StatusOK)
 		store := &fakeAlertHistory{}
-		cfg := configFor(receiver)
+		cfg := configFor(t, receiver)
 		stop := startAlertJobs(store, quietWatcher(), ix, &cfg, testWebhookTiming())
 		t.Cleanup(stop)
 
