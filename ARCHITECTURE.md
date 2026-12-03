@@ -240,7 +240,7 @@ Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENE
 
 #### 4.2.2 `handlers.go` — HTTP Handlers
 
-Contains the handler factories `handlePostLocation` and `handleAdminStatus`. The feed endpoint's `HandleGetFeed`, with the `BuildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
+Contains the handler factories `handlePostLocation` and `handleAdminStatus`. The feed endpoint's `HandleGetFeed`, with the `buildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
 
 #### 4.2.3 `store.go` — PostgreSQL Persistence
 
@@ -277,7 +277,7 @@ When a driver application reports a vehicle position, the following sequence occ
 
 1. Consumer sends `GET /gtfs-rt/vehicle-positions` (optionally `?format=json`).
 2. Handler calls `tracker.ActiveVehicles()`, which reads the in-memory map and returns only vehicles whose `UpdatedAt` is newer than `time.Now().Add(-maxAge)`.
-3. `feeds.BuildFeed()` constructs a `gtfs.FeedMessage` with a `FULL_DATASET` header and one `VehiclePosition` entity per active vehicle. `TripDescriptor` carries `trip_id`, `route_id` and `start_date` as sent, and is omitted when both `trip_id` and `route_id` are empty.
+3. `buildFeed()` in the `feeds` package constructs a `gtfs.FeedMessage` with a `FULL_DATASET` header and one `VehiclePosition` entity per active vehicle. `TripDescriptor` carries `trip_id`, `route_id` and `start_date` as sent, and is omitted when both `trip_id` and `route_id` are empty.
 4. Response is serialized with `proto.Marshal` (protobuf, default) or `protojson.Marshal` (`?format=json`) and written with the appropriate `Content-Type`.
 
 ### 5.3 Sequence Diagrams
@@ -326,7 +326,7 @@ sequenceDiagram
   C->>H: GET /gtfs-rt/vehicle-positions[?format=json]
   H->>T: tracker.ActiveVehicles()
   T-->>H: []*VehicleState (non-stale only)
-  H->>H: feeds.BuildFeed(vehicles)
+  H->>H: buildFeed(vehicles)
   alt format=json
     H->>H: protojson.Marshal(feed)
     H-->>C: 200 OK JSON feed
@@ -424,7 +424,7 @@ Authentication is per endpoint, not global:
 
 The feed is generated on every request entirely from memory: the Tracker's driver vehicles and, with rider mode on, the rider aggregator's trip estimates (§8.5). The database is **not** read during feed generation. This keeps feed latency low and independent of database load.
 
-`feeds.BuildFeed()` uses `github.com/OneBusAway/go-gtfs/proto` types together with `google.golang.org/protobuf/proto` and `protojson` to construct a `FeedMessage` with:
+`buildFeed()` uses `github.com/OneBusAway/go-gtfs/proto` types together with `google.golang.org/protobuf/proto` and `protojson` to construct a `FeedMessage` with:
 
 (Those are the same generated GTFS-RT bindings as MobilityData's `gtfs-realtime-bindings`; only one of the two may be linked into the binary, because both register the same protobuf file names and the second registration panics at init. The rider engine already depends on `go-gtfs` for static GTFS, so that copy is the one the server uses.)
 
@@ -504,7 +504,7 @@ The repository contains three test files covering the main components:
 
 All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. A `mockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
 
-- `feeds.BuildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`).
+- `buildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`), in `internal/feeds/feed_test.go`.
 - `GET /gtfs-rt/vehicle-positions`: protobuf and JSON serialization, empty feed behavior, stale vehicle exclusion.
 - `POST /api/v1/locations`: all validation error paths, happy path, DB failure isolation, `Content-Type` enforcement, `application/json; charset=utf-8` acceptance, unknown field rejection, malformed JSON rejection, and trailing data handling.
 - `GET /api/v1/admin/status`: empty and populated tracker behavior, uptime calculation, and zero-count JSON fields.
@@ -542,8 +542,8 @@ Rider mode is an optional second source of vehicle positions: riders' phones,
 reporting from aboard a scheduled trip, for trips no driver app covers. It is
 off unless `RIDER_MODE_ENABLED=true`, and when off nothing below is
 constructed, no rider route is registered, and the feed carries exactly the
-driver entities it always did — `handlers.go` takes the same path it took
-before rider mode existed. The tests assert that on the decoded feed rather
+driver entities it always did — `feeds.HandleGetFeed` takes the same path it
+took before rider mode existed. The tests assert that on the decoded feed rather
 than on its bytes: protobuf does not promise a stable encoding across library
 versions, and this tree has since moved to a different binding. The design
 spec is
@@ -638,7 +638,7 @@ independently agrees within 100 m.
 ### 8.5 Feed merge
 
 `feeds.HandleGetFeed` asks the tracker for driver entities and the aggregator
-for rider entities, and `feeds.BuildFeed` emits both into one `FeedMessage`. Rider
+for rider entities, and `buildFeed` emits both into one `FeedMessage`. Rider
 entities take the id `rider:<trip_id>:<start_date>`, with `:<start_time>` added
 for a run of a trip in `frequencies.txt` — repeated as `vehicle.id`, so the same
 trip on two service dates, or twice on one, is two vehicles (E052) — and the vehicle
