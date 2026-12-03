@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 )
 
 // auditActions are what each row is called on the page, by kind of object
@@ -294,7 +295,7 @@ func (ui *adminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 	// A viewer sees who each row is by but not the address they were at,
 	// which says where an admin was. It is left out of the page, not just
 	// hidden.
-	viewer := isViewer(r)
+	viewer := auth.IsViewer(r)
 	rows := make([]auditRow, 0, len(entries))
 	for _, e := range entries {
 		row := newAuditRow(e, loc, now)

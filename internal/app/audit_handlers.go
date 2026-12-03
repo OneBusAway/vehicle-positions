@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
+	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 )
 
@@ -69,7 +70,7 @@ func handleListAuditEntries(store audit.AuditLogLister) http.HandlerFunc {
 			entries = entries[:limit]
 		}
 
-		viewer := isViewer(r)
+		viewer := auth.IsViewer(r)
 		resp := make([]auditEntryResponse, 0, len(entries))
 		for _, e := range entries {
 			entry := auditEntryResponse{

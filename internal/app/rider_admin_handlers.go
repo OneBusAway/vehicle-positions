@@ -29,6 +29,23 @@ type riderStatusProvider interface {
 	RiderStatus(ctx context.Context) (riderStatusResponse, error)
 }
 
+// riderOff stands in for the rider service when rider mode is off: it has no
+// estimates to contribute to the feed, and reports itself as disabled. It
+// exists so the handlers never have to ask whether rider mode is on — being
+// off is just another answer, given by a value rather than by a nil check.
+type riderOff struct{}
+
+// Estimates: a server with no rider engine has no rider-derived positions.
+func (riderOff) Estimates(time.Time) []rider.TripEstimate { return nil }
+
+// RiderStatus: the zero riderStatusResponse is exactly {"enabled":false}.
+func (riderOff) RiderStatus(context.Context) (riderStatusResponse, error) {
+	return riderStatusResponse{}, nil
+}
+
+// TripNow: with rider mode off, no rider counts towards any trip.
+func (riderOff) TripNow(rider.TripKey) (bool, int) { return false, 0 }
+
 // riderStatusResponse is GET /api/v1/admin/rider/status. Everything past
 // Enabled is absent when rider mode is off, so the disabled answer is exactly
 // {"enabled":false}.
