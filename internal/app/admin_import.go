@@ -32,8 +32,6 @@ const (
 	// importFormOverhead is room for the upload form's other bytes: the
 	// multipart boundaries and part headers.
 	importFormOverhead = 64 << 10
-	// importPreviewLifetime is how long a preview can be confirmed.
-	importPreviewLifetime = time.Hour
 	// importWriteTimeout replaces WRITE_TIMEOUT for a confirm, whose page is
 	// the only copy of the new drivers' passwords and must not be cut off
 	// while they hash.

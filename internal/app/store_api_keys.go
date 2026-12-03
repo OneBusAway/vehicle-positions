@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -151,4 +154,24 @@ func toAPIKey(row db.ApiKey) model.APIKey {
 		key.LastUsedAt = &lastUsed
 	}
 	return key
+}
+
+// hashAPIKey returns the hex-encoded SHA-256 of a raw key. Keys are
+// high-entropy values from crypto/rand, not user-chosen passwords: bcrypt's
+// work factor exists to slow brute force against low-entropy secrets and
+// would only add latency to the feed, the hottest endpoint in the system.
+// Because lookup is by hash there is no secret-dependent comparison, so the
+// timing side-channel that handleLogin guards against does not arise here.
+func hashAPIKey(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+// generateAPIKey returns a new 256-bit random key, hex-encoded.
+func generateAPIKey() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate api key: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
 }
