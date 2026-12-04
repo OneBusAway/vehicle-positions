@@ -375,10 +375,10 @@ import Testing
             TripSummary(id: "b", headsign: "North", directionID: 0, startsAt: TripFixtures.at(8, 0), endsAt: TripFixtures.at(8, 30), firstStop: "A", lastStop: "B"),
         ])
         let items = CarPlayTemplates.tripItems(page, now: TripFixtures.at(8, 10), onSelect: { _ in })
-        #expect(items.map(\.text) == ["No schedule → North", items[1].text, items[2].text])
-        #expect(items[0].detailText == "A → B")
-        #expect(items[1].text?.hasPrefix("7:00") == true)
-        #expect(items[2].detailText == "Now · A → B")
+        // The run just gone, then the run under way, after the frequent one.
+        let departure = { (hour: Int) in PickerText.departure(Formatters.clock(TripFixtures.at(hour, 0), timezone: page.timezone), "North") }
+        #expect(items.map(\.text) == ["No schedule → North", departure(7), departure(8)])
+        #expect(items.map(\.detailText) == ["A → B", "A → B", "Now · A → B"])
         let start = CarPlayTemplates.startAlert(time: nil, route: "7", headsign: "North", vehicle: "4317", onStart: {}, onCancel: {})
         #expect(start.titleVariants == ["Start this run?"])
     }

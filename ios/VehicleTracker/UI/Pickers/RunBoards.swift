@@ -75,6 +75,9 @@ nonisolated struct RunBoards: Equatable {
     /// Runs frequencies.txt runs have only their pattern's times, so, like
     /// all-day entries in a calendar, they go first and are never gone, Now
     /// or Next: the Now line and the tags are the timetabled runs' alone.
+    /// Once a timetabled run has gone the board still opens on it, as
+    /// Android's does, so Now or Next is in view; the frequencies.txt runs
+    /// are a scroll up. Before that it opens at the top, with them in view.
     private static func board(_ direction: RunDirection?, _ trips: [TripSummary], now: Date) -> Board {
         let frequent = trips.filter(\.fromFrequencies)
         let timetabled = trips.filter { !$0.fromFrequencies }
