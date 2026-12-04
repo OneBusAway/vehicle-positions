@@ -18,7 +18,7 @@ writing this doc.
 ## Prerequisites
 
 - Docker + Docker Compose (Postgres)
-- Go toolchain (the server runs from source with `go run .`)
+- Go toolchain (the server runs from source with `go run ./cmd/server`)
 - `curl` and `python3`
 - Xcode 27 with an iOS simulator on the iOS 26.4 runtime or newer, **or** a
   physical iPhone. This app is iPhone-only and targets iOS 26.4.
@@ -97,12 +97,12 @@ docker run -d --name vt-smoke-db -p 5433:5432 \
 export JWT_SECRET=$(openssl rand -hex 32)   # the server exits below 32 bytes
 export PORT=8081
 export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/vehicle_positions?sslmode=disable"
-export GTFS_STATIC_URL=rider/testdata/fixture.zip
+export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
 export STALENESS_THRESHOLD=5m
 export ADMIN_BOOTSTRAP_EMAIL=admin@test.com
 export ADMIN_BOOTSTRAP_PASSWORD=password123
 
-go run . > /tmp/vt-server.log 2>&1 &
+go run ./cmd/server > /tmp/vt-server.log 2>&1 &
 sleep 20
 export BASE=http://localhost:$PORT
 curl -s $BASE/health
@@ -507,7 +507,7 @@ the app keep reporting without the driver doing anything.
    ```bash
    kill $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t)
    export JWT_SECRET=$(openssl rand -hex 32) ACCESS_TOKEN_TTL=2m
-   go run . > /tmp/vt-server.log 2>&1 &
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
 2. Watch the reports and the refreshes for about ten minutes:
@@ -644,7 +644,7 @@ signs out. This check starts trips of its own.
    route **1 Straight** and run **T1**:
 
    ```bash
-   go run . > /tmp/vt-server.log 2>&1 &
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
    **Expected outcome:** the Tracking screen appears. The server log shows the
