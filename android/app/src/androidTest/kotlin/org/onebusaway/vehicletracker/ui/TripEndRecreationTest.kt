@@ -56,7 +56,9 @@ class TripEndRecreationTest {
     /** A driver signed in to [server] with a trip stored and no tracking service running: the app opens on Resume. */
     @Before fun signInWithATripOpen() = runBlocking {
         forgetAll()
-        // Resume asks for location first when the phone has not allowed it, as on CI's emulator.
+        // Resume asks for location first when the phone has not allowed it, as on CI's emulator. The grant stays for the
+        // rest of the run: revoking it kills the app's process, which is this test's own. A test that needs location
+        // not granted says so itself, as PermissionFlowRestoreTest does.
         InstrumentationRegistry.getInstrumentation().uiAutomation.run {
             grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_FINE_LOCATION)
             grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_COARSE_LOCATION)

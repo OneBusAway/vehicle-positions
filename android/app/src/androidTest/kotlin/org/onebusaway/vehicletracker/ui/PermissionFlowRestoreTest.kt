@@ -62,7 +62,11 @@ class PermissionFlowRestoreTest {
     /** Whether this phone has agreed to the location notice, which Android's location prompts wait for. */
     private var noticeAgreed by mutableStateOf<Boolean?>(true)
 
-    /** What the phone has granted, when a test sets it rather than reads the phone's. */
+    /**
+     * What the phone has granted, when a test sets it. Otherwise the phone's own grants are read, but with location not
+     * granted, as these tests need: another test may have granted it on this phone, and nothing takes a grant back
+     * during a run (#921).
+     */
     private var phone: Grants? = null
 
     /** A run tapped on a phone that has not granted everything yet. */
@@ -76,7 +80,7 @@ class PermissionFlowRestoreTest {
                     onReady = {},
                     noticeAgreed = noticeAgreed,
                     showsLocationRationale = { rationale },
-                    readGrants = { context -> phone ?: grantsOf(context) },
+                    readGrants = { context -> phone ?: grantsOf(context).copy(fine = false, coarse = false, background = false) },
                 )
             }
         }
