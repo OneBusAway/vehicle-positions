@@ -1650,6 +1650,10 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	vehicleID := query.Get("vehicle_id")
 	q := query.Get("q")
+	if err := httpx.ValidateListQuery(q); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	page := adminPageNumber(query)
 

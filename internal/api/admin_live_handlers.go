@@ -162,16 +162,22 @@ type tripTrailResponse struct {
 // rows from the store to detect has_more without a separate count query.
 func HandleListTrips(store model.TripLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
+		query := r.URL.Query()
 
-		status := q.Get("status")
+		status := query.Get("status")
 		if !model.ValidTripStatus(status) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `status must be "", "active", or "completed"`})
 			return
 		}
 
-		limit, offset, err := parsePage(q, httpx.DefaultListLimit, httpx.MaxListLimit)
+		limit, offset, err := parsePage(query, httpx.DefaultListLimit, httpx.MaxListLimit)
 		if err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		q := query.Get("q")
+		if err := httpx.ValidateListQuery(q); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -180,7 +186,7 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 		// users.id, so 0 and negatives are rejected rather than silently
 		// collapsing into the no-filter sentinel.
 		var userID int64
-		if raw := q.Get("user_id"); raw != "" {
+		if raw := query.Get("user_id"); raw != "" {
 			userID, err = strconv.ParseInt(raw, 10, 64)
 			if err != nil || userID < 1 {
 				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "user_id must be a positive integer"})
@@ -190,9 +196,9 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 
 		filter := model.TripFilter{
 			Status:    status,
-			VehicleID: q.Get("vehicle_id"),
+			VehicleID: query.Get("vehicle_id"),
 			UserID:    userID,
-			Q:         q.Get("q"),
+			Q:         q,
 			// Fetch one extra row to detect whether results were truncated at limit.
 			Limit:  limit + 1,
 			Offset: offset,
