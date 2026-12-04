@@ -10,7 +10,9 @@ nonisolated struct ResumeCard: Equatable {
     let routeTextColor: String
     /// The headsign, or the route by name when the trip has none.
     let title: String
-    /// The run's first departure, e.g. "6:58 AM"; nil for a trip with no stops.
+    /// The run's first departure, e.g. "6:58 AM"; nil for a trip with no
+    /// stops, and for a run frequencies.txt runs, whose first stop's time is
+    /// the pattern's, not this run's start.
     let runTime: String?
     let vehicleID: String
     let startedAt: Date
@@ -25,7 +27,8 @@ nonisolated struct ResumeCard: Equatable {
         routeTextColor = trip.route.textColor
         headsign = trip.headsign
         title = trip.headsign.isEmpty ? ResumeText.route(trip.badgeName) : trip.headsign
-        runTime = trip.stops.first.map { Formatters.clock($0.departureAt, timezone: trip.timezone, locale: locale) }
+        runTime = trip.fromFrequencies ? nil
+            : trip.stops.first.map { Formatters.clock($0.departureAt, timezone: trip.timezone, locale: locale) }
         vehicleID = active.vehicle.id
         startedAt = active.startedAt
         startTime = Formatters.clock(active.startedAt, timezone: trip.timezone, locale: locale)

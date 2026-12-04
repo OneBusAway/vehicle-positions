@@ -39,6 +39,10 @@ enum TripStatusText {
         return seconds > 0 ? minutes : -minutes
     }
 
+    static var noSchedule: String {
+        String(localized: "No schedule", comment: "Status card answer on a run frequencies.txt runs, whose stops' times are only the pattern every run follows, so the run is not judged early or late; also Help's row for it.")
+    }
+
     static func offRoute(distance: String) -> String {
         String(localized: "Off route · \(distance)", comment: "Status card answer: how far the vehicle is from the route, e.g. 'Off route · 120 m'.")
     }
@@ -74,6 +78,12 @@ enum TripStatusText {
         String(localized: "Next \(name) · \(time)", comment: "Status card line 2 while off schedule: the next stop's name, then its scheduled time in the agency's zone.")
     }
 
+    /// Status card line 2 while waiting for GPS on a run frequencies.txt
+    /// runs, which has no start of its own: the vehicle alone.
+    static func vehicle(_ name: String) -> String {
+        String(localized: "Vehicle \(name)", comment: "Status card line 2 while waiting for GPS on a run with no start time of its own: the vehicle's label or fleet number, e.g. 'Vehicle 4317'.")
+    }
+
     static func runVehicle(time: String, vehicle: String) -> String {
         String(localized: "\(time) run · \(vehicle)", comment: "Status card line 2 while waiting for GPS: the run's start time in the agency's zone, then the vehicle, e.g. '6:58 AM run · 4317'.")
     }
@@ -86,7 +96,14 @@ enum TripStatusText {
 
     /// The card in one sentence: "On time. Next stop 3rd Ave and Seneca St,
     /// 7:18 AM, 232 metres". With no distance when none should be read.
-    static func spokenNextStop(_ answer: String, name: String, time: String, distance: String?) -> String {
+    static func spokenNextStop(_ answer: String, name: String, time: String?, distance: String?) -> String {
+        guard let time else {
+            // A run frequencies.txt runs: its stops' times are the pattern's.
+            if let distance {
+                return String(localized: "spoken.next_stop_distance", defaultValue: "\(answer). Next stop \(name), \(distance)", comment: "VoiceOver: the status card in one sentence on a run with no times of its own. The card's answer, then the next stop's name and the distance to it, e.g. 'No schedule. Next stop 3rd Ave & Seneca St, 232 metres'.")
+            }
+            return String(localized: "\(answer). Next stop \(name)", comment: "VoiceOver: the status card in one sentence on a run with no times of its own, off the route. The card's answer, then the next stop's name, e.g. 'Off route. Next stop 3rd Ave & Seneca St'.")
+        }
         if let distance {
             return String(localized: "\(answer). Next stop \(name), \(time), \(distance)", comment: "VoiceOver: the status card in one sentence. The card's answer, then the next stop's name, its scheduled time and the distance to it, e.g. 'On time. Next stop 3rd Ave & Seneca St, 7:18 AM, 232 metres'.")
         }
@@ -95,6 +112,10 @@ enum TripStatusText {
 
     static func spokenOffSchedule(_ answer: String, name: String, time: String) -> String {
         String(localized: "\(answer). Off schedule, is this the right run? Next stop \(name), \(time)", comment: "VoiceOver: the status card in one sentence while off schedule. The card's answer, then the next stop's name and its scheduled time, e.g. '20 min late. Off schedule, is this the right run? Next stop 3rd Ave & Seneca St, 7:18 AM'.")
+    }
+
+    static func spokenWaiting(name: String, vehicle: String) -> String {
+        String(localized: "Waiting for GPS. From \(name), vehicle \(vehicle)", comment: "VoiceOver: the status card in one sentence before the first fix, on a run with no start time of its own. The trip's first stop, then the vehicle's label or fleet number, e.g. 'Waiting for GPS. From Northgate Station, vehicle 4317'.")
     }
 
     static func spokenWaiting(name: String, time: String, vehicle: String) -> String {
@@ -267,8 +288,17 @@ enum TripStatusText {
     }
 
     /// A stop row in one sentence: "3rd Ave and Seneca St, next stop, 7:18 AM".
-    static func spokenStopRow(name: String, time: String, kind: StopRows.Kind) -> String {
-        switch kind {
+    static func spokenStopRow(name: String, time: String?, kind: StopRows.Kind) -> String {
+        guard let time else {
+            // A run frequencies.txt runs: its stops' times are the pattern's.
+            return switch kind {
+            case .next: String(localized: "\(name), next stop", comment: "VoiceOver: a stop list row for the next stop on a run with no times of its own: the stop's name, e.g. '3rd Ave & Seneca St, next stop'.")
+            case .last: String(localized: "\(name), last stop", comment: "VoiceOver: a stop list row for the end of the line on a run with no times of its own: the stop's name, e.g. 'Downtown Transit Center, last stop'.")
+            case .passed: String(localized: "\(name), passed", comment: "VoiceOver: a stop list row for a passed stop on a run with no times of its own: the stop's name, e.g. 'Northgate Station, passed'.")
+            case .upcoming: name
+            }
+        }
+        return switch kind {
         case .next:
             String(localized: "\(name), next stop, \(time)", comment: "VoiceOver: a stop list row for the next stop: the stop's name, then its scheduled time, e.g. '3rd Ave & Seneca St, next stop, 7:18 AM'.")
         case .last:

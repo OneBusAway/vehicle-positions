@@ -40,6 +40,18 @@ import Testing
         #expect(abs(precise.projection.distanceToShape - 75) <= 3)
     }
 
+    /// Its stops' times are the pattern's, so the run is never early or late,
+    /// but it can still be off the route.
+    @Test func aRunFromFrequenciesIsUnscheduledOnTheRoute() throws {
+        var trip = TripFixtures.t1
+        trip.fromFrequencies = true
+        let frequent = try #require(AdherenceEvaluator(trip: trip))
+        let late = frequent.evaluate(TripFixtures.fix(lat: 47.6000, lon: -122.3300, at: TripFixtures.at(9, 0)), previous: nil)
+        #expect(late.status == .unscheduled)
+        let off = frequent.evaluate(TripFixtures.fix(lat: 47.6045, lon: -122.3200, at: TripFixtures.at(8, 5)), previous: nil)
+        #expect(off.status == .offRoute)
+    }
+
     @Test func aShapeDrawnThroughTheStopsHasNoOffRouteDistance() throws {
         var trip = TripFixtures.t1
         trip.shape.fromStops = true

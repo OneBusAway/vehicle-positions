@@ -20,7 +20,7 @@ struct StopList: View {
                 let strip = RouteStrip(colors: strip, endsAtMiddle: index == rows.count - 1)
                 switch row {
                 case .stop(let stop, let kind):
-                    StopRow(stop: stop, kind: kind, time: Formatters.clock(stop.arrivalAt, timezone: trip.timezone), strip: strip)
+                    StopRow(stop: stop, kind: kind, time: Self.time(of: stop, in: trip), strip: strip)
                 case .folded(let count):
                     FoldedRow(count: count, unfolded: $unfolded, strip: strip)
                 case .vehicle:
@@ -29,6 +29,12 @@ struct StopList: View {
             }
         }
         .padding(.horizontal, 20)
+    }
+
+    /// A stop's row time. On a run frequencies.txt runs it is the pattern's,
+    /// not this run's, so the row has none.
+    static func time(of stop: TripStop, in trip: TripGeometry) -> String? {
+        trip.fromFrequencies ? nil : Formatters.clock(stop.arrivalAt, timezone: trip.timezone)
     }
 }
 
@@ -102,7 +108,7 @@ private struct Marker: View {
 private struct StopRow: View, Equatable {
     let stop: TripStop
     let kind: StopRows.Kind
-    let time: String
+    let time: String?
     let strip: RouteStrip
 
     var body: some View {
@@ -113,10 +119,12 @@ private struct StopRow: View, Equatable {
                 .font(.body.weight(weight))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(time)
-                .font(.body.weight(weight))
-                .monospacedDigit()
-                .foregroundStyle(kind == .next ? .primary : .secondary)
+            if let time {
+                Text(time)
+                    .font(.body.weight(weight))
+                    .monospacedDigit()
+                    .foregroundStyle(kind == .next ? .primary : .secondary)
+            }
         }
         .frame(height: 46)
         .accessibilityElement(children: .ignore)

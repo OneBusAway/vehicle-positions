@@ -5,7 +5,7 @@ import Testing
 /// vehicle moves. The status is the card's answer; the speed is the last
 /// fix's, which Core Location gives as -1 when it does not know it.
 @Suite struct SentCountMomentTests {
-    let answers: [TripStatus.Answer] = [.waiting, .onTime, .late, .early, .offSchedule, .offRoute]
+    let answers: [TripStatus.Answer] = [.waiting, .onTime, .late, .early, .offSchedule, .offRoute, .unscheduled]
     var withAFix: [TripStatus.Answer] { answers.filter { $0 != .waiting } }
 
     /// Waiting for GPS: no fix yet, so no speed, and the vehicle has not

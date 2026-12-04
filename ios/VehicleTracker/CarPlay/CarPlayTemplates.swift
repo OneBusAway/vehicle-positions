@@ -59,8 +59,13 @@ enum CarPlayTemplates {
     /// The next stop as a maneuver instruction, longest variant first: name,
     /// scheduled time and the status card's answer, so the car says "On
     /// time" whenever the phone does; then name and answer; then the name.
-    /// With no answer (the stop after next), the time and the name.
-    static func maneuverVariants(stop: TripStop, answer: String?, timezone: String) -> [String] {
+    /// With no answer (the stop after next), the time and the name. A run
+    /// frequencies.txt runs (`timezone` nil) has no times of its own, so
+    /// none is shown.
+    static func maneuverVariants(stop: TripStop, answer: String?, timezone: String?) -> [String] {
+        guard let timezone else {
+            return answer.map { ["\(stop.name) · \($0)", stop.name] } ?? [stop.name]
+        }
         let scheduled = Formatters.clock(stop.arrivalAt, timezone: timezone)
         guard let answer else {
             return ["\(stop.name) · \(scheduled)", stop.name]
@@ -68,7 +73,7 @@ enum CarPlayTemplates {
         return ["\(stop.name) · \(scheduled) · \(answer)", "\(stop.name) · \(answer)", stop.name]
     }
 
-    static func maneuver(stop: TripStop, answer: String?, timezone: String) -> CPManeuver {
+    static func maneuver(stop: TripStop, answer: String?, timezone: String?) -> CPManeuver {
         let m = CPManeuver()
         m.instructionVariants = maneuverVariants(stop: stop, answer: answer, timezone: timezone)
         m.symbolImage = UIImage(systemName: "bus.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .medium))
@@ -83,7 +88,7 @@ enum CarPlayTemplates {
         case .onTime: .green
         case .late: .orange
         case .early: .red
-        case .offSchedule, .offRoute, nil: .default
+        case .offSchedule, .offRoute, .unscheduled, nil: .default
         }
     }
 
@@ -113,8 +118,13 @@ enum CarPlayTemplates {
         // From the fix, as on main. The card's lines hold the From line
         // before the first fix and the off-schedule question, neither of
         // which belongs under "Next stop".
+        // On a run frequencies.txt runs a stop's time is the pattern's, not
+        // this run's, so neither row shows one.
+        let fromFrequencies = active.trip.fromFrequencies
         let next = adherence.map {
-            TripStatusText.pair($0.nextStop.name, TripStatusText.pair(Formatters.clock($0.nextStop.arrivalAt, timezone: tz), Formatters.distance($0.distanceToNextStop)))
+            let distance = Formatters.distance($0.distanceToNextStop)
+            return TripStatusText.pair($0.nextStop.name, fromFrequencies ? distance
+                : TripStatusText.pair(Formatters.clock($0.nextStop.arrivalAt, timezone: tz), distance))
         } ?? "—"
         let reports: String
         if let problem = status.problem {
@@ -132,7 +142,8 @@ enum CarPlayTemplates {
         return [
             // A feed may give a route only one of its two names.
             CPInformationItem(title: String(localized: "Route", comment: "CarPlay Details: the row with the route's short name and its name, e.g. '7 · Rainier Beach'."), detail: [route.shortName, route.longName].filter { !$0.isEmpty }.joined(separator: " · ")),
-            CPInformationItem(title: trip, detail: "\(active.trip.headsign) · \(Formatters.clock(active.trip.stops.first?.departureAt ?? active.startedAt, timezone: tz))"),
+            CPInformationItem(title: trip, detail: fromFrequencies ? active.trip.headsign
+                : "\(active.trip.headsign) · \(Formatters.clock(active.trip.stops.first?.departureAt ?? active.startedAt, timezone: tz))"),
             CPInformationItem(title: String(localized: "Schedule", comment: "CarPlay Details: the row with the status card's answer, e.g. 'On time' or '3 min late'."), detail: schedule),
             CPInformationItem(title: String(localized: "Next stop", comment: "CarPlay Details: the row with the next stop's name, its scheduled time and the distance to it, e.g. '3rd Ave & Seneca St · 7:18 AM · 232 m'."), detail: next),
             CPInformationItem(title: TripStatusText.reports, detail: reports),

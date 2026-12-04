@@ -5,6 +5,12 @@ import VehiclePositionsKit
 /// position fix.
 nonisolated enum AdherenceStatus: Sendable, Equatable {
     case onTime, early, late, offSchedule, offRoute
+    /// On the route, on a run frequencies.txt runs
+    /// (`TripGeometry.fromFrequencies`): its stops' times are the pattern's,
+    /// not this run's, so there are none to judge it by. The feed calls a run
+    /// by headway UNSCHEDULED, and times an exact-times run from its
+    /// frequencies.txt row, which the app isn't sent.
+    case unscheduled
 }
 
 nonisolated struct Adherence: Sendable, Equatable {
@@ -71,6 +77,8 @@ nonisolated struct AdherenceEvaluator: Sendable {
         switch true {
         case !isOnRoute:
             status = .offRoute
+        case trip.fromFrequencies:
+            status = .unscheduled
         case deviation < -Double(trip.thresholds.scheduleEarlyS), deviation > Double(trip.thresholds.scheduleLateS):
             status = .offSchedule
         case deviation < Self.earlyThreshold:

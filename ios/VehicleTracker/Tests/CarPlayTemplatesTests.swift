@@ -127,6 +127,27 @@ import Testing
         #expect(items[5].detail == "±7 m")
     }
 
+    /// A run frequencies.txt runs: its stops' times are the pattern's, so
+    /// neither the Trip row nor the Next stop row shows one, and the car
+    /// says No schedule as the phone does.
+    @Test func detailItemsOfARunFromFrequenciesShowNoTimes() throws {
+        var frequent = active
+        frequent.trip.fromFrequencies = true
+        let a = try #require(AdherenceEvaluator(trip: frequent.trip))
+            .evaluate(TripFixtures.fix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(9, 5), accuracy: 7), previous: nil)
+        let items = CarPlayTemplates.detailItems(status: try status(a, phase: .active(frequent)), adherence: a, fixesSent: 214)
+        #expect(items[1].detail == "North")
+        #expect(items[2].detail == "No schedule")
+        #expect(items[3].detail == "Stop ST3 · \(Formatters.distance(a.distanceToNextStop))")
+        #expect(CarPlayTemplates.timeRemainingColor(for: a) == .default)
+    }
+
+    @Test func maneuverVariantsOfARunFromFrequenciesShowNoTime() {
+        let stop = TripFixtures.t1.stops[1]
+        #expect(CarPlayTemplates.maneuverVariants(stop: stop, answer: "No schedule", timezone: nil) == ["Stop ST2 · No schedule", "Stop ST2"])
+        #expect(CarPlayTemplates.maneuverVariants(stop: stop, answer: nil, timezone: nil) == ["Stop ST2"])
+    }
+
     /// A feed may give a route only one of its two names, as King County's
     /// gives no long names: the Route row shows the one, with nothing dangling.
     @Test func detailItemsNameARouteWithOneNameOnce() throws {

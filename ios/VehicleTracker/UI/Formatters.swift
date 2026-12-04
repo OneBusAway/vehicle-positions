@@ -60,7 +60,7 @@ extension Adherence {
         case .early: .early
         case .late: .late
         case .offSchedule: scheduleDeviation < 0 ? .early : .late
-        case .offRoute: .neutral
+        case .offRoute, .unscheduled: .neutral
         }
     }
 }

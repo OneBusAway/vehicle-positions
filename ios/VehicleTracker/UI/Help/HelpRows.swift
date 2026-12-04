@@ -5,10 +5,11 @@ import SwiftUI
 /// and colour, then one plain line. In the order Help lists them
 /// (walkthrough spec §9, then Android's waiting row).
 ///
-/// iOS has no "No schedule" answer: a trip with no stops is refused at start
-/// and ended on resume (`TripStatus.waiting`), so Help has no row for it.
+/// A trip with no stops is refused at start and ended on resume
+/// (`TripStatus.waiting`), so Help has no row for it. No schedule is a run
+/// frequencies.txt runs, which has stops but no times of its own.
 enum StatusHelp: CaseIterable {
-    case onTime, late, early, offSchedule, offRoute, waitingForGPS, reportsWaiting
+    case onTime, late, early, offSchedule, offRoute, noSchedule, waitingForGPS, reportsWaiting
 
     /// The row for the card's answer. A new answer does not compile until it
     /// has one.
@@ -19,6 +20,7 @@ enum StatusHelp: CaseIterable {
         case .early: self = .early
         case .offSchedule: self = .offSchedule
         case .offRoute: self = .offRoute
+        case .unscheduled: self = .noSchedule
         case .waiting: self = .waitingForGPS
         }
     }
@@ -34,6 +36,7 @@ enum StatusHelp: CaseIterable {
         case .early: TripStatusText.minutesEarly(3)
         case .offSchedule: TripStatusText.offSchedule
         case .offRoute: TripStatusText.offRouteShort
+        case .noSchedule: TripStatusText.noSchedule
         case .waitingForGPS: TripStatusText.waitingForGPS
         case .reportsWaiting: TripStatusText.reportsWaiting(3)
         }
@@ -46,6 +49,7 @@ enum StatusHelp: CaseIterable {
         case .early: HelpText.earlyMeaning
         case .offSchedule: HelpText.offScheduleMeaning
         case .offRoute: HelpText.offRouteMeaning
+        case .noSchedule: HelpText.noScheduleMeaning
         case .waitingForGPS: HelpText.waitingForGPSMeaning
         case .reportsWaiting: HelpText.reportsWaitingMeaning
         }
@@ -61,6 +65,7 @@ enum StatusHelp: CaseIterable {
         case .early: "gauge.with.dots.needle.67percent"
         case .offSchedule: "calendar.badge.exclamationmark"
         case .offRoute: "mappin.slash"
+        case .noSchedule: "calendar.badge.minus"
         case .waitingForGPS: "location.magnifyingglass"
         case .reportsWaiting: "clock"
         }
@@ -75,7 +80,7 @@ enum StatusHelp: CaseIterable {
         case .onTime: .onTime
         case .late: .late
         case .early, .offSchedule: .early
-        case .offRoute, .waitingForGPS, .reportsWaiting: .neutral
+        case .offRoute, .noSchedule, .waitingForGPS, .reportsWaiting: .neutral
         }
     }
 }

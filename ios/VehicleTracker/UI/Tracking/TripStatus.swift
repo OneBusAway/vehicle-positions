@@ -10,7 +10,7 @@ struct TripStatus: Equatable {
     /// and "7 min late" are the same kind: only a change of kind is animated
     /// and announced.
     enum Answer: Equatable {
-        case waiting, onTime, late, early, offSchedule, offRoute
+        case waiting, onTime, late, early, offSchedule, offRoute, unscheduled
     }
 
     /// The status card: a symbol on the tone's fill, the answer, and two lines
@@ -112,14 +112,16 @@ struct TripStatus: Equatable {
     /// The card as VoiceOver reads it, in one sentence.
     let sentence: String
     /// When the run starts, on the agency's clock: "6:58 AM". Nil for a trip
-    /// with no stops.
+    /// with no stops, and for a run frequencies.txt runs, whose first stop's
+    /// time is the pattern's, not this run's start.
     let runTime: String?
     /// The vehicle as the driver knows it: its label, or its id when the feed
     /// gives none.
     let vehicleName: String
     /// The stop list's vehicle row: the exact deviation, "3 min late" even
     /// inside the on-time window; "Off route" off the route; nil before the
-    /// first fix, when there is no row to put it in.
+    /// first fix, when there is no row to put it in, and on a run with no
+    /// schedule, which has no deviation.
     let vehicleRowStatus: String?
     /// The next stop's place in the trip's stops, by id and sequence: a loop
     /// calls at the same stop twice. Nil before the first fix.
@@ -159,7 +161,8 @@ struct TripStatus: Equatable {
 
         self.active = active
         self.vehicleName = vehicleName
-        runTime = active.trip.stops.first.map { Formatters.clock($0.departureAt, timezone: active.trip.timezone) }
+        runTime = active.trip.fromFrequencies ? nil
+            : active.trip.stops.first.map { Formatters.clock($0.departureAt, timezone: active.trip.timezone) }
         answer = judged.answer
         self.reportsWaiting = reportsWaiting > 0 ? TripStatusText.reportsWaiting(reportsWaiting) : nil
         var card = judged.card
@@ -193,17 +196,20 @@ struct TripStatus: Equatable {
         }
         let tone = latest.tone
         let stop = latest.nextStop
-        let time = Formatters.clock(stop.arrivalAt, timezone: trip.timezone)
+        let scheduled = Formatters.clock(stop.arrivalAt, timezone: trip.timezone)
+        // On a run frequencies.txt runs the stop's time is the pattern's, not
+        // this run's, so no line says it.
+        let time = trip.fromFrequencies ? nil : scheduled
         let distance = Formatters.distance(latest.distanceToNextStop)
         let deviation = TripStatusText.deviation(latest.scheduleDeviation)
 
         /// A card that names the next stop, with its time and distance under it.
-        func nextStop(_ answer: Answer, _ symbol: String, _ text: String, spokenDistance: String?, row: String) -> Judgement {
+        func nextStop(_ answer: Answer, _ symbol: String, _ text: String, spokenDistance: String?, row: String?) -> Judgement {
             let spoken = answer == .offRoute ? TripStatusText.offRouteShort : text
             return Judgement(
                 answer: answer,
                 card: Card(tone: tone, symbol: symbol, answer: text, label: TripStatusText.next, emphasis: stop.name,
-                           line2: TripStatusText.pair(time, distance)),
+                           line2: time.map { TripStatusText.pair($0, distance) } ?? distance),
                 sentence: TripStatusText.spokenNextStop(spoken, name: stop.name, time: time, distance: spokenDistance),
                 vehicleRowStatus: row
             )
@@ -224,8 +230,8 @@ struct TripStatus: Equatable {
                 answer: .offSchedule,
                 card: Card(tone: tone, symbol: "calendar.badge.exclamationmark", answer: deviation,
                            label: TripStatusText.offSchedule, emphasis: TripStatusText.rightRun,
-                           line2: TripStatusText.offScheduleNext(name: stop.name, time: time)),
-                sentence: TripStatusText.spokenOffSchedule(deviation, name: stop.name, time: time),
+                           line2: TripStatusText.offScheduleNext(name: stop.name, time: scheduled)),
+                sentence: TripStatusText.spokenOffSchedule(deviation, name: stop.name, time: scheduled),
                 vehicleRowStatus: deviation
             )
         case .offRoute:
@@ -233,6 +239,8 @@ struct TripStatus: Equatable {
             // every fix (as Android).
             let text = TripStatusText.offRoute(distance: Formatters.distance(latest.projection.distanceToShape))
             return nextStop(.offRoute, "mappin.slash", text, spokenDistance: nil, row: TripStatusText.offRouteShort)
+        case .unscheduled:
+            return nextStop(.unscheduled, StatusHelp.noSchedule.symbol, TripStatusText.noSchedule, spokenDistance: spokenDistance, row: nil)
         }
     }
 
@@ -245,6 +253,16 @@ struct TripStatus: Equatable {
             return Judgement(answer: .waiting,
                              card: Card(tone: .neutral, symbol: "location.magnifyingglass", answer: answer, label: "", emphasis: "", line2: ""),
                              sentence: answer, vehicleRowStatus: nil)
+        }
+        if trip.fromFrequencies {
+            // The first stop's time is the pattern's, not when this run starts.
+            return Judgement(
+                answer: .waiting,
+                card: Card(tone: .neutral, symbol: "location.magnifyingglass", answer: answer, label: TripStatusText.from,
+                           emphasis: first.name, line2: TripStatusText.vehicle(vehicleName)),
+                sentence: TripStatusText.spokenWaiting(name: first.name, vehicle: vehicleName),
+                vehicleRowStatus: nil
+            )
         }
         let time = Formatters.clock(first.departureAt, timezone: trip.timezone)
         return Judgement(

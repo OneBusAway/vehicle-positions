@@ -135,6 +135,54 @@ import Testing
         #expect(s.nextStopIndex == 2)
     }
 
+    // MARK: A run frequencies.txt runs
+
+    /// The stops' times are the pattern every run follows, so no line says
+    /// one, and the run is not judged.
+    var frequent: ActiveTrip {
+        var a = active
+        a.trip.fromFrequencies = true
+        return a
+    }
+
+    func frequentlyJudged(lat: Double, lon: Double, at time: Date) throws -> Adherence {
+        try #require(AdherenceEvaluator(trip: frequent.trip)).evaluate(TripFixtures.fix(lat: lat, lon: lon, at: time), previous: nil)
+    }
+
+    @Test func onTheRouteARunFromFrequenciesHasNoScheduleAndNoTimes() throws {
+        let latest = try frequentlyJudged(lat: 47.6000, lon: -122.3300, at: TripFixtures.at(9, 0))
+        let s = try status(latest, phase: .active(frequent))
+        #expect(s.answer == .unscheduled)
+        #expect(s.card.tone == .neutral)
+        #expect(s.card.answer == "No schedule")
+        #expect(s.card.label == "Next")
+        #expect(s.card.emphasis == "Stop ST2")
+        #expect(s.card.line2 == "500 m")
+        #expect(s.sentence == "No schedule. Next stop Stop ST2, 500 metres")
+        #expect(s.vehicleRowStatus == nil)
+        #expect(s.ring == .neutral)
+        #expect(s.runTime == nil)
+    }
+
+    @Test func offTheRouteARunFromFrequenciesShowsNoTime() throws {
+        let latest = try frequentlyJudged(lat: 47.6045, lon: -122.3200, at: TripFixtures.at(8, 5))
+        let s = try status(latest, phase: .active(frequent))
+        #expect(s.answer == .offRoute)
+        #expect(s.card.line2 == Formatters.distance(latest.distanceToNextStop))
+        #expect(s.sentence == "Off route. Next stop Stop ST3")
+        #expect(s.vehicleRowStatus == "Off route")
+    }
+
+    @Test func beforeTheFirstFixARunFromFrequenciesNamesTheVehicleAndNoTime() throws {
+        let s = try status(nil, phase: .active(frequent))
+        #expect(s.answer == .waiting)
+        #expect(s.card.label == "From")
+        #expect(s.card.emphasis == "Stop ST1")
+        #expect(s.card.line2 == "Vehicle 4317")
+        #expect(s.sentence == "Waiting for GPS. From Stop ST1, vehicle 4317")
+        #expect(s.runTime == nil)
+    }
+
     /// Inside the on-time window the card says On time, but the stop list's
     /// vehicle row still counts the minutes (P33).
     @Test func theVehicleRowCountsTheMinutesTheCardHides() throws {

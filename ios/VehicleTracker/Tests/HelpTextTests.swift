@@ -11,6 +11,7 @@ import Testing
             "Ahead of the timetable. Riders may miss you.",
             "Far from the timetable. Check you chose the right run.",
             "Away from the route on the map.",
+            "This run has no times. Riders still see you.",
             "The iPhone is finding its position.",
             "Saved with no connection. They are sent once it is back.",
         ])

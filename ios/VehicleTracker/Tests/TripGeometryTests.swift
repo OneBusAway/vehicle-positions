@@ -18,6 +18,21 @@ import Testing
         #expect(trip.thresholds == AdherenceThresholds(maxShapeDistanceM: 60, scheduleEarlyS: 900, scheduleLateS: 5400))
     }
 
+    @Test func aRunFromFrequenciesIsReadAsOne() throws {
+        try #require(TripFixtures.tripJSON.contains("\"thresholds\":"), "the fixture no longer has the field this test adds the mark before")
+        let json = TripFixtures.tripJSON.replacingOccurrences(of: "\"thresholds\":", with: "\"from_frequencies\":true,\"thresholds\":")
+        #expect(try JSONCoding.decoder.decode(TripGeometry.self, from: Data(json.utf8)).fromFrequencies)
+    }
+
+    /// A server from before the mark, and a trip stored by a build before it.
+    @Test func withoutTheMarkATripIsTimetabled() throws {
+        #expect(!TripFixtures.tripJSON.contains("from_frequencies"))
+        #expect(!(try JSONCoding.decoder.decode(TripGeometry.self, from: Data(TripFixtures.tripJSON.utf8))).fromFrequencies)
+        var frequent = TripFixtures.t1
+        frequent.fromFrequencies = true
+        #expect(try JSONCoding.decoder.decode(TripGeometry.self, from: JSONCoding.encoder.encode(frequent)) == frequent, "kept with a stored trip")
+    }
+
     @Test func aShapeDrawnThroughTheStopsIsReadAsOne() throws {
         let trip = try JSONCoding.decoder.decode(TripGeometry.self, from: Data(Self.throughTheStops(TripFixtures.tripJSON).utf8))
         #expect(trip.shape.fromStops)
