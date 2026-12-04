@@ -5,14 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -313,6 +317,62 @@ func TestHandleListTrips_BadStatus(t *testing.T) {
 	w := httptest.NewRecorder()
 	HandleListTrips(fake).ServeHTTP(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestHandleListTrips_QueryLengthCap verifies q shares httpx.MaxFieldLength
+// with the vehicles and users list endpoints rather than forwarding unbounded
+// ILIKE patterns to Postgres.
+func TestHandleListTrips_QueryLengthCap(t *testing.T) {
+	qError := fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength)
+	tests := []struct {
+		name       string
+		query      string
+		wantStatus int
+		wantQ      string
+		wantError  string
+	}{
+		{
+			name:       "q at the maximum length",
+			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength),
+			wantStatus: http.StatusOK,
+			wantQ:      strings.Repeat("a", httpx.MaxFieldLength),
+		},
+		{
+			name:       "q one past the maximum length",
+			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength+1),
+			wantStatus: http.StatusBadRequest,
+			wantError:  qError,
+		},
+		{
+			name:       "q at the maximum length in Devanagari",
+			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", httpx.MaxFieldLength)),
+			wantStatus: http.StatusOK,
+			wantQ:      strings.Repeat("ब", httpx.MaxFieldLength),
+		},
+		{
+			name:       "q one past the maximum length in Devanagari",
+			query:      "?q=" + url.QueryEscape(strings.Repeat("ब", httpx.MaxFieldLength+1)),
+			wantStatus: http.StatusBadRequest,
+			wantError:  qError,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &apitest.FakeTripLister{}
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips"+tt.query, nil)
+			w := httptest.NewRecorder()
+			HandleListTrips(fake).ServeHTTP(w, req)
+
+			require.Equal(t, tt.wantStatus, w.Code)
+			if tt.wantStatus != http.StatusOK {
+				assert.Equal(t, tt.wantError, apitest.DecodeErrorResponse(t, w))
+				assert.Empty(t, fake.Captured.Q)
+				return
+			}
+			assert.Equal(t, tt.wantQ, fake.Captured.Q)
+		})
+	}
 }
 
 // TestHandleListTrips_Defaults verifies the default limit (50) and offset

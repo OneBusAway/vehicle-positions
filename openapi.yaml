@@ -1562,6 +1562,7 @@ paths:
           required: false
           schema:
             type: string
+            maxLength: 255
           description: |
             Case-insensitive substring search over driver name, route id, and
             GTFS trip id. It does not search vehicle fields — use `vehicle_id`

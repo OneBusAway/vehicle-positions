@@ -1850,6 +1850,20 @@ func TestTripsPageBadStatusReturns400(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// TestTripsPage_RejectsOverlongQuery verifies the trips list enforces the same
+// length cap on q as the vehicles/users pages and JSON endpoint.
+func TestTripsPage_RejectsOverlongQuery(t *testing.T) {
+	ui := newTestAdminUI(t)
+	ui.trips = &apitest.FakeTripLister{}
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	w := requestAdminPage(t, mux, "/admin/trips?q="+strings.Repeat("a", httpx.MaxFieldLength+1))
+
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength))
+}
+
 // TestTripsPageInvalidPageDefaultsToOne verifies a missing or non-numeric
 // page param falls back to page 1 (Offset 0) rather than erroring.
 func TestTripsPageInvalidPageDefaultsToOne(t *testing.T) {
