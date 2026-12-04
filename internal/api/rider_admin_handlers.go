@@ -18,9 +18,14 @@ const (
 	maxRiderRideListLimit     = 200
 )
 
-// RiderRideStatuses are the ride statuses the admin list may be filtered by.
+// riderRideStatuses are the ride statuses the admin list may be filtered by.
 // They are the only two a stored ride ever has.
-var RiderRideStatuses = map[string]bool{"active": true, "ended": true}
+var riderRideStatuses = map[string]bool{"active": true, "ended": true}
+
+// IsRiderRideStatus reports whether s is a status the admin ride list may be
+// filtered by. The Rider mode page asks it of its filter, as the JSON list
+// does, so the two accept the same statuses.
+func IsRiderRideStatus(s string) bool { return riderRideStatuses[s] }
 
 // RiderStatusProvider is the rider subsystem's own account of itself, as the
 // admin status endpoint needs it. *RiderService implements it, and RiderOff
@@ -140,7 +145,7 @@ func HandleRiderAdminRides(store store.RideLister) http.HandlerFunc {
 		if status == "" {
 			status = "active"
 		}
-		if !RiderRideStatuses[status] {
+		if !IsRiderRideStatus(status) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `status must be "active" or "ended"`})
 			return
 		}

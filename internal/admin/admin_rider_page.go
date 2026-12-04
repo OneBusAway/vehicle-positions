@@ -90,7 +90,7 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	// With no status the list is every ride, which the store lists for "".
 	query := r.URL.Query()
 	rideStatus := query.Get("status")
-	if rideStatus != "" && !api.RiderRideStatuses[rideStatus] {
+	if rideStatus != "" && !api.IsRiderRideStatus(rideStatus) {
 		http.Error(w, "status must be active or ended", http.StatusBadRequest)
 		return
 	}

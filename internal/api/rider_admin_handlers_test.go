@@ -83,3 +83,12 @@ func TestRiderAdminRides(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, w.Code, q)
 	}
 }
+
+// The admin ride list and the Rider mode page filter by the same two statuses,
+// the only ones a stored ride has; anything else, a different case included,
+// is refused.
+func TestIsRiderRideStatus(t *testing.T) {
+	for status, want := range map[string]bool{"active": true, "ended": true, "": false, "Active": false, "cancelled": false} {
+		assert.Equal(t, want, IsRiderRideStatus(status), "%q", status)
+	}
+}
