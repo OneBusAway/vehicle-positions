@@ -232,6 +232,9 @@ final class TripSession {
     private func adoptStoredTrip() {
         guard let active = try? store.load() else { return }
         if active.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame {
+            // Ended from Resume or the car without tracking again, the trip
+            // still counts what it sent before the relaunch.
+            fixesSent = store.loadSent(for: active.serverTripID)
             phase = .paused(active)
         } else {
             log.notice("dropping a stored trip started by another driver")

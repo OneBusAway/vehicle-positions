@@ -284,6 +284,26 @@ enum TestTipKit {
         #expect(session.settings.hasSeen(.sentCountTip), "the first trip is over")
     }
 
+    /// The app was closed mid-trip, and the trip is ended from Resume without
+    /// tracking again: First trip done still counts what it sent before.
+    @Test func aTripEndedFromResumeCountsWhatItSentBeforeTheRelaunch() async throws {
+        let tokens = InMemoryTokenStore()
+        try tokens.save(StoredToken(token: "jwt", issuedAt: clock.now.addingTimeInterval(-60)))
+        defaults.set("https://tracker.example.org", forKey: "serverURL")
+        defaults.set("maria@metro.example", forKey: "email")
+        let store = InMemoryActiveTripStore()
+        try store.save(ActiveTrip(serverTripID: 7, vehicle: Vehicle(id: "4317", label: "4317"), trip: TripFixtures.t1,
+                                  startedAt: clock.now.addingTimeInterval(-600), driverEmail: "maria@metro.example"))
+        try store.saveSent(142, for: 7)
+        let session = TripSession(settings: AppSettings(defaults: defaults), tokens: tokens, store: store,
+                                  locations: locations, access: FakeLocationAccess(), makeAPI: { _, _ in api }, now: { clock.now })
+        guard case .paused = session.phase else { Issue.record("the relaunch takes up the trip as paused"); return }
+        let tips = DriverTips()
+        try await tips.end(session)
+        #expect(session.phase == .idle)
+        #expect(tips.finishedTrip?.sent == 142)
+    }
+
     /// The trip is still the driver's: nothing changes for the tips.
     @Test func anEndTheServerDidNotConfirmLeavesTheTips() async throws {
         let session = try await tripWithTwoReports()
