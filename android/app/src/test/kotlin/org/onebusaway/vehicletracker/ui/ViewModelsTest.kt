@@ -1466,6 +1466,15 @@ class ViewModelsTest {
         return state as RoutesUiState.Loaded
     }
 
+    @Test fun `a route with only a long name keeps it with its badge, for TalkBack`() = runTest(dispatcher) {
+        val longOnly = MockResponse().setBody(
+            """{"routes":[{"id":"R40","short_name":"","long_name":"Kencom - Kikuyu","color":"","text_color":"","type":3}]}""",
+        )
+        withRoutesViewModel(response = longOnly) { vm ->
+            assertEquals(listOf("Kencom - Kikuyu"), loadedRoutes(vm).visible.map { it.badge.spoken })
+        }
+    }
+
     @Test fun `route search is a prefix on the number and a substring on the name`() = runTest(dispatcher) {
         withRoutesViewModel { vm ->
             vm.onQueryChange("5")
@@ -1749,6 +1758,12 @@ class ViewModelsTest {
         withRunsViewModel(extraArgs = routeArgs) { vm, _, _, _ ->
             assertEquals(RouteBadgeModel("E Line", Color(0xFF9C182F), Color(0xFFFFFFFF)), vm.route)
             assertEquals("bus-1", vm.vehicleId)
+        }
+    }
+
+    @Test fun `a route with only a long name is named by it on the run step`() = runTest(dispatcher) {
+        withRunsViewModel(extraArgs = mapOf("routeName" to "", "routeLongName" to "Kencom - Kikuyu")) { vm, _, _, _ ->
+            assertEquals("Kencom - Kikuyu", vm.route.spoken)
         }
     }
 

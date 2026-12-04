@@ -107,7 +107,7 @@ class RoutesViewModel @Inject constructor(
     }
 }
 
-private fun RouteDto.toItem() = RouteItem(id, RouteBadgeModel.of(shortName, color, textColor), longName)
+private fun RouteDto.toItem() = RouteItem(id, RouteBadgeModel.of(shortName, color, textColor, longName), longName)
 
 /**
  * A feed that names none of its routes, as King County's names none, is a list of bare numbers, which reads better
