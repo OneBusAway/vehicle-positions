@@ -44,6 +44,7 @@ import org.onebusaway.vehicletracker.ui.permissions.RowState.NEXT
 import org.onebusaway.vehicletracker.ui.permissions.RowState.NOT_REACHED
 import org.onebusaway.vehicletracker.ui.permissions.RowState.OFF
 import org.onebusaway.vehicletracker.ui.permissions.RowState.SKIPPED
+import org.onebusaway.vehicletracker.ui.permissions.answersLocationCheck
 import org.onebusaway.vehicletracker.ui.permissions.checklist
 import org.onebusaway.vehicletracker.ui.permissions.next
 import org.onebusaway.vehicletracker.ui.permissions.onLocationOff
@@ -348,6 +349,18 @@ class PermissionStepsTest {
 
         assertEquals(emptyList<Any>(), asked)
         assertEquals(LOCATION_SETTINGS_OFF, controller.flow.step)
+    }
+
+    // Back on the checklist while it checks location: the page under it stays up, but the driver has left the check.
+    @Test fun `location off is not answered once the driver has gone back from the checklist`() {
+        val controller = PermissionFlowController { everything }
+        controller.start()
+        controller.dispatch(fineAndCoarse)
+        assertTrue(controller.answersLocationCheck(pageShown = true))
+
+        controller.cancel()
+
+        assertFalse(controller.answersLocationCheck(pageShown = true))
     }
 
     @Test fun `the checklist goes once the run starts, or the driver goes back`() {

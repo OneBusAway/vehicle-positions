@@ -268,14 +268,23 @@ internal fun rememberPermissionFlow(
     return controller
 }
 
-/** What a trip asks of the phone's location services. */
 /**
  * Play services' answer that location is off, for the checklist: Google's prompt through [ask], or location counted off
- * where the phone has none. Nothing once the page has gone, as on the Settings pages ([answerLocationOff]).
+ * where the phone has none. Nothing once the page has gone, as on the Settings pages ([answerLocationOff]), nor once
+ * the checklist has stopped checking ([answersLocationCheck]).
  */
 internal fun PermissionFlowController.onLocationOff(exception: Exception, pageShown: Boolean, ask: (IntentSenderRequest) -> Unit) =
-    answerLocationOff(exception, pageShown, ask, openSettings = { dispatch(PermissionEvent.LocationServicesChecked(on = false)) })
+    answerLocationOff(exception, answersLocationCheck(pageShown), ask, openSettings = { dispatch(PermissionEvent.LocationServicesChecked(on = false)) })
 
+/**
+ * Whether Play services' answer is still for this checklist: its page is up, and it is still checking location. Back
+ * hides the checklist and ends the check while the page under it stays up, and the driver who left must not be shown
+ * Google's prompt.
+ */
+internal fun PermissionFlowController.answersLocationCheck(pageShown: Boolean): Boolean =
+    pageShown && flow.step == PermissionStep.CHECK_LOCATION_SETTINGS
+
+/** What a trip asks of the phone's location services. */
 internal fun locationSettingsRequest(): LocationSettingsRequest =
     LocationSettingsRequest.Builder()
         .addLocationRequest(LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_INTERVAL_MS).build())
