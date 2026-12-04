@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.ui
 
+import android.Manifest
 import android.content.Intent
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -55,6 +56,11 @@ class TripEndRecreationTest {
     /** A driver signed in to [server] with a trip stored and no tracking service running: the app opens on Resume. */
     @Before fun signInWithATripOpen() = runBlocking {
         forgetAll()
+        // Resume asks for location first when the phone has not allowed it, as on CI's emulator.
+        InstrumentationRegistry.getInstrumentation().uiAutomation.run {
+            grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_FINE_LOCATION)
+            grantRuntimePermission(context.packageName, Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
         EncryptedSessionStore(context.sessionDataStore, KeystoreCryptor()).saveLogin(
             server.url,
             "driver@example.com",

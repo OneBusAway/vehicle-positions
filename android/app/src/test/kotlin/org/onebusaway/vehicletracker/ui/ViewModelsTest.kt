@@ -2724,7 +2724,7 @@ class ViewModelsTest {
 
     @Test fun resume_startsTheServiceAndMakesNoServerCall() = runTest(dispatcher) {
         withResumeShiftViewModel { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals("an older build's trip is on the saved server", ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
@@ -2738,10 +2738,40 @@ class ViewModelsTest {
         }
     }
 
+    // Taken away while the app was closed: started without it, the service sent nothing while Tracking said Reporting.
+    @Test fun `resuming without location asks for it before the reports start`() = runTest(dispatcher) {
+        withResumeShiftViewModel { f ->
+            f.vm.onResumeShift(locationAllowed = false)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.NEEDS_LOCATION, f.vm.uiState.value.outcome)
+            assertEquals("no reports without location", 0, f.serviceController.startCount)
+
+            // The screen puts up the checklist, which resumes the trip once location is allowed.
+            f.vm.onNavigated()
+            f.vm.onResumeShift(locationAllowed = true)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
+            assertEquals(1, f.serviceController.startCount)
+        }
+    }
+
+    @Test fun `resuming without location on another server asks for the server first`() = runTest(dispatcher) {
+        // Sign in reports nothing, so it needs no location; Resume asks for it once back on the trip's server.
+        withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/")) { f ->
+            f.vm.onResumeShift(locationAllowed = false)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.SIGN_IN_FIRST, f.vm.uiState.value.outcome)
+            assertEquals(0, f.serviceController.startCount)
+        }
+    }
+
     @Test fun `resuming a trip restored from backup asks for its server first`() = runTest(dispatcher) {
         // The backup kept the trip and its server, but not the session: reports would have nowhere to go.
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/")) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals(ResumeOutcome.SIGN_IN_FIRST, f.vm.uiState.value.outcome)
@@ -2751,13 +2781,13 @@ class ViewModelsTest {
 
     @Test fun `a second Resume before the screen has gone on to Sign in does not open it twice`() = runTest(dispatcher) {
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/")) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
             require(f.vm.uiState.value.outcome == ResumeOutcome.SIGN_IN_FIRST)
 
             // The second tap of a double tap, in the frame before the screen goes on. The screen goes on to Sign in
             // before that tap's read of the session comes back.
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             f.vm.onNavigated()
             dispatcher.scheduler.advanceUntilIdle()
 
@@ -2770,7 +2800,7 @@ class ViewModelsTest {
         // Saved without the slash, as a build before #188 saved a typed address.
         val sessions = FakeSessionStore().apply { state.value = Session("https://trip.example.org", jwtFor("2"), 0L) }
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/"), sessions = sessions) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals("signed in to the trip's server already", ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
@@ -2780,14 +2810,14 @@ class ViewModelsTest {
 
     @Test fun `a resumed trip says to go on until the screen has, and a tap on its way out does nothing`() = runTest(dispatcher) {
         withResumeShiftViewModel { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             // The second tap of a double tap, before the screen has gone on.
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
             assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
 
             f.vm.onNavigated()
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertNull("a screen recreated after it has gone on must not go on again", f.vm.uiState.value.outcome)
@@ -2798,7 +2828,7 @@ class ViewModelsTest {
     @Test fun `back from signing in to the trip's server, Resume starts the reports`() = runTest(dispatcher) {
         val sessions = FakeSessionStore()
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/"), sessions = sessions) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
             require(f.vm.uiState.value.outcome == ResumeOutcome.SIGN_IN_FIRST)
             f.vm.onNavigated()
@@ -2806,7 +2836,7 @@ class ViewModelsTest {
             assertNull("back from Sign in the prompt stays", f.vm.uiState.value.outcome)
 
             sessions.state.value = Session("https://trip.example.org/", jwtFor("2"), 0L)
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)

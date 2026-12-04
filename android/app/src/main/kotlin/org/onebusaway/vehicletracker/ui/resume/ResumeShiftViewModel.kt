@@ -65,6 +65,12 @@ enum class ResumeOutcome {
     /** Signed in to another server than the trip's: Sign in for the trip's server first, then back here. */
     SIGN_IN_FIRST,
 
+    /**
+     * Location is not allowed, as when it was taken away while the app was closed: the checklist a new trip goes
+     * through comes up over the prompt, and the trip resumes once it is done.
+     */
+    NEEDS_LOCATION,
+
     /** The trip has ended: on as the app would open with no trip. */
     ENDED,
 }
@@ -126,8 +132,10 @@ class ResumeShiftViewModel @Inject constructor(
      *
      * Reports go to the server the phone is signed in to. When that is not the trip's, as on a phone restored from
      * backup, which keeps the trip but not the session, the prompt opens Sign in for the trip's server instead.
+     * Without [locationAllowed] there would be nothing to report, though Tracking would say reports are going out, so
+     * the prompt asks for it first.
      */
-    fun onResumeShift() {
+    fun onResumeShift(locationAllowed: Boolean) {
         val trip = _uiState.value.trip ?: return
         // A second tap, or one on the screen on its way out to Tracking, must not start the reports again.
         if (resuming) return
@@ -136,6 +144,8 @@ class ResumeShiftViewModel @Inject constructor(
             val signedInTo = sessionStore.session.first().serverUrl
             if (trip.serverUrl != null && !sameServer(trip.serverUrl, signedInTo)) {
                 resumeOutcome.value = ResumeOutcome.SIGN_IN_FIRST
+            } else if (!locationAllowed) {
+                resumeOutcome.value = ResumeOutcome.NEEDS_LOCATION
             } else {
                 serviceController.startTracking()
                 resumeOutcome.value = ResumeOutcome.RESUMED
@@ -157,8 +167,8 @@ class ResumeShiftViewModel @Inject constructor(
 
     /** The screen has gone on, so one recreated later, or shown again after Sign in, does not go on again. */
     fun onNavigated() {
-        // Back from Sign in, the driver taps Resume again.
-        if (resumeOutcome.value == ResumeOutcome.SIGN_IN_FIRST) resuming = false
+        // Back from Sign in, the driver taps Resume again; the checklist resumes the trip once it is done.
+        if (resumeOutcome.value == ResumeOutcome.SIGN_IN_FIRST || resumeOutcome.value == ResumeOutcome.NEEDS_LOCATION) resuming = false
         resumeOutcome.value = null
         tripEnder.onNavigated()
     }
