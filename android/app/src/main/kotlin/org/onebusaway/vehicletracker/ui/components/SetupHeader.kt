@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.onebusaway.vehicletracker.R
+import org.onebusaway.vehicletracker.ui.isolated
 import org.onebusaway.vehicletracker.ui.routes.RouteBadge
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
 import org.onebusaway.vehicletracker.ui.theme.AppMotion
@@ -163,7 +164,7 @@ private fun BusChip(busId: String, onClick: (() -> Unit)?, modifier: Modifier) {
 
 @Composable
 private fun RouteChip(route: RouteBadgeModel, onClick: () -> Unit) {
-    val description = stringResource(R.string.setup_route, route.spoken)
+    val description = stringResource(R.string.setup_route, isolated(route.spoken))
     RouteBadge(
         route = route,
         modifier = Modifier
