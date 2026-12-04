@@ -8,7 +8,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -111,7 +110,7 @@ interface TripStateStore {
 }
 
 /** Internal, not private, only because [org.onebusaway.vehicletracker.di.AppModule] provides the store. */
-internal val Context.tripStateDataStore: DataStore<Preferences> by preferencesDataStore(name = "trip_state")
+internal val Context.tripStateDataStore: DataStore<Preferences> by appPreferences("trip_state")
 
 /**
  * Recovers the GTFS trip id from a trip saved by the build before gtfsTripId was split out. That
