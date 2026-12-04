@@ -528,7 +528,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
 
     private func confirmStart(vehicle: Vehicle, route: RouteInfo, trip: TripSummary, timezone: String) {
         let alert = CarPlayTemplates.startAlert(
-            time: Formatters.clock(trip.startsAt, timezone: timezone), route: PickerText.name(of: route),
+            time: trip.fromFrequencies ? nil : Formatters.clock(trip.startsAt, timezone: timezone), route: PickerText.name(of: route),
             headsign: trip.headsign, vehicle: vehicle.id,
             onStart: { [weak self] in
                 guard let self, !loading else { return }

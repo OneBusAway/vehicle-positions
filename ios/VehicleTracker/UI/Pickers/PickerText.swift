@@ -253,6 +253,17 @@ nonisolated enum PickerText {
         String(localized: "Start the \(time) run?", comment: "Title of the start confirmation; the argument is the run's start time in the agency's zone, e.g. '6:43 AM'.")
     }
 
+    /// The start confirmation's title with no time: for a run frequencies.txt
+    /// runs, whose start is its pattern's, and CarPlay's shortest title.
+    static var startThisRun: String {
+        String(localized: "Start this run?", comment: "Title of the start confirmation for a run with no start time of its own, and CarPlay's shortest form of 'Start the 6:43 AM run?' for a car screen too narrow for the run's time.")
+    }
+
+    /// The start confirmation's title: "Start the 6:43 AM run?".
+    static func startTitle(of run: BoardRun, timezone: String) -> String {
+        run.fromFrequencies ? startThisRun : startTitle(time: Formatters.clock(run.startsAt, timezone: timezone))
+    }
+
     static func startMessage(route: String, headsign: String, vehicle: String) -> String {
         String(localized: "Route \(route) to \(headsign) on vehicle \(vehicle).", comment: "Message of the start confirmation: the route's number, the run's headsign, then the vehicle's fleet number, e.g. 'Route 7 to Downtown Seattle on vehicle 4317.'")
     }

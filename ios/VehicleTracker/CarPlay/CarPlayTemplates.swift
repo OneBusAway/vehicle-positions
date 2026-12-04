@@ -304,15 +304,20 @@ enum CarPlayTemplates {
     /// runs since the morning would otherwise fill it. Under each run, its
     /// number and block in place of the end stops, which every run in a
     /// direction shares: one short line for the car, as the phone's row.
+    /// Runs frequencies.txt runs come first, with No schedule for their time,
+    /// as on the phone.
     static func tripItems(_ page: RouteTripsPage, now: Date, onSelect: @escaping (TripSummary) -> Void) -> [CPListItem] {
-        let highlighted = TripRun.highlighted(in: page.trips, now: now)
-        let opening = TripRun.openAt(in: page.trips, now: now).flatMap { id in page.trips.firstIndex { $0.id == id } } ?? 0
-        return page.trips[opening...].map { trip in
+        let frequent = page.trips.filter(\.fromFrequencies)
+        let timetabled = page.trips.filter { !$0.fromFrequencies }
+        let highlighted = TripRun.highlighted(in: timetabled, now: now)
+        let opening = TripRun.openAt(in: timetabled, now: now).flatMap { id in timetabled.firstIndex { $0.id == id } } ?? 0
+        return (frequent + timetabled[opening...]).map { trip in
             var detail = RunLabel(number: trip.shortName, block: trip.blockID).text ?? PickerText.stops(trip.firstStop, trip.lastStop)
             if trip.id == highlighted?.id {
                 detail = TripStatusText.pair(trip.startsAt <= now ? PickerText.now : PickerText.next, detail)
             }
-            let item = CPListItem(text: PickerText.departure(Formatters.clock(trip.startsAt, timezone: page.timezone), trip.headsign), detailText: detail)
+            let time = trip.fromFrequencies ? TripStatusText.noSchedule : Formatters.clock(trip.startsAt, timezone: page.timezone)
+            let item = CPListItem(text: PickerText.departure(time, trip.headsign), detailText: detail)
             item.handler = { _, done in
                 onSelect(trip)
                 done()
@@ -324,14 +329,19 @@ enum CarPlayTemplates {
     /// The start confirmation, in the phone's words. The alert template has
     /// no message line, so the longest variant carries the message; the car
     /// picks the longest that fits.
-    static func startAlert(time: String, route: String, headsign: String, vehicle: String,
+    /// `time` is nil for a run frequencies.txt runs, whose start is its
+    /// pattern's: the alert asks with no time.
+    static func startAlert(time: String?, route: String, headsign: String, vehicle: String,
                            onStart: @escaping () -> Void, onCancel: @escaping () -> Void) -> CPAlertTemplate {
         let start = CPAlertAction(title: PickerText.startTrip, style: .default) { _ in onStart() }
         let cancel = CPAlertAction(title: PickerText.cancel, style: .cancel) { _ in onCancel() }
+        guard let time else {
+            return CPAlertTemplate(titleVariants: [PickerText.startThisRun], actions: [start, cancel])
+        }
         return CPAlertTemplate(titleVariants: [
             PickerText.startTitleWithMessage(time: time, route: route, headsign: headsign, vehicle: vehicle),
             PickerText.startTitle(time: time),
-            String(localized: "Start this run?", comment: "CarPlay: the shortest form of the start confirmation's title, 'Start the 6:43 AM run?', for a car screen too narrow for the run's time."),
+            PickerText.startThisRun,
         ], actions: [start, cancel])
     }
 

@@ -151,7 +151,7 @@ struct TripsView: View {
                 .id(run.id)
                 // On the row, so the dialog anchors to it on iPhone, where a
                 // tap outside cancels and iOS shows no Cancel button.
-                .confirmationDialog(PickerText.startTitle(time: Formatters.clock(run.startsAt, timezone: page.timezone)),
+                .confirmationDialog(PickerText.startTitle(of: run, timezone: page.timezone),
                                     isPresented: isConfirming(run), titleVisibility: .visible, presenting: run) { run in
                     Button(PickerText.startTrip) { startWhenReady(run) }
                     Button(PickerText.cancel, role: .cancel) {}

@@ -56278,7 +56278,7 @@
       }
     },
     "Start this run?" : {
-      "comment" : "CarPlay: the shortest form of the start confirmation's title, 'Start the 6:43 AM run?', for a car screen too narrow for the run's time.",
+      "comment" : "Title of the start confirmation for a run with no start time of its own, and CarPlay's shortest form of 'Start the 6:43 AM run?' for a car screen too narrow for the run's time.",
       "localizations" : {
         "am" : {
           "stringUnit" : {

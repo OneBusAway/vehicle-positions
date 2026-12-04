@@ -363,6 +363,26 @@ import Testing
         #expect(items[1].detailText == "Now · A → B")
     }
 
+    /// Runs frequencies.txt runs come first, with No schedule for their time
+    /// and never marked Now, and the car asks to start one with no time.
+    @Test func tripItemsListFrequentRunsFirstWithNoTime() {
+        var frequent = TripSummary(id: "f", headsign: "North", directionID: 0, startsAt: TripFixtures.at(6, 0), endsAt: TripFixtures.at(6, 30),
+                                   firstStop: "A", lastStop: "B")
+        frequent.fromFrequencies = true
+        let page = RouteTripsPage(routeID: "R1", serviceDate: "20260902", timezone: "America/Los_Angeles", trips: [
+            TripSummary(id: "a", headsign: "North", directionID: 0, startsAt: TripFixtures.at(7, 0), endsAt: TripFixtures.at(7, 30), firstStop: "A", lastStop: "B"),
+            frequent,
+            TripSummary(id: "b", headsign: "North", directionID: 0, startsAt: TripFixtures.at(8, 0), endsAt: TripFixtures.at(8, 30), firstStop: "A", lastStop: "B"),
+        ])
+        let items = CarPlayTemplates.tripItems(page, now: TripFixtures.at(8, 10), onSelect: { _ in })
+        #expect(items.map(\.text) == ["No schedule → North", items[1].text, items[2].text])
+        #expect(items[0].detailText == "A → B")
+        #expect(items[1].text?.hasPrefix("7:00") == true)
+        #expect(items[2].detailText == "Now · A → B")
+        let start = CarPlayTemplates.startAlert(time: nil, route: "7", headsign: "North", vehicle: "4317", onStart: {}, onCancel: {})
+        #expect(start.titleVariants == ["Start this run?"])
+    }
+
     /// The detail under a plain run and under the run marked Now, both runs
     /// carrying the given number and block.
     func runDetails(number: String, block: String) -> [String?] {

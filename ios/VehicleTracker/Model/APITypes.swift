@@ -45,6 +45,9 @@ nonisolated struct TripSummary: Sendable, Codable, Equatable, Identifiable, Hash
     var shortName: String = ""
     /// The block the run belongs to (GTFS's `block_id`), "" when the feed gives none.
     var blockID: String = ""
+    /// A run frequencies.txt runs: `startsAt` and `endsAt` are its pattern's
+    /// first and last times, not when this run goes.
+    var fromFrequencies = false
 
     private enum CodingKeys: String, CodingKey {
         case id, headsign
@@ -55,13 +58,14 @@ nonisolated struct TripSummary: Sendable, Codable, Equatable, Identifiable, Hash
         case lastStop = "last_stop"
         case shortName = "short_name"
         case blockID = "block_id"
+        case fromFrequencies = "from_frequencies"
     }
 }
 
 extension TripSummary {
     /// In an extension, so the memberwise initializer stays. A server older
     /// than #232 sends neither `short_name` nor `block_id`, and its runs
-    /// decode with both "".
+    /// decode with both "". `from_frequencies` is false when absent too.
     nonisolated init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -73,6 +77,7 @@ extension TripSummary {
         lastStop = try container.decode(String.self, forKey: .lastStop)
         shortName = try container.decodeIfPresent(String.self, forKey: .shortName) ?? ""
         blockID = try container.decodeIfPresent(String.self, forKey: .blockID) ?? ""
+        fromFrequencies = try container.decodeIfPresent(Bool.self, forKey: .fromFrequencies) ?? false
     }
 }
 

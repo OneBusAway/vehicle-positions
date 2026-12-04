@@ -24,5 +24,11 @@ import Testing
         #expect(trip.blockID == "")
         #expect(trip.id == "T1")
         #expect(trip.lastStop == "Angle Lake")
+        #expect(!trip.fromFrequencies, "a server from before the mark lists every run as timetabled")
+    }
+
+    @Test func aRunFromFrequenciesIsMarked() throws {
+        #expect(try #require(try page(#","from_frequencies":true"#).trips.first).fromFrequencies)
+        #expect(try #require(try page(#","from_frequencies":false"#).trips.first).fromFrequencies == false)
     }
 }
