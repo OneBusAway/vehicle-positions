@@ -60,6 +60,21 @@ class PermissionFlowController internal constructor(
     internal var asking = asking
         private set
 
+    /** The location checks sent to Play services so far, the latest last: an answer counts only for the latest. */
+    private var locationChecks = 0
+
+    /** A location check goes to Play services: its answer is read with the number this gives it. */
+    internal fun startLocationCheck(): Int = ++locationChecks
+
+    /**
+     * Whether Play services' answer to [check] is for this checklist: its page is up, it is still checking location, and
+     * [check] is the latest. Back hides the checklist and ends the check while the page under it stays up, and the driver
+     * who left must not be shown Google's prompt. A run tapped again before the answer comes sends a check of its own,
+     * and the old answer must not stand for it.
+     */
+    internal fun answersLocationCheck(pageShown: Boolean, check: Int): Boolean =
+        pageShown && flow.step == PermissionStep.CHECK_LOCATION_SETTINGS && check == locationChecks
+
     internal val checklist: List<ChecklistRow> get() = flow.checklist(grants)
 
     /**
@@ -251,10 +266,13 @@ internal fun rememberPermissionFlow(
             PermissionStep.REQUEST_NOTIFICATIONS -> controller.ask(notificationsLauncher, Manifest.permission.POST_NOTIFICATIONS)
             PermissionStep.REQUEST_BATTERY -> controller.ask(batteryLauncher, batteryOptimizationIntent(context))
             PermissionStep.CHECK_LOCATION_SETTINGS -> {
+                val check = controller.startLocationCheck()
                 settingsClient.checkLocationSettings(locationSettingsRequest())
-                    .addOnSuccessListener { controller.dispatch(PermissionEvent.LocationServicesChecked(on = true)) }
+                    .addOnSuccessListener {
+                        if (controller.answersLocationCheck(shown.isShown, check)) controller.dispatch(PermissionEvent.LocationServicesChecked(on = true))
+                    }
                     .addOnFailureListener { exception ->
-                        controller.onLocationOff(exception, pageShown = shown.isShown) { controller.ask(settingsResolutionLauncher, it) }
+                        controller.onLocationOff(exception, shown.isShown, check) { controller.ask(settingsResolutionLauncher, it) }
                     }
             }
             PermissionStep.READY -> {
@@ -270,19 +288,11 @@ internal fun rememberPermissionFlow(
 
 /**
  * Play services' answer that location is off, for the checklist: Google's prompt through [ask], or location counted off
- * where the phone has none. Nothing once the page has gone, as on the Settings pages ([answerLocationOff]), nor once
- * the checklist has stopped checking ([answersLocationCheck]).
+ * where the phone has none, for [check]. Nothing once the page has gone, as on the Settings pages ([answerLocationOff]),
+ * nor once the checklist has stopped checking or sent a newer check ([PermissionFlowController.answersLocationCheck]).
  */
-internal fun PermissionFlowController.onLocationOff(exception: Exception, pageShown: Boolean, ask: (IntentSenderRequest) -> Unit) =
-    answerLocationOff(exception, answersLocationCheck(pageShown), ask, openSettings = { dispatch(PermissionEvent.LocationServicesChecked(on = false)) })
-
-/**
- * Whether Play services' answer is still for this checklist: its page is up, and it is still checking location. Back
- * hides the checklist and ends the check while the page under it stays up, and the driver who left must not be shown
- * Google's prompt.
- */
-internal fun PermissionFlowController.answersLocationCheck(pageShown: Boolean): Boolean =
-    pageShown && flow.step == PermissionStep.CHECK_LOCATION_SETTINGS
+internal fun PermissionFlowController.onLocationOff(exception: Exception, pageShown: Boolean, check: Int, ask: (IntentSenderRequest) -> Unit) =
+    answerLocationOff(exception, answersLocationCheck(pageShown, check), ask, openSettings = { dispatch(PermissionEvent.LocationServicesChecked(on = false)) })
 
 /** What a trip asks of the phone's location services. */
 internal fun locationSettingsRequest(): LocationSettingsRequest =
