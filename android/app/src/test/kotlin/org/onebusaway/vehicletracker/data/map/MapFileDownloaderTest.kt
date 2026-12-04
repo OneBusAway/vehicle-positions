@@ -378,4 +378,25 @@ class PmtilesHeaderTest {
     @Test fun `a negative length fails`() = assertFalse(
         check(pmtiles().also { java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(48, -1) }),
     )
+
+    @Test fun `an overflowing section offset and size fail`() {
+        assertFalse(
+            check(
+                pmtiles().also {
+                    java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        .putLong(24, Long.MAX_VALUE)
+                        .putLong(32, 100)
+                },
+            ),
+        )
+        assertFalse(
+            check(
+                pmtiles().also {
+                    java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        .putLong(40, 1L shl 62)
+                        .putLong(48, 1L shl 62)
+                },
+            ),
+        )
+    }
 }
