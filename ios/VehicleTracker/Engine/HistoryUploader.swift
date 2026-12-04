@@ -249,6 +249,7 @@ final class HistoryUploader {
     }
 
     private func uploadAll(through api: @MainActor () -> (any TrackerAPI)?) async {
+        await dropTooOld()
         // Whatever the uploads make of them: a drain is also how a launch,
         // and the app coming to the front, first looks at what was kept.
         await countWaiting()
@@ -375,6 +376,20 @@ final class HistoryUploader {
             // queue's file failing.
             log.error("could not read or update the kept reports: \(String(describing: error), privacy: .public)")
             return .kept
+        }
+    }
+
+    /// Drops every kept report too old to upload, whoever it was kept for.
+    /// Uploads drop the signed-in driver's, but with nobody signed in none
+    /// runs, and a signed-out driver's reports would outlive the day the
+    /// Privacy page promises.
+    private func dropTooOld() async {
+        let cutoff = Int64(now().timeIntervalSince1970) - Self.maxAgeSeconds
+        do {
+            let dropped = try await queue.removeReports(takenBefore: cutoff)
+            if dropped > 0 { log.notice("dropped \(dropped) kept reports older than the server takes") }
+        } catch {
+            log.error("could not drop the kept reports older than the server takes: \(String(describing: error), privacy: .public)")
         }
     }
 

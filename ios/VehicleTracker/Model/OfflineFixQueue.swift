@@ -113,15 +113,39 @@ actor OfflineFixQueue {
         }
     }
 
-    /// Reads `owner`'s file the first time it is asked for. A line that can't
-    /// be read, such as one cut short by a crash mid-append, is skipped rather
-    /// than allowed to cost the rest.
+    /// Removes every report taken before `cutoff`, in seconds since 1970,
+    /// whoever it was kept for, and returns how many went.
+    func removeReports(takenBefore cutoff: Int64) throws -> Int {
+        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return 0 }
+        var removed = 0
+        for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        where url.pathExtension == "jsonl" {
+            let key = url.deletingPathExtension().lastPathComponent
+            var held = try read(key: key)
+            let young = held.reports.filter { $0.timestamp >= cutoff }
+            guard young.count < held.reports.count else { continue }
+            removed += held.reports.count - young.count
+            held.reports = young
+            try write(young, key: key)
+            held.linesOnDisk = young.count
+            self.held[key] = held
+        }
+        return removed
+    }
+
     private func read(_ owner: Owner) throws -> Held {
-        if let held = held[owner.key] { return held }
-        let url = file(for: owner)
+        try read(key: owner.key)
+    }
+
+    /// Reads the file kept under `key` the first time it is asked for. A line
+    /// that can't be read, such as one cut short by a crash mid-append, is
+    /// skipped rather than allowed to cost the rest.
+    private func read(key: String) throws -> Held {
+        if let held = held[key] { return held }
+        let url = file(key: key)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
             let empty = Held(reports: [], linesOnDisk: 0)
-            held[owner.key] = empty
+            held[key] = empty
             return empty
         }
         let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
@@ -135,10 +159,10 @@ actor OfflineFixQueue {
         // Left in place, a line cut short would join the next append and cost
         // that report too.
         if skipped > 0 || !(text.isEmpty || text.hasSuffix("\n")) {
-            try write(held.reports, for: owner)
+            try write(held.reports, key: key)
             held.linesOnDisk = held.reports.count
         }
-        self.held[owner.key] = held
+        self.held[key] = held
         return held
     }
 
@@ -161,10 +185,14 @@ actor OfflineFixQueue {
         try handle.close()
     }
 
-    /// Writes `reports` as `owner`'s whole file, or removes it when there are
-    /// none.
     private func write(_ reports: [LocationReport], for owner: Owner) throws {
-        let url = file(for: owner)
+        try write(reports, key: owner.key)
+    }
+
+    /// Writes `reports` as the whole file kept under `key`, or removes it
+    /// when there are none.
+    private func write(_ reports: [LocationReport], key: String) throws {
+        let url = file(key: key)
         guard !reports.isEmpty else {
             if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: url)
@@ -187,7 +215,11 @@ actor OfflineFixQueue {
     }
 
     private func file(for owner: Owner) -> URL {
-        directory.appending(path: "\(owner.key).jsonl")
+        file(key: owner.key)
+    }
+
+    private func file(key: String) -> URL {
+        directory.appending(path: "\(key).jsonl")
     }
 }
 

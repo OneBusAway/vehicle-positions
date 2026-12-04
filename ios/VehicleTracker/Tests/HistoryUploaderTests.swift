@@ -360,6 +360,24 @@ import VehiclePositionsKit
         #expect(interval.asked.isEmpty)
     }
 
+    /// The Privacy page says kept reports go after a day. With nobody signed
+    /// in no upload runs to drop them, so the drain does, for every driver.
+    @Test func aSignedOutDriversReportsAreDroppedAfterADay() async throws {
+        defer { cleanUp() }
+        let (history, queue, settings) = try uploader()
+        let tooOld = HistoryUploader.maxAgeSeconds + 1
+        try await queue.add(report(tooOld), for: ana)
+        try await queue.add(report(10), for: ana)
+        try await queue.add(report(tooOld), for: ben)
+        settings.email = ""
+
+        await history.drain { api }.value
+        #expect(api.historyUploads.isEmpty)
+        let onDisk = OfflineFixQueue(directory: directory)
+        #expect(try await onDisk.oldest(10, for: ana) == [report(10)], "a report younger than a day stays")
+        #expect(try await onDisk.oldest(10, for: ben).isEmpty)
+    }
+
     /// Each batch goes through what the caller hands over then: none, as
     /// when the driver has signed out or a trip has started, stops it.
     @Test func aDrainStopsOnceItIsHandedNoServer() async throws {
