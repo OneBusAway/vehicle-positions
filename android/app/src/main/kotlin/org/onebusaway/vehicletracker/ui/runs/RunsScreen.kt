@@ -4,7 +4,6 @@ import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,16 +69,13 @@ import org.onebusaway.vehicletracker.ui.components.EmptyState
 import org.onebusaway.vehicletracker.ui.components.ScrolledUnderDivider
 import org.onebusaway.vehicletracker.ui.components.SetupHeader
 import org.onebusaway.vehicletracker.ui.isolated
-import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeHost
 import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeViewModel
-import org.onebusaway.vehicletracker.ui.permissions.PreflightContent
+import org.onebusaway.vehicletracker.ui.permissions.PreflightOverlay
 import org.onebusaway.vehicletracker.ui.permissions.rememberLocationNotice
 import org.onebusaway.vehicletracker.ui.permissions.rememberPermissionFlow
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
 import org.onebusaway.vehicletracker.ui.theme.AppMotion
 import org.onebusaway.vehicletracker.ui.theme.departureTime
-import org.onebusaway.vehicletracker.ui.theme.fadeThroughIn
-import org.onebusaway.vehicletracker.ui.theme.fadeThroughOut
 import org.onebusaway.vehicletracker.ui.tips.RunBoardTipViewModel
 import org.onebusaway.vehicletracker.ui.tips.ScreenTip
 import org.onebusaway.vehicletracker.ui.tips.TipHost
@@ -181,24 +177,7 @@ fun RunsScreen(
                 onCancel = { confirmingRunId = null },
             )
         }
-        AnimatedVisibility(visible = permissionFlow.visible, enter = fadeThroughIn(), exit = fadeThroughOut()) {
-            // Over the checklist, before Android asks for location.
-            LocationNoticeHost(
-                visible = permissionFlow.showsNotice(notice.agreed),
-                server = notice.server,
-                onAgree = notice.agree,
-                onNotNow = permissionFlow::declineNotice,
-            ) {
-                PreflightContent(
-                    vehicleId = viewModel.vehicleId,
-                    rows = permissionFlow.checklist,
-                    canContinue = permissionFlow.canContinue,
-                    onBack = permissionFlow::cancel,
-                    onContinue = permissionFlow::onContinue,
-                    onRowAction = permissionFlow::onRowAction,
-                )
-            }
-        }
+        PreflightOverlay(permissionFlow, notice, viewModel.vehicleId)
         TipHost(
             tip = runTip,
             title = stringResource(R.string.tip_run_board_title),

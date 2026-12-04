@@ -3,6 +3,7 @@ package org.onebusaway.vehicletracker.ui.permissions
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -64,6 +65,8 @@ import org.onebusaway.vehicletracker.ui.components.SetupBackButton
 import org.onebusaway.vehicletracker.ui.isolated
 import org.onebusaway.vehicletracker.ui.theme.AppMotion
 import org.onebusaway.vehicletracker.ui.theme.AppTheme
+import org.onebusaway.vehicletracker.ui.theme.fadeThroughIn
+import org.onebusaway.vehicletracker.ui.theme.fadeThroughOut
 
 internal val MarkerSize = 44.dp
 private val AllowedShape = RoundedCornerShape(14.dp)
@@ -79,6 +82,32 @@ internal fun textOf(row: PermissionRow): RowText = when (row) {
     PermissionRow.BATTERY -> RowText(R.drawable.ic_battery_saver, R.string.preflight_battery, R.string.preflight_battery_why)
     PermissionRow.LOCATION_SERVICES ->
         RowText(R.drawable.ic_location_searching, R.string.preflight_location_services, R.string.preflight_location_services_why)
+}
+
+/**
+ * The checklist [flow] shows before reporting starts, for [vehicleId], over the screen that asked for it, with the
+ * location notice over the checklist before Android asks for location. The screen keeps it out of TalkBack's reach
+ * while it is up, and Back on it is [PermissionFlowController.cancel].
+ */
+@Composable
+internal fun PreflightOverlay(flow: PermissionFlowController, notice: LocationNoticeState, vehicleId: String) {
+    AnimatedVisibility(visible = flow.visible, enter = fadeThroughIn(), exit = fadeThroughOut()) {
+        LocationNoticeHost(
+            visible = flow.showsNotice(notice.agreed),
+            server = notice.server,
+            onAgree = notice.agree,
+            onNotNow = flow::declineNotice,
+        ) {
+            PreflightContent(
+                vehicleId = vehicleId,
+                rows = flow.checklist,
+                canContinue = flow.canContinue,
+                onBack = flow::cancel,
+                onContinue = flow::onContinue,
+                onRowAction = flow::onRowAction,
+            )
+        }
+    }
 }
 
 /**
