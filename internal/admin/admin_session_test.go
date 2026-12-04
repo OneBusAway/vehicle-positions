@@ -144,7 +144,7 @@ func TestRevokeSessionCookie(t *testing.T) {
 		require.NoError(t, revokeSessionCookie(req, authtest.TestSecret, revocations, false))
 
 		assert.Contains(t, revocations.Revoked, authtest.JtiOf(t, cookie.Value))
-		assert.Equal(t, int64(9), revocations.LastUserID, "cookieFor issues tokens for user 9")
+		assert.Equal(t, int64(9), revocations.LastUserID, "admintest.CookieFor issues tokens for user 9")
 	})
 
 	t.Run("no cookie revokes nothing", func(t *testing.T) {

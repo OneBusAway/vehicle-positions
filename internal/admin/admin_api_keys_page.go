@@ -130,7 +130,7 @@ func (ui *AdminUI) apiKeysPage(w http.ResponseWriter, r *http.Request) {
 // it could only cross one in a URL or a cookie, and this response is the one
 // place it is ever shown.
 //
-// The name is checked by api.CreateAPIKeyRequest.validate and the key is made
+// The name is checked by api.CreateAPIKeyRequest.Validate and the key is made
 // by api.IssueAPIKey, the same two the JSON API uses, so the form and the API
 // cannot disagree about either.
 //

@@ -33,8 +33,8 @@ const maxScheduleDeviation = 90 * time.Minute
 // ok is false, nothing being known, for a trip in frequencies.txt, whose stop
 // times are only the pattern of its runs; for a trip whose shape was drawn
 // through its stops, where no place is good enough to judge; before the
-// vehicle has left its first stop, the moment internal/app's evaluateRuns
-// counts as departing it, so a driver waiting to leave is not counted early;
+// vehicle has left its first stop, the moment reporting.EvaluateRuns counts
+// as departing it, so a driver waiting to leave is not counted early;
 // once it is past its last stop, where TripLocator names no stop either; when
 // the stop it is at or heading to has no time, not even one filled in between
 // timed stops; and when it is further than maxScheduleDeviation from the

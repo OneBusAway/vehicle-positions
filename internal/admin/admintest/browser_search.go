@@ -1,6 +1,6 @@
 package admintest
 
-// searchFor opens the search box on a page of the site and types term into it.
+// SearchFor opens the search box on a page of the site and types term into it.
 func (b *Browser) SearchFor(term string) {
 	b.T.Helper()
 	b.Eval(`document.querySelector("[data-palette-open]").click()`, nil)
