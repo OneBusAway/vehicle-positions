@@ -227,14 +227,20 @@ final class TripSession {
 
     /// Takes up the stored trip as `.paused`, but only if this driver is the
     /// one who started it: phones are shared between shifts, and reporting
-    /// another driver's run under this account would put the wrong bus on the
-    /// map. A record belonging to anyone else is dropped.
+    /// another driver's run under this account would put the wrong vehicle on
+    /// the map. A record belonging to anyone else is dropped, its end kept for
+    /// that driver, as ending it on this phone would: the server keeps it open
+    /// until then, and refuses their next start.
     private func adoptStoredTrip() {
         guard let active = try? store.load() else { return }
         if active.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame {
+            // Ended from Resume or the car without tracking again, the trip
+            // still counts what it sent before the relaunch.
+            fixesSent = store.loadSent(for: active.serverTripID)
             phase = .paused(active)
         } else {
             log.notice("dropping a stored trip started by another driver")
+            rememberEnd(of: active)
             try? store.clear()
         }
     }

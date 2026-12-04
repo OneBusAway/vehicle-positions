@@ -1008,6 +1008,8 @@ import VehiclePositionsKit
 
     /// Phones are shared between shifts: a trip left in the store by the
     /// previous driver must never be taken up under the next one's account.
+    /// Its end is kept for that driver's next start, which the server would
+    /// otherwise refuse while the trip is open.
     @Test func aStoredTripForAnotherDriverIsDropped() async throws {
         let theirs = ActiveTrip(serverTripID: 7, vehicle: bus, trip: TripFixtures.t1,
                                 startedAt: clock.now.addingTimeInterval(-600), driverEmail: "first@test.com")
@@ -1018,12 +1020,16 @@ import VehiclePositionsKit
         try await s.signIn(serverURL: server, email: "second@test.com", password: "pw")
         #expect(s.phase == .idle, "signing in as someone else does not adopt their trip")
         #expect(try store.load() == nil, "and the record is dropped, not left to be adopted later")
+        let kept = PendingTripEnd(serverTripID: 7, driverEmail: "first@test.com", serverURL: server.absoluteString, endedAt: clock.now)
+        #expect(try store.loadPendingEnds() == [kept], "its end waits for the driver who started it")
+        #expect(!api.calls.contains("end 7"), "not sent under this driver's sign-in")
 
         // A relaunch reads the same store and must make the same judgement.
         try store.save(theirs)
         let relaunched = session()
         #expect(relaunched.phase == .idle)
         #expect(try store.load() == nil)
+        #expect(try store.loadPendingEnds() == [kept], "kept once")
     }
 
     /// `resume()` needs a server to report to. Signing out from `.paused`
