@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -61,6 +62,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -1574,6 +1576,35 @@ class ScreenFlowTest {
         compose.onNode(hasText(getString(R.string.runs_empty, "7")) and heading).assertIsDisplayed()
         compose.onNodeWithText(getString(R.string.runs_choose_another_route)).performClick()
         assertEquals(1, calls.anotherRoute)
+    }
+
+    // A route with only a long name is read by it, set apart so that a right-to-left sentence keeps its words in order:
+    // the route step's Recent badge and the run step's route chip.
+    @Test
+    fun aLongNameReadAloneIsSetApartRightToLeft() {
+        val longOnly = RouteItem("R40", RouteBadgeModel.of("", "", "", longName = "Kencom - Kikuyu"), "Kencom - Kikuyu")
+        val said = getString(R.string.setup_route, "\u2068Kencom - Kikuyu\u2069")
+        var step by mutableStateOf("routes")
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                if (step == "routes") {
+                    RoutesScreenContent(
+                        RoutesUiState.Loaded(listOf(longOnly), listOf(longOnly), recent = listOf(longOnly), query = "", grid = false),
+                        "4317", {}, {}, {}, onQueryChange = {}, onRetry = {}, onSessionEnded = {}, account = {},
+                    )
+                } else {
+                    RunsScreenContent(
+                        board(), longOnly.badge, "4317", onBack = {}, onBusClick = {}, onRouteClick = {}, onRunClick = {}, onReload = {},
+                        onTryAgain = {}, onChangeBus = {}, onChooseAnotherRoute = {}, onSessionEnded = {}, account = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(said).assertIsDisplayed()
+
+        step = "runs"
+
+        compose.onNodeWithContentDescription(said).assertIsDisplayed()
     }
 
     @Test

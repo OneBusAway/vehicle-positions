@@ -256,7 +256,7 @@ private fun LazyGridScope.label(key: String, text: @Composable () -> String) {
 /** A route as a big badge alone, in the Recent row and the grid; TalkBack reads it as "Route 7", or by its long name. */
 @Composable
 private fun BigBadge(route: RouteItem, onRouteClick: (RouteItem) -> Unit, modifier: Modifier = Modifier) {
-    val description = stringResource(R.string.setup_route, route.badge.spoken)
+    val description = stringResource(R.string.setup_route, isolated(route.badge.spoken))
     RouteBadge(
         route = route.badge,
         modifier = modifier
