@@ -14,6 +14,10 @@ nonisolated struct TripGeometry: Sendable, Codable, Equatable, Identifiable {
     var shape: ShapePayload
     var stops: [TripStop]
     var thresholds: AdherenceThresholds
+    /// A run frequencies.txt runs, by headway or at exact times: the stops'
+    /// times are the pattern every run follows, not this run's, so nothing is
+    /// judged against them or shown.
+    var fromFrequencies = false
 
     /// The shape as coordinates; malformed pairs are dropped.
     var shapePoints: [GeoPoint] {
@@ -25,6 +29,27 @@ nonisolated struct TripGeometry: Sendable, Codable, Equatable, Identifiable {
         case routeID = "route_id"
         case directionID = "direction_id"
         case serviceDate = "service_date"
+        case fromFrequencies = "from_frequencies"
+    }
+}
+
+extension TripGeometry {
+    /// `from_frequencies` is false when absent: a server from before it, and
+    /// a trip stored by an older build. In an extension, so the memberwise
+    /// init stays.
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        routeID = try container.decode(String.self, forKey: .routeID)
+        headsign = try container.decode(String.self, forKey: .headsign)
+        directionID = try container.decodeIfPresent(Int.self, forKey: .directionID)
+        serviceDate = try container.decode(String.self, forKey: .serviceDate)
+        timezone = try container.decode(String.self, forKey: .timezone)
+        route = try container.decode(RouteSummary.self, forKey: .route)
+        shape = try container.decode(ShapePayload.self, forKey: .shape)
+        stops = try container.decode([TripStop].self, forKey: .stops)
+        thresholds = try container.decode(AdherenceThresholds.self, forKey: .thresholds)
+        fromFrequencies = try container.decodeIfPresent(Bool.self, forKey: .fromFrequencies) ?? false
     }
 }
 

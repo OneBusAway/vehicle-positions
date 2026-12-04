@@ -291,7 +291,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     /// there is a fix to judge, never on the stop after it.
     private func updateGuidance(_ active: ActiveTrip, _ adherence: Adherence?, answer: String) {
         guard let navigation else { return }
-        let tz = active.trip.timezone
+        // A run frequencies.txt runs shows no stop times: they are the pattern's.
+        let tz = active.trip.fromFrequencies ? nil : active.trip.timezone
         let stops = active.trip.stops
         let next = adherence?.nextStop ?? stops[0]
 
@@ -527,7 +528,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
 
     private func confirmStart(vehicle: Vehicle, route: RouteInfo, trip: TripSummary, timezone: String) {
         let alert = CarPlayTemplates.startAlert(
-            time: Formatters.clock(trip.startsAt, timezone: timezone), route: PickerText.name(of: route),
+            time: trip.fromFrequencies ? nil : Formatters.clock(trip.startsAt, timezone: timezone), route: PickerText.name(of: route),
             headsign: trip.headsign, vehicle: vehicle.id,
             onStart: { [weak self] in
                 guard let self, !loading else { return }

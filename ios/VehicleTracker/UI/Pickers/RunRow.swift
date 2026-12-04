@@ -17,13 +17,19 @@ struct RunRow: View, Equatable {
         lhs.run == rhs.run && lhs.timezone == rhs.timezone && lhs.starting == rhs.starting && lhs.dimmed == rhs.dimmed
     }
 
+    /// The run's start, or No schedule, in the quiet colour, for a run
+    /// frequencies.txt runs, whose start is its pattern's.
+    static func time(of run: BoardRun, timezone: String) -> String {
+        run.fromFrequencies ? TripStatusText.noSchedule : Formatters.clock(run.startsAt, timezone: timezone)
+    }
+
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Formatters.clock(run.startsAt, timezone: timezone))
+                    Text(Self.time(of: run, timezone: timezone))
                         .font(.title2.weight(.medium).monospacedDigit())
-                        .foregroundStyle(run.past ? Color(.secondaryLabel) : Color(.label))
+                        .foregroundStyle(run.past || run.fromFrequencies ? Color(.secondaryLabel) : Color(.label))
                     Text(run.headsign)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
