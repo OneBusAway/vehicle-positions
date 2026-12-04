@@ -452,6 +452,28 @@ func TestFeedHealthHours_ARestoreErrorStartsTheHourEmpty(t *testing.T) {
 	assert.Equal(t, ReportOutcomes{Accepted: 1}, hours[healthDayHours-1].Reports, "the store is still used")
 }
 
+func TestFeedHealthHours_NilStoreKeepsHoursInMemory(t *testing.T) {
+	clock := newHealthTestClock(healthTestStart)
+	h := NewFeedHealth(clock.now)
+	ctx := context.Background()
+
+	require.NoError(t, h.restoreHours(ctx, nil))
+	h.record(HealthReports, http.StatusCreated)
+	clock.advance(time.Hour)
+	h.record(HealthReports, http.StatusCreated)
+
+	h.saveClosedHours(ctx)
+	h.saveHourInProgress(ctx)
+
+	hours, err := h.hourly(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, ReportOutcomes{Accepted: 1}, hours[healthDayHours-2].Reports)
+	assert.Equal(t, ReportOutcomes{Accepted: 1}, hours[healthDayHours-1].Reports)
+
+	writer := StartHealthHours(ctx, NewFeedHealth(clock.now), nil, time.Hour)
+	writer.Stop()
+}
+
 func TestFeedHealthHours_ConcurrentRecordsAndSaves(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
 	store := newFakeHourStore()

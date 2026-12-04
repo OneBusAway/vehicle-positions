@@ -97,6 +97,9 @@ func (h *FeedHealth) restoreHours(ctx context.Context, store HealthHourStore) er
 	h.store = store
 	current := h.tally(unixHour(h.now())).hour
 	h.mu.Unlock()
+	if store == nil {
+		return nil
+	}
 
 	rows, err := store.ListFeedHealthHours(ctx, hourStart(current), hourStart(current))
 	if err != nil {
@@ -160,6 +163,9 @@ func (h *FeedHealth) saveHourInProgress(ctx context.Context) {
 	h.mu.Lock()
 	t, store := h.hour, h.store
 	h.mu.Unlock()
+	if store == nil {
+		return
+	}
 	if err := store.SaveFeedHealthHour(ctx, t.row()); err != nil {
 		slog.Error("feed health hour in progress not saved at shutdown", "error", err, "hour", hourStart(t.hour))
 	}
