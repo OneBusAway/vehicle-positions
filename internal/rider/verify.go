@@ -261,13 +261,13 @@ func runDeviation(rows []gtfs.Frequency, runStart time.Duration, th Thresholds) 
 	}
 	for _, row := range rows {
 		switch {
-		case row.ExactTimes != gtfs.ScheduleBased:
+		case row.ExactTimes != gtfs.ScheduleBased && row.EndTime > row.StartTime:
 			consider(min(max(runStart, row.StartTime), row.EndTime))
-		case row.Headway <= 0:
+		case row.Headway <= 0 || row.EndTime <= row.StartTime:
 			consider(row.StartTime)
 		default:
 			last := (row.EndTime - row.StartTime - 1) / row.Headway
-			k := min(max((runStart-row.StartTime)/row.Headway, 0), last)
+			k := max(0, min((runStart-row.StartTime)/row.Headway, last))
 			consider(row.StartTime + k*row.Headway)
 			if k < last {
 				consider(row.StartTime + (k+1)*row.Headway)
