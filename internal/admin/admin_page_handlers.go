@@ -120,7 +120,7 @@ type AdminUI struct {
 	jwtSecret      []byte
 	loginLimiter   *auth.LoginRateLimiter
 	cfg            AdminUIConfig
-	// MapFile is the agency's map file, which the two map pages draw when
+	// mapFile is the agency's map file, which the two map pages draw when
 	// there is one.
 	mapFile MapFile
 }
