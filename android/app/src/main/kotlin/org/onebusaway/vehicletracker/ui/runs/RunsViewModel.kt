@@ -24,6 +24,7 @@ import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.service.ServiceController
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_COLOR
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_ID
+import org.onebusaway.vehicletracker.ui.ARG_ROUTE_LONG_NAME
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_NAME
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_TEXT_COLOR
 import org.onebusaway.vehicletracker.ui.ARG_VEHICLE_ID
@@ -109,6 +110,7 @@ class RunsViewModel @Inject constructor(
         shortName = savedStateHandle[ARG_ROUTE_NAME] ?: "",
         color = savedStateHandle[ARG_ROUTE_COLOR] ?: "",
         textColor = savedStateHandle[ARG_ROUTE_TEXT_COLOR] ?: "",
+        longName = savedStateHandle[ARG_ROUTE_LONG_NAME] ?: "",
     )
 
     /**

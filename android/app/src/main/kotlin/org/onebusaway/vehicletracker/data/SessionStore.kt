@@ -9,7 +9,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -156,7 +155,7 @@ interface SessionStore {
 }
 
 /** Internal, not private, only because [org.onebusaway.vehicletracker.di.AppModule] provides the store. */
-internal val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "session")
+internal val Context.sessionDataStore: DataStore<Preferences> by appPreferences("session")
 
 private const val LOG_TAG = "SessionStore"
 

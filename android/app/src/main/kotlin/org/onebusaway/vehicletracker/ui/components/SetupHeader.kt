@@ -163,7 +163,7 @@ private fun BusChip(busId: String, onClick: (() -> Unit)?, modifier: Modifier) {
 
 @Composable
 private fun RouteChip(route: RouteBadgeModel, onClick: () -> Unit) {
-    val description = stringResource(R.string.setup_route, route.shortName)
+    val description = stringResource(R.string.setup_route, route.spoken)
     RouteBadge(
         route = route,
         modifier = Modifier

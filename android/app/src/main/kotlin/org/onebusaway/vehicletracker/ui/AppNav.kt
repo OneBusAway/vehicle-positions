@@ -101,7 +101,7 @@ internal const val ROUTE_VEHICLES = "vehicles"
 internal const val ROUTE_VEHICLES_CHOSEN = "vehicles_chosen"
 private const val ROUTE_ROUTES = "trip/{vehicleId}"
 // The route's badge rides along as optional arguments: the runs reply names only the route's id.
-private const val ROUTE_RUNS = "trip/{vehicleId}/routes/{routeId}?name={routeName}&color={routeColor}&text={routeTextColor}"
+private const val ROUTE_RUNS = "trip/{vehicleId}/routes/{routeId}?name={routeName}&long={routeLongName}&color={routeColor}&text={routeTextColor}"
 private const val ROUTE_TRACKING = "tracking"
 private const val ROUTE_RESUME = "resume"
 // Settings, from the account button on the steps of choosing a trip, Permission check, During a trip, Offline map, Help,
@@ -125,6 +125,7 @@ internal const val ROUTE_WELCOME_AGAIN = "welcome_again"
 internal const val ARG_VEHICLE_ID = "vehicleId"
 internal const val ARG_ROUTE_ID = "routeId"
 internal const val ARG_ROUTE_NAME = "routeName"
+internal const val ARG_ROUTE_LONG_NAME = "routeLongName"
 internal const val ARG_ROUTE_COLOR = "routeColor"
 internal const val ARG_ROUTE_TEXT_COLOR = "routeTextColor"
 // Not private, for LoginViewModel, as above.
@@ -437,7 +438,7 @@ fun AppNav(modifier: Modifier = Modifier, navViewModel: AppNavViewModel = hiltVi
                 backStackEntry.ifResumed<RouteItem> { route ->
                     val badge = route.badge
                     navController.navigate(
-                        "trip/${arg(vehicleId)}/routes/${arg(route.id)}?name=${arg(badge.shortName)}" +
+                        "trip/${arg(vehicleId)}/routes/${arg(route.id)}?name=${arg(badge.shortName)}&long=${arg(badge.longName)}" +
                             "&color=${arg(routeColorHex(badge.color))}&text=${arg(routeColorHex(badge.textColor))}",
                     )
                 }
@@ -459,6 +460,7 @@ fun AppNav(modifier: Modifier = Modifier, navViewModel: AppNavViewModel = hiltVi
                 navArgument(ARG_VEHICLE_ID) { type = NavType.StringType },
                 navArgument(ARG_ROUTE_ID) { type = NavType.StringType },
                 navArgument(ARG_ROUTE_NAME) { defaultValue = "" },
+                navArgument(ARG_ROUTE_LONG_NAME) { defaultValue = "" },
                 navArgument(ARG_ROUTE_COLOR) { defaultValue = "" },
                 navArgument(ARG_ROUTE_TEXT_COLOR) { defaultValue = "" },
             ),

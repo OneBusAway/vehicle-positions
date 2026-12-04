@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,7 +51,7 @@ interface TripSettingsStore {
 }
 
 /** Internal, not private, only because [org.onebusaway.vehicletracker.di.AppModule] provides the store. */
-internal val Context.tripSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "trip_settings")
+internal val Context.tripSettingsDataStore: DataStore<Preferences> by appPreferences("trip_settings")
 
 class DataStoreTripSettingsStore(private val dataStore: DataStore<Preferences>) : TripSettingsStore {
     private object Keys {
