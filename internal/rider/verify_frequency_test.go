@@ -72,6 +72,26 @@ func TestVerify_HeadwayTripIsJudgedByItsWindows(t *testing.T) {
 	})
 }
 
+func TestVerify_InvertedOrEmptyFrequencyWindowFallsBackToStartTime(t *testing.T) {
+	invertedWindow := []gtfs.Frequency{{StartTime: clock(14, 0, 0), EndTime: clock(12, 0, 0), Headway: 30 * time.Minute}}
+	checkRuns(t, invertedWindow, []runCase{
+		{"exact_times=0 at start_time", clock(14, 0, 0), Matched, 0},
+		{"exact_times=0 at inverted end_time is rejected", clock(12, 0, 0), OffSchedule, -2 * time.Hour},
+	})
+
+	invertedSchedule := []gtfs.Frequency{{StartTime: clock(14, 0, 0), EndTime: clock(12, 0, 0), Headway: 30 * time.Minute, ExactTimes: gtfs.ScheduleBased}}
+	checkRuns(t, invertedSchedule, []runCase{
+		{"exact_times=1 at start_time", clock(14, 0, 0), Matched, 0},
+		{"exact_times=1 at inverted end_time does not evaluate negative headway", clock(12, 0, 0), OffSchedule, -2 * time.Hour},
+	})
+
+	zeroWidth := []gtfs.Frequency{{StartTime: clock(14, 0, 0), EndTime: clock(14, 0, 0), Headway: 30 * time.Minute, ExactTimes: gtfs.ScheduleBased}}
+	checkRuns(t, zeroWidth, []runCase{
+		{"zero-width window at start_time", clock(14, 0, 0), Matched, 0},
+		{"zero-width window before start_time", clock(12, 0, 0), OffSchedule, -2 * time.Hour},
+	})
+}
+
 // An exact_times=1 window is a timetable at its start_time and every headway after: a point is judged against the
 // departures either side of the run it implies, so a run up to 90 minutes behind one still fits, as on a timetabled
 // trip, though the next departure is nearer.
