@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
@@ -17,6 +16,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -31,7 +31,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.LocationSettingsRequest
@@ -227,6 +226,10 @@ internal fun rememberPermissionFlow(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result -> controller.dispatch(PermissionEvent.LocationServicesChecked(on = result.resultCode == Activity.RESULT_OK)) }
 
+    // Play services can answer after the page has gone, as after Back or a rotation, when its launcher is unregistered.
+    val shown = remember { PageShown() }
+    DisposableEffect(Unit) { onDispose { shown.isShown = false } }
+
     LifecycleResumeEffect(controller) {
         controller.refresh()
         onPauseOrDispose {}
@@ -251,15 +254,7 @@ internal fun rememberPermissionFlow(
                 settingsClient.checkLocationSettings(locationSettingsRequest())
                     .addOnSuccessListener { controller.dispatch(PermissionEvent.LocationServicesChecked(on = true)) }
                     .addOnFailureListener { exception ->
-                        if (exception is ResolvableApiException) {
-                            try {
-                                controller.ask(settingsResolutionLauncher, IntentSenderRequest.Builder(exception.resolution).build())
-                            } catch (e: IntentSender.SendIntentException) {
-                                controller.dispatch(PermissionEvent.LocationServicesChecked(on = false))
-                            }
-                        } else {
-                            controller.dispatch(PermissionEvent.LocationServicesChecked(on = false))
-                        }
+                        controller.onLocationOff(exception, pageShown = shown.isShown) { controller.ask(settingsResolutionLauncher, it) }
                     }
             }
             PermissionStep.READY -> {
@@ -274,6 +269,13 @@ internal fun rememberPermissionFlow(
 }
 
 /** What a trip asks of the phone's location services. */
+/**
+ * Play services' answer that location is off, for the checklist: Google's prompt through [ask], or location counted off
+ * where the phone has none. Nothing once the page has gone, as on the Settings pages ([answerLocationOff]).
+ */
+internal fun PermissionFlowController.onLocationOff(exception: Exception, pageShown: Boolean, ask: (IntentSenderRequest) -> Unit) =
+    answerLocationOff(exception, pageShown, ask, openSettings = { dispatch(PermissionEvent.LocationServicesChecked(on = false)) })
+
 internal fun locationSettingsRequest(): LocationSettingsRequest =
     LocationSettingsRequest.Builder()
         .addLocationRequest(LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_INTERVAL_MS).build())

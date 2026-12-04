@@ -201,7 +201,7 @@ internal fun rememberPermissionFixes(
 }
 
 /** Whether the page that asked Play services is still up. Read and written on the main thread only. */
-private class PageShown {
+internal class PageShown {
     var isShown = true
 }
 
