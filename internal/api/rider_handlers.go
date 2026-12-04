@@ -821,17 +821,22 @@ func (s *RiderService) handleTripStatus() http.HandlerFunc {
 
 		now := s.now()
 		startDate := r.URL.Query().Get("start_date")
-		if startDate == "" {
-			startDate = index.ServiceDate(now)
-		} else if !model.ServiceDatePattern.MatchString(startDate) {
+		if startDate != "" && !model.ServiceDatePattern.MatchString(startDate) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
 			return
 		}
 
 		tripID := r.PathValue("trip_id")
-		if _, ok := index.Trip(tripID); !ok {
+		trip, ok := index.Trip(tripID)
+		if !ok {
 			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
 			return
+		}
+		// With no start_date, the run in progress is the one asked about: the
+		// date a ride started now without one gets, which for an
+		// after-midnight run is not always the one the 03:00 cutoff derives.
+		if startDate == "" {
+			startDate = index.RunServiceDate(trip, now)
 		}
 
 		key := rider.TripKey{TripID: tripID, StartDate: startDate}
