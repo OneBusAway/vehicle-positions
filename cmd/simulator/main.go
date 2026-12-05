@@ -157,7 +157,7 @@ func main() {
 	}
 	// The admin's sign-in is a session like each driver's, so provisioning a
 	// run of many vehicles can take longer than ACCESS_TOKEN_TTL.
-	admin := newSession("admin", *baseURL, bootstrap, tokens, time.Now)
+	admin := newSession("admin", *baseURL, bootstrap, tokens, wallClock)
 
 	runID, err := randomSecret()
 	if err != nil {
@@ -297,6 +297,14 @@ type session struct {
 	refused error
 }
 
+// wallClock is time.Now without its monotonic reading. Go compares two times
+// by their monotonic readings, and that clock stops while the host (or Docker's
+// VM) sleeps, but the server expires a token by the wall clock. Counted on the
+// monotonic clock, a token still looks fresh after a sleep longer than
+// ACCESS_TOKEN_TTL, so the session never refreshes it and every vehicle stops
+// on 401s.
+func wallClock() time.Time { return time.Now().Round(0) }
+
 func newSession(name, baseURL string, client *http.Client, tokens tokenResponse, now func() time.Time) *session {
 	s := &session{name: name, baseURL: baseURL, client: client, now: now}
 	s.store(tokens, now())
@@ -407,7 +415,7 @@ func provisionDrivers(ctx context.Context, client *http.Client, baseURL string, 
 		if err != nil {
 			return nil, fmt.Errorf("driver %d: %w", i+1, err)
 		}
-		sessions = append(sessions, newSession(vehicleID, baseURL, client, tokens, time.Now))
+		sessions = append(sessions, newSession(vehicleID, baseURL, client, tokens, wallClock))
 		if i < n-1 && !sleepCtx(ctx, provisionStagger) {
 			return nil, ctx.Err()
 		}
