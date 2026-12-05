@@ -10373,37 +10373,37 @@
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "two" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               }
             }
@@ -10469,13 +10469,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "همه مسیرها · %lld"
+                  "value" : "همه مسیرها، %lld"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "همه مسیرها · %lld"
+                  "value" : "همه مسیرها، %lld"
                 }
               }
             }
