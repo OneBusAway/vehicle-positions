@@ -451,7 +451,8 @@ Response codes:
   carries differs from the active trip's.
 - `413 Content Too Large` — the body is over 1 MiB.
 - `415 Unsupported Media Type` — non-JSON `Content-Type`.
-- `429 Too Many Requests` — driver exceeded the ingest rate limit.
+- `429 Too Many Requests` — driver exceeded the ingest rate limit. `Retry-After`
+  says how many seconds until the next report is taken.
 - `500 Internal Server Error` — the location could not be persisted. The
   in-memory tracker is left untouched, so a failed write never reaches the
   GTFS-RT feed.
@@ -703,7 +704,8 @@ Response codes:
 - `415 Unsupported Media Type` — non-JSON `Content-Type`.
 - `429 Too Many Requests` — per-IP rate limit. The endpoint is unauthenticated,
   so it is limited like login, but on a separate budget of 60 a minute: a
-  burst of refreshes from one address never blocks logins from it.
+  burst of refreshes from one address never blocks logins from it. `Retry-After`
+  says how many seconds to wait.
 - `500 Internal Server Error` — the token could not be read or rotated, or
   revoking the user's tokens after a replay failed.
 

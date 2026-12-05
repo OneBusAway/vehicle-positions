@@ -112,6 +112,9 @@ paths:
           description: |
             Too many login attempts. The limiter keys on client IP and the
             submitted email; a successful login clears the email's counter.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -185,6 +188,9 @@ paths:
             Too many attempts from this IP. The endpoint has its own per-IP
             budget, separate from login's, so a burst of refreshes does not
             block logins from the same address.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -250,6 +256,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Rate limit exceeded for this driver.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -319,6 +328,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Too many history uploads from this driver.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -397,6 +409,9 @@ paths:
           description: |
             Too many wrong passwords. They count with the account's failed
             logins.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -522,6 +537,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Too many registrations from this client.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -589,6 +607,9 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '429':
           description: Rides are being started too quickly for this rider.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -655,6 +676,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Batches are arriving faster than the reporting interval allows.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -711,6 +735,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Too many requests from this rider.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -2563,6 +2590,17 @@ components:
       schema:
         $ref: '#/components/schemas/VehicleID'
       description: Vehicle identifier.
+
+  headers:
+    RetryAfter:
+      description: |
+        Whole seconds to wait before trying again. A request sent after that
+        long is not refused by the same limit: the full window for the login,
+        password change, refresh and rider registration limits, and one
+        interval for the per-driver and per-rider ones.
+      schema:
+        type: integer
+        minimum: 1
 
   responses:
     BadRequest:

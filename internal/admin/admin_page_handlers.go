@@ -333,6 +333,7 @@ func (ui *AdminUI) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ui.loginLimiter.Allow(httpx.ClientIP(r, ui.cfg.TrustProxy), email) {
+		httpx.SetRetryAfter(w, ui.loginLimiter.RetryAfter())
 		ui.renderLogin(w, http.StatusTooManyRequests, "Too many attempts, try again shortly.", email, next)
 		return
 	}

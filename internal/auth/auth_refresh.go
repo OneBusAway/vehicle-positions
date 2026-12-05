@@ -122,6 +122,7 @@ func HandleRefreshToken(st RefreshStore, secret []byte, ttls TokenTTLs, limiter 
 		// depot whose drivers refresh together cannot lock itself out of
 		// logging in.
 		if limiter != nil && !limiter.Allow(ip) {
+			httpx.SetRetryAfter(w, limiter.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts"})
 			return
 		}

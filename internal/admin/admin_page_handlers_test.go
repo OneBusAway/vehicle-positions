@@ -188,6 +188,7 @@ func TestAdminLoginFlow(t *testing.T) {
 		}
 		assert.Equal(t, http.StatusTooManyRequests, last.Code)
 		assert.Contains(t, last.Body.String(), "Too many attempts, try again shortly.")
+		assert.Equal(t, "60", last.Header().Get("Retry-After"))
 	})
 }
 

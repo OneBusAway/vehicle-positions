@@ -168,6 +168,7 @@ func HandleLogin(fetcher UserFetcher, refreshTokens store.RefreshTokenCreator, f
 		}
 
 		if limiter != nil && !limiter.Allow(httpx.ClientIP(r, trustProxy), req.Email) {
+			httpx.SetRetryAfter(w, limiter.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts"})
 			return
 		}
