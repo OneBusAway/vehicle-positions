@@ -56,6 +56,8 @@ func TestAuditLog_SessionsThroughTheServer(t *testing.T) {
 		req.Header.Set("X-Forwarded-For", "198.51.100.41")
 		if strings.HasPrefix(path, "/admin/") {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		} else {
+			req.Header.Set("Content-Type", "application/json")
 		}
 		if set != nil {
 			set(req)
