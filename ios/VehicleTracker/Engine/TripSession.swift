@@ -171,6 +171,9 @@ final class TripSession {
     private let makeAPI: (URL, any TokenStoring) throws -> any TrackerAPI
     private let now: () -> Date
     private let sleep: (Duration) async throws -> Void
+    /// The wait between two looks at a phone standing still, apart from
+    /// `sleep` so a test can fire one without the other.
+    private let waitWhileStill: (Duration) async throws -> Void
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "trip-session")
 
     private var api: (any TrackerAPI)?
@@ -189,6 +192,16 @@ final class TripSession {
     /// Set when the location stream itself ends while a trip is active; only
     /// `resume()` or a fresh `start()` clears it.
     private var streamEnded = false
+    /// Core Location said the phone stopped moving: it pauses its updates
+    /// until the phone moves again, so no fix comes to report.
+    private var standingStill = false
+    /// When the latest fix came in, on the session's clock.
+    private var lastFixAt: Date?
+    private var stillTask: Task<Void, Never>?
+
+    /// How long a phone standing still goes without a fix before its last
+    /// position is sent again: the report interval of the Android app.
+    static let standingStillInterval: TimeInterval = 10
 
     init(
         settings: AppSettings,
@@ -199,7 +212,8 @@ final class TripSession {
         history: HistoryUploader? = nil,
         makeAPI: @escaping (URL, any TokenStoring) throws -> any TrackerAPI,
         now: @escaping () -> Date = Date.init,
-        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        waitWhileStill: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.settings = settings
         self.tokens = tokens
@@ -210,6 +224,7 @@ final class TripSession {
         self.makeAPI = makeAPI
         self.now = now
         self.sleep = sleep
+        self.waitWhileStill = waitWhileStill
 
         // A token that can still be used or renewed and a known server mean
         // the driver stays signed in; a stored trip on top of that is one iOS
@@ -756,6 +771,21 @@ final class TripSession {
                 self?.markStreamEnded(active, generation: generation)
             }
         }
+        stillTask?.cancel()
+        standingStill = false
+        lastFixAt = nil
+        let wait = waitWhileStill
+        stillTask = Task { [weak self] in
+            while true {
+                do {
+                    try await wait(.seconds(Self.standingStillInterval))
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.reportStandingStill(active)
+            }
+        }
         phase = .active(active)
         refreshReporting()
     }
@@ -763,6 +793,10 @@ final class TripSession {
     private func stopTracking() {
         streamTask?.cancel()
         streamTask = nil
+        stillTask?.cancel()
+        stillTask = nil
+        standingStill = false
+        lastFixAt = nil
         backgroundHandle?.invalidate()
         backgroundHandle = nil
         reporter = nil
@@ -804,7 +838,9 @@ final class TripSession {
         case nil:
             break
         }
+        standingStill = sample.isStationary
         if !dropsFix, let fix = sample.fix, let evaluator, let reporter {
+            lastFixAt = now()
             gpsAvailable = true
             needsForeground = false
             accessProblem = nil
@@ -816,6 +852,27 @@ final class TripSession {
             reporter.report(fix, vehicleID: active.vehicle.id, gtfsTripID: active.trip.id,
                             routeID: active.trip.routeID, startDate: active.trip.serviceDate)
         }
+        refreshReporting()
+    }
+
+    /// Sends the last position again while the phone stands still. Core
+    /// Location pauses its updates then, so a vehicle waiting at a terminal
+    /// or in traffic would send nothing, set off "Gone quiet" for dispatch
+    /// and leave the feed. It is stamped now: the server turns down a
+    /// timestamp over five minutes old, and keeps a vehicle in the feed from
+    /// the latest report it receives. Each one that gets through also takes
+    /// a batch of the reports kept while there was no connection. Never
+    /// while the signal or location access is lost, when the last position
+    /// may no longer be where the vehicle is.
+    private func reportStandingStill(_ active: ActiveTrip) {
+        guard standingStill, activeTrip == active, !streamEnded, gpsAvailable, !needsForeground,
+              accessProblem == nil, let reporter, let fix = latest?.fix, let lastFixAt,
+              now().timeIntervalSince(lastFixAt) >= Self.standingStillInterval else { return }
+        let still = LocationFix(latitude: fix.latitude, longitude: fix.longitude,
+                                horizontalAccuracy: fix.horizontalAccuracy, speed: 0, course: fix.course,
+                                timestamp: now())
+        reporter.report(still, vehicleID: active.vehicle.id, gtfsTripID: active.trip.id,
+                        routeID: active.trip.routeID, startDate: active.trip.serviceDate)
         refreshReporting()
     }
 
