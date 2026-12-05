@@ -208,7 +208,7 @@
     <string name="my_trips_title">رحلاتي</string>
     <string name="my_trips_today">اليوم</string>
     <string name="my_trips_yesterday">أمس</string>
-    <string name="my_trips_times">من %1$s إلى %2$s · المركبة %3$s</string>
+    <string name="my_trips_times">من %1$s إلى %2$s، المركبة %3$s</string>
     <string name="my_trips_empty_title">لا توجد رحلات بعد</string>
     <string name="my_trips_empty_detail">تظهر الرحلة هنا بعد أن تنهيها.</string>
     <string name="my_trips_error_title">تعذّر تحميل رحلاتك</string>
@@ -336,12 +336,12 @@
     <string name="routes_section_recent">الأخيرة</string>
     <string name="routes_section_all">كل الخطوط</string>
     <plurals name="routes_section_all_count">
-        <item quantity="zero">كل الخطوط · %1$d</item>
-        <item quantity="one">كل الخطوط · %1$d</item>
-        <item quantity="two">كل الخطوط · %1$d</item>
-        <item quantity="few">كل الخطوط · %1$d</item>
-        <item quantity="many">كل الخطوط · %1$d</item>
-        <item quantity="other">كل الخطوط · %1$d</item>
+        <item quantity="zero">كل الخطوط، %1$d</item>
+        <item quantity="one">كل الخطوط، %1$d</item>
+        <item quantity="two">كل الخطوط، %1$d</item>
+        <item quantity="few">كل الخطوط، %1$d</item>
+        <item quantity="many">كل الخطوط، %1$d</item>
+        <item quantity="other">كل الخطوط، %1$d</item>
     </plurals>
     <string name="routes_section_matches">النتائج</string>
     <string name="routes_search_no_matches">لا يوجد خط يطابق %1$s</string>
@@ -368,7 +368,7 @@
     <string name="runs_row_stops">%1$s ← %2$s</string>
     <string name="runs_row_run">الدورة %1$s</string>
     <string name="runs_row_block">البلوك %1$s</string>
-    <string name="runs_row_run_block">%1$s · %2$s</string>
+    <string name="runs_row_run_block">%1$s، %2$s</string>
     <string name="runs_starting">جارٍ البدء…</string>
     <string name="runs_start_title">هل تريد بدء دورة %1$s؟</string>
     <string name="runs_start_message">الخط %1$s إلى %2$s بالمركبة %3$s.</string>
@@ -411,7 +411,7 @@
     <string name="tracking_occupancy_full">ممتلئة</string>
     <string name="tracking_occupancy_clear">محو</string>
     <string name="tracking_fact_run">الدورة</string>
-    <string name="tracking_fact_run_vehicle">%1$s · %2$s</string>
+    <string name="tracking_fact_run_vehicle">%1$s، %2$s</string>
     <string name="tracking_fact_reports">التقارير</string>
     <string name="tracking_reports_reporting">جارٍ الإرسال</string>
     <string name="tracking_reports_not_reporting">لا يتم الإرسال</string>
@@ -419,7 +419,7 @@
     <string name="tracking_reports_stopped">توقف الإرسال</string>
     <string name="tracking_fact_street_map">خريطة الشوارع</string>
     <string name="tracking_street_map_ready">جاهزة</string>
-    <string name="tracking_street_map_downloading">جارٍ التنزيل · %1$d%%</string>
+    <string name="tracking_street_map_downloading">جارٍ التنزيل، %1$d%%</string>
     <string name="tracking_street_map_not_downloaded">لم يتم تنزيلها بعد</string>
     <string name="tracking_street_map_no_space">لا توجد مساحة كافية</string>
     <string name="tracking_street_map_unusable">غير صالحة للاستخدام</string>
@@ -506,17 +506,17 @@
     </plurals>
     <string name="tracking_adherence_off_schedule">خارج الجدول</string>
     <string name="tracking_adherence_right_run">هل هذه هي الدورة الصحيحة؟</string>
-    <string name="tracking_adherence_off_schedule_next">التالية %1$s · %2$s</string>
-    <string name="tracking_adherence_off_route">خارج المسار · %1$s</string>
+    <string name="tracking_adherence_off_schedule_next">التالية %1$s، %2$s</string>
+    <string name="tracking_adherence_off_route">خارج المسار، %1$s</string>
     <string name="tracking_adherence_off_route_short">خارج المسار</string>
     <string name="tracking_adherence_next_stop">التالية</string>
-    <string name="tracking_adherence_next_stop_detail">%1$s · %2$s</string>
+    <string name="tracking_adherence_next_stop_detail">%1$s، %2$s</string>
     <string name="tracking_adherence_distance_m">%1$d م</string>
     <string name="tracking_adherence_distance_km">%1$.1f كم</string>
     <string name="tracking_adherence_waiting_for_gps">بانتظار GPS</string>
     <string name="tracking_adherence_from">من</string>
     <string name="tracking_adherence_run">دورة %1$s</string>
-    <string name="tracking_adherence_run_vehicle">دورة %1$s · %2$s</string>
+    <string name="tracking_adherence_run_vehicle">دورة %1$s، %2$s</string>
     <string name="tracking_adherence_no_schedule">لا يوجد جدول</string>
     <string name="tracking_adherence_no_schedule_riders">ما زال الركاب يرونك</string>
     <string name="tracking_adherence_no_schedule_detail">لا توجد أوقات لهذه الدورة</string>
@@ -553,8 +553,8 @@
 
     <!-- The tracking notification -->
     <string name="tracking_notification_channel_name">إرسال تقارير الرحلة</string>
-    <string name="tracking_notification_title">الخط %1$s · %2$s</string>
-    <string name="tracking_notification_next">التالية %1$s · %2$s · %3$s</string>
+    <string name="tracking_notification_title">الخط %1$s، %2$s</string>
+    <string name="tracking_notification_next">التالية %1$s، %2$s، %3$s</string>
     <string name="tracking_notification_signed_out">تم تسجيل الخروج. افتح التطبيق لتسجيل الدخول.</string>
     <string name="tracking_notification_reports_refused">التقارير مرفوضة. اسأل غرفة العمليات.</string>
     <string name="tracking_notification_server_error">خطأ في الخادم. لا يمكن للركاب رؤيتك.</string>
