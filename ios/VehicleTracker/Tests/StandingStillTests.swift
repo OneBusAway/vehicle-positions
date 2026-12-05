@@ -111,6 +111,22 @@ import VehiclePositionsKit
         #expect(api.posted.count == 1)
     }
 
+    /// After an outage, a still phone said No connection until it moved: the
+    /// first report to get through takes the kept ones with it.
+    @Test func theFirstToGetThroughAfterAnOutageSendsTheKeptReports() async throws {
+        defer { cleanUp() }
+        let session = try await started()
+        api.postError = APIError.transport("offline")
+        fix(stationary: true)
+        try #require(await eventually { session.reporting == .noNetwork })
+        api.postError = nil
+
+        try await wait(10)
+        #expect(await eventually { session.reporting == .connected })
+        #expect(await eventually { api.historyUploads.count == 1 })
+        #expect(api.historyUploads.first?.points.map(\.timestamp) == [Int64(TripFixtures.at(8, 0).timeIntervalSince1970)])
+    }
+
     @Test func endingTheTripStopsTheWait() async throws {
         defer { cleanUp() }
         let session = try await started()
