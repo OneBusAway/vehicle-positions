@@ -427,8 +427,8 @@ func TestHandleRefresh_OversizedBody(t *testing.T) {
 	w := httptest.NewRecorder()
 	auth.HandleRefreshToken(f, authtest.TestSecret, authtest.TestTTLs, nil, false)(w, req)
 
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, errorBody(t, w), "too large")
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	assert.Equal(t, "request body too large", errorBody(t, w))
 }
 
 // TestAccessTokenTTL_Boundary pins the configured access lifetime end to end:

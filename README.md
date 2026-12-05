@@ -449,6 +449,7 @@ Response codes:
 - `409 Conflict` — the driver has no active trip on `vehicle_id` (start one with
   `POST /api/v1/trips/start` first), or a `trip_id` or `route_id` the report
   carries differs from the active trip's.
+- `413 Content Too Large` — the body is over 1 MiB.
 - `415 Unsupported Media Type` — non-JSON `Content-Type`.
 - `429 Too Many Requests` — driver exceeded the ingest rate limit.
 - `500 Internal Server Error` — the location could not be persisted. The
@@ -698,6 +699,7 @@ Response codes:
   owner has been deleted or deactivated. All five return an identical
   `{"error":"invalid or expired refresh token"}` body: which one it is would
   tell an attacker something.
+- `413 Content Too Large` — the body is over 1 KiB.
 - `415 Unsupported Media Type` — non-JSON `Content-Type`.
 - `429 Too Many Requests` — per-IP rate limit. The endpoint is unauthenticated,
   so it is limited like login, but on a separate budget of 60 a minute: a

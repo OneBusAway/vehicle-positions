@@ -608,6 +608,19 @@ func TestHandlePostLocation_InvalidJSON(t *testing.T) {
 	assert.Contains(t, resp["error"], "invalid JSON")
 }
 
+// A body past the 1 MiB cap answers 413, as every other JSON endpoint does,
+// not 400 "invalid JSON".
+func TestHandlePostLocation_BodyTooLarge(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	handler := HandlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
+
+	body := []byte(`{"vehicle_id":"` + strings.Repeat("a", 1<<20) + `","latitude":1,"longitude":2,"timestamp":100}`)
+	w := postLocationWithBody(handler, body, "application/json")
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	assert.Equal(t, "request body too large", apitest.DecodeErrorResponse(t, w))
+}
+
 func TestHandlePostLocation_ContentTypeRequired(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	handler := HandlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
