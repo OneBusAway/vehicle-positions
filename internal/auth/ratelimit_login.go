@@ -88,6 +88,11 @@ func (l *LoginRateLimiter) RecordSuccess(ip, email string) {
 	}
 }
 
+// RetryAfter is how long a refused client waits: at most a window, after
+// which the window that refused it has started over. The refresh and rider
+// registration limiters' windows are as long.
+func (l *LoginRateLimiter) RetryAfter() time.Duration { return loginWindow }
+
 // allowInWindow is the fixed-window admission shared by the login, refresh and
 // rider registration limiters; name says which one is speaking when it fails
 // closed.

@@ -91,6 +91,9 @@ func (l *RegistrationRateLimiter) Allow(ip string) bool {
 	return allowInWindow(l.byIP, httpx.RateLimitKey(ip), l.limit, time.Now(), "rider registration")
 }
 
+// RetryAfter is how long a refused address waits, as LoginRateLimiter's.
+func (l *RegistrationRateLimiter) RetryAfter() time.Duration { return loginWindow }
+
 func (l *RegistrationRateLimiter) cleanup() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

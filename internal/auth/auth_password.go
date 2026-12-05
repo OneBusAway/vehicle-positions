@@ -90,6 +90,7 @@ func HandleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter
 		ip := httpx.ClientIP(r, trustProxy)
 		if limiter != nil && !limiter.Allow(ip, email) {
 			slog.Warn("change password: too many attempts", "sub", userID, "ip", ip)
+			httpx.SetRetryAfter(w, limiter.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many attempts"})
 			return
 		}

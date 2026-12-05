@@ -26,6 +26,8 @@ type permissiveRegistrationLimiter struct{}
 
 func (permissiveRegistrationLimiter) Allow(string) bool { return true }
 
+func (permissiveRegistrationLimiter) RetryAfter() time.Duration { return 0 }
+
 func (permissiveRegistrationLimiter) Stop() {}
 
 // riderTestEnv wires a RiderService against the fixture GTFS, a fake store,
@@ -139,6 +141,7 @@ func TestRiderRegister_RateLimited(t *testing.T) {
 	}
 	w := env.Do(t, "POST", "/api/v1/rider/register", "", map[string]any{"installation_id": uuid.NewString(), "platform": "ios"})
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "60", w.Header().Get("Retry-After"))
 }
 
 func TestStartRide(t *testing.T) {

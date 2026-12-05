@@ -63,6 +63,9 @@ func (vrl *VehicleRateLimiter) Stop() {
 	vrl.once.Do(func() { close(vrl.stop) })
 }
 
+// RetryAfter is how long a refused key waits for its next token.
+func (vrl *VehicleRateLimiter) RetryAfter() time.Duration { return vrl.interval }
+
 func (vrl *VehicleRateLimiter) Allow(key string) bool {
 	vrl.mu.Lock()
 	defer vrl.mu.Unlock()

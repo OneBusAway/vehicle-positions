@@ -52,6 +52,9 @@ func (l *RefreshRateLimiter) Allow(ip string) bool {
 	return allowInWindow(l.byIP, httpx.RateLimitKey(ip), l.limit, time.Now(), "refresh")
 }
 
+// RetryAfter is how long a refused address waits, as LoginRateLimiter's.
+func (l *RefreshRateLimiter) RetryAfter() time.Duration { return loginWindow }
+
 func (l *RefreshRateLimiter) cleanup() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

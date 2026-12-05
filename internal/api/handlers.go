@@ -72,6 +72,7 @@ func HandlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *a
 		}
 		loc.DriverID = sub
 		if !rl.Allow(loc.DriverID) {
+			httpx.SetRetryAfter(w, rl.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: at most one location report per 5 seconds per driver, on average"})
 			return
 		}
