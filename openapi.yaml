@@ -97,7 +97,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/LoginResponse'
         '400':
-          description: Missing or invalid request body.
+          description: |
+            Invalid JSON, an unknown field, trailing data, or a missing
+            `email` or `password`.
           content:
             application/json:
               schema:
@@ -108,6 +110,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: |
             Too many login attempts. The limiter keys on client IP and the
