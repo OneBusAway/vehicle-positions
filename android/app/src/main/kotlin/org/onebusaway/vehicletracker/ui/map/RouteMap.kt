@@ -394,6 +394,9 @@ private class RouteMapController(
     init {
         MapLibre.getInstance(context)
         mapView = MapView(context)
+        // MapLibre's own description ("Showing a Map created with MapLibre...") is English in most of the app's
+        // languages, Arabic, Amharic, Hindi and Swahili among them.
+        mapView.contentDescription = context.getString(R.string.tracking_map_description)
         OpenMaps.opened()
         // No saved state: the camera follows the vehicle, so there is nothing of its own to restore.
         mapView.onCreate(null)

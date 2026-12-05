@@ -472,6 +472,7 @@
     <string name="tracking_adherence_no_schedule_riders">Matkustajat näkevät sinut silti</string>
     <string name="tracking_adherence_no_schedule_detail">Tällä vuorolla ei ole aikoja</string>
     <string name="tracking_map_recenter">Keskitä</string>
+    <string name="tracking_map_description">Kartta</string>
     <string name="tracking_map_downloading">Ladataan karttaa, %1$d %%</string>
     <string name="tracking_map_no_space">Tallennustila ei riitä kartalle</string>
     <string name="tracking_map_retrying">Karttaa ei vielä ladattu, yritetään uudelleen</string>

@@ -644,6 +644,8 @@
     <string name="tracking_adherence_no_schedule_detail">This run has no times</string>
     <!-- On the tracking screen's map, once the driver has dragged it away from the vehicle. -->
     <string name="tracking_map_recenter">Re-center</string>
+    <!-- What TalkBack says for the map on the tracking screen. -->
+    <string name="tracking_map_description">Map</string>
     <!-- How much of the street map has downloaded, as a percentage, e.g. "Downloading map, 40%". -->
     <string name="tracking_map_downloading">Downloading map, %1$d%%</string>
     <string name="tracking_map_no_space">Not enough space for the map</string>

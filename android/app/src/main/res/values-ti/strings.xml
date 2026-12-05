@@ -471,6 +471,7 @@
     <string name="tracking_adherence_no_schedule_riders">ተጓዓዝቲ ሕጂውን ይርእዩኹም</string>
     <string name="tracking_adherence_no_schedule_detail">እዚ ዙር ሰዓታት የብሉን</string>
     <string name="tracking_map_recenter">ናብ መኪና ተመለሱ</string>
+    <string name="tracking_map_description">ካርታ</string>
     <string name="tracking_map_downloading">ካርታ ይወርድ ኣሎ፣ %1$d%%</string>
     <string name="tracking_map_no_space">ንካርታ እኹል መኽዘን የለን</string>
     <string name="tracking_map_retrying">ካርታ ገና ኣይወረደን፣ ደጊሙ ክፍተን እዩ</string>

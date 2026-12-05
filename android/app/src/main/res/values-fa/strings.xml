@@ -471,6 +471,7 @@
     <string name="tracking_adherence_no_schedule_riders">مسافران باز هم شما را می‌بینند</string>
     <string name="tracking_adherence_no_schedule_detail">این سرویس زمان‌بندی ندارد</string>
     <string name="tracking_map_recenter">بازگشت به خودرو</string>
+    <string name="tracking_map_description">نقشه</string>
     <string name="tracking_map_downloading">در حال دانلود نقشه، %1$d%%</string>
     <string name="tracking_map_no_space">فضای کافی برای نقشه نیست</string>
     <string name="tracking_map_retrying">نقشه هنوز دانلود نشده، دوباره تلاش می‌شود</string>

@@ -459,6 +459,7 @@
     <string name="tracking_adherence_no_schedule_riders">ຜູ້ໂດຍສານຍັງເຫັນທ່ານຢູ່</string>
     <string name="tracking_adherence_no_schedule_detail">ຖ້ຽວນີ້ບໍ່ມີກຳນົດເວລາ</string>
     <string name="tracking_map_recenter">ກັບໄປທີ່ລົດ</string>
+    <string name="tracking_map_description">ແຜນທີ່</string>
     <string name="tracking_map_downloading">ກຳລັງດາວໂຫຼດແຜນທີ່, %1$d%%</string>
     <string name="tracking_map_no_space">ພື້ນທີ່ບໍ່ພໍສຳລັບແຜນທີ່</string>
     <string name="tracking_map_retrying">ຍັງບໍ່ໄດ້ດາວໂຫຼດແຜນທີ່, ຈະລອງໃໝ່</string>

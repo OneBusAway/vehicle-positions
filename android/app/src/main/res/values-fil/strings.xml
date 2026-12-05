@@ -472,6 +472,7 @@
     <string name="tracking_adherence_no_schedule_riders">Nakikita ka pa rin ng mga pasahero</string>
     <string name="tracking_adherence_no_schedule_detail">Walang oras ang biyaheng ito</string>
     <string name="tracking_map_recenter">I-center ulit</string>
+    <string name="tracking_map_description">Mapa</string>
     <string name="tracking_map_downloading">Dina-download ang mapa, %1$d%%</string>
     <string name="tracking_map_no_space">Kulang ang espasyo para sa mapa</string>
     <string name="tracking_map_retrying">Hindi pa na-download ang mapa, susubukan ulit</string>

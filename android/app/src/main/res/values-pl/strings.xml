@@ -500,6 +500,7 @@
     <string name="tracking_adherence_no_schedule_riders">Pasażerowie i tak cię widzą</string>
     <string name="tracking_adherence_no_schedule_detail">Ten kurs nie ma godzin odjazdów</string>
     <string name="tracking_map_recenter">Wyśrodkuj</string>
+    <string name="tracking_map_description">Mapa</string>
     <string name="tracking_map_downloading">Pobieranie mapy, %1$d%%</string>
     <string name="tracking_map_no_space">Za mało miejsca na mapę</string>
     <string name="tracking_map_retrying">Nie pobrano jeszcze mapy, aplikacja spróbuje ponownie</string>
