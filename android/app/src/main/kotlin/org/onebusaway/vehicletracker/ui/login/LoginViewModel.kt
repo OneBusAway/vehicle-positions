@@ -109,9 +109,9 @@ internal fun serverLabel(server: String): String {
  */
 internal fun serverAddressOf(typed: String): String? {
     val trimmed = typed.trim()
-    if ("://" in trimmed) return trimmed.toHttpUrlOrNull()?.toString()
-    val url = "https://$trimmed".toHttpUrlOrNull() ?: return null
-    if (url.host == "http" || url.host == "https") return null
+    val hasScheme = "://" in trimmed
+    val url = (if (hasScheme) trimmed else "https://$trimmed").toHttpUrlOrNull() ?: return null
+    if (!hasScheme && (url.host == "http" || url.host == "https")) return null
     return if (url.username.isEmpty() && url.password.isEmpty()) url.toString() else null
 }
 
