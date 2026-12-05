@@ -460,6 +460,7 @@
     <string name="tracking_adherence_no_schedule_riders">승객에게는 계속 보여요</string>
     <string name="tracking_adherence_no_schedule_detail">이 배차에는 시간 정보가 없어요</string>
     <string name="tracking_map_recenter">차량 위치로</string>
+    <string name="tracking_map_description">지도</string>
     <string name="tracking_map_downloading">지도 다운로드 중, %1$d%%</string>
     <string name="tracking_map_no_space">지도를 저장할 공간이 부족해요</string>
     <string name="tracking_map_retrying">지도를 아직 다운로드하지 못했어요. 다시 시도할게요</string>

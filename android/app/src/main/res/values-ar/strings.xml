@@ -521,6 +521,7 @@
     <string name="tracking_adherence_no_schedule_riders">ما زال الركاب يرونك</string>
     <string name="tracking_adherence_no_schedule_detail">لا توجد أوقات لهذه الدورة</string>
     <string name="tracking_map_recenter">إعادة التوسيط</string>
+    <string name="tracking_map_description">الخريطة</string>
     <string name="tracking_map_downloading">جارٍ تنزيل الخريطة، %1$d%%</string>
     <string name="tracking_map_no_space">لا توجد مساحة كافية للخريطة</string>
     <string name="tracking_map_retrying">لم يتم تنزيل الخريطة بعد، وستتم إعادة المحاولة</string>

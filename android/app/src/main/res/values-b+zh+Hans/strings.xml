@@ -459,6 +459,7 @@
     <string name="tracking_adherence_no_schedule_riders">乘客仍能看到你</string>
     <string name="tracking_adherence_no_schedule_detail">此班次没有时刻信息</string>
     <string name="tracking_map_recenter">重新居中</string>
+    <string name="tracking_map_description">地图</string>
     <string name="tracking_map_downloading">正在下载地图，%1$d%%</string>
     <string name="tracking_map_no_space">存储空间不足，无法保存地图</string>
     <string name="tracking_map_retrying">地图尚未下载，将会重试</string>

@@ -460,6 +460,7 @@
     <string name="tracking_adherence_no_schedule_riders">乗客には表示されています</string>
     <string name="tracking_adherence_no_schedule_detail">この便には時刻がありません</string>
     <string name="tracking_map_recenter">現在地に戻る</string>
+    <string name="tracking_map_description">地図</string>
     <string name="tracking_map_downloading">地図をダウンロード中（%1$d%%）</string>
     <string name="tracking_map_no_space">地図を保存する空き容量がありません</string>
     <string name="tracking_map_retrying">地図をまだダウンロードできていません。あとで再試行します</string>

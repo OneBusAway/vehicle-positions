@@ -496,6 +496,7 @@
     <string name="tracking_adherence_no_schedule_riders">Пасажири все одно вас бачать</string>
     <string name="tracking_adherence_no_schedule_detail">Для цього рейсу не вказано час</string>
     <string name="tracking_map_recenter">Відцентрувати</string>
+    <string name="tracking_map_description">Карта</string>
     <string name="tracking_map_downloading">Завантаження карти, %1$d%%</string>
     <string name="tracking_map_no_space">Недостатньо місця для карти</string>
     <string name="tracking_map_retrying">Карту ще не завантажено, спробуємо ще раз</string>
