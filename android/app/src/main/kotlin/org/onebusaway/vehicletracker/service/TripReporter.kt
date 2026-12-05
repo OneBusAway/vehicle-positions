@@ -66,7 +66,7 @@ class TripReporter @Inject constructor(
 ) {
     private val lastReportAt = AtomicLong(NEVER_REPORTED)
     private val reportInFlight = AtomicBoolean(false)
-    private var gpsAvailable = true
+    @Volatile private var gpsAvailable = true
     private var consecutiveTimestampRejects = 0
     private var currentSendProblem = TrackingProblem.NONE
 
@@ -116,6 +116,9 @@ class TripReporter @Inject constructor(
      * take the rest, unless it is running.
      */
     suspend fun report(trip: ActiveTrip, fix: LocationFix) {
+        // A fix is a location, whatever Play services last said. It does not always say location is back after it
+        // said it had gone, and then the trip said No GPS while it reported every 10 seconds. iOS clears it the same way.
+        if (!gpsAvailable) gpsAvailable(true)
         if (!reportInFlight.compareAndSet(false, true)) return
         val sent = try {
             send(trip, fix)
