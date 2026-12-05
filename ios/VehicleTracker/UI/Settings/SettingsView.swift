@@ -406,7 +406,7 @@ final class SharePresenter {
             guard shown !== sheet else { return }
             DiagnosticsFile.remove(url)
             // Not while SwiftUI is drawing: `done` changes its state.
-            DispatchQueue.main.async(execute: done)
+            Task { done() }
             return
         }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
