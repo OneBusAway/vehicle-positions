@@ -39,6 +39,8 @@ func TestDatabaseURL(t *testing.T) string {
 // hold. Any number would do; this is the restructure's issue number.
 const databaseLockKey = 835
 
+const lockRetryInterval = 100 * time.Millisecond
+
 // lockDatabase gives this test binary the test database to itself. The
 // store's tests and the server's are two packages on one database, go test
 // runs packages at the same time, and each clears and counts the same tables.
@@ -49,11 +51,34 @@ var lockDatabase = sync.OnceValues(func() (*pgx.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := conn.Exec(context.Background(), "SELECT pg_advisory_lock($1)", databaseLockKey); err != nil {
+	if err := waitForLock(context.Background(), conn, databaseLockKey); err != nil {
 		return nil, err
 	}
 	return conn, nil
 })
+
+// waitForLock takes the session lock key on conn, trying again while another
+// session holds it. It doesn't wait inside pg_advisory_lock: a statement
+// waiting there keeps its snapshot, and CREATE INDEX CONCURRENTLY (migration
+// 11) waits for every older snapshot to end. On a fresh database the binary
+// holding the lock migrates, so its index build would wait for the binaries
+// waiting for the lock, and they for it, until go test's timeout.
+func waitForLock(ctx context.Context, conn *pgx.Conn, key int64) error {
+	for {
+		var locked bool
+		if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&locked); err != nil {
+			return err
+		}
+		if locked {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockRetryInterval):
+		}
+	}
+}
 
 // New is a store on the test database, migrated, and closed when the test
 // ends.
