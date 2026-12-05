@@ -147,6 +147,12 @@ func TestStore_ListAlertsRaisedBetween_ReadsOnlyThePeriod(t *testing.T) {
 		assert.NotEqual(t, "Seq Scan", n.NodeType, "alert_history is never scanned whole")
 		if n.IndexName != "" {
 			assert.Equal(t, "idx_alert_history_raised", n.IndexName)
+		}
+		// The rows come from the node that reads the table. Under a bitmap
+		// heap scan, the bitmap index scan counts index entries, and those
+		// still include the rows of an earlier test that vacuum hasn't
+		// removed yet.
+		if n.RelationName == "alert_history" {
 			read = n.ActualRows
 		}
 		assert.Zero(t, n.RemovedRows, "no row outside the period is read and thrown away")
