@@ -57,7 +57,7 @@ func TestMapFile_TheServerGivesThePagesTheFileItGivesThePhones(t *testing.T) {
 
 // TestMapFile_AFirstVisitWithOne: what the live map downloads the first time
 // when there is a map file, as sent to a browser that accepts gzip: the page
-// and the twelve files it names, three more than without one. The budget is
+// and the thirteen files it names, three more than without one. The budget is
 // the 140 KB of the map without a file and the budgets of those three.
 func TestMapFile_AFirstVisitWithOne(t *testing.T) {
 	fileURL := "https://maps.example.org/agency.pmtiles"
@@ -80,6 +80,6 @@ func TestMapFile_AFirstVisitWithOne(t *testing.T) {
 			total += w.Body.Len()
 		}
 	}
-	assert.Len(t, named, 12, "the static files the live map names when there is a map file")
+	assert.Len(t, named, 13, "the static files the live map names when there is a map file")
 	assert.LessOrEqual(t, total, 193_000, "a first visit to the live map when there is a map file")
 }
