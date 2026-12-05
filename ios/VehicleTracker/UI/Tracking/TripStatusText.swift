@@ -69,9 +69,24 @@ enum TripStatusText {
         String(localized: "From", comment: "Status card line 1 while waiting for GPS, before the trip's first stop.")
     }
 
-    /// Two facts on one line: "7:18 AM · 232 m", or "6:58 AM · 4317".
-    static func pair(_ first: String, _ second: String) -> String {
-        String(localized: "\(first) · \(second)", comment: "Two facts on one line: a stop's scheduled time then the distance to it, or the run's start time then the vehicle.")
+    /// Two facts on one line: "7:18 AM · 232 m", "Run 1503 · Block 599-20".
+    /// Every join of two facts goes through here, so a language whose zero
+    /// looks like "·" (Arabic and Persian digits) joins them its own way.
+    nonisolated static func pair(_ first: String, _ second: String) -> String {
+        String(localized: "\(first) · \(second)", comment: "Two facts on one line, e.g. a stop's scheduled time then the distance to it ('7:18 AM · 232 m'), a run's number then its block ('Run 1503 · Block 599-20'), or a problem then what it means ('No connection · Riders can't see you'). A language whose digits can look like '·' may join them another way.")
+    }
+
+    /// `pair`, or the one fact there is: a run with no block, or a route the
+    /// feed gives only one name. Nil with neither.
+    nonisolated static func pairOrEither(_ first: String?, _ second: String?) -> String? {
+        guard let first, let second else { return first ?? second }
+        return pair(first, second)
+    }
+
+    /// The mark between the trip bar's time and its reports sent, which are
+    /// separate views and can't be one `pair`.
+    static var separator: String {
+        String(localized: "·", comment: "The trip bar: the mark between the time since the trip started and the reports sent, e.g. '12:04 · 142 sent'. A language whose digits can look like '·' may use another mark.")
     }
 
     static func offScheduleNext(name: String, time: String) -> String {

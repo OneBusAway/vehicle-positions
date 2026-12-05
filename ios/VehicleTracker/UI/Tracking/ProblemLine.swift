@@ -61,11 +61,11 @@ struct ProblemLine: View {
 
     /// What happened in the headline weight, then what it means, wrapping as
     /// one run of text. Built as one string rather than by adding texts,
-    /// which iOS 26 deprecates, or by interpolating them, which would make
-    /// the separator a string to translate.
+    /// which iOS 26 deprecates, and joined as `TripStatusText.pair` joins
+    /// CarPlay's Reports row, so each language uses its own separator.
     static func words(_ problem: TripStatus.Problem) -> AttributedString {
         var what = AttributedString(problem.what)
         what.font = .headline
-        return what + AttributedString(" · " + problem.meaning)
+        return AttributedString(localized: "\(what) · \(problem.meaning)", comment: "The problem line under the status card: what happened, in a heavier weight, then what it means, e.g. 'No connection · Riders can't see you'.")
     }
 }

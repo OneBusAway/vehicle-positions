@@ -226,7 +226,7 @@ struct TripBar: View, Equatable {
             HStack(spacing: 6) {
                 Text(active.startedAt, style: .timer)
                     .monospacedDigit()
-                Text(verbatim: "·")
+                Text(TripStatusText.separator)
                 Image(systemName: reports.symbol)
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(reports.isProblem ? Color.amberOnSurface : Color.secondary)
