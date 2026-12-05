@@ -304,6 +304,14 @@ func (a *authServer) signIn() (*session, *http.Client) {
 	return s, &http.Client{Transport: sessionTransport{session: s, base: http.DefaultTransport}}
 }
 
+// A session's clock must keep counting while the host sleeps, as the
+// server's does. time.Time.String prints "m=" only for a time that carries a
+// monotonic reading, the one that stops.
+func TestWallClockKeepsCountingWhileTheHostSleeps(t *testing.T) {
+	require.Contains(t, time.Now().String(), "m=", "time.Now carries a monotonic reading")
+	assert.NotContains(t, wallClock().String(), "m=")
+}
+
 // TestSessionRefreshesBeforeTheAccessTokenExpires pins what the session is
 // for: a vehicle keeps reporting for longer than one access token lasts.
 func TestSessionRefreshesBeforeTheAccessTokenExpires(t *testing.T) {
@@ -556,6 +564,9 @@ func TestProvisionDriversGivesEachVehicleItsOwnIdentity(t *testing.T) {
 	}
 	if len(sessions) != 3 {
 		t.Fatalf("got %d sessions, want 3", len(sessions))
+	}
+	for _, s := range sessions {
+		assert.NotContains(t, s.now().String(), "m=", "%s times its token on a clock that stops while the host sleeps", s.name)
 	}
 	seen := map[string]bool{}
 	for _, s := range sessions {
