@@ -223,6 +223,21 @@ class TripReporterTest {
         server.shutdown()
     }
 
+    // The service launches a fix's report in a coroutine, so Play services can say location has gone after the fix
+    // arrived and before its report runs (Aaron on #942). The report must not undo that.
+    @Test fun `no gps said after a fix arrived stays when that fix is reported`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        val (reporter, tracking) = reporterWith(server)
+
+        reporter.fixArrived()
+        reporter.gpsAvailable(false)
+        reporter.report(trip, fix())
+        assertEquals(1, server.requestCount)
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        server.shutdown()
+    }
+
     @Test fun `invalid bearing dropped and negative speed clamped`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
