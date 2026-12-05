@@ -469,6 +469,7 @@ Authentication is per endpoint, not global:
 **Decoding behavior:**
 
 - Invalid or malformed JSON returns `400` with `{"error":"invalid JSON: ..."}`.
+- A body over 1 MiB returns `413` with `{"error":"request body too large"}`.
 - Unknown JSON properties are rejected because the decoder uses `DisallowUnknownFields()`.
 - A second JSON object or other non-whitespace trailing data is rejected with `invalid JSON: request body must contain a single JSON object and no trailing data`.
 - `bearing`, `speed`, `accuracy` and `occupancy_status` are pointer fields, so one left out (or sent as `null`) stays absent: it is stored as `NULL` and the feed leaves it out, while `bearing: 0`, due north, is kept and published as `0`.
