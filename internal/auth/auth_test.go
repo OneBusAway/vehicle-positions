@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,6 +251,43 @@ func TestHandleLogin_InvalidJSON(t *testing.T) {
 	handler(w, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// Login reads its body as strictly as the other JSON endpoints, password
+// change among them.
+func TestHandleLogin_DecodesLikeTheOtherEndpoints(t *testing.T) {
+	handler := auth.HandleLogin(loginTestUser(), authtest.NewFakeRefreshTokens(), noFailedSignIns{}, authtest.TestSecret, authtest.TestTTLs, nil, false)
+	valid := `{"email":"driver@test.com","password":"password"}`
+
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		wantStatus  int
+		wantError   string
+	}{
+		{"an unknown field", "application/json", `{"email":"driver@test.com","password":"password","extra":1}`, http.StatusBadRequest, `invalid JSON: json: unknown field "extra"`},
+		{"a second object", "application/json", valid + `{}`, http.StatusBadRequest, "invalid JSON: request body must contain a single JSON object and no trailing data"},
+		{"no Content-Type", "", valid, http.StatusUnsupportedMediaType, "Content-Type must be application/json"},
+		{"a form", "application/x-www-form-urlencoded", valid, http.StatusUnsupportedMediaType, "Content-Type must be application/json"},
+		{"a body over 1 KiB", "application/json", `{"email":"driver@test.com","password":"` + strings.Repeat("p", 1<<10) + `"}`, http.StatusRequestEntityTooLarge, "request body too large"},
+		{"JSON with a charset", "application/json; charset=utf-8", valid, http.StatusOK, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(tc.body))
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			w := httptest.NewRecorder()
+			handler(w, req)
+
+			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
+			if tc.wantError != "" {
+				assert.Equal(t, tc.wantError, errorBody(t, w))
+			}
+		})
+	}
 }
 
 func TestRequireAuth_MissingHeader(t *testing.T) {
