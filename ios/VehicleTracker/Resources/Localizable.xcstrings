@@ -359,7 +359,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ · %2$@"
+            "value" : "%1$@، %2$@"
           }
         },
         "de" : {
@@ -383,7 +383,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ · %2$@"
+            "value" : "%1$@، %2$@"
           }
         },
         "fi" : {
@@ -1069,7 +1069,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "دورة %1$@ · %2$@"
+            "value" : "دورة %1$@، %2$@"
           }
         },
         "de" : {
@@ -1093,7 +1093,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "سرویس ساعت %1$@ · %2$@"
+            "value" : "سرویس ساعت %1$@، %2$@"
           }
         },
         "fi" : {
@@ -1248,7 +1248,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "من %1$@ إلى %2$@ · المركبة %3$@"
+            "value" : "من %1$@ إلى %2$@، المركبة %3$@"
           }
         },
         "de" : {
@@ -1272,7 +1272,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ تا %2$@ · خودروی %3$@"
+            "value" : "%1$@ تا %2$@، خودروی %3$@"
           }
         },
         "fi" : {
@@ -30510,7 +30510,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "التالية %1$@ · %2$@"
+            "value" : "التالية %1$@، %2$@"
           }
         },
         "de" : {
@@ -30534,7 +30534,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "بعدی: %1$@ · %2$@"
+            "value" : "بعدی: %1$@، %2$@"
           }
         },
         "fi" : {
@@ -35014,7 +35014,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "خارج المسار · %@"
+            "value" : "خارج المسار، %@"
           }
         },
         "de" : {
@@ -35032,7 +35032,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "خارج از مسیر · %@"
+            "value" : "خارج از مسیر، %@"
           }
         },
         "fi" : {
@@ -71027,7 +71027,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "المركبة %1$@ · الخط %2$@"
+            "value" : "المركبة %1$@، الخط %2$@"
           }
         },
         "de" : {
@@ -71051,7 +71051,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "خودروی %1$@ · مسیر %2$@"
+            "value" : "خودروی %1$@، مسیر %2$@"
           }
         },
         "fi" : {
