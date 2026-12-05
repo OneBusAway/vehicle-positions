@@ -137,6 +137,7 @@ class LocationTrackingService : Service() {
             adherenceTracker?.onFix(fix)?.let { adherence ->
                 trackingRepository.update { it.copy(adherence = adherence) }
             }
+            tripReporter.fixArrived()
             scope.launch { tripReporter.report(trip, fix) }
         }
 

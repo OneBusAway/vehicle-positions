@@ -215,23 +215,26 @@ class TripReporterTest {
 
         reporter.gpsAvailable(false)
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        reporter.fixArrived()
+        assertEquals("cleared as the fix arrives, before its report", TrackingProblem.NONE, tracking.state.value.problem)
         reporter.report(trip, fix())
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         assertEquals(1, tracking.state.value.fixesSent)
         server.shutdown()
     }
 
-    // A fix held back because one went out less than a report interval ago is still a location.
-    @Test fun `a fix held back clears no gps too`() = runTest {
+    // The service launches a fix's report in a coroutine, so Play services can say location has gone after the fix
+    // arrived and before its report runs (Aaron on #942). The report must not undo that.
+    @Test fun `no gps said after a fix arrived stays when that fix is reported`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-        val (reporter, tracking) = reporterWith(server, elapsedMs = { 0L })
+        val (reporter, tracking) = reporterWith(server)
 
-        reporter.report(trip, fix())
+        reporter.fixArrived()
         reporter.gpsAvailable(false)
-        reporter.report(trip, fix(ts = 1001L))
+        reporter.report(trip, fix())
         assertEquals(1, server.requestCount)
-        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
         server.shutdown()
     }
 
