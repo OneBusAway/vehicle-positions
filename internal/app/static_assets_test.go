@@ -265,6 +265,31 @@ func TestStaticAssets_ThePreloadIsTheFontTheStylesheetAsksFor(t *testing.T) {
 	}
 }
 
+// Every page names its tab's icon. Without one a browser asks for
+// /favicon.ico, which is not there: a 404 in the console and in the server's
+// log on each first visit.
+func TestStaticAssets_EveryPageNamesItsIcon(t *testing.T) {
+	h := newSiteHandler(t)
+	icon := regexp.MustCompile(`<link rel="icon" href="(/static/[^"]+)" type="image/svg\+xml">`)
+
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/admin/login", http.StatusOK},
+		{"/admin/more", http.StatusOK},
+		{"/admin/trips/no-such-trip", http.StatusNotFound},
+	} {
+		page := getPage(t, h, tc.path)
+		require.Equal(t, tc.status, page.Code, tc.path)
+		m := icon.FindStringSubmatch(page.Body.String())
+		require.NotNil(t, m, "%s names an icon", tc.path)
+		got := admintest.Request(h, http.MethodGet, m[1])
+		require.Equal(t, http.StatusOK, got.Code, tc.path)
+		assert.Equal(t, "image/svg+xml", got.Header().Get("Content-Type"), tc.path)
+	}
+}
+
 // What a first visit downloads: the page and every static file it names, as
 // sent to a browser that accepts gzip. A later visit downloads the page
 // alone. The budgets are 70 KB for a page and 140 KB for the live map, whose
@@ -276,15 +301,15 @@ func TestStaticAssets_FirstVisitBudgets(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		// files is how many static files the page names: the stylesheet, the
-		// font and the icons, the shell's two scripts, and the map's Leaflet
-		// with the script the two maps share.
+		// font, the icons and the tab's icon, the shell's two scripts, and the
+		// map's Leaflet with the script the two maps share.
 		files  int
 		budget int
 	}{
-		{"/admin/login", 3, 70_000},
-		{"/admin/more", 5, 70_000},
-		{"/admin/trips", 5, 70_000},
-		{"/admin/map", 9, 140_000},
+		{"/admin/login", 4, 70_000},
+		{"/admin/more", 6, 70_000},
+		{"/admin/trips", 6, 70_000},
+		{"/admin/map", 10, 140_000},
 	} {
 		page := getPage(t, h, tc.path, "Accept-Encoding", "gzip")
 		require.Equal(t, http.StatusOK, page.Code, tc.path)
@@ -313,6 +338,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 	h := newTestHandler(t, true)
 	budgets := map[string]int{
 		"css/admin.css":                14_700,
+		"favicon.svg":                  700,
 		"fonts/google-sans-flex.woff2": 35_800,
 		"icons.svg":                    7_000,
 		"js/app.js":                    8_650,
