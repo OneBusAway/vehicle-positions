@@ -113,8 +113,9 @@ nonisolated struct SignInForm: Equatable {
         let hasScheme = trimmed.contains("://")
         guard let url = URL(string: hasScheme ? trimmed : "https://\(trimmed)"),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
-        if !hasScheme, host == "http" || host == "https" || url.user() != nil { return nil }
+              let host = url.host()?.lowercased(), !host.isEmpty,
+              url.user() == nil, url.password() == nil else { return nil }
+        if !hasScheme, host == "http" || host == "https" { return nil }
         return url
     }
 
