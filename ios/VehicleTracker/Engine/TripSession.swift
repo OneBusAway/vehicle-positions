@@ -841,9 +841,12 @@ final class TripSession {
         standingStill = sample.isStationary
         if !dropsFix, let fix = sample.fix, let evaluator, let reporter {
             lastFixAt = now()
-            gpsAvailable = true
-            needsForeground = false
-            accessProblem = nil
+            // A fix ends what earlier samples said was wrong, not what its
+            // own sample says alongside it, which would otherwise show as
+            // fixed and let a still phone resend through it (#950).
+            if sample.diagnostic != .locationUnavailable { gpsAvailable = true }
+            if sample.diagnostic != .insufficientlyInUse { needsForeground = false }
+            if sample.diagnostic != .authorizationDenied { accessProblem = nil }
             let judged = evaluator.evaluate(fix, previous: latestOnRoute)
             latest = judged
             if judged.isOnRoute { latestOnRoute = judged }

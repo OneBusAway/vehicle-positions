@@ -944,6 +944,27 @@ import VehiclePositionsKit
         #expect(await eventually { api.posted.count == 1 })
     }
 
+    /// One sample can carry a fix and a problem together. The fix ends what
+    /// earlier samples said was wrong, but the problem its own sample names
+    /// stays (#950). The fix is still sent.
+    @Test(arguments: [LocationDiagnostic.locationUnavailable, .authorizationDenied, .insufficientlyInUse])
+    func aProblemThatComesWithAFixStays(_ diagnostic: LocationDiagnostic) async throws {
+        let expected: TripSession.ReportingStatus = switch diagnostic {
+        case .locationUnavailable: .noGPS
+        case .authorizationDenied: .locationDenied
+        default: .needsForeground
+        }
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        locations.emit(LocationSample(fix: LocationFix(latitude: 47.6045, longitude: -122.3300, horizontalAccuracy: 5,
+                                                       speed: 8, course: 0, timestamp: TripFixtures.at(8, 5)),
+                                      diagnostic: diagnostic))
+        #expect(await eventually { api.posted.count == 1 })
+        #expect(await eventually { s.reporting == expected })
+    }
+
     /// A new stream starts clean, as it does for the signal: if access is
     /// still off, that stream says so again. An ended trip shows nothing.
     @Test func resumingOrEndingClearsALocationAccessProblem() async throws {
