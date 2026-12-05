@@ -232,6 +232,7 @@ func TestHandleLogin_RateLimited(t *testing.T) {
 
 	w := authtest.PostLogin(handler, "driver@test.com", "password")
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "60", w.Header().Get("Retry-After"), "the window starts over within a minute")
 
 	var resp map[string]string
 	err := json.NewDecoder(w.Body).Decode(&resp)

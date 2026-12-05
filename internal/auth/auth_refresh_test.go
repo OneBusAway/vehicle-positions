@@ -363,6 +363,7 @@ func TestHandleRefresh_RateLimited(t *testing.T) {
 	w := authtest.PostRefresh(handler, current)
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
 	assert.Equal(t, "too many attempts", errorBody(t, w))
+	assert.Equal(t, "60", w.Header().Get("Retry-After"))
 }
 
 // TestHandleRefresh_RateLimitedBeforeStore verifies the limiter runs before

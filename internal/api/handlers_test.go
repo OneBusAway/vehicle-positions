@@ -884,6 +884,7 @@ func TestHandlePostLocation_RateLimitBlocksARequestBeyondTheBurst(t *testing.T) 
 
 	w3 := postLocationWithClaims(handler, loc, claims)
 	assert.Equal(t, http.StatusTooManyRequests, w3.Code, "a request beyond the burst must be rate limited")
+	assert.Equal(t, "5", w3.Header().Get("Retry-After"), "the next report is let through five seconds on")
 
 	var resp map[string]string
 	err := json.NewDecoder(w3.Body).Decode(&resp)

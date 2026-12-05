@@ -138,10 +138,11 @@ func (t TrustedSources) Covers(key rider.TripKey, now time.Time) bool {
 }
 
 // registrationLimiter is what the service asks of the limiter on rider
-// registration: whether another one from an address fits in its window, and
-// to stop.
+// registration: whether another one from an address fits in its window, how
+// long a refused one waits, and to stop.
 type registrationLimiter interface {
 	Allow(ip string) bool
+	RetryAfter() time.Duration
 	Stop()
 }
 
@@ -370,6 +371,7 @@ func (s *RiderService) handleRegister() http.HandlerFunc {
 		// The limit is checked before the body is read: registration mints
 		// credentials, so a flood must cost as little as possible.
 		if !s.regLimiter.Allow(httpx.ClientIP(r, s.trustProxy)) {
+			httpx.SetRetryAfter(w, s.regLimiter.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many registrations, try again later"})
 			return
 		}
@@ -443,6 +445,7 @@ func (s *RiderService) handleStartRide() http.HandlerFunc {
 			return
 		}
 		if !s.rideLimiter.Allow(riderID) {
+			httpx.SetRetryAfter(w, s.rideLimiter.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many ride changes, slow down"})
 			return
 		}
@@ -630,6 +633,7 @@ func (s *RiderService) handleEndRide() http.HandlerFunc {
 			return
 		}
 		if !s.rideLimiter.Allow(riderID) {
+			httpx.SetRetryAfter(w, s.rideLimiter.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many ride changes, slow down"})
 			return
 		}
@@ -690,6 +694,7 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 		// Reporting is the hot path of the whole API: the limit is checked
 		// before the body is read, and before the ride is even looked up.
 		if !s.batchLimiter.Allow(riderID) {
+			httpx.SetRetryAfter(w, s.batchLimiter.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many position reports, slow down"})
 			return
 		}

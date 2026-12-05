@@ -46,6 +46,26 @@ func postHistory(t *testing.T, store LocationHistorySaver, body any) *httptest.R
 	return w
 }
 
+// An upload past the driver's budget is told when the next one will be taken.
+func TestHandlePostLocationHistory_RateLimitedSaysWhenToRetry(t *testing.T) {
+	handler := HandlePostLocationHistory(&fakeHistorySaver{}, auth.NewKeyedRateLimiter(HistoryUploadInterval, 1, false))
+	post := func() *httptest.ResponseRecorder {
+		data, err := json.Marshal(LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{historyPoint(time.Hour)}})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/locations/history", bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "42"}))
+		w := httptest.NewRecorder()
+		handler(w, req)
+		return w
+	}
+
+	require.Equal(t, http.StatusCreated, post().Code)
+	w := post()
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "5", w.Header().Get("Retry-After"))
+}
+
 func historyPoint(age time.Duration) HistoryPoint {
 	return HistoryPoint{TripID: "T1", RouteID: "R1", Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Add(-age).Unix()}
 }

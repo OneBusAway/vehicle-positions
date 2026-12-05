@@ -154,6 +154,7 @@ func TestHandleChangePassword_SharesTheLoginBudget(t *testing.T) {
 	}
 	w := changePassword(handler, "42", "application/json", authtest.ChangeBody)
 	assert.Equal(t, http.StatusTooManyRequests, w.Code, "even the right one, until the minute is over")
+	assert.Equal(t, "60", w.Header().Get("Retry-After"))
 	assert.Equal(t, "too many attempts", errorBody(t, w))
 	assert.Len(t, store.changes, 1)
 	assert.False(t, limiter.Allow("198.51.100.7", "ANA@test.com"), "the account's logins from anywhere wait too")

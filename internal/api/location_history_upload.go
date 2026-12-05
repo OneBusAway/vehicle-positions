@@ -130,6 +130,7 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 		}
 
 		if !rl.Allow(driverID) {
+			httpx.SetRetryAfter(w, rl.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: too many history uploads"})
 			return
 		}
