@@ -39,8 +39,9 @@
     settle();
     if (!ev.viewTransition || !from) return;
     /* A page that refreshes itself, as Alerts and Feed health do, or comes back to itself after a form, is the
-       same page: it does not change, it updates. */
-    if (from.url === location.href) { ev.viewTransition.skipTransition(); return; }
+       same page: it does not change, it updates. Skipping the change rejects its ready promise, caught here so
+       the console shows no uncaught error. */
+    if (from.url === location.href) { ev.viewTransition.ready.catch(function () {}); ev.viewTransition.skipTransition(); return; }
     travel(from.url);
     ev.viewTransition.finished.then(settle, settle);
   });
