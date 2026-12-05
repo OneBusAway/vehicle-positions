@@ -64,13 +64,13 @@ enum CarPlayTemplates {
     /// none is shown.
     static func maneuverVariants(stop: TripStop, answer: String?, timezone: String?) -> [String] {
         guard let timezone else {
-            return answer.map { ["\(stop.name) · \($0)", stop.name] } ?? [stop.name]
+            return answer.map { [TripStatusText.pair(stop.name, $0), stop.name] } ?? [stop.name]
         }
         let scheduled = Formatters.clock(stop.arrivalAt, timezone: timezone)
         guard let answer else {
-            return ["\(stop.name) · \(scheduled)", stop.name]
+            return [TripStatusText.pair(stop.name, scheduled), stop.name]
         }
-        return ["\(stop.name) · \(scheduled) · \(answer)", "\(stop.name) · \(answer)", stop.name]
+        return [TripStatusText.pair(stop.name, TripStatusText.pair(scheduled, answer)), TripStatusText.pair(stop.name, answer), stop.name]
     }
 
     static func maneuver(stop: TripStop, answer: String?, timezone: String?) -> CPManeuver {
@@ -141,9 +141,9 @@ enum CarPlayTemplates {
         }()
         return [
             // A feed may give a route only one of its two names.
-            CPInformationItem(title: String(localized: "Route", comment: "CarPlay Details: the row with the route's short name and its name, e.g. '7 · Rainier Beach'."), detail: [route.shortName, route.longName].filter { !$0.isEmpty }.joined(separator: " · ")),
+            CPInformationItem(title: String(localized: "Route", comment: "CarPlay Details: the row with the route's short name and its name, e.g. '7 · Rainier Beach'."), detail: TripStatusText.pairOrEither(route.shortName.isEmpty ? nil : route.shortName, route.longName.isEmpty ? nil : route.longName) ?? ""),
             CPInformationItem(title: trip, detail: fromFrequencies ? active.trip.headsign
-                : "\(active.trip.headsign) · \(Formatters.clock(active.trip.stops.first?.departureAt ?? active.startedAt, timezone: tz))"),
+                : TripStatusText.pair(active.trip.headsign, Formatters.clock(active.trip.stops.first?.departureAt ?? active.startedAt, timezone: tz))),
             CPInformationItem(title: String(localized: "Schedule", comment: "CarPlay Details: the row with the status card's answer, e.g. 'On time' or '3 min late'."), detail: schedule),
             CPInformationItem(title: String(localized: "Next stop", comment: "CarPlay Details: the row with the next stop's name, its scheduled time and the distance to it, e.g. '3rd Ave & Seneca St · 7:18 AM · 232 m'."), detail: next),
             CPInformationItem(title: TripStatusText.reports, detail: reports),

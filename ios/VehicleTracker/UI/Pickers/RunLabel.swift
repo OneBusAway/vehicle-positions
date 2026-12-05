@@ -11,9 +11,8 @@ nonisolated struct RunLabel: Equatable {
     /// The line under a run on the board, "Run 1503 · Block 599-20": an id the
     /// feed leaves empty is left out, and a run with neither gets no line.
     var text: String? {
-        let parts = [number.isEmpty ? nil : PickerText.runNumber(number),
-                     block.isEmpty ? nil : PickerText.runBlock(block)].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        TripStatusText.pairOrEither(number.isEmpty ? nil : PickerText.runNumber(number),
+                                    block.isEmpty ? nil : PickerText.runBlock(block))
     }
 }
 

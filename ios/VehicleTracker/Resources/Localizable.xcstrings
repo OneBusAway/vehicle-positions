@@ -1,6 +1,23 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "·" : {
+      "comment" : "The trip bar: the mark between the time since the trip started and the reports sent, e.g. '12:04 · 142 sent'. A language whose digits can look like '·' may use another mark.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "،"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "،"
+          }
+        }
+      }
+    },
     "%.1f kilometres" : {
       "comment" : "VoiceOver: a distance in kilometres to one decimal place, read in place of '1.3 km', e.g. '1.3 kilometres'.",
       "localizations" : {
@@ -348,7 +365,7 @@
       }
     },
     "%@ · %@" : {
-      "comment" : "Two facts on one line: a stop's scheduled time then the distance to it, or the run's start time then the vehicle.",
+      "comment" : "The problem line under the status card: what happened, in a heavier weight, then what it means, e.g. 'No connection · Riders can't see you'.\nTwo facts on one line, e.g. a stop's scheduled time then the distance to it ('7:18 AM · 232 m'), a run's number then its block ('Run 1503 · Block 599-20'), or a problem then what it means ('No connection · Riders can't see you'). A language whose digits can look like '·' may join them another way.",
       "localizations" : {
         "am" : {
           "stringUnit" : {
@@ -10373,37 +10390,37 @@
               "few" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "two" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               },
               "zero" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "كل الخطوط · %lld"
+                  "value" : "كل الخطوط، %lld"
                 }
               }
             }
@@ -10469,13 +10486,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "همه مسیرها · %lld"
+                  "value" : "همه مسیرها، %lld"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "machine_translated",
-                  "value" : "همه مسیرها · %lld"
+                  "value" : "همه مسیرها، %lld"
                 }
               }
             }
