@@ -457,6 +457,7 @@
     <string name="tracking_end_trip_error_retry">إعادة المحاولة</string>
     <string name="tracking_end_trip_error_end_locally">الإنهاء على هذا الهاتف</string>
     <string name="tracking_reauth_button">تسجيل الدخول</string>
+    <string name="tracking_separator">،</string>
     <string name="tracking_problem_no_network">لا يوجد اتصال</string>
     <string name="tracking_problem_no_network_detail">لا يمكن للركاب رؤيتك</string>
     <string name="tracking_problem_no_gps">لا توجد إشارة GPS</string>

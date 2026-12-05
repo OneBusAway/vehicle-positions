@@ -423,6 +423,7 @@
     <string name="tracking_end_trip_error_retry">تلاش مجدد</string>
     <string name="tracking_end_trip_error_end_locally">پایان در این گوشی</string>
     <string name="tracking_reauth_button">ورود</string>
+    <string name="tracking_separator">،</string>
     <string name="tracking_problem_no_network">اینترنت قطع است</string>
     <string name="tracking_problem_no_network_detail">مسافران شما را نمی‌بینند</string>
     <string name="tracking_problem_no_gps">سیگنال GPS نیست</string>
