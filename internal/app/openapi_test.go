@@ -1012,6 +1012,22 @@ func TestOpenAPI_RequestSchemaPropertiesMatchStructs(t *testing.T) {
 	}
 }
 
+// TestOpenAPI_RequestSchemasRejectUnknownFields holds every request schema to
+// additionalProperties: false. Each handler decodes with DisallowUnknownFields,
+// so a schema without it tells clients an extra field is fine when the server
+// answers 400. LoginRequest lacked it after login became strict (#936).
+func TestOpenAPI_RequestSchemasRejectUnknownFields(t *testing.T) {
+	t.Parallel()
+	mappings := apitest.LoadOpenAPISpec(t).Mappings()
+
+	for schemaName := range requestSchemaStructs {
+		schema, ok := mappings["#/components/schemas/"+schemaName]
+		require.Truef(t, ok, "schema %s must exist", schemaName)
+		assert.Equalf(t, false, schema["additionalProperties"],
+			"%s must set additionalProperties: false, as its handler rejects unknown fields", schemaName)
+	}
+}
+
 // TestOpenAPI_EveryRequestBodyIsPinned keeps requestSchemaStructs complete.
 // The map is maintained by hand, and a request schema left out of it is simply
 // never checked — which is how UpdateUserRequest.password went undocumented
