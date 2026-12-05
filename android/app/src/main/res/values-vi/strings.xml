@@ -459,6 +459,7 @@
     <string name="tracking_adherence_no_schedule_riders">Hành khách vẫn thấy bạn</string>
     <string name="tracking_adherence_no_schedule_detail">Chuyến này không có giờ chạy</string>
     <string name="tracking_map_recenter">Về vị trí xe</string>
+    <string name="tracking_map_description">Bản đồ</string>
     <string name="tracking_map_downloading">Đang tải bản đồ, %1$d%%</string>
     <string name="tracking_map_no_space">Không đủ dung lượng cho bản đồ</string>
     <string name="tracking_map_retrying">Chưa tải được bản đồ, sẽ thử lại</string>

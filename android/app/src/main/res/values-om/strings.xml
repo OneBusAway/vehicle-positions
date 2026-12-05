@@ -472,6 +472,7 @@
     <string name="tracking_adherence_no_schedule_riders">Imaltoonni ammallee si argu</string>
     <string name="tracking_adherence_no_schedule_detail">Marsaan kun yeroo hin qabu</string>
     <string name="tracking_map_recenter">Gara konkolaataatti deebi\'i</string>
+    <string name="tracking_map_description">Kaartaa</string>
     <string name="tracking_map_downloading">Kaartaa buufachaa jira, %1$d%%</string>
     <string name="tracking_map_no_space">Kaartaaf kuusaan gahaan hin jiru</string>
     <string name="tracking_map_retrying">Kaartaan ammallee hin buufamne, irra deebi\'ee yaala</string>

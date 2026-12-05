@@ -485,6 +485,7 @@
     <string name="tracking_adherence_no_schedule_riders">I passeggeri ti vedono comunque</string>
     <string name="tracking_adherence_no_schedule_detail">Questa corsa non ha orari</string>
     <string name="tracking_map_recenter">Ricentra</string>
+    <string name="tracking_map_description">Mappa</string>
     <string name="tracking_map_downloading">Download della mappa, %1$d%%</string>
     <string name="tracking_map_no_space">Spazio insufficiente per la mappa</string>
     <string name="tracking_map_retrying">Mappa non ancora scaricata, l\'app riproverà</string>

@@ -461,6 +461,7 @@
     <string name="tracking_adherence_no_schedule_riders">អ្នកដំណើរនៅតែឃើញអ្នក</string>
     <string name="tracking_adherence_no_schedule_detail">ជើងនេះគ្មានម៉ោងទេ</string>
     <string name="tracking_map_recenter">ត្រឡប់ទៅយានយន្ត</string>
+    <string name="tracking_map_description">ផែនទី</string>
     <string name="tracking_map_downloading">កំពុងទាញយកផែនទី %1$d%%</string>
     <string name="tracking_map_no_space">ទំហំផ្ទុកមិនគ្រប់គ្រាន់សម្រាប់ផែនទី</string>
     <string name="tracking_map_retrying">ផែនទីមិនទាន់បានទាញយក នឹងព្យាយាមម្ដងទៀត</string>

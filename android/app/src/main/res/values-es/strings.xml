@@ -484,6 +484,7 @@
     <string name="tracking_adherence_no_schedule_riders">Los pasajeros te siguen viendo</string>
     <string name="tracking_adherence_no_schedule_detail">Esta salida no tiene horarios</string>
     <string name="tracking_map_recenter">Volver a centrar</string>
+    <string name="tracking_map_description">Mapa</string>
     <string name="tracking_map_downloading">Descargando mapa, %1$d%%</string>
     <string name="tracking_map_no_space">No hay espacio suficiente para el mapa</string>
     <string name="tracking_map_retrying">Mapa aún no descargado, se volverá a intentar</string>

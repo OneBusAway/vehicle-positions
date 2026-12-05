@@ -472,6 +472,7 @@
     <string name="tracking_adherence_no_schedule_riders">Abiria bado wanakuona</string>
     <string name="tracking_adherence_no_schedule_detail">Raundi hii haina saa zilizopangwa</string>
     <string name="tracking_map_recenter">Weka katikati</string>
+    <string name="tracking_map_description">Ramani</string>
     <string name="tracking_map_downloading">Inapakua ramani, %1$d%%</string>
     <string name="tracking_map_no_space">Hakuna nafasi ya kutosha kwa ramani</string>
     <string name="tracking_map_retrying">Ramani bado haijapakuliwa, itajaribiwa tena</string>

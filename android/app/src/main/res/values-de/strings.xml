@@ -471,6 +471,7 @@
     <string name="tracking_adherence_no_schedule_riders">Fahrgäste sehen Sie trotzdem</string>
     <string name="tracking_adherence_no_schedule_detail">Dieser Kurs hat keine Zeiten</string>
     <string name="tracking_map_recenter">Zentrieren</string>
+    <string name="tracking_map_description">Karte</string>
     <string name="tracking_map_downloading">Karte wird heruntergeladen, %1$d%%</string>
     <string name="tracking_map_no_space">Nicht genug Speicherplatz für die Karte</string>
     <string name="tracking_map_retrying">Karte noch nicht heruntergeladen, neuer Versuch folgt</string>

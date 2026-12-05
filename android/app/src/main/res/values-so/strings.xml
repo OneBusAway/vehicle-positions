@@ -475,6 +475,7 @@
     <string name="tracking_adherence_no_schedule_riders">Rakaabku weli way ku arkaan</string>
     <string name="tracking_adherence_no_schedule_detail">Wareeggan waqtiyo ma laha</string>
     <string name="tracking_map_recenter">Ku noqo gaariga</string>
+    <string name="tracking_map_description">Khariidadda</string>
     <string name="tracking_map_downloading">Khariidadda waa la soo dejinayaa, %1$d%%</string>
     <string name="tracking_map_no_space">Khariidadda meel ku filan uma jirto</string>
     <string name="tracking_map_retrying">Khariidadda weli lama soo dejin, mar kale ayaa la isku dayi doonaa</string>
