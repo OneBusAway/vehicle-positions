@@ -554,8 +554,8 @@ func TestHandleCreateUser_BodyTooLarge(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler(w, req)
 
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, apitest.DecodeErrorResponse(t, w), "invalid JSON")
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	assert.Equal(t, "request body too large", apitest.DecodeErrorResponse(t, w))
 }
 
 // --- Update User ---
@@ -774,8 +774,8 @@ func TestHandleUpdateUser_BodyTooLarge(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler(w, req)
 
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, apitest.DecodeErrorResponse(t, w), "invalid JSON")
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	assert.Equal(t, "request body too large", apitest.DecodeErrorResponse(t, w))
 }
 
 func TestHandleUpdateUser_PasswordOptional(t *testing.T) {
