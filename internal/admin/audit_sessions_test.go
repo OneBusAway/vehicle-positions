@@ -87,9 +87,10 @@ func TestSessions_RecordedForAccountsThatMayUseTheAdmin(t *testing.T) {
 				user := sessionAccount(t, role)
 				tokens := authtest.NewFakeRefreshTokens()
 				body := strings.NewReader(`{"email":"` + user.Email + `","password":"` + admintest.SessionPassword + `"}`)
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", body)
+				req.Header.Set("Content-Type", "application/json")
 				w := httptest.NewRecorder()
-				auth.HandleLogin(&authtest.MockUserStore{User: user}, tokens, &admintest.NoopStore{}, authtest.TestSecret, authtest.TestTTLs, nil, address.trustProxy)(w,
-					sentThroughProxy(httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", body)))
+				auth.HandleLogin(&authtest.MockUserStore{User: user}, tokens, &admintest.NoopStore{}, authtest.TestSecret, authtest.TestTTLs, nil, address.trustProxy)(w, sentThroughProxy(req))
 
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				assert.Equal(t, 1, tokens.CreateCalls)

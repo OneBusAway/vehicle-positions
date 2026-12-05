@@ -59,6 +59,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	tryAPI := func(email string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"`+email+`","password":"`+typed+`"}`))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Forwarded-For", "198.51.100.51")
 		require.Equal(t, http.StatusUnauthorized, serve(req).Code)
 	}

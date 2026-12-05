@@ -38,8 +38,10 @@ var signInWays = []struct {
 		for range tries {
 			body, err := json.Marshal(auth.LoginRequest{Email: email, Password: password})
 			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
-			handler(w, sentThroughProxy(httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(body))))
+			handler(w, sentThroughProxy(req))
 			codes = append(codes, w.Code)
 		}
 		return codes
