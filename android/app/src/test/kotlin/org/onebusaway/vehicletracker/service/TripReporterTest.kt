@@ -215,23 +215,11 @@ class TripReporterTest {
 
         reporter.gpsAvailable(false)
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        reporter.fixArrived()
+        assertEquals("cleared as the fix arrives, before its report", TrackingProblem.NONE, tracking.state.value.problem)
         reporter.report(trip, fix())
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         assertEquals(1, tracking.state.value.fixesSent)
-        server.shutdown()
-    }
-
-    // A fix held back because one went out less than a report interval ago is still a location.
-    @Test fun `a fix held back clears no gps too`() = runTest {
-        val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-        val (reporter, tracking) = reporterWith(server, elapsedMs = { 0L })
-
-        reporter.report(trip, fix())
-        reporter.gpsAvailable(false)
-        reporter.report(trip, fix(ts = 1001L))
-        assertEquals(1, server.requestCount)
-        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         server.shutdown()
     }
 

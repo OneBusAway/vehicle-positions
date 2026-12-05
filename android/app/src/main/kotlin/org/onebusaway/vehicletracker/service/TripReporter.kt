@@ -82,6 +82,17 @@ class TripReporter @Inject constructor(
     }
 
     /**
+     * A fix is a location, whatever Play services last said. It does not always say location is back after it said
+     * it had gone, and then the trip said No GPS while it reported every 10 seconds. iOS clears it the same way.
+     *
+     * The service calls this as the fix arrives, on the callback's thread, and only then launches its [report]. Were
+     * the report to clear it, No GPS said between the two would be undone by a fix older than it.
+     */
+    fun fixArrived() {
+        if (!gpsAvailable) gpsAvailable(true)
+    }
+
+    /**
      * Takes up [trip]'s sent count where the phone kept it, and shows it: a trip resumed after the app was killed, or
      * restarted after a reboot, carries on from its count rather than from 0, as on iOS. Called as the service starts
      * for the trip, before its first report.
@@ -116,9 +127,6 @@ class TripReporter @Inject constructor(
      * take the rest, unless it is running.
      */
     suspend fun report(trip: ActiveTrip, fix: LocationFix) {
-        // A fix is a location, whatever Play services last said. It does not always say location is back after it
-        // said it had gone, and then the trip said No GPS while it reported every 10 seconds. iOS clears it the same way.
-        if (!gpsAvailable) gpsAvailable(true)
         if (!reportInFlight.compareAndSet(false, true)) return
         val sent = try {
             send(trip, fix)
