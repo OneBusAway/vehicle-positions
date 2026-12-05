@@ -111,6 +111,22 @@ import VehiclePositionsKit
         #expect(api.posted.count == 1)
     }
 
+    /// The same when the signal is lost in the sample that carries the fix:
+    /// the fix doesn't clear it, so nothing is resent through it (#950).
+    @Test func aStillPhoneWhoseFixComesWithALostSignalSendsNothingMore() async throws {
+        defer { cleanUp() }
+        let session = try await started()
+        locations.emit(LocationSample(
+            fix: LocationFix(latitude: 47.6045, longitude: -122.3300, horizontalAccuracy: 5,
+                             speed: 0.3, course: 90, timestamp: clock.now),
+            isStationary: true, diagnostic: .locationUnavailable))
+        try #require(await eventually { api.posted.count == 1 })
+        #expect(await eventually { session.reporting == .noGPS })
+
+        try await wait(10)
+        #expect(api.posted.count == 1)
+    }
+
     /// After an outage, a still phone said No connection until it moved: the
     /// first report to get through takes the kept ones with it.
     @Test func theFirstToGetThroughAfterAnOutageSendsTheKeptReports() async throws {
