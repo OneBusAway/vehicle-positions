@@ -27,11 +27,20 @@ import Testing
         #expect(RootScreen.next(phase: .ending(active), showing: .signIn, welcomeSeen: welcomeSeen) == .tracking)
     }
 
-    /// After the first sign-in, and at a launch already signed in: the app
-    /// may have been closed in the middle of the welcome.
-    @Test func aDriverWhoHasNotSeenTheWelcomeGetsItBeforeThePickers() {
-        for showing in screens {
-            #expect(RootScreen.next(phase: .idle, showing: showing, welcomeSeen: false) == .welcome, "\(showing)")
+    /// After the first sign-in, and at a launch already signed in, which
+    /// starts from Sign in: the app may have been closed in the middle of the
+    /// welcome. A welcome already up stays up.
+    @Test func aDriverWhoHasNotSeenTheWelcomeGetsItAtLaunchAndAfterSignIn() {
+        #expect(RootScreen.next(phase: .idle, showing: .signIn, welcomeSeen: false) == .welcome)
+        #expect(RootScreen.next(phase: .idle, showing: .welcome, welcomeSeen: false) == .welcome)
+    }
+
+    /// As on Android, the welcome is not decided as a trip ends: a driver who
+    /// has just updated would otherwise meet it as they pull in. It waits for
+    /// the next launch.
+    @Test func aTripThatEndsGoesToThePickersEvenBeforeTheWelcomeIsSeen() {
+        for showing: RootScreen in [.pickers, .resume, .tracking] {
+            #expect(RootScreen.next(phase: .idle, showing: showing, welcomeSeen: false) == .pickers, "\(showing)")
         }
     }
 

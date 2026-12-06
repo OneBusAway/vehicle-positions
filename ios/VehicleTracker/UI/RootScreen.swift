@@ -9,8 +9,11 @@ nonisolated enum RootScreen: Equatable {
     /// failed end puts the phase back, and its screen with it; a confirmed
     /// one goes on to the pickers.
     ///
-    /// A driver who has not seen the welcome gets it before the pickers, and
-    /// only there: a trip running or paused always shows first.
+    /// A driver who has not seen the welcome gets it before the pickers, at
+    /// launch and after Sign in, as on Android: `showing` is Sign in for both.
+    /// A trip running or paused always shows first, and one that ends goes on
+    /// to the pickers, so a driver who has just updated meets the welcome at
+    /// the next launch rather than as the trip ends.
     ///
     /// `viewerSignedOut` is the session's: a viewer's session the vehicle
     /// list ended stays on the pickers, which say why, until the driver goes
@@ -19,7 +22,7 @@ nonisolated enum RootScreen: Equatable {
                      viewerSignedOut: Bool = false) -> RootScreen {
         switch phase {
         case .signedOut: viewerSignedOut ? .pickers : .signIn
-        case .idle: welcomeSeen ? .pickers : .welcome
+        case .idle: !welcomeSeen && (showing == .signIn || showing == .welcome) ? .welcome : .pickers
         // Only the car can start a run while the welcome shows. It stays up
         // until the server answers, rather than give way to the pickers for
         // the length of the request.
