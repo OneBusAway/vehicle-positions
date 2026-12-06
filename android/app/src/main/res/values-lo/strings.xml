@@ -101,6 +101,7 @@
     <string name="language_row">ພາສາ: %1$s</string>
     <string name="language_row_phone_note">ຕັ້ງສຳລັບທັງໂທລະສັບ, ໃນການຕັ້ງຄ່າຂອງໂທລະສັບ</string>
     <string name="language_list_title">ພາສາ</string>
+    <string name="language_list_system_default">ຄ່າເລີ່ມຕົ້ນຂອງລະບົບ</string>
     <string name="language_list_cancel">ຍົກເລີກ</string>
 
     <!-- Help -->

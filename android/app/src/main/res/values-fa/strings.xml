@@ -102,6 +102,7 @@
     <string name="language_row">زبان: %1$s</string>
     <string name="language_row_phone_note">برای کل گوشی، در تنظیمات آن تعیین می‌شود</string>
     <string name="language_list_title">زبان</string>
+    <string name="language_list_system_default">پیش‌فرض سیستم</string>
     <string name="language_list_cancel">لغو</string>
 
     <!-- Help -->

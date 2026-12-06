@@ -102,6 +102,7 @@
     <string name="language_row">Sprache: %1$s</string>
     <string name="language_row_phone_note">Wird in den Einstellungen für das ganze Handy festgelegt</string>
     <string name="language_list_title">Sprache</string>
+    <string name="language_list_system_default">Standardeinstellung des Systems</string>
     <string name="language_list_cancel">Abbrechen</string>
 
     <!-- Help -->

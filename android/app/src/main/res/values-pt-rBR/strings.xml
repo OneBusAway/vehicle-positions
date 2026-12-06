@@ -104,6 +104,7 @@
     <string name="language_row">Idioma: %1$s</string>
     <string name="language_row_phone_note">Definido para todo o celular, nas configurações</string>
     <string name="language_list_title">Idioma</string>
+    <string name="language_list_system_default">Padrão do sistema</string>
     <string name="language_list_cancel">Cancelar</string>
 
     <!-- Help -->

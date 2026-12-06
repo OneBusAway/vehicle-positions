@@ -103,6 +103,7 @@
     <string name="language_row">Afaan: %1$s</string>
     <string name="language_row_phone_note">Bilbila guutuuf, qindaa\'ina isaa keessatti murteeffama</string>
     <string name="language_list_title">Afaan</string>
+    <string name="language_list_system_default">Durtii sirnaa</string>
     <string name="language_list_cancel">Haqi</string>
 
     <!-- Help -->

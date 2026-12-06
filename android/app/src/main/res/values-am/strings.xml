@@ -103,6 +103,7 @@
     <string name="language_row">ቋንቋ፦ %1$s</string>
     <string name="language_row_phone_note">ለመላው ስልኩ የሚቀየረው በስልኩ ቅንብሮች ውስጥ ነው</string>
     <string name="language_list_title">ቋንቋ</string>
+    <string name="language_list_system_default">የሥርዓት ነባሪ</string>
     <string name="language_list_cancel">ይቅር</string>
 
     <!-- Help -->

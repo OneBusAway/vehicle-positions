@@ -101,6 +101,7 @@
     <string name="language_row">Ngôn ngữ: %1$s</string>
     <string name="language_row_phone_note">Áp dụng cho cả điện thoại, đặt trong phần cài đặt của máy</string>
     <string name="language_list_title">Ngôn ngữ</string>
+    <string name="language_list_system_default">Theo chế độ mặc định của hệ thống</string>
     <string name="language_list_cancel">Hủy</string>
 
     <!-- Help -->

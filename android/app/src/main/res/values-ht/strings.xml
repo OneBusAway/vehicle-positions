@@ -105,6 +105,7 @@
     <string name="language_row">Lang: %1$s</string>
     <string name="language_row_phone_note">Pou tout telefòn nan, nan paramèt li yo</string>
     <string name="language_list_title">Lang</string>
+    <string name="language_list_system_default">Sistèm pa defo</string>
     <string name="language_list_cancel">Anile</string>
 
     <!-- Help -->

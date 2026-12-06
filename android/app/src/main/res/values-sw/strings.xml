@@ -102,6 +102,7 @@
     <string name="language_row">Lugha: %1$s</string>
     <string name="language_row_phone_note">Inawekwa kwa simu nzima, kwenye mipangilio yake</string>
     <string name="language_list_title">Lugha</string>
+    <string name="language_list_system_default">Chaguomsingi la mfumo</string>
     <string name="language_list_cancel">Ghairi</string>
 
     <!-- Help -->

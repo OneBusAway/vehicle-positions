@@ -102,6 +102,7 @@
     <string name="language_row">언어: %1$s</string>
     <string name="language_row_phone_note">휴대전화 설정에서 바꾸면 휴대전화 전체에 적용돼요</string>
     <string name="language_list_title">언어</string>
+    <string name="language_list_system_default">시스템 기본값</string>
     <string name="language_list_cancel">취소</string>
 
     <!-- Help -->

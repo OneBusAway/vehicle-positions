@@ -106,6 +106,7 @@
     <string name="language_row">Luqadda: %1$s</string>
     <string name="language_row_phone_note">Waxaa loo dejiyaa taleefanka oo dhan, dejintiisa dhexdeeda</string>
     <string name="language_list_title">Luqadda</string>
+    <string name="language_list_system_default">Sida caadiga ah ee nidaamka</string>
     <string name="language_list_cancel">Jooji</string>
 
     <!-- Help -->

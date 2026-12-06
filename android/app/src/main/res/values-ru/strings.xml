@@ -104,6 +104,7 @@
     <string name="language_row">Язык: %1$s</string>
     <string name="language_row_phone_note">Задаётся для всего телефона в его настройках</string>
     <string name="language_list_title">Язык</string>
+    <string name="language_list_system_default">Системные настройки по умолчанию</string>
     <string name="language_list_cancel">Отмена</string>
 
     <!-- Help -->

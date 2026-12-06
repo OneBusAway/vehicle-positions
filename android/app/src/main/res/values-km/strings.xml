@@ -103,6 +103,7 @@
     <string name="language_row">ភាសា៖ %1$s</string>
     <string name="language_row_phone_note">កំណត់សម្រាប់ទូរសព្ទទាំងមូល នៅក្នុងការកំណត់ទូរសព្ទ</string>
     <string name="language_list_title">ភាសា</string>
+    <string name="language_list_system_default">លំនាំ​ដើម​ប្រព័ន្ធ</string>
     <string name="language_list_cancel">បោះបង់</string>
 
     <!-- Help -->

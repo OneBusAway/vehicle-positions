@@ -105,6 +105,7 @@
     <string name="language_row">Lingua: %1$s</string>
     <string name="language_row_phone_note">Si imposta per tutto il telefono, nelle impostazioni</string>
     <string name="language_list_title">Lingua</string>
+    <string name="language_list_system_default">Predefinita di sistema</string>
     <string name="language_list_cancel">Annulla</string>
 
     <!-- Help -->

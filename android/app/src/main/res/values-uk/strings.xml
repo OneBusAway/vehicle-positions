@@ -105,6 +105,7 @@
     <string name="language_row">Мова: %1$s</string>
     <string name="language_row_phone_note">Задається для всього телефона в його налаштуваннях</string>
     <string name="language_list_title">Мова</string>
+    <string name="language_list_system_default">Налаштування системи за умовчанням</string>
     <string name="language_list_cancel">Скасувати</string>
 
     <!-- Help -->

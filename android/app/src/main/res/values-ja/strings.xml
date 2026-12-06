@@ -102,6 +102,7 @@
     <string name="language_row">言語：%1$s</string>
     <string name="language_row_phone_note">スマートフォン全体の設定で変更します</string>
     <string name="language_list_title">言語</string>
+    <string name="language_list_system_default">システムのデフォルト</string>
     <string name="language_list_cancel">キャンセル</string>
 
     <!-- Help -->
