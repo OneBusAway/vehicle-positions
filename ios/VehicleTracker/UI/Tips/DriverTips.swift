@@ -86,9 +86,10 @@ final class DriverTips {
     }
 
     /// Ends the trip and, once the server has confirmed it, tells the tips.
-    /// Tracking, Resume and the car all end a trip through here, so a first
-    /// trip ended from any of them is the end of Tracking's tip and can be
-    /// followed by First trip done.
+    /// Tracking, Resume and the car all end a trip through here, or through
+    /// `endLocally` for End on this phone, so a first trip ended from any of
+    /// them is the end of Tracking's tip and can be followed by First trip
+    /// done.
     func end(_ session: TripSession) async throws {
         try await session.end()
         // The count stays until the next trip starts.
@@ -106,10 +107,10 @@ final class DriverTips {
         tripEnded(sent: session.fixesSent, settings: session.settings)
     }
 
-    /// The server confirmed the end of a trip. Tracking's tip is for the
-    /// first trip only, so it closes for good whatever the count, even if it
-    /// is still up; First trip done follows the first trip that sent a
-    /// report.
+    /// A trip ended, confirmed by the server or on this phone. Tracking's tip
+    /// is for the first trip only, so it closes for good whatever the count,
+    /// even if it is still up; First trip done follows the first trip that
+    /// sent a report.
     func tripEnded(sent: Int, settings: AppSettings) {
         SentCountTip.close(.actionPerformed, settings: settings, tips: self)
         hidden(.sentCount)
