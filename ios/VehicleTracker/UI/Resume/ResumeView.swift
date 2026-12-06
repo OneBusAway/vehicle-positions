@@ -70,7 +70,7 @@ struct ResumeView: View {
         VStack(spacing: 12) {
             if endNotConfirmed {
                 WideButton(title: TripStatusText.tryAgain, action: end)
-                WideButton(title: TripStatusText.endOnThisPhone, style: .plain) { session.endLocally() }
+                WideButton(title: TripStatusText.endOnThisPhone, style: .plain) { DriverTips.shared.endLocally(session) }
                 Button {
                     animated { endNotConfirmed = false }
                 } label: {
