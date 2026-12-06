@@ -1,0 +1,439 @@
+// Package tracking keeps the live state of the vehicles that report: the
+// Tracker, which holds each vehicle's latest accepted report, and the
+// TripLocator, which places it on its GTFS trip and stop.
+package tracking
+
+import (
+	"sync"
+	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/model"
+)
+
+// VehicleState holds the latest known position of a vehicle.
+type VehicleState struct {
+	VehicleID string
+	// VehicleLabel is the vehicle's label as of this report, so an admin
+	// rename reaches the feed with the vehicle's next accepted report.
+	VehicleLabel string
+	TripID       string
+	RouteID      string
+	StartDate    string
+	Latitude     float64
+	Longitude    float64
+	Bearing      *float64
+	Speed        *float64
+	Accuracy     *float64
+	Timestamp    int64
+	UpdatedAt    time.Time // server time when this report was received
+	// OccupancyStatus is the occupancy_status this report carried, "" when it
+	// carried none.
+	OccupancyStatus string
+	// StopID and StopSequence are the stop of its trip that the vehicle's
+	// latest report put it at (StoppedAt) or heading to. StopID is "" when that
+	// report named no stop (TripLocator.locate says when), and for a vehicle
+	// seeded at startup until it next reports.
+	StopID       string
+	StopSequence int
+	StoppedAt    bool
+	// StartTime and FrequencyBased describe the vehicle's run of TripID in the
+	// loaded schedule (rider.TripInfo.Run): its start_time, "" for a trip run
+	// by timetable and for a vehicle seeded at startup until it next reports,
+	// and whether it is run by headway, which the feed calls UNSCHEDULED.
+	StartTime      string
+	FrequencyBased bool
+	// StartTimeDate is the service date StartTime counts from: StartDate, or
+	// when the report gave none, the date the schedule runs the trip on
+	// nearest its start. "" when StartTime is.
+	StartTimeDate string
+	// ScheduleDeviation is how far from its trip's timetable the vehicle's
+	// latest report put it, positive late (scheduleDeviation), worked out as
+	// the report was accepted so that nothing reads the trail to answer it.
+	// nil when that report did not say: no trip, a trip in frequencies.txt or
+	// whose shape was drawn through its stops, off route, not yet left its
+	// first stop or past its last, a stop with no time and no timed stop
+	// after it, no run of the trip to judge against, further from it than
+	// maxScheduleDeviation, and a vehicle seeded at startup until it next
+	// reports. Only driver reports reach the tracker, so a rider-derived
+	// vehicle never has one.
+	ScheduleDeviation *time.Duration
+	// ScheduledArrival is when the timetable has the vehicle's trip reach
+	// StopID on the run ScheduleDeviation was measured against: the stop's
+	// arrival_time, or for a stop whose times stop_times.txt left blank, the
+	// time the GTFS parser filled in between the timed stops either side. nil
+	// whenever ScheduleDeviation is.
+	ScheduledArrival *time.Time
+	// AlongShape is how far along its trip's shape the vehicle was last
+	// placed, in metres: the projection hint for its next report on that trip.
+	// It is nil until the vehicle has been placed on its current trip.
+	AlongShape *float64
+}
+
+// Tracker maintains an in-memory map of current vehicle positions.
+type Tracker struct {
+	mu       sync.RWMutex
+	vehicles map[string]*VehicleState
+	seen     map[string]struct{}
+	// removedAt is when Remove last dropped each vehicle, so UpdateAuthorized
+	// can tell a report that raced a removal from one that came after it.
+	removedAt map[string]time.Time
+	// tripStarted is when each vehicle started a trip, for those that have
+	// since their last report: that report is the trip's first, and is placed
+	// from the start of the shape. A start older than maxAge gives no hint, so
+	// a first report that comes after a long silence gets none, like any other
+	// vehicle with no recent place; cleanup drops it.
+	tripStarted map[string]time.Time
+	// locator places each accepted report on its GTFS trip; nil places none,
+	// which leaves every vehicle's stop fields unset.
+	locator *TripLocator
+	// now is the tracker's clock: time.Now unless SetClock replaced it.
+	now      func() time.Time
+	maxAge   time.Duration
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+// NewTracker creates a Tracker with the given staleness threshold.
+func NewTracker(maxAge time.Duration) *Tracker {
+	if maxAge <= 0 {
+		panic("maxAge must be positive")
+	}
+
+	t := &Tracker{
+		vehicles:    make(map[string]*VehicleState),
+		seen:        make(map[string]struct{}),
+		removedAt:   make(map[string]time.Time),
+		tripStarted: make(map[string]time.Time),
+		now:         time.Now,
+		maxAge:      maxAge,
+		done:        make(chan struct{}),
+	}
+
+	go func() {
+		ticker := time.NewTicker(maxAge)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				t.cleanup()
+			case <-t.done:
+				return
+			}
+		}
+	}()
+
+	return t
+}
+
+func (t *Tracker) Stop() {
+	t.stopOnce.Do(func() {
+		close(t.done)
+	})
+}
+
+// SetClock makes the tracker read the time from now instead of the system
+// clock, for staleness, trip starts and removals. It lets a test move time on
+// without reaching into the tracker.
+func (t *Tracker) SetClock(now func() time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.now = now
+}
+
+// SetTripLocator makes UpdateAuthorized place each vehicle on its GTFS trip
+// with l, which is where the feed's stop fields come from.
+func (t *Tracker) SetTripLocator(l *TripLocator) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.locator = l
+}
+
+// Update stores or replaces the latest position for a vehicle. It names no
+// stop: it is how the tracker is seeded at startup, and a seeded vehicle is
+// placed on its trip by its next report.
+func (t *Tracker) Update(loc *model.LocationReport) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.update(loc, tripPlace{})
+}
+
+// UpdateAuthorized is Update for a report whose authorization began at
+// authorizedAt, placing the vehicle on its trip when a locator is set. A
+// Remove since then wins and the report is not applied: the vehicle was
+// deactivated while the report was being authorized and saved, and publishing
+// it would put the vehicle back in the feed until it went stale. A vehicle
+// removed before authorizedAt and reactivated since is updated as usual. A
+// report older than the vehicle's current one is dropped, since it would move
+// the vehicle back. It reports false only when a Remove won.
+func (t *Tracker) UpdateAuthorized(loc *model.LocationReport, authorizedAt time.Time) bool {
+	place := t.place(loc)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if removed, ok := t.removedAt[loc.VehicleID]; ok && !removed.Before(authorizedAt) {
+		return false
+	}
+	// An older report that finishes after a newer one lost the race: storing
+	// it would move the vehicle back. The startup seed also keeps the latest
+	// report by its own timestamp.
+	if prev, ok := t.vehicles[loc.VehicleID]; ok && loc.Timestamp < prev.Timestamp {
+		return true
+	}
+	t.update(loc, place)
+	return true
+}
+
+// place is where loc puts its vehicle on its trip. Only the hint is read under
+// the lock: the projection is a pass over every segment of the shape, and the
+// feed reads the tracker on every request.
+func (t *Tracker) place(loc *model.LocationReport) tripPlace {
+	t.mu.RLock()
+	locator := t.locator
+	hint := t.hint(loc)
+	t.mu.RUnlock()
+	if locator == nil {
+		return tripPlace{}
+	}
+	return locator.locate(loc, hint)
+}
+
+// MarkTripStarted records that vehicleID has just started a trip, so its next
+// report, the trip's first, is placed from the start of the trip's shape.
+// Ending a trip removes the vehicle, so that report would otherwise find no
+// place to start from however short the layover, and on a loop or an
+// out-and-back the nearest pass at the terminal is the one that ends there.
+func (t *Tracker) MarkTripStarted(vehicleID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.tripStarted[vehicleID] = t.now()
+}
+
+// hint is where to project loc from, with t.mu held: the vehicle's last place
+// on this same trip instance, or 0, the start of the shape, when the vehicle
+// has just started a trip, or has moved on to a new trip or to the same trip
+// on another service date. It is nil, no hint, when the vehicle has no recent
+// place: a vehicle seeded at startup or back from going stale may be anywhere
+// along its trip, and assuming the start would put one on the return leg of
+// an out-and-back on the outbound pass beside it.
+func (t *Tracker) hint(loc *model.LocationReport) *float64 {
+	// Checked here as well as by cleanup, which runs only once every maxAge.
+	if at, ok := t.tripStarted[loc.VehicleID]; ok && at.After(t.now().Add(-t.maxAge)) {
+		start := 0.0
+		return &start
+	}
+	prev, ok := t.vehicles[loc.VehicleID]
+	if !ok || !prev.UpdatedAt.After(t.now().Add(-t.maxAge)) {
+		return nil
+	}
+	if prev.TripID != loc.TripID || prev.StartDate != loc.StartDate {
+		start := 0.0
+		return &start
+	}
+	return prev.AlongShape
+}
+
+// copyOf is a pointer to a copy of what p points to, and nil for nil. What
+// comes into the tracker and what goes out of it shares no memory with what
+// the tracker holds.
+func copyOf[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// update is Update with t.mu already held, recording place as the vehicle's
+// place on its trip.
+func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
+	t.seen[loc.VehicleID] = struct{}{}
+	delete(t.tripStarted, loc.VehicleID)
+
+	bearing, speed, accuracy := copyOf(loc.Bearing), copyOf(loc.Speed), copyOf(loc.Accuracy)
+
+	var occupancy string
+	if loc.OccupancyStatus != nil {
+		occupancy = *loc.OccupancyStatus
+	}
+
+	var startTime, startTimeDate string
+	var frequencyBased bool
+	if t.locator != nil {
+		startTime, startTimeDate, frequencyBased = t.locator.run(loc)
+	}
+
+	// A report seeded at startup was received before the restart, and the
+	// vehicle stays in the feed a staleness threshold from then, not from now.
+	received := t.now()
+	if !loc.ReceivedAt.IsZero() && loc.ReceivedAt.Before(received) {
+		received = loc.ReceivedAt
+	}
+
+	t.vehicles[loc.VehicleID] = &VehicleState{
+		VehicleID:    loc.VehicleID,
+		VehicleLabel: loc.VehicleLabel,
+		TripID:       loc.TripID,
+		RouteID:      loc.RouteID,
+		StartDate:    loc.StartDate,
+		Latitude:     loc.Latitude,
+		Longitude:    loc.Longitude,
+		Bearing:      bearing,
+		Speed:        speed,
+		Accuracy:     accuracy,
+		Timestamp:    loc.Timestamp,
+		UpdatedAt:    received,
+		StopID:       place.stopID,
+		StopSequence: place.stopSequence,
+		StoppedAt:    place.stoppedAt,
+		// Looked up here rather than carried in place: a vehicle seeded at
+		// startup is not placed, but the feed still has to name its trip
+		// right.
+		StartTime:         startTime,
+		FrequencyBased:    frequencyBased,
+		StartTimeDate:     startTimeDate,
+		ScheduleDeviation: place.deviation,
+		ScheduledArrival:  place.scheduledArrival,
+		AlongShape:        place.alongShape,
+		// Not carried over from the vehicle's previous report: a driver app
+		// is to send it with every report while the driver has one set, so a
+		// report without it means the driver has cleared it.
+		OccupancyStatus: occupancy,
+	}
+}
+
+// Remove drops a vehicle's latest position, so it leaves the feed now rather
+// than when it goes stale. Used when the vehicle's trip ends and when an admin
+// deactivates the vehicle.
+func (t *Tracker) Remove(vehicleID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.vehicles, vehicleID)
+	t.removedAt[vehicleID] = t.now()
+}
+
+// ActiveVehicles returns vehicles that have reported within the staleness threshold.
+func (t *Tracker) ActiveVehicles() []*VehicleState {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	cutoff := t.now().Add(-t.maxAge)
+	var active []*VehicleState
+	for _, v := range t.vehicles {
+		if v.UpdatedAt.After(cutoff) {
+			copy := *v
+			copy.Bearing = copyOf(v.Bearing)
+			copy.Speed = copyOf(v.Speed)
+			copy.Accuracy = copyOf(v.Accuracy)
+			copy.ScheduleDeviation = copyOf(v.ScheduleDeviation)
+			copy.ScheduledArrival = copyOf(v.ScheduledArrival)
+			copy.AlongShape = copyOf(v.AlongShape)
+			active = append(active, &copy)
+		}
+	}
+	return active
+}
+
+// VehicleOnTrip returns the freshest vehicle reporting tripID within the
+// staleness threshold, if any. It is how the rider engine learns that the
+// agency's own driver half already speaks for a trip.
+func (t *Tracker) VehicleOnTrip(tripID string) (VehicleState, bool) {
+	if tripID == "" {
+		return VehicleState{}, false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	cutoff := t.now().Add(-t.maxAge)
+	var found *VehicleState
+	for _, v := range t.vehicles {
+		if v.TripID != tripID || !v.UpdatedAt.After(cutoff) {
+			continue
+		}
+		if found == nil || v.Timestamp > found.Timestamp {
+			found = v
+		}
+	}
+	if found == nil {
+		return VehicleState{}, false
+	}
+	// Update replaces the whole entry rather than mutating it, so the copy's
+	// pointer fields stay valid.
+	return *found, true
+}
+
+// OnlyVehicleOnTrip is VehicleOnTrip when exactly one vehicle reports tripID
+// within the staleness threshold. On a route run from frequencies.txt several
+// vehicles run one trip_id at once, and nothing says which of them a rider is
+// on, so with two or more it reports false.
+func (t *Tracker) OnlyVehicleOnTrip(tripID string) (VehicleState, bool) {
+	if tripID == "" {
+		return VehicleState{}, false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	cutoff := t.now().Add(-t.maxAge)
+	var found *VehicleState
+	for _, v := range t.vehicles {
+		if v.TripID != tripID || !v.UpdatedAt.After(cutoff) {
+			continue
+		}
+		if found != nil {
+			return VehicleState{}, false
+		}
+		found = v
+	}
+	if found == nil {
+		return VehicleState{}, false
+	}
+	return *found, true
+}
+
+// TrackerStatus holds aggregate statistics about tracked vehicles.
+type TrackerStatus struct {
+	ActiveVehicles       int
+	TotalVehiclesTracked int
+	LastUpdate           *time.Time
+}
+
+// Status returns aggregate statistics with a single lock acquisition.
+func (t *Tracker) Status() TrackerStatus {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	cutoff := t.now().Add(-t.maxAge)
+	var s TrackerStatus
+	s.TotalVehiclesTracked = len(t.seen)
+	var latest time.Time
+	for _, v := range t.vehicles {
+		if v.UpdatedAt.After(cutoff) {
+			s.ActiveVehicles++
+		}
+		if v.UpdatedAt.After(latest) {
+			latest = v.UpdatedAt
+		}
+	}
+	if !latest.IsZero() {
+		s.LastUpdate = &latest
+	}
+	return s
+}
+
+// cleanup removes old entries from the tracker to prevent unbounded memory growth.
+func (t *Tracker) cleanup() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	cutoff := t.now().Add(-t.maxAge)
+	for id, v := range t.vehicles {
+		if v.UpdatedAt.Before(cutoff) {
+			delete(t.vehicles, id)
+		}
+	}
+	// No report takes the staleness window to authorize and save, so an older
+	// removal can no longer race one.
+	for id, at := range t.removedAt {
+		if at.Before(cutoff) {
+			delete(t.removedAt, id)
+		}
+	}
+	for id, at := range t.tripStarted {
+		if at.Before(cutoff) {
+			delete(t.tripStarted, id)
+		}
+	}
+}

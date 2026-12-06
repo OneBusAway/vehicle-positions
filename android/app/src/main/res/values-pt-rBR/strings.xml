@@ -484,6 +484,7 @@
     <string name="tracking_adherence_no_schedule_riders">Passageiros ainda veem você</string>
     <string name="tracking_adherence_no_schedule_detail">Esta partida não tem horários</string>
     <string name="tracking_map_recenter">Recentralizar</string>
+    <string name="tracking_map_description">Mapa</string>
     <string name="tracking_map_downloading">Baixando mapa, %1$d%%</string>
     <string name="tracking_map_no_space">Sem espaço para o mapa</string>
     <string name="tracking_map_retrying">Mapa ainda não baixado, o app vai tentar novamente</string>

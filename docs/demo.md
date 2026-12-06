@@ -75,7 +75,7 @@ out of central Nairobi and back:
 | Route | Id | Runs along | Outer terminal | Length |
 |---|---|---|---|---|
 | 1 | `R1` | Kenyatta Avenue, Valley Road, Ngong Road | Dagoretti Corner | 7.6 km |
-| 2 | `R2` | Haile Selassie Avenue, Landhies Road, Jogoo Road | Donholm | 7.6 km |
+| 2 | `R2` | Moi Avenue, Landhies Road, Jogoo Road | Donholm | 7.6 km |
 | 3 | `R3` | Murang'a Road, Thika Road | Roysambu | 10.6 km |
 
 A trip leaves each end of each route every 15 minutes, around the clock, every
@@ -109,7 +109,7 @@ the server accepts. Each vehicle takes a route in turn and then:
   road;
 - when the schedule has nothing running, drives the next trip to leave from its
   first stop straight away, at the timetable's pace. The test feed
-  `rider/testdata/fixture.zip` is like this at most hours: its trips are at
+  `internal/rider/testdata/fixture.zip` is like this at most hours: its trips are at
   08:00 and 25:00. A route with no service today is searched up to six days
   ahead for a trip;
 - takes a different trip from the other vehicles where it can. A route with
@@ -118,7 +118,10 @@ the server accepts. Each vehicle takes a route in turn and then:
 
 A vehicle that cannot go on, because its route has no trip to drive or the
 server refuses to start one, logs why and stops. The simulator then exits `1`
-when the run ends.
+when the run ends. A start that fails for a reason that may pass, because the
+server could not be reached or answered `429` or a `5xx`, is not a refusal: the
+vehicle waits a second and tries again, and doubles the wait up to 30 seconds
+while the failures go on. One still waiting when the run ends counts as stopped.
 
 ## How it is put together
 

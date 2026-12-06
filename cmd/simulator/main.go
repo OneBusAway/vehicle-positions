@@ -42,8 +42,9 @@ type stats struct {
 	totalMS   atomic.Int64
 }
 
-// perDriverReportInterval mirrors rateInterval in ratelimit.go: the server
-// allows one location report per driver per this long, keyed on the JWT sub.
+// perDriverReportInterval mirrors rateInterval in internal/auth/ratelimit.go:
+// the server allows one location report per driver per this long, keyed on the
+// JWT sub.
 const perDriverReportInterval = 5 * time.Second
 
 // provisionStagger spaces the driver logins out and provisionBackoff is how
@@ -150,11 +151,13 @@ func main() {
 	}
 
 	bootstrap := &http.Client{Timeout: 10 * time.Second, CheckRedirect: sameOriginOnly(*baseURL)}
-	admin, err := login(ctx, bootstrap, *baseURL, *email, *password)
+	tokens, err := login(ctx, bootstrap, *baseURL, *email, *password)
 	if err != nil {
 		log.Fatalf("login failed: %v", err)
 	}
-	adminToken := admin.AccessToken
+	// The admin's sign-in is a session like each driver's, so provisioning a
+	// run of many vehicles can take longer than ACCESS_TOKEN_TTL.
+	admin := newSession("admin", *baseURL, bootstrap, tokens, wallClock)
 
 	runID, err := randomSecret()
 	if err != nil {
@@ -162,6 +165,10 @@ func main() {
 	}
 	runID = runID[:8]
 
+	adminToken, err := admin.accessToken(ctx)
+	if err != nil {
+		log.Fatalf("the admin's session: %v", err)
+	}
 	scheduleRoutes, err := fetchRouteIDs(ctx, bootstrap, *baseURL, adminToken)
 	if err != nil {
 		log.Fatalf("listing GTFS routes: %v", err)
@@ -171,7 +178,7 @@ func main() {
 	}
 
 	log.Printf("provisioning %d driver accounts", *numVehicles)
-	sessions, err := provisionDrivers(ctx, bootstrap, *baseURL, adminToken, runID, *numVehicles)
+	sessions, err := provisionDrivers(ctx, bootstrap, *baseURL, admin, runID, *numVehicles)
 	if err != nil {
 		log.Fatalf("provisioning drivers: %v", err)
 	}
@@ -233,7 +240,7 @@ func main() {
 }
 
 // bearerTransport attaches the session token to every simulator request.
-// Reports go to POST /api/v1/locations, which sits behind requireAuth, so an
+// Reports go to POST /api/v1/locations, which sits behind auth.RequireAuth, so an
 // unauthenticated run fails with 401 on every single report.
 type bearerTransport struct {
 	token string
@@ -265,12 +272,14 @@ func (t sessionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return bearerTransport{token: token, base: t.base}.RoundTrip(req)
 }
 
-// session is one driver's sign-in. Like the driver apps, it refreshes the
-// access token refreshMargin before the token expires, so the vehicle keeps
-// reporting for as long as the run lasts.
+// session is one sign-in: a vehicle's driver, or the admin while the run is
+// provisioned. Like the driver apps, it refreshes the access token
+// refreshMargin before the token expires, so a vehicle keeps reporting for as
+// long as the run lasts and provisioning can take as long as it needs.
 type session struct {
-	vehicleID string
-	baseURL   string
+	// name says whose session a log line is about: the vehicle's id, or "admin".
+	name    string
+	baseURL string
 	// client sends the refresh. It must not be a client whose transport is
 	// this session's sessionTransport, or the refresh would wait on itself.
 	client *http.Client
@@ -288,8 +297,16 @@ type session struct {
 	refused error
 }
 
-func newSession(vehicleID, baseURL string, client *http.Client, tokens tokenResponse, now func() time.Time) *session {
-	s := &session{vehicleID: vehicleID, baseURL: baseURL, client: client, now: now}
+// wallClock is time.Now without its monotonic reading. Go compares two times
+// by their monotonic readings, and that clock stops while the host (or Docker's
+// VM) sleeps, but the server expires a token by the wall clock. Counted on the
+// monotonic clock, a token still looks fresh after a sleep longer than
+// ACCESS_TOKEN_TTL, so the session never refreshes it and every vehicle stops
+// on 401s.
+func wallClock() time.Time { return time.Now().Round(0) }
+
+func newSession(name, baseURL string, client *http.Client, tokens tokenResponse, now func() time.Time) *session {
+	s := &session{name: name, baseURL: baseURL, client: client, now: now}
 	s.store(tokens, now())
 	return s
 }
@@ -325,11 +342,11 @@ func (s *session) accessToken(ctx context.Context) (string, error) {
 	}
 	var status *statusError
 	if errors.As(err, &status) && status.code == http.StatusUnauthorized {
-		s.refused = fmt.Errorf("the driver is signed out: %w", err)
+		s.refused = fmt.Errorf("signed out: %w", err)
 		return "", s.refused
 	}
 	if now.Before(s.expiresAt) {
-		log.Printf("%s: refreshing the access token failed, will try again on the next request: %v", s.vehicleID, err)
+		log.Printf("%s: refreshing the access token failed, will try again on the next request: %v", s.name, err)
 		return s.access, nil
 	}
 	return "", fmt.Errorf("refreshing the expired access token: %w", err)
@@ -361,9 +378,15 @@ func simVehicleID(runID string, i int) string {
 //
 // runID keeps the accounts of concurrent or repeated runs from colliding.
 //
+// admin is the simulator's own sign-in. Its token is asked for again for each
+// vehicle, not once for the run: creating the accounts of a big run takes
+// longer than one access token lasts. Once a vehicle rather than once a
+// request, because a token shorter than refreshMargin is refreshed every time
+// it is asked for, and the server limits how often one address may refresh.
+//
 // It returns each driver's session, in vehicle order. The sessions refresh
 // through client, so it must not carry a driver's token itself.
-func provisionDrivers(ctx context.Context, client *http.Client, baseURL, adminToken, runID string, n int) ([]*session, error) {
+func provisionDrivers(ctx context.Context, client *http.Client, baseURL string, admin *session, runID string, n int) ([]*session, error) {
 	sessions := make([]*session, 0, n)
 	for i := 0; i < n; i++ {
 		vehicleID := simVehicleID(runID, i)
@@ -371,6 +394,10 @@ func provisionDrivers(ctx context.Context, client *http.Client, baseURL, adminTo
 		password, err := randomSecret()
 		if err != nil {
 			return nil, err
+		}
+		adminToken, err := admin.accessToken(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("the admin's session: %w", err)
 		}
 		if err := postJSON(ctx, client, baseURL+"/api/v1/admin/vehicles", adminToken,
 			map[string]string{"id": vehicleID, "label": fmt.Sprintf("Simulated Vehicle %03d", i+1)}, nil); err != nil {
@@ -388,7 +415,7 @@ func provisionDrivers(ctx context.Context, client *http.Client, baseURL, adminTo
 		if err != nil {
 			return nil, fmt.Errorf("driver %d: %w", i+1, err)
 		}
-		sessions = append(sessions, newSession(vehicleID, baseURL, client, tokens, time.Now))
+		sessions = append(sessions, newSession(vehicleID, baseURL, client, tokens, wallClock))
 		if i < n-1 && !sleepCtx(ctx, provisionStagger) {
 			return nil, ctx.Err()
 		}
@@ -436,7 +463,7 @@ func postJSON(ctx context.Context, client *http.Client, url, token string, body,
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-		return fmt.Errorf("POST %s returned %d: %s", req.URL.Path, resp.StatusCode, bytes.TrimSpace(msg))
+		return &statusError{method: http.MethodPost, path: req.URL.Path, code: resp.StatusCode, body: bytes.TrimSpace(msg)}
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
@@ -543,15 +570,17 @@ type tokenResponse struct {
 	ExpiresIn    int    `json:"expires_in"`
 }
 
-// statusError is an answer other than 200 from the login or refresh endpoint.
+// statusError is an answer from the server with a status other than the one a
+// request succeeds with.
 type statusError struct {
-	path string
-	code int
-	body []byte
+	method string
+	path   string
+	code   int
+	body   []byte
 }
 
 func (e *statusError) Error() string {
-	return fmt.Sprintf("POST %s returned %d: %s", e.path, e.code, e.body)
+	return fmt.Sprintf("%s %s returned %d: %s", e.method, e.path, e.code, e.body)
 }
 
 // postForTokens POSTs body to the login or the refresh endpoint and returns
@@ -578,7 +607,7 @@ func postForTokens(ctx context.Context, client *http.Client, endpoint string, bo
 
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return tokenResponse{}, &statusError{path: req.URL.Path, code: resp.StatusCode, body: bytes.TrimSpace(msg)}
+		return tokenResponse{}, &statusError{method: http.MethodPost, path: req.URL.Path, code: resp.StatusCode, body: bytes.TrimSpace(msg)}
 	}
 
 	var out tokenResponse

@@ -57,6 +57,25 @@ class NotificationTextTest {
         assertNull(noSchedule.nextStop)
     }
 
+    /** Its time would be the pattern's, not this run's. */
+    @Test fun `a run frequencies txt runs says no schedule, and names no next stop`() {
+        val frequent = t1.copy(fromFrequencies = true)
+        val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6000, -122.3300, at(12, 0)), previous = null)
+
+        val text = notificationText(TrackingState(active = true, geometry = frequent, adherence = adherence), trip, waiting = null)
+
+        assertEquals(NotificationText("7", NotificationStatus.NoSchedule, null, null, TrackingProblem.NONE, waiting = null), text)
+    }
+
+    @Test fun `off route on a run frequencies txt runs names no next stop either`() {
+        val frequent = t1.copy(fromFrequencies = true)
+        val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6045, -122.3200, at(12, 5)), previous = null)
+
+        val text = notificationText(TrackingState(active = true, geometry = frequent, adherence = adherence), trip, waiting = null)
+
+        assertEquals(NotificationText("7", NotificationStatus.OffRoute, null, null, TrackingProblem.NONE, waiting = null), text)
+    }
+
     @Test fun `a problem takes the reporting line's place`() {
         for (problem in TrackingProblem.entries) {
             assertEquals(problem, notificationText(atStop1(0, problem), trip, waiting = null).problem)

@@ -28,7 +28,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 const (
@@ -588,7 +588,7 @@ func usagef(format string, a ...any) error { return usageError{fmt.Sprintf(forma
 
 func main() {
 	baseURL := flag.String("url", "http://localhost:8080", "Server base URL")
-	gtfsSource := flag.String("gtfs", "rider/testdata/fixture.zip", "GTFS static zip path or URL")
+	gtfsSource := flag.String("gtfs", "internal/rider/testdata/fixture.zip", "GTFS static zip path or URL")
 	random := flag.Int("random", 0, "Number of extra trips to pick at random from the ones running that day")
 	startDate := flag.String("start-date", "", "Service date as YYYYMMDD (default: today in the feed's timezone)")
 	interval := flag.Duration("interval", 5*time.Second, "Time between simulated GPS fixes")

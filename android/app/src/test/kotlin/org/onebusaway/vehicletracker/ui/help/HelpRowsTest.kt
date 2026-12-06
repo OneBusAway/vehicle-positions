@@ -41,14 +41,22 @@ class HelpRowsTest {
         judged(47.6045, -122.3200, 300),
         statusCardModel(TrackingState(active = true, geometry = t1), vehicleId = "4317"),
         statusCardModel(TrackingState(active = true, geometry = null), vehicleId = "4317"),
+        frequentRun(),
     )
+
+    /** On a run frequencies.txt runs, four hours after its pattern. */
+    private fun frequentRun(): StatusCardModel {
+        val frequent = t1.copy(fromFrequencies = true)
+        val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6000, -122.3300, at(12, 0)), null)
+        return statusCardModel(TrackingState(active = true, geometry = frequent, adherence = adherence), vehicleId = "4317")
+    }
 
     @Test fun `the samples are one of every kind of answer the card has`() {
         val kinds = everyCardAnswer.map { model ->
             if (model is StatusCardModel.Adherence) "Adherence ${model.status}" else model::class.java.simpleName
         }
         assertEquals(
-            listOf("Adherence ON_TIME", "Adherence LATE", "Adherence EARLY", "OffSchedule", "OffRoute", "WaitingForGps", "NoSchedule"),
+            listOf("Adherence ON_TIME", "Adherence LATE", "Adherence EARLY", "OffSchedule", "OffRoute", "WaitingForGps", "NoSchedule", "Unscheduled"),
             kinds,
         )
         // A new kind of answer fails here until it has a sample above, and so a row below.
@@ -56,10 +64,12 @@ class HelpRowsTest {
         assertEquals(permitted.map { it.simpleName }.toSet(), everyCardAnswer.map { it::class.java.simpleName }.toSet())
     }
 
-    @Test fun `every answer the card gives has a row of its own, and every other row is the waiting line's`() {
+    @Test fun `every answer the card gives has a row, and every other row is the waiting line's`() {
         val rows = everyCardAnswer.map(::cardStatusHelp)
 
-        assertEquals(CardStatusHelp.entries - WaitingOutlook.entries.map(::waitingHelp).toSet(), rows)
+        assertEquals(CardStatusHelp.entries - WaitingOutlook.entries.map(::waitingHelp).toSet(), rows.distinct())
+        // A run with no stops on the phone and one frequencies.txt runs: the card words both No schedule, so one row.
+        assertEquals(listOf(CardStatusHelp.NO_SCHEDULE), rows.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.toList())
     }
 
     @Test fun `every outlook of the waiting line has a row of its own, worded as the card words it`() {

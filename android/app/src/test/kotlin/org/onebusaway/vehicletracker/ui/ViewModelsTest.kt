@@ -25,7 +25,11 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ConnectionSpec
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.TlsVersion
 import okhttp3.internal.platform.Platform
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -35,7 +39,9 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -390,7 +396,30 @@ class ViewModelsTest {
     }
 
     @Test fun `a cleartext refusal maps to its own error, not to no network`() {
-        assertEquals(ApiError.CleartextBlocked, mapLoginError(UnknownServiceException("CLEARTEXT communication to 192.0.2.1 not permitted by network security policy")))
+        assertEquals(ApiError.CleartextBlocked, mapLoginError(UnknownServiceException("CLEARTEXT communication to 192.0.2.1 not permitted by network security policy"), "http://192.0.2.1:8080/"))
+    }
+
+    // On an https address the same exception can only mean the phone offers none of the TLS versions or ciphers the
+    // client allows, which typing http wouldn't fix. OkHttp finds that before any handshake: thrown here by OkHttp
+    // itself, with a TLS version this JVM no longer offers, against a server that serves no TLS at all.
+    @Test fun `a service refusal on an https address does not ask for https`() {
+        val server = MockWebServer().apply { start() }
+        try {
+            val noCommonVersion = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS).tlsVersions(TlsVersion.SSL_3_0).build()
+            val client = OkHttpClient.Builder().connectionSpecs(listOf(noCommonVersion)).build()
+            // An address with one route: localhost's IPv6 one, where nothing listens, would be the error reported.
+            val address = server.url("/").newBuilder().scheme("https").host("127.0.0.1").build()
+            val refusal = assertThrows(UnknownServiceException::class.java) {
+                client.newCall(Request.Builder().url(address).build()).execute()
+            }
+
+            val error = mapLoginError(refusal, address.toString())
+
+            assertNotEquals(ApiError.CleartextBlocked, error)
+            assertNotEquals("not no network either: something answered", ApiError.Other("network"), error)
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test fun `the network policy's refusal says https is required`() = runTest(dispatcher) {
@@ -434,6 +463,10 @@ class ViewModelsTest {
             "driver@agency.org" to null,
             "driver:pw@agency.org" to null,
             ":pw@agency.org" to null,
+            "https://tracker.example.org@evil.example" to null,
+            "https://driver:pw@agency.org" to null,
+            "https://:pw@agency.org" to null,
+            "http://driver@localhost:8080" to null,
             "ftp://x" to null,
             "://" to null,
             "https://" to null,
@@ -1437,6 +1470,15 @@ class ViewModelsTest {
         return state as RoutesUiState.Loaded
     }
 
+    @Test fun `a route with only a long name keeps it with its badge, for TalkBack`() = runTest(dispatcher) {
+        val longOnly = MockResponse().setBody(
+            """{"routes":[{"id":"R40","short_name":"","long_name":"Kencom - Kikuyu","color":"","text_color":"","type":3}]}""",
+        )
+        withRoutesViewModel(response = longOnly) { vm ->
+            assertEquals(listOf("Kencom - Kikuyu"), loadedRoutes(vm).visible.map { it.badge.spoken })
+        }
+    }
+
     @Test fun `route search is a prefix on the number and a substring on the name`() = runTest(dispatcher) {
         withRoutesViewModel { vm ->
             vm.onQueryChange("5")
@@ -1552,10 +1594,13 @@ class ViewModelsTest {
      * Builds a [RunsViewModel] over a `MockWebServer` answering the trips call with [tripsBody],
      * every geometry fetch with [geometry], each start with the next of [startResponses], and
      * every end with [endResponse], loads route R1 at wall-clock time [now] (or on [wallClock], for a test that moves
-     * the time on), and runs [block] against it.
+     * the time on), and runs [block] against it. With [holdRuns], each trips call waits for it, and [block] runs while
+     * the first is still loading.
      */
     private fun withRunsViewModel(
         tripsBody: String = twoRunsJson,
+        tripsReply: () -> MockResponse = { MockResponse().setBody(tripsBody) },
+        holdRuns: CountDownLatch? = null,
         now: String = "2026-09-22T08:05:00-07:00",
         geometry: () -> MockResponse = { MockResponse().setBody(t1GeometryJson) },
         startResponses: List<MockResponse> = emptyList(),
@@ -1575,7 +1620,10 @@ class ViewModelsTest {
                 request.path == "/api/v1/trips/start" -> starts.poll() ?: MockResponse().setResponseCode(500)
                 request.path == "/api/v1/trips/end" -> endResponse()
                 request.path.orEmpty().startsWith("/api/v1/gtfs/trips/") -> geometry()
-                else -> MockResponse().setBody(tripsBody)
+                else -> {
+                    holdRuns?.await(5, TimeUnit.SECONDS)
+                    tripsReply()
+                }
             }
         }
         try {
@@ -1591,7 +1639,7 @@ class ViewModelsTest {
             val vm = RunsViewModel(
                 args, CatalogRepository(provider), tripRepository, geometryStore, serviceController, authOver(sessionStore), clock,
             )
-            awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
+            if (holdRuns == null) awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
             block(vm, server, serviceController, tripState)
         } finally {
             server.shutdown()
@@ -1621,7 +1669,7 @@ class ViewModelsTest {
 
     @Test fun `the board writes run times in the language the screen sets`() = runTest(dispatcher) {
         withRunsViewModel { vm, _, _, _ ->
-            fun t4() = loadedRuns(vm).boards.flatMap { it.runs }.single { it.id == "T4" }.time
+            fun t4() = requireNotNull(loadedRuns(vm).boards.flatMap { it.runs }.single { it.id == "T4" }.time)
 
             // A change of language rebuilds the screen but keeps this ViewModel and the runs it loaded.
             vm.showIn(Locale.GERMAN)
@@ -1717,6 +1765,12 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun `a route with only a long name is named by it on the run step`() = runTest(dispatcher) {
+        withRunsViewModel(extraArgs = mapOf("routeName" to "", "routeLongName" to "Kencom - Kikuyu")) { vm, _, _, _ ->
+            assertEquals("Kencom - Kikuyu", vm.route.spoken)
+        }
+    }
+
     @Test fun `starting an after-midnight run saves the catalog's service date`() = runTest(dispatcher) {
         // The fixture's 25:00 case: a run that departs at 01:00 still belongs to the service
         // date before it, so the device's calendar date would put the trip a day late.
@@ -1755,6 +1809,49 @@ class ViewModelsTest {
             // The whole point of the picker: real ids from the schedule, not typed ones.
             assertEquals("R1", body["route_id"]!!.jsonPrimitive.content)
             assertEquals("T1", body["gtfs_trip_id"]!!.jsonPrimitive.content)
+        }
+    }
+
+    // The checklist, back after Android closed the app while one of its settings pages was open, can say the run is
+    // ready before the step has loaded its runs again.
+    @Test fun `a run confirmed while the runs load starts once they have`() = runTest(dispatcher) {
+        val runs = CountDownLatch(1)
+        withRunsViewModel(startResponses = listOf(t1Started), holdRuns = runs) { vm, _, serviceController, _ ->
+            assertEquals(RunsUiState.Loading, vm.uiState.value)
+            vm.onStartRun("T1")
+
+            runs.countDown()
+            awaitCondition(description = "trip started") { tripStarted(vm) }
+            assertEquals(1, serviceController.startCount)
+        }
+    }
+
+    @Test fun `a run confirmed while the runs load is not started if the list no longer has it`() = runTest(dispatcher) {
+        val runs = CountDownLatch(1)
+        withRunsViewModel(startResponses = listOf(t1Started), holdRuns = runs) { vm, server, serviceController, _ ->
+            vm.onStartRun("T9")
+
+            runs.countDown()
+            awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
+            assertNull(loadedRuns(vm).startingRunId)
+            assertEquals("the trips call only", 1, server.requestCount)
+            assertEquals(0, serviceController.startCount)
+        }
+    }
+
+    @Test fun `a run confirmed while the runs load is not started if they fail to load, nor once they do`() = runTest(dispatcher) {
+        val runs = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val reply = { if (calls.getAndIncrement() == 0) MockResponse().setResponseCode(500) else MockResponse().setBody(twoRunsJson) }
+        withRunsViewModel(tripsReply = reply, startResponses = listOf(t1Started), holdRuns = runs) { vm, server, serviceController, _ ->
+            vm.onStartRun("T1")
+
+            runs.countDown()
+            awaitCondition(description = "the load failed") { vm.uiState.value == RunsUiState.Error }
+            vm.retry()
+            awaitCondition(description = "runs loaded on the retry") { vm.uiState.value is RunsUiState.Loaded }
+            assertEquals("the two trips calls only", 2, server.requestCount)
+            assertEquals(0, serviceController.startCount)
         }
     }
 
@@ -2625,6 +2722,15 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun aRunFromFrequenciesTxtHasNoStartTime() = runTest(dispatcher) {
+        // Its first stop's time is the pattern's, not when this run started.
+        withResumeShiftViewModel(geometry = TripFixtures.t1.copy(headsign = "North", fromFrequencies = true)) { f ->
+            val card = f.vm.uiState.value.card
+            assertEquals("North", card?.headsign)
+            assertNull(card?.runStartsAt)
+        }
+    }
+
     @Test fun aTripWithNoScheduleOnThePhoneIsNamedByItsRouteId() = runTest(dispatcher) {
         withResumeShiftViewModel(geometry = null) { f ->
             val card = f.vm.uiState.value.card
@@ -2637,7 +2743,7 @@ class ViewModelsTest {
 
     @Test fun resume_startsTheServiceAndMakesNoServerCall() = runTest(dispatcher) {
         withResumeShiftViewModel { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals("an older build's trip is on the saved server", ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
@@ -2651,10 +2757,40 @@ class ViewModelsTest {
         }
     }
 
+    // Taken away while the app was closed: started without it, the service sent nothing while Tracking said Reporting.
+    @Test fun `resuming without location asks for it before the reports start`() = runTest(dispatcher) {
+        withResumeShiftViewModel { f ->
+            f.vm.onResumeShift(locationAllowed = false)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.NEEDS_LOCATION, f.vm.uiState.value.outcome)
+            assertEquals("no reports without location", 0, f.serviceController.startCount)
+
+            // The screen puts up the checklist, which resumes the trip once location is allowed.
+            f.vm.onNavigated()
+            f.vm.onResumeShift(locationAllowed = true)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
+            assertEquals(1, f.serviceController.startCount)
+        }
+    }
+
+    @Test fun `resuming without location on another server asks for the server first`() = runTest(dispatcher) {
+        // Sign in reports nothing, so it needs no location; Resume asks for it once back on the trip's server.
+        withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/")) { f ->
+            f.vm.onResumeShift(locationAllowed = false)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.SIGN_IN_FIRST, f.vm.uiState.value.outcome)
+            assertEquals(0, f.serviceController.startCount)
+        }
+    }
+
     @Test fun `resuming a trip restored from backup asks for its server first`() = runTest(dispatcher) {
         // The backup kept the trip and its server, but not the session: reports would have nowhere to go.
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/")) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals(ResumeOutcome.SIGN_IN_FIRST, f.vm.uiState.value.outcome)
@@ -2664,13 +2800,13 @@ class ViewModelsTest {
 
     @Test fun `a second Resume before the screen has gone on to Sign in does not open it twice`() = runTest(dispatcher) {
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/")) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
             require(f.vm.uiState.value.outcome == ResumeOutcome.SIGN_IN_FIRST)
 
             // The second tap of a double tap, in the frame before the screen goes on. The screen goes on to Sign in
             // before that tap's read of the session comes back.
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             f.vm.onNavigated()
             dispatcher.scheduler.advanceUntilIdle()
 
@@ -2683,7 +2819,7 @@ class ViewModelsTest {
         // Saved without the slash, as a build before #188 saved a typed address.
         val sessions = FakeSessionStore().apply { state.value = Session("https://trip.example.org", jwtFor("2"), 0L) }
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/"), sessions = sessions) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals("signed in to the trip's server already", ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
@@ -2693,14 +2829,14 @@ class ViewModelsTest {
 
     @Test fun `a resumed trip says to go on until the screen has, and a tap on its way out does nothing`() = runTest(dispatcher) {
         withResumeShiftViewModel { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             // The second tap of a double tap, before the screen has gone on.
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
             assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
 
             f.vm.onNavigated()
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertNull("a screen recreated after it has gone on must not go on again", f.vm.uiState.value.outcome)
@@ -2711,7 +2847,7 @@ class ViewModelsTest {
     @Test fun `back from signing in to the trip's server, Resume starts the reports`() = runTest(dispatcher) {
         val sessions = FakeSessionStore()
         withResumeShiftViewModel(trip = t1Trip.copy(serverUrl = "https://trip.example.org/"), sessions = sessions) { f ->
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
             require(f.vm.uiState.value.outcome == ResumeOutcome.SIGN_IN_FIRST)
             f.vm.onNavigated()
@@ -2719,7 +2855,7 @@ class ViewModelsTest {
             assertNull("back from Sign in the prompt stays", f.vm.uiState.value.outcome)
 
             sessions.state.value = Session("https://trip.example.org/", jwtFor("2"), 0L)
-            f.vm.onResumeShift()
+            f.vm.onResumeShift(locationAllowed = true)
             dispatcher.scheduler.advanceUntilIdle()
 
             assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)

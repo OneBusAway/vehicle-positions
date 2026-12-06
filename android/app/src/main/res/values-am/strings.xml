@@ -472,6 +472,7 @@
     <string name="tracking_adherence_no_schedule_riders">ተሳፋሪዎች አሁንም ያዩዎታል</string>
     <string name="tracking_adherence_no_schedule_detail">ይህ ዙር ሰዓት የለውም</string>
     <string name="tracking_map_recenter">ወደ መኪናው ይመለሱ</string>
+    <string name="tracking_map_description">ካርታ</string>
     <string name="tracking_map_downloading">ካርታ በማውረድ ላይ፣ %1$d%%</string>
     <string name="tracking_map_no_space">ለካርታው በቂ ቦታ የለም</string>
     <string name="tracking_map_retrying">ካርታው ገና አልወረደም፣ እንደገና ይሞከራል</string>

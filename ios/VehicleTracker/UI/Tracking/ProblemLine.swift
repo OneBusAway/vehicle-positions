@@ -42,7 +42,7 @@ struct ProblemLine: View {
                 .font(.system(size: 22))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.amber)
-            (Text(problem.what).font(.headline) + Text(verbatim: " · ") + Text(problem.meaning))
+            Text(Self.words(problem))
                 .font(.body)
                 .foregroundStyle(.problemContent)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,5 +57,15 @@ struct ProblemLine: View {
         .frame(minHeight: 52)
         .background(.problemContainer, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+    }
+
+    /// What happened in the headline weight, then what it means, wrapping as
+    /// one run of text. Built as one string rather than by adding texts,
+    /// which iOS 26 deprecates, and joined as `TripStatusText.pair` joins
+    /// CarPlay's Reports row, so each language uses its own separator.
+    static func words(_ problem: TripStatus.Problem) -> AttributedString {
+        var what = AttributedString(problem.what)
+        what.font = .headline
+        return AttributedString(localized: "\(what) · \(problem.meaning)", comment: "The problem line under the status card: what happened, in a heavier weight, then what it means, e.g. 'No connection · Riders can't see you'.")
     }
 }

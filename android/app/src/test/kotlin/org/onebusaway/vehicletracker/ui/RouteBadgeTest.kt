@@ -37,6 +37,13 @@ class RouteBadgeTest {
         assertEquals("", routeColorHex(null))
     }
 
+    // GTFS needs a short name or a long name, not both. The badge shows a dash for a route with no short name, so
+    // TalkBack says the long name rather than "Route" with nothing after it.
+    @Test fun `a route with only a long name is spoken by its long name`() {
+        assertEquals("Kencom - Kikuyu", RouteBadgeModel.of("", "", "", longName = "Kencom - Kikuyu").spoken)
+        assertEquals("7", RouteBadgeModel.of("7", "", "", longName = "Rainier Beach").spoken)
+    }
+
     @Test fun `a badge model reads both of the feed's colours once`() {
         val model = RouteBadgeModel.of("E Line", "9C182F", "FFFFFF")
         assertEquals(RouteBadgeModel("E Line", Color(0xFF9C182F), Color(0xFFFFFFFF)), model)

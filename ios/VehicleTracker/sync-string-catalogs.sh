@@ -5,7 +5,8 @@
 #
 # With --check it fails instead when the committed catalogs and the code disagree, which is what CI runs. The check
 # compares the strings, their comments and their English, not the bytes, so a different Xcode version that writes
-# the same catalog in another layout still passes.
+# the same catalog in another layout still passes. Xcode rewrites the catalogs as it extracts the strings, so --check
+# puts back the copies it took first, and leaves the working tree as it found it.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -13,8 +14,15 @@ check=false
 if [ "${1:-}" = "--check" ]; then check=true; fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Set only once every copy is whole: a copy that failed part way must never be put back over a catalog.
+restore=false
+cleanup() {
+  if [ "$restore" = true ]; then cp "$work"/*.xcstrings Resources/; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 cp Resources/*.xcstrings "$work/"
+restore=$check
 
 xcodegen generate --quiet
 # Xcode builds the app to find its strings and rewrites both catalogs in place; the .xcloc it also writes is not used.
@@ -70,7 +78,12 @@ for path in paths:
         problems.append(f"{path}: new in the code, missing from the catalog: {key!r}")
     for key in sorted(before.keys() & after.keys()):
         if before[key] != after[key]:
-            what = "no longer in the code" if after[key][2] and not before[key][2] else "its comment or English changed"
+            if after[key][2] and not before[key][2]:
+                what = "no longer in the code"
+            elif before[key][2] and not after[key][2]:
+                what = "back in the code"
+            else:
+                what = "its comment or English changed"
             problems.append(f"{path}: {key!r}: {what}")
     for key in sorted(before.keys() - after.keys()):
         problems.append(f"{path}: in the catalog, gone from the export: {key!r}")

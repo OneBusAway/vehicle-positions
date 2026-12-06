@@ -9,11 +9,8 @@ vehicle-positions
 
 # Profiling / Coverage
 *.prof
-# Narrowed to specific patterns to avoid being overly broad
 coverage.out
 *.test.out
-*.cpu
-*.mem
 
 # Environment Variables
 .env
@@ -40,6 +37,7 @@ settings.local.json
 android/.gradle/
 android/build/
 android/app/build/
+android/benchmark/build/
 android/local.properties
 android/map-style/node_modules/
 

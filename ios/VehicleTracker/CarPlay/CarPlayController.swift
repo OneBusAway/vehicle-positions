@@ -182,7 +182,9 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
         let suspended = guidanceSuspendedForTripID == active.trip.id
         if !suspended {
             guidanceSuspendedForTripID = nil
-            if navigationTripID != active.trip.id { startGuidance(active) }
+        }
+        if CarGuidance.starts(phase: session.phase, navigatingTripID: navigationTripID, suspendedTripID: guidanceSuspendedForTripID) {
+            startGuidance(active)
         }
         updateGuidance(active, session.latest, answer: status.card.answer)
         updateOffRouteAlert(session.latest)
@@ -289,7 +291,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     /// there is a fix to judge, never on the stop after it.
     private func updateGuidance(_ active: ActiveTrip, _ adherence: Adherence?, answer: String) {
         guard let navigation else { return }
-        let tz = active.trip.timezone
+        // A run frequencies.txt runs shows no stop times: they are the pattern's.
+        let tz = active.trip.fromFrequencies ? nil : active.trip.timezone
         let stops = active.trip.stops
         let next = adherence?.nextStop ?? stops[0]
 
@@ -468,6 +471,16 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
         interface.dismissTemplate(animated: true, completion: nil)
     }
 
+    private func dismissAlert(then work: @escaping () -> Void) {
+        // Wait for the active alert to go before presenting another or acting
+        // after it: CarPlay shows one modal at a time, and a failed dismissal
+        // leaves the current alert in place.
+        interface.dismissTemplate(animated: true) { [weak self] done, _ in
+            guard let self, done, connected else { return }
+            work()
+        }
+    }
+
     /// Vehicle → route → run, on list templates (spec §6.4), in the phone's
     /// words and order. Sign-in stays on the phone; everything after it
     /// happens here.
@@ -525,7 +538,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
 
     private func confirmStart(vehicle: Vehicle, route: RouteInfo, trip: TripSummary, timezone: String) {
         let alert = CarPlayTemplates.startAlert(
-            time: Formatters.clock(trip.startsAt, timezone: timezone), route: PickerText.name(of: route),
+            time: trip.fromFrequencies ? nil : Formatters.clock(trip.startsAt, timezone: timezone), route: PickerText.name(of: route),
             headsign: trip.headsign, vehicle: vehicle.id,
             onStart: { [weak self] in
                 guard let self, !loading else { return }
@@ -534,7 +547,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
                     // phone, most likely, while this alert sat on the car screen.
                     // Say so rather than letting the button do nothing. The alert
                     // waits for the dismissal: only one template may be presented.
-                    interface.dismissTemplate(animated: true) { [weak self] _, _ in
+                    dismissAlert { [weak self] in
                         guard let self else { return }
                         interface.presentTemplate(CarPlayTemplates.startRefusedAlert(TripSessionError.busy, vehicleID: vehicle.id) { [weak self] in self?.dismissAlert() },
                                                   animated: true, completion: nil)
@@ -545,8 +558,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
                 // back fast would present over it, and the car shows one alert
                 // at a time. A dismissal that fails leaves the alert, and its
                 // Start, in place.
-                interface.dismissTemplate(animated: true) { [weak self] done, _ in
-                    guard let self, done else { return }
+                dismissAlert { [weak self] in
+                    guard let self else { return }
                     load {
                         try await self.session.start(vehicle: vehicle, tripID: trip.id)
                     } then: { [weak self] _ in
@@ -565,10 +578,9 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
 
     private func confirmEnd() {
         let alert = CarPlayTemplates.endTripAlert(onEnd: { [weak self] in
-            self?.interface.dismissTemplate(animated: true, completion: nil)
-            self?.endTrip()
+            self?.dismissAlert { [weak self] in self?.endTrip() }
         }, onKeepGoing: { [weak self] in
-            self?.interface.dismissTemplate(animated: true, completion: nil)
+            self?.dismissAlert()
         })
         interface.presentTemplate(alert, animated: true, completion: nil)
     }
@@ -580,14 +592,14 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
                 try await DriverTips.shared.end(session)
             } catch {
                 log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
+                guard connected else { return }
                 let alert = CarPlayTemplates.notEndedAlert(onTryAgain: { [weak self] in
-                    self?.interface.dismissTemplate(animated: true, completion: nil)
-                    self?.endTrip()
+                    self?.dismissAlert { [weak self] in self?.endTrip() }
                 }, onEndOnThisPhone: { [weak self] in
-                    self?.interface.dismissTemplate(animated: true, completion: nil)
+                    self?.dismissAlert()
                     self?.session.endLocally()
                 }, onKeepGoing: { [weak self] in
-                    self?.interface.dismissTemplate(animated: true, completion: nil)
+                    self?.dismissAlert()
                 })
                 interface.presentTemplate(alert, animated: true, completion: nil)
             }

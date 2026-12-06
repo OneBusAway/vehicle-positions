@@ -56,6 +56,11 @@ import Testing
         #expect(checked("http//tracker.example.org", email, "pw") == .unreachable("http//tracker.example.org"))
         // Nor an email typed in the wrong field to its domain, with the password.
         #expect(checked(email, email, "pw") == .unreachable(email))
+        #expect(SignInForm.address(typed: ":pw@agency.org") == nil)
+        #expect(SignInForm.address(typed: "https://tracker.example.org@evil.example") == nil)
+        #expect(SignInForm.address(typed: "https://driver:pw@agency.org") == nil)
+        #expect(SignInForm.address(typed: "https://:pw@agency.org") == nil)
+        #expect(SignInForm.address(typed: "http://driver@localhost:8080") == nil)
     }
 
     @Test func plainHttpIsRefusedExceptOnThisPhoneOrTheLocalNetwork() {

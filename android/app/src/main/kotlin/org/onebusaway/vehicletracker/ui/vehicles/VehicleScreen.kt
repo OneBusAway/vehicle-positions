@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.ui.vehicles
 
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,8 +55,9 @@ private val TileGap = 12.dp
 
 /**
  * [onVehicleSelected] is a tap on a tile. [onOnlyVehicle] is the vehicle of a driver with one assignment, once the
- * assignments load; the caller decides whether to skip ahead with it. [onSessionEnded] is the server having ended the
- * session, and [onSignIn] a tap on Sign in once the phone has ended a viewer's.
+ * assignments load; the caller decides whether to skip ahead with it, and says so in [skipsOnlyVehicle].
+ * [onSessionEnded] is the server having ended the session, and [onSignIn] a tap on Sign in once the phone has ended a
+ * viewer's.
  */
 @Composable
 fun VehicleScreen(
@@ -63,9 +65,11 @@ fun VehicleScreen(
     onOnlyVehicle: (String) -> Unit,
     onSessionEnded: () -> Unit,
     onSignIn: () -> Unit,
+    skipsOnlyVehicle: Boolean,
     viewModel: VehicleViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    ReportDrawnWhen { state.drawnForStartup(skipsOnlyVehicle) }
 
     // Keyed on the id rather than the whole state so typing in the search field does not re-run
     // the effect. VehiclesUiState.Loaded.autoSelectId reads the unfiltered list for the same
@@ -85,6 +89,16 @@ fun VehicleScreen(
         onSignIn = onSignIn,
         account = { AccountButton() },
     )
+}
+
+/**
+ * For startup timing: the screen is complete once the vehicles are listed, or their failure is. Not when the one
+ * vehicle skips the step, as the route step is what the driver sees then, and it reports once its routes are listed.
+ */
+internal fun VehiclesUiState.drawnForStartup(skipsOnlyVehicle: Boolean): Boolean = when (this) {
+    VehiclesUiState.Loading -> false
+    is VehiclesUiState.Loaded -> !skipsOnlyVehicle || autoSelectId == null
+    else -> true
 }
 
 /**

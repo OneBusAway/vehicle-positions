@@ -77,14 +77,15 @@ class HelpScreenTest {
 
     /** What Tracking can show, each next to the problem under it: one of every answer, then one of every problem. */
     private val trackingShows: List<Pair<StatusCardModel, TrackingProblem>> = buildList {
-        val waiting = StatusCardModel.WaitingForGps(stop, zone, "4317")
+        val waiting = StatusCardModel.WaitingForGps(stop, zone, "4317", runStartsAt = stop.departureAt)
         add(StatusCardModel.Adherence(StatusTone.ON_TIME, AdherenceStatus.ON_TIME, 0.0, stop, 300.0, zone) to TrackingProblem.NONE)
         add(StatusCardModel.Adherence(StatusTone.LATE, AdherenceStatus.LATE, 360.0, stop, 300.0, zone) to TrackingProblem.NONE)
         add(StatusCardModel.Adherence(StatusTone.EARLY, AdherenceStatus.EARLY, -180.0, stop, 300.0, zone) to TrackingProblem.NONE)
         add(StatusCardModel.OffSchedule(StatusTone.EARLY, -1200.0, stop, zone) to TrackingProblem.NONE)
-        add(StatusCardModel.OffRoute(StatusTone.NEUTRAL, 750.0, stop, 300.0, zone) to TrackingProblem.NONE)
+        add(StatusCardModel.OffRoute(StatusTone.NEUTRAL, 750.0, stop, 300.0, zone, fromFrequencies = false) to TrackingProblem.NONE)
         add(waiting to TrackingProblem.NONE)
         add(StatusCardModel.NoSchedule to TrackingProblem.NONE)
+        add(StatusCardModel.Unscheduled(stop, 300.0) to TrackingProblem.NONE)
         TrackingProblem.entries.filter { it != TrackingProblem.NONE }.forEach { add(waiting to it) }
     }
 

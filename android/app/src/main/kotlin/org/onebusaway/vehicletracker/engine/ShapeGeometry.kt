@@ -15,7 +15,7 @@ data class Projection(
 
 /**
  * A polyline with precomputed cumulative distances: a port of the server's `rider.ShapeGeom`
- * (`rider/shape.go`), by way of `ShapeGeometry.swift`, including its hinted projection that keeps
+ * (`internal/rider/shape.go`), by way of `ShapeGeometry.swift`, including its hinted projection that keeps
  * loops and out-and-backs from snapping to the wrong pass.
  */
 class ShapeGeometry private constructor(val points: List<GeoPoint>) {

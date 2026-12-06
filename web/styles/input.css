@@ -865,6 +865,9 @@
   .list-head { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 8px 0 16px; font: 500 16px/20px var(--font-sans); flex: none; }
   .list-body { overflow-y: auto; overscroll-behavior: contain; padding-bottom: 8px; }
   .list-group { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 16px; font: 500 13px/20px var(--font-sans); color: var(--ink-2); border: 0; border-top: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 1; text-align: left; }
+  /* A route's heading keeps to its one line: a long name is cut short, and how many need attention never is. */
+  .list-group > * { flex: none; white-space: nowrap; }
+  .list-group .list-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   button.list-group { cursor: pointer; }
   button.list-group:hover { background: var(--surface-2); }
   button.list-group .icon { transition: transform var(--t-move) var(--spring); }
@@ -886,6 +889,7 @@
   .veh-state.warn { background: var(--warn-soft); }
   .veh-state b { font-weight: 500; }
   .map-ctl { position: absolute; right: 16px; bottom: 32px; z-index: 500; display: flex; flex-direction: column; gap: 8px; }
+  .map-stale { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 510; box-shadow: var(--shadow-2); width: max-content; max-width: calc(100% - 32px); }
   .map-btn { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 12px; background: var(--surface); color: var(--ink-2); box-shadow: var(--shadow-2); cursor: pointer; }
   .map-btn:hover { color: var(--ink); background: var(--surface-2); }
   .map-btn[aria-pressed="true"] { background: var(--selected); color: var(--on-selected); }
@@ -1028,7 +1032,12 @@
     .page-map { inset: 56px 0 64px 0; }
     .map-chips { right: 16px; max-width: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
     .map-list, .map-detail { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 62%; border-radius: 24px; }
+    /* On a short screen an open sheet reaches up past the map's buttons, and its Close button is where they are:
+       the sheet goes over them. */
+    .map-list, .map-detail { z-index: 501; }
     .map-ctl { bottom: auto; top: 64px; right: 12px; }
+    /* Not over an open sheet, whose buttons are at its foot: at the top, clear of the map's buttons. */
+    .map-stale { left: 12px; top: 64px; bottom: auto; transform: none; max-width: calc(100% - 76px); }
     .line-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px 16px; }
     .tile { min-height: 112px; padding: 12px 14px; }
     .tile-value { font-size: 28px; line-height: 34px; }

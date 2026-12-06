@@ -48,7 +48,7 @@ class AuthRepository @Inject constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Result.failure(mapLoginError(e))
+        Result.failure(mapLoginError(e, serverUrl))
     }
 
     /**
@@ -103,13 +103,17 @@ private const val HTTP_TOO_MANY_REQUESTS = 429
 /**
  * A sign-in reads a status its own way, because a 404 or a 429 means something different here
  * than on any other call. A success that isn't our JSON reads the same as a 404. A cleartext
- * refusal has to be caught before [mapHttpError], which takes it for no network.
+ * refusal has to be caught before [mapHttpError], which takes it for no network. It asks for an
+ * https address only when [serverUrl], the address typed, is http. On an https address it can
+ * only mean the phone offers none of the TLS versions or ciphers the client allows, which typing
+ * http wouldn't fix: OkHttp finds that before any handshake, so the server plays no part.
  */
-internal fun mapLoginError(e: Exception): ApiError = when {
+internal fun mapLoginError(e: Exception, serverUrl: String): ApiError = when {
     e is HttpException && (e.code() == HTTP_NOT_FOUND || e.code() == HTTP_METHOD_NOT_ALLOWED) ->
         ApiError.NotATrackerServer
     e is HttpException && e.code() == HTTP_TOO_MANY_REQUESTS -> ApiError.TooManyAttempts
     e is SerializationException -> ApiError.NotATrackerServer
-    e is UnknownServiceException -> ApiError.CleartextBlocked
+    e is UnknownServiceException && serverUrl.startsWith("http://") -> ApiError.CleartextBlocked
+    e is UnknownServiceException -> ApiError.Other("service refused for an https address")
     else -> mapHttpError(e)
 }

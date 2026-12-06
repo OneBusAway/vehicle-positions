@@ -80,4 +80,14 @@ import Testing
         #expect(StopRows.Row.vehicle.id == "vehicle")
         #expect(StopRows.Row.folded(count: 3).id == "folded")
     }
+
+    /// A run frequencies.txt runs: its stops' times are the pattern's.
+    @Test func aRunFromFrequenciesHasNoTimeOnItsRows() {
+        let stop = TripFixtures.t1.stops[1]
+        #expect(StopList.time(of: stop, in: TripFixtures.t1)?.hasPrefix("8:05") == true)
+        var frequent = TripFixtures.t1
+        frequent.fromFrequencies = true
+        #expect(StopList.time(of: stop, in: frequent) == nil)
+        #expect(TripStatusText.spokenStopRow(name: stop.name, time: nil, kind: .next) == "Stop ST2, next stop")
+    }
 }

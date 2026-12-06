@@ -25,9 +25,19 @@ All server-side commands below were verified live against the actual server
   so that it can read the repo's GTFS fixture)
 - `curl` and `python3`
 - Android Studio with an emulator image (API 26+; API 35 was used for the
-  reference run), **or** a physical Android 8.0+ device on the same network
-  as the server
+  reference run), **or** a physical Android 8.0+ phone on USB with USB
+  debugging on
 - `adb` on your `PATH`
+
+Give the emulator four cores and 4 GB of memory. Android Studio's default
+`Medium_Phone` AVD can have a single core, which is too slow for this
+procedure: Android shows "isn't responding" dialogs for its own apps. Start it
+from the command line (`emulator` is in the SDK's `emulator/` folder):
+
+```bash
+emulator -list-avds
+emulator -avd <name> -cores 4 -memory 4096
+```
 
 ### 1. Start the server with a GTFS fixture
 
@@ -54,23 +64,25 @@ docker run -d --name vt-smoke-db -p 5433:5432 \
 export JWT_SECRET=$(openssl rand -hex 32)   # the server exits below 32 bytes
 export PORT=8081
 export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/vehicle_positions?sslmode=disable"
-export GTFS_STATIC_URL=rider/testdata/fixture.zip
+export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
 export STALENESS_THRESHOLD=5m
 export ADMIN_BOOTSTRAP_EMAIL=admin@test.com
 export ADMIN_BOOTSTRAP_PASSWORD=password123
 export BASE=http://localhost:$PORT
 
-go run . > /tmp/vt-server.log 2>&1 &
+go run ./cmd/server > /tmp/vt-server.log 2>&1 &
 curl -s $BASE/health
 # {"status":"ok"}
 ```
 
 Migrations run at startup. The log should show `gtfs: loaded schedule ...
-routes=2 trips=3` and `bootstrapped initial admin user`.
+routes=2 trips=4` and `bootstrapped initial admin user`.
 
 What the fixture offers the picker, all in `America/Los_Angeles`:
 
-- **`R1` — "1 Straight"**, one run today, `T1`, 08:00 to 08:10.
+- **`R1` — "1 Straight"**, two runs on weekdays: `T1`, 08:00 to 08:10, and
+  `T4`, 10:00 to 10:10, which has no shape. On Saturdays it runs `T2`, 09:00
+  to 09:10. On a Sunday nothing runs, and **Choose a run** is empty.
 - **`R2` — "2 Loop"**, one run, `T3`, scheduled `25:00` — GTFS's way of writing
   01:00 the morning after the service date.
 
@@ -82,7 +94,7 @@ itself is covered by `HighlightedRunTest` and `ViewModelsTest`.
 
 `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` from step 1 create the
 admin on the first boot of an empty database — every admin endpoint that
-changes something requires an admin-role JWT (`requireAdmin` in `auth.go`,
+changes something requires an admin-role JWT (`auth.RequireAdmin` in `internal/auth/auth.go`,
 wired in `main.go`), account creation among them, so that is the bootstrap. Log in and keep the
 token:
 
@@ -102,8 +114,8 @@ setup, including the server-rendered UI at `/admin` itself.)
 ### 3. Seed a driver, a vehicle, and the assignment between them
 
 Everything from here on uses the admin API (`user_handlers.go`,
-`handlers_vehicles.go`, `assignment_handlers.go`), all mounted under
-`/api/v1/admin/...` and requiring the admin bearer token from step 2.
+`handlers_vehicles.go`, `assignment_handlers.go` in `internal/api/`), all
+mounted under `/api/v1/admin/...` and requiring the admin bearer token from step 2.
 
 Create the driver (`driver@example.com` / `driverpass123`):
 
@@ -171,11 +183,21 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The app talks to the server at whatever URL you enter on the login screen.
 From an emulator, the host machine's `localhost:8081` is reachable at
-**`http://10.0.2.2:8081`**. From a physical device on the same LAN, use the
-host machine's LAN IP instead. Debug builds ship a network-security config
+**`http://10.0.2.2:8081`**. Debug builds ship a network-security config
 that permits cleartext HTTP to `10.0.2.2` / `localhost` / `127.0.0.1` only
 (`android/app/src/debug/`) — login over plain HTTP to any other host, or from
 a release build, will be blocked by Android's default cleartext policy.
+
+So a physical phone can't use the host machine's LAN IP over plain HTTP.
+Forward the server's port over USB instead, and enter **`http://localhost:8081`**
+on the phone:
+
+```bash
+adb reverse tcp:$PORT tcp:$PORT
+```
+
+The forward lasts until the phone restarts or is unplugged; run it again after
+either. For a server on another machine, use `https`.
 
 ### 5. GPS playback via the emulator console
 
@@ -211,7 +233,8 @@ it on its own, before or after the rest.
 ### Check 1 — Login → vehicle → route → run → permissions → tracking starts
 
 1. Launch the app, enter the server URL (`http://10.0.2.2:8081` on an
-   emulator), and log in as `driver@example.com` / `driverpass123`.
+   emulator, `http://localhost:8081` on a phone), and log in as
+   `driver@example.com` / `driverpass123`.
 2. With exactly one assigned vehicle, the app should skip straight past the
    vehicle list (auto-select). With more than one, pick `bus-1`.
 3. **Choose a route** lists the catalog: `1 Straight` and `2 Loop`, each with
@@ -388,7 +411,7 @@ A debug build takes a plain `http://` address only for `10.0.2.2`,
 2. Wait up to ~10 seconds (the location-report interval) and query the feed:
 
    ```bash
-   curl -s '$BASE/gtfs-rt/vehicle-positions?format=json'
+   curl -s "$BASE/gtfs-rt/vehicle-positions?format=json"
    ```
 
 **Expected outcome:** the feed's `entity[].vehicle.position.latitude` /
@@ -426,7 +449,7 @@ minutes from now. Do this between 03:00 and 23:30 Pacific: the service day rolls
 over at 03:00, and the times below do not wrap past midnight.
 
 ```bash
-mkdir -p /tmp/vt-fixture && (cd /tmp/vt-fixture && unzip -o -q "$OLDPWD/rider/testdata/fixture.zip")
+mkdir -p /tmp/vt-fixture && (cd /tmp/vt-fixture && unzip -o -q "$OLDPWD/internal/rider/testdata/fixture.zip")
 read ST1 ST2 ST3 < <(python3 -c 'from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 t = datetime.now(ZoneInfo("America/Los_Angeles")).replace(second=0) + timedelta(minutes=15)
@@ -644,7 +667,7 @@ watches the app keep reporting without the driver doing anything.
    ```bash
    kill $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t)
    export JWT_SECRET=$(openssl rand -hex 32) ACCESS_TOKEN_TTL=2m
-   go run . > /tmp/vt-server.log 2>&1 &
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
 2. Watch the reports and the refreshes for about ten minutes:
@@ -868,8 +891,14 @@ Android's backup keeps the stored trip but leaves the session out
 moved mid-trip knows a trip is open but has nobody signed in. Resume asks for a
 sign-in to the trip's own server before it reports anything.
 
-This uses the emulator's local backup transport. Note the one
-`adb shell bmgr list transports` marks with `*`, and select it again afterwards.
+This uses the emulator's local backup transport. Before you start, note the
+transport `adb shell bmgr list transports` marks with `*`, and whether
+`adb shell bmgr enabled` says backups are on. Afterwards, put both back:
+
+```bash
+adb shell bmgr transport <the one marked *>
+adb shell bmgr enable false   # only if backups were off before
+```
 
 1. With the trip running, back the app up:
 
@@ -941,7 +970,7 @@ explicitly) excludes points older than the threshold from the feed. Poll the
 feed every 20-30 seconds after the trip's last report:
 
 ```bash
-curl -s '$BASE/gtfs-rt/vehicle-positions?format=json'
+curl -s "$BASE/gtfs-rt/vehicle-positions?format=json"
 ```
 
 The vehicle's entity should disappear from `entity[]` once its last report
@@ -1080,7 +1109,7 @@ immediate: no migration runs and nothing listens on `$PORT`.
    ```bash
    kill $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t)
    unset GTFS_STATIC_URL
-   go run . > /tmp/vt-server-noschedule.log 2>&1; echo "exit $?"
+   go run ./cmd/server > /tmp/vt-server-noschedule.log 2>&1; echo "exit $?"
    # exit 1
    cat /tmp/vt-server-noschedule.log
    # {"time":"...","level":"ERROR","msg":"refusing to start: drivers pick their route and run from a GTFS schedule, and none is configured","error":"GTFS_STATIC_URL must be set to a GTFS static zip, as an http(s):// URL or a local file path"}
@@ -1104,8 +1133,8 @@ catalog (a build from before the schedule was required) can produce it.
 3. Put the fixture back and start the server again, then tap **Try again**:
 
    ```bash
-   export GTFS_STATIC_URL=rider/testdata/fixture.zip
-   go run . > /tmp/vt-server.log 2>&1 &
+   export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
    The vehicle list loads again, and from there **Choose a route** lists

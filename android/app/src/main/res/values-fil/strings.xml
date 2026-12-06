@@ -124,7 +124,7 @@
     <string name="help_problem_no_gps">Ang huling posisyon mo ang nakikita ng mga pasahero hanggang bumalik ito.</string>
     <string name="help_problem_clock_skew">I-on ang awtomatikong oras sa settings ng phone.</string>
     <string name="help_problem_reports_refused">Hindi tinatanggap ng server ang mga report ng sasakyang ito. Magtanong sa dispatcher mo.</string>
-    <string name="help_problem_server_error">May problema ang server o tinatanggihan nito ang mga report mo. Wala kang magagawa rito. Magpatuloy sa pagmamaneho.</string>
+    <string name="help_problem_server_error">May problema ang server o tinatanggihan nito ang mga report mo. Wala kang magagawa rito. Tuloy lang sa pagmamaneho.</string>
     <string name="help_problem_signed_out">Huminto na ang mga report. Mag-sign in para magpatuloy. Bukas pa ang trip mo.</string>
     <string name="help_problem_reports_paused">Isang notification. Buksan ang app para ituloy ang pag-report.</string>
     <string name="settings_title">Settings</string>
@@ -472,6 +472,7 @@
     <string name="tracking_adherence_no_schedule_riders">Nakikita ka pa rin ng mga pasahero</string>
     <string name="tracking_adherence_no_schedule_detail">Walang oras ang biyaheng ito</string>
     <string name="tracking_map_recenter">I-center ulit</string>
+    <string name="tracking_map_description">Mapa</string>
     <string name="tracking_map_downloading">Dina-download ang mapa, %1$d%%</string>
     <string name="tracking_map_no_space">Kulang ang espasyo para sa mapa</string>
     <string name="tracking_map_retrying">Hindi pa na-download ang mapa, susubukan ulit</string>

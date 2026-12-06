@@ -46,7 +46,8 @@ class RestartTracking(
         val trip = tripStateStore.activeTrip.first() ?: return RestartOutcome.NoTrip
         if (appInFront()) return RestartOutcome.AppInFront
         val ageSec = clock() - trip.startedAtEpochSec
-        if (ageSec >= MAX_RESTART_AGE.seconds) {
+        // A start later than the clock reads was made under a clock since set back, so the trip's age can't be told.
+        if (ageSec < 0 || ageSec >= MAX_RESTART_AGE.seconds) {
             Log.i(TAG, "Not restarting a trip started ${ageSec}s ago")
             return askDriver()
         }

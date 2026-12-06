@@ -311,6 +311,8 @@ active admin account is left:
   (shown as a plain error page — use your browser's Back button).
 - Changing its **Role** from **Admin** to **Driver** or **Viewer** is refused
   with **cannot demote the last active admin**, shown on the form.
+- Deleting it, which only the API can do, is refused with **cannot delete the
+  last active admin**.
 
 Create the second admin first, then make the change. Keeping at least two admin
 accounts is good practice anyway.

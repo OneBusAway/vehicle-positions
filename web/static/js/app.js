@@ -58,8 +58,11 @@
   });
 
   /* The account menu, with Sign out, is a popover. A browser without popovers opens the account page
-     instead, which has Sign out too. */
+     instead, which has Sign out too. Such a browser does not hide the menu either, so it is hidden here:
+     it would sit open over the top right of every page. */
   if (!("popover" in HTMLElement.prototype)) {
+    var account = $("#account");
+    if (account) account.hidden = true;
     $$('[popovertarget="account"]').forEach(function (b) { b.addEventListener("click", function () { location.href = "/admin/more"; }); });
   }
 
@@ -200,9 +203,28 @@
     if (!t.hasAttribute("data-toast-stay")) setTimeout(close, 6000);
   });
 
+  /* Alerts and Feed health reload themselves, which would shut a table someone opened to look into a problem.
+     The ones that are open are kept for the tab, by name, and opened again. */
+  var keeps = $$("details[data-keep-open]"), keptOpen = "open " + location.pathname;
+  if (keeps.length) {
+    var named = [];
+    try { named = JSON.parse(sessionStorage.getItem(keptOpen)) || []; } catch (e) {}
+    keeps.forEach(function (d) {
+      if (named.indexOf(d.dataset.keepOpen) !== -1) d.open = true;
+      d.addEventListener("toggle", function () {
+        var open = keeps.filter(function (k) { return k.open; }).map(function (k) { return k.dataset.keepOpen; });
+        try { sessionStorage.setItem(keptOpen, JSON.stringify(open)); } catch (e) {}
+      });
+    });
+  }
+
+  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server). */
+  var reloads = $("main[data-reload]");
+  if (reloads) setTimeout(function () { location.reload(); }, reloads.dataset.reload * 1000);
+
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
      is kept for the tab. A kind with no open alert says so, and one kept from before the reload goes back
-     to All. */
+     to All, which is then kept: a later alert of that kind does not pick its chip again by itself. */
   var chips = $$("[data-filter]"), rows = $$("[data-kind]");
   function hasKind(kind) { return kind === "all" || rows.some(function (row) { return row.dataset.kind === kind; }); }
   function showKind(kind) {
@@ -220,7 +242,8 @@
   if (chips.length) {
     var kept = null;
     try { kept = sessionStorage.getItem("alert-kind"); } catch (e) {}
-    showKind(kept && hasKind(kept) ? kept : "all");
+    if (kept && !hasKind(kept)) { kept = null; try { sessionStorage.removeItem("alert-kind"); } catch (e) {} }
+    showKind(kept || "all");
   }
 
   /* A real dialog in place of confirm(). Without JS the form posts as it is. */
@@ -241,19 +264,21 @@
     $("p", dlg).textContent = f.dataset.confirmText || "";
     var yes = $("[data-yes]", dlg);
     yes.textContent = f.dataset.confirmOk || "OK";
-    yes.onclick = function () { dlg.close(); VT.going(); f.submit(); };
+    yes.onclick = function () { dlg.close(); sending(f); VT.going(); f.submit(); };
     dlg.showModal();
   });
 
-  /* Copy buttons take the text of the element they name, so a key or a password is on the page once. */
+  /* Copy buttons take the text of the element they name, so a key or a password is on the page once. A second
+     press while one says Copied starts its 1.5 s again, and the button goes back to what it said first. */
   document.addEventListener("click", function (ev) {
     var b = ev.target.closest("[data-copy-from]");
     if (!b || !navigator.clipboard) return;
     navigator.clipboard.writeText(document.getElementById(b.dataset.copyFrom).textContent).then(function () {
-      var old = b.innerHTML;
+      if (!b._label) b._label = b.innerHTML;
       b.setAttribute("aria-live", "polite");
       b.textContent = "Copied";
-      setTimeout(function () { b.innerHTML = old; }, 1500);
+      clearTimeout(b._copied);
+      b._copied = setTimeout(function () { b.innerHTML = b._label; b._label = ""; }, 1500);
     }, function () {});
   });
 
@@ -274,10 +299,14 @@
      other browsers load it at the click, as before). Chrome would keep that copy for five minutes, and a page
      here shows what was true when it was fetched, so every ten seconds the rule comes out, which drops a copy
      not yet used, and goes back in a moment later: put back at once, Chrome never sees it gone and keeps the
-     copy. The CSV template is a download, not a page. */
+     copy. The CSV template is a download, not a page. A form that changes something ends on a page that the
+     change has made stale, often the very list a link beside its button goes to, so the rule comes out for
+     good as it is sent. */
+  var sending = function () {};
   if (HTMLScriptElement.supports && HTMLScriptElement.supports("speculationrules")) {
-    var ahead = null;
+    var ahead = null, sent = false;
     var fetchAhead = function () {
+      if (sent) return;
       ahead = document.createElement("script");
       ahead.type = "speculationrules";
       ahead.textContent = '{"prefetch":[{"where":{"and":[{"href_matches":"/admin/*"},{"not":{"href_matches":"/admin/*.csv"}}]},"eagerness":"moderate"}]}';
@@ -285,6 +314,7 @@
     };
     fetchAhead();
     setInterval(function () { ahead.remove(); setTimeout(fetchAhead, 100); }, 10000);
+    sending = function (f) { if (f.method === "post") { sent = true; ahead.remove(); } };
   }
 
   /* A click on a link or a form's button is answered at once: it looks pressed, and a line runs along the top
@@ -314,19 +344,22 @@
     if (a.hash && a.pathname === location.pathname && a.search === location.search) return;
     VT.going(a);
   });
-  document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) VT.going(ev.submitter); });
+  document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) { sending(ev.target); VT.going(ev.submitter); } });
   window.addEventListener("pageshow", arrived);
 
   /* Search: jump to a page, route, vehicle, driver or trip. "/" or Ctrl K opens it. Pages come from the
      menu, routes from the schedule (asked for once), the rest from the list endpoints as the term is typed. */
-  var pal = $("#palette"), q = $("#palette-q"), list = $("#palette-list"), shown = [], found = [], sel = 0, routes = null, asked = 0, timer = 0;
+  var pal = $("#palette"), q = $("#palette-q"), list = $("#palette-list"), shown = [], found = [], foundFor = "", failed = null, sel = 0, routes = null, asked = 0, timer = 0;
   var pages = $$(".rail a.rail-item").map(function (a) {
     return { g: "Pages", i: $("use", a).getAttribute("href").split("#")[1], t: $(".rail-label", a).textContent, h: a.getAttribute("href") };
   });
   function has(it, term) { return (it.t + " " + (it.s || "")).toLowerCase().indexOf(term) !== -1; }
   function draw() {
     var term = q.value.trim().toLowerCase();
-    shown = pages.concat(routes || []).filter(function (it) { return !term || has(it, term); }).concat(term ? found : []);
+    // Until the server has been asked about this term, what it found for the last one is kept only where it
+    // still matches, so Enter does not open a result of the term before the last key.
+    shown = pages.concat(routes || []).filter(function (it) { return !term || has(it, term); })
+      .concat(term ? found.filter(function (it) { return foundFor === term || has(it, term); }) : []);
     sel = Math.min(sel, Math.max(0, shown.length - 1));
     list.textContent = "";
     var group = "";
@@ -344,7 +377,14 @@
       sub.className = "sub"; sub.style.display = "block"; sub.textContent = it.s || "";
       text.appendChild(sub); a.appendChild(text); list.appendChild(a);
     });
-    if (!shown.length) {
+    // A search the server did not answer has not found nothing: it says so, and when the session has ended,
+    // where to sign in again.
+    if (term && failed) {
+      var f = document.createElement("div"); f.className = "empty";
+      f.textContent = VT.signedOut(failed) ? "You are signed out, so vehicles, drivers and trips are not searched. " : "No answer from the server, so vehicles, drivers and trips are not searched.";
+      if (VT.signedOut(failed)) { var a = document.createElement("a"); a.href = VT.signIn(); a.textContent = "Sign in again"; f.appendChild(a); }
+      list.appendChild(f);
+    } else if (!shown.length) {
       var e = document.createElement("div"); e.className = "empty";
       e.textContent = "Nothing matches. Try a vehicle label, a driver's name or a trip id."; list.appendChild(e);
     }
@@ -353,18 +393,20 @@
   function ask() {
     var term = q.value.trim(), mine = ++asked;
     if (!term) return;
-    var p = "?limit=5&q=" + encodeURIComponent(term);
+    var p = "?limit=5&q=" + encodeURIComponent(term), lost = null;
     Promise.all(["vehicles", "users", "trips"].map(function (k) {
-      return VT.getJSON("/api/v1/admin/" + k + p).then(function (d) { return d[k]; }, function () { return []; });
+      return VT.getJSON("/api/v1/admin/" + k + p).then(function (d) { return d[k]; }, function (e) { lost = VT.signedOut(lost) ? lost : e; return []; });
     })).then(function (r) {
       if (mine !== asked) return;
+      failed = lost;
       found = r[0].map(function (v) {
         return { g: "Vehicles", i: "directions_bus", t: v.label || v.id, s: v.id, h: "/admin/vehicles/" + encodeURIComponent(v.id) + "/edit" };
       }).concat(r[1].map(function (u) {
         return { g: "Drivers and users", i: "person", t: u.name, s: u.email, h: "/admin/users/" + u.id + "/edit" };
       }), r[2].map(function (t) {
-        return { g: "Trips", i: "timeline", t: "Trip " + t.id + ", " + t.gtfs_trip_id, s: t.vehicle_label + ", " + (t.status === "active" ? "running" : "ended"), h: "/admin/trips/" + t.id };
+        return { g: "Trips", i: "timeline", t: "Trip " + t.id + ", " + t.gtfs_trip_id, s: (t.vehicle_label || t.vehicle_id) + ", " + (t.status === "active" ? "running" : "ended"), h: "/admin/trips/" + t.id };
       }));
+      foundFor = term.toLowerCase();
       draw();
     });
   }
@@ -379,7 +421,7 @@
         draw();
       }, function () {});
     }
-    sel = 0; q.value = ""; found = []; draw(); pal.showModal(); q.focus();
+    sel = 0; q.value = ""; found = []; failed = null; draw(); pal.showModal(); q.focus();
   }
   if (pal) {
     $$("[data-palette-open]").forEach(function (b) { b.addEventListener("click", openPalette); });

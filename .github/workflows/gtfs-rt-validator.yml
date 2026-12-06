@@ -10,7 +10,7 @@ on:
       - go.mod
       - go.sum
       - migrations/**
-      - rider/testdata/**
+      - internal/rider/testdata/**
       - .github/workflows/gtfs-rt-validator.yml
   pull_request:
     branches: [main]
@@ -19,7 +19,7 @@ on:
       - go.mod
       - go.sum
       - migrations/**
-      - rider/testdata/**
+      - internal/rider/testdata/**
       - .github/workflows/gtfs-rt-validator.yml
 
 permissions:
@@ -34,7 +34,9 @@ env:
   # the build on any dependency that does not match its published checksum.
   VALIDATOR_COMMIT: 7041fa3fcaf674bf730e17325c179d329cdff6f2
   VALIDATOR_JAR: gtfs-realtime-validator/gtfs-realtime-validator-lib/target/gtfs-realtime-validator-lib-1.0.0-SNAPSHOT-withAllDependencies.jar
-  FEED_SNAPSHOT_DIR: feed-snapshots
+  # Absolute, because go test runs the test in internal/app and the steps
+  # below read the snapshots from the workspace.
+  FEED_SNAPSHOT_DIR: ${{ github.workspace }}/feed-snapshots
 
 jobs:
   validate:
@@ -50,7 +52,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Write feed snapshots
-        run: go test -run '^TestWriteFeedSnapshots$' -count=1 .
+        run: go test -run '^TestWriteFeedSnapshots$' -count=1 ./internal/app
 
       - uses: actions/setup-java@v4
         with:
@@ -84,7 +86,7 @@ jobs:
       # compares each snapshot with the one before it, so two feeds cannot
       # share a run, and combined/ is both feeds in one message, the only way
       # it runs its cross-feed rules (E047). gtfs.zip is the GTFS feed the
-      # test measured them against: rider/testdata/fixture.zip with a trip
+      # test measured them against: internal/rider/testdata/fixture.zip with a trip
       # timed around the time it ran.
       - name: Run the validator
         run: |

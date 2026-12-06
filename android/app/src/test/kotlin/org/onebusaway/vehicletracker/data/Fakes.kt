@@ -12,6 +12,7 @@ import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.service.ServiceController
 import java.security.GeneralSecurityException
 import java.util.Base64
+import java.util.Collections
 
 /** Stands in for storage that cannot be read or written at all, so the failure paths are reachable. */
 class FailingDataStore(private val failure: Throwable) : DataStore<Preferences> {
@@ -37,6 +38,9 @@ class FakeCryptor : Cryptor {
      */
     var encryptFailure: Exception = GeneralSecurityException("keystore unavailable")
 
+    /** The name of the thread each [decrypt] ran on. */
+    val decryptedOn: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
     // Thrown raw, the way the Keystore itself does. Normalising here instead would make the store
     // tests pass whether or not KeystoreCryptor converts anything, which is no test at all.
     override fun encrypt(plaintext: String): String {
@@ -45,6 +49,7 @@ class FakeCryptor : Cryptor {
     }
 
     override fun decrypt(ciphertext: String): String {
+        decryptedOn += Thread.currentThread().name
         if (failDecrypt) throw GeneralSecurityException("key no longer usable")
         if (!ciphertext.startsWith(PREFIX)) throw GeneralSecurityException("not ciphertext")
         return ciphertext.removePrefix(PREFIX).reversed()
@@ -138,11 +143,11 @@ class FakeTripStateStore : TripStateStore {
         if (tripState.value?.tripDbId == tripDbId) sentState = tripDbId to count
     }
 
-    /** Keeps the end under the trip's own driver, as [DataStoreTripStateStore] does. */
+    /** Keeps the end under the trip's own driver and server, as [DataStoreTripStateStore] does. */
     override suspend fun endActiveTripLocally(signedInDriverId: String?) {
         tripState.value?.let { trip ->
             if (unconfirmedEndsState.value.none { it.tripDbId == trip.tripDbId }) {
-                unconfirmedEndsState.value += UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId)
+                unconfirmedEndsState.value += UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId, serverUrl = trip.serverUrl)
             }
         }
         tripState.value = null

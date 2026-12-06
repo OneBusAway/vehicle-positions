@@ -125,7 +125,7 @@
     <string name="help_problem_no_gps">Пока сигнал не вернётся, пассажиры видят ваше последнее местоположение.</string>
     <string name="help_problem_clock_skew">Включите автоматическое время в настройках телефона.</string>
     <string name="help_problem_reports_refused">Сервер не принимает отметки этой машины. Обратитесь к диспетчеру.</string>
-    <string name="help_problem_server_error">Сервер не работает или отклоняет ваши отметки. Вы ничего не можете с этим сделать. Продолжайте движение.</string>
+    <string name="help_problem_server_error">Сервер не работает или отклоняет ваши отметки. Вы ничего не можете с этим сделать. Продолжайте ехать.</string>
     <string name="help_problem_signed_out">Отправка остановлена. Войдите, чтобы продолжить. Ваша поездка не завершена.</string>
     <string name="help_problem_reports_paused">Уведомление. Откройте приложение, чтобы продолжить отправку.</string>
     <string name="settings_title">Настройки</string>
@@ -495,6 +495,7 @@
     <string name="tracking_adherence_no_schedule_riders">Пассажиры всё равно вас видят</string>
     <string name="tracking_adherence_no_schedule_detail">У этого рейса нет расписания</string>
     <string name="tracking_map_recenter">Вернуться к машине</string>
+    <string name="tracking_map_description">Карта</string>
     <string name="tracking_map_downloading">Загрузка карты, %1$d%%</string>
     <string name="tracking_map_no_space">Недостаточно места для карты</string>
     <string name="tracking_map_retrying">Карта ещё не загружена, попробуем снова</string>

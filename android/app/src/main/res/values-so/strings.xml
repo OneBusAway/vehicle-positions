@@ -127,7 +127,7 @@
     <string name="help_problem_no_gps">Rakaabku waxay arkaan goobtaadii ugu dambeysay ilaa uu soo laabto.</string>
     <string name="help_problem_clock_skew">Dejinta taleefanka, ka shid waqtiga tooska ah.</string>
     <string name="help_problem_reports_refused">Server-ku ma aqbalayo warbixinnada gaarigan. Weydii kormeerahaaga.</string>
-    <string name="help_problem_server_error">Server-ku wuu cillad qabaa ama wuu diidayaa warbixinnadaada. Ma jiro wax aad hagaajin karto. Sii wad wadista.</string>
+    <string name="help_problem_server_error">Server-ku wuu cillad qabaa ama wuu diidayaa warbixinnadaada. Ma jiro wax aad hagaajin karto. Gaariga sii wad.</string>
     <string name="help_problem_signed_out">Warbixinnadu way joogsadeen. Soo gal si aad u sii wadato. Safarkaagu weli wuu furan yahay.</string>
     <string name="help_problem_reports_paused">Ogeysiis. Fur app-ka si warbixintu u sii socoto.</string>
     <string name="settings_title">Dejinta</string>
@@ -475,6 +475,7 @@
     <string name="tracking_adherence_no_schedule_riders">Rakaabku weli way ku arkaan</string>
     <string name="tracking_adherence_no_schedule_detail">Wareeggan waqtiyo ma laha</string>
     <string name="tracking_map_recenter">Ku noqo gaariga</string>
+    <string name="tracking_map_description">Khariidadda</string>
     <string name="tracking_map_downloading">Khariidadda waa la soo dejinayaa, %1$d%%</string>
     <string name="tracking_map_no_space">Khariidadda meel ku filan uma jirto</string>
     <string name="tracking_map_retrying">Khariidadda weli lama soo dejin, mar kale ayaa la isku dayi doonaa</string>

@@ -54,7 +54,10 @@ fun legibleTextOn(background: Color): Color {
  * badge on the theme's own colours; a null [textColor] on a route colour gets black or white, as [foreground] says.
  */
 @Immutable
-data class RouteBadgeModel(val shortName: String, val color: Color?, val textColor: Color?) {
+data class RouteBadgeModel(val shortName: String, val color: Color?, val textColor: Color?, val longName: String = "") {
+    /** What TalkBack calls the route: its short name, as the badge shows it, or its long name when it has none. */
+    val spoken: String get() = shortName.ifEmpty { longName }
+
     /**
      * The badge's text colour. With no route colour the badge sits on the theme's primary, so it takes [onPrimary],
      * even if the feed gives a text colour: that colour was chosen for the route's. With a route colour and no text
@@ -65,10 +68,11 @@ data class RouteBadgeModel(val shortName: String, val color: Color?, val textCol
 
     companion object {
         /** [color] and [textColor] as the feed writes them: six hex digits. */
-        fun of(shortName: String, color: String, textColor: String) = RouteBadgeModel(
+        fun of(shortName: String, color: String, textColor: String, longName: String = "") = RouteBadgeModel(
             shortName = shortName,
             color = routeColorArgb(color)?.let { Color(it) },
             textColor = routeColorArgb(textColor)?.let { Color(it) },
+            longName = longName,
         )
 
         /**

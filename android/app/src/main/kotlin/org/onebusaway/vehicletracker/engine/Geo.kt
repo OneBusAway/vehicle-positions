@@ -9,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Great-circle helpers: the same formulas and constants as the server's `rider/shape.go`, so the
+ * Great-circle helpers: the same formulas and constants as the server's `internal/rider/shape.go`, so the
  * phone's distances agree with the server's.
  */
 object Geo {

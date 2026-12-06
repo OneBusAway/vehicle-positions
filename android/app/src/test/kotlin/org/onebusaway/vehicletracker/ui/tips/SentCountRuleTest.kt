@@ -12,13 +12,13 @@ class SentCountRuleTest {
     private val zone = TripFixtures.pacific
     private val nextStop = TripFixtures.t1.stops[1]
 
-    private val waitingBeforeTheTripLoads = StatusCardModel.WaitingForGps(firstStop = null, zone = null, vehicleId = null)
-    private val waiting = StatusCardModel.WaitingForGps(TripFixtures.t1.stops[0], zone, vehicleId = "4317")
+    private val waitingBeforeTheTripLoads = StatusCardModel.WaitingForGps(firstStop = null, zone = null, vehicleId = null, runStartsAt = null)
+    private val waiting = StatusCardModel.WaitingForGps(TripFixtures.t1.stops[0], zone, vehicleId = "4317", runStartsAt = TripFixtures.t1.stops[0].departureAt)
     private val onTime = StatusCardModel.Adherence(StatusTone.ON_TIME, AdherenceStatus.ON_TIME, 0.0, nextStop, 300.0, zone)
     private val late = StatusCardModel.Adherence(StatusTone.LATE, AdherenceStatus.LATE, 420.0, nextStop, 300.0, zone)
     private val early = StatusCardModel.Adherence(StatusTone.EARLY, AdherenceStatus.EARLY, -180.0, nextStop, 300.0, zone)
     private val offSchedule = StatusCardModel.OffSchedule(StatusTone.EARLY, -3000.0, nextStop, zone)
-    private val offRoute = StatusCardModel.OffRoute(StatusTone.NEUTRAL, 200.0, nextStop, 300.0, zone)
+    private val offRoute = StatusCardModel.OffRoute(StatusTone.NEUTRAL, 200.0, nextStop, 300.0, zone, fromFrequencies = false)
 
     private val waitingCards = listOf(waitingBeforeTheTripLoads, waiting)
     private val judgedCards = listOf(onTime, late, early, offSchedule, offRoute)

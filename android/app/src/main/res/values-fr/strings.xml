@@ -486,6 +486,7 @@
     <string name="tracking_adherence_no_schedule_riders">Les passagers vous voient quand même</string>
     <string name="tracking_adherence_no_schedule_detail">Cette course n’a pas d’heures de passage</string>
     <string name="tracking_map_recenter">Recentrer</string>
+    <string name="tracking_map_description">Carte</string>
     <string name="tracking_map_downloading">Téléchargement de la carte, %1$d %%</string>
     <string name="tracking_map_no_space">Pas assez d’espace pour la carte</string>
     <string name="tracking_map_retrying">Carte pas encore téléchargée, nouvel essai prévu</string>

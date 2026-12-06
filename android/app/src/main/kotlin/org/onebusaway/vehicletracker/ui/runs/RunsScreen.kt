@@ -4,7 +4,6 @@ import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,16 +69,13 @@ import org.onebusaway.vehicletracker.ui.components.EmptyState
 import org.onebusaway.vehicletracker.ui.components.ScrolledUnderDivider
 import org.onebusaway.vehicletracker.ui.components.SetupHeader
 import org.onebusaway.vehicletracker.ui.isolated
-import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeHost
 import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeViewModel
-import org.onebusaway.vehicletracker.ui.permissions.PreflightContent
+import org.onebusaway.vehicletracker.ui.permissions.PreflightOverlay
 import org.onebusaway.vehicletracker.ui.permissions.rememberLocationNotice
 import org.onebusaway.vehicletracker.ui.permissions.rememberPermissionFlow
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
 import org.onebusaway.vehicletracker.ui.theme.AppMotion
 import org.onebusaway.vehicletracker.ui.theme.departureTime
-import org.onebusaway.vehicletracker.ui.theme.fadeThroughIn
-import org.onebusaway.vehicletracker.ui.theme.fadeThroughOut
 import org.onebusaway.vehicletracker.ui.tips.RunBoardTipViewModel
 import org.onebusaway.vehicletracker.ui.tips.ScreenTip
 import org.onebusaway.vehicletracker.ui.tips.TipHost
@@ -181,24 +177,7 @@ fun RunsScreen(
                 onCancel = { confirmingRunId = null },
             )
         }
-        AnimatedVisibility(visible = permissionFlow.visible, enter = fadeThroughIn(), exit = fadeThroughOut()) {
-            // Over the checklist, before Android asks for location.
-            LocationNoticeHost(
-                visible = permissionFlow.showsNotice(notice.agreed),
-                server = notice.server,
-                onAgree = notice.agree,
-                onNotNow = permissionFlow::declineNotice,
-            ) {
-                PreflightContent(
-                    vehicleId = viewModel.vehicleId,
-                    rows = permissionFlow.checklist,
-                    canContinue = permissionFlow.canContinue,
-                    onBack = permissionFlow::cancel,
-                    onContinue = permissionFlow::onContinue,
-                    onRowAction = permissionFlow::onRowAction,
-                )
-            }
-        }
+        PreflightOverlay(permissionFlow, notice, viewModel.vehicleId)
         TipHost(
             tip = runTip,
             title = stringResource(R.string.tip_run_board_title),
@@ -444,8 +423,9 @@ private fun LazyListScope.runs(
 
 /**
  * One departure: the start time big, where it goes under it, the agency's run and block numbers when the feed gives
- * them, and the Now or Next tag. While a start is in flight the run being started is marked and the rest dim and
- * ignore taps.
+ * them, and the Now or Next tag. A run frequencies.txt runs has no start of its own: in the time's place it says No
+ * schedule, quietly, as the status card will once it starts. While a start is in flight the run being started is
+ * marked and the rest dim and ignore taps.
  */
 @Composable
 private fun RunRow(run: BoardRun, starting: Boolean, dimmed: Boolean, onRunClick: (String) -> Unit, tip: ScreenTip?) {
@@ -474,9 +454,9 @@ private fun RunRow(run: BoardRun, starting: Boolean, dimmed: Boolean, onRunClick
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                text = run.time,
+                text = run.time ?: stringResource(R.string.tracking_adherence_no_schedule),
                 style = MaterialTheme.typography.departureTime,
-                color = if (run.past || dimmed) quiet else MaterialTheme.colorScheme.onSurface,
+                color = if (run.past || dimmed || run.time == null) quiet else MaterialTheme.colorScheme.onSurface,
                 modifier = tip?.anchor ?: Modifier,
             )
             Text(text = run.headsign, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -35,11 +35,17 @@ From the repository root:
    ```bash
    export JWT_SECRET=$(openssl rand -hex 32)
    export GTFS_STATIC_URL=https://agency.example.org/gtfs.zip
+   export ADMIN_BOOTSTRAP_EMAIL=admin@example.com ADMIN_BOOTSTRAP_PASSWORD=local-dev-admin
    make up
    ```
 
+   The admin is created only on the first boot of an empty database, and
+   `make down` keeps the database volume. Export the same email and password
+   in every new shell, or run `docker compose down -v` to start over with new
+   ones.
+
    No feed to hand? The [local server run](#local-server-run-without-docker-server-container)
-   below uses the repo's test feed, `rider/testdata/fixture.zip`, instead.
+   below uses the repo's test feed, `internal/rider/testdata/fixture.zip`, instead.
 
 2. Verify server health:
 
@@ -47,11 +53,23 @@ From the repository root:
    curl http://localhost:8080/health
    ```
 
-3. Run a smoke test (posts one location, then fetches status + feed JSON):
+3. Run the smoke test against the running server:
 
    ```bash
    make smoke
    ```
+
+   It signs in with `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` (from
+   step 1; it exits if either is unset) and prints `OK` for each step:
+   `GET /health`, `POST /api/v1/auth/login`, a location posted by the
+   simulator (which sets up a driver on a vehicle with an active trip, as
+   `make simulate` does; the step fails unless the server accepted it),
+   `GET /api/v1/admin/status` with the admin token, and
+   `GET /gtfs-rt/vehicle-positions?format=json`. It needs only `curl` and Go,
+   not `jq`. It targets `http://localhost:$PORT` (default 8080), so it also
+   works against `make run` on another port, e.g. `PORT=9090 make smoke`. If
+   the server runs with `FEED_AUTH_ENABLED=true`, set `FEED_API_KEY` to a feed
+   API key.
 
 4. Stop the stack when done:
 
@@ -70,7 +88,7 @@ You can run Postgres in Docker and run the Go server directly:
    export PORT=8080
    export DATABASE_URL='postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable'
    export JWT_SECRET=$(openssl rand -hex 32)   # required; the server exits without 32+ bytes
-   export GTFS_STATIC_URL=rider/testdata/fixture.zip   # required; the repo's test feed, or your agency's zip
+   export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip   # required; the repo's test feed, or your agency's zip
    export STALENESS_THRESHOLD=5m
    export FEED_AUTH_ENABLED=false   # true requires an X-API-Key on the GTFS-RT feed
                                     # only true/false/1/0 parse; anything else exits at startup
@@ -211,6 +229,28 @@ that every tile asked for is of the level the map lands on. With a Leaflet
 that lacks those internals the flight is Leaflet's own, which asks for every
 level it crosses.
 
+With a map file (`MAP_PMTILES_URL`) the two map pages also load
+`web/static/js/map-file.js` and the two libraries in `web/static/vendor/` it
+stands on: `pmtiles`, which reads the file a byte range at a time, and
+`protomaps-leaflet`, which draws it as one more Leaflet layer. `VT.newMap` asks
+`map-file.js` for the map's layer and takes its own image tiles when it gets
+none, so everything else on a map is the same either way. To try it, serve a
+PMTiles file from a host that answers byte ranges and sends
+`Access-Control-Allow-Origin` (`npx http-server --cors` does both), and start
+the server with `MAP_PMTILES_URL` set to it. After changing either library,
+open the Live map in the light and the dark theme: the map should be drawn
+with its district and street names, and with the file's host stopped the map
+should draw OpenStreetMap's tiles.
+
+A second visit should ask the file's host for its first 16 KB only. `http-server`
+cannot show that: its `ETag` is a weak one (it starts with `W/`) and `--cors`
+does not name it in `Access-Control-Expose-Headers`, so the page keeps nothing
+and says so in the console. To see it, serve the file from a host that sends a
+strong `ETag` and that header, such as Caddy's or nginx's file server with the
+header added, or the bucket you will use, set up as in
+[Deployment §12.6](deployment.md#126-offline-street-map). The page has to be
+on `https` or on `localhost`.
+
 Running behind a reverse proxy locally (rare, but if you're testing that
 path)? Set `TRUST_PROXY_HEADERS=true` so client-IP-based rate limiting and
 the session cookie's `Secure` flag look at `X-Forwarded-For` /
@@ -227,8 +267,9 @@ make test
 Notes:
 
 - most tests are unit tests and run without external services
-- DB integration tests, in `store_test.go` and many other `_test.go` files, require `DATABASE_URL` and are skipped when it is not set; on CI (`CI=true`) they fail instead, so they cannot pass without running
+- DB integration tests, in `internal/store` and in `_test.go` files of `internal/api`, `internal/admin`, `internal/app`, `internal/auth` and `internal/retention`, require `DATABASE_URL` and are skipped when it is not set; on CI (`CI=true`) they fail instead, so they cannot pass without running
 - the `TestMigration_*UpAndDown` tests each create and drop a database of their own, so the `DATABASE_URL` login needs the `CREATEDB` privilege (the docker compose `postgres` user is a superuser, so it has it); without it they fail with `permission denied to create database` rather than skip
+- `TestLiveMap_InABrowser` drives the admin's live map in a real browser, headless, and is skipped unless `VP_BROWSER_TESTS=1`: `VP_BROWSER_TESTS=1 go test -run InABrowser ./internal/...`, which also runs `TestOverview_InABrowser` in `internal/admin`. It starts `CHROME_BIN` when that is set, or else the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` on the `PATH`, or Chrome where it installs itself on a Mac. CI does not set `VP_BROWSER_TESTS`, so the test does not run there, though GitHub's Ubuntu runners do set `CHROME_BIN`
 
 ## Validating the Feed with gtfs-realtime-validator
 
@@ -239,7 +280,7 @@ against both feeds on every pull request that touches Go code
 need JDK 17, Maven and `jq`; no database or Docker.
 
 1. Write the feed snapshots. `TestWriteFeedSnapshots` runs the server's real
-   routes in-process with the test feed `rider/testdata/fixture.zip` loaded,
+   routes in-process with the test feed `internal/rider/testdata/fixture.zip` loaded,
    plus one trip timed around the time the test runs, so the driver on it is
    minutes off the timetable rather than the hours the fixture's own trips
    would give; its middle stop has no times, as between timepoints in many
@@ -253,7 +294,7 @@ need JDK 17, Maven and `jq`; no database or Docker.
    `gtfs.zip`. The directory must be empty or not exist:
 
    ```bash
-   FEED_SNAPSHOT_DIR=/tmp/feed-snapshots go test -run '^TestWriteFeedSnapshots$' -count=1 .
+   FEED_SNAPSHOT_DIR=/tmp/feed-snapshots go test -run '^TestWriteFeedSnapshots$' -count=1 ./internal/app
    ```
 
 2. Build the validator's batch jar. It has no release to download, so CI
@@ -381,7 +422,7 @@ entities back out of `/gtfs-rt/vehicle-positions?source=rider`. See
 [`README.md`](../README.md#rider-mode-crowdsourced-positions) for the full
 configuration reference.
 
-The run below uses the committed test feed, `rider/testdata/fixture.zip`,
+The run below uses the committed test feed, `internal/rider/testdata/fixture.zip`,
 whose trip `T1` is a 1001 m straight line scheduled 08:00-08:10 on weekdays.
 Two settings make it runnable at any hour:
 
@@ -413,11 +454,11 @@ export PORT=18080
 export DATABASE_URL='postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable'
 export JWT_SECRET=$(openssl rand -hex 32)
 export ADMIN_BOOTSTRAP_EMAIL=admin@test.com ADMIN_BOOTSTRAP_PASSWORD=$(openssl rand -hex 16)
-export RIDER_MODE_ENABLED=true GTFS_STATIC_URL=rider/testdata/fixture.zip
+export RIDER_MODE_ENABLED=true GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
 export RIDER_SCHEDULE_EARLY=24h RIDER_SCHEDULE_LATE=24h
 export STALENESS_THRESHOLD=30s
 docker compose up -d db
-go run .
+go run ./cmd/server
 ```
 
 ### 2. Drive a trusted vehicle down T1
@@ -445,7 +486,7 @@ TOKEN=$(curl -s -X POST localhost:18080/api/v1/auth/login \
 
 ```bash
 go run ./cmd/ridersim -url http://localhost:18080 \
-  -gtfs rider/testdata/fixture.zip -trip T1 \
+  -gtfs internal/rider/testdata/fixture.zip -trip T1 \
   -interval 1s -speed 10 -expect-end arrived
 ```
 
@@ -497,7 +538,7 @@ consecutive non-matching points reject the ride, so this ends in about 10 s:
 
 ```bash
 go run ./cmd/ridersim -url http://localhost:18080 \
-  -gtfs rider/testdata/fixture.zip -trip T1 \
+  -gtfs internal/rider/testdata/fixture.zip -trip T1 \
   -interval 1s -speed 10 -offroute-after 5s -expect-end off_route
 # T1/c75ec0df: state=rejected ... off_route_streak=5
 # T1/c75ec0df: server ended the ride: off_route
@@ -520,7 +561,7 @@ be empty.
 | Flag | Default | Meaning |
 |---|---|---|
 | `-url` | `http://localhost:8080` | Server base URL |
-| `-gtfs` | `rider/testdata/fixture.zip` | GTFS static zip path or URL |
+| `-gtfs` | `internal/rider/testdata/fixture.zip` | GTFS static zip path or URL |
 | `-trip` | — | Trip id to simulate; repeat for more than one |
 | `-random` | `0` | Extra trips picked at random from those running that day |
 | `-start-date` | today | Service date, `YYYYMMDD`, in the feed's timezone |
@@ -619,7 +660,7 @@ curl http://localhost:8080/api/v1/admin/status
 
 ### Browse the GTFS catalog
 
-With `GTFS_STATIC_URL=rider/testdata/fixture.zip` and a driver token in `$TOKEN`:
+With `GTFS_STATIC_URL=internal/rider/testdata/fixture.zip` and a driver token in `$TOKEN`:
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/gtfs/routes | jq
@@ -638,13 +679,13 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/v1/gtfs/tri
   - check `DATABASE_URL`
   - verify Postgres container is healthy (`docker compose ps`)
 - `address already in use` for `0.0.0.0:5432` when running `make up`:
-   - another local Postgres is using port `5432`
-   - stop that service, or update [docker-compose.yml](docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
+  - another local Postgres is using port `5432`
+  - stop that service, or update [docker-compose.yml](docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
 - `401` from the feed:
-   - `FEED_AUTH_ENABLED=true` requires an `X-API-Key` header; the seeded dev key is `local-dev-feed-key`
-   - `inactive API key` means the key exists but was revoked — mint a new one via `POST /api/v1/admin/api-keys`
+  - `FEED_AUTH_ENABLED=true` requires an `X-API-Key` header; the seeded dev key is `local-dev-feed-key`
+  - `inactive API key` means the key exists but was revoked — mint a new one via `POST /api/v1/admin/api-keys`
 - empty feed:
-   - make sure timestamp is within 5 minutes of server time (this is request validation in `handlers.go`, independent of `STALENESS_THRESHOLD`)
+  - make sure timestamp is within 5 minutes of server time (this is request validation in `handlers.go`, independent of `STALENESS_THRESHOLD`)
   - ensure coordinates are valid and non-zero
 
 ## iOS driver app
@@ -654,19 +695,27 @@ The iOS driver app lives in `ios/VehicleTracker` (XcodeGen project; the
 package `ios/VehiclePositionsKit` for Core Location. Requires Xcode 27 and
 `brew install xcodegen`.
 
+The Xcode's name differs from Mac to Mac. The first line lists every Xcode on
+this Mac with its version; put the path of the 27 one in `DEVELOPER_DIR`:
+
 ```bash
-export DEVELOPER_DIR=/Applications/Xcode-27.0.0-release.candidate.app/Contents/Developer  # or your Xcode 27 path
+mdfind 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"' | while read -r x; do echo "$(defaults read "$x/Contents/Info" CFBundleShortVersionString)  $x"; done
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer  # your Xcode 27
 cd ios/VehicleTracker
 xcodegen generate
 open VehicleTracker.xcodeproj
 ```
 
 Tests (Swift Testing, hosted by the app) run on a simulator with iOS 26.4 or
-later; create one on the iOS 27 runtime if none exists:
+later; create one on the iOS 27 runtime if none exists. Keep
+`-collect-test-diagnostics never`: without it, when a test fails Xcode 27 first
+collects diagnostics such as a sysdiagnose, which can hold the command ten
+minutes or more after the tests finish.
 
 ```bash
 UDID=$(xcrun simctl create "VehicleTracker iPhone" "iPhone 17 Pro" com.apple.CoreSimulator.SimRuntime.iOS-27-0)
-xcodebuild test -project VehicleTracker.xcodeproj -scheme VehicleTracker -destination "id=$UDID"
+xcodebuild test -project VehicleTracker.xcodeproj -scheme VehicleTracker -destination "id=$UDID" \
+  -collect-test-diagnostics never
 ```
 
 For the manual end-to-end walkthrough against a local server (login, trip

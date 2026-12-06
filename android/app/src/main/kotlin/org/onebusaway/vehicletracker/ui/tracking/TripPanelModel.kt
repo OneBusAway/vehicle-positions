@@ -4,7 +4,9 @@ import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.data.map.MapFailure
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.data.map.downloadPercent
+import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.engine.TripStop
+import java.time.Instant
 
 /** One row of the panel's stop list. */
 internal sealed interface StopRow {
@@ -18,6 +20,18 @@ internal sealed interface StopRow {
 }
 
 internal enum class StopKind { PASSED, NEXT, UPCOMING, LAST }
+
+/**
+ * The time a stop's row shows: when [stop] is scheduled, or none on a run frequencies.txt runs, whose stops' times are
+ * the pattern each run follows and not this run's.
+ */
+internal fun stopRowTime(stop: TripStop, trip: TripGeometry): Instant? = if (trip.fromFrequencies) null else stop.arrivalAt
+
+/**
+ * When the run starts, by which the driver knows it: its first stop's departure. None on a run frequencies.txt runs,
+ * whose first stop's time is the pattern's and not when this run starts, nor for a trip with no stops.
+ */
+internal fun runStartsAt(trip: TripGeometry): Instant? = if (trip.fromFrequencies) null else trip.stops.firstOrNull()?.departureAt
 
 /**
  * The panel's stop list: the stops passed before the last one, folded into one row (with, [unfolded], the stops

@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.ui.routes
 
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,9 @@ fun RoutesScreen(
     viewModel: RoutesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // For startup timing, when the vehicle step skipped straight here: the screen is complete once the routes are
+    // listed, or why they aren't is.
+    ReportDrawnWhen { state !is RoutesUiState.Loading }
 
     RoutesScreenContent(
         state = state,
@@ -249,10 +253,10 @@ private fun LazyGridScope.label(key: String, text: @Composable () -> String) {
     }
 }
 
-/** A route as a big badge alone, in the Recent row and the grid; TalkBack reads it as "Route 7". */
+/** A route as a big badge alone, in the Recent row and the grid; TalkBack reads it as "Route 7", or by its long name. */
 @Composable
 private fun BigBadge(route: RouteItem, onRouteClick: (RouteItem) -> Unit, modifier: Modifier = Modifier) {
-    val description = stringResource(R.string.setup_route, route.badge.shortName)
+    val description = stringResource(R.string.setup_route, isolated(route.badge.spoken))
     RouteBadge(
         route = route.badge,
         modifier = modifier

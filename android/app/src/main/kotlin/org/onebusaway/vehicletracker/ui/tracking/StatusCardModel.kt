@@ -4,8 +4,10 @@ import org.onebusaway.vehicletracker.data.ReportsWaiting
 import org.onebusaway.vehicletracker.data.TrackingState
 import org.onebusaway.vehicletracker.engine.Adherence
 import org.onebusaway.vehicletracker.engine.AdherenceStatus
+import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.engine.TripStop
 import org.onebusaway.vehicletracker.ui.theme.StatusTone
+import java.time.Instant
 import java.time.ZoneId
 
 /**
@@ -41,19 +43,38 @@ internal sealed interface StatusCardModel {
         val zone: ZoneId,
     ) : StatusCardModel
 
+    /**
+     * Away from the route. On a run frequencies.txt runs ([fromFrequencies]) the next stop's time is the pattern's, not
+     * this run's, so neither the card nor the notification shows it.
+     */
     data class OffRoute(
         override val tone: StatusTone,
         val distanceFromRouteM: Double,
         val nextStop: TripStop,
         val distanceToNextStopM: Double,
         val zone: ZoneId,
+        val fromFrequencies: Boolean,
     ) : StatusCardModel
 
     /**
-     * No fix judged yet. The first stop and its zone are null only before the trip's shape and stops have
-     * loaded; [vehicleId] is null when there is no stored trip to read it from.
+     * On the route, on a run frequencies.txt runs: its stops' times are the pattern each run follows, so there are no
+     * times to judge it by or to show.
      */
-    data class WaitingForGps(val firstStop: TripStop?, val zone: ZoneId?, val vehicleId: String?) : StatusCardModel {
+    data class Unscheduled(val nextStop: TripStop, val distanceToNextStopM: Double) : StatusCardModel {
+        override val tone get() = StatusTone.NEUTRAL
+    }
+
+    /**
+     * No fix judged yet. The first stop and its zone are null only before the trip's shape and stops have
+     * loaded; [vehicleId] is null when there is no stored trip to read it from. [runStartsAt] is null on a run
+     * frequencies.txt runs, which has no start of its own, so the card leaves the time out.
+     */
+    data class WaitingForGps(
+        val firstStop: TripStop?,
+        val zone: ZoneId?,
+        val vehicleId: String?,
+        val runStartsAt: Instant?,
+    ) : StatusCardModel {
         override val tone get() = StatusTone.NEUTRAL
     }
 
@@ -67,14 +88,20 @@ internal fun statusCardModel(tracking: TrackingState, vehicleId: String?): Statu
     val adherence = tracking.adherence
     val geometry = tracking.geometry
     return when {
-        adherence != null && geometry != null -> judged(adherence, geometry.timezone)
+        adherence != null && geometry != null -> judged(adherence, geometry)
         tracking.active && geometry == null -> StatusCardModel.NoSchedule
-        else -> StatusCardModel.WaitingForGps(geometry?.stops?.firstOrNull(), geometry?.timezone, vehicleId)
+        else -> StatusCardModel.WaitingForGps(
+            geometry?.stops?.firstOrNull(),
+            geometry?.timezone,
+            vehicleId,
+            runStartsAt = geometry?.let(::runStartsAt),
+        )
     }
 }
 
-private fun judged(adherence: Adherence, zone: ZoneId): StatusCardModel {
+private fun judged(adherence: Adherence, trip: TripGeometry): StatusCardModel {
     val tone = adherenceTone(adherence)
+    val zone = trip.timezone
     return when (adherence.status) {
         AdherenceStatus.ON_TIME, AdherenceStatus.EARLY, AdherenceStatus.LATE -> StatusCardModel.Adherence(
             tone = tone,
@@ -96,7 +123,9 @@ private fun judged(adherence: Adherence, zone: ZoneId): StatusCardModel {
             nextStop = adherence.nextStop,
             distanceToNextStopM = adherence.distanceToNextStopM,
             zone = zone,
+            fromFrequencies = trip.fromFrequencies,
         )
+        AdherenceStatus.UNSCHEDULED -> StatusCardModel.Unscheduled(adherence.nextStop, adherence.distanceToNextStopM)
     }
 }
 

@@ -14,6 +14,7 @@ import org.onebusaway.vehicletracker.data.offlineQueueAccount
 import org.onebusaway.vehicletracker.data.tooOldToUpload
 import retrofit2.HttpException
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,12 +57,25 @@ class HistoryUploader @Inject constructor(
 ) {
     private val lock = Mutex()
 
+    /** How many [BacklogDrain]s are working through the queue: see [jobRunning]. */
+    private val drains = AtomicInteger()
+
     /**
      * Whether [BacklogUploadJob] is working through the queue, the pauses between its batches included. The job
      * says so here because JobScheduler, before Android 14, can't tell a job that is running from one that is waiting.
+     * A count, not a flag: a job JobScheduler has stopped can finish stopping after the one it started next has begun.
      */
-    @Volatile
-    var jobRunning = false
+    val jobRunning: Boolean get() = drains.get() > 0
+
+    /** Runs [drain], the job's work through the queue, with [jobRunning] true until it ends. */
+    suspend fun <T> whileJobRuns(drain: suspend () -> T): T {
+        drains.incrementAndGet()
+        try {
+            return drain()
+        } finally {
+            drains.decrementAndGet()
+        }
+    }
 
     /** Uploads one batch, unless another upload is on its way: null then. */
     suspend fun uploadIfIdle(nowEpochSec: Long): HistoryUpload? {

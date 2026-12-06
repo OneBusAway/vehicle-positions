@@ -5,7 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -22,7 +21,7 @@ interface VehiclePrefsStore {
 }
 
 /** Internal, not private, only because [org.onebusaway.vehicletracker.di.AppModule] provides the store. */
-internal val Context.vehiclePrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "vehicle_prefs")
+internal val Context.vehiclePrefsDataStore: DataStore<Preferences> by appPreferences("vehicle_prefs")
 
 /** Matches the recent-route cap in [DataStoreTripStateStore.addRecentRoute]. */
 private const val MAX_RECENT_VEHICLES = 5

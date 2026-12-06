@@ -42,7 +42,7 @@
           <td class="c-side">{{template "import-status" .Status}}</td>
           {{range $i, $cell := .Cells}}{{if $i}}<td{{if $cell}} data-label="{{(index $.Kind.Columns $i).Name}}"{{end}}>{{$cell}}</td>{{end}}{{end}}
           <td class="muted">{{.Changes}}{{if and .Changes .Note}}; {{end}}{{.Note}}</td>
-          {{if eq $.Kind.Name "drivers"}}<td class="right"><a class="btn btn-sm btn-tonal" href="/admin/driver-setup?user={{.UserID}}">{{template "icon-sm" "qr_code_2"}}Setup sheet</a></td>{{end}}
+          {{if eq $.Kind.Name "drivers"}}<td class="right">{{if not .Deactivated}}<a class="btn btn-sm btn-tonal" href="/admin/driver-setup?user={{.UserID}}">{{template "icon-sm" "qr_code_2"}}Setup sheet</a>{{end}}</td>{{end}}
         </tr>
         {{end}}
       </tbody>
@@ -53,7 +53,8 @@
   {{end}}
 </section>
 </div>
-{{with .Sheets}}<div class="sheets">{{range .}}<div style="break-after:page">{{template "setup-sheet" .}}</div>{{end}}</div>{{end}}
+{{/* A new page before every sheet but the first: a break after each would leave a blank page after the last. */}}
+{{with .Sheets}}<div class="sheets">{{range $i, $sheet := .}}<div{{if $i}} style="break-before:page"{{end}}>{{template "setup-sheet" $sheet}}</div>{{end}}</div>{{end}}
 {{else if .Rows}}
 <div class="page-head">
   <div class="page-head-main">

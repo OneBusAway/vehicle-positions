@@ -194,15 +194,47 @@ class TripReporterTest {
 
     @Test fun `gps unavailable takes precedence until restored`() = runTest {
         val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
+        val (reporter, tracking) = reporterWith(server)
+
+        reporter.report(trip, fix())
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        reporter.gpsAvailable(false)
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        reporter.gpsAvailable(true)
+        assertEquals("the send's own problem comes back", TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        server.shutdown()
+    }
+
+    // Play services does not always say location is back after saying it had gone: seen at the start of a second
+    // trip on the emulator, where the trip said No GPS while it reported every 10 seconds.
+    @Test fun `a fix that arrives clears no gps`() = runTest {
+        val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
         val (reporter, tracking) = reporterWith(server)
 
         reporter.gpsAvailable(false)
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        reporter.fixArrived()
+        assertEquals("cleared as the fix arrives, before its report", TrackingProblem.NONE, tracking.state.value.problem)
         reporter.report(trip, fix())
-        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
-        reporter.gpsAvailable(true)
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+        assertEquals(1, tracking.state.value.fixesSent)
+        server.shutdown()
+    }
+
+    // The service launches a fix's report in a coroutine, so Play services can say location has gone after the fix
+    // arrived and before its report runs (Aaron on #942). The report must not undo that.
+    @Test fun `no gps said after a fix arrived stays when that fix is reported`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        val (reporter, tracking) = reporterWith(server)
+
+        reporter.fixArrived()
+        reporter.gpsAvailable(false)
+        reporter.report(trip, fix())
+        assertEquals(1, server.requestCount)
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
         server.shutdown()
     }
 

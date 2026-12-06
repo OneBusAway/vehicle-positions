@@ -96,14 +96,17 @@ The server needs the agency's GTFS static schedule and **refuses to start
 without it**: set `GTFS_STATIC_URL` to a GTFS static zip, as an `http(s)://`
 URL or a local file path. Drivers pick their route and run from this schedule,
 so a server without one could not serve a driver at all. The server exits `1`
-before touching the database when the variable is unset, and also exits `1`
-when a schedule is set but cannot be loaded at startup, so an operator
-upgrading with a stale or unreachable `GTFS_STATIC_URL` must fix it.
+before touching the database when the variable is unset. It also exits `1`
+when a schedule is set but cannot be loaded at startup and the database holds
+no copy of it from an earlier start, so an operator upgrading with a stale
+`GTFS_STATIC_URL` must fix it. With a copy of that same schedule, the server
+starts on it and logs a warning, so a schedule host that is down for a while
+does not keep a restart from coming up.
 
 The schedule is served as the **driver GTFS catalog**: three read-only
 endpoints the driver apps use to pick a trip and draw its route. They take a
 driver, admin or viewer bearer token (the admin UI's session cookie also works,
-as on every `requireAuth` route), since the admin's map and search read them
+as on every `auth.RequireAuth` route), since the admin's map and search read them
 too. Only routes with at least one trip that has a shape
 appear in the catalog, because the index skips shapeless trips — a route
 missing from the picker means its trips have no `shape_id`.
@@ -111,7 +114,7 @@ missing from the picker means its trips have no `shape_id`.
 | Method + path | Purpose |
 |---|---|
 | `GET /api/v1/gtfs/routes` | Routes with at least one trip, in display order. |
-| `GET /api/v1/gtfs/routes/{route_id}/trips?date=YYYYMMDD` | The route's trips active on a service date (default: today's), with absolute start and end times, and each trip's run number and block id when the feed has them. |
+| `GET /api/v1/gtfs/routes/{route_id}/trips?date=YYYYMMDD` | The route's trips active on a service date (default: today's), with absolute start and end times, each trip's run number and block id when the feed has them, and whether frequencies.txt runs it. |
 | `GET /api/v1/gtfs/trips/{trip_id}?date=YYYYMMDD` | One trip's shape, stops with absolute times, and the adherence thresholds the server applies. |
 
 ### Rider mode (crowdsourced positions)
@@ -135,14 +138,14 @@ unparseable value logs and falls back to its default.
 |---|---|---|
 | `RIDER_MODE_ENABLED` | `false` | Enable rider routes, engine and feed merge. |
 | `GTFS_STATIC_URL` | — (required; exit 1 if missing) | GTFS zip URL or path. Required whether or not rider mode is on — see [GTFS schedule](#gtfs-schedule). |
-| `GTFS_STATIC_REFRESH` | `24h` | Re-download and rebuild the index. Failure keeps the old index and logs. |
-| `TRUSTED_GTFS_RT_URLS` | empty | Comma-separated external VehiclePositions feed URLs. The server's own driver-reported positions are always a trusted source when the driver entered the GTFS trip id (matching is by trip id, so a route-only driver report doesn't count); with no external feed, a trip no driver is reporting that way has corroboration `unavailable`. |
+| `GTFS_STATIC_REFRESH` | `24h` | Re-download and rebuild the index. Failure keeps the old index and logs. After a start on the saved copy, retried every 5 minutes (or this often, if shorter) until it loads. |
+| `TRUSTED_GTFS_RT_URLS` | empty | Comma-separated external VehiclePositions feed URLs. The server's own driver-reported positions are always a trusted source when the driver entered the GTFS trip id (matching is by trip id, so a route-only driver report doesn't count); with no external feed, a trip no driver is reporting that way has corroboration `unavailable`. A trip with two or more vehicles on it at once, in a feed or among this server's drivers, as on a route run by headway, also has corroboration `unavailable`: it isn't known which vehicle the rider is on, so the rider is checked against none. The trip still counts as covered, so no rider estimate is published for it. |
 | `TRUSTED_FEED_POLL` | `30s` | Poll interval; sends `If-None-Match` / `If-Modified-Since` when the server gave `ETag` / `Last-Modified`. |
 | `TRUSTED_FEED_MAX_AGE` | `5m` | Trusted entities older than this are dropped from the snapshot. |
 | `RIDER_JWT_TTL` | `8760h` | Rider token lifetime. |
 | `RIDER_MAX_SHAPE_DISTANCE` | `60` | Metres from shape (plus reported accuracy) for a point to match. |
 | `RIDER_MAX_SPEED` | `35` | Metres per second; implied along-shape speed above this is implausible. |
-| `RIDER_SCHEDULE_EARLY` / `RIDER_SCHEDULE_LATE` | `15m` / `90m` | Schedule-adherence window. |
+| `RIDER_SCHEDULE_EARLY` / `RIDER_SCHEDULE_LATE` | `15m` / `90m` | Schedule-adherence window. `RIDER_SCHEDULE_LATE` also sets how late the day before's run may be and still be dated to that day, with rider mode on or off. |
 | `RIDER_POINT_MAX_AGE` | `90s` | A ride whose latest *matched* point is older than this stops contributing to the feed, even while its phone keeps sending points that don't match. That matched point is the position published for it. |
 | `RIDER_POINT_RETENTION` | `168h` | `ride_points` rows older than this are deleted hourly. |
 
@@ -342,8 +345,8 @@ An account has one of three roles: `driver`, `admin` or `viewer`. A viewer
 signs in to the admin UI and sees every page, and its token reads every
 `GET` route under `/api/v1/admin/`, as an admin's does. Every other method is
 refused with `403 admin access required`, on the pages and in the API alike:
-`requireAdmin` and the admin UI's `requireAdminPage` let a viewer through for
-`GET` and `HEAD` only (`adminGateAllows` in `auth.go`), so a route added later
+`auth.RequireAdmin` and the admin UI's `requireAdminPage` let a viewer through for
+`GET` and `HEAD` only (`model.AdminGateAllows`), so a route added later
 needs nothing of its own. The driver API (`POST /api/v1/locations`,
 `/api/v1/locations/history`, `/api/v1/trips/*`, `GET /api/v1/trips`,
 `GET /api/v1/vehicles`, `GET /api/v1/map` and `GET /api/v1/agency`) refuses a
@@ -446,8 +449,10 @@ Response codes:
 - `409 Conflict` — the driver has no active trip on `vehicle_id` (start one with
   `POST /api/v1/trips/start` first), or a `trip_id` or `route_id` the report
   carries differs from the active trip's.
+- `413 Content Too Large` — the body is over 1 MiB.
 - `415 Unsupported Media Type` — non-JSON `Content-Type`.
-- `429 Too Many Requests` — driver exceeded the ingest rate limit.
+- `429 Too Many Requests` — driver exceeded the ingest rate limit. `Retry-After`
+  says how many seconds until the next report is taken.
 - `500 Internal Server Error` — the location could not be persisted. The
   in-memory tracker is left untouched, so a failed write never reaches the
   GTFS-RT feed.
@@ -695,10 +700,12 @@ Response codes:
   owner has been deleted or deactivated. All five return an identical
   `{"error":"invalid or expired refresh token"}` body: which one it is would
   tell an attacker something.
+- `413 Content Too Large` — the body is over 1 KiB.
 - `415 Unsupported Media Type` — non-JSON `Content-Type`.
 - `429 Too Many Requests` — per-IP rate limit. The endpoint is unauthenticated,
   so it is limited like login, but on a separate budget of 60 a minute: a
-  burst of refreshes from one address never blocks logins from it.
+  burst of refreshes from one address never blocks logins from it. `Retry-After`
+  says how many seconds to wait.
 - `500 Internal Server Error` — the token could not be read or rotated, or
   revoking the user's tokens after a replay failed.
 

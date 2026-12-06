@@ -36,6 +36,45 @@ import Testing
         #expect(board.openAt == "b")
     }
 
+    /// A run frequencies.txt runs has only its pattern's times: listed first,
+    /// with No schedule for its time, never gone, Now or Next. The timetabled
+    /// runs keep their line and their Now.
+    func frequent(_ id: String, _ hour: Int, _ minute: Int) -> TripSummary {
+        var trip = run(id, hour, minute)
+        trip.fromFrequencies = true
+        return trip
+    }
+
+    @Test func aMixedRouteListsItsFrequentRunsFirstAndTheTimetabledOnesKeepTheirLine() {
+        let board = board(at: TripFixtures.at(7, 0), [frequent("f1", 6, 5), run("a", 6, 28), run("b", 6, 43), frequent("f2", 6, 50),
+                                                      run("c", 6, 58), run("d", 7, 13)])
+        #expect(board.runs.map(\.id) == ["f1", "f2", "a", "b", "c", "d"])
+        #expect(board.runs.map(\.fromFrequencies) == [true, true, false, false, false, false])
+        #expect(board.runs.map(\.past) == [false, false, true, true, false, false])
+        #expect(board.runs.map(\.highlight) == [nil, nil, nil, nil, .now, nil])
+        #expect(board.nowAt == 4)
+        #expect(board.openAt == "b")
+        #expect(RunRow.time(of: board.runs[0], timezone: "America/Los_Angeles") == "No schedule")
+        #expect(RunRow.time(of: board.runs[2], timezone: "America/Los_Angeles").hasPrefix("6:28"))
+    }
+
+    @Test func aRouteOnlyFrequenciesTxtRunsHasNoLineAndOpensAtTheTop() {
+        let all = boards(at: TripFixtures.at(9, 0), [frequent("f1", 6, 5), frequent("f2", 6, 50)])
+        let board = all.boards[0]
+        #expect(board.runs.map(\.past) == [false, false])
+        #expect(board.runs.map(\.highlight) == [nil, nil])
+        #expect(board.nowAt == nil)
+        #expect(board.openAt == "f1")
+        #expect(board.tipRun == "f1")
+        #expect(all.start == 0)
+    }
+
+    @Test func aFrequentRunAsksToStartWithNoTime() {
+        let board = board(at: TripFixtures.at(7, 0), [frequent("f1", 6, 5), run("a", 7, 13)])
+        #expect(PickerText.startTitle(of: board.runs[0], timezone: "America/Los_Angeles") == "Start this run?")
+        #expect(PickerText.startTitle(of: board.runs[1], timezone: "America/Los_Angeles").hasPrefix("Start the 7:13"))
+    }
+
     @Test func beforeTheFirstRunThereIsNoLineAndTheBoardOpensAtTheTop() {
         let board = board(at: TripFixtures.at(6, 0), day)
         #expect(board.runs.map(\.highlight) == [.next, nil, nil, nil])

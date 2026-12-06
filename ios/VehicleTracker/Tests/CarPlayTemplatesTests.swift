@@ -127,6 +127,27 @@ import Testing
         #expect(items[5].detail == "±7 m")
     }
 
+    /// A run frequencies.txt runs: its stops' times are the pattern's, so
+    /// neither the Trip row nor the Next stop row shows one, and the car
+    /// says No schedule as the phone does.
+    @Test func detailItemsOfARunFromFrequenciesShowNoTimes() throws {
+        var frequent = active
+        frequent.trip.fromFrequencies = true
+        let a = try #require(AdherenceEvaluator(trip: frequent.trip))
+            .evaluate(TripFixtures.fix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(9, 5), accuracy: 7), previous: nil)
+        let items = CarPlayTemplates.detailItems(status: try status(a, phase: .active(frequent)), adherence: a, fixesSent: 214)
+        #expect(items[1].detail == "North")
+        #expect(items[2].detail == "No schedule")
+        #expect(items[3].detail == "Stop ST3 · \(Formatters.distance(a.distanceToNextStop))")
+        #expect(CarPlayTemplates.timeRemainingColor(for: a) == .default)
+    }
+
+    @Test func maneuverVariantsOfARunFromFrequenciesShowNoTime() {
+        let stop = TripFixtures.t1.stops[1]
+        #expect(CarPlayTemplates.maneuverVariants(stop: stop, answer: "No schedule", timezone: nil) == ["Stop ST2 · No schedule", "Stop ST2"])
+        #expect(CarPlayTemplates.maneuverVariants(stop: stop, answer: nil, timezone: nil) == ["Stop ST2"])
+    }
+
     /// A feed may give a route only one of its two names, as King County's
     /// gives no long names: the Route row shows the one, with nothing dangling.
     @Test func detailItemsNameARouteWithOneNameOnce() throws {
@@ -303,7 +324,9 @@ import Testing
         alert.actions[0].handler(alert.actions[0])
         #expect(dismissed)
         let denied = CarPlayTemplates.startRefusedAlert(TripSessionError.locationDenied, vehicleID: "4317") {}
-        #expect(denied.titleVariants.first == TripSessionError.locationDenied.localizedDescription, "only the unasked start reads differently")
+        // Long then short, as for every other named refusal: the car shows the first that fits.
+        #expect(denied.titleVariants == ["Location is off for OBA Vehicle Tracker. Turn it on in Settings to start a trip.", "Couldn't start the trip."],
+                "only the unasked start reads differently")
     }
 
     @Test func routeSectionsPutRecentFirst() {
@@ -338,6 +361,26 @@ import Testing
         #expect(items[0].text?.hasSuffix("→ North") == true)
         #expect(items[0].detailText == "A → B")
         #expect(items[1].detailText == "Now · A → B")
+    }
+
+    /// Runs frequencies.txt runs come first, with No schedule for their time
+    /// and never marked Now, and the car asks to start one with no time.
+    @Test func tripItemsListFrequentRunsFirstWithNoTime() {
+        var frequent = TripSummary(id: "f", headsign: "North", directionID: 0, startsAt: TripFixtures.at(6, 0), endsAt: TripFixtures.at(6, 30),
+                                   firstStop: "A", lastStop: "B")
+        frequent.fromFrequencies = true
+        let page = RouteTripsPage(routeID: "R1", serviceDate: "20260902", timezone: "America/Los_Angeles", trips: [
+            TripSummary(id: "a", headsign: "North", directionID: 0, startsAt: TripFixtures.at(7, 0), endsAt: TripFixtures.at(7, 30), firstStop: "A", lastStop: "B"),
+            frequent,
+            TripSummary(id: "b", headsign: "North", directionID: 0, startsAt: TripFixtures.at(8, 0), endsAt: TripFixtures.at(8, 30), firstStop: "A", lastStop: "B"),
+        ])
+        let items = CarPlayTemplates.tripItems(page, now: TripFixtures.at(8, 10), onSelect: { _ in })
+        // The run just gone, then the run under way, after the frequent one.
+        let departure = { (hour: Int) in PickerText.departure(Formatters.clock(TripFixtures.at(hour, 0), timezone: page.timezone), "North") }
+        #expect(items.map(\.text) == ["No schedule → North", departure(7), departure(8)])
+        #expect(items.map(\.detailText) == ["A → B", "A → B", "Now · A → B"])
+        let start = CarPlayTemplates.startAlert(time: nil, route: "7", headsign: "North", vehicle: "4317", onStart: {}, onCancel: {})
+        #expect(start.titleVariants == ["Start this run?"])
     }
 
     /// The detail under a plain run and under the run marked Now, both runs

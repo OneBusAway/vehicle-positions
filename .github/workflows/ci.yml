@@ -47,7 +47,7 @@ jobs:
         run: |
           # Same version as SQLC_VERSION in the Makefile — bump both together.
           go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
-          cd db && sqlc diff || { echo "db/ is stale against db/query.sql; run 'make generate' and commit"; exit 1; }
+          cd internal/store/db && sqlc diff || { echo "internal/store/db/ is stale against its query.sql; run 'make generate' and commit"; exit 1; }
 
       - name: Vet
         run: go vet ./...

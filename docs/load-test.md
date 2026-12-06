@@ -7,8 +7,8 @@ described here.
 
 ## Setup
 
-- **When and what:** 2026-11-13, `main` at commit `592972f`.
-- **Server:** built with the Dockerfile's build command,
+- **When and what:** 2026-12-05, `main` at commit `ec26fb0`.
+- **Server:** built with the Dockerfile's flags, for Linux:
   `CGO_ENABLED=0 GOOS=linux go build` (Go 1.26.1), and run in an `alpine:3.21`
   container with `--cpus 1 --memory 1g`. Settings were at their defaults apart
   from the database address, `JWT_SECRET`, the bootstrap admin account and the
@@ -24,8 +24,8 @@ described here.
   no proxy. Each vehicle signs in as its own driver, starts a trip from the demo
   schedule and reports its position along that trip.
 - **Each level** started from an empty database and a new server. The simulator
-  first creates its drivers, vehicles and assignments, which took between 25
-  seconds (50 vehicles) and 1 minute 41 seconds (200). The numbers below are
+  first creates its drivers, vehicles and assignments, which took between 24
+  seconds (50 vehicles) and 1 minute 34 seconds (200). The numbers below are
   from the 10 minutes of driving after that.
 - **Measured:** report latency from the simulator's own log lines
   (`POST 201 (12ms)`); `docker stats` about every 2 seconds; each container's
@@ -33,66 +33,60 @@ described here.
   the feed, fetched from the host every 10 seconds through the published port;
   the database and `location_points` sizes at the start and end of the window.
 - **Host:** Docker Desktop on an Apple M1 laptop, its VM given 8 CPUs and
-  7.7 GiB, with other projects' containers running at the same time. Expect
-  different numbers on a cloud VM.
-
-The 50-vehicle level was run twice, because the first run's slow reports all
-fell within five minutes in a row (see below).
+  7.7 GiB, with other projects' containers running at the same time. The
+  laptop was on battery for the 200-vehicle level. Expect different numbers on
+  a cloud VM.
 
 ## Results
 
-Each item lists the runs in the same order: 50 vehicles (first run), 50
-(rerun), 100, 200.
+Each item lists the levels in the same order: 50, 100 and 200 vehicles.
 
-- **Errors:** none. 2,950, 2,950, 5,900 and 11,800 reports, every one answered
-  `201`, and no request failed.
-- **Report latency, p50 / p95 / p99:** 13 / 473 / 615 ms, 9 / 21 / 83 ms,
-  10 / 67 / 82 ms, 4 / 23 / 98 ms. The slowest single report in each run took
-  724, 93, 239 and 138 ms.
-- **Server CPU, `docker stats` mean and highest sample:** 1.1% and 51.5%,
-  0.6% and 5.8%, 0.9% and 9.3%, 1.5% and 19.0% of its one CPU.
-- **Postgres CPU, same:** 1.4% and 62.4%, 1.0% and 12.1%, 1.4% and 20.2%,
-  2.3% and 28.2%.
-- **Memory, highest `docker stats` sample:** server 33, 31, 37 and 44 MiB;
-  Postgres 51, 53, 61 and 56 MiB, out of 1 GB each.
-- **Feed size:** 6,015, 12,015 and 24,015 bytes of protobuf for 50, 100 and 200
-  vehicles, 120 bytes a vehicle. With `?format=json`: 14,777, 29,437 and 58,808
-  bytes.
-- **Feed fetch time from the host, p50 / p95:** 4.0 / 45.4 ms, 2.4 / 3.5 ms,
-  3.1 / 9.7 ms, 3.7 / 8.1 ms.
+- **Errors:** none. 2,950, 5,900 and 11,800 reports, every one answered `201`,
+  and no request failed.
+- **Report latency, p50 / p95 / p99:** 19 / 32 / 73 ms, 9 / 23 / 29 ms,
+  13 / 70 / 78 ms. The slowest single report in each run took 79, 52 and 84 ms.
+- **Server CPU, `docker stats` mean and highest sample:** 0.5% and 6.7%,
+  0.6% and 8.5%, 1.2% and 13.6% of its one CPU.
+- **Postgres CPU, same:** 0.7% and 13.3%, 1.0% and 14.2%, 2.3% and 22.5%.
+- **Memory, highest `docker stats` sample:** server 63, 71 and 69 MiB;
+  Postgres 62, 56 and 59 MiB, out of 1 GB each.
+- **Feed size:** 6,716, 13,416 and 26,815 bytes of protobuf, 134 bytes a
+  vehicle. With `?format=json`: 20,146, 40,202 and 80,277 bytes.
+- **Feed fetch time from the host, p50 / p95:** 3.3 / 5.0 ms, 4.1 / 5.4 ms,
+  4.7 / 6.1 ms.
 - **Postgres growth per hour** (each 10-minute window's growth times six): the
-  database grew 7.2, 7.1, 13.7 and 24.8 MiB an hour, almost all of it
-  `location_points`, at 17,730, 17,700, 35,400 and 70,918 rows an hour and 356
-  to 392 bytes a row including its indexes.
+  database grew 8.0, 13.6 and 25.0 MiB an hour, almost all of it
+  `location_points`, at 17,700, 35,400 and 70,800 rows an hour and 364 to 428
+  bytes a row including its indexes.
 
 ## What limits first
 
 Nothing ran out. At 200 vehicles every report was accepted, neither container
-averaged more than 2.3% of its CPU, and neither used more than 56 MiB of its
-1 GB. In the order they would matter:
+averaged more than 2.3% of its CPU, and neither used more than 71 MiB of its
+1 GB at any level. In the order they would matter:
 
 1. **Postgres CPU, during bursts.** The simulator starts every vehicle at the
    same moment, so each vehicle's report lands in the same second of every
    10-second cycle: in every run, all 50, 100 or 200 reports of a cycle were
    logged within one second of each other. During those bursts Postgres used
-   up its one CPU and the kernel held it back, for 0.18, 1.88 and 0.35 seconds
-   over the windows of the 50-vehicle rerun, the 100 and the 200. The server
-   was never held back in those runs. So the p95 and p99 above are what a
+   up its one CPU and the kernel held it back, for 0.18, 0.05 and 8.63 seconds
+   over the windows of the 50, the 100 and the 200, the last with the laptop
+   on battery. The server was never held back. So the p95 and p99 above are what a
    report sees when it arrives together with every other vehicle's. Real
    phones start their trips at different times, so their reports spread out
    over the 10 seconds.
-2. **Disk, over time.** Growth follows the number of reports: 356 to 392 bytes
-   of `location_points` each, which was 24.8 MiB an hour at 200 vehicles. The
+2. **Disk, over time.** Growth follows the number of reports: 364 to 428 bytes
+   of `location_points` each, which was 25.0 MiB an hour at 200 vehicles. The
    server also logs one line for every request, 149 bytes for a report, which
    was 10.1 MiB an hour for the reports alone at 200 vehicles. Neither stops
    on its own. `LOCATION_RETENTION_PERIOD` bounds the table (see
    [configuration.md](configuration.md#location-retention)), and the log needs
    rotation in whatever collects it.
-3. **The host, more than the load.** The first 50-vehicle run had a p95 of
-   473 ms, and every report slower than 200 ms fell within five minutes in a
-   row, while the rerun had 21 ms and the 200-vehicle run 23 ms. These runs
-   shared a laptop with other work. One run's tail on a shared machine says
-   little, so repeat the test on the VM you will deploy to.
+3. **The host, more than the load.** The 200-vehicle level's p95 of 70 ms is
+   three times the 100's, and its Postgres was held back for 8.63 seconds
+   where the 100's was for 0.05, while the laptop it shared with other work
+   ran on battery. One run's tail on a shared machine says little, so repeat
+   the test on the VM you will deploy to.
 
 Not covered: more than 200 vehicles, so the point where something does run out
 is still unknown; TLS, a reverse proxy and phones on mobile networks; admin UI
@@ -105,7 +99,7 @@ your machine's CPU, which is what Docker runs. Port 8086 is only an example.
 
 ```bash
 OUT=$(mktemp -d)
-CGO_ENABLED=0 GOOS=linux go build -o "$OUT/vehicle-positions" .
+CGO_ENABLED=0 GOOS=linux go build -o "$OUT/vehicle-positions" ./cmd/server
 CGO_ENABLED=0 GOOS=linux go build -o "$OUT/simulator" ./cmd/simulator
 PASSWORD=$(openssl rand -hex 16)
 

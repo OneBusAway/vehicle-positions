@@ -97,7 +97,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/LoginResponse'
         '400':
-          description: Missing or invalid request body.
+          description: |
+            Invalid JSON, an unknown field, trailing data, or a missing
+            `email` or `password`.
           content:
             application/json:
               schema:
@@ -108,10 +110,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: |
             Too many login attempts. The limiter keys on client IP and the
             submitted email; a successful login clears the email's counter.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -176,6 +185,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
@@ -183,6 +194,9 @@ paths:
             Too many attempts from this IP. The endpoint has its own per-IP
             budget, separate from login's, so a burst of refreshes does not
             block logins from the same address.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -242,10 +256,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Rate limit exceeded for this driver.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -315,6 +334,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Too many history uploads from this driver.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -393,6 +415,9 @@ paths:
           description: |
             Too many wrong passwords. They count with the account's failed
             logins.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -518,6 +543,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Too many registrations from this client.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -585,6 +613,9 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '429':
           description: Rides are being started too quickly for this rider.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -651,6 +682,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Batches are arriving faster than the reporting interval allows.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -707,6 +741,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Too many requests from this rider.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
           content:
             application/json:
               schema:
@@ -1562,6 +1599,7 @@ paths:
           required: false
           schema:
             type: string
+            maxLength: 255
           description: |
             Case-insensitive substring search over driver name, route id, and
             GTFS trip id. It does not search vehicle fields — use `vehicle_id`
@@ -2022,6 +2060,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
@@ -2096,6 +2136,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -2127,6 +2169,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: User has trips and cannot be deleted; deactivate the user instead.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: The user is the last active admin, and deleting it would lock everyone out of the admin site.
           content:
             application/json:
               schema:
@@ -2549,6 +2597,17 @@ components:
         $ref: '#/components/schemas/VehicleID'
       description: Vehicle identifier.
 
+  headers:
+    RetryAfter:
+      description: |
+        Whole seconds to wait before trying again. A request sent after that
+        long is not refused by the same limit: the full window for the login,
+        password change, refresh and rider registration limits, and one
+        interval for the per-driver and per-rider ones.
+      schema:
+        type: integer
+        minimum: 1
+
   responses:
     BadRequest:
       description: Invalid request.
@@ -2624,7 +2683,7 @@ components:
   schemas:
     # Every vehicle-id-shaped field references this schema instead of
     # restating the constraints, so the drift guard has a single place to
-    # compare against vehicleIDPattern / maxVehicleIDLength in handlers.go.
+    # compare against model.VehicleIDPattern / model.MaxVehicleIDLength in internal/model.
     VehicleID:
       type: string
       minLength: 1
@@ -2632,7 +2691,7 @@ components:
       pattern: '^[a-zA-Z0-9._-]+$'
       description: |
         Agency-assigned vehicle identifier. Constraints mirror
-        `maxVehicleIDLength` and `vehicleIDPattern` in `handlers.go`.
+        `model.MaxVehicleIDLength` and `model.VehicleIDPattern` in `internal/model`.
 
     ErrorResponse:
       type: object
@@ -2640,7 +2699,7 @@ components:
       properties:
         error:
           type: string
-          description: Human-readable error message (matches the `writeJSON` helper).
+          description: Human-readable error message (matches the `httpx.WriteJSON` helper).
 
     StatusResponse:
       type: object
@@ -2651,6 +2710,7 @@ components:
 
     LoginRequest:
       type: object
+      additionalProperties: false
       required: [email, password]
       properties:
         email:
@@ -3347,7 +3407,7 @@ components:
 
     CatalogTripSummary:
       type: object
-      required: [id, headsign, short_name, block_id, direction_id, starts_at, ends_at, first_stop, last_stop]
+      required: [id, headsign, short_name, block_id, direction_id, starts_at, ends_at, first_stop, last_stop, from_frequencies]
       properties:
         id:
           type: string
@@ -3372,6 +3432,13 @@ components:
           type: string
         last_stop:
           type: string
+        from_frequencies:
+          type: boolean
+          description: |
+            True when frequencies.txt runs the trip, by headway or at exact
+            times, as on the trip itself. starts_at and ends_at are then the
+            start and end of the pattern each run follows, placed on
+            service_date, not the times of any one run.
 
     CatalogTrip:
       type: object
@@ -3915,14 +3982,14 @@ components:
           description: Null while the ride is still active.
 
     # Named so the drift guard has a stable address to pin against
-    # defaultListLimit / maxListLimit in handlers.go.
+    # httpx.DefaultListLimit / httpx.MaxListLimit in internal/httpx/list.go.
     ListLimit:
       type: integer
       minimum: 1
       maximum: 200
       default: 50
 
-    # maxListOffset is math.MaxInt32: the paged queries take an int32 offset,
+    # httpx.MaxListOffset is math.MaxInt32: the paged queries take an int32 offset,
     # and a larger value would wrap negative and surface as a 500 rather than
     # a 400.
     ListOffset:
@@ -3932,7 +3999,8 @@ components:
       default: 0
 
     # Named so the drift guard has a stable address to pin against
-    # defaultTripListLimit / maxTripListLimit in admin_live_handlers.go.
+    # httpx.DefaultListLimit / httpx.MaxListLimit, which the trip lists share
+    # with the other list endpoints.
     TripListLimit:
       type: integer
       minimum: 1
@@ -4747,8 +4815,10 @@ components:
           format: date-time
           description: |
             When the driver ended the trip, by the phone's clock. A phone that
-            ended the trip offline sends it with the end it sends later. It is
-            kept between the trip's start and now; absent means now.
+            ended the trip offline keeps the end and sends it later, with this
+            set, before its driver's next trip start or sign-out, or when they
+            open My trips. It is kept between the trip's start and now; absent
+            means now.
 
     Trip:
       type: object

@@ -59,7 +59,7 @@ extension Adherence {
         case .early: .early
         case .late: .late
         case .offSchedule: scheduleDeviation < 0 ? .early : .late
-        case .offRoute: .neutral
+        case .offRoute, .unscheduled: .neutral
         }
     }
 }
@@ -101,8 +101,9 @@ nonisolated enum TripRun {
     /// earliest still running: on a frequent route that run can be an hour in,
     /// and the driver is about to drive the one starting nearest now. A tie
     /// goes to the later start, since the earlier run is already under way.
+    /// Never a run frequencies.txt runs, whose times are its pattern's.
     static func highlighted(in trips: [TripSummary], now: Date) -> TripSummary? {
-        trips.filter { $0.endsAt >= now }.min { a, b in
+        trips.filter { !$0.fromFrequencies && $0.endsAt >= now }.min { a, b in
             let fromA = abs(a.startsAt.timeIntervalSince(now)), fromB = abs(b.startsAt.timeIntervalSince(now))
             return fromA == fromB ? a.startsAt > b.startsAt : fromA < fromB
         }

@@ -46,6 +46,7 @@ import org.onebusaway.vehicletracker.ui.permissions.RowState.OFF
 import org.onebusaway.vehicletracker.ui.permissions.RowState.SKIPPED
 import org.onebusaway.vehicletracker.ui.permissions.checklist
 import org.onebusaway.vehicletracker.ui.permissions.next
+import org.onebusaway.vehicletracker.ui.permissions.onLocationOff
 
 /**
  * The permission sequence before a trip. What is asked, and in what order, is as it was before the checklist; the
@@ -321,6 +322,66 @@ class PermissionStepsTest {
 
         assertTrue(controller.visible)
         assertEquals(OFF, controller.checklist.last().state)
+    }
+
+    // Rotate, or go back, while the checklist checks location: Play services answers after the page that asked has gone,
+    // and its launcher with it.
+    @Test fun `location off is not answered once the checklist that asked has gone`() {
+        val controller = PermissionFlowController { everything }
+        controller.start()
+        controller.dispatch(fineAndCoarse)
+        val check = controller.startLocationCheck()
+        val asked = mutableListOf<Any>()
+
+        controller.onLocationOff(Exception("location is off"), pageShown = false, check) { asked += it }
+
+        assertEquals(emptyList<Any>(), asked)
+        assertEquals(CHECK_LOCATION_SETTINGS, controller.flow.step)
+    }
+
+    @Test fun `location off with no prompt to show is counted off while the checklist is up`() {
+        val controller = PermissionFlowController { everything }
+        controller.start()
+        controller.dispatch(fineAndCoarse)
+        val check = controller.startLocationCheck()
+        val asked = mutableListOf<Any>()
+
+        controller.onLocationOff(Exception("location is off"), pageShown = true, check) { asked += it }
+
+        assertEquals(emptyList<Any>(), asked)
+        assertEquals(LOCATION_SETTINGS_OFF, controller.flow.step)
+    }
+
+    // Back on the checklist while it checks location: the page under it stays up, but the driver has left the check.
+    @Test fun `location off is not answered once the driver has gone back from the checklist`() {
+        val controller = PermissionFlowController { everything }
+        controller.start()
+        controller.dispatch(fineAndCoarse)
+        val check = controller.startLocationCheck()
+        assertTrue(controller.answersLocationCheck(pageShown = true, check))
+
+        controller.cancel()
+
+        assertFalse(controller.answersLocationCheck(pageShown = true, check))
+    }
+
+    // Back during the check, then the run tapped again before Play services answers: the flow is checking location once
+    // more, with a check of its own, and the first one's answer must not stand for it.
+    @Test fun `an answer to a check from before going back is not taken for the next one`() {
+        val controller = PermissionFlowController { everything }
+        controller.start()
+        controller.dispatch(fineAndCoarse)
+        val first = controller.startLocationCheck()
+        controller.cancel()
+        controller.start()
+        controller.dispatch(fineAndCoarse)
+        val second = controller.startLocationCheck()
+
+        controller.onLocationOff(Exception("location is off"), pageShown = true, first) {}
+
+        assertFalse(controller.answersLocationCheck(pageShown = true, first))
+        assertEquals("the first check's answer changes nothing", CHECK_LOCATION_SETTINGS, controller.flow.step)
+        assertTrue(controller.answersLocationCheck(pageShown = true, second))
     }
 
     @Test fun `the checklist goes once the run starts, or the driver goes back`() {

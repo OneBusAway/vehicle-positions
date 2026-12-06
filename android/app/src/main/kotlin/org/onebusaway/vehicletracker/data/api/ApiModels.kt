@@ -147,7 +147,9 @@ fun LocationReportDto.toHistoryPoint() = HistoryPointDto(
  * with a zone offset — because only the screen that displays them knows which zone to read them
  * in; see `clockTime` in `ui/runs/HighlightedRun.kt`. [shortName] (GTFS's `trip_short_name`, a
  * run or train number) and [blockId] are "" when the feed gives none, and also when the server
- * predates them, so a newer app still loads an older server's runs.
+ * predates them, so a newer app still loads an older server's runs. [fromFrequencies] is set when frequencies.txt runs
+ * the trip, by headway or at exact times: [startsAt] and [endsAt] are then the pattern's, not any one run's. False from
+ * a server that predates it.
  */
 @Serializable data class TripSummaryDto(
     val id: String,
@@ -159,6 +161,7 @@ fun LocationReportDto.toHistoryPoint() = HistoryPointDto(
     @SerialName("last_stop") val lastStop: String,
     @SerialName("short_name") val shortName: String = "",
     @SerialName("block_id") val blockId: String = "",
+    @SerialName("from_frequencies") val fromFrequencies: Boolean = false,
 )
 
 @Serializable data class RouteTripsDto(
@@ -184,6 +187,11 @@ fun LocationReportDto.toHistoryPoint() = HistoryPointDto(
     val shape: ShapeDto,
     val stops: List<TripStopDto>,
     val thresholds: AdherenceThresholdsDto,
+    /**
+     * True when frequencies.txt runs the trip: its stops' times are then the pattern each run follows, not the times
+     * of the run a vehicle is on. False from a server that predates it.
+     */
+    @SerialName("from_frequencies") val fromFrequencies: Boolean = false,
 )
 
 @Serializable data class TripRouteDto(

@@ -136,14 +136,18 @@ internal fun TripPanel(
                 .graphicsLayer { alpha = rowsAlpha() },
         ) {
             OccupancyRow(selected = state.activeTrip?.occupancy, onClick = onOccupancyClick)
-            val firstStop = geometry?.stops?.firstOrNull()
-            if (geometry != null && firstStop != null) {
-                val startsAt = formatClock(firstStop.departureAt, geometry.timezone, LocalLocale.current.platformLocale)
-                FactRow(
-                    icon = R.drawable.ic_directions_bus,
-                    label = stringResource(R.string.tracking_fact_run),
-                    value = state.activeTrip?.vehicleId?.let { stringResource(R.string.tracking_fact_run_vehicle, startsAt, isolated(it)) } ?: startsAt,
-                )
+            if (geometry != null && geometry.stops.isNotEmpty()) {
+                val vehicleId = state.activeTrip?.vehicleId
+                val startsAt = runStartsAt(geometry)?.let { formatClock(it, geometry.timezone, LocalLocale.current.platformLocale) }
+                val run = when {
+                    // A run frequencies.txt runs has no start time of its own, so only the vehicle.
+                    startsAt == null -> vehicleId?.let { stringResource(R.string.resume_bus, isolated(it)) }
+                    vehicleId == null -> startsAt
+                    else -> stringResource(R.string.tracking_fact_run_vehicle, startsAt, isolated(vehicleId))
+                }
+                if (run != null) {
+                    FactRow(icon = R.drawable.ic_directions_bus, label = stringResource(R.string.tracking_fact_run), value = run)
+                }
             }
             FactRow(
                 icon = reportingIcon(reporting),
@@ -418,7 +422,8 @@ private fun StopList(
             when (row) {
                 is StopRow.Stop -> StopListRow(
                     name = row.stop.name,
-                    time = formatClock(row.stop.arrivalAt, geometry.timezone, LocalLocale.current.platformLocale),
+                    time = stopRowTime(row.stop, geometry)
+                        ?.let { formatClock(it, geometry.timezone, LocalLocale.current.platformLocale) }.orEmpty(),
                     kind = row.kind,
                     strip = strip,
                 )
@@ -539,6 +544,8 @@ private fun statusShort(model: StatusCardModel): String = when (model) {
     is StatusCardModel.Adherence -> deviationText(model.deviationSec)
     is StatusCardModel.OffSchedule -> deviationText(model.deviationSec)
     is StatusCardModel.OffRoute -> stringResource(R.string.tracking_adherence_off_route_short)
+    // No times of its own to be off from.
+    is StatusCardModel.Unscheduled -> ""
     // No fix, so no vehicle row to put this in.
     is StatusCardModel.WaitingForGps, StatusCardModel.NoSchedule -> ""
 }

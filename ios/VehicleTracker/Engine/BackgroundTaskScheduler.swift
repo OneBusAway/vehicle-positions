@@ -45,6 +45,8 @@ extension BGTask: BackgroundTaskRun {
     }
 
     func complete(success: Bool) {
+        // This also clears expirationHandler, so the completion the handler
+        // holds, which holds this task, doesn't keep the task alive.
         setTaskCompleted(success: success)
     }
 }

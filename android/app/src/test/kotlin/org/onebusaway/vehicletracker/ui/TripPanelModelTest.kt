@@ -21,6 +21,8 @@ import org.onebusaway.vehicletracker.ui.tracking.StreetMap
 import org.onebusaway.vehicletracker.ui.tracking.panelRowsAlpha
 import org.onebusaway.vehicletracker.ui.tracking.reporting
 import org.onebusaway.vehicletracker.ui.tracking.stopRows
+import org.onebusaway.vehicletracker.ui.tracking.runStartsAt
+import org.onebusaway.vehicletracker.ui.tracking.stopRowTime
 import org.onebusaway.vehicletracker.ui.tracking.streetMap
 import java.io.File
 
@@ -29,6 +31,19 @@ class TripPanelModelTest {
     private val st1 = stops[0]
     private val st2 = stops[1]
     private val st3 = stops[2]
+
+    @Test fun `a stop's row shows its time, but none on a run frequencies txt runs`() {
+        assertEquals(at(8, 5), stopRowTime(st2, TripFixtures.t1))
+        // The pattern's time, not this run's.
+        assertNull(stopRowTime(st2, TripFixtures.t1.copy(fromFrequencies = true)))
+    }
+
+    @Test fun `a run starts at its first stop's departure, but has no start on a run frequencies txt runs`() {
+        assertEquals(at(8, 0), runStartsAt(TripFixtures.t1))
+        // The pattern's time, not when this run starts.
+        assertNull(runStartsAt(TripFixtures.t1.copy(fromFrequencies = true)))
+        assertNull(runStartsAt(TripFixtures.t1.copy(stops = emptyList())))
+    }
 
     @Test fun `the vehicle sits between the stop it passed and the next, with the rest after`() {
         assertEquals(

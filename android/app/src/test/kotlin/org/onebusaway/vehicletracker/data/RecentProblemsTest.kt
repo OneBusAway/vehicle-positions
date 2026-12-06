@@ -168,6 +168,17 @@ class RecentProblemsTest {
         assertEquals("password=<hidden>&token=<hidden>", scrubbed("password=hunter2&token=abc"))
     }
 
+    // Cut at the ? or # first, the address would end before its @, and the driver's name would show as the host.
+    @Test fun `the scrubber removes a user whose password holds a question mark or a hash`() {
+        for (password in listOf("p?ss", "p#ss")) {
+            assertEquals(
+                password,
+                "Failed to connect to https://tracker.example.org",
+                scrubbed("Failed to connect to https://maria:$password@tracker.example.org/api/v1/auth/login"),
+            )
+        }
+    }
+
     @Test fun `the scrubber removes an email, a path with ids in it, and a position`() {
         assertEquals("Not <email>", scrubbed("Not maria@metro.example"))
         assertEquals("GET http://10.0.2.2 failed", scrubbed("GET http://10.0.2.2:8080/api/v1/vehicles/4317/trips/88123 failed"))

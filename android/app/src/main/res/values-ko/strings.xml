@@ -123,7 +123,7 @@
     <string name="help_problem_no_gps">GPS 신호가 돌아올 때까지 승객에게는 마지막 위치가 보여요.</string>
     <string name="help_problem_clock_skew">휴대전화 설정에서 시간 자동 설정을 켜세요.</string>
     <string name="help_problem_reports_refused">서버가 이 차량의 위치 전송을 받지 않고 있어요. 관제실에 문의하세요.</string>
-    <string name="help_problem_server_error">서버에 문제가 있거나 위치 전송을 거부하고 있어요. 직접 해결할 수 있는 문제가 아니에요. 계속 운행하세요.</string>
+    <string name="help_problem_server_error">서버에 문제가 있거나 위치 전송을 거부하고 있어요. 직접 해결할 수 있는 문제가 아니에요. 계속 운전하세요.</string>
     <string name="help_problem_signed_out">위치 전송이 멈췄어요. 계속하려면 로그인하세요. 운행은 아직 끝나지 않았어요.</string>
     <string name="help_problem_reports_paused">알림이에요. 위치 전송을 계속하려면 앱을 여세요.</string>
     <string name="settings_title">설정</string>
@@ -460,6 +460,7 @@
     <string name="tracking_adherence_no_schedule_riders">승객에게는 계속 보여요</string>
     <string name="tracking_adherence_no_schedule_detail">이 배차에는 시간 정보가 없어요</string>
     <string name="tracking_map_recenter">차량 위치로</string>
+    <string name="tracking_map_description">지도</string>
     <string name="tracking_map_downloading">지도 다운로드 중, %1$d%%</string>
     <string name="tracking_map_no_space">지도를 저장할 공간이 부족해요</string>
     <string name="tracking_map_retrying">지도를 아직 다운로드하지 못했어요. 다시 시도할게요</string>

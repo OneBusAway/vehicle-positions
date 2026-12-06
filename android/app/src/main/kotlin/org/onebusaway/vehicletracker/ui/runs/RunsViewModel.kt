@@ -24,6 +24,7 @@ import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.service.ServiceController
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_COLOR
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_ID
+import org.onebusaway.vehicletracker.ui.ARG_ROUTE_LONG_NAME
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_NAME
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_TEXT_COLOR
 import org.onebusaway.vehicletracker.ui.ARG_VEHICLE_ID
@@ -109,6 +110,7 @@ class RunsViewModel @Inject constructor(
         shortName = savedStateHandle[ARG_ROUTE_NAME] ?: "",
         color = savedStateHandle[ARG_ROUTE_COLOR] ?: "",
         textColor = savedStateHandle[ARG_ROUTE_TEXT_COLOR] ?: "",
+        longName = savedStateHandle[ARG_ROUTE_LONG_NAME] ?: "",
     )
 
     /**
@@ -131,6 +133,14 @@ class RunsViewModel @Inject constructor(
 
     /** The server has started the trip but Android would not start its reports, which start once this step is back. */
     private var reportsWaiting = false
+
+    /**
+     * A run confirmed before the runs had loaded: the checklist, back after Android closed the app while one of its
+     * settings pages was open, can say the run is ready before this step has loaded its runs again. It starts once they
+     * have, if the run is still on the list; a failed load, or a list without it, drops it, and the board shows what it
+     * shows then.
+     */
+    private var startOnceLoaded: String? = null
 
     private val boards = combine(loadResult, now, locale) { result, now, locale ->
         val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
@@ -202,6 +212,10 @@ class RunsViewModel @Inject constructor(
             if (result.exceptionOrNull() is ApiError.Unauthorized) endSession()
             now.value = Instant.ofEpochSecond(clock())
             loadResult.value = result
+            val confirmed = startOnceLoaded ?: return@launch
+            startOnceLoaded = null
+            val page = result.getOrNull() ?: return@launch
+            if (page.runs.any { it.id == confirmed }) start(confirmed, page.serviceDate)
         }
     }
 
@@ -219,12 +233,21 @@ class RunsViewModel @Inject constructor(
      * dated the list — the three things the feed's `TripDescriptor` ends up carrying.
      *
      * Ends in [RunsUiState.Loaded.started] rather than calling the screen back: the server can answer after a rotation,
-     * and the screen that asked is gone by then. The one showing then is the one to go on.
+     * and the screen that asked is gone by then. The one showing then is the one to go on. Asked for while the runs
+     * load, it waits for them ([startOnceLoaded]).
      */
     fun onStartRun(runId: String) {
         // A second tap on a list whose rows are still enabled would come back 409.
         if (startingRun.value != null) return
+        if (loadResult.value == null) {
+            startOnceLoaded = runId
+            return
+        }
         val serviceDate = (uiState.value as? RunsUiState.Loaded)?.page?.serviceDate ?: return
+        start(runId, serviceDate)
+    }
+
+    private fun start(runId: String, serviceDate: String) {
         startingRun.value = runId
         startError.value = null
         viewModelScope.launch {

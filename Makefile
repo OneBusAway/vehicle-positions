@@ -27,8 +27,8 @@ TAILWIND_SHA256_macos_x64   := 18cd6bb94d0f26ff8a0fa8a966beb9ea36bea2c7c444397f7
 TAILWIND_SHA256_macos_arm64 := d9e759fd6612dd442a9caa49d366b24e5097ea9802d35829da3f6db6ee5c2043
 TAILWIND_SHA256 := $(TAILWIND_SHA256_$(TAILWIND_OS)_$(TAILWIND_ARCH))
 
-# sqlc version the committed code in db/ is generated with. The Go CI workflow
-# installs this SAME version to check db/ is current — bump both together.
+# sqlc version the committed code in internal/store/db/ is generated with. The Go CI workflow
+# installs this SAME version to check internal/store/db/ is current — bump both together.
 SQLC_VERSION := v1.31.1
 
 help:
@@ -36,7 +36,7 @@ help:
 	@echo "  make up        - Start local Postgres + server with docker compose"
 	@echo "  make down      - Stop local docker compose stack"
 	@echo "  make run       - Run server locally (expects DATABASE_URL env var)"
-	@echo "  make smoke     - Post sample location and fetch feed/status (needs ADMIN_BOOTSTRAP_EMAIL/PASSWORD)"
+	@echo "  make smoke     - Check a running server end to end: health, admin sign-in, a simulated location, status, feed (needs ADMIN_BOOTSTRAP_EMAIL/PASSWORD; honours PORT)"
 	@echo "  make simulate  - Run simulator against local server (needs ADMIN_BOOTSTRAP_EMAIL/PASSWORD)"
 	@echo "  make ridersim  - Run rider simulator against local server (rider mode; honours PORT)"
 	@echo "  make demo      - Start the demo: server, sample GTFS and simulated vehicles (docs/demo.md)"
@@ -49,10 +49,10 @@ help:
 	@echo "  make css       - Compile web/styles/input.css to web/static/css/admin.css"
 
 generate:
-	cd db && sqlc generate
+	cd internal/store/db && sqlc generate
 
 # The two checks CI runs before vet and test: every Go file is gofmt'd, and
-# db/ matches what sqlc $(SQLC_VERSION) generates from db/query.sql.
+# internal/store/db/ matches what sqlc $(SQLC_VERSION) generates from its query.sql.
 check:
 	@unformatted=$$(gofmt -l $$(git ls-files '*.go')); \
 	if [ -n "$$unformatted" ]; then echo "Not gofmt'd (run 'make fmt'):"; echo "$$unformatted"; exit 1; fi
@@ -60,7 +60,7 @@ check:
 	  $(SQLC_VERSION)) ;; \
 	  *) echo "sqlc $(SQLC_VERSION) is required: go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)"; exit 1 ;; \
 	esac
-	@cd db && sqlc diff || { echo "db/ is stale; run 'make generate'"; exit 1; }
+	@cd internal/store/db && sqlc diff || { echo "internal/store/db/ is stale; run 'make generate'"; exit 1; }
 	@echo "OK"
 
 fmt:
@@ -79,28 +79,51 @@ down:
 	docker compose down
 
 run:
-	go run .
+	go run ./cmd/server
 
+# Checks a running server on PORT end to end, printing OK per step. Needs only
+# curl and go (no jq). The location is posted by the simulator, which sets up
+# a driver on a vehicle with an active trip, as `make simulate` does; step 3
+# fails unless it reports at least one accepted post and none refused. Its
+# exit status alone is not enough: it exits 0 when every post is refused.
+# -interval 2s -duration 5s posts at most twice, within the server's per-driver
+# burst of 2 (ratelimit.go), and still posts if starting the trip takes ~3s.
+# Set FEED_API_KEY when the server runs with FEED_AUTH_ENABLED=true.
 smoke:
-	@test -n "$$ADMIN_BOOTSTRAP_EMAIL" -a -n "$$ADMIN_BOOTSTRAP_PASSWORD" || { echo "set ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD to the server's admin account"; exit 1; }
-	@echo "Posting a sample location as a provisioned driver on an active trip..."
-	go run ./cmd/simulator -url http://localhost:$(PORT) -vehicles 1 -interval 5s -duration 6s
-	@echo "Fetching admin status..."
-	@TOKEN=$$(curl --silent --show-error --fail -X POST http://localhost:$(PORT)/api/v1/auth/login \
-		-H 'Content-Type: application/json' \
-		-d '{"email":"'"$$ADMIN_BOOTSTRAP_EMAIL"'","password":"'"$$ADMIN_BOOTSTRAP_PASSWORD"'"}' \
-		| sed -E 's/.*"token":"([^"]+)".*/\1/') && \
-	curl --silent --show-error --fail -H "Authorization: Bearer $$TOKEN" http://localhost:$(PORT)/api/v1/admin/status | cat
-	@echo
-	@echo "Fetching GTFS-RT JSON feed..."
-	curl --silent --show-error --fail 'http://localhost:$(PORT)/gtfs-rt/vehicle-positions?format=json' | cat
-	@echo
+	@test -n "$$ADMIN_BOOTSTRAP_EMAIL" -a -n "$$ADMIN_BOOTSTRAP_PASSWORD" || { echo "smoke: set ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD to the server's admin account"; exit 1; }
+	@set -e; base=http://localhost:$(PORT); \
+	fail() { echo FAILED; echo "smoke: $$1" >&2; exit 1; }; \
+	esc() { printf '%s' "$$1" | sed 's/[\\"]/\\&/g'; }; \
+	printf '[1/5] GET /health ... '; \
+	curl -sS -f -o /dev/null "$$base/health" || fail "no server on $$base (start it with make up or make run)"; \
+	echo OK; \
+	printf '[2/5] POST /api/v1/auth/login ... '; \
+	body='{"email":"'"$$(esc "$$ADMIN_BOOTSTRAP_EMAIL")"'","password":"'"$$(esc "$$ADMIN_BOOTSTRAP_PASSWORD")"'"}'; \
+	resp=$$(curl -sS -f -X POST -H 'Content-Type: application/json' -d "$$body" "$$base/api/v1/auth/login") || fail "sign-in refused; check ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD"; \
+	token=$$(printf '%s' "$$resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'); \
+	test -n "$$token" || fail "login response has no access_token"; \
+	echo OK; \
+	printf '[3/5] POST /api/v1/locations via the simulator (~5s) ... '; \
+	out=$$(go run ./cmd/simulator -url "$$base" -vehicles 1 -interval 2s -duration 5s 2>&1) || { echo "$$out" >&2; fail "simulator could not post a location"; }; \
+	printf '%s\n' "$$out" | grep -Eq 'simulation complete: .* [1-9][0-9]* ok, 0 failed' || { echo "$$out" >&2; fail "the server accepted no location"; }; \
+	echo OK; \
+	printf '[4/5] GET /api/v1/admin/status ... '; \
+	curl -sS -f -o /dev/null -H "Authorization: Bearer $$token" "$$base/api/v1/admin/status" || fail "admin status failed"; \
+	echo OK; \
+	printf '[5/5] GET /gtfs-rt/vehicle-positions?format=json ... '; \
+	if [ -n "$$FEED_API_KEY" ]; then \
+	  curl -sS -f -o /dev/null -H "X-API-Key: $$FEED_API_KEY" "$$base/gtfs-rt/vehicle-positions?format=json" || fail "feed refused the key in FEED_API_KEY"; \
+	else \
+	  curl -sS -f -o /dev/null "$$base/gtfs-rt/vehicle-positions?format=json" || fail "feed failed (with FEED_AUTH_ENABLED=true, set FEED_API_KEY)"; \
+	fi; \
+	echo OK; \
+	echo "smoke: all checks passed against $$base"
 
 simulate:
 	go run ./cmd/simulator -url http://localhost:$(PORT) -vehicles 5 -interval 6s -duration 30s
 
 ridersim:
-	go run ./cmd/ridersim -url http://localhost:$(PORT) -gtfs rider/testdata/fixture.zip -trip T1 -interval 1s -speed 10 -expect-end arrived
+	go run ./cmd/ridersim -url http://localhost:$(PORT) -gtfs internal/rider/testdata/fixture.zip -trip T1 -interval 1s -speed 10 -expect-end arrived
 
 # The demo's JWT secret and admin password are generated on first use and kept
 # in a git-ignored file: nothing secret is checked in, and a second `make demo`

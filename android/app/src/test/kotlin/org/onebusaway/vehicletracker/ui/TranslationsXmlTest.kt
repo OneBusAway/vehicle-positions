@@ -112,4 +112,24 @@ class TranslationsXmlTest {
             takesRightValues("one", placeholders("Route %1\$s's %2\$s run, %4\$s. %3\$d report was sent."), english),
         )
     }
+
+    /**
+     * Arabic and Persian digits have a zero that is a dot, so a "·" beside a number reads as one more digit. Those
+     * languages join two facts with the Arabic comma, as the iOS app does (#949).
+     */
+    @Test fun `Arabic and Persian join facts with the Arabic comma, never a dot`() {
+        val wrong = mutableListOf<String>()
+        for (language in listOf("ar", "fa")) {
+            val strings = translations.getValue(language)
+            for ((name, forms) in strings) {
+                for ((quantity, text) in forms) {
+                    if ("·" in text) wrong += "$language $name${if (quantity.isEmpty()) "" else " ($quantity)"}: $text"
+                }
+            }
+            val separator = strings["tracking_separator"]?.get("")
+            if (separator != "،") wrong += "$language tracking_separator: $separator"
+        }
+
+        assertEquals("Arabic and Persian strings with a dot, or no Arabic comma", emptyList<String>(), wrong)
+    }
 }

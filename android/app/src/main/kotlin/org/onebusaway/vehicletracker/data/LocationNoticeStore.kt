@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -27,7 +26,7 @@ interface LocationNoticeStore {
 }
 
 /** Internal, not private, only because [org.onebusaway.vehicletracker.di.AppModule] provides the store. */
-internal val Context.locationNoticeDataStore: DataStore<Preferences> by preferencesDataStore(name = "location_notice")
+internal val Context.locationNoticeDataStore: DataStore<Preferences> by appPreferences("location_notice")
 
 class DataStoreLocationNoticeStore(private val dataStore: DataStore<Preferences>) : LocationNoticeStore {
     private val agreedKey = booleanPreferencesKey("agreed")

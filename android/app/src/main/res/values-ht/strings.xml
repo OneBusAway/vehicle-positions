@@ -126,7 +126,7 @@
     <string name="help_problem_no_gps">Pasaje yo wè dènye pozisyon ou jiskaske GPS la tounen.</string>
     <string name="help_problem_clock_skew">Aktive lè otomatik nan paramèt telefòn nan.</string>
     <string name="help_problem_reports_refused">Sèvè a pa pran rapò machin sa a. Mande sant kontwòl la.</string>
-    <string name="help_problem_server_error">Sèvè a gen pwoblèm oswa li refize rapò ou yo. Ou pa ka ranje sa. Kontinye kondwi.</string>
+    <string name="help_problem_server_error">Sèvè a gen pwoblèm oswa li refize rapò ou yo. Ou pa ka ranje sa. Kontinye kondi.</string>
     <string name="help_problem_signed_out">Rapò yo kanpe. Konekte pou kontinye. Vwayaj ou a toujou louvri.</string>
     <string name="help_problem_reports_paused">Yon notifikasyon. Louvri aplikasyon an pou kontinye voye rapò.</string>
     <string name="settings_title">Paramèt</string>
@@ -463,6 +463,7 @@
     <string name="tracking_adherence_no_schedule_riders">Pasaje yo wè w kanmenm</string>
     <string name="tracking_adherence_no_schedule_detail">Kous sa a pa gen orè</string>
     <string name="tracking_map_recenter">Santre ankò</string>
+    <string name="tracking_map_description">Kat</string>
     <string name="tracking_map_downloading">Ap telechaje kat la, %1$d%%</string>
     <string name="tracking_map_no_space">Pa gen ase espas pou kat la</string>
     <string name="tracking_map_retrying">Kat la poko telechaje, n ap eseye ankò</string>

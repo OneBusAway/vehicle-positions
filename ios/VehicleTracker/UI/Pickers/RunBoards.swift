@@ -9,6 +9,9 @@ nonisolated enum RunHighlight: Equatable {
 nonisolated struct BoardRun: Equatable, Identifiable {
     let id: String
     let startsAt: Date
+    /// A run frequencies.txt runs: `startsAt` is its pattern's, so the row
+    /// says No schedule in its place.
+    var fromFrequencies = false
     let headsign: String
     let label: RunLabel
     /// Gone: every run before the highlighted one, or all of them once the
@@ -69,18 +72,27 @@ nonisolated struct RunBoards: Equatable {
         return RunBoards(boards: boards, start: start)
     }
 
+    /// Runs frequencies.txt runs have only their pattern's times, so, like
+    /// all-day entries in a calendar, they go first and are never gone, Now
+    /// or Next: the Now line and the tags are the timetabled runs' alone.
+    /// Once a timetabled run has gone the board still opens on it, as
+    /// Android's does, so Now or Next is in view; the frequencies.txt runs
+    /// are a scroll up. Before that it opens at the top, with them in view.
     private static func board(_ direction: RunDirection?, _ trips: [TripSummary], now: Date) -> Board {
-        let highlighted = TripRun.highlighted(in: trips, now: now)
+        let frequent = trips.filter(\.fromFrequencies)
+        let timetabled = trips.filter { !$0.fromFrequencies }
+        let highlighted = TripRun.highlighted(in: timetabled, now: now)
         // The runs come in first-departure order, so every run before the
         // highlighted one has gone.
-        let gone = highlighted.flatMap { trips.firstIndex(of: $0) } ?? trips.count
-        let runs = trips.enumerated().map { index, trip in
-            BoardRun(id: trip.id, startsAt: trip.startsAt, headsign: trip.headsign,
-                     label: RunLabel(number: trip.shortName, block: trip.blockID), past: index < gone,
+        let gone = highlighted.flatMap { timetabled.firstIndex(of: $0) } ?? timetabled.count
+        func run(_ trip: TripSummary, past: Bool) -> BoardRun {
+            BoardRun(id: trip.id, startsAt: trip.startsAt, fromFrequencies: trip.fromFrequencies, headsign: trip.headsign,
+                     label: RunLabel(number: trip.shortName, block: trip.blockID), past: past,
                      highlight: trip == highlighted ? (trip.startsAt <= now ? .now : .next) : nil)
         }
-        return Board(direction: direction, runs: runs, nowAt: gone > 0 ? gone : nil,
-                     openAt: TripRun.openAt(in: trips, now: now))
+        let runs = frequent.map { run($0, past: false) } + timetabled.enumerated().map { index, trip in run(trip, past: index < gone) }
+        return Board(direction: direction, runs: runs, nowAt: gone > 0 ? frequent.count + gone : nil,
+                     openAt: gone > 0 ? TripRun.openAt(in: timetabled, now: now) : runs.first?.id)
     }
 
     /// The board's two directions, in `direction_id` order, or nil when the

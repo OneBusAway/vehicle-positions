@@ -171,6 +171,9 @@ final class TripSession {
     private let makeAPI: (URL, any TokenStoring) throws -> any TrackerAPI
     private let now: () -> Date
     private let sleep: (Duration) async throws -> Void
+    /// The wait between two looks at a phone standing still, apart from
+    /// `sleep` so a test can fire one without the other.
+    private let waitWhileStill: (Duration) async throws -> Void
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "trip-session")
 
     private var api: (any TrackerAPI)?
@@ -189,6 +192,16 @@ final class TripSession {
     /// Set when the location stream itself ends while a trip is active; only
     /// `resume()` or a fresh `start()` clears it.
     private var streamEnded = false
+    /// Core Location said the phone stopped moving: it pauses its updates
+    /// until the phone moves again, so no fix comes to report.
+    private var standingStill = false
+    /// When the latest fix came in, on the session's clock.
+    private var lastFixAt: Date?
+    private var stillTask: Task<Void, Never>?
+
+    /// How long a phone standing still goes without a fix before its last
+    /// position is sent again: the report interval of the Android app.
+    static let standingStillInterval: TimeInterval = 10
 
     init(
         settings: AppSettings,
@@ -199,7 +212,8 @@ final class TripSession {
         history: HistoryUploader? = nil,
         makeAPI: @escaping (URL, any TokenStoring) throws -> any TrackerAPI,
         now: @escaping () -> Date = Date.init,
-        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        waitWhileStill: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.settings = settings
         self.tokens = tokens
@@ -210,6 +224,7 @@ final class TripSession {
         self.makeAPI = makeAPI
         self.now = now
         self.sleep = sleep
+        self.waitWhileStill = waitWhileStill
 
         // A token that can still be used or renewed and a known server mean
         // the driver stays signed in; a stored trip on top of that is one iOS
@@ -227,14 +242,20 @@ final class TripSession {
 
     /// Takes up the stored trip as `.paused`, but only if this driver is the
     /// one who started it: phones are shared between shifts, and reporting
-    /// another driver's run under this account would put the wrong bus on the
-    /// map. A record belonging to anyone else is dropped.
+    /// another driver's run under this account would put the wrong vehicle on
+    /// the map. A record belonging to anyone else is dropped, its end kept for
+    /// that driver, as ending it on this phone would: the server keeps it open
+    /// until then, and refuses their next start.
     private func adoptStoredTrip() {
         guard let active = try? store.load() else { return }
         if active.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame {
+            // Ended from Resume or the car without tracking again, the trip
+            // still counts what it sent before the relaunch.
+            fixesSent = store.loadSent(for: active.serverTripID)
             phase = .paused(active)
         } else {
             log.notice("dropping a stored trip started by another driver")
+            rememberEnd(of: active)
             try? store.clear()
         }
     }
@@ -433,7 +454,8 @@ final class TripSession {
             log.error("could not load the vehicles: \(String(describing: error), privacy: .public)")
             if case APIError.status(403, _) = error, (try? tokens.load())?.isViewer == true {
                 endSessionLocally()
-                viewerSignedOut = true
+                // Only from idle or paused: a running trip goes on, signed in.
+                if phase == .signedOut { viewerSignedOut = true }
                 throw TripSessionError.viewerAccount
             }
             throw error
@@ -525,15 +547,16 @@ final class TripSession {
 
     /// Sends the end of every trip this driver ended on this phone only, in
     /// the order they were ended: before a start, which the server would
-    /// refuse while the trip is open, and before a sign-out, the last moment
-    /// this driver's token works. Each is forgotten as soon as its own end is
-    /// confirmed, and a 404 confirms it too. If one cannot be sent,
-    /// ``TripSessionError/previousTripNotEnded`` is thrown, or the 401 itself
-    /// when the sign-in has ended, and the rest are kept: a start is refused,
-    /// and a sign-out goes on without them. Other drivers' ends wait for that
-    /// driver's own next start or sign-out: their open trips do not block this
-    /// driver's. Ends owed to another server wait until the driver signs in
-    /// there again.
+    /// refuse while the trip is open, before a sign-out, the last moment this
+    /// driver's token works, and before the first page of My trips, which
+    /// lists a trip only once it has ended (`sendKeptEnds`). Each is forgotten
+    /// as soon as its own end is confirmed, and a 404 confirms it too. If one
+    /// cannot be sent, ``TripSessionError/previousTripNotEnded`` is thrown, or
+    /// the 401 itself when the sign-in has ended, and the rest are kept: a
+    /// start is refused, a sign-out goes on without them, and My trips only
+    /// logs it. Other drivers' ends wait for that driver's own next start,
+    /// sign-out or My trips: their open trips do not block this driver's. Ends
+    /// owed to another server wait until the driver signs in there again.
     private func sendPendingEnds(_ api: any TrackerAPI) async throws {
         var pending = try store.loadPendingEnds()
         for pendingEnd in pending where pendingEnd.isOwed(to: settings.serverURLString)
@@ -665,7 +688,7 @@ final class TripSession {
 
     /// Stops tracking without waiting for the server. The end is remembered
     /// under the driver who started the trip and sent before that driver's
-    /// next start or sign-out (`sendPendingEnds`).
+    /// next start, sign-out or first page of My trips (`sendPendingEnds`).
     func endLocally() {
         guard let active = activeTrip else { return }
         rememberEnd(of: active)
@@ -748,6 +771,21 @@ final class TripSession {
                 self?.markStreamEnded(active, generation: generation)
             }
         }
+        stillTask?.cancel()
+        standingStill = false
+        lastFixAt = nil
+        let wait = waitWhileStill
+        stillTask = Task { [weak self] in
+            while true {
+                do {
+                    try await wait(.seconds(Self.standingStillInterval))
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.reportStandingStill(active)
+            }
+        }
         phase = .active(active)
         refreshReporting()
     }
@@ -755,6 +793,10 @@ final class TripSession {
     private func stopTracking() {
         streamTask?.cancel()
         streamTask = nil
+        stillTask?.cancel()
+        stillTask = nil
+        standingStill = false
+        lastFixAt = nil
         backgroundHandle?.invalidate()
         backgroundHandle = nil
         reporter = nil
@@ -796,10 +838,15 @@ final class TripSession {
         case nil:
             break
         }
+        standingStill = sample.isStationary
         if !dropsFix, let fix = sample.fix, let evaluator, let reporter {
-            gpsAvailable = true
-            needsForeground = false
-            accessProblem = nil
+            lastFixAt = now()
+            // A fix ends what earlier samples said was wrong, not what its
+            // own sample says alongside it, which would otherwise show as
+            // fixed and let a still phone resend through it (#950).
+            if sample.diagnostic != .locationUnavailable { gpsAvailable = true }
+            if sample.diagnostic != .insufficientlyInUse { needsForeground = false }
+            if sample.diagnostic != .authorizationDenied { accessProblem = nil }
             let judged = evaluator.evaluate(fix, previous: latestOnRoute)
             latest = judged
             if judged.isOnRoute { latestOnRoute = judged }
@@ -808,6 +855,27 @@ final class TripSession {
             reporter.report(fix, vehicleID: active.vehicle.id, gtfsTripID: active.trip.id,
                             routeID: active.trip.routeID, startDate: active.trip.serviceDate)
         }
+        refreshReporting()
+    }
+
+    /// Sends the last position again while the phone stands still. Core
+    /// Location pauses its updates then, so a vehicle waiting at a terminal
+    /// or in traffic would send nothing, set off "Gone quiet" for dispatch
+    /// and leave the feed. It is stamped now: the server turns down a
+    /// timestamp over five minutes old, and keeps a vehicle in the feed from
+    /// the latest report it receives. Each one that gets through also takes
+    /// a batch of the reports kept while there was no connection. Never
+    /// while the signal or location access is lost, when the last position
+    /// may no longer be where the vehicle is.
+    private func reportStandingStill(_ active: ActiveTrip) {
+        guard standingStill, activeTrip == active, !streamEnded, gpsAvailable, !needsForeground,
+              accessProblem == nil, let reporter, let fix = latest?.fix, let lastFixAt,
+              now().timeIntervalSince(lastFixAt) >= Self.standingStillInterval else { return }
+        let still = LocationFix(latitude: fix.latitude, longitude: fix.longitude,
+                                horizontalAccuracy: fix.horizontalAccuracy, speed: 0, course: fix.course,
+                                timestamp: now())
+        reporter.report(still, vehicleID: active.vehicle.id, gtfsTripID: active.trip.id,
+                        routeID: active.trip.routeID, startDate: active.trip.serviceDate)
         refreshReporting()
     }
 

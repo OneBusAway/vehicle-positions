@@ -39,7 +39,7 @@
     <tbody>
       {{range .Cleared}}
       <tr>
-        <td class="c-main strong nowrap" title="{{.VehicleID}}">{{.VehicleLabel}}</td>
+        <td class="c-main strong nowrap" title="{{.VehicleID}}"><a class="row-link" href="/admin/trips/{{.TripID}}">{{.VehicleLabel}}</a></td>
         <td class="c-side"><span class="pill plain">{{.Title}}</span></td>
         <td class="nowrap" data-label="Route"><span class="route-to">{{template "route-badge" .Route}}{{with .GtfsTripID}}<span class="muted">trip {{.}}</span>{{end}}</span></td>
         <td class="nowrap" data-label="Raised">{{.Raised}}<span class="sub">{{.RaisedDay}}</span></td>
@@ -69,7 +69,7 @@
   <p class="card-note">Alerts are only on this page. To post them to a chat or another service as well, set ALERT_WEBHOOK_URL.</p>
   {{end}}{{end}}
 </section>
-<details class="rules">
+<details class="rules" data-keep-open="rules">
   <summary>What raises an alert</summary>
   <p class="muted" style="margin:8px 0 0;max-width:78ch">Vehicles on a running trip that have sent no report for over {{.QuietAfter}}, or have moved under {{.StoppedRadius}} in {{.StoppedAfter}}, or have been more than {{.OffRouteDistance}} from their route for over {{.OffRouteAfter}}, or have run under 25% of the scheduled gap behind the vehicle ahead for {{.BunchedAfter}} on frequent service, and vehicles whose block's next trip has not started over {{.NotStartedAfter}} after it was due. This page reloads every 30 seconds.</p>
 </details>

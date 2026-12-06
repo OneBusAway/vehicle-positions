@@ -180,19 +180,25 @@ import Testing
 
     /// A beat whose wait ends as the driver taps Next. The wait comes back
     /// without an error, the tap is handled first, and the beat must not
-    /// land on the screen that has just appeared.
+    /// land on the screen that has just appeared. Each check waits until the
+    /// wait has come back: the beat runs on from there, past its guard, before
+    /// anything else can, so the check then sees what the guard did.
     @Test func aBeatWhoseWaitEndsAsTheScreenChangesDoesNotLand() async {
         var waiting: CheckedContinuation<Void, Never>?
-        let flow = WelcomeFlow(sleep: { _ in await withCheckedContinuation { waiting = $0 } })
+        var woken = 0
+        let flow = WelcomeFlow(sleep: { _ in
+            await withCheckedContinuation { waiting = $0 }
+            woken += 1
+        })
         flow.start()
         await settle()
         waiting?.resume()
         flow.next()
-        await settle()
+        #expect(await eventually { woken == 1 })
         #expect(flow.picture(still: false) == .choices(.start))
         flow.stop()
         waiting?.resume()
-        await settle()
+        #expect(await eventually { woken == 2 })
         #expect(flow.picture(still: false) == .choices(.start))
     }
 

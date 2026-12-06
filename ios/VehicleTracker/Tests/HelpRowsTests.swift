@@ -10,6 +10,15 @@ import Testing
     let active = ActiveTrip(serverTripID: 7, vehicle: Vehicle(id: "4317", label: ""), trip: TripFixtures.t1,
                             startedAt: TripFixtures.at(7, 55), driverEmail: "d@test.com")
 
+    /// A run frequencies.txt runs, which is never judged.
+    var frequent: ActiveTrip {
+        var a = active
+        a.trip.fromFrequencies = true
+        return a
+    }
+
+    var frequentEvaluator: AdherenceEvaluator { AdherenceEvaluator(trip: frequent.trip)! }
+
     /// A fix at ST1, scheduled at 08:00, so the answer follows from
     /// `secondsLate` alone.
     func judged(secondsLate: TimeInterval) -> Adherence {
@@ -30,6 +39,8 @@ import Testing
             status(judged(secondsLate: -180)),
             status(judged(secondsLate: -1260)),
             status(offRoute),
+            status(frequentEvaluator.evaluate(TripFixtures.fix(lat: 47.6000, lon: -122.3300, at: TripFixtures.at(9, 0)), previous: nil),
+                   phase: .active(frequent)),
             status(nil),
         ]
     }
@@ -55,11 +66,11 @@ import Testing
 
     @Test func theSamplesAreOneOfEachAnswer() throws {
         let answers = try everyAnswer().map(\.answer)
-        #expect(answers == [.onTime, .late, .early, .offSchedule, .offRoute, .waiting])
+        #expect(answers == [.onTime, .late, .early, .offSchedule, .offRoute, .unscheduled, .waiting])
         // A new answer fails here until it has a sample above, and so a row.
         for answer in answers {
             switch answer {
-            case .onTime, .late, .early, .offSchedule, .offRoute, .waiting: break
+            case .onTime, .late, .early, .offSchedule, .offRoute, .unscheduled, .waiting: break
             }
         }
     }
@@ -79,7 +90,7 @@ import Testing
             switch row {
             case .offSchedule: #expect(row.title == card.card.label)
             case .offRoute: #expect(row.title == card.vehicleRowStatus)
-            case .onTime, .late, .early, .waitingForGPS: #expect(row.title == card.card.answer, "\(row)")
+            case .onTime, .late, .early, .noSchedule, .waitingForGPS: #expect(row.title == card.card.answer, "\(row)")
             case .reportsWaiting: Issue.record("the waiting line is no answer")
             }
         }
@@ -160,7 +171,7 @@ import Testing
     /// lines under it.
     @Test func thePageRunsInTheSpecsOrder() {
         #expect(HelpPage.statusEntries.map(\.title) == [
-            "On time", "6 min late", "3 min early", "Off schedule", "Off route", "Waiting for GPS",
+            "On time", "6 min late", "3 min early", "Off schedule", "Off route", "No schedule", "Waiting for GPS",
             "3 reports to send when online",
         ])
         #expect(HelpPage.problemEntries.map(\.title) == [

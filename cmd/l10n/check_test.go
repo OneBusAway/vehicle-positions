@@ -170,6 +170,9 @@ func TestCheck_Rules(t *testing.T) {
 		{"Android's %d where the iOS English has %lld, in a plural form",
 			[]edit{replace(iosCatalog, `"%lld रिपोर्ट भेजी गई"`, `"%d रिपोर्ट भेजी गई"`)}, options{},
 			errorLevel, "placeholders", "%lld reports sent", "hi", iosCatalog},
+		{"a plural substitution without its position, among other values (iOS)",
+			[]edit{replace(iosCatalog, `"रूट %1$@, %2$#@reports@"`, `"रूट %1$@, %#@reports@"`)}, options{},
+			errorLevel, "placeholders", "Route %@, %lld reports sent", "hi", iosCatalog},
 		{"a placeholder the English lacks, in a plural form",
 			[]edit{replace(androidHindi, "%1$d रिपोर्ट भेजी गई<", "%1$d रिपोर्ट %2$s भेजी गई<")}, options{},
 			errorLevel, "placeholders", "reports_sent", "hi", androidHindi},
@@ -478,6 +481,7 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, 1, run([]string{"check", "-root", fixture(t), "-release"}, &out, &errOut), "Hindi is under 95%")
 	assert.NotContains(t, out.String(), "::", "annotations only with -annotate")
 	assert.Equal(t, 2, run([]string{"lint"}, &out, &errOut), "an unknown command")
+	assert.Equal(t, 2, run([]string{"check", "-root", fixture(t), "hi"}, &out, &errOut), "check takes no language")
 }
 
 // TestReadAndroid_RepoEscapesUndone: each of the app's own strings.xml files

@@ -101,7 +101,7 @@ internal const val ROUTE_VEHICLES = "vehicles"
 internal const val ROUTE_VEHICLES_CHOSEN = "vehicles_chosen"
 private const val ROUTE_ROUTES = "trip/{vehicleId}"
 // The route's badge rides along as optional arguments: the runs reply names only the route's id.
-private const val ROUTE_RUNS = "trip/{vehicleId}/routes/{routeId}?name={routeName}&color={routeColor}&text={routeTextColor}"
+private const val ROUTE_RUNS = "trip/{vehicleId}/routes/{routeId}?name={routeName}&long={routeLongName}&color={routeColor}&text={routeTextColor}"
 private const val ROUTE_TRACKING = "tracking"
 private const val ROUTE_RESUME = "resume"
 // Settings, from the account button on the steps of choosing a trip, Permission check, During a trip, Offline map, Help,
@@ -125,6 +125,7 @@ internal const val ROUTE_WELCOME_AGAIN = "welcome_again"
 internal const val ARG_VEHICLE_ID = "vehicleId"
 internal const val ARG_ROUTE_ID = "routeId"
 internal const val ARG_ROUTE_NAME = "routeName"
+internal const val ARG_ROUTE_LONG_NAME = "routeLongName"
 internal const val ARG_ROUTE_COLOR = "routeColor"
 internal const val ARG_ROUTE_TEXT_COLOR = "routeTextColor"
 // Not private, for LoginViewModel, as above.
@@ -437,7 +438,7 @@ fun AppNav(modifier: Modifier = Modifier, navViewModel: AppNavViewModel = hiltVi
                 backStackEntry.ifResumed<RouteItem> { route ->
                     val badge = route.badge
                     navController.navigate(
-                        "trip/${arg(vehicleId)}/routes/${arg(route.id)}?name=${arg(badge.shortName)}" +
+                        "trip/${arg(vehicleId)}/routes/${arg(route.id)}?name=${arg(badge.shortName)}&long=${arg(badge.longName)}" +
                             "&color=${arg(routeColorHex(badge.color))}&text=${arg(routeColorHex(badge.textColor))}",
                     )
                 }
@@ -459,6 +460,7 @@ fun AppNav(modifier: Modifier = Modifier, navViewModel: AppNavViewModel = hiltVi
                 navArgument(ARG_VEHICLE_ID) { type = NavType.StringType },
                 navArgument(ARG_ROUTE_ID) { type = NavType.StringType },
                 navArgument(ARG_ROUTE_NAME) { defaultValue = "" },
+                navArgument(ARG_ROUTE_LONG_NAME) { defaultValue = "" },
                 navArgument(ARG_ROUTE_COLOR) { defaultValue = "" },
                 navArgument(ARG_ROUTE_TEXT_COLOR) { defaultValue = "" },
             ),
@@ -635,8 +637,9 @@ private fun NavGraphBuilder.vehicleStep(route: String, navController: NavControl
             backStackEntry.ifResumed<String> { vehicleId -> navController.navigate("trip/${arg(vehicleId)}") }
         }
         // The one vehicle, once its assignment has landed. The skip waits while Settings is over this step rather than
-        // being dropped: the screen names the vehicle once, and the back gesture brings the step back without asking
-        // it again.
+        // being dropped. onlyVehicle doesn't outlive the step leaving the screen, so the skip relies on the screen
+        // reporting the vehicle again when the step is drawn again, as after the back gesture; it goes ahead once the
+        // step is on top.
         var onlyVehicle by remember { mutableStateOf<String?>(null) }
         val onTop = navController.currentBackStackEntryAsState().value?.id == backStackEntry.id
         LaunchedEffect(onlyVehicle, onTop) {
@@ -654,6 +657,9 @@ private fun NavGraphBuilder.vehicleStep(route: String, navController: NavControl
                 // Not a tap: it fires when the reply lands, and a guard would drop it.
                 onSessionEnded = { navController.navigate(ROUTE_LOGIN, toSignIn) },
                 onSignIn = dropUnlessResumed { navController.navigate(ROUTE_LOGIN, toSignIn) },
+                // Whether this step skips a lone vehicle at all, rather than whether it can right now: on its way out
+                // the step is no longer on top, and the route step has to be the one that reports it drawn.
+                skipsOnlyVehicle = route == ROUTE_VEHICLES,
             )
         }
     }

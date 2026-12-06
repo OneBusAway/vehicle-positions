@@ -5,7 +5,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
@@ -67,7 +66,7 @@ interface DriverFlagsStore {
 }
 
 /** Internal, not private, only because [org.onebusaway.vehicletracker.di.AppModule] provides the store. */
-internal val Context.driverFlagsDataStore: DataStore<Preferences> by preferencesDataStore(name = "driver_flags")
+internal val Context.driverFlagsDataStore: DataStore<Preferences> by appPreferences("driver_flags")
 
 class DataStoreDriverFlagsStore(private val dataStore: DataStore<Preferences>) : DriverFlagsStore {
     override suspend fun isSet(driver: DriverKey, flag: DriverFlag): Boolean =

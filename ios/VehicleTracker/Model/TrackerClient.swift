@@ -199,16 +199,26 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         do {
             let body = try encode(RefreshRequest(refreshToken: refreshToken))
             return .issued(try decode(AuthTokens.self, try await send("POST", "api/v1/auth/refresh", body: body, authorized: false)))
-        } catch APIError.status(401, _) {
-            return .refused
-        } catch APIError.status(let code, _) {
-            return .unreachable("refresh failed with HTTP \(code)")
-        } catch APIError.transport(let message) {
-            return .unreachable(message)
         } catch {
+            return Self.refreshReply(after: error)
+        }
+    }
+
+    /// What a refresh that threw says about the token. The reasons are
+    /// logged, so they stay in English.
+    static func refreshReply(after error: any Error) -> TokenRefresher.RefreshReply {
+        switch error as? APIError {
+        case .status(401, _):
+            return .refused
+        case .status(let code, _):
+            return .unreachable("refresh failed with HTTP \(code)")
+        case .transport(let message):
+            return .unreachable(message)
+        case .decoding:
             // A 200 that is not a token pair, such as a captive portal's page.
-            // The reason is logged, so it stays in English as the ones above.
             return .unreachable("the server's reply could not be read")
+        default:
+            return .unreachable(String(describing: error))
         }
     }
 

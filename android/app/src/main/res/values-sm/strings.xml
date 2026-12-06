@@ -459,6 +459,7 @@
     <string name="tracking_adherence_no_schedule_riders">E iloa atu pea ʻoe e pasese</string>
     <string name="tracking_adherence_no_schedule_detail">E leai ni taimi o lenei taʻamilosaga</string>
     <string name="tracking_map_recenter">Toe faʻatotonu</string>
+    <string name="tracking_map_description">Faʻafanua</string>
     <string name="tracking_map_downloading">O loʻo ʻaumai le faʻafanua, %1$d%%</string>
     <string name="tracking_map_no_space">E lē lava le avanoa mo le faʻafanua</string>
     <string name="tracking_map_retrying">E leʻi ʻaumaia le faʻafanua, o le ʻā toe taumafai</string>

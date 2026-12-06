@@ -54,11 +54,12 @@ internal fun Set<PermissionRow>.afterAsking(row: PermissionRow, allowed: Boolean
     if (allowed || rationale) this - row else this + row
 
 /**
- * The rows only the phone's settings can change: those Android's answers have [answered] for, and below Android 13 the
- * app's notifications, which Android has no prompt for there.
+ * The rows only the phone's settings can change: those Android's answers have [answered] for, and the app's
+ * notifications below Android 13, which Android has no prompt for there, or while a trip channel is to be turned back
+ * on, which no prompt can do.
  */
-internal fun onlyInSettingsOn(sdk: Int, answered: Set<PermissionRow>): Set<PermissionRow> =
-    if (sdk < Build.VERSION_CODES.TIRAMISU) answered + PermissionRow.NOTIFICATIONS else answered
+internal fun onlyInSettingsOn(sdk: Int, answered: Set<PermissionRow>, channelsToTurnOn: List<String> = emptyList()): Set<PermissionRow> =
+    if (sdk < Build.VERSION_CODES.TIRAMISU || channelsToTurnOn.isNotEmpty()) answered + PermissionRow.NOTIFICATIONS else answered
 
 /**
  * The rows only the phone's settings can change, as far as Android's answers have shown. The activity keeps them, not
@@ -100,10 +101,15 @@ internal val PermissionRow.needsNotice: Boolean
 
 /**
  * Asks for nothing until a row is fixed, and then for that row alone. [onAnswer] fires once Android has answered. A
- * location row waits for the location [notice] until this phone has agreed to it.
+ * location row waits for the location [notice] until this phone has agreed to it. [channelsToTurnOn] are the trip
+ * channels the notifications row opens the phone's settings for, as [PhoneAccess.channelsToTurnOn] reads them.
  */
 @Composable
-internal fun rememberPermissionFixes(onAnswer: () -> Unit, notice: LocationNoticeState): PermissionFixes {
+internal fun rememberPermissionFixes(
+    onAnswer: () -> Unit,
+    notice: LocationNoticeState,
+    channelsToTurnOn: List<String> = emptyList(),
+): PermissionFixes {
     val activity = LocalActivity.current
     return rememberPermissionFixes(
         onAnswer,
@@ -111,6 +117,7 @@ internal fun rememberPermissionFixes(onAnswer: () -> Unit, notice: LocationNotic
         showsRationale = { row ->
             activity != null && permissionsOf(row).any { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
         },
+        channelsToTurnOn = channelsToTurnOn,
     )
 }
 
@@ -124,13 +131,14 @@ internal fun rememberPermissionFixes(
     notice: LocationNoticeState,
     showsRationale: (PermissionRow) -> Boolean,
     readGrants: (Context) -> Grants = ::grantsOf,
+    channelsToTurnOn: List<String> = emptyList(),
 ): PermissionFixes {
     val context = LocalContext.current
     val latestOnAnswer by rememberUpdatedState(onAnswer)
     val settingsClient = remember { LocationServices.getSettingsClient(context) }
     val permissionAnswers = activityPermissionAnswers()
     val answered by permissionAnswers.onlyInSettings.collectAsState()
-    val onlyInSettings = onlyInSettingsOn(Build.VERSION.SDK_INT, answered)
+    val onlyInSettings = onlyInSettingsOn(Build.VERSION.SDK_INT, answered, channelsToTurnOn)
     // Saved with them: the answer to a prompt that was out comes back to the activity that replaces this one.
     var asking by rememberSaveable { mutableStateOf<PermissionRow?>(null) }
     var noticeFor by rememberSaveable { mutableStateOf<PermissionRow?>(null) }
@@ -181,7 +189,7 @@ internal fun rememberPermissionFixes(
     ) { row ->
         when (fixOf(row, onlyInSettings)) {
             Fix.TURN_ON -> turnOnLocation()
-            Fix.OPEN_SETTINGS -> context.open(settingsOf(row, context))
+            Fix.OPEN_SETTINGS -> context.open(settingsOf(row, context, channelsToTurnOn))
             Fix.ALLOW -> when {
                 row == PermissionRow.BATTERY -> context.open(batteryOptimizationIntent(context))
                 // Unread, it shows too: better asked twice than a prompt with no notice before it.
@@ -193,7 +201,7 @@ internal fun rememberPermissionFixes(
 }
 
 /** Whether the page that asked Play services is still up. Read and written on the main thread only. */
-private class PageShown {
+internal class PageShown {
     var isShown = true
 }
 
@@ -227,12 +235,18 @@ private fun permissionsOf(row: PermissionRow): Array<String> = when {
     else -> emptyArray()
 }
 
-private fun settingsOf(row: PermissionRow, context: Context): Intent =
-    if (row == PermissionRow.NOTIFICATIONS) {
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-    } else {
-        appDetailsIntent(context)
-    }
+/**
+ * The page of the phone's settings that changes [row]. For notifications with one trip channel to turn back on, that
+ * channel's own page, where its switch is; with both, the app's page, which lists them.
+ */
+private fun settingsOf(row: PermissionRow, context: Context, channelsToTurnOn: List<String>): Intent {
+    if (row != PermissionRow.NOTIFICATIONS) return appDetailsIntent(context)
+    val channel = channelsToTurnOn.singleOrNull()
+        ?: return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    return Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+}
 
 private fun Context.open(settings: Intent) {
     try {

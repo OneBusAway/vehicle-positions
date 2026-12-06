@@ -90,7 +90,8 @@ internal fun cardStatusHelp(model: StatusCardModel): CardStatusHelp = when (mode
     is StatusCardModel.OffSchedule -> CardStatusHelp.OFF_SCHEDULE
     is StatusCardModel.OffRoute -> CardStatusHelp.OFF_ROUTE
     is StatusCardModel.WaitingForGps -> CardStatusHelp.WAITING_FOR_GPS
-    StatusCardModel.NoSchedule -> CardStatusHelp.NO_SCHEDULE
+    // The card words both alike, and both are a run with no times of its own.
+    is StatusCardModel.Unscheduled, StatusCardModel.NoSchedule -> CardStatusHelp.NO_SCHEDULE
 }
 
 internal fun cardStatusHelp(status: AdherenceStatus): CardStatusHelp = when (status) {
@@ -99,6 +100,7 @@ internal fun cardStatusHelp(status: AdherenceStatus): CardStatusHelp = when (sta
     AdherenceStatus.EARLY -> CardStatusHelp.EARLY
     AdherenceStatus.OFF_SCHEDULE -> CardStatusHelp.OFF_SCHEDULE
     AdherenceStatus.OFF_ROUTE -> CardStatusHelp.OFF_ROUTE
+    AdherenceStatus.UNSCHEDULED -> CardStatusHelp.NO_SCHEDULE
 }
 
 /** The Help row for a problem the trip can have; null for none. A new problem does not compile until it has one. */

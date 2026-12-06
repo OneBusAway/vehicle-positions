@@ -127,13 +127,27 @@ struct MyTripsView: View {
 /// When My trips' day titles are worked out: as the list shows, then at the
 /// start of each day after, in the phone's time zone.
 nonisolated struct EachMidnight: TimelineSchedule {
-    var calendar: Calendar = .current
+    /// Read again for each midnight, so a change of time zone while the page
+    /// is open moves the next one into the new zone, rather than the page
+    /// keeping the zone it was opened in.
+    var calendar: @Sendable () -> Calendar = { .current }
+
+    init() {}
+
+    init(calendar: Calendar) {
+        self.calendar = { calendar }
+    }
+
+    init(calendar: @escaping @Sendable () -> Calendar) {
+        self.calendar = calendar
+    }
 
     func entries(from startDate: Date, mode: TimelineScheduleMode) -> UnfoldFirstSequence<Date> {
         // A day on, then back to that day's start, which is 1:00 on a day
         // whose clocks skip midnight.
         sequence(first: startDate) { [calendar] date in
-            calendar.date(byAdding: .day, value: 1, to: date).map { calendar.startOfDay(for: $0) }
+            let calendar = calendar()
+            return calendar.date(byAdding: .day, value: 1, to: date).map { calendar.startOfDay(for: $0) }
         }
     }
 }

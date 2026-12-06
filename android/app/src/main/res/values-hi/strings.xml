@@ -468,6 +468,7 @@
     <string name="tracking_adherence_no_schedule_riders">यात्री फिर भी आपको देखते हैं</string>
     <string name="tracking_adherence_no_schedule_detail">इस फेरे का कोई समय नहीं है</string>
     <string name="tracking_map_recenter">गाड़ी पर लौटें</string>
+    <string name="tracking_map_description">मैप</string>
     <string name="tracking_map_downloading">मैप डाउनलोड हो रहा है, %1$d%%</string>
     <string name="tracking_map_no_space">मैप के लिए जगह कम है</string>
     <string name="tracking_map_retrying">मैप अभी डाउनलोड नहीं हुआ, फिर कोशिश होगी</string>

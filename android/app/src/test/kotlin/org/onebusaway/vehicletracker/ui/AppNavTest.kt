@@ -5,6 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.onebusaway.vehicletracker.data.api.VehicleDto
+import org.onebusaway.vehicletracker.ui.vehicles.VehiclesUiState
+import org.onebusaway.vehicletracker.ui.vehicles.drawnForStartup
 
 class AppNavTest {
     @Test fun `the one-bus skip takes the bus step off the back stack`() {
@@ -23,6 +26,17 @@ class AppNavTest {
             skipsOnlyVehicle(ROUTE_VEHICLES_CHOSEN, onTop = true),
         )
         assertFalse(skipsOnlyVehicle(null, onTop = true))
+    }
+
+    @Test fun `a vehicle step that skips its one vehicle leaves startup timing to the route step`() {
+        val one = VehiclesUiState.Loaded(listOf(VehicleDto("bus-1", "Bus 1")), query = "", groups = emptyList())
+        assertFalse("the route step is what the driver sees, and its routes are still loading", one.drawnForStartup(skipsOnlyVehicle = true))
+        assertTrue("the picker stays and shows the one vehicle", one.drawnForStartup(skipsOnlyVehicle = false))
+
+        val two = one.copy(vehicles = one.vehicles + VehicleDto("bus-2", "Bus 2"))
+        assertTrue(two.drawnForStartup(skipsOnlyVehicle = true))
+        assertFalse(VehiclesUiState.Loading.drawnForStartup(skipsOnlyVehicle = false))
+        assertTrue("a failure is what the driver sees", VehiclesUiState.Error.drawnForStartup(skipsOnlyVehicle = true))
     }
 
     @Test fun `the vehicle step doesn't skip while Settings is over it`() {

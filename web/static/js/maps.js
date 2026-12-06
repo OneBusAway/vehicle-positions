@@ -26,16 +26,23 @@
     });
     // Leaflet loads tiles as the map moves, a fifth of a second apart at most, so a load it has put off can come
     // after the map is held (below). The layer asks first.
-    tiles._onMove = L.Util.throttle(function () { if (!held.has(map)) tiles._onMoveEnd(); }, tiles.options.updateInterval, tiles);
+    var asks = function (l) { l._onMove = L.Util.throttle(function () { if (!held.has(map)) l._onMoveEnd(); }, l.options.updateInterval, l); return l; };
+    asks(tiles);
     // The map is made before the page knows where its vehicles are, looking at the whole world. The tiles go
     // on when it first moves to a real view, so the world's are never asked for. If no view has come after a
     // moment, the world is what there is to show.
-    var show = function () { if (!map.hasLayer(tiles)) tiles.addTo(map); };
+    var put = function (l) { if (l && l !== tiles) tiles = asks(l); if (!map.hasLayer(tiles)) tiles.addTo(map); };
+    // With a map file the map draws that: map-file.js hands its layer over, or nothing if it cannot read the file.
+    var show = function () { if (VT.mapFile) VT.mapFile(map, put); else put(); };
     map.once("moveend", show);
     setTimeout(show, 2500);
     if (!reduce) {
       wheel(map);
       map.on("dragstart", function () { taken(map); });
+      // Leaflet stops the map before it moves it another way: a drag, a pan to a followed vehicle, a zoom
+      // button. That is how any of them takes it from a flight.
+      var stop = map._stop;
+      map._stop = function () { stop.call(map); if (flying.has(map)) taken(map); return map; };
     }
     return map;
   };
@@ -55,7 +62,7 @@
   function hold(map) {
     if (!able || held.has(map)) return;
     var layers = [];
-    map.eachLayer(function (l) { if (l instanceof L.TileLayer) layers.push(l); });
+    map.eachLayer(function (l) { if (l instanceof L.GridLayer) layers.push(l); });
     held.set(map, layers);
     layers.forEach(function (l) {
       l.options.updateWhenZooming = false;
@@ -85,12 +92,13 @@
     });
   }
 
-  /* A wheel zoom and a flight say zoomstart when they begin and zoomend when they are over. A drag that takes
-     the map from one of them stops it where it is, and Leaflet then says no zoomend at all: the page would go
-     on believing the map is zooming, and the map would rest between two levels with its tiles stretched. So
-     the drag ends it here. The tiles load again as the map is dragged, and when the drag is over the map goes
-     to the nearest whole level, which says zoomend. */
-  var zooming = new WeakSet();
+  /* A wheel zoom and a flight say zoomstart when they begin and zoomend when they are over. What takes the map
+     from one of them stops it where it is, and Leaflet may then say no zoomend at all: the page would go on
+     believing the map is zooming, and the map could rest between two levels with its tiles stretched. So it
+     is ended here, and the tiles load again. On a whole level, where a flight still is on its first frame, the
+     map says zoomend at once. Between two, it goes to the nearest once what took it has put it down, which
+     says zoomend, unless Leaflet has by then: it rounds the level itself when a pan or a button takes the map. */
+  var zooming = new WeakSet(), flying = new WeakSet(), leaving = new WeakSet();
   function begin(map) {
     if (zooming.has(map)) return;
     zooming.add(map);
@@ -98,16 +106,27 @@
   }
   function taken(map) {
     if (!zooming.has(map)) return;
+    flying.delete(map);
     if (wheels.has(map)) wheels.get(map)();
     letGo(map);
+    if (map.getZoom() % 1 === 0) { map.fire("zoomend"); return; }
+    if (leaving.has(map)) return;
+    leaving.add(map);
     map.once("moveend", function () {
+      leaving.delete(map);
+      if (!zooming.has(map)) return;
       var level = Math.round(map.getZoom());
       if (level !== map.getZoom()) map.setZoom(level); else map.fire("zoomend");
     });
   }
-  // Leaflet's own zoom, from a button, plays for a quarter of a second and ends on a timer that nothing stops.
-  // What takes the map next ends it first, or the timer would end it in the middle of what follows.
-  function over(map) { if (map._animatingZoom && map._onZoomTransitionEnd) map._onZoomTransitionEnd(); }
+  // A wheel turn or a flight ends what was moving the map before it takes it, and says zoomend itself when it
+  // is over. Leaflet's own zoom, from a button, plays for a quarter of a second and ends on a timer that
+  // nothing stops, which would end it in the middle of what follows.
+  function over(map) {
+    flying.delete(map);
+    if (map._animatingZoom && map._onZoomTransitionEnd) map._onZoomTransitionEnd();
+    map._stop();
+  }
 
   /* The wheel zooms without steps. Each turn moves a goal, and the map closes a part of the distance to it on
      every frame, about the place under the pointer. When the wheel stops the goal becomes a whole level, where
@@ -138,7 +157,6 @@
       ev.preventDefault();
       if (!frame) {
         over(map);
-        map._stop();
         began = goal = shown = map.getZoom();
         map._moveStart(true, false);
         begin(map);
@@ -172,12 +190,14 @@
     // when the flight stops it, which would let go of the hold taken below.
     if (wheels.has(map)) wheels.get(map)();
     over(map);
-    map._stop();
     begin(map);
-    if (!able) { map.flyToBounds(bounds, Object.assign({ duration: FLIGHT }, options)); return; }
-    var landing = map._getBoundsCenterZoom(bounds, options);
-    hold(map);
-    ahead(map, landing.center, landing.zoom);
-    map.flyTo(landing.center, landing.zoom, { duration: FLIGHT });
+    if (able) {
+      var landing = map._getBoundsCenterZoom(bounds, options);
+      hold(map);
+      ahead(map, landing.center, landing.zoom);
+      map.flyTo(landing.center, landing.zoom, { duration: FLIGHT });
+    } else map.flyToBounds(bounds, Object.assign({ duration: FLIGHT }, options));
+    // Marked once it is in the air: taking off, the flight stops the map itself.
+    if (zooming.has(map)) flying.add(map);
   };
 })();

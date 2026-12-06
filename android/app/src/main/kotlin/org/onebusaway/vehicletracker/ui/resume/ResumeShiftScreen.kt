@@ -1,6 +1,7 @@
 package org.onebusaway.vehicletracker.ui.resume
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -44,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -59,6 +61,12 @@ import org.onebusaway.vehicletracker.R
 import org.onebusaway.vehicletracker.ui.components.AttentionBanner
 import org.onebusaway.vehicletracker.ui.components.SPINNER_DELAY_MS
 import org.onebusaway.vehicletracker.ui.isolated
+import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeViewModel
+import org.onebusaway.vehicletracker.ui.permissions.PermissionRow
+import org.onebusaway.vehicletracker.ui.permissions.PreflightOverlay
+import org.onebusaway.vehicletracker.ui.permissions.grantsOf
+import org.onebusaway.vehicletracker.ui.permissions.rememberLocationNotice
+import org.onebusaway.vehicletracker.ui.permissions.rememberPermissionFlow
 import org.onebusaway.vehicletracker.ui.routes.RouteBadge
 import org.onebusaway.vehicletracker.ui.theme.AppMotion
 import org.onebusaway.vehicletracker.ui.theme.tripTitle
@@ -77,27 +85,42 @@ fun ResumeShiftScreen(
     onSignInFirst: () -> Unit,
     onEnded: suspend () -> Unit,
     viewModel: ResumeShiftViewModel = hiltViewModel(),
+    noticeViewModel: LocationNoticeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    // Location taken away while the app was closed is asked for with the checklist a new trip goes through, which
+    // resumes the trip once it is done. The checklist allows location by then.
+    val notice = rememberLocationNotice(noticeViewModel)
+    val permissionFlow = rememberPermissionFlow(onReady = { viewModel.onResumeShift(locationAllowed = true) }, noticeAgreed = notice.agreed)
+    // For startup timing: the screen is complete once the trip card has been read off the phone.
+    ReportDrawnWhen { state.card != null }
     // Read off the state, so an end the server confirms after a rotation goes on from the screen showing then. The view
     // model hears only once the screen has gone on: a rotation while the screen after an end is read starts this over.
     LaunchedEffect(state.outcome) {
         when (state.outcome) {
             ResumeOutcome.RESUMED -> onResumed()
             ResumeOutcome.SIGN_IN_FIRST -> onSignInFirst()
+            ResumeOutcome.NEEDS_LOCATION -> permissionFlow.start()
             ResumeOutcome.ENDED -> onEnded()
             null -> return@LaunchedEffect
         }
         viewModel.onNavigated()
     }
-    ResumeShiftScreenContent(
-        state = state,
-        now = viewModel::nowEpochSec,
-        onResumeClick = viewModel::onResumeShift,
-        onEndShiftClick = viewModel::onEndShift,
-        onEndShiftLocallyClick = viewModel::onEndShiftLocally,
-        onDismissEndError = viewModel::dismissEndShiftError,
-    )
+    BackHandler(enabled = permissionFlow.visible) { permissionFlow.cancel() }
+    Box {
+        Box(if (permissionFlow.visible) Modifier.clearAndSetSemantics {} else Modifier) {
+            ResumeShiftScreenContent(
+                state = state,
+                now = viewModel::nowEpochSec,
+                onResumeClick = { viewModel.onResumeShift(locationAllowed = grantsOf(context).allows(PermissionRow.LOCATION)) },
+                onEndShiftClick = viewModel::onEndShift,
+                onEndShiftLocallyClick = viewModel::onEndShiftLocally,
+                onDismissEndError = viewModel::dismissEndShiftError,
+            )
+        }
+        state.trip?.let { PreflightOverlay(permissionFlow, notice, it.vehicleId) }
+    }
 }
 
 /**

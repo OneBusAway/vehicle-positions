@@ -45,6 +45,12 @@ data class TripGeometry(
      * False by default for the reason [routeColor] gives.
      */
     val shapeFromStops: Boolean = false,
+    /**
+     * Whether frequencies.txt runs the trip, by headway or at exact times. [stops]' times are then the pattern each run
+     * follows, placed on [serviceDate], and say nothing about when the run a vehicle is on reaches them. False by
+     * default for the reason [routeColor] gives.
+     */
+    val fromFrequencies: Boolean = false,
 )
 
 @Serializable

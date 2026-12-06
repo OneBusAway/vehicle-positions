@@ -471,6 +471,7 @@
     <string name="tracking_adherence_no_schedule_riders">ਸਵਾਰੀਆਂ ਫਿਰ ਵੀ ਤੁਹਾਨੂੰ ਦੇਖਦੀਆਂ ਹਨ</string>
     <string name="tracking_adherence_no_schedule_detail">ਇਸ ਫੇਰੇ ਦਾ ਕੋਈ ਸਮਾਂ ਨਹੀਂ ਹੈ</string>
     <string name="tracking_map_recenter">ਗੱਡੀ \'ਤੇ ਵਾਪਸ ਜਾਓ</string>
+    <string name="tracking_map_description">ਮੈਪ</string>
     <string name="tracking_map_downloading">ਮੈਪ ਡਾਊਨਲੋਡ ਹੋ ਰਿਹਾ ਹੈ, %1$d%%</string>
     <string name="tracking_map_no_space">ਮੈਪ ਲਈ ਥਾਂ ਘੱਟ ਹੈ</string>
     <string name="tracking_map_retrying">ਮੈਪ ਅਜੇ ਡਾਊਨਲੋਡ ਨਹੀਂ ਹੋਇਆ, ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਹੋਵੇਗੀ</string>

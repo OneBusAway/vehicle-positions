@@ -89,14 +89,7 @@ class BacklogDrain @Inject constructor(
     @param:EpochSecondsClock private val clock: () -> Long,
 ) {
     /** Returns whether to try again later: true when fixes are left that failed only for now. */
-    suspend fun run(): Boolean {
-        uploader.jobRunning = true
-        try {
-            return uploadAll()
-        } finally {
-            uploader.jobRunning = false
-        }
-    }
+    suspend fun run(): Boolean = uploader.whileJobRuns { uploadAll() }
 
     private suspend fun uploadAll(): Boolean {
         while (true) {

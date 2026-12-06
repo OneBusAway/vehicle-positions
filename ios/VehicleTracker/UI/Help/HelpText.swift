@@ -42,6 +42,10 @@ nonisolated enum HelpText {
         String(localized: "Away from the route on the map.", comment: "Help, under 'Off route'.")
     }
 
+    static var noScheduleMeaning: String {
+        String(localized: "This run has no times. Riders still see you.", comment: "Help, under 'No schedule': the run is one a timetable repeats every few minutes, so it has no times of its own to be early or late against, and its position still reaches riders.")
+    }
+
     static var waitingForGPSMeaning: String {
         String(localized: "The iPhone is finding its position.", comment: "Help, under 'Waiting for GPS'.")
     }

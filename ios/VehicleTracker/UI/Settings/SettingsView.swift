@@ -377,20 +377,45 @@ private struct AboutGroup: View {
 private struct ShareSheet: UIViewControllerRepresentable {
     @Binding var file: URL?
 
+    func makeCoordinator() -> SharePresenter {
+        SharePresenter()
+    }
+
     func makeUIViewController(context: Context) -> UIViewController {
         UIViewController()
     }
 
     func updateUIViewController(_ host: UIViewController, context: Context) {
-        guard let url = file, host.presentedViewController == nil else { return }
+        guard let url = file else { return }
+        context.coordinator.offer(url, from: host) { file = nil }
+    }
+}
+
+/// Puts the share sheet up from its host, once for each file.
+final class SharePresenter {
+    private weak var sheet: UIViewController?
+
+    /// Presents the sheet for `url` from `host`, and calls `done` once it has
+    /// closed, whether the driver sent the file or not. If another screen is
+    /// already up over the host, such as the welcome over Settings, the sheet
+    /// can't show: the file is deleted and `done` called at once, so Share
+    /// diagnostics works again rather than waiting for a sheet that never
+    /// comes.
+    func offer(_ url: URL, from host: UIViewController, done: @escaping () -> Void) {
+        if let shown = host.presentedViewController {
+            guard shown !== sheet else { return }
+            DiagnosticsFile.remove(url)
+            // Not while SwiftUI is drawing: `done` changes its state.
+            Task { done() }
+            return
+        }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = host.view
-        // Called once the sheet has closed, whether the driver sent the file
-        // or not.
         sheet.completionWithItemsHandler = { _, _, _, _ in
             DiagnosticsFile.remove(url)
-            file = nil
+            done()
         }
+        self.sheet = sheet
         host.present(sheet, animated: true)
     }
 }

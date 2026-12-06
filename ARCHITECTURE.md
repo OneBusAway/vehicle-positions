@@ -13,7 +13,7 @@ It outlines the system's core components, module structure, data flow, and how t
 3. [System Overview](#3-system-overview)
 4. [Component Architecture](#4-component-architecture)
 5. [Data Flow](#5-data-flow)
-6. [Module Overview](#6-module-overview)
+6. [Interfaces & Modules](#6-interfaces--modules)
 7. [Extending the System](#7-extending-the-system)
 8. [Rider Mode](#8-rider-mode)
 9. [iOS Driver App and CarPlay](#9-ios-driver-app-and-carplay)
@@ -53,9 +53,9 @@ The service must fulfil the following capabilities:
 
 The service follows a single-binary, layered architecture with no external web framework dependencies beyond the Go standard library. All components run in one process. The design separates concerns across three thin layers:
 
-- **HTTP Handlers** (`handlers.go`) — parse requests, validate input, coordinate store and tracker, and serialize responses.
-- **Store** (`store.go`) — wraps PostgreSQL via `pgxpool`; runs embedded migrations and sqlc-generated queries inside transactions.
-- **Tracker** (`tracker.go`) — an in-memory map protected by `sync.RWMutex`, cleaned up on a background ticker.
+- **HTTP Handlers** (`internal/api/handlers.go`) — parse requests, validate input, coordinate store and tracker, and serialize responses.
+- **Store** (`internal/store/store.go`) — wraps PostgreSQL via `pgxpool`; runs embedded migrations and sqlc-generated queries inside transactions.
+- **Tracker** (`internal/tracking/tracker.go`) — an in-memory map protected by `sync.RWMutex`, cleaned up on a background ticker.
 
 There is no service layer, repository pattern, or middleware chain. Handlers call the store and tracker directly.
 
@@ -77,7 +77,7 @@ There is no service layer, repository pattern, or middleware chain. Handlers cal
 | Language | Go 1.24.7 |
 | HTTP Server | Go stdlib `net/http` with `ServeMux` |
 | Database | PostgreSQL 17, accessed via `github.com/jackc/pgx/v5` and `pgxpool` |
-| Query Layer | sqlc-generated typed query package (`db/`) |
+| Query Layer | sqlc-generated typed query package (`internal/store/db/`) |
 | Migrations | `github.com/golang-migrate/migrate/v4` with embedded SQL migration files |
 | Feed Format | GTFS-Realtime 2.0 protobuf, with optional JSON serialization for debugging |
 | GTFS-Realtime Bindings | `github.com/OneBusAway/go-gtfs/proto` v1.1.1 (the same generated bindings, re-exported by the GTFS library the rider engine already uses; MobilityData's `gtfs-realtime-bindings` registers the same protobuf file names, so linking both panics the protobuf registry at init) |
@@ -121,7 +121,7 @@ erDiagram
 
 The ER diagram shows the structural relationship only. Nullability, defaults, and `CHECK` constraints are enforced in the SQL schema rather than encoded directly in the diagram.
 
-Rider mode (§8) adds three more tables in `migrations/000011_riders.up.sql`.
+Rider mode (§8) adds three more tables in `migrations/000012_riders.up.sql`.
 The migration always runs, so the tables exist whether or not
 `RIDER_MODE_ENABLED` is set; they simply stay empty when it is not. A `rides`
 row belongs to one `riders` row and owns the `ride_points` behind it, both with
@@ -232,25 +232,82 @@ graph TD
 
 ### 4.2 Core System Components
 
-#### 4.2.1 `main.go` — Entry Point & Wiring
+Each component below says which package it is in. §4.3 is the whole layout: what each package holds, what it may import, the rules that keep it so and where the tests are.
+
+#### 4.2.1 `internal/app/main.go` — Entry Point & Wiring
 
 Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENESS_THRESHOLD`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `IDLE_TIMEOUT`). Initialises the Store, runs migrations, creates the Tracker, seeds the tracker from the database using `GetRecentLocations` with `time.Now().Add(-maxAge)`, reinserts each seeded row through `tracker.Update()`, registers HTTP routes on stdlib's `ServeMux`, and starts the server. Handles graceful shutdown via `signal.NotifyContext` for `SIGINT` and `SIGTERM`, then calls `srv.Shutdown()` with a 10-second timeout.
 
-#### 4.2.2 `handlers.go` — HTTP Handlers
+#### 4.2.2 `internal/api/handlers.go` — HTTP Handlers
 
-Contains the three handler factories (`handlePostLocation`, `handleGetFeed`, `handleAdminStatus`) plus an internal `buildFeed()` helper used by the feed endpoint. The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
+Contains the handler factories `HandlePostLocation` and `HandleAdminStatus`, in the `api` package (`internal/api/handlers.go`). The feed endpoint's `HandleGetFeed`, with the `buildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
 
-#### 4.2.3 `store.go` — PostgreSQL Persistence
+#### 4.2.3 `internal/store/` — PostgreSQL Persistence
+
+The `store` package. `store.go` has the pool, the migrations and the location writes described here, and each other file has the queries of one area: `store_trips.go`, `user_store.go`, `store_vehicles.go`, `assignment_store.go`, `rider_store.go` and so on. It implements the small store interfaces the other packages declare, such as `reporting.ServiceReportStore`, and never imports `internal/app`.
 
 Wraps a `pgxpool` connection pool. `Migrate()` runs embedded SQL migrations through `golang-migrate`'s `iofs` source and treats `migrate.ErrNoChange` as success. `SaveLocation()` inserts the vehicle's row when it has none, then the point on `location_points`, inside a single transaction with deferred rollback on failure. A vehicle that has a row is only read, never rewritten by a report. `GetRecentLocations()` queries the latest position per vehicle since a given cutoff timestamp using `DISTINCT ON (vehicle_id)` ordered by `received_at DESC`.
 
-#### 4.2.4 `tracker.go` — In-Memory Vehicle State
+#### 4.2.4 `internal/tracking/tracker.go` — In-Memory Vehicle State
+
+The `tracking` package holds the tracker and what places a report on its trip: `trip_locator.go` (`TripLocator`, the stop it is at or heading to), `schedule_deviation.go` (how far from its timetable it runs) and `service_date.go` (the service day a run belongs to). It imports only `model` and `rider`.
 
 A `map[string]*VehicleState` guarded by `sync.RWMutex`. A background goroutine ticks at `maxAge` intervals to evict entries older than the staleness threshold, preventing unbounded memory growth. `Stop()` uses `sync.Once` so it is safe to call multiple times.
 
-#### 4.2.5 `db/` — sqlc-Generated Layer
+#### 4.2.5 `internal/store/db/` — sqlc-Generated Layer
 
 The directory contains two source files and three generated files. `query.sql` defines the named SQL queries (`CreateVehicleIfMissing`, `InsertLocationPoint`, `GetRecentLocations`), and `sqlc.yml` configures code generation (engine: PostgreSQL, sql package: `pgx/v5`, output package: `db`). Running `sqlc generate` from this directory regenerates the three output files: `db.go` (DBTX interface + `Queries` type), `models.go` (`LocationPoint` and `Vehicle` structs), and `query.sql.go` (typed Go wrappers for each query). The generated files are marked `DO NOT EDIT` — modify `query.sql` or `sqlc.yml` instead and regenerate.
+
+
+### 4.3 Package Layout
+
+The server is one binary, built from `cmd/server`. Its code is in packages under `internal/`, one for each concern, and `internal/app` is the wiring that builds the server from them.
+
+```text
+cmd/
+  server/                 main.go only: calls app.Main
+  simulator/ ridersim/ l10n/
+internal/
+  app/                    the wiring
+  admin/  api/  auth/  retention/
+  store/                  with db/, the sqlc code
+  alerting/  reporting/  feeds/  tracking/  feedhealth/  audit/
+  rider/  httpx/  model/  config/
+migrations/  web/         embedded in the binary
+```
+
+| Package | Holds | Imports from the module |
+|---|---|---|
+| `app` | Configuration, routes, background jobs, start-up and shutdown | Every package |
+| `admin` | The admin website: its pages and sign-in session, charts, import, map file | `api`, `alerting`, `audit`, `auth`, `config`, `feedhealth`, `httpx`, `model`, `reporting`, `rider`, `store`, `tracking`, `web` |
+| `api` | The JSON API: the driver apps' endpoints, the admin API, the rider API, the driver catalog of the schedule, `/metrics` | `alerting`, `audit`, `auth`, `config`, `feedhealth`, `feeds`, `httpx`, `model`, `reporting`, `rider`, `store`, `tracking` |
+| `auth` | Sign-in, refresh and sign-out, session tokens and their middleware, API keys, rider tokens, rate limiters, failed sign-ins | `audit`, `httpx`, `model`, `store` |
+| `retention` | The pruners of location points, the audit log and tokens | `audit`, `config`, `store` |
+| `store` | PostgreSQL: every query and transaction | `alerting`, `audit`, `feedhealth`, `model`, `reporting`, `rider`, `store/db`, `migrations` |
+| `alerting` | The alert rules and watcher, alert history and the webhook | `config`, `model`, `reporting`, `rider`, `tracking` |
+| `reporting` | Service reports, gaps and headways, the reporter and its warmer | `model`, `rider`, `tracking` |
+| `feeds` | The GTFS-RT VehiclePositions and TripUpdates feeds | `httpx`, `model`, `rider`, `tracking` |
+| `tracking` | Live vehicle state, the trip locator, schedule deviation | `model`, `rider` |
+| `feedhealth` | The feeds' request counters and hourly totals | `httpx` |
+| `audit` | The audit log's vocabulary and the acting user | `httpx`, `model` |
+| `rider` | The GTFS index and the rider-mode verification engine | Nothing |
+| `httpx` | HTTP plumbing: JSON replies, paging, the caller's address, gzip, the request log | `config`, `model` |
+| `model` | The records the packages share: location report, users and roles, trips, API keys | Nothing |
+| `config` | Reading settings from the environment | Nothing |
+
+The packages keep to five rules, set out in #835:
+
+1. `cmd/server` is one file that calls `app.Main`, and nothing else imports `internal/app`: `app` is the only package that knows every other.
+2. A domain package owns its types and never imports `store`. It declares the small interface it needs, such as `reporting.ServiceReportStore`, and `store` implements it. Only `app`, `api`, `admin`, `auth` and `retention`, and their test helpers, import `store`.
+3. Only `store` uses the generated code in `internal/store/db`.
+4. `model` and `config` import nothing from the module.
+5. `admin` may import `api`, never the reverse.
+
+`TestPackageLayout` (`internal/app/layout_test.go`) reads every package's imports with `go/build` and fails on each import that breaks a rule, naming the package, the import and the rule. It checks tests' imports too. It also checks that nothing imports a command, and that a test helper (below) is imported only by tests and other test helpers, so the server binary links none. A failure is fixed by moving the code to the package the rule allows, or by declaring an interface where the importing package needs one.
+
+Tests live with the code they test, as settled in #856. A package's tests are in its directory, as `package x`, or as the external `package x_test` where they use a helper package that imports `x`; then an `export_test.go` hands them the few internals they read. Fixtures that the tests of more than one package share are in a `<package>test` package beside it, as `net/http/httptest` is: `ridertest`, `trackingtest`, `feedstest`, `feedhealthtest`, `reportingtest`, `reportertest`, `alertingtest`, `storetest`, `authtest`, `apitest` and `admintest`. A test that goes through the server's routes or wiring stays in `internal/app`. Nothing is exported for tests alone, apart from a few methods whose comments say tests call them, such as `SetClock`.
+
+Database tests reach PostgreSQL through `storetest.New`, which skips the test when `DATABASE_URL` is unset, and fails it on CI. The tests of several packages share one test database, and `go test ./...` runs packages at the same time, so a test binary's first database test takes a Postgres advisory lock that it holds until it exits, and the other binaries' database tests wait for it.
 
 ---
 
@@ -273,7 +330,7 @@ When a driver application reports a vehicle position, the following sequence occ
 
 1. Consumer sends `GET /gtfs-rt/vehicle-positions` (optionally `?format=json`).
 2. Handler calls `tracker.ActiveVehicles()`, which reads the in-memory map and returns only vehicles whose `UpdatedAt` is newer than `time.Now().Add(-maxAge)`.
-3. `buildFeed()` constructs a `gtfs.FeedMessage` with a `FULL_DATASET` header and one `VehiclePosition` entity per active vehicle. `TripDescriptor` carries `trip_id`, `route_id` and `start_date` as sent, and is omitted when both `trip_id` and `route_id` are empty.
+3. `buildFeed()` in the `feeds` package constructs a `gtfs.FeedMessage` with a `FULL_DATASET` header and one `VehiclePosition` entity per active vehicle. `TripDescriptor` carries `trip_id`, `route_id` and `start_date` as sent, and is omitted when both `trip_id` and `route_id` are empty.
 4. Response is serialized with `proto.Marshal` (protobuf, default) or `protojson.Marshal` (`?format=json`) and written with the appropriate `Content-Type`.
 
 ### 5.3 Sequence Diagrams
@@ -353,8 +410,8 @@ Authentication is per endpoint, not global:
 | `/health`, `/ready`, `GET /gtfs-rt/vehicle-positions`, `GET /gtfs-rt/trip-updates` | None, unless `FEED_AUTH_ENABLED` puts both feeds behind an `X-API-Key`. |
 | `POST /api/v1/auth/login` | None, but rate limited per client. |
 | `GET /metrics` | The `METRICS_TOKEN` bearer token. Registered only when `METRICS_ENABLED` is `true`. |
-| `POST /api/v1/locations`, `/api/v1/trips/*`, `GET /api/v1/vehicles`, `GET /api/v1/map` | A driver's or an admin's JWT, never a viewer's (`driverMiddleware`, `requireDriverAPI`). |
-| `/api/v1/admin/*` — including `/api/v1/admin/rider/status` | A JWT whose user is an admin, or a viewer for `GET` and `HEAD` (`authMiddleware` + `adminMiddleware`, whose rule `adminGateAllows` the admin UI's `requireAdminPage` shares). |
+| `POST /api/v1/locations`, `/api/v1/trips/*`, `GET /api/v1/vehicles`, `GET /api/v1/map` | A driver's or an admin's JWT, never a viewer's (`driverMiddleware`, `auth.RequireDriverAPI`). |
+| `/api/v1/admin/*` — including `/api/v1/admin/rider/status` | A JWT whose user is an admin, or a viewer for `GET` and `HEAD` (`authMiddleware` + `adminMiddleware`, whose rule `model.AdminGateAllows` the admin UI's `requireAdminPage` shares). |
 | `/api/v1/rider/*` | A rider JWT, issued by `POST /api/v1/rider/register`; see §8. |
 
 ### 6.2 Location Report Payload
@@ -412,6 +469,7 @@ Authentication is per endpoint, not global:
 **Decoding behavior:**
 
 - Invalid or malformed JSON returns `400` with `{"error":"invalid JSON: ..."}`.
+- A body over 1 MiB returns `413` with `{"error":"request body too large"}`.
 - Unknown JSON properties are rejected because the decoder uses `DisallowUnknownFields()`.
 - A second JSON object or other non-whitespace trailing data is rejected with `invalid JSON: request body must contain a single JSON object and no trailing data`.
 - `bearing`, `speed`, `accuracy` and `occupancy_status` are pointer fields, so one left out (or sent as `null`) stays absent: it is stored as `NULL` and the feed leaves it out, while `bearing: 0`, due north, is kept and published as `0`.
@@ -432,7 +490,7 @@ A driver vehicle's `VehiclePosition` carries:
 - `trip`, a `TripDescriptor`, only when the report sent `trip_id` or `route_id`. `trip_id`, `route_id` and `start_date` are the report's, each set only when non-empty, except that a run with a `start_time` (below) whose report gave no `start_date` gets the service date its `start_time` counts from: of that day and the day before, one the trip runs on whose `frequencies.txt` window holds the time the trip started (so a run at 00:30 in a window to 26:00 is the day before's), or else the one the schedule runs the trip on nearest that time. A run whose date found this way is one the trip does not run on gets neither field. `schedule_relationship` is set when `trip_id` is: `UNSCHEDULED` when the vehicle's run is one the loaded schedule runs by headway, and `SCHEDULED` otherwise. A run of a trip in `frequencies.txt` belongs to the row whose window, from its `start_time` up to its `end_time`, holds the time the driver started the trip (`trips.start_time`, read with each report), or else to the nearest row. In a row with `exact_times` 0 or blank it is a headway run, and its `start_time` is that time; in an `exact_times=1` row it is `SCHEDULED`, and its `start_time` is the row's departure nearest that time. A trip run by timetable has no `start_time`. A vehicle seeded at startup has no `start_time` until it next reports, and is `UNSCHEDULED` meanwhile when any of its trip's rows runs by headway. The trip id is checked against the GTFS schedule when the trip starts, a report's `trip_id` must be its active trip's, and the run is worked out when each report is accepted. A route-only report names no trip instance, so it carries no `schedule_relationship`.
 - `vehicle`, a `VehicleDescriptor`: `id` is the `vehicle_id`, and `label` is the vehicle's label from the `vehicles` table, left out when that is empty or only whitespace. The label is read with each accepted report, so an admin's rename reaches the feed with the vehicle's next report.
 - `position`: `latitude` and `longitude`, and `bearing` and `speed` when the report sent them. `accuracy` is never published.
-- `stop_id`, `current_stop_sequence` and `current_status`: the stop of its trip the vehicle is at or heading to. `tripLocator` (`trip_locator.go`) works it out once, when the report is accepted, by projecting the fix onto the trip's shape, so a feed request does no projection. `current_status` is `STOPPED_AT` when the vehicle is within 30 m of the stop along the shape, before or after it, and `IN_TRANSIT_TO` otherwise. All three are left out when the report has no `trip_id`, the trip is not in the loaded schedule, the trip's shape was drawn through its stops, the fix is further from the shape than `RIDER_MAX_SHAPE_DISTANCE` plus its accuracy, or the vehicle is more than 30 m past its last stop. A vehicle seeded at startup has none until it next reports.
+- `stop_id`, `current_stop_sequence` and `current_status`: the stop of its trip the vehicle is at or heading to. `tracking.TripLocator` (`internal/tracking/trip_locator.go`) works it out once, when the report is accepted, by projecting the fix onto the trip's shape, so a feed request does no projection. `current_status` is `STOPPED_AT` when the vehicle is within 30 m of the stop along the shape, before or after it, and `IN_TRANSIT_TO` otherwise. All three are left out when the report has no `trip_id`, the trip is not in the loaded schedule, the trip's shape was drawn through its stops, the fix is further from the shape than `RIDER_MAX_SHAPE_DISTANCE` plus its accuracy, or the vehicle is more than 30 m past its last stop. A vehicle seeded at startup has none until it next reports.
 - `timestamp`: the report's `timestamp`, capped at 60 seconds after the feed's own time (E050), because a report may be up to 5 minutes ahead of server time.
 - `occupancy_status`: the latest report's `occupancy_status`, left out when that report sent none.
 
@@ -440,7 +498,7 @@ A rider-reported entity differs: its `id` and `vehicle.id` are both `rider:<trip
 
 Consumers can request JSON encoding by appending `?format=json` to the URL. The default response is binary protobuf (`application/x-protobuf`). Any other `format` value falls back to protobuf because only the exact string `json` is checked.
 
-`GET /gtfs-rt/trip-updates` (`trip_updates.go`) is a second feed from the same Tracker, with the same staleness, header, timestamp cap, `?format=json` and feed auth (`writeFeed`, `feedClock`). The Java OneBusAway server builds its vehicles only from trip updates, so it needs this feed beside the positions feed. `buildTripUpdates()` publishes one `TripUpdate` per driver vehicle whose `ScheduleDeviation` is known: `tripLocator` measures it as each report is accepted (`scheduleDeviation`, `schedule_deviation.go`), as the vehicle's place along its trip's shape against the timetable's time for that point, interpolated between the stops either side. The entity `id` is the `vehicle_id`, and it carries `trip` and `vehicle` exactly as the vehicle's `VehiclePosition` has them (`driverTrip`, `vehicleDescriptor`), the capped `timestamp`, `delay` in whole seconds (positive late), and one `stop_time_update` for the stop the positions feed names, with `stop_sequence`, `stop_id`, the same delay as `arrival.delay` and `arrival.time`, the stop's scheduled arrival (`VehicleState.ScheduledArrival`) plus the delay. The time is there because a stop between timepoints often has blank times in `stop_times.txt`, which leave a delay alone nothing to be added to (validator E046); the GTFS parser fills such a stop's time in between the timed stops either side. A vehicle is left out, not published as on time, when the delay is not known or the vehicle has no `trip_id`, is on a trip in `frequencies.txt`, or has no stop; rider-reported trips are never in this feed. `scheduleDeviation` leaves the delay unknown beyond `maxScheduleDeviation`, 90 minutes either way, the lateness the rest of the server allows a run: a vehicle that far off is on another run than the one it names, usually from a phone that sent another day's `start_date`. The admin live map reads the same deviation, so the two agree.
+`GET /gtfs-rt/trip-updates` (`internal/feeds/trip_updates.go`) is a second feed from the same Tracker, with the same staleness, header, timestamp cap, `?format=json` and feed auth (`writeFeed`, `feedClock`). The Java OneBusAway server builds its vehicles only from trip updates, so it needs this feed beside the positions feed. `buildTripUpdates()` publishes one `TripUpdate` per driver vehicle whose `ScheduleDeviation` is known: `tracking.TripLocator` measures it as each report is accepted (`scheduleDeviation`, `internal/tracking/schedule_deviation.go`), as the vehicle's place along its trip's shape against the timetable's time for that point, interpolated between the stops either side. The entity `id` is the `vehicle_id`, and it carries `trip` and `vehicle` exactly as the vehicle's `VehiclePosition` has them (`driverTrip`, `vehicleDescriptor`), the capped `timestamp`, `delay` in whole seconds (positive late), and one `stop_time_update` for the stop the positions feed names, with `stop_sequence`, `stop_id`, the same delay as `arrival.delay` and `arrival.time`, the stop's scheduled arrival (`VehicleState.ScheduledArrival`) plus the delay. The time is there because a stop between timepoints often has blank times in `stop_times.txt`, which leave a delay alone nothing to be added to (validator E046); the GTFS parser fills such a stop's time in between the timed stops either side. A vehicle is left out, not published as on time, when the delay is not known or the vehicle has no `trip_id`, is on a trip in `frequencies.txt`, or has no stop; rider-reported trips are never in this feed. `scheduleDeviation` leaves the delay unknown beyond `maxScheduleDeviation`, 90 minutes either way, the lateness the rest of the server allows a run: a vehicle that far off is on another run than the one it names, usually from a phone that sent another day's `start_date`. The admin live map reads the same deviation, so the two agree.
 
 ### 6.4 Staleness & In-Memory Lifecycle
 
@@ -487,31 +545,31 @@ All duration environment variables are parsed with `time.ParseDuration`; invalid
 
 `Makefile` provides convenience targets for local development and maintenance:
 
-- `make generate` → run `sqlc generate` in `db/`
+- `make generate` → run `sqlc generate` in `internal/store/db/`
 - `make fmt` → run `go fmt ./...`
 - `make vet` → run `go vet ./...`
 - `make test` → run `go test ./...` (skips PostgreSQL integration tests when `DATABASE_URL` is unset)
 
 ### 6.7 Testing Strategy
 
-The repository contains three test files covering the main components:
+Where the tests are, and how they share fixtures and the test database, is in §4.3. These tests cover the components this document describes:
 
-#### `handlers_test.go` — Handler Unit Tests
+#### `internal/api/handlers_test.go` — Handler Unit Tests
 
-All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. A `mockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
+All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. An `apitest.MockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
 
-- `buildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`).
+- `buildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`), in `internal/feeds/feed_test.go`.
 - `GET /gtfs-rt/vehicle-positions`: protobuf and JSON serialization, empty feed behavior, stale vehicle exclusion.
 - `POST /api/v1/locations`: all validation error paths, happy path, DB failure isolation, `Content-Type` enforcement, `application/json; charset=utf-8` acceptance, unknown field rejection, malformed JSON rejection, and trailing data handling.
 - `GET /api/v1/admin/status`: empty and populated tracker behavior, uptime calculation, and zero-count JSON fields.
 
-#### `tracker_test.go` — Tracker Unit Tests
+#### `internal/tracking/tracker_test.go` — Tracker Unit Tests
 
 Tests cover: `Update` and overwrite semantics, multi-vehicle tracking, staleness filtering, concurrent read/write safety (100-goroutine stress), concurrent cleanup interaction, constructor panics for non-positive `maxAge`, background cleanup, `Stop` idempotency, and `Status` aggregation.
 
-#### `store_test.go` — PostgreSQL Integration Tests
+#### `internal/store/store_test.go` — PostgreSQL Integration Tests
 
-Skipped automatically when `DATABASE_URL` is not set. Tests require a live PostgreSQL instance and cover: store creation and migration, `SaveLocation` happy path with verification, a second report neither adding nor rewriting the vehicle row, `GetRecentLocations()` with `DISTINCT ON` and cutoff filtering, DB constraint violations with rollback verification, numeric field round-trips, and migration idempotency.
+Skipped automatically when `DATABASE_URL` is not set; they reach the database through `internal/store/storetest` (§4.3). Tests require a live PostgreSQL instance and cover: store creation and migration, `SaveLocation` happy path with verification, a second report neither adding nor rewriting the vehicle row, `GetRecentLocations()` with `DISTINCT ON` and cutoff filtering, DB constraint violations with rollback verification, numeric field round-trips, and migration idempotency.
 
 At the time this document was written, `go test ./...` passes locally without a database by skipping the PostgreSQL integration tests when `DATABASE_URL` is unset.
 
@@ -538,8 +596,8 @@ Rider mode is an optional second source of vehicle positions: riders' phones,
 reporting from aboard a scheduled trip, for trips no driver app covers. It is
 off unless `RIDER_MODE_ENABLED=true`, and when off nothing below is
 constructed, no rider route is registered, and the feed carries exactly the
-driver entities it always did — `handlers.go` takes the same path it took
-before rider mode existed. The tests assert that on the decoded feed rather
+driver entities it always did — `feeds.HandleGetFeed` takes the same path it
+took before rider mode existed. The tests assert that on the decoded feed rather
 than on its bytes: protobuf does not promise a stable encoding across library
 versions, and this tree has since moved to a different binding. The design
 spec is
@@ -547,29 +605,29 @@ spec is
 
 ### 8.1 Components
 
-The verification engine lives in its own package, `rider/`, which imports no
+The verification engine lives in its own package, `internal/rider/`, which imports no
 HTTP handler and no database driver: it is a pure function of a GTFS schedule
-and a stream of points. `package main` owns everything that touches the network
-or the database.
+and a stream of points. The rider API in `internal/api` and the store in
+`internal/store` own everything that touches the network or the database.
 
 | Piece | Where | Responsibility |
 |---|---|---|
-| `rider.Index` | `rider/index.go` | Immutable snapshot of a GTFS static feed: trips, stop times, shapes, timezone, service-day calendar. |
-| `rider.ShapeGeom` | `rider/shape.go` | Projects a fix onto a route shape (local-minimum aware, so loops behave), and interpolates position and bearing back off it. |
-| `rider.Verify` | `rider/verify.go` | Pure verdict for one point: `Ignored`, `OffRoute`, `Implausible`, `OffSchedule` or `Matched`, plus its corroboration against a trusted feed. |
-| `rider.Session` | `rider/session.go` | One ride's state machine (`Pending → Verified`, or `Rejected`) and its running counts. |
-| `rider.Aggregator` | `rider/aggregator.go` | The registry of live rides. Owns every session, serialises access to them, and turns the live ones into one estimate per trip. |
-| `rider.Refresher` / `rider.TrustedFeed` | `rider/loader.go`, `rider/trusted.go` | Reload the schedule on a timer; poll the agency's own GTFS-RT VehiclePositions feeds conditionally. |
-| `riderService` | `rider_handlers.go` | The HTTP surface: registration, ride lifecycle, position batches, trip status. |
-| `riderRuntime` | `rider_wiring.go` | Configuration, startup and the background tickers. |
-| `Store` rider methods | `rider_store.go` | `riders`, `rides` and `ride_points` persistence, including the reputation update. |
+| `rider.Index` | `internal/rider/index.go` | Immutable snapshot of a GTFS static feed: trips, stop times, shapes, timezone, service-day calendar. |
+| `rider.ShapeGeom` | `internal/rider/shape.go` | Projects a fix onto a route shape (local-minimum aware, so loops behave), and interpolates position and bearing back off it. |
+| `rider.Verify` | `internal/rider/verify.go` | Pure verdict for one point: `Ignored`, `OffRoute`, `Implausible`, `OffSchedule` or `Matched`, plus its corroboration against a trusted feed. |
+| `rider.Session` | `internal/rider/session.go` | One ride's state machine (`Pending → Verified`, or `Rejected`) and its running counts. |
+| `rider.Aggregator` | `internal/rider/aggregator.go` | The registry of live rides. Owns every session, serialises access to them, and turns the live ones into one estimate per trip. |
+| `rider.Refresher` / `rider.TrustedFeed` | `internal/rider/loader.go`, `internal/rider/trusted.go` | Reload the schedule on a timer; poll the agency's own GTFS-RT VehiclePositions feeds conditionally. |
+| `api.RiderService` | `internal/api/rider_handlers.go` | The HTTP surface: registration, ride lifecycle, position batches, trip status. |
+| `riderRuntime` | `internal/app/rider_wiring.go` | Configuration, startup and the background tickers. |
+| `Store` rider methods | `internal/store/rider_store.go` | `riders`, `rides` and `ride_points` persistence, including the reputation update. |
 
 `main.go` grows by one block for all of it: read `riderConfigFromEnv()`, and if
-enabled build a `riderRuntime`, defer its `Stop`, and hand its `*riderService`
-to `newHandler`. A nil service is rider mode being off, and both places that
-consume it — the feed's `estimateSource` and the admin status provider — go
-through helpers (`estimatesOrNil`, `statusOrNil`) that return a true nil
-interface rather than an interface holding a nil pointer.
+enabled build a `riderRuntime`, defer its `Stop`, and hand its
+`*api.RiderService` to `newHandler`. A nil service is rider mode being off, and
+both places that consume it — the feed's `feeds.EstimateSource` and the admin
+status provider — get `api.RiderOff` instead, through `riderOrOff`, so neither
+holds an interface wrapping a nil pointer.
 
 ### 8.2 Startup and background work
 
@@ -633,8 +691,8 @@ independently agrees within 100 m.
 
 ### 8.5 Feed merge
 
-`handleGetFeed` asks the tracker for driver entities and the aggregator for
-rider entities, and `buildFeed` emits both into one `FeedMessage`. Rider
+`feeds.HandleGetFeed` asks the tracker for driver entities and the aggregator
+for rider entities, and `buildFeed` emits both into one `FeedMessage`. Rider
 entities take the id `rider:<trip_id>:<start_date>`, with `:<start_time>` added
 for a run of a trip in `frequencies.txt` — repeated as `vehicle.id`, so the same
 trip on two service dates, or twice on one, is two vehicles (E052) — and the vehicle
@@ -657,9 +715,10 @@ The schedule index (`rider.Index`) is loaded by `gtfs_wiring.go` from
 `GTFS_STATIC_URL`, independently of rider mode, and refreshed on
 `GTFS_STATIC_REFRESH`. The variable is required: `main` refuses to start
 without it, before opening the database. Rider mode borrows the refresher.
-`gtfs_handlers.go` serves the index to drivers as `GET /api/v1/gtfs/routes`,
-`GET /api/v1/gtfs/routes/{route_id}/trips` and `GET /api/v1/gtfs/trips/{trip_id}`
-behind `requireAuth`. Absolute stop times are `rider.ServiceDayStart(date, tz)`
+`internal/api/gtfs_handlers.go` serves the index to drivers as
+`GET /api/v1/gtfs/routes`, `GET /api/v1/gtfs/routes/{route_id}/trips` and
+`GET /api/v1/gtfs/trips/{trip_id}`
+behind `auth.RequireAuth`. Absolute stop times are `rider.ServiceDayStart(date, tz)`
 plus the `stop_times.txt` offsets, so after-midnight trips land on the next
 calendar day. The trip payload carries the server's `RIDER_MAX_SHAPE_DISTANCE`
 and schedule window so a client computing adherence locally applies the same
@@ -674,7 +733,7 @@ numbers.
 stream (from the rider SDK's `CoreLocationSource`), adherence, and a throttled
 `LocationReporter` that honours the server's one-report-per-5-s limit. The
 engine (`ShapeGeometry`, `ScheduleInterpolator`, `AdherenceEvaluator`) is a
-port of `rider/shape.go` and `rider.ScheduledOffsetAt`, judged with the
+port of `internal/rider/shape.go` and `rider.ScheduledOffsetAt`, judged with the
 thresholds `GET /api/v1/gtfs/trips/{id}` returns. `Map/RouteMapViewController`
 draws the trip for both the phone and the CarPlay window; `CarPlay/` holds the
 scene delegate, a controller that observes `TripSession`, and pure template

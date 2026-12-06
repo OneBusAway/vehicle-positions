@@ -71,6 +71,13 @@ import Testing
         #expect(ResumeCard(active(trip), locale: us).runTime == nil)
     }
 
+    /// Its first stop's time is the pattern's, not when this run starts.
+    @Test func aRunFromFrequenciesHasNoRunTime() {
+        var trip = TripFixtures.t1
+        trip.fromFrequencies = true
+        #expect(ResumeCard(active(trip), locale: us).runTime == nil)
+    }
+
     @Test func theVehicleIsItsFleetNumber() {
         #expect(ResumeCard(active(), locale: us).vehicleID == "4317")
     }

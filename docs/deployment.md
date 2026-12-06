@@ -91,14 +91,14 @@ Rules that apply to the whole table:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup. |
-| `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
+| `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup and the database holds no copy of it from an earlier start. With a copy, it starts on that and logs a warning. |
+| `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
 
 ### Driver app map
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MAP_PMTILES_URL` | unset | The street map the driver app shows under the route: an `https` URL of a PMTiles file covering your service area, hosted wherever you like. Section [12.6](#126-offline-street-map) says how to make and host one. The server never fetches the file; it hands the URL to drivers at `GET /api/v1/map`. Unset, the app draws the route on a plain background. A value that is not an `http(s)` URL with a host, or that contains a username or password, stops the server at startup. Plain `http` is accepted with a warning, but Android release builds refuse to download over it. |
+| `MAP_PMTILES_URL` | unset | The street map the driver app shows under the route: an `https` URL of a PMTiles file covering your service area, hosted wherever you like. Section [12.6](#126-offline-street-map) says how to make and host one. The server never fetches the file; it hands the URL to drivers at `GET /api/v1/map`, and to the admin website, whose Live map and trip pages draw the same file in place of OpenStreetMap's tiles. Unset, the app draws the route on a plain background and the admin website draws OpenStreetMap's tiles. A value that is not an `http(s)` URL with a host, or that contains a username or password, stops the server at startup. Plain `http` is accepted with a warning, but Android release builds refuse to download over it. |
 
 ### Driver app privacy policy
 
@@ -169,14 +169,14 @@ Riders are verified against the schedule in [GTFS schedule](#gtfs-schedule).
 | Variable | Default | Purpose |
 |---|---|---|
 | `RIDER_MODE_ENABLED` | `false` | Enable the rider routes, verification engine and feed merge. |
-| `TRUSTED_GTFS_RT_URLS` | empty | Comma-separated external VehiclePositions feeds used to corroborate riders. This server's own driver-reported positions count as a trusted source only when the driver entered the GTFS trip id (matching is by trip id, so a route-only driver report doesn't corroborate); with no external feed, a trip no driver is reporting that way has corroboration `unavailable`. |
+| `TRUSTED_GTFS_RT_URLS` | empty | Comma-separated external VehiclePositions feeds used to corroborate riders. This server's own driver-reported positions count as a trusted source only when the driver entered the GTFS trip id (matching is by trip id, so a route-only driver report doesn't corroborate); with no external feed, a trip no driver is reporting that way has corroboration `unavailable`. A trip with two or more vehicles on it at once, in a feed or among this server's drivers, as on a route run by headway, also has corroboration `unavailable`: it isn't known which vehicle the rider is on, so the rider is checked against none. The trip still counts as covered, so no rider estimate is published for it. |
 | `TRUSTED_FEED_POLL` | `30s` | Poll interval for those feeds. |
 | `TRUSTED_FEED_MAX_AGE` | `5m` | Trusted entities older than this are dropped. |
 | `RIDER_JWT_TTL` | `8760h` | Lifetime of an anonymous rider token (one year). |
 | `RIDER_MAX_SHAPE_DISTANCE` | `60` | Metres from the route shape (plus the fix's reported accuracy) for a point to match. |
 | `RIDER_MAX_SPEED` | `35` | Metres per second; a higher implied along-shape speed is treated as implausible. |
 | `RIDER_SCHEDULE_EARLY` | `15m` | How early a trip may be running and still match. |
-| `RIDER_SCHEDULE_LATE` | `90m` | How late a trip may be running and still match. |
+| `RIDER_SCHEDULE_LATE` | `90m` | How late a trip may be running and still match, and how late the day before's run may be and still be dated to that day (below). |
 | `RIDER_POINT_MAX_AGE` | `90s` | A ride whose latest matched point is older than this stops contributing to the feed. |
 | `RIDER_POINT_RETENTION` | `168h` | `ride_points` rows older than this are deleted hourly. |
 
@@ -184,7 +184,13 @@ Every rider-mode value above except `RIDER_SCHEDULE_EARLY` and
 `RIDER_SCHEDULE_LATE` must be positive: a zero or negative one is rejected with
 a warning and the default is used instead. The two schedule windows are taken as
 given, so setting either to `0s` narrows the adherence window rather than
-falling back. The README's
+falling back.
+
+`RIDER_SCHEDULE_LATE` is read with rider mode on or off: it also sets how late
+the day before's run may be and still be dated to that day, which dates
+driver-started trips, the feed's `start_date` and the reports. A negative value
+counts as zero for that grace, and a large one, like the `24h` the development
+guide uses for smoke tests, widens it as well. The README's
 [Rider mode](../README.md#rider-mode-crowdsourced-positions) section documents
 the API and the verification model.
 
@@ -359,7 +365,7 @@ Docker.
 ```bash
 git clone https://github.com/OneBusAway/vehicle-positions.git
 cd vehicle-positions
-CGO_ENABLED=0 go build -o vehicle-positions .
+CGO_ENABLED=0 go build -o vehicle-positions ./cmd/server
 sudo install -o root -g root -m 0755 vehicle-positions /usr/local/bin/vehicle-positions
 ls -l /usr/local/bin/vehicle-positions
 ```
@@ -524,6 +530,7 @@ write):
 
 ```bash
 sudo mkdir -p /var/backups/vehicle-positions
+sudo chmod 0700 /var/backups/vehicle-positions
 docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions \
   | sudo tee /var/backups/vehicle-positions/vehicle_positions-$(date +%F).dump >/dev/null
 ```
@@ -546,7 +553,8 @@ ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positi
 For the Docker Compose deployment, use this service in its place. It runs as
 root, which can reach Docker, from the directory that holds `compose.yaml`. The
 dump goes to a `.part` file first, so a dump that fails never leaves an empty
-file under the day's name:
+file under the day's name. `UMask=0077` makes each dump readable by root only,
+since it holds every password hash and the drivers' location history:
 
 ```ini
 # /etc/systemd/system/vehicle-positions-backup.service (option A)
@@ -558,6 +566,7 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/srv/vehicle-positions
+UMask=0077
 ExecStart=/bin/sh -c 'f=/var/backups/vehicle-positions/vehicle_positions-$(date +%%F).dump; docker compose exec -T db pg_dump -U vehicle_positions -Fc vehicle_positions > "$$f.part" && mv "$$f.part" "$$f"'
 ExecStartPost=/usr/bin/find /var/backups/vehicle-positions -name "vehicle_positions-*.dump*" -mtime +30 -delete
 ```
@@ -631,8 +640,10 @@ want to keep before you turn it on.
 ### 6.6 If the retention index build was interrupted
 
 Migration 000011 builds the index the pruner relies on,
-`idx_location_points_received_at`, with `CREATE INDEX CONCURRENTLY` so drivers
-can keep reporting while it runs. If that build is interrupted (the server is
+`idx_location_points_received_at`, with `CREATE INDEX CONCURRENTLY`, which
+does not lock the table against writes. Migrations run before the server
+listens, though, so drivers keep reporting during the build only where another
+instance is still serving. If that build is interrupted (the server is
 killed mid-upgrade, the database restarts, a timeout cancels it), Postgres
 keeps the half-built index and marks it invalid. Queries never use an invalid
 index, and the migration's `IF NOT EXISTS` sees the name and skips the build,
@@ -755,6 +766,9 @@ It changes three things: the admin login rate limiter buckets by the real client
 IP instead of nginx's, the admin's **Audit log** records each change, sign-in,
 failed sign-in and sign-out with that IP too, and the admin session cookie is
 marked `Secure` because the server can now tell the request arrived over HTTPS.
+With or without the setting, the limiters count an IPv6 client by its /64,
+the block one phone or one server is given, so it can't take a fresh bucket
+from each address it holds.
 
 Leave it `false` whenever the server can be reached directly. A client can send
 any `X-Forwarded-For` it likes, so trusting the header without a proxy in front
@@ -936,7 +950,7 @@ systemd:
 
 ```bash
 cd /path/to/checkout && git pull
-CGO_ENABLED=0 go build -o vehicle-positions .
+CGO_ENABLED=0 go build -o vehicle-positions ./cmd/server
 sudo install -o root -g root -m 0755 vehicle-positions /usr/local/bin/vehicle-positions
 sudo systemctl restart vehicle-positions
 sudo journalctl -u vehicle-positions -n 50
@@ -1280,6 +1294,7 @@ The Tracking screen can draw the trip over a street map that works with no
 signal: the app downloads one map file of your service area and reads it from
 the phone. Without one it draws the route on a plain background. You host the
 file; the server only tells the app where it is (`MAP_PMTILES_URL`, section 3).
+The admin website draws the same file on its Live map and its trip pages.
 
 **Make the file.** Cut your area out of a [Protomaps](https://protomaps.com)
 daily build with the [`pmtiles`](https://github.com/protomaps/go-pmtiles) tool:
@@ -1302,6 +1317,20 @@ server, object storage, a release asset. It has to send an `ETag` or
 a download cut off part-way carries on where it stopped. Set `MAP_PMTILES_URL`
 to the file's URL and restart the server.
 
+For the admin website the host also has to let a web page on another address
+read the file, and read its `ETag`. It has to answer with two more headers:
+`Access-Control-Allow-Origin`, naming the admin website's address or `*`, and
+`Access-Control-Expose-Headers: ETag`. Phones need neither, so a host that has
+served them well can still lack them. On object storage it is the bucket's CORS
+setting: allow `GET` and the `Range` request header there, and expose the
+`ETag` response header.
+
+Without the first header the page cannot read the file, and the map draws
+OpenStreetMap's tiles. Without the second, or when the `ETag` is a weak one
+(it starts with `W/`), the map is drawn from your file but the browser keeps
+none of it between visits: every visit reads the file's pieces again, and the
+browser's console says so.
+
 **What phones do.** Once the driver has signed in, the app downloads the file
 in the background, on any connection, and shows "Downloading map" on the
 Tracking screen until it is done. It needs the file's size plus 50 MB free, and
@@ -1315,6 +1344,19 @@ screen opens. To drop the map, unset `MAP_PMTILES_URL`: within a day phones
 learn it is gone, the Tracking screen goes back to the plain background the next
 time it opens, and the file is deleted the next time the app starts. A Tracking
 screen that is open at the time keeps what it shows until then.
+
+**What the admin website does.** With `MAP_PMTILES_URL` set, the Live map and
+a trip's page read the file straight from your host, a piece at a time as the
+map is moved, and draw it in the light or the dark theme. Nothing is asked of
+openstreetmap.org. When the page can read your host's `ETag` (see "Host it")
+and the admin website is on `https`, the browser keeps the pieces it has read, and a second visit asks your
+host only for the file's first 16 KB, which say whether the file has changed;
+replace the file at the same URL and the next page load reads the new one. If the page cannot read the file (it is not there, the host does not send
+`Access-Control-Allow-Origin`, it is not a PMTiles vector file, or the host has not answered
+in four seconds), the map draws OpenStreetMap's tiles as it does with no map
+file, and the browser's console says why. Names are drawn with the browser's
+own fonts: the English name where OpenStreetMap has one, or else the local
+name in whatever script it is written.
 
 In the app's Settings, **Offline map** shows where the file stands on that
 phone: its size, the day it was fetched and when the app last asked about it.
@@ -1631,6 +1673,11 @@ has the details:
    ```bash
    go run ./cmd/l10n export -xliff /tmp/l10n/es.xcloc es
    ```
+
+   `es` is Spanish. Use your own language's tag in both places, and the same
+   tag for `-exportLanguage` in the Xcode export, which the guide shows for
+   Hindi (`hi`): Xcode names the folder after it, so a different tag there
+   means a path that isn't found here.
 
    Without `-xliff`, `es.csv` has the Android strings alone. That covers an
    Android fleet, but the language can be marked `reviewed` only once both

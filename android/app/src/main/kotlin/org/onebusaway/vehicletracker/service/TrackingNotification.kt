@@ -53,6 +53,15 @@ private fun tripChannels(context: Context): List<NotificationChannel> = listOf(
 )
 
 /**
+ * The trip's channels the driver has turned off in the phone's settings, by id. The app still posts to them, but nothing
+ * shows. One the phone doesn't have yet, before the first trip, isn't off: it's made on when the trip starts.
+ */
+fun tripChannelsOff(context: Context): List<String> {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return emptyList()
+    return listOf(CHANNEL_ID, ATTENTION_CHANNEL_ID).filter { manager.getNotificationChannel(it)?.importance == NotificationManager.IMPORTANCE_NONE }
+}
+
+/**
  * Names the trip's channels again in the language [context] shows now, for the app's notification settings, which
  * list them in the language they were last named in. Only the channels the phone already has: a driver who has not
  * started a trip has none, and gets them in the right language when the first trip starts.

@@ -1,0 +1,301 @@
+package rider
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	// trustedRequestTimeout bounds a single GTFS-RT fetch.
+	trustedRequestTimeout = 15 * time.Second
+	// trustedMaxBodyBytes caps how much of a feed response we are willing to read.
+	trustedMaxBodyBytes = 32 << 20
+)
+
+// FeedHealth reports the state of one configured trusted feed URL.
+type FeedHealth struct {
+	URL         string
+	LastSuccess time.Time
+	LastError   string
+	Entities    int
+}
+
+// feedState is the poller's private state for a single URL.
+type feedState struct {
+	url          string
+	etag         string
+	lastModified string
+	// entities is the vehicles the feed has on each trip: more than one on a
+	// route run by headway, where every vehicle out reports the one trip id.
+	entities    map[TripKey][]TrustedVehicle
+	lastSuccess time.Time
+	lastError   string
+}
+
+// TrustedFeed polls one or more GTFS-RT VehiclePositions feeds and answers
+// "where does the agency think this trip is right now?".
+type TrustedFeed struct {
+	client *http.Client
+	maxAge time.Duration
+
+	mu    sync.RWMutex
+	feeds []*feedState
+}
+
+// NewTrustedFeed builds a poller over urls. maxAge is how old a vehicle
+// position may be before Lookup ignores it.
+func NewTrustedFeed(urls []string, client *http.Client, maxAge time.Duration) *TrustedFeed {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	f := &TrustedFeed{client: client, maxAge: maxAge}
+	for _, u := range urls {
+		f.feeds = append(f.feeds, &feedState{url: u, entities: map[TripKey][]TrustedVehicle{}})
+	}
+	return f
+}
+
+// Configured reports whether any feed URL was supplied.
+func (f *TrustedFeed) Configured() bool { return len(f.feeds) > 0 }
+
+// Poll fetches every configured feed once, concurrently: a slow or hanging
+// feed must not delay the others, and each feed's state is written under the
+// same lock, so the fetches are independent. Completion order does not matter
+// — Lookup resolves a key that several feeds carry by configuration order, not
+// by which answered last. It never returns an error: per-feed failures are
+// recorded in Health and leave that feed's previously fetched entities in
+// place.
+func (f *TrustedFeed) Poll(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, feed := range f.feeds {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f.pollOne(ctx, feed)
+		}()
+	}
+	wg.Wait()
+}
+
+// Start polls immediately and then every `every` until ctx is done.
+func (f *TrustedFeed) Start(ctx context.Context, every time.Duration) {
+	f.Poll(ctx)
+	TickUntilDone(ctx, every, func(time.Time) { f.Poll(ctx) })
+}
+
+// pollOne fetches a single feed and folds the result into its state.
+func (f *TrustedFeed) pollOne(ctx context.Context, feed *feedState) {
+	f.mu.RLock()
+	etag, lastModified := feed.etag, feed.lastModified
+	f.mu.RUnlock()
+
+	got, err := f.fetch(ctx, feed.url, etag, lastModified)
+	now := time.Now()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err != nil {
+		err = withoutURL(err)
+		feed.lastError = err.Error()
+		slog.Warn("rider: trusted feed poll failed, keeping the previous vehicles", "url", ShownFeedURL(feed.url), "error", err)
+		return
+	}
+	feed.lastError = ""
+	feed.lastSuccess = now
+	if got.notModified {
+		return
+	}
+	feed.entities = got.entities
+	feed.etag = got.etag
+	feed.lastModified = got.lastModified
+}
+
+// fetchResult is one conditional GET's answer: either the feed was unchanged,
+// or these are its vehicles and the validators to send next time.
+type fetchResult struct {
+	entities     map[TripKey][]TrustedVehicle
+	etag         string
+	lastModified string
+	notModified  bool
+}
+
+// fetch performs one conditional GET and decodes the vehicle positions in it.
+func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string) (fetchResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, trustedRequestTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return fetchResult{}, err
+	}
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if lastModified != "" {
+		req.Header.Set("If-Modified-Since", lastModified)
+	}
+
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return fetchResult{}, err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusNotModified:
+		return fetchResult{notModified: true}, nil
+	case http.StatusOK:
+	default:
+		return fetchResult{}, fmt.Errorf("status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, trustedMaxBodyBytes+1))
+	if err != nil {
+		return fetchResult{}, err
+	}
+	if len(body) > trustedMaxBodyBytes {
+		return fetchResult{}, fmt.Errorf("feed body exceeds %d bytes", trustedMaxBodyBytes)
+	}
+
+	var msg gtfsrt.FeedMessage
+	if err := proto.Unmarshal(body, &msg); err != nil {
+		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
+	}
+	return fetchResult{
+		entities:     vehiclesByTrip(&msg),
+		etag:         resp.Header.Get("ETag"),
+		lastModified: resp.Header.Get("Last-Modified"),
+	}, nil
+}
+
+// vehiclesByTrip indexes the usable vehicle positions in a feed by trip.
+// Entities without a trip id, without a position, or without a timestamp say
+// nothing about where a trip is, so they are dropped. A trip keeps every
+// vehicle the feed has on it. Two entities are one vehicle only when they
+// carry the same vehicle id, and then the later one in the feed stands; with
+// no id to tell by, each is taken for a vehicle of its own.
+func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
+	out := make(map[TripKey][]TrustedVehicle, len(msg.GetEntity()))
+	for _, ent := range msg.GetEntity() {
+		vp := ent.GetVehicle()
+		if vp == nil || vp.GetPosition() == nil || vp.GetTimestamp() == 0 {
+			continue
+		}
+		tripID := vp.GetTrip().GetTripId()
+		if tripID == "" {
+			continue
+		}
+		key := TripKey{TripID: tripID, StartDate: vp.GetTrip().GetStartDate()}
+		v := TrustedVehicle{
+			VehicleID: vp.GetVehicle().GetId(),
+			Pos: LatLon{
+				Lat: float64(vp.GetPosition().GetLatitude()),
+				Lon: float64(vp.GetPosition().GetLongitude()),
+			},
+			Timestamp: time.Unix(int64(vp.GetTimestamp()), 0),
+		}
+		same := -1
+		if v.VehicleID != "" {
+			same = slices.IndexFunc(out[key], func(o TrustedVehicle) bool { return o.VehicleID == v.VehicleID })
+		}
+		if same >= 0 {
+			out[key][same] = v
+			continue
+		}
+		out[key] = append(out[key], v)
+	}
+	return out
+}
+
+// Lookup returns the freshest agency position for key: an exact {trip,
+// start_date} match wins over a feed that publishes the trip without a date.
+// Positions older than maxAge are ignored. When several feeds carry the same
+// key, the later-configured feed wins.
+//
+// A rider's points are checked against this position. When a feed has two or
+// more vehicles on the trip, as on a route run from frequencies.txt, it isn't
+// known which one the rider is on, and the wrong one would contradict a rider
+// who is right, so none is given. Covers still reports the trip.
+func (f *TrustedFeed) Lookup(key TripKey, now time.Time) (TrustedVehicle, bool) {
+	v, vehicles := f.resolve(key, now)
+	if vehicles != 1 {
+		return TrustedVehicle{}, false
+	}
+	return v, true
+}
+
+// resolve finds key's trip in the feeds as Lookup describes. It returns how
+// many vehicles are on the trip, and the vehicle when it is the only one.
+func (f *TrustedFeed) resolve(key TripKey, now time.Time) (TrustedVehicle, int) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+
+	v, vehicles := f.lookupLocked(key, now)
+	if vehicles == 0 && key.StartDate != "" {
+		return f.lookupLocked(TripKey{TripID: key.TripID}, now)
+	}
+	return v, vehicles
+}
+
+// lookupLocked counts the fresh vehicles on key in each feed. It returns the
+// most any one feed has and, when that is one, the last configured feed's
+// vehicle: two feeds with a vehicle each on a key are taken to report the same
+// vehicle.
+func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, int) {
+	var found TrustedVehicle
+	most := 0
+	for _, feed := range f.feeds {
+		fresh := 0
+		for _, v := range feed.entities[key] {
+			if now.Sub(v.Timestamp) > f.maxAge {
+				continue
+			}
+			fresh++
+			if fresh == 1 {
+				found = v
+			}
+		}
+		most = max(most, fresh)
+	}
+	return found, most
+}
+
+// Covers reports whether the feeds have key's trip right now, however many
+// vehicles run it.
+func (f *TrustedFeed) Covers(key TripKey, now time.Time) bool {
+	_, vehicles := f.resolve(key, now)
+	return vehicles > 0
+}
+
+// Health returns one entry per configured feed, in configuration order.
+func (f *TrustedFeed) Health() []FeedHealth {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+
+	out := make([]FeedHealth, 0, len(f.feeds))
+	for _, feed := range f.feeds {
+		vehicles := 0
+		for _, on := range feed.entities {
+			vehicles += len(on)
+		}
+		out = append(out, FeedHealth{
+			URL:         feed.url,
+			LastSuccess: feed.lastSuccess,
+			LastError:   feed.lastError,
+			Entities:    vehicles,
+		})
+	}
+	return out
+}

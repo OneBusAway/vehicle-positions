@@ -178,16 +178,19 @@ class MapRepository @Inject constructor(
         }
     }
 
-    private enum class Outcome { DONE, RETRY }
+    /** [RETRY] follows a try that failed, which the page then says; [ASK_AGAIN] one that said nothing, as for another sign-in. */
+    private enum class Outcome { DONE, RETRY, ASK_AGAIN }
 
     /** [asked] is a download the driver asked for, of a map that may be here already. */
     private suspend fun keepTrying(signIn: SignIn?, asked: Boolean = false) {
         // With nobody signed in there is no server to ask for a map.
         signIn ?: return
         var wait = FIRST_RETRY_MS
-        var retrying = false
-        while (orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) { check(signIn.server, asked, retrying) } == Outcome.RETRY) {
-            retrying = true
+        var lastFailed = false
+        while (true) {
+            val outcome = orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) { check(signIn.server, asked, lastFailed) }
+            if (outcome == Outcome.DONE) return
+            lastFailed = outcome == Outcome.RETRY
             val nudged = try {
                 waitToRetry(wait)
             } catch (e: CancellationException) {
@@ -227,10 +230,10 @@ class MapRepository @Inject constructor(
 
     /**
      * Checks the map for [signedInTo], the server signed in. [asked] downloads it again even when the one here is current,
-     * showing its progress, and tries again after a broken connection. A try again after one, [retrying], shows progress
+     * showing its progress, and tries again after a broken connection. A try again after one, [lastFailed], shows progress
      * only once the file comes: until then the page goes on saying why the last try failed.
      */
-    private suspend fun check(signedInTo: String, asked: Boolean, retrying: Boolean = false): Outcome {
+    private suspend fun check(signedInTo: String, asked: Boolean, lastFailed: Boolean = false): Outcome {
         // A delete that failed before this check is old news once it runs, whatever it finds.
         dropDeleteFailed()
         val record = store.load()
@@ -256,7 +259,7 @@ class MapRepository @Inject constructor(
             shown = (if (firstCopy) progress else MapFileState.Ready(store.file(current!!.fileName), progress)).also { _state.value = it }
         }
         // Asked for, it shows at once.
-        if (asked && !retrying) show(0, -1)
+        if (asked && !lastFailed) show(0, -1)
         try {
             return fetchFor(signedInTo, asked, record, kept, current, firstCopy, ::show)
         } finally {
@@ -288,7 +291,7 @@ class MapRepository @Inject constructor(
             MapServerAnswer.SignedOut -> return Outcome.DONE
             MapServerAnswer.Unreachable -> return failed(MapFailure.NETWORK, asked = asked)
             // The client catches up with the sign-in in a moment: asked again then, with nothing shown meanwhile.
-            MapServerAnswer.OtherServer -> return Outcome.RETRY
+            MapServerAnswer.OtherServer -> return Outcome.ASK_AGAIN
         }
 
         val rejected = record.rejected?.takeIf { it.url == url }

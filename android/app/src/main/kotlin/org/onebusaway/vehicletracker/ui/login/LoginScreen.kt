@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.ui.login
 
+import androidx.activity.compose.ReportDrawn
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
@@ -99,6 +100,8 @@ fun LoginScreen(
     viewModel: LoginViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // For startup timing: the form is complete as soon as it is composed.
+    ReportDrawn()
     // Read off the state, so a sign-in that ends after a rotation goes on from the screen showing then.
     LaunchedEffect(state.signedIn) { if (state.signedIn) onLoginSuccess() }
     LoginScreenContent(

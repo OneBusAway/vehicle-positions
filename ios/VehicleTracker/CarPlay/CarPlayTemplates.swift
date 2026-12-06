@@ -59,16 +59,21 @@ enum CarPlayTemplates {
     /// The next stop as a maneuver instruction, longest variant first: name,
     /// scheduled time and the status card's answer, so the car says "On
     /// time" whenever the phone does; then name and answer; then the name.
-    /// With no answer (the stop after next), the time and the name.
-    static func maneuverVariants(stop: TripStop, answer: String?, timezone: String) -> [String] {
+    /// With no answer (the stop after next), the time and the name. A run
+    /// frequencies.txt runs (`timezone` nil) has no times of its own, so
+    /// none is shown.
+    static func maneuverVariants(stop: TripStop, answer: String?, timezone: String?) -> [String] {
+        guard let timezone else {
+            return answer.map { [TripStatusText.pair(stop.name, $0), stop.name] } ?? [stop.name]
+        }
         let scheduled = Formatters.clock(stop.arrivalAt, timezone: timezone)
         guard let answer else {
-            return ["\(stop.name) · \(scheduled)", stop.name]
+            return [TripStatusText.pair(stop.name, scheduled), stop.name]
         }
-        return ["\(stop.name) · \(scheduled) · \(answer)", "\(stop.name) · \(answer)", stop.name]
+        return [TripStatusText.pair(stop.name, TripStatusText.pair(scheduled, answer)), TripStatusText.pair(stop.name, answer), stop.name]
     }
 
-    static func maneuver(stop: TripStop, answer: String?, timezone: String) -> CPManeuver {
+    static func maneuver(stop: TripStop, answer: String?, timezone: String?) -> CPManeuver {
         let m = CPManeuver()
         m.instructionVariants = maneuverVariants(stop: stop, answer: answer, timezone: timezone)
         m.symbolImage = UIImage(systemName: "bus.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .medium))
@@ -83,7 +88,7 @@ enum CarPlayTemplates {
         case .onTime: .green
         case .late: .orange
         case .early: .red
-        case .offSchedule, .offRoute, nil: .default
+        case .offSchedule, .offRoute, .unscheduled, nil: .default
         }
     }
 
@@ -113,8 +118,13 @@ enum CarPlayTemplates {
         // From the fix, as on main. The card's lines hold the From line
         // before the first fix and the off-schedule question, neither of
         // which belongs under "Next stop".
+        // On a run frequencies.txt runs a stop's time is the pattern's, not
+        // this run's, so neither row shows one.
+        let fromFrequencies = active.trip.fromFrequencies
         let next = adherence.map {
-            TripStatusText.pair($0.nextStop.name, TripStatusText.pair(Formatters.clock($0.nextStop.arrivalAt, timezone: tz), Formatters.distance($0.distanceToNextStop)))
+            let distance = Formatters.distance($0.distanceToNextStop)
+            return TripStatusText.pair($0.nextStop.name, fromFrequencies ? distance
+                : TripStatusText.pair(Formatters.clock($0.nextStop.arrivalAt, timezone: tz), distance))
         } ?? "—"
         let reports: String
         if let problem = status.problem {
@@ -131,8 +141,9 @@ enum CarPlayTemplates {
         }()
         return [
             // A feed may give a route only one of its two names.
-            CPInformationItem(title: String(localized: "Route", comment: "CarPlay Details: the row with the route's short name and its name, e.g. '7 · Rainier Beach'."), detail: [route.shortName, route.longName].filter { !$0.isEmpty }.joined(separator: " · ")),
-            CPInformationItem(title: trip, detail: "\(active.trip.headsign) · \(Formatters.clock(active.trip.stops.first?.departureAt ?? active.startedAt, timezone: tz))"),
+            CPInformationItem(title: String(localized: "Route", comment: "CarPlay Details: the row with the route's short name and its name, e.g. '7 · Rainier Beach'."), detail: TripStatusText.pairOrEither(route.shortName.isEmpty ? nil : route.shortName, route.longName.isEmpty ? nil : route.longName) ?? ""),
+            CPInformationItem(title: trip, detail: fromFrequencies ? active.trip.headsign
+                : TripStatusText.pair(active.trip.headsign, Formatters.clock(active.trip.stops.first?.departureAt ?? active.startedAt, timezone: tz))),
             CPInformationItem(title: String(localized: "Schedule", comment: "CarPlay Details: the row with the status card's answer, e.g. 'On time' or '3 min late'."), detail: schedule),
             CPInformationItem(title: String(localized: "Next stop", comment: "CarPlay Details: the row with the next stop's name, its scheduled time and the distance to it, e.g. '3rd Ave & Seneca St · 7:18 AM · 232 m'."), detail: next),
             CPInformationItem(title: TripStatusText.reports, detail: reports),
@@ -293,15 +304,20 @@ enum CarPlayTemplates {
     /// runs since the morning would otherwise fill it. Under each run, its
     /// number and block in place of the end stops, which every run in a
     /// direction shares: one short line for the car, as the phone's row.
+    /// Runs frequencies.txt runs come first, with No schedule for their time,
+    /// as on the phone.
     static func tripItems(_ page: RouteTripsPage, now: Date, onSelect: @escaping (TripSummary) -> Void) -> [CPListItem] {
-        let highlighted = TripRun.highlighted(in: page.trips, now: now)
-        let opening = TripRun.openAt(in: page.trips, now: now).flatMap { id in page.trips.firstIndex { $0.id == id } } ?? 0
-        return page.trips[opening...].map { trip in
+        let frequent = page.trips.filter(\.fromFrequencies)
+        let timetabled = page.trips.filter { !$0.fromFrequencies }
+        let highlighted = TripRun.highlighted(in: timetabled, now: now)
+        let opening = TripRun.openAt(in: timetabled, now: now).flatMap { id in timetabled.firstIndex { $0.id == id } } ?? 0
+        return (frequent + timetabled[opening...]).map { trip in
             var detail = RunLabel(number: trip.shortName, block: trip.blockID).text ?? PickerText.stops(trip.firstStop, trip.lastStop)
             if trip.id == highlighted?.id {
                 detail = TripStatusText.pair(trip.startsAt <= now ? PickerText.now : PickerText.next, detail)
             }
-            let item = CPListItem(text: PickerText.departure(Formatters.clock(trip.startsAt, timezone: page.timezone), trip.headsign), detailText: detail)
+            let time = trip.fromFrequencies ? TripStatusText.noSchedule : Formatters.clock(trip.startsAt, timezone: page.timezone)
+            let item = CPListItem(text: PickerText.departure(time, trip.headsign), detailText: detail)
             item.handler = { _, done in
                 onSelect(trip)
                 done()
@@ -313,14 +329,19 @@ enum CarPlayTemplates {
     /// The start confirmation, in the phone's words. The alert template has
     /// no message line, so the longest variant carries the message; the car
     /// picks the longest that fits.
-    static func startAlert(time: String, route: String, headsign: String, vehicle: String,
+    /// `time` is nil for a run frequencies.txt runs, whose start is its
+    /// pattern's: the alert asks with no time.
+    static func startAlert(time: String?, route: String, headsign: String, vehicle: String,
                            onStart: @escaping () -> Void, onCancel: @escaping () -> Void) -> CPAlertTemplate {
         let start = CPAlertAction(title: PickerText.startTrip, style: .default) { _ in onStart() }
         let cancel = CPAlertAction(title: PickerText.cancel, style: .cancel) { _ in onCancel() }
+        guard let time else {
+            return CPAlertTemplate(titleVariants: [PickerText.startThisRun], actions: [start, cancel])
+        }
         return CPAlertTemplate(titleVariants: [
             PickerText.startTitleWithMessage(time: time, route: route, headsign: headsign, vehicle: vehicle),
             PickerText.startTitle(time: time),
-            String(localized: "Start this run?", comment: "CarPlay: the shortest form of the start confirmation's title, 'Start the 6:43 AM run?', for a car screen too narrow for the run's time."),
+            PickerText.startThisRun,
         ], actions: [start, cancel])
     }
 

@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Vehicle Tracker</title>
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
 <link rel="preload" href="{{asset "fonts/google-sans-flex.woff2"}}" as="font" type="font/woff2" crossorigin>
 {{block "head" .}}{{end}}
 <link rel="stylesheet" href="{{asset "css/admin.css"}}">
 <noscript><style>.js-only{display:none!important}</style></noscript>
+{{if .Reload}}<noscript><meta http-equiv="refresh" content="{{.Reload}}; url={{.ReloadURL}}"></noscript>{{end}}
 <script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <script src="{{asset "js/early.js"}}"></script>
 </head>
@@ -17,7 +19,7 @@
 <script>try{var r=localStorage.getItem("rail");if(r&&document.currentScript.parentNode.dataset.page!=="map")document.currentScript.parentNode.dataset.rail=r}catch(e){}</script>
 {{template "sidebar" .}}
 {{template "header" .}}
-<main class="main" id="main" tabindex="-1">
+<main class="main" id="main" tabindex="-1"{{if .Reload}} data-reload="{{.Reload}}"{{end}}>
 <div class="page">
 {{if .Flash.Text}}<div class="toast{{if not .Flash.Warn}} ok{{end}}" role="status" data-toast{{if .Flash.Warn}} data-toast-stay{{end}}>{{if .Flash.Warn}}{{template "icon" "warning"}}{{else}}{{template "icon" "check_circle"}}{{end}}<span>{{.Flash.Text}}</span><button class="icon-btn js-only" type="button" data-toast-close aria-label="Dismiss">{{template "icon" "close"}}</button></div>{{end}}
 {{template "content" .}}

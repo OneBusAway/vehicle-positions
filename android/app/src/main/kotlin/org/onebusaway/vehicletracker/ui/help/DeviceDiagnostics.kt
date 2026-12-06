@@ -3,6 +3,7 @@ package org.onebusaway.vehicletracker.ui.help
 import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
+import org.onebusaway.vehicletracker.service.tripChannelsOff
 import org.onebusaway.vehicletracker.ui.account.appVersion
 import org.onebusaway.vehicletracker.ui.permissions.grantsOf
 import org.onebusaway.vehicletracker.ui.permissions.locationServicesOn
@@ -22,4 +23,5 @@ internal fun deviceFacts(context: Context): DeviceFacts = DeviceFacts(
     grants = grantsOf(context),
     notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled(),
     locationServicesOn = locationServicesOn(context),
+    tripChannelsOff = tripChannelsOff(context),
 )

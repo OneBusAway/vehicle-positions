@@ -120,6 +120,23 @@ enum TestTipKit {
         #expect(tips.finishedTrip?.sent == 12, "the next driver's first trip")
     }
 
+    /// A sign-out in the moment before the sheet rises: the count is the last
+    /// driver's, so the next driver never sees it, and their own first trip
+    /// still gets the sheet.
+    @Test func firstTripDoneIsDroppedForTheNextDriver() {
+        let tips = DriverTips()
+        let settings = settings()
+        tips.tripEnded(sent: 142, settings: settings)
+        signIn(settings, as: "omar@metro.example")
+
+        #expect(tips.finishedTripShown(settings: settings) == nil)
+        #expect(tips.finishedTrip == nil)
+        #expect(!settings.hasSeen(.firstTripDone), "the next driver has not seen it")
+        #expect(tips.mayShow(.runBoard, settings: settings), "nothing waits in front of their tips")
+        tips.tripEnded(sent: 12, settings: settings)
+        #expect(tips.finishedTripShown(settings: settings)?.sent == 12)
+    }
+
     /// A trip that sent nothing gets no sheet, and leaves it for the first
     /// trip that does.
     @Test func firstTripDoneIsNotShownAtZero() {
@@ -265,6 +282,26 @@ enum TestTipKit {
         #expect(session.phase == .idle)
         #expect(tips.finishedTrip?.sent == 2)
         #expect(session.settings.hasSeen(.sentCountTip), "the first trip is over")
+    }
+
+    /// The app was closed mid-trip, and the trip is ended from Resume without
+    /// tracking again: First trip done still counts what it sent before.
+    @Test func aTripEndedFromResumeCountsWhatItSentBeforeTheRelaunch() async throws {
+        let tokens = InMemoryTokenStore()
+        try tokens.save(StoredToken(token: "jwt", issuedAt: clock.now.addingTimeInterval(-60)))
+        defaults.set("https://tracker.example.org", forKey: "serverURL")
+        defaults.set("maria@metro.example", forKey: "email")
+        let store = InMemoryActiveTripStore()
+        try store.save(ActiveTrip(serverTripID: 7, vehicle: Vehicle(id: "4317", label: "4317"), trip: TripFixtures.t1,
+                                  startedAt: clock.now.addingTimeInterval(-600), driverEmail: "maria@metro.example"))
+        try store.saveSent(142, for: 7)
+        let session = TripSession(settings: AppSettings(defaults: defaults), tokens: tokens, store: store,
+                                  locations: locations, access: FakeLocationAccess(), makeAPI: { _, _ in api }, now: { clock.now })
+        guard case .paused = session.phase else { Issue.record("the relaunch takes up the trip as paused"); return }
+        let tips = DriverTips()
+        try await tips.end(session)
+        #expect(session.phase == .idle)
+        #expect(tips.finishedTrip?.sent == 142)
     }
 
     /// The trip is still the driver's: nothing changes for the tips.

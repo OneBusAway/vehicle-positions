@@ -1,7 +1,6 @@
-{{define "head"}}<link rel="preconnect" href="https://tile.openstreetmap.org"><link rel="stylesheet" href="{{asset "vendor/leaflet/leaflet.css"}}">{{end}}
+{{define "head"}}{{template "map-head" .MapFile}}{{end}}
 {{define "scripts"}}
-<script src="{{asset "vendor/leaflet/leaflet.js"}}" defer></script>
-<script src="{{asset "js/maps.js"}}" defer></script>
+{{template "map-scripts" .MapFile}}
 <script src="{{asset "js/trip_detail.js"}}" defer></script>
 {{end}}
 {{define "content"}}
@@ -38,7 +37,7 @@
   <section class="card js-only" style="overflow:hidden" id="trip-replay" aria-label="Replay">
     <div class="replay-map">
       <div class="map-ctl" style="bottom:28px"><div class="map-zoom"><button class="map-btn" type="button" id="trip-in" aria-label="Zoom in">{{template "icon" "add"}}</button><button class="map-btn" type="button" id="trip-out" aria-label="Zoom out">{{template "icon" "remove"}}</button></div></div>
-      <div id="trip-map" class="map"></div>
+      <div id="trip-map" class="map"{{template "map-file" $.MapFile}}></div>
       <div id="trip-empty" class="replay-empty" hidden>No reports yet.</div>
     </div>
     <div class="replay-controls">

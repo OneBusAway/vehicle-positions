@@ -4,15 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 const (
@@ -29,6 +31,12 @@ const (
 	maxLayover = 15 * time.Minute
 
 	endTripTimeout = 10 * time.Second
+
+	// startRetryWait is how long a vehicle waits before trying again when its
+	// next trip could not be started for a reason that may pass. The wait
+	// doubles with each failure in a row, up to startRetryMaxWait.
+	startRetryWait    = time.Second
+	startRetryMaxWait = 30 * time.Second
 )
 
 // scheduledTrip is one entry of GET /api/v1/gtfs/routes/{route_id}/trips.
@@ -204,25 +212,78 @@ type vehicle struct {
 	interval time.Duration
 	claims   *tripClaims
 	stats    *stats
+	// wait pauses the vehicle before it tries again to start a trip. It is
+	// sleepCtx unless a test sets its own.
+	wait func(ctx context.Context, d time.Duration) bool
 }
 
 // drive works the vehicle's route until ctx is done, one GTFS trip after
-// another. It returns an error when the vehicle cannot go on: the route has no
-// trip to drive, or the server refuses to start one.
+// another. A trip that cannot be started for a reason that may pass (see
+// mayPass) is tried again after a wait. drive returns an error when the
+// vehicle cannot go on, because the route has no trip to drive or the server
+// refuses to start one, and when the run ends with a start still failing.
 func (v *vehicle) drive(ctx context.Context) error {
 	from := ""
+	// failed is why the last start failed, and failures how many have in a
+	// row, while the vehicle waits to try again.
+	var failed error
+	failures := 0
 	for ctx.Err() == nil {
 		r, err := v.nextRun(ctx, from)
 		if err == nil {
 			err = v.driveRun(ctx, r)
 			v.claims.release(r.trip.ID)
-			from = r.trip.LastStop
 		}
-		if err != nil && ctx.Err() == nil {
+		switch {
+		case err == nil:
+			from, failed, failures = r.trip.LastStop, nil, 0
+		case ctx.Err() != nil:
+			// The run ended with the request in flight, which is what failed it.
+		case !mayPass(err):
 			return err
+		default:
+			wait := retryWait(failures)
+			log.Printf("%s: %v. Trying again in %s", v.id, err, wait)
+			failed = err
+			failures++
+			pause := v.wait
+			if pause == nil {
+				pause = sleepCtx
+			}
+			pause(ctx, wait)
 		}
 	}
+	if failed != nil {
+		return fmt.Errorf("still could not start a trip when the run ended: %w", failed)
+	}
 	return nil
+}
+
+// mayPass reports whether a request that failed with err could succeed if it
+// were sent again: the server was not reached, or it answered 429 or 5xx. Any
+// other answer is the server refusing, which a second try would only repeat.
+// That covers a driver who is signed out, whose error carries the 401 the
+// refresh was answered with.
+func mayPass(err error) bool {
+	var status *statusError
+	if errors.As(err, &status) {
+		return status.code == http.StatusTooManyRequests || status.code >= http.StatusInternalServerError
+	}
+	var network net.Error
+	return errors.As(err, &network)
+}
+
+// retryWait is how long a vehicle waits after its start has failed `failures`
+// times in a row before this one.
+func retryWait(failures int) time.Duration {
+	wait := startRetryWait
+	for range failures {
+		if wait >= startRetryMaxWait {
+			break
+		}
+		wait *= 2
+	}
+	return min(wait, startRetryMaxWait)
 }
 
 // nextRun claims the vehicle's next trip and loads its shape and timetable.
@@ -342,7 +403,7 @@ func getJSON(ctx context.Context, client *http.Client, endpoint string, out any)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
-		return fmt.Errorf("GET %s returned %d: %s", req.URL.Path, resp.StatusCode, bytes.TrimSpace(msg))
+		return &statusError{method: http.MethodGet, path: req.URL.Path, code: resp.StatusCode, body: bytes.TrimSpace(msg)}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
 		return fmt.Errorf("decoding GET %s response: %w", req.URL.Path, err)

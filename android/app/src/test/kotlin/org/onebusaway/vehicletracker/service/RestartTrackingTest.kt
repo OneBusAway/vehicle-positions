@@ -151,6 +151,16 @@ class RestartTrackingTest {
         assertEquals(1, asked)
     }
 
+    // Started under a clock that was a day fast and set right since: its age can't be told.
+    @Test fun `a trip started later than the clock now reads asks the driver instead of starting`() = runTest {
+        storeTripStarted(secondsAgo = -24 * 3600)
+
+        assertEquals(RestartOutcome.AskedDriver, restartTracking.restart())
+
+        assertEquals(0, services.startCount)
+        assertEquals(1, asked)
+    }
+
     @Test fun `before Android 10 any location grant is enough to report in the background`() {
         assertTrue(canReportInBackground(sdk = 28, fine = true, coarse = false, background = false))
         assertTrue(canReportInBackground(sdk = 28, fine = false, coarse = true, background = false))

@@ -944,6 +944,27 @@ import VehiclePositionsKit
         #expect(await eventually { api.posted.count == 1 })
     }
 
+    /// One sample can carry a fix and a problem together. The fix ends what
+    /// earlier samples said was wrong, but the problem its own sample names
+    /// stays (#950). The fix is still sent.
+    @Test(arguments: [LocationDiagnostic.locationUnavailable, .authorizationDenied, .insufficientlyInUse])
+    func aProblemThatComesWithAFixStays(_ diagnostic: LocationDiagnostic) async throws {
+        let expected: TripSession.ReportingStatus = switch diagnostic {
+        case .locationUnavailable: .noGPS
+        case .authorizationDenied: .locationDenied
+        default: .needsForeground
+        }
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        locations.emit(LocationSample(fix: LocationFix(latitude: 47.6045, longitude: -122.3300, horizontalAccuracy: 5,
+                                                       speed: 8, course: 0, timestamp: TripFixtures.at(8, 5)),
+                                      diagnostic: diagnostic))
+        #expect(await eventually { api.posted.count == 1 })
+        #expect(await eventually { s.reporting == expected })
+    }
+
     /// A new stream starts clean, as it does for the signal: if access is
     /// still off, that stream says so again. An ended trip shows nothing.
     @Test func resumingOrEndingClearsALocationAccessProblem() async throws {
@@ -1008,6 +1029,8 @@ import VehiclePositionsKit
 
     /// Phones are shared between shifts: a trip left in the store by the
     /// previous driver must never be taken up under the next one's account.
+    /// Its end is kept for that driver's next start, which the server would
+    /// otherwise refuse while the trip is open.
     @Test func aStoredTripForAnotherDriverIsDropped() async throws {
         let theirs = ActiveTrip(serverTripID: 7, vehicle: bus, trip: TripFixtures.t1,
                                 startedAt: clock.now.addingTimeInterval(-600), driverEmail: "first@test.com")
@@ -1018,12 +1041,16 @@ import VehiclePositionsKit
         try await s.signIn(serverURL: server, email: "second@test.com", password: "pw")
         #expect(s.phase == .idle, "signing in as someone else does not adopt their trip")
         #expect(try store.load() == nil, "and the record is dropped, not left to be adopted later")
+        let kept = PendingTripEnd(serverTripID: 7, driverEmail: "first@test.com", serverURL: server.absoluteString, endedAt: clock.now)
+        #expect(try store.loadPendingEnds() == [kept], "its end waits for the driver who started it")
+        #expect(!api.calls.contains("end 7"), "not sent under this driver's sign-in")
 
         // A relaunch reads the same store and must make the same judgement.
         try store.save(theirs)
         let relaunched = session()
         #expect(relaunched.phase == .idle)
         #expect(try store.load() == nil)
+        #expect(try store.loadPendingEnds() == [kept], "kept once")
     }
 
     /// `resume()` needs a server to report to. Signing out from `.paused`
@@ -1602,6 +1629,22 @@ import VehiclePositionsKit
         s.showSignIn()
         #expect(!s.viewerSignedOut)
         #expect(RootScreen.next(phase: s.phase, showing: .pickers, welcomeSeen: true, viewerSignedOut: s.viewerSignedOut) == .signIn)
+    }
+
+    /// The vehicle list is loaded only between trips today, but a running trip
+    /// is never ended here: its session goes on, so the pickers must not say
+    /// the viewer was signed out.
+    @Test func aViewersVehicleListDuringATripLeavesTheSessionSignedIn() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+        try tokens.save(StoredToken(token: fakeJWT(role: "viewer"), issuedAt: clock.now.addingTimeInterval(-60)))
+        api.vehiclesError = APIError.status(403, message: "forbidden")
+
+        await #expect(throws: TripSessionError.viewerAccount) { try await s.loadVehicles() }
+        guard case .active = s.phase else { Issue.record("expected the trip to go on"); return }
+        #expect(!s.viewerSignedOut)
+        #expect(try tokens.load() != nil)
     }
 
     /// Only the token tells a viewer's 403 from any other. A driver's 403, a

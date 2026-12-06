@@ -44,7 +44,7 @@ extension SentCountTip {
 struct SentCountTipAnchor: ViewModifier {
     /// The coordinate space of the trip bar's titles, the headsign over the
     /// count.
-    static let titles = "tripBarTitles"
+    nonisolated static let titles = "tripBarTitles"
 
     @Environment(TripSession.self) private var session
     @State private var isPresented = false

@@ -256,7 +256,7 @@ internal fun headerMatchesLength(file: File): Boolean {
     if (bytes.get(99).toInt() != TILE_TYPE_VECTOR) return false
     // Root directory, metadata, leaf directories, tile data: each an offset and a length.
     val sections = listOf(8, 24, 40, 56).map { at -> bytes.getLong(at) to bytes.getLong(at + 8) }
-    if (sections.any { (offset, size) -> offset < 0 || size < 0 }) return false
+    if (sections.any { (offset, size) -> offset < 0 || size < 0 || size > length || offset > length - size }) return false
     if (sections.first().first < HEADER_BYTES) return false
     return sections.maxOf { (offset, size) -> offset + size } == length
 }

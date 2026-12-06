@@ -867,8 +867,8 @@ func TestImport_RefusesTwoRowsForTheSameStringAndForm(t *testing.T) {
 }
 
 // TestImport_RefusesTextTheFilesCannotHold: a row whose text has bytes that
-// are not UTF-8, or a character XML can't hold, is refused with its line, and
-// nothing is written. Written, the first came out as U+FFFD in strings.xml and
+// are not UTF-8, or a character XML can't hold, is refused with its line and
+// the file it was for, and nothing is written. Written, the first came out as U+FFFD in strings.xml and
 // left the XLIFF no longer UTF-8, and the second made files that neither aapt
 // nor the tool itself can read back.
 func TestImport_RefusesTextTheFilesCannotHold(t *testing.T) {
@@ -877,9 +877,11 @@ func TestImport_RefusesTextTheFilesCannotHold(t *testing.T) {
 			"hi.csv:2: the text is not UTF-8: save the sheet as CSV UTF-8"},
 		{"not UTF-8 in the current cell a row falls back to", "login_title,,,,साइन इन\ntracking_gps,,,GPS d\xe9sactiv\xe9,\n",
 			"hi.csv:3: the text is not UTF-8: save the sheet as CSV UTF-8"},
-		{"a vertical tab, as text copied from Word can carry", "tracking_gps,,,,GPS\vबंद है\n",
-			"hi.csv:2: the text has U+000B, which strings.xml and the XLIFF can't hold"},
+		{"a vertical tab, as text copied from Word can carry, in an Android string", "tracking_gps,,,,GPS\vबंद है\n",
+			"hi.csv:2: the text has U+000B, which strings.xml can't hold"},
 		{"a control character in an iOS string", ",CFBundleDisplayName,,,OBA\x01\n",
+			"hi.csv:2: the text has U+0001, which the XLIFF can't hold"},
+		{"a control character in a row for both apps", "login_title,Sign in,,,साइन\x01इन\n",
 			"hi.csv:2: the text has U+0001, which strings.xml and the XLIFF can't hold"},
 	}
 	for _, tc := range tests {

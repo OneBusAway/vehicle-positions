@@ -66,7 +66,7 @@ class TripReporter @Inject constructor(
 ) {
     private val lastReportAt = AtomicLong(NEVER_REPORTED)
     private val reportInFlight = AtomicBoolean(false)
-    private var gpsAvailable = true
+    @Volatile private var gpsAvailable = true
     private var consecutiveTimestampRejects = 0
     private var currentSendProblem = TrackingProblem.NONE
 
@@ -79,6 +79,17 @@ class TripReporter @Inject constructor(
     fun gpsAvailable(available: Boolean) {
         gpsAvailable = available
         refreshProblem(sendProblem = currentSendProblem)
+    }
+
+    /**
+     * A fix is a location, whatever Play services last said. It does not always say location is back after it said
+     * it had gone, and then the trip said No GPS while it reported every 10 seconds. iOS clears it the same way.
+     *
+     * The service calls this as the fix arrives, on the callback's thread, and only then launches its [report]. Were
+     * the report to clear it, No GPS said between the two would be undone by a fix older than it.
+     */
+    fun fixArrived() {
+        if (!gpsAvailable) gpsAvailable(true)
     }
 
     /**
@@ -129,8 +140,9 @@ class TripReporter @Inject constructor(
         try {
             val upload = historyUploader.uploadIfIdle(nowEpochSec = fix.timeEpochSec)
             // The server has just answered an upload, so a job put off after earlier failures, by hours
-            // in the end, has nothing left to wait for. A running one would be stopped, so it is left alone.
-            if (upload == HistoryUpload.BATCH_SENT && !historyUploader.jobRunning && offlineQueue.oldest(1).isNotEmpty()) {
+            // in the end, has nothing left to wait for. A running one would be stopped, so it is left alone:
+            // asked after the queue is read, as one can start while it is.
+            if (upload == HistoryUpload.BATCH_SENT && offlineQueue.oldest(1).isNotEmpty() && !historyUploader.jobRunning) {
                 backlogScheduler.scheduleAfresh()
             }
         } catch (e: IOException) {

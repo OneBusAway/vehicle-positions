@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import org.onebusaway.vehicletracker.service.tripChannelsOff
 import org.onebusaway.vehicletracker.ui.permissions.grantsOf
 import org.onebusaway.vehicletracker.ui.permissions.locationServicesOn
 
@@ -33,7 +34,12 @@ internal fun rememberPhoneAccess(): PhoneAccessState {
     val context = LocalContext.current
     val access = remember(context) {
         PhoneAccessState {
-            PhoneAccess(grantsOf(context), locationServicesOn(context), NotificationManagerCompat.from(context).areNotificationsEnabled())
+            PhoneAccess(
+                grantsOf(context),
+                locationServicesOn(context),
+                NotificationManagerCompat.from(context).areNotificationsEnabled(),
+                tripChannelsOff(context),
+            )
         }
     }
     val focused = LocalWindowInfo.current.isWindowFocused

@@ -18,7 +18,7 @@ writing this doc.
 ## Prerequisites
 
 - Docker + Docker Compose (Postgres)
-- Go toolchain (the server runs from source with `go run .`)
+- Go toolchain (the server runs from source with `go run ./cmd/server`)
 - `curl` and `python3`
 - Xcode 27 with an iOS simulator on the iOS 26.4 runtime or newer, **or** a
   physical iPhone. This app is iPhone-only and targets iOS 26.4.
@@ -27,13 +27,20 @@ writing this doc.
 
 Two environment notes for the commands below:
 
-- **Xcode 27 RC:** export the toolchain before any `xcodebuild`/`simctl`, and
+- **Xcode 27:** export the toolchain before any `xcodebuild`/`simctl`, and
   always pass `-collect-test-diagnostics never` to `xcodebuild test` (without
-  it the RC can hang for ten minutes collecting diagnostics at the end of a
-  run).
+  it, when a test fails Xcode 27 first collects diagnostics such as a
+  sysdiagnose, which can hold the command ten minutes or more after the tests
+  finish).
+
+  The Xcode's name differs from Mac to Mac (`Xcode.app`, `Xcode-27.1.0.app`,
+  ...). The first line lists every Xcode on this Mac with its version; put the
+  path of the 27 one in `DEVELOPER_DIR`.
 
   ```bash
-  export DEVELOPER_DIR=/Applications/Xcode-27.0.0-release.candidate.app/Contents/Developer
+  mdfind 'kMDItemCFBundleIdentifier == "com.apple.dt.Xcode"' | while read -r x; do echo "$(defaults read "$x/Contents/Info" CFBundleShortVersionString)  $x"; done
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # your Xcode 27
+  xcodebuild -version   # Xcode 27.x
   # The newest available iPhone simulator on iOS 26.4 or later — anything
   # older cannot run this app. Picking the first iPhone in the list is not
   # enough: `simctl` also lists devices on older runtimes.
@@ -75,7 +82,9 @@ The server does not start without a schedule in `GTFS_STATIC_URL`, and serves
 the driver catalog (`/api/v1/gtfs/...`) from it — rider mode does not have to
 be on. Use the repo's test fixture, which contains route `R1` ("1 Straight")
 and trip `T1`: a straight 1 km run due north with stops `ST1`/`ST2`/`ST3` at
-0 / 500 / 1001 m, scheduled 08:00 / 08:05 / 08:10 America/Los_Angeles.
+0 / 500 / 1001 m, scheduled 08:00 / 08:05 / 08:10 America/Los_Angeles on
+weekdays. On a Sunday in Los Angeles nothing runs, and **Choose a run** is
+empty.
 
 From the repo root (see [`docs/development.md`](development.md#local-server-run-without-docker-server-container)
 for the full "Local Server Run" recipe):
@@ -88,12 +97,12 @@ docker run -d --name vt-smoke-db -p 5433:5432 \
 export JWT_SECRET=$(openssl rand -hex 32)   # the server exits below 32 bytes
 export PORT=8081
 export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5433/vehicle_positions?sslmode=disable"
-export GTFS_STATIC_URL=rider/testdata/fixture.zip
+export GTFS_STATIC_URL=internal/rider/testdata/fixture.zip
 export STALENESS_THRESHOLD=5m
 export ADMIN_BOOTSTRAP_EMAIL=admin@test.com
 export ADMIN_BOOTSTRAP_PASSWORD=password123
 
-go run . > /tmp/vt-server.log 2>&1 &
+go run ./cmd/server > /tmp/vt-server.log 2>&1 &
 sleep 20
 export BASE=http://localhost:$PORT
 curl -s $BASE/health
@@ -101,7 +110,7 @@ curl -s $BASE/health
 ```
 
 Migrations run at startup. The log should show
-`gtfs: loaded schedule ... routes=2 trips=3` and
+`gtfs: loaded schedule ... routes=2 trips=4` and
 `bootstrapped initial admin user`.
 
 ### 2. The admin user
@@ -220,6 +229,17 @@ xcrun simctl location "$UDID" start --speed=8 --interval=1 \
 Stop it again with `xcrun simctl location "$UDID" clear`. When the route runs
 out of waypoints the simulator stops delivering fixes and the line **No GPS
 signal · Position paused** correctly appears under the status card.
+
+On the Xcode 27.0 release candidate this playback stopped after a few fixes;
+on 27.1 it runs the whole route. If it stops early, set the points yourself,
+one a second, which takes a little longer than the playback:
+
+```bash
+for i in $(seq 0 125); do
+  xcrun simctl location "$UDID" set "$(awk -v i=$i 'BEGIN { printf "%.6f", 47.6 + i * 0.000072 }'),-122.3300"
+  sleep 1
+done
+```
 
 For a run from Xcode instead, `ios/VehicleTracker/gpx/fixture-t1.gpx` holds the
 same three waypoints for **Debug → Simulate Location → Add GPX File to
@@ -392,12 +412,14 @@ OTHER_REFRESH=$(curl -s -X POST "$BASE/api/v1/auth/login" \
    **Expected outcome:** "Wrong email or password. Try again." under the
    password, which keeps what was typed. Typing in any field clears it.
 
-   Tap **Change**, type `localhost:8081` with no `http://`, and tap **Sign in**.
+   Tap **Change**, type `ftp://localhost:8081`, and tap **Sign in**.
 
    **Expected outcome:** "Check the address" under the server field, and a
-   banner above the button: "Can't reach localhost:8081. Check your
+   banner above the button: "Can't reach ftp://localhost:8081. Check your
    connection, or the server address." Nothing reached the server: the log
    has no new `/api/v1/auth/login` line. Type `$BASE` back in.
+   (`localhost:8081` with no scheme isn't refused any more: the app tries it
+   over `https://`, which this plain-http server can't answer.)
 
 3. Sign in as `driver2@example.com` with `driverpass123`.
 
@@ -491,7 +513,7 @@ the app keep reporting without the driver doing anything.
    ```bash
    kill $(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t)
    export JWT_SECRET=$(openssl rand -hex 32) ACCESS_TOKEN_TTL=2m
-   go run . > /tmp/vt-server.log 2>&1 &
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
 2. Watch the reports and the refreshes for about ten minutes:
@@ -628,7 +650,7 @@ signs out. This check starts trips of its own.
    route **1 Straight** and run **T1**:
 
    ```bash
-   go run . > /tmp/vt-server.log 2>&1 &
+   go run ./cmd/server > /tmp/vt-server.log 2>&1 &
    ```
 
    **Expected outcome:** the Tracking screen appears. The server log shows the
@@ -944,17 +966,20 @@ playback running.
 
 ## CarPlay
 
-**Not yet run on this machine.** The steps and expected results below are
-written from
+**Not yet run.** The steps and expected results below are written from
 [`docs/superpowers/plans/2026-09-14-carplay.md`](superpowers/plans/2026-09-14-carplay.md)
-(Task 1 Step 5, Task 2 Step 5, Task 3 Step 4) — this session's Mac screen was
-locked while writing this doc, so Simulator attached no external display and
-the CarPlay window never opened. Every check in this section is **to
-verify**, not confirmed behaviour.
+(Task 1 Step 5, Task 2 Step 5, Task 3 Step 4). Every check in this section is
+**to verify**, not confirmed behaviour.
 
-Before trying, confirm the Simulator.app that is actually running belongs to
-the same Xcode as `$DEVELOPER_DIR` — a previous run on this machine had
-Xcode 26's Simulator open while `DEVELOPER_DIR` pointed at Xcode 27. A
+Xcode 27.1 can't run them as written: it has no Simulator app. Device Hub
+(`Contents/Applications/DeviceHub.app` inside Xcode) shows the simulators
+instead, and it has no **I/O > External Displays > CarPlay** menu. Its CarPlay
+Simulator plays the car for an iPhone; it has not been tried with a simulated
+one.
+
+With an earlier Xcode, confirm the Simulator.app that is actually running
+belongs to the same Xcode as `$DEVELOPER_DIR` — a previous run on this machine
+had Xcode 26's Simulator open while `DEVELOPER_DIR` pointed at Xcode 27. A
 mismatch there is a plausible reason the CarPlay window fails to appear, so
 rule it out before suspecting the app.
 
