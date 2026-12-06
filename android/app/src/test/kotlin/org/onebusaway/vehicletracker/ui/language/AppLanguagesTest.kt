@@ -144,6 +144,45 @@ class AppLanguagesTest {
         assertEquals(emptyList<String>(), settings.set)
     }
 
+    // --- System default (Aaron on #517) ---
+
+    @Test fun `System default has an app set to a language of its own follow the phone again`() {
+        val settings = FakeSettings(followsPhone = false)
+        val row = LanguageRowController(Build.VERSION_CODES.TIRAMISU, settings)
+        assertFalse("a language of its own is the one marked", row.followsPhone)
+
+        row.chooseSystemDefault()
+
+        assertEquals(1, settings.followed)
+        assertTrue(row.followsPhone)
+    }
+
+    @Test fun `System default leaves an app already following the phone as it is`() {
+        val settings = FakeSettings(followsPhone = true)
+
+        LanguageRowController(Build.VERSION_CODES.TIRAMISU, settings).chooseSystemDefault()
+
+        assertEquals(0, settings.followed)
+    }
+
+    @Test fun `choosing the language shown sets it for an app that follows the phone`() {
+        val settings = FakeSettings(followsPhone = true)
+
+        LanguageRowController(Build.VERSION_CODES.TIRAMISU, settings).choose("en", shown = "en")
+
+        assertEquals("so it stays when the phone's language changes", listOf("en"), settings.set)
+    }
+
+    @Test fun `below Android 13 System default is never marked and never reaches the locale manager`() {
+        val settings = FakeSettings(followsPhone = false)
+        val row = LanguageRowController(Build.VERSION_CODES.S_V2, settings)
+
+        row.chooseSystemDefault()
+
+        assertFalse(row.followsPhone)
+        assertEquals(0, settings.followed)
+    }
+
     @Test fun `on Android 13 and up the row has no note about the phone's settings`() {
         assertFalse(LanguageRowController(Build.VERSION_CODES.TIRAMISU, FakeSettings()).opensPhoneSettings)
     }

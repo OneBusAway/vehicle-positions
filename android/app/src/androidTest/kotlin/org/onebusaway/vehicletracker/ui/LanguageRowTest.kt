@@ -4,6 +4,9 @@ import android.app.LocaleManager
 import android.os.Build
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher.Companion.expectValue
@@ -103,4 +106,23 @@ class LanguageRowTest {
         compose.onNode(hasText(context.getString(R.string.language_list_cancel)) and hasClickAction()).assertExists()
     }
 
+    /** System default heads the list, and is the one marked while the app follows the phone (Aaron on #517). */
+    @Test
+    fun systemDefaultComesFirst_andIsMarkedWhileTheAppFollowsThePhone() {
+        var followed = 0
+        var followsPhone by mutableStateOf(true)
+        show {
+            LanguageList(listOf(english, hindi), shownTag = "en", followsPhone = followsPhone, onChoose = {}, onSystemDefault = { followed++ }, onDismiss = {})
+        }
+        val systemDefault = compose.onNode(hasText(context.getString(R.string.language_list_system_default)) and hasClickAction())
+
+        systemDefault.assertIsSelected().assert(expectValue(SemanticsProperties.Role, Role.RadioButton))
+        compose.onNode(hasText("English") and hasClickAction()).assertIsNotSelected()
+        systemDefault.performClick()
+        assertEquals(1, followed)
+
+        followsPhone = false
+        systemDefault.assertIsNotSelected()
+        compose.onNode(hasText("English") and hasClickAction()).assertIsSelected()
+    }
 }
