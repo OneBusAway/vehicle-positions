@@ -13,11 +13,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// layoutFleet answers the live map's questions as the test sets them.
+// layoutFleet answers the live map's questions as the test sets them. A trip
+// not in trips is one the catalog does not know.
 type layoutFleet struct {
 	mu       sync.Mutex
 	vehicles []map[string]any
 	routes   []map[string]any
+	trips    map[string]map[string]any
 	failing  bool
 }
 
@@ -68,7 +70,13 @@ func layoutSite(t *testing.T, fleet *layoutFleet) *httptest.Server {
 	mux.HandleFunc("GET /api/v1/gtfs/routes/{route_id}/trips", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, http.StatusOK, map[string]any{"trips": []any{}})
 	})
-	mux.HandleFunc("GET /api/v1/gtfs/trips/{trip_id}", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/gtfs/trips/{trip_id}", func(w http.ResponseWriter, r *http.Request) {
+		fleet.mu.Lock()
+		defer fleet.mu.Unlock()
+		if trip, ok := fleet.trips[r.PathValue("trip_id")]; ok {
+			answer(w, http.StatusOK, trip)
+			return
+		}
 		answer(w, http.StatusNotFound, map[string]string{"error": "unknown trip"})
 	})
 	site := httptest.NewServer(mux)
