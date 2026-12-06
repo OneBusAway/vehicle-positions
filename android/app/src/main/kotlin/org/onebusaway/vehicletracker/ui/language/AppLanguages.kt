@@ -105,6 +105,12 @@ internal interface LanguageSettings {
     /** Shows the app alone in [tag], on Android 13 and up. */
     fun setAppLanguage(tag: String)
 
+    /** Whether the app follows the phone's language, having no language of its own. On Android 13 and up. */
+    val followsPhone: Boolean
+
+    /** Has the app follow the phone's language again, on Android 13 and up. */
+    fun followPhone()
+
     fun openPhoneLanguageSettings()
 }
 
@@ -125,12 +131,24 @@ internal class LanguageRowController(private val sdk: Int, private val settings:
     /**
      * Sets the app to [tag]. Android then gives the app the new language as a change of configuration, on which the
      * screens are drawn again in it, the trip's notification channels are renamed and the trip's notification is
-     * posted again (TrackerApp and LocationTrackingService). The language [shown] already is left as it is, so a phone
-     * whose language the app follows keeps following it.
+     * posted again (TrackerApp and LocationTrackingService). The language [shown] already is left as it is, unless the
+     * app follows the phone: then it is set for the app, as Android's own list sets it, and stays when the phone's
+     * changes.
      */
     fun choose(tag: String, shown: String) {
-        if (opensPhoneSettings || tag == shown) return
+        if (opensPhoneSettings || (tag == shown && !settings.followsPhone)) return
         settings.setAppLanguage(tag)
+    }
+
+    /** Whether System default is the choice the list marks. */
+    val followsPhone: Boolean get() = !opensPhoneSettings && settings.followsPhone
+
+    /**
+     * System default: the app follows the phone's language again, once a driver has set one of its own. Otherwise the
+     * list would be a way in with no way back. An app already following the phone is left as it is.
+     */
+    fun chooseSystemDefault() {
+        if (!followsPhone && !opensPhoneSettings) settings.followPhone()
     }
 }
 
@@ -138,6 +156,15 @@ internal class AndroidLanguageSettings(private val context: Context) : LanguageS
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun setAppLanguage(tag: String) {
         context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(tag)
+    }
+
+    override val followsPhone: Boolean
+        @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+        get() = context.getSystemService(LocaleManager::class.java).applicationLocales.isEmpty
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun followPhone() {
+        context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.getEmptyLocaleList()
     }
 
     override fun openPhoneLanguageSettings() {

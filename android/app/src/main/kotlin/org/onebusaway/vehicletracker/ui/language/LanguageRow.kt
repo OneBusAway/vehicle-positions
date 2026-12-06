@@ -67,9 +67,14 @@ internal fun LanguageChooser(row: @Composable (shown: AppLanguage, opensPhoneSet
         LanguageList(
             languages = languageChoices(available, shown),
             shownTag = shown.toLanguageTag(),
+            followsPhone = controller.followsPhone,
             onChoose = { tag ->
                 listOpen = false
                 controller.choose(tag, shown.toLanguageTag())
+            },
+            onSystemDefault = {
+                listOpen = false
+                controller.chooseSystemDefault()
             },
             onDismiss = { listOpen = false },
         )
@@ -95,11 +100,19 @@ internal fun LanguageRowContent(shown: AppLanguage, opensPhoneSettings: Boolean,
 }
 
 /**
- * The app's languages, one to a row: its own name, which TalkBack reads in that language, over its English name. A tap
- * on one chooses it and closes the list.
+ * The app's languages, one to a row: its own name, which TalkBack reads in that language, over its English name, under
+ * System default, which has the app follow the phone again. A tap on one chooses it and closes the list. While the app
+ * follows the phone, System default is the one marked, as in Android's own list of an app's languages.
  */
 @Composable
-internal fun LanguageList(languages: List<AppLanguage>, shownTag: String, onChoose: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun LanguageList(
+    languages: List<AppLanguage>,
+    shownTag: String,
+    followsPhone: Boolean,
+    onChoose: (String) -> Unit,
+    onSystemDefault: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(painterResource(R.drawable.ic_language), contentDescription = null) },
@@ -107,8 +120,9 @@ internal fun LanguageList(languages: List<AppLanguage>, shownTag: String, onChoo
         title = { Text(stringResource(R.string.language_list_title)) },
         text = {
             Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
+                ChoiceRow(AnnotatedString(stringResource(R.string.language_list_system_default)), null, selected = followsPhone, onClick = onSystemDefault)
                 for (language in languages) {
-                    ChoiceRow(inItsLanguage(language), language.englishName, selected = language.tag == shownTag) { onChoose(language.tag) }
+                    ChoiceRow(inItsLanguage(language), language.englishName, selected = !followsPhone && language.tag == shownTag) { onChoose(language.tag) }
                 }
             }
         },
