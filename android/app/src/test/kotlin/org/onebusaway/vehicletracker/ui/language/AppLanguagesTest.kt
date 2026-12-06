@@ -174,7 +174,8 @@ class AppLanguagesTest {
     }
 
     @Test fun `below Android 13 System default is never marked and never reaches the locale manager`() {
-        val settings = FakeSettings(followsPhone = false)
+        // The phone is followed, as it always is below 13: only the version keeps the row from being marked or used.
+        val settings = FakeSettings(followsPhone = true)
         val row = LanguageRowController(Build.VERSION_CODES.S_V2, settings)
 
         row.chooseSystemDefault()
