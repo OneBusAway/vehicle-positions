@@ -90,6 +90,8 @@ import org.onebusaway.vehicletracker.ui.tracking.TripEnder
 import org.onebusaway.vehicletracker.ui.vehicles.BusSection
 import org.onebusaway.vehicletracker.ui.vehicles.VehicleViewModel
 import org.onebusaway.vehicletracker.ui.vehicles.VehiclesUiState
+import org.onebusaway.vehicletracker.ui.tips.DriverTips
+import org.onebusaway.vehicletracker.ui.tips.FinishedTrip
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.File
@@ -2670,6 +2672,7 @@ class ViewModelsTest {
         geometry: TripGeometry? = TripFixtures.t1,
         trip: ActiveTrip = t1Trip,
         sessions: SessionStore = FakeSessionStore(),
+        tips: DriverTips = DriverTips(sessions, FakeDriverFlagsStore(), CoroutineScope(Dispatchers.Unconfined)),
         block: (ResumeFixture) -> Unit,
     ) {
         val server = MockWebServer().apply { start() }
@@ -2686,11 +2689,32 @@ class ViewModelsTest {
             val tripRepository = TripRepository(provider, tripState, FakeVehiclePrefsStore(), FakeSessionStore(), clock = { 0L })
             val tripEnder = TripEnder(tripRepository, tripState, geometryStore, serviceController, signedInAs("2"))
             val now = t1Trip.startedAtEpochSec + 2 * 3600 + 5 * 60
-            val vm = ResumeShiftViewModel(tripState, geometryStore, sessions, serviceController, tripEnder, clock = { now }, phoneZone = ZoneOffset.UTC)
+            val vm = ResumeShiftViewModel(tripState, geometryStore, sessions, serviceController, tripEnder, tips, clock = { now }, phoneZone = ZoneOffset.UTC)
             awaitCondition(description = "stored trip loaded") { vm.uiState.value.card != null }
             block(ResumeFixture(vm, server, apiCalls, tripState, geometryStore, serviceController))
         } finally {
             server.shutdown()
+        }
+    }
+
+    /**
+     * A first trip ended from Resume, here on the phone, gets "First trip done" with its own count, as one ended from
+     * Tracking does, and the sent count's tip is done with (Aaron on #421).
+     */
+    @Test fun aFirstTripEndedFromResumeIsFollowedByFirstTripDone() = runTest(dispatcher) {
+        val server = "https://tracker.example.org"
+        val sessions = FakeSessionStore().apply { state.value = Session(server, "jwt", 0L, email = "maria@metro.example") }
+        val driver = DriverKey.of(server, "maria@metro.example")
+        val flags = FakeDriverFlagsStore()
+        val tips = DriverTips(sessions, flags, CoroutineScope(Dispatchers.Unconfined))
+        withResumeShiftViewModel(sessions = sessions, tips = tips) { f ->
+            f.tripState.sentState = t1Trip.tripDbId to 12
+
+            f.vm.onEndShiftLocally()
+
+            awaitCondition(description = "the trip ended") { f.vm.uiState.value.outcome == ResumeOutcome.ENDED }
+            assertEquals(FinishedTrip(driver, 12), tips.finishedFirstTrip.value)
+            assertTrue("the sent count's tip is done with", (driver to DriverFlag.SentCountTipSeen) in flags.flags)
         }
     }
 

@@ -92,6 +92,17 @@ class DriverTips @Inject constructor(
         _finishedFirstTrip.value = trip
     }
 
+    /**
+     * A trip that had sent [sent] reports ended away from Tracking, as on Resume, as Tracking's own end does: the tip on
+     * the sent count is for the driver's first trip only, so it is seen from now on, and a first trip that sent reports
+     * is followed by "First trip done". Without this the sheet waited for a later trip ended on Tracking.
+     */
+    suspend fun tripEndedOffTracking(sent: Int) {
+        val driver = signedIn() ?: return
+        markSeen(driver, Tip.SENT_COUNT)
+        if (sent > 0 && isDue(driver, Tip.FIRST_TRIP_DONE)) firstTripEnded(FinishedTrip(driver, sent))
+    }
+
     /** "First trip done" has been closed, or is not going to show. */
     fun forgetFinishedTrip() {
         _finishedFirstTrip.value = null

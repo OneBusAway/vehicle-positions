@@ -23,6 +23,7 @@ import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.service.ServiceController
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
+import org.onebusaway.vehicletracker.ui.tips.DriverTips
 import org.onebusaway.vehicletracker.ui.tracking.TripEnder
 import org.onebusaway.vehicletracker.ui.tracking.runStartsAt
 import java.time.Instant
@@ -92,11 +93,12 @@ data class ResumeShiftUiState(
  */
 @HiltViewModel
 class ResumeShiftViewModel @Inject constructor(
-    tripStateStore: TripStateStore,
+    private val tripStateStore: TripStateStore,
     tripGeometryStore: TripGeometryStore,
     private val sessionStore: SessionStore,
     private val serviceController: ServiceController,
     private val tripEnder: TripEnder,
+    private val tips: DriverTips,
     @param:EpochSecondsClock private val clock: () -> Long,
     phoneZone: ZoneId,
 ) : ViewModel() {
@@ -155,11 +157,22 @@ class ResumeShiftViewModel @Inject constructor(
 
     fun onEndShift() {
         val trip = _uiState.value.trip ?: return
-        viewModelScope.launch { tripEnder.end(trip) }
+        viewModelScope.launch { endThenTellTips(trip) { tripEnder.end(trip) } }
     }
 
     fun onEndShiftLocally() {
-        viewModelScope.launch { tripEnder.endLocally() }
+        val trip = _uiState.value.trip ?: return
+        viewModelScope.launch { endThenTellTips(trip) { tripEnder.endLocally() } }
+    }
+
+    /**
+     * Ends [trip] with [end] and, once it has ended, tells the tips, as Tracking's end does. The trip's count is read
+     * first: the phone forgets it with the trip.
+     */
+    private suspend fun endThenTellTips(trip: ActiveTrip, end: suspend () -> Unit) {
+        val sent = tripStateStore.sentCount(trip.tripDbId)
+        end()
+        if (tripEnder.state.value.ended) tips.tripEndedOffTracking(sent)
     }
 
     /** Back from a failed end to Resume and End trip, with the trip still open. */
