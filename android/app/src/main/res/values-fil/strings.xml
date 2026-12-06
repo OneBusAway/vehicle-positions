@@ -103,6 +103,7 @@
     <string name="language_row">Wika: %1$s</string>
     <string name="language_row_phone_note">Para sa buong phone, itinatakda sa settings nito</string>
     <string name="language_list_title">Wika</string>
+    <string name="language_list_system_default">Default ng system</string>
     <string name="language_list_cancel">Kanselahin</string>
 
     <!-- Help -->

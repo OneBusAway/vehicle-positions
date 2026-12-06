@@ -102,6 +102,7 @@
     <string name="language_row">ቋንቋ: %1$s</string>
     <string name="language_row_phone_note">ኣብ ቅጥዕታት ተሌፎን ንምሉእ ተሌፎን ይቕመጥ</string>
     <string name="language_list_title">ቋንቋ</string>
+    <string name="language_list_system_default">ናይ ሲስተም ነባሪ</string>
     <string name="language_list_cancel">ሰርዙ</string>
 
     <!-- Help -->

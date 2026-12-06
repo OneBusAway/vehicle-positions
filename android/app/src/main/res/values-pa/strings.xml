@@ -102,6 +102,7 @@
     <string name="language_row">ਭਾਸ਼ਾ: %1$s</string>
     <string name="language_row_phone_note">ਪੂਰੇ ਫ਼ੋਨ ਲਈ, ਫ਼ੋਨ ਦੀਆਂ ਸੈਟਿੰਗਾਂ ਵਿੱਚ ਸੈੱਟ ਹੁੰਦੀ ਹੈ</string>
     <string name="language_list_title">ਭਾਸ਼ਾ</string>
+    <string name="language_list_system_default">ਸਿਸਟਮ ਪੂਰਵ-ਨਿਰਧਾਰਿਤ</string>
     <string name="language_list_cancel">ਰੱਦ ਕਰੋ</string>
 
     <!-- Help -->

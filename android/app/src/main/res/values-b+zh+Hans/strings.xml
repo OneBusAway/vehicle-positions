@@ -101,6 +101,7 @@
     <string name="language_row">语言：%1$s</string>
     <string name="language_row_phone_note">在手机设置中更改，适用于整部手机</string>
     <string name="language_list_title">语言</string>
+    <string name="language_list_system_default">系统默认设置</string>
     <string name="language_list_cancel">取消</string>
 
     <!-- Help -->

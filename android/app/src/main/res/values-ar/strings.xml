@@ -107,6 +107,7 @@
     <string name="language_row">اللغة: %1$s</string>
     <string name="language_row_phone_note">تُضبط للهاتف كله من إعداداته</string>
     <string name="language_list_title">اللغة</string>
+    <string name="language_list_system_default">اللغة التلقائية للنظام</string>
     <string name="language_list_cancel">إلغاء</string>
 
     <!-- Help -->

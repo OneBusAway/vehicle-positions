@@ -99,6 +99,7 @@
     <string name="language_row">भाषा: %1$s</string>
     <string name="language_row_phone_note">पूरे फ़ोन के लिए, फ़ोन की सेटिंग में सेट होती है</string>
     <string name="language_list_title">भाषा</string>
+    <string name="language_list_system_default">सिस्टम डिफ़ॉल्ट</string>
     <string name="language_list_cancel">रद्द करें</string>
 
     <!-- Help -->

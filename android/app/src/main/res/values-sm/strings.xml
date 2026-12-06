@@ -101,6 +101,7 @@
     <string name="language_row">Gagana: %1$s</string>
     <string name="language_row_phone_note">E faʻatulaga mo le telefoni ʻatoa, i ona faʻatulagaga</string>
     <string name="language_list_title">Gagana</string>
+    <string name="language_list_system_default">Faʻatulagaga masani a le faiga</string>
     <string name="language_list_cancel">Faʻaleaogā</string>
 
     <!-- Help -->
