@@ -621,6 +621,19 @@ func TestHandlePostLocation_BodyTooLarge(t *testing.T) {
 	assert.Equal(t, "request body too large", apitest.DecodeErrorResponse(t, w))
 }
 
+// A report that fits, followed by space that takes the body past the cap, is
+// still too large: 413, not the 400 of the trailing-data check (#937).
+func TestHandlePostLocation_TrailingBytesPastTheCap(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	handler := HandlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
+
+	body := []byte(`{"vehicle_id":"bus-1","latitude":1,"longitude":2,"timestamp":100}` + strings.Repeat(" ", 1<<20))
+	w := postLocationWithBody(handler, body, "application/json")
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	assert.Equal(t, "request body too large", apitest.DecodeErrorResponse(t, w))
+}
+
 func TestHandlePostLocation_ContentTypeRequired(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	handler := HandlePostLocation(nil, tracker, auth.NewVehicleRateLimiter())
