@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.ui
 
+import android.app.LocaleManager
 import android.os.Build
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -54,7 +55,12 @@ class LanguageRowTest {
         row.performClick()
 
         compose.onNode(hasText(context.getString(R.string.language_list_title))).assertExists()
-        compose.onNode(hasText("English") and hasClickAction()).assertIsSelected()
+        // An app following the phone marks System default; one set to English marks English.
+        val followsPhone = context.getSystemService(LocaleManager::class.java).applicationLocales.isEmpty
+        val systemDefault = compose.onNode(hasText(context.getString(R.string.language_list_system_default)) and hasClickAction())
+        val english = compose.onNode(hasText("English") and hasClickAction())
+        if (followsPhone) systemDefault.assertIsSelected() else english.assertIsSelected()
+        if (followsPhone) english.assertIsNotSelected() else systemDefault.assertIsNotSelected()
         compose.onNode(hasText(context.getString(R.string.language_list_cancel))).performClick()
         compose.onNode(hasText(context.getString(R.string.language_list_title))).assertDoesNotExist()
     }
@@ -74,7 +80,9 @@ class LanguageRowTest {
     @Test
     fun theListNamesEachLanguageInItsOwnScript_withItsEnglishNameUnder() {
         var chosen: String? = null
-        show { LanguageList(listOf(english, hindi, spanish), shownTag = "en", onChoose = { chosen = it }, onDismiss = {}) }
+        show {
+            LanguageList(listOf(english, hindi, spanish), shownTag = "en", followsPhone = false, onChoose = { chosen = it }, onSystemDefault = {}, onDismiss = {})
+        }
 
         // Each is one radio button, read as its own name then its English one; English is named once.
         compose.onNode(hasText("English") and hasClickAction()).assertIsSelected()
@@ -89,9 +97,10 @@ class LanguageRowTest {
 
     @Test
     fun anAppWithOneLanguage_listsThatOne() {
-        show { LanguageList(listOf(english), shownTag = "en", onChoose = {}, onDismiss = {}) }
+        show { LanguageList(listOf(english), shownTag = "en", followsPhone = false, onChoose = {}, onSystemDefault = {}, onDismiss = {}) }
 
         compose.onNode(hasText("English") and hasClickAction()).assertIsSelected()
         compose.onNode(hasText(context.getString(R.string.language_list_cancel)) and hasClickAction()).assertExists()
     }
+
 }

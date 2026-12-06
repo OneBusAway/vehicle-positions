@@ -85,12 +85,19 @@ class AppLanguagesTest {
 
     // --- What a tap does ---
 
-    private class FakeSettings : LanguageSettings {
+    private class FakeSettings(override var followsPhone: Boolean = false) : LanguageSettings {
         val set = mutableListOf<String>()
         var opened = 0
+        var followed = 0
 
         override fun setAppLanguage(tag: String) {
             set += tag
+            followsPhone = false
+        }
+
+        override fun followPhone() {
+            followed++
+            followsPhone = true
         }
 
         override fun openPhoneLanguageSettings() {

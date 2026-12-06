@@ -129,6 +129,8 @@
     <string name="language_row_phone_note">Set for the whole phone, in its settings</string>
     <!-- The Language row in Settings, over the language's own name, and the title over the list of the app's languages, each named in its own language with its English name under it. A tap on one shows the app in it. -->
     <string name="language_list_title">Language</string>
+    <!-- The first row of the list of the app's languages: the app follows the phone's language again, as Android's own list of an app's languages offers. -->
+    <string name="language_list_system_default">System default</string>
     <!-- Closes the list without changing the language. -->
     <string name="language_list_cancel">Cancel</string>
 
