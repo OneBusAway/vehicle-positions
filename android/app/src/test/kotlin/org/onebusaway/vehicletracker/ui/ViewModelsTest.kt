@@ -90,6 +90,7 @@ import org.onebusaway.vehicletracker.ui.tracking.TripEnder
 import org.onebusaway.vehicletracker.ui.vehicles.BusSection
 import org.onebusaway.vehicletracker.ui.vehicles.VehicleViewModel
 import org.onebusaway.vehicletracker.ui.vehicles.VehiclesUiState
+import org.onebusaway.vehicletracker.ui.tips.DriverTips
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.File
@@ -2670,6 +2671,7 @@ class ViewModelsTest {
         geometry: TripGeometry? = TripFixtures.t1,
         trip: ActiveTrip = t1Trip,
         sessions: SessionStore = FakeSessionStore(),
+        tips: DriverTips = DriverTips(sessions, FakeDriverFlagsStore(), CoroutineScope(Dispatchers.Unconfined)),
         block: (ResumeFixture) -> Unit,
     ) {
         val server = MockWebServer().apply { start() }
@@ -2686,7 +2688,7 @@ class ViewModelsTest {
             val tripRepository = TripRepository(provider, tripState, FakeVehiclePrefsStore(), FakeSessionStore(), clock = { 0L })
             val tripEnder = TripEnder(tripRepository, tripState, geometryStore, serviceController, signedInAs("2"))
             val now = t1Trip.startedAtEpochSec + 2 * 3600 + 5 * 60
-            val vm = ResumeShiftViewModel(tripState, geometryStore, sessions, serviceController, tripEnder, clock = { now }, phoneZone = ZoneOffset.UTC)
+            val vm = ResumeShiftViewModel(tripState, geometryStore, sessions, serviceController, tripEnder, tips, clock = { now }, phoneZone = ZoneOffset.UTC)
             awaitCondition(description = "stored trip loaded") { vm.uiState.value.card != null }
             block(ResumeFixture(vm, server, apiCalls, tripState, geometryStore, serviceController))
         } finally {

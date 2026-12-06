@@ -3,6 +3,7 @@ package org.onebusaway.vehicletracker.service
 import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.Intent
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -18,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.onebusaway.vehicletracker.data.ActiveTrip
+import org.onebusaway.vehicletracker.data.FakeDriverFlagsStore
 import org.onebusaway.vehicletracker.data.FakeSessionStore
 import org.onebusaway.vehicletracker.data.FakeTripGeometryStore
 import org.onebusaway.vehicletracker.data.FakeTripStateStore
@@ -28,6 +30,7 @@ import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
 import org.onebusaway.vehicletracker.data.signedInAs
 import org.onebusaway.vehicletracker.ui.resume.ResumeOutcome
 import org.onebusaway.vehicletracker.ui.resume.ResumeShiftViewModel
+import org.onebusaway.vehicletracker.ui.tips.DriverTips
 import org.onebusaway.vehicletracker.ui.tracking.TripEnder
 import java.time.ZoneOffset
 
@@ -63,7 +66,9 @@ class ServiceControllerImplTest {
         val provider = TrackerApiProvider { ApiFactory { "jwt" }.create(server.url("/").toString()) }
         val tripRepository = TripRepository(provider, tripState, FakeVehiclePrefsStore(), FakeSessionStore(), clock = { 0L })
         val tripEnder = TripEnder(tripRepository, tripState, geometryStore, serviceController, signedInAs("2"))
-        val vm = ResumeShiftViewModel(tripState, geometryStore, FakeSessionStore(), serviceController, tripEnder, clock = { 0L }, phoneZone = ZoneOffset.UTC)
+        val sessions = FakeSessionStore()
+        val tips = DriverTips(sessions, FakeDriverFlagsStore(), CoroutineScope(Dispatchers.Unconfined))
+        val vm = ResumeShiftViewModel(tripState, geometryStore, sessions, serviceController, tripEnder, tips, clock = { 0L }, phoneZone = ZoneOffset.UTC)
         vm.uiState.first { it.trip == trip }
         return vm
     }
