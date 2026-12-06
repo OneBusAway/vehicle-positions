@@ -167,12 +167,14 @@ class ResumeShiftViewModel @Inject constructor(
 
     /**
      * Ends [trip] with [end] and, once it has ended, tells the tips, as Tracking's end does. The trip's count is read
-     * first: the phone forgets it with the trip.
+     * first: the phone forgets it with the trip. A trip another driver started is not the signed-in driver's to be
+     * credited with, so the tips hear nothing of it.
      */
     private suspend fun endThenTellTips(trip: ActiveTrip, end: suspend () -> Unit) {
         val sent = tripStateStore.sentCount(trip.tripDbId)
         end()
-        if (tripEnder.state.value.ended) tips.tripEndedOffTracking(sent)
+        val ended = tripEnder.state.value
+        if (ended.ended && !ended.anotherDrivers) tips.tripEndedOffTracking(sent)
     }
 
     /** Back from a failed end to Resume and End trip, with the trip still open. */

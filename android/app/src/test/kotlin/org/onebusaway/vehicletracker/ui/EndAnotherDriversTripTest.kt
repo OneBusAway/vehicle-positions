@@ -60,6 +60,7 @@ class EndAnotherDriversTripTest {
         ender.end(trip)
 
         assertTrue("reports stop on this phone either way", ender.state.value.ended)
+        assertTrue("and the end says whose trip it was not", ender.state.value.anotherDrivers)
         assertEquals(listOf(UnconfirmedEnd(7L, "1")), trips.unconfirmedEndsState.value)
         assertEquals("the server could only have answered 404", 0, server.requestCount)
         assertNull(trips.tripState.value)
@@ -75,11 +76,26 @@ class EndAnotherDriversTripTest {
         ender.end(trip)
 
         assertTrue(ender.state.value.ended)
+        assertFalse(ender.state.value.anotherDrivers)
         // Counted before the request is taken, which would wait for ever for one that was never sent.
         assertEquals(1, server.requestCount)
         assertEquals("/api/v1/trips/end", server.takeRequest().path)
         assertEquals(emptyList<UnconfirmedEnd>(), trips.unconfirmedEndsState.value)
         assertNull(trips.tripState.value)
+    }
+
+    @Test fun `End on this phone says so too, for another driver's trip and not for the driver's own`() = runTest {
+        tripStartedBy("1")
+        val anothers = enderFor(signedInAs("2"))
+        anothers.endLocally()
+        assertTrue(anothers.state.value.ended)
+        assertTrue(anothers.state.value.anotherDrivers)
+
+        tripStartedBy("1")
+        val own = enderFor(signedInAs("1"))
+        own.endLocally()
+        assertTrue(own.state.value.ended)
+        assertFalse(own.state.value.anotherDrivers)
     }
 
     @Test fun `a trip stored before drivers were recorded still goes to the server under whoever is signed in`() = runTest {
@@ -90,6 +106,7 @@ class EndAnotherDriversTripTest {
         ender.end(trip)
 
         assertTrue(ender.state.value.ended)
+        assertFalse("with no driver recorded it counts as the signed-in driver's", ender.state.value.anotherDrivers)
         assertEquals(1, server.requestCount)
         assertEquals(emptyList<UnconfirmedEnd>(), trips.unconfirmedEndsState.value)
     }

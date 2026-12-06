@@ -331,6 +331,35 @@ class DriverTipsTest {
         assertNull("not after a second trip", done.trip.value)
     }
 
+    // Another driver's trip, ended by the driver signed in now (#970): not their first trip.
+    @Test fun `a trip another driver started is not this driver's first trip, and leaves their tip for their own`() = runTest(dispatcher) {
+        signIn(MARIA)
+        val tips = driverTips()
+        val done = FirstTripDoneViewModel(tips)
+        val othersTrip = SentCountTipViewModel(tips, tracking)
+        advanceUntilIdle()
+        // Standing, so nothing but the end could settle the tip: a vehicle that moves settles it by itself.
+        tracking.update { atTheFirstStop(speed = null, sent = 142) }
+        advanceUntilIdle()
+
+        othersTrip.onTripEnded(ownTrip = false)
+        advanceUntilIdle()
+
+        assertNull("no First trip done for a trip she did not drive", done.trip.value)
+        assertFalse(seen(maria, DriverFlag.SentCountTipSeen))
+        assertFalse(seen(maria, DriverFlag.FirstTripDoneSeen))
+
+        // The service empties the tracking state as it stops, so her own trip counts from 0.
+        tracking.update { TrackingState() }
+        val herFirst = SentCountTipViewModel(tips, tracking)
+        advanceUntilIdle()
+        tracking.update { atTheFirstStop(speed = 8.0, sent = 20) }
+        advanceUntilIdle()
+        herFirst.onTripEnded()
+        advanceUntilIdle()
+        assertEquals("her own first trip still gets it", FinishedTrip(maria, 20), done.trip.value)
+    }
+
     @Test fun `an end heard twice, as after a rotation, does not bring it back once closed`() = runTest(dispatcher) {
         signIn(MARIA)
         val tips = driverTips()

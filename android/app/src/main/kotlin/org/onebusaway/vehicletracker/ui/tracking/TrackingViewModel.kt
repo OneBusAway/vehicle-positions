@@ -33,6 +33,8 @@ data class TrackingUiState(
     val mapFile: MapFileState = MapFileState.None,
     /** The trip has ended, and the screen goes on to choose the next one. */
     val ended: Boolean = false,
+    /** With [ended]: the trip was another driver's than the one signed in ([EndTripState.anotherDrivers]). */
+    val endedAnotherDriversTrip: Boolean = false,
     /** Reports saved while there was no connection, still on the phone; null when there are none. */
     val waiting: ReportsWaiting? = null,
 )
@@ -65,6 +67,7 @@ class TrackingViewModel @Inject constructor(
                 endTripError = end.failed,
                 mapFile = mapFile,
                 ended = end.ended,
+                endedAnotherDriversTrip = end.anotherDrivers,
                 waiting = waiting,
             )
         }

@@ -125,9 +125,14 @@ class SentCountTipViewModel @Inject constructor(
 
     /**
      * The trip has ended. Its tip is settled, shown or not, and a first trip that sent reports is followed by "First
-     * trip done".
+     * trip done". Not for a trip another driver started ([ownTrip] false), which the driver signed in only ended: it
+     * is not their first trip, and their own is still to come, tip and all.
      */
-    fun onTripEnded() {
+    fun onTripEnded(ownTrip: Boolean = true) {
+        if (!ownTrip) {
+            onLeft()
+            return
+        }
         settle()
         val driver = driver ?: return
         if (firstTripDoneDue && sentThisTrip > 0) {
