@@ -102,7 +102,7 @@ fun TrackingScreen(
     // Read off the state, so an end the server confirms after a rotation goes on from the screen showing then.
     LaunchedEffect(state.ended) {
         if (state.ended) {
-            sentCountTip?.onTripEnded()
+            sentCountTip?.onTripEnded(ownTrip = !state.endedAnotherDriversTrip)
             onTripEnded()
             viewModel.onNavigated()
         }

@@ -22,6 +22,11 @@ data class EndTripState(
     val failed: Boolean = false,
     /** The trip has ended, and the screen goes on, until it says it has with [TripEnder.onNavigated]. */
     val ended: Boolean = false,
+    /**
+     * With [ended]: the trip was started by another driver than the one signed in. It is not theirs to be credited
+     * with, as by "First trip done".
+     */
+    val anotherDrivers: Boolean = false,
 )
 
 /**
@@ -51,7 +56,7 @@ class TripEnder @Inject constructor(
         // already ended and would clear one that is still open. Another driver's trip is ended on this phone instead,
         // which keeps its end for its own driver.
         if (startedByAnotherDriver(trip)) {
-            endOnThisPhone()
+            endOnThisPhone(anotherDrivers = true)
             return
         }
         tripRepository.end(trip.tripDbId).fold(
@@ -75,10 +80,10 @@ class TripEnder @Inject constructor(
         // As for [end]: a second tap while the first is still writing would end the trip twice.
         if (_state.value.ending) return
         _state.update { it.copy(ending = true) }
-        endOnThisPhone()
+        endOnThisPhone(anotherDrivers = tripStateStore.activeTrip.first()?.let { startedByAnotherDriver(it) } == true)
     }
 
-    private suspend fun endOnThisPhone() {
+    private suspend fun endOnThisPhone(anotherDrivers: Boolean) {
         try {
             tripStateStore.endActiveTripLocally(sessionStore.session.first().driverId)
             tripGeometryStore.clear()
@@ -92,7 +97,7 @@ class TripEnder @Inject constructor(
             _state.value = EndTripState(failed = true)
             return
         }
-        _state.value = EndTripState(ended = true)
+        _state.value = EndTripState(ended = true, anotherDrivers = anotherDrivers)
     }
 
     /**
@@ -108,5 +113,5 @@ class TripEnder @Inject constructor(
     fun dismissError() = _state.update { it.copy(failed = false) }
 
     /** The screen has gone on from the end, so one recreated later does not go on again. */
-    fun onNavigated() = _state.update { it.copy(ended = false) }
+    fun onNavigated() = _state.update { it.copy(ended = false, anotherDrivers = false) }
 }
