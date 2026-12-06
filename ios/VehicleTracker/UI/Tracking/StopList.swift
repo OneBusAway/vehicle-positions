@@ -159,8 +159,8 @@ private struct VehicleRow: View, Equatable {
     }
 }
 
-/// Stands in for the passed stops above the last one passed; tapping it
-/// shows them.
+/// Heads the passed stops above the last one passed; tapping it shows them
+/// under it, and again folds them away.
 private struct FoldedRow: View {
     let count: Int
     @Binding var unfolded: Bool
