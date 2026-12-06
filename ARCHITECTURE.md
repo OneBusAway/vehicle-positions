@@ -318,9 +318,9 @@ Database tests reach PostgreSQL through `storetest.New`, which skips the test wh
 When a driver application reports a vehicle position, the following sequence occurs:
 
 1. Driver app sends `POST /api/v1/locations` with JSON body.
-2. Handler validates `Content-Type` by parsing the media type and requiring `application/json` (so `application/json; charset=utf-8` is accepted).
-3. Handler wraps the body with `http.MaxBytesReader(..., 1<<20)` to enforce a 1 MiB request limit.
-4. JSON decoding uses `DisallowUnknownFields()`, rejects malformed JSON, and performs a second decode to ensure there is exactly one JSON object and no trailing data other than whitespace.
+2. Handler validates `Content-Type` with `httpx.RequireJSON`, which parses the media type and requires `application/json` (so `application/json; charset=utf-8` is accepted).
+3. `httpx.DecodeJSONBody` caps the body at 1 MiB with `http.MaxBytesReader`, answering 413 for a body past it, trailing bytes included.
+4. It decodes with `DisallowUnknownFields()`, rejects malformed JSON, and performs a second decode to ensure there is exactly one JSON object and no trailing data other than whitespace. Every JSON endpoint reads its body through these two helpers, except that history upload decodes its own, to answer 400 for a body past its cap.
 5. `LocationReport.validate()` checks: non-empty `vehicle_id`, coordinates not both zero, latitude in `[-90, 90]`, longitude in `[-180, 180]`, positive timestamp.
 6. `store.SaveLocation()` opens a PostgreSQL transaction: `CreateVehicleIfMissing` (`INSERT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING`) then `InsertLocationPoint`.
 7. On successful commit, `tracker.Update()` writes the new state to the in-memory map and records a fresh server-side `UpdatedAt` timestamp.
