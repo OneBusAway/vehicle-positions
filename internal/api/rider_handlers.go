@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
-	"io"
 	"log/slog"
-	"mime"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -332,35 +329,10 @@ type tripStatusResponse struct {
 	Riders        int    `json:"riders"`
 }
 
-// decodeRiderJSON reads one JSON object from the request into dst, rejecting a
-// wrong content type, unknown fields and trailing data. It reports whether
-// decoding succeeded, having already written the error response if it did not.
+// decodeRiderJSON reads one JSON object of at most riderMaxBodyBytes from the
+// request into dst. It reports whether it did, having answered when it didn't.
 func decodeRiderJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || !strings.EqualFold(mediaType, "application/json") {
-		httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
-		return false
-	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, riderMaxBodyBytes)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
-		// A body over the cap is a different answer from a malformed one: the
-		// client should shrink the batch, not fix the JSON.
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
-			return false
-		}
-		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
-		return false
-	}
-	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
-		return false
-	}
-	return true
+	return httpx.RequireJSON(w, r) && httpx.DecodeJSONBody(w, r, dst, riderMaxBodyBytes)
 }
 
 // handleRegister creates (or refreshes) the anonymous rider behind an

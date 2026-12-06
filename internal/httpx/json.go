@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
+	"strings"
 )
 
 // WriteJSON answers with v as JSON under status.
@@ -26,4 +29,51 @@ func SanitizeJSONError(err error) string {
 		return fmt.Sprintf("field %q has invalid type", unmarshalErr.Field)
 	}
 	return err.Error()
+}
+
+// RequireJSON answers 415 unless the request says its body is JSON, with or
+// without a charset. It reports whether the request did, having answered when
+// it didn't.
+func RequireJSON(w http.ResponseWriter, r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+		return false
+	}
+	return true
+}
+
+// DecodeJSONBody reads the request's body, at most maxBytes of it, into dst:
+// one JSON object, with no field dst lacks and nothing after it but space. It
+// reports whether it did, having answered when it didn't: 413 for a body over
+// maxBytes, and 400 for anything else.
+func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		writeDecodeError(w, err)
+		return false
+	}
+	if err := decoder.Decode(new(json.RawMessage)); err == nil {
+		WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+		return false
+	} else if err != io.EOF {
+		// A body whose object fits but whose trailing bytes pass the cap is
+		// still too large, so it gets 413 here too, not 400.
+		writeDecodeError(w, err)
+		return false
+	}
+	return true
+}
+
+// writeDecodeError answers a failed decode: 413 when the body passed its
+// cap, which the client fixes by sending less, and 400 for JSON it fixes.
+func writeDecodeError(w http.ResponseWriter, err error) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+		return
+	}
+	WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + SanitizeJSONError(err)})
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -77,9 +76,7 @@ type historyUploadResponse struct {
 // rest of the batch, which the phone deletes once it gets 201.
 func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+		if !httpx.RequireJSON(w, r) {
 			return
 		}
 		userID, claimsErr := auth.UserIDFromClaims(r)
@@ -88,6 +85,10 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 			return
 		}
 
+		// Not httpx.DecodeJSONBody: that answers 413 for a body over the cap,
+		// and both apps keep a batch the server turns down with anything but
+		// 400 and send it again, so one too large to take would come back for
+		// good.
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var req LocationHistoryRequest
 		decoder := json.NewDecoder(r.Body)

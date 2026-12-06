@@ -2,13 +2,9 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
-	"mime"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -81,31 +77,12 @@ type RefreshStore interface {
 // a client retrying a lost response from a thief replaying a stolen token.
 func HandleRefreshToken(st RefreshStore, secret []byte, ttls TokenTTLs, limiter *RefreshRateLimiter, trustProxy bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+		if !httpx.RequireJSON(w, r) {
 			return
 		}
-
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 
 		var req RefreshRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
-				return
-			}
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
-			return
-		}
-		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
-			return
-		} else if err != io.EOF {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
+		if !httpx.DecodeJSONBody(w, r, &req, 1<<10) {
 			return
 		}
 

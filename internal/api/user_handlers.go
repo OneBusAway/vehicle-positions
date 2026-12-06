@@ -1,15 +1,11 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"net/mail"
 	"strconv"
-	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -122,32 +118,12 @@ func HandleGetUser(st store.UserGetter) http.HandlerFunc {
 // HandleCreateUser serves POST /api/v1/admin/users.
 func HandleCreateUser(st store.UserCreator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		contentType := r.Header.Get("Content-Type")
-		mediaType, _, err := mime.ParseMediaType(contentType)
-		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+		if !httpx.RequireJSON(w, r) {
 			return
 		}
-
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 
 		var req CreateUserRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
-				return
-			}
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
-			return
-		}
-		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
-			return
-		} else if err != io.EOF {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
+		if !httpx.DecodeJSONBody(w, r, &req, 1<<10) {
 			return
 		}
 
@@ -193,10 +169,7 @@ func HandleCreateUser(st store.UserCreator) http.HandlerFunc {
 // HandleUpdateUser serves PUT /api/v1/admin/users/{id}.
 func HandleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		contentType := r.Header.Get("Content-Type")
-		mediaType, _, err := mime.ParseMediaType(contentType)
-		if err != nil || !strings.EqualFold(mediaType, "application/json") {
-			httpx.WriteJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+		if !httpx.RequireJSON(w, r) {
 			return
 		}
 
@@ -206,25 +179,8 @@ func HandleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
-
 		var req UpdateUserRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				httpx.WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
-				return
-			}
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
-			return
-		}
-		if err := decoder.Decode(new(json.RawMessage)); err == nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
-			return
-		} else if err != io.EOF {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
+		if !httpx.DecodeJSONBody(w, r, &req, 1<<10) {
 			return
 		}
 
