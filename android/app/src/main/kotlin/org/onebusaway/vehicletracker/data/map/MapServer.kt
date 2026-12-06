@@ -29,11 +29,10 @@ fun interface MapServer {
 }
 
 /**
- * Asks through the app's API client, and only if it is set up for the server asked about. The client follows the
- * session a moment behind, so just after a sign-in it can still send to the last server: that server's answer would be
- * saved as the new one's map, and if it refused the old token, the request would go to it again with the new one.
- * The check is made as the request is set up, and the token is read only as it is sent, so a sign-in to another server
- * in the moment between the two can still send the new token to the last server.
+ * Asks through the app's API client, and only if it is set up for the server asked about. Once signed in, the client
+ * follows the session collector a moment behind, so a caller checks that it is set up for [ask]'s server before
+ * sending, and the client's token lookup and refresh are bound to that server so a sign-in to another server between
+ * setup and send cannot send the new server's token to the last one.
  */
 class TrackerMapServer(private val boundApi: () -> BoundApi?) : MapServer {
     override suspend fun ask(server: String): MapServerAnswer = try {

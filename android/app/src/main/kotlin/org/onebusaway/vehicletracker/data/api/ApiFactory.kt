@@ -22,12 +22,13 @@ private fun Request.isTokenExchange() = TOKEN_EXCHANGE_PATHS.any { url.encodedPa
 class AuthInterceptor(
     private val refresher: TokenRefresher? = null,
     private val tokenProvider: () -> String?,
+    private val serverUrl: String? = null,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (request.isTokenExchange()) return chain.proceed(request)
         val cached = tokenProvider() ?: return chain.proceed(request)
-        val token = refresher?.beforeExpiry(cached) ?: cached
+        val token = refresher?.beforeExpiry(cached, serverUrl) ?: cached
         return chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
     }
 }
@@ -37,10 +38,15 @@ class AuthInterceptor(
  * fresh: it refreshes a token about to expire before the request, and one that got a 401 after it,
  * sending the request again.
  */
-class ApiFactory(
-    private val refresher: TokenRefresher? = null,
-    private val tokenProvider: () -> String?,
+class ApiFactory private constructor(
+    private val refresher: TokenRefresher?,
+    private val tokenProviderForServer: (String) -> () -> String?,
 ) {
+    constructor(
+        refresher: TokenRefresher? = null,
+        tokenProvider: () -> String?,
+    ) : this(refresher, { _ -> tokenProvider })
+
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     // The refresh call goes through this client as it is, with no access token and no
@@ -53,14 +59,14 @@ class ApiFactory(
         .followRedirects(false)
         .build()
 
-    private val client = baseClient.newBuilder()
-        .addInterceptor(AuthInterceptor(refresher, tokenProvider))
-        .apply { if (refresher != null) authenticator(TokenAuthenticator(refresher)) }
-        .build()
-
-    fun create(baseUrl: String): TrackerApi = retrofit(baseUrl, client).create(TrackerApi::class.java)
+    fun create(baseUrl: String): TrackerApi = retrofit(baseUrl, clientFor(baseUrl)).create(TrackerApi::class.java)
 
     fun createRefreshApi(baseUrl: String): RefreshApi = retrofit(baseUrl, baseClient).create(RefreshApi::class.java)
+
+    private fun clientFor(baseUrl: String): OkHttpClient = baseClient.newBuilder()
+        .addInterceptor(AuthInterceptor(refresher, tokenProviderForServer(baseUrl), baseUrl))
+        .apply { if (refresher != null) authenticator(TokenAuthenticator(refresher, baseUrl)) }
+        .build()
 
     private fun retrofit(baseUrl: String, client: OkHttpClient): Retrofit {
         val normalized = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
@@ -69,5 +75,13 @@ class ApiFactory(
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
+    }
+
+    companion object {
+        /** Builds an [ApiFactory] whose bearer-token lookup is bound to the target [serverUrl]. */
+        fun forServers(
+            refresher: TokenRefresher? = null,
+            tokenProvider: (serverUrl: String) -> String?,
+        ): ApiFactory = ApiFactory(refresher) { url -> { tokenProvider(url) } }
     }
 }

@@ -1,12 +1,15 @@
 package org.onebusaway.vehicletracker.data.map
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.onebusaway.vehicletracker.data.FakeSessionStore
@@ -103,6 +106,27 @@ class TrackerMapServerTest {
             MapServerAnswer.File("https://maps.example.org/a.pmtiles"),
             TrackerMapServer(holder::boundApi).askIt(),
         )
+    }
+
+    @Test fun `a sign-in to another server between boundApi setup and send does not leak the new token`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid token"}"""))
+        val otherServer = MockWebServer().apply { start() }
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        try {
+            val sessions = FakeSessionStore().apply { state.value = Session(serverUrl, "jwt-a", 0L) }
+            val holder = ApiHolder(sessions, scope, clock = { 0L })
+            val bound = holder.boundApi()!!
+            sessions.state.value = Session(otherServer.url("/").toString(), "jwt-b", 0L)
+
+            val answer = TrackerMapServer { bound }.askIt()
+
+            assertEquals(MapServerAnswer.SignedOut, answer)
+            assertNull(server.takeRequest().getHeader("Authorization"))
+            assertEquals(0, otherServer.requestCount)
+        } finally {
+            scope.cancel()
+            otherServer.shutdown()
+        }
     }
 
     @Test fun `with no server set up, nobody is asked`() = runTest {

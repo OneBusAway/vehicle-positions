@@ -41,6 +41,7 @@ import org.onebusaway.vehicletracker.data.PasswordChanger
 import org.onebusaway.vehicletracker.data.PasswordRepository
 import org.onebusaway.vehicletracker.data.PrivacyPolicySource
 import org.onebusaway.vehicletracker.data.RestrictionsManagedServerSource
+import org.onebusaway.vehicletracker.data.Session
 import org.onebusaway.vehicletracker.data.SessionStore
 import org.onebusaway.vehicletracker.data.TrackerPrivacyPolicy
 import org.onebusaway.vehicletracker.data.TripGeometryStore
@@ -66,6 +67,7 @@ import org.onebusaway.vehicletracker.data.map.MapServer
 import org.onebusaway.vehicletracker.data.map.OfflineMapSource
 import org.onebusaway.vehicletracker.data.map.TrackerMapServer
 import org.onebusaway.vehicletracker.data.presetServerOf
+import org.onebusaway.vehicletracker.data.sameServer
 import org.onebusaway.vehicletracker.data.sessionDataStore
 import org.onebusaway.vehicletracker.data.tripSettingsDataStore
 import org.onebusaway.vehicletracker.data.tripStateDataStore
@@ -109,36 +111,35 @@ annotation class DefaultServerUrl
 annotation class DebugBuild
 
 /**
- * Keeps a `@Volatile` cache of the current auth token + server URL in sync with [SessionStore],
- * so [TrackerApi] calls can read them synchronously (Retrofit interceptors are not suspending).
- * The [TrackerApi] instance is rebuilt only when the server URL changes.
+ * Keeps an atomic `@Volatile` snapshot of the current [Session] in sync with [SessionStore], so
+ * [TrackerApi] calls and OkHttp interceptors can read it synchronously. The [TrackerApi] instance
+ * is rebuilt only when the server URL changes, and each client looks up tokens only for its own
+ * server URL.
  *
  * The cache is normally kept fresh by [scope] collecting [SessionStore.session] in the
- * background. On a cold start that collector may not have delivered its first emission yet by
- * the time [api] is first called (e.g. `VehicleScreen`'s ViewModel is constructed immediately
- * after a fresh login token was persisted) — [api] guards against that race by synchronously
- * seeding itself from the store exactly once, the first time it's called, via [ensureSeeded].
+ * background. On a cold start — or right after signing in from a signed-out cache before the
+ * collector emits — [activeSession] reads from [sessionStore] synchronously so calls
+ * immediately after login target the new session instead of the previous server or an empty URL.
  *
  * It also caches when the token is due a refresh. The cache only says which token to send and
  * when a refresh may be due: refreshing is [TokenRefresher]'s, which decides from the store rather
  * than this copy, because the copy can lag a save.
  */
 class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, clock: () -> Long) {
-    @Volatile private var token: String? = null
-    @Volatile private var refreshDueAt: Long? = null
-    @Volatile private var serverUrl: String? = null
-    @Volatile private var seeded = false
-    @Volatile private var cachedApi: TrackerApi? = null
-    @Volatile private var cachedApiUrl: String? = null
+    @Volatile private var cached: Session? = null
+    private var collectorGeneration = 0L
     private val seedLock = Any()
+    private val cacheLock = Any()
+    private val apiLock = Any()
+    private var cachedApi: BoundApi? = null
 
     // The refresher calls the server through apiFactory, which is built just below and long before
     // any request can need a refresh.
-    private val refresher = TokenRefresher(sessionStore, clock, cachedRefreshDueAt = { refreshDueAt }) { url ->
+    private val refresher = TokenRefresher(sessionStore, clock, cachedRefreshDueAt = { cached?.refreshDueAtEpochSec }) { url ->
         apiFactory.createRefreshApi(url)
     }
 
-    val apiFactory: ApiFactory = ApiFactory(refresher) { token ?: storedToken() }
+    val apiFactory: ApiFactory = ApiFactory.forServers(refresher, ::tokenFor)
 
     /** For a request that names the refresh token in its body, as the password change does. */
     val refreshTokens: RefreshTokens get() = refresher
@@ -146,40 +147,53 @@ class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, c
     init {
         sessionStore.session
             .onEach { session ->
-                token = session.token
-                refreshDueAt = session.refreshDueAtEpochSec
-                serverUrl = session.serverUrl
-                seeded = true
+                synchronized(cacheLock) {
+                    cached = session
+                    collectorGeneration++
+                }
             }
             .launchIn(scope)
     }
 
     /**
-     * The stored token, for the moment after a sign-in when the collector in [init] has not delivered it yet. A request
-     * sent without one gets a 401, which ends the session the driver has just started. OkHttp calls this on its own
-     * threads, as it does [TokenRefresher].
+     * Reads [requestServerUrl]'s token from [cached] when it still targets [requestServerUrl], or
+     * from [sessionStore] only when the stored session still targets [requestServerUrl] — a sign-in
+     * on another server must never hand its token to an in-flight call on the previous server.
      */
-    private fun storedToken(): String? = runCatching { runBlocking { sessionStore.session.first().token } }.getOrNull()
+    private fun tokenFor(requestServerUrl: String): String? {
+        val current = cached
+        if (current != null && sameServer(current.serverUrl, requestServerUrl) && current.token != null) {
+            return current.token
+        }
+        return readSession()?.takeIf { stored -> sameServer(stored.serverUrl, requestServerUrl) }?.token
+    }
 
     /**
      * Blocks (briefly — [SessionStore.session] reads from an already-warm in-memory DataStore
-     * cache) only the first time it's called and only if the background collector in [init]
-     * hasn't emitted yet. Never throws: a failure to read the store just leaves the cache empty,
-     * which [api] then reports as a normal, catchable failure rather than a crash.
+     * cache) on cold start before the collector in [init] has emitted, or while [cached] still
+     * reflects a signed-out state (`token == null`). Never throws: a store read failure leaves the
+     * cache empty, which [api] reports as a normal, catchable failure rather than a crash.
      */
-    private fun ensureSeeded() {
-        if (seeded) return
+    private fun activeSession(): Session {
+        cached?.takeIf { it.token != null }?.let { return it }
         synchronized(seedLock) {
-            if (seeded) return
-            runCatching { runBlocking { sessionStore.session.first() } }
-                .onSuccess { session ->
-                    token = session.token
-                    refreshDueAt = session.refreshDueAtEpochSec
-                    serverUrl = session.serverUrl
-                }
-            seeded = true
+            val nowCached = cached
+            if (nowCached != null && nowCached.token != null) return nowCached
+            val generation = synchronized(cacheLock) { collectorGeneration }
+            val loaded = readSession()
+            val next = when {
+                nowCached != null && loaded?.token == null -> nowCached
+                else -> loaded ?: Session(null, null, null)
+            }
+            return synchronized(cacheLock) {
+                if (collectorGeneration != generation) cached ?: next
+                else next.also { cached = it }
+            }
         }
     }
+
+    private fun readSession(): Session? =
+        runCatching { runBlocking { sessionStore.session.first() } }.getOrNull()
 
     /**
      * Returns a [TrackerApi] bound to the current server URL. Throws only when the URL is
@@ -188,28 +202,21 @@ class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, c
      * and [org.onebusaway.vehicletracker.data.TripRepository] do) so that case surfaces as
      * `Result.failure` rather than an uncaught exception.
      */
-    fun api(): TrackerApi {
-        ensureSeeded()
-        return apiFor(serverUrl.orEmpty())
-    }
+    fun api(): TrackerApi = apiFor(activeSession().serverUrl.orEmpty())
 
     /**
-     * [api] with the server URL it sends to, read once so the two agree, or null with no server. The URL follows the
-     * session a moment behind it, so a caller that must ask a given server checks it is this one.
+     * [api] with the server URL it sends to, read once so the two agree, or null with no server. Once signed in, the URL
+     * follows the session collector a moment behind it, so a caller that must ask a given server checks it is this one.
      */
     fun boundApi(): BoundApi? {
-        ensureSeeded()
-        val url = serverUrl ?: return null
+        val url = activeSession().serverUrl ?: return null
         return BoundApi(url, apiFor(url))
     }
 
-    private fun apiFor(url: String): TrackerApi {
+    private fun apiFor(url: String): TrackerApi = synchronized(apiLock) {
         val existing = cachedApi
-        if (existing != null && cachedApiUrl == url) return existing
-        return apiFactory.create(url).also {
-            cachedApi = it
-            cachedApiUrl = url
-        }
+        if (existing != null && existing.serverUrl == url) return existing.api
+        return apiFactory.create(url).also { cachedApi = BoundApi(url, it) }
     }
 }
 

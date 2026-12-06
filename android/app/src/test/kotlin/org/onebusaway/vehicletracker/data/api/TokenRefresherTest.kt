@@ -196,6 +196,52 @@ class TokenRefresherTest {
         assertEquals(next, sessions.state.value)
     }
 
+    @Test fun `a 401 that lands after another server has signed in with the same driver id is not sent again as them`() = runTest {
+        val otherServer = MockWebServer().apply { start() }
+        try {
+            val driverOneHere = jwtFor("1")
+            val driverOneElsewhere = "${jwtFor("1")}-b"
+            sessions.state.value = sessionOf(driverOneHere)
+            fake.accepted = driverOneElsewhere
+            fake.onUnauthorized = {
+                sessions.state.value = sessionOf(driverOneElsewhere).copy(serverUrl = otherServer.url("/").toString())
+            }
+
+            val failure = uploadHistory(holder())
+
+            assertEquals(401, (failure as? HttpException)?.code())
+            assertEquals(listOf("Bearer $driverOneHere"), recorded().map { it.getHeader("Authorization") })
+            assertEquals(0, otherServer.requestCount)
+        } finally {
+            otherServer.shutdown()
+        }
+    }
+
+    @Test fun `a request due an early refresh never uses or renews another server's token with the same driver id`() = runTest {
+        val otherServer = MockWebServer().apply { start() }
+        try {
+            val driverOneHere = jwtFor("1")
+            val driverOneElsewhere = "${jwtFor("1")}-b"
+            sessions.state.value = sessionOf(driverOneHere, expiresAt = ISSUED_AT + 900)
+            fake.accepted = driverOneElsewhere
+            val holder = holder(now = DUE)
+            holder.api() // seeds the cached copy with server A's token, due now
+            val next = Session(otherServer.url("/").toString(), driverOneElsewhere, DUE, "r-other", DUE + 30)
+            sessions.state.value = next
+
+            val failure = uploadHistory(holder)
+
+            assertEquals(401, (failure as? HttpException)?.code())
+            val requests = recorded()
+            assertEquals(listOf("/api/v1/locations/history"), requests.map { it.path })
+            assertEquals("Bearer $driverOneHere", requests.single().getHeader("Authorization"))
+            assertEquals(0, otherServer.requestCount)
+            assertEquals(next, sessions.state.value)
+        } finally {
+            otherServer.shutdown()
+        }
+    }
+
     @Test fun `a refused refresh drops the refresh token, keeps the access token, and the 401 reaches the caller`() = runTest {
         fake.refreshReply = { unauthorized("invalid or expired refresh token") }
         val holder = holder()

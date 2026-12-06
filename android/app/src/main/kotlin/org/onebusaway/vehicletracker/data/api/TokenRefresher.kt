@@ -13,6 +13,7 @@ import org.onebusaway.vehicletracker.data.Session
 import org.onebusaway.vehicletracker.data.SessionStore
 import org.onebusaway.vehicletracker.data.issuedAt
 import org.onebusaway.vehicletracker.data.jwtSubject
+import org.onebusaway.vehicletracker.data.sameServer
 import java.io.IOException
 import java.security.GeneralSecurityException
 
@@ -74,14 +75,15 @@ class TokenRefresher(
      * request, which goes out with [currentToken] while it still works; the 401 that follows its
      * expiry is where a refused refresh token is dropped and a failure is reported. It does hold
      * back the next early refresh for a minute, though never the refresh after a 401. A request
-     * made before another driver signed in also goes out with [currentToken]: the stored token is
-     * the next driver's, so it is neither sent in its place nor refreshed here.
+     * made before another driver or server signed in also goes out with [currentToken]: the stored
+     * token is the next session's, so it is neither sent in its place nor refreshed here.
      */
-    fun beforeExpiry(currentToken: String): String {
+    fun beforeExpiry(currentToken: String, requestServerUrl: String? = null): String {
         if (!isDue(cachedRefreshDueAt())) return currentToken
         synchronized(lock) {
             val stored = storedSession()
             val current = stored.token ?: return currentToken
+            if (requestServerUrl != null && !sameServer(stored.serverUrl, requestServerUrl)) return currentToken
             if (!isSameDriver(current, currentToken)) return currentToken
             // A token another request has just refreshed is not due, so it goes out as it is.
             if (!isDue(stored.refreshDueAtEpochSec)) return current
@@ -114,7 +116,7 @@ class TokenRefresher(
 
     /**
      * After a request sent with [failedToken] got a 401: the token to send it again with, or null
-     * when there is none, or only another driver's, and the 401 stands. A refused refresh token is
+     * when there is none, or only another driver's or server's, and the 401 stands. A refused refresh token is
      * dropped and the access token kept until it fails on its own, so the next 401 reaches the
      * caller, which asks the driver to sign in.
      *
@@ -122,10 +124,11 @@ class TokenRefresher(
      *   tokens are kept, so the next request tries again.
      */
     @Throws(IOException::class)
-    fun afterUnauthorized(failedToken: String): String? {
+    fun afterUnauthorized(failedToken: String, requestServerUrl: String? = null): String? {
         synchronized(lock) {
             val stored = storedSession()
             val current = stored.token ?: return null
+            if (requestServerUrl != null && !sameServer(stored.serverUrl, requestServerUrl)) return null
             if (!isSameDriver(current, failedToken)) return null
             if (current != failedToken) return current
             val refreshToken = stored.refreshToken ?: return null
@@ -234,11 +237,14 @@ interface RefreshTokens {
  * access token, such as a sign-in, is left alone: a wrong password must not quietly refresh the
  * session of whoever signed in on this phone before.
  */
-class TokenAuthenticator(private val refresher: TokenRefresher) : Authenticator {
+class TokenAuthenticator(
+    private val refresher: TokenRefresher,
+    private val serverUrl: String? = null,
+) : Authenticator {
     override fun authenticate(route: Route?, response: Response): Request? {
         val sent = response.request.header("Authorization")?.removePrefix("Bearer ") ?: return null
         if (response.priorResponse?.code == 401) return null
-        val token = refresher.afterUnauthorized(sent) ?: return null
+        val token = refresher.afterUnauthorized(sent, serverUrl) ?: return null
         // The request goes again without passing AuthInterceptor, so the header is set here.
         return response.request.newBuilder().header("Authorization", "Bearer $token").build()
     }
