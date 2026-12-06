@@ -1,6 +1,8 @@
 package org.onebusaway.vehicletracker.service
 
+import android.content.ComponentName
 import android.content.ContextWrapper
+import android.content.Intent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -105,5 +107,31 @@ class ServiceControllerImplTest {
         assertEquals(1, server.requestCount)
         assertEquals(0, cancelled)
         assertNotNull(tripState.tripState.value)
+    }
+
+    @Test fun `stopTracking uses stopService instead of startService`() {
+        val stoppedIntents = mutableListOf<Intent>()
+        var cancelledCalls = 0
+        val context = object : ContextWrapper(null) {
+            override fun startService(service: Intent): ComponentName? {
+                throw IllegalStateException("Background start not allowed")
+            }
+
+            override fun stopService(name: Intent): Boolean {
+                stoppedIntents += name
+                return true
+            }
+        }
+        val controller = ServiceControllerImpl(
+            context,
+            cancelTripNotifications = { cancelledCalls++ },
+            postResume = {},
+        )
+
+        controller.stopTracking()
+
+        assertEquals(1, cancelledCalls)
+        assertEquals(1, stoppedIntents.size)
+        assertNotNull(stoppedIntents.single())
     }
 }
