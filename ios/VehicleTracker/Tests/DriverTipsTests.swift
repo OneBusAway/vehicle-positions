@@ -120,6 +120,28 @@ enum TestTipKit {
         #expect(tips.finishedTrip?.sent == 12, "the next driver's first trip")
     }
 
+    /// End on this phone ends the driver's first trip as surely as the
+    /// server's answer does, so First trip done follows it with its own
+    /// count, rather than waiting for a later trip (Aaron on #417).
+    @Test func aFirstTripEndedOnThisPhoneIsFollowedByFirstTripDone() async throws {
+        let api = FakeTrackerAPI()
+        let locations = FakeLocationSource()
+        let clock = ManualClock(start: TripFixtures.at(8, 0))
+        let session = TripSession(settings: AppSettings(defaults: defaults), tokens: InMemoryTokenStore(),
+                                  store: InMemoryActiveTripStore(), locations: locations, access: FakeLocationAccess(),
+                                  makeAPI: { _, _ in api }, now: { clock.now })
+        try await session.signIn(serverURL: URL(string: "https://positions.example.org")!, email: "d@test.com", password: "pw")
+        try await session.start(vehicle: Vehicle(id: "bus-1", label: "Bus 1"), tripID: "T1")
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        try #require(await eventually { session.fixesSent == 1 })
+
+        let tips = DriverTips()
+        tips.endLocally(session)
+        #expect(session.phase == .idle)
+        #expect(tips.finishedTrip?.sent == 1)
+        #expect(tips.finishedTripShown(settings: session.settings)?.sent == 1, "this driver's")
+    }
+
     /// A sign-out in the moment before the sheet rises: the count is the last
     /// driver's, so the next driver never sees it, and their own first trip
     /// still gets the sheet.
