@@ -972,4 +972,43 @@ class RepositoriesTest {
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is ApiError.Other)
     }
+
+    @Test fun `ApiHolder uses the new server after login even when signed-out cache had previous server`() = runTest {
+        val serverA = MockWebServer().apply { start() }
+        val serverB = MockWebServer().apply { start() }
+        try {
+            serverB.enqueue(MockResponse().setBody("[]"))
+            val sessions = FakeSessionStore().apply { state.value = Session(serverA.url("/").toString(), null, null) }
+            val holder = ApiHolder(sessions, CoroutineScope(Job().apply { cancel() }), clock = { 0L })
+            holder.api() // seeds cached copy with signed-out previous server
+            sessions.saveLogin(serverB.url("/").toString(), "b@example.com", IssuedTokens("jwt-b", "rb", 1000L, 100L))
+
+            assertTrue(holder.api().myVehicles().isEmpty())
+
+            assertEquals(0, serverA.requestCount)
+            assertEquals(1, serverB.requestCount)
+            assertEquals("Bearer jwt-b", serverB.takeRequest().getHeader("Authorization"))
+        } finally {
+            serverA.shutdown()
+            serverB.shutdown()
+        }
+    }
+
+    @Test fun `ApiHolder picks up first login synchronously even after logged-out cache was seeded`() = runTest {
+        val serverB = MockWebServer().apply { start() }
+        try {
+            serverB.enqueue(MockResponse().setBody("[]"))
+            val sessions = FakeSessionStore()
+            val holder = ApiHolder(sessions, CoroutineScope(Job().apply { cancel() }), clock = { 0L })
+            runCatching { holder.api() } // seeds cached copy with Session(null, null, null)
+            sessions.saveLogin(serverB.url("/").toString(), "b@example.com", IssuedTokens("jwt-b", "rb", 1000L, 100L))
+
+            assertTrue(holder.api().myVehicles().isEmpty())
+
+            assertEquals(1, serverB.requestCount)
+            assertEquals("Bearer jwt-b", serverB.takeRequest().getHeader("Authorization"))
+        } finally {
+            serverB.shutdown()
+        }
+    }
 }
