@@ -72,6 +72,51 @@ import Testing
         #expect(c.spoken == "Route 1 to North. 21 min early. Off schedule, is this the right run? Next stop Stop ST2, \(eightOFive)")
     }
 
+    // MARK: A run frequencies.txt runs
+
+    /// Its stops' times are the pattern every run follows, so the Live
+    /// Activity shows and says none, as the card does, and no run start.
+    var frequent: ActiveTrip {
+        var a = active
+        a.trip.fromFrequencies = true
+        return a
+    }
+
+    func frequentlyJudged(lat: Double, lon: Double, at time: Date) throws -> Adherence {
+        try #require(AdherenceEvaluator(trip: frequent.trip)).evaluate(TripFixtures.fix(lat: lat, lon: lon, at: time), previous: nil)
+    }
+
+    /// A clock time, in any of the fields.
+    static func times(_ content: Content) -> [String] {
+        fields(content).filter { $0.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil }
+    }
+
+    @Test func onTheRouteARunFromFrequenciesSaysNoScheduleAndNoTimes() throws {
+        let c = try content(frequentlyJudged(lat: 47.6000, lon: -122.3300, at: TripFixtures.at(9, 0)), trip: frequent)
+        #expect(c.tone == .neutral)
+        #expect(c.lead == "No schedule")
+        #expect(c.minutes == nil)
+        #expect(c.next == "Next Stop ST2")
+        #expect(c.spoken == "Route 1 to North. No schedule. Next stop Stop ST2")
+        #expect(Self.times(c).isEmpty, "\(Self.times(c))")
+    }
+
+    @Test func offTheRouteARunFromFrequenciesShowsNoTime() throws {
+        let c = try content(frequentlyJudged(lat: 47.6045, lon: -122.3200, at: TripFixtures.at(8, 5)), trip: frequent)
+        #expect(c.lead == "Off route")
+        #expect(c.next == "Next Stop ST3")
+        #expect(c.spoken == "Route 1 to North. Off route. Next stop Stop ST3")
+        #expect(Self.times(c).isEmpty, "\(Self.times(c))")
+    }
+
+    @Test func beforeTheFirstFixARunFromFrequenciesHasNoRunStart() throws {
+        let c = try content(nil, trip: frequent)
+        #expect(c.lead == "Waiting for GPS")
+        #expect(c.next == nil)
+        #expect(c.spoken == "Route 1 to North. Waiting for GPS. From Stop ST1, vehicle 4317")
+        #expect(Self.times(c).isEmpty, "\(Self.times(c))")
+    }
+
     @Test func offRouteLeavesTheDistanceOut() throws {
         let c = try content(offRoute())
         #expect(c.lead == "Off route")

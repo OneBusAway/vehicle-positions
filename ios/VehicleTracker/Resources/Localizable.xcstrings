@@ -30867,6 +30867,9 @@
         }
       }
     },
+    "Next %@" : {
+      "comment" : "The Live Activity's second line on a run with no times of its own (frequencies.txt): the next stop's name alone, e.g. 'Next 3rd Ave & Seneca St'."
+    },
     "Next %@ · %@" : {
       "comment" : "The next stop's name, then its scheduled time in the agency's zone: status card line 2 while off schedule, and the Live Activity's second line.",
       "localizations" : {

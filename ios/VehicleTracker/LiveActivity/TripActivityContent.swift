@@ -39,7 +39,12 @@ extension TripActivityAttributes.ContentState {
         // The sentence before the route and headsign go in front of it.
         var said: String
         let nextStop = latest.map { (name: $0.nextStop.name, time: Formatters.clock($0.nextStop.arrivalAt, timezone: trip.timezone)) }
+        // A run frequencies.txt runs has no times of its own: its stops' times
+        // are the pattern every run follows. As on the card, whose answer is
+        // then No schedule, no line shows one or says one.
+        let timed = !trip.fromFrequencies
         next = nextStop.map { stop in
+            guard timed else { return TripStatusText.nextStop(name: stop.name) }
             let line = TripStatusText.nextStopAndTime(name: stop.name, time: stop.time)
             // The card's "Off schedule" line asks about the run; here the
             // words go in front of the next stop, so they reach the Lock Screen.
@@ -75,7 +80,7 @@ extension TripActivityAttributes.ContentState {
             case (.offSchedule, let stop?):
                 said = TripStatusText.spokenOffSchedule(answer, name: stop.name, time: stop.time)
             case (_, let stop?):
-                said = TripStatusText.spokenNextStop(answer, name: stop.name, time: stop.time, distance: nil)
+                said = TripStatusText.spokenNextStop(answer, name: stop.name, time: timed ? stop.time : nil, distance: nil)
             case (_, nil):
                 // Before the first fix: the first stop and the run, which no fix changes.
                 said = status.sentence

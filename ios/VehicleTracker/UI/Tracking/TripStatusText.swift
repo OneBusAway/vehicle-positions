@@ -97,6 +97,12 @@ enum TripStatusText {
         String(localized: "Next \(name) · \(time)", comment: "The next stop's name, then its scheduled time in the agency's zone: status card line 2 while off schedule, and the Live Activity's second line.")
     }
 
+    /// The Live Activity's next-stop line on a run frequencies.txt runs, whose
+    /// stops' times are only the pattern's: the stop alone.
+    static func nextStop(name: String) -> String {
+        String(localized: "Next \(name)", comment: "The Live Activity's second line on a run with no times of its own (frequencies.txt): the next stop's name alone, e.g. 'Next 3rd Ave & Seneca St'.")
+    }
+
     /// Status card line 2 while waiting for GPS on a run frequencies.txt
     /// runs, which has no start of its own: the vehicle alone.
     static func vehicle(_ name: String) -> String {
