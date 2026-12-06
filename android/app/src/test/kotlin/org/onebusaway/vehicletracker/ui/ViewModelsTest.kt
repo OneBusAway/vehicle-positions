@@ -2718,6 +2718,44 @@ class ViewModelsTest {
         }
     }
 
+    /** The same when the server confirms the end, as End trip on Resume asks it to. */
+    @Test fun aFirstTripTheServerEndsFromResumeIsFollowedByFirstTripDone() = runTest(dispatcher) {
+        val server = "https://tracker.example.org"
+        val sessions = FakeSessionStore().apply { state.value = Session(server, "jwt", 0L, email = "maria@metro.example") }
+        val tips = DriverTips(sessions, FakeDriverFlagsStore(), CoroutineScope(Dispatchers.Unconfined))
+        withResumeShiftViewModel(sessions = sessions, tips = tips) { f ->
+            f.tripState.sentState = t1Trip.tripDbId to 12
+
+            f.vm.onEndShift()
+
+            awaitCondition(description = "the trip ended") { f.vm.uiState.value.outcome == ResumeOutcome.ENDED }
+            assertEquals("the server was asked to end it", 1, f.server.requestCount)
+            assertEquals(FinishedTrip(DriverKey.of(server, "maria@metro.example"), 12), tips.finishedFirstTrip.value)
+        }
+    }
+
+    /**
+     * A trip another driver started, ended from Resume by the driver signed in now: it is not her first trip, so no
+     * "First trip done" for it, and the sent count's tip is still hers to see on her own (#970).
+     */
+    @Test fun anotherDriversTripEndedFromResumeIsNotCreditedToTheDriverSignedIn() = runTest(dispatcher) {
+        val server = "https://tracker.example.org"
+        val sessions = FakeSessionStore().apply { state.value = Session(server, "jwt", 0L, email = "maria@metro.example") }
+        val flags = FakeDriverFlagsStore()
+        val tips = DriverTips(sessions, flags, CoroutineScope(Dispatchers.Unconfined))
+        // The fixture's TripEnder is signed in as driver 2.
+        withResumeShiftViewModel(trip = t1Trip.copy(driverId = "1"), sessions = sessions, tips = tips) { f ->
+            f.tripState.sentState = t1Trip.tripDbId to 12
+
+            f.vm.onEndShift()
+
+            awaitCondition(description = "the trip ended") { f.vm.uiState.value.outcome == ResumeOutcome.ENDED }
+            assertNull(tips.finishedFirstTrip.value)
+            assertTrue("nothing recorded as seen", flags.flags.isEmpty())
+            assertEquals("another driver's trip is ended on this phone", 0, f.apiCalls.get())
+        }
+    }
+
     @Test fun showsTheTripAsTheDriverKnowsIt() = runTest(dispatcher) {
         val geometry = TripFixtures.t1.copy(routeShortName = "7", routeColor = "FDB71A", routeTextColor = "000000", headsign = "North")
         withResumeShiftViewModel(geometry = geometry) { f ->
