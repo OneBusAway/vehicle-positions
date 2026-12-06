@@ -23,7 +23,7 @@ import Testing
         #expect(StopRows.rows(stops: stops, nextStopIndex: 2, unfolded: false)
             == [.folded(count: 1), .stop(st2, .passed), .vehicle, .stop(st3, .next)])
         #expect(StopRows.rows(stops: stops, nextStopIndex: 2, unfolded: true)
-            == [.stop(st1, .passed), .stop(st2, .passed), .vehicle, .stop(st3, .next)])
+            == [.folded(count: 1), .stop(st1, .passed), .stop(st2, .passed), .vehicle, .stop(st3, .next)])
     }
 
     @Test func withNoFixTheWholeRunShowsFromItsFirstStopAndNoVehicle() {
@@ -58,8 +58,9 @@ import Testing
             .folded(count: 5), .stop(long[5], .passed), .vehicle, .stop(long[6], .next), .stop(long[7], .last),
         ])
 
+        // Opened, the row stays on top, so the stops can be folded again.
         let unfolded = StopRows.rows(stops: long, nextStopIndex: 6, unfolded: true)
-        #expect(unfolded == long[0..<5].map { .stop($0, .passed) } + [
+        #expect(unfolded == [.folded(count: 5)] + long[0..<5].map { .stop($0, .passed) } + [
             .stop(long[5], .passed), .vehicle, .stop(long[6], .next), .stop(long[7], .last),
         ])
 

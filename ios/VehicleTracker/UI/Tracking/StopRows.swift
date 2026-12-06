@@ -11,7 +11,8 @@ enum StopRows {
 
     enum Row: Equatable, Identifiable {
         case stop(TripStop, Kind)
-        /// Stands in for the `count` passed stops above the last one passed.
+        /// Heads the `count` passed stops above the last one passed: in their
+        /// place while they are folded, above them while they show.
         case folded(count: Int)
         /// The vehicle itself, between the stop it last passed and the next.
         case vehicle
@@ -29,8 +30,9 @@ enum StopRows {
 
     /// Before the first fix `nextStopIndex` is nil and there is no vehicle to
     /// place: the whole run, from its first stop. After it: the folded row
-    /// (or, `unfolded`, the stops it stood for), the last passed stop, the
-    /// vehicle, the next stop, and the rest to the end of the line.
+    /// (and, `unfolded`, the stops it stands for under it, so they can be
+    /// folded again, as on Android), the last passed stop, the vehicle, the
+    /// next stop, and the rest to the end of the line.
     static func rows(stops: [TripStop], nextStopIndex: Int?, unfolded: Bool) -> [Row] {
         guard let next = nextStopIndex, stops.indices.contains(next) else {
             return stops.indices.map { .stop(stops[$0], $0 == 0 ? .next : upcoming($0, in: stops)) }
@@ -38,7 +40,8 @@ enum StopRows {
         var rows: [Row] = []
         let hidden = next - 1
         if hidden > 0 {
-            rows += unfolded ? stops[..<hidden].map { .stop($0, .passed) } : [.folded(count: hidden)]
+            rows.append(.folded(count: hidden))
+            if unfolded { rows += stops[..<hidden].map { .stop($0, .passed) } }
         }
         if next > 0 { rows.append(.stop(stops[next - 1], .passed)) }
         rows.append(.vehicle)
