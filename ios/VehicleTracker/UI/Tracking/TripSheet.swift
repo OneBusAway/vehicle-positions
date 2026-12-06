@@ -68,7 +68,7 @@ struct TripSheet: View {
         }
         .alert(TripStatusText.notEndedTitle, isPresented: $endNotConfirmed) {
             Button(TripStatusText.tryAgain) { end() }
-            Button(TripStatusText.endOnThisPhone, role: .destructive) { session.endLocally() }
+            Button(TripStatusText.endOnThisPhone, role: .destructive) { DriverTips.shared.endLocally(session) }
             Button(TripStatusText.keepGoing, role: .cancel) {}
         } message: {
             Text(TripStatusText.notEndedMessage)

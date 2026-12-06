@@ -597,7 +597,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
                     self?.dismissAlert { [weak self] in self?.endTrip() }
                 }, onEndOnThisPhone: { [weak self] in
                     self?.dismissAlert()
-                    self?.session.endLocally()
+                    guard let self else { return }
+                    DriverTips.shared.endLocally(self.session)
                 }, onKeepGoing: { [weak self] in
                     self?.dismissAlert()
                 })

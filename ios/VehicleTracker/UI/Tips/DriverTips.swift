@@ -96,6 +96,16 @@ final class DriverTips {
         tripEnded(sent: session.fixesSent, settings: session.settings)
     }
 
+    /// End on this phone, from Tracking, Resume or the car: ends the trip
+    /// without the server and tells the tips as `end` does. It is the end of
+    /// the driver's first trip all the same, so First trip done follows now,
+    /// with this trip's count, not after a later trip with that one's.
+    func endLocally(_ session: TripSession) {
+        session.endLocally()
+        guard session.phase == .idle else { return }
+        tripEnded(sent: session.fixesSent, settings: session.settings)
+    }
+
     /// The server confirmed the end of a trip. Tracking's tip is for the
     /// first trip only, so it closes for good whatever the count, even if it
     /// is still up; First trip done follows the first trip that sent a
