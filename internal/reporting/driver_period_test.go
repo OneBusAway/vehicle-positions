@@ -56,9 +56,12 @@ func TestNewDriverPeriods_AddsADriverUpOverTheDays(t *testing.T) {
 	assert.Equal(t, pct(0), asha.LatePercent)
 	assert.Equal(t, pct(8.3), asha.UnknownPercent, "1 of 12")
 	assert.Equal(t, []reporting.DriverRoutePeriod{
-		{RouteID: "R6", ShortName: "6", LongName: "Peak by timetable", TripsRun: 2, StopsOnTime: 5, StopsUnknown: 1, FirstStopsOnTime: 2, OnTimePercent: pct(100)},
-		{RouteID: "R1", ShortName: "1", LongName: "Straight", TripsRun: 2, StopsOnTime: 5, StopsEarly: 1, FirstStopsOnTime: 1, FirstStopsEarly: 1, OnTimePercent: pct(83.3)},
+		{RouteID: "R6", ShortName: "6", LongName: "Peak by timetable", TripsRun: 2, StopsOnTime: 5, StopsUnknown: 1, FirstStopsOnTime: 2, OnTimePercent: pct(100),
+			Comparison: reporting.DriverComparison{Status: reporting.DriverNoOthers}},
+		{RouteID: "R1", ShortName: "1", LongName: "Straight", TripsRun: 2, StopsOnTime: 5, StopsEarly: 1, FirstStopsOnTime: 1, FirstStopsEarly: 1, OnTimePercent: pct(83.3),
+			Comparison: reporting.DriverComparison{Status: reporting.DriverTooFewTrips, Trips: 2, Stops: 6, OthersStops: 3}},
 	}, asha.Routes, "in the newest day's order, named as the newest day named them")
+	assert.Equal(t, reporting.DriverComparison{Status: reporting.DriverTooFewTrips, Trips: 2, Stops: 6, OthersStops: 3}, asha.Comparison)
 	assert.Equal(t, []reporting.DriverDayPeriod{
 		{Date: "2026-09-01", TripsRun: 1, StopsOnTime: 3, OnTimePercent: pct(100)},
 		{Date: "2026-09-02", TripsRun: 3, StopsOnTime: 7, StopsEarly: 1, StopsUnknown: 1, OnTimePercent: pct(87.5)},
