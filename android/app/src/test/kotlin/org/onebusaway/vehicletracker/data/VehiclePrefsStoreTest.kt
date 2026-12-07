@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.data
 
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,10 +11,12 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /**
  * Exercises [DataStoreVehiclePrefsStore] against a real file-backed DataStore. That is why the
@@ -101,5 +104,20 @@ class VehiclePrefsStoreTest {
         val second = newStore(file)
         assertEquals(setOf("bus-1"), second.favorites.first())
         assertEquals(listOf("van-2"), second.recents.first())
+    }
+
+    @Test fun `an IO failure when reading vehicle preferences falls back to empty instead of throwing`() = runTest {
+        val store = DataStoreVehiclePrefsStore(FailingDataStore(IOException("disk error")))
+
+        assertEquals(emptySet<String>(), store.favorites.first())
+        assertEquals(emptyList<String>(), store.recents.first())
+    }
+
+    @Test fun `non-IO and corruption failures are not swallowed when reading vehicle preferences`() = runTest {
+        val broken = DataStoreVehiclePrefsStore(FailingDataStore(IllegalStateException("bug")))
+        assertTrue(runCatching { broken.favorites.first() }.exceptionOrNull() is IllegalStateException)
+
+        val corrupt = DataStoreVehiclePrefsStore(FailingDataStore(CorruptionException("bad pb")))
+        assertTrue(runCatching { corrupt.favorites.first() }.exceptionOrNull() is CorruptionException)
     }
 }

@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.data
 
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -18,10 +19,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.time.ZoneId
 
 /**
@@ -440,5 +443,22 @@ class TripStateStoreTest {
 
         store.saveActiveTrip(ActiveTrip(8L, "trip-1000", "bus-2", "5", "20260804", 300L, driverId = "2", serverUrl = "https://b.example.org/"))
         assertEquals("the same id from another driver on another server is another trip", 0, store.sentCount(8L))
+    }
+
+    @Test fun `an IO failure when reading trip state falls back to empty instead of throwing`() = runTest {
+        val store = DataStoreTripStateStore(FailingDataStore(IOException("disk error")), nairobi)
+
+        assertNull(store.activeTrip.first())
+        assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
+        assertEquals(emptyList<String>(), store.recentRoutes.first())
+        assertEquals(0, store.sentCount(7L))
+    }
+
+    @Test fun `non-IO and corruption failures are not swallowed when reading trip state`() = runTest {
+        val broken = DataStoreTripStateStore(FailingDataStore(IllegalStateException("bug")), nairobi)
+        assertTrue(runCatching { broken.activeTrip.first() }.exceptionOrNull() is IllegalStateException)
+
+        val corrupt = DataStoreTripStateStore(FailingDataStore(CorruptionException("bad pb")), nairobi)
+        assertTrue(runCatching { corrupt.activeTrip.first() }.exceptionOrNull() is CorruptionException)
     }
 }

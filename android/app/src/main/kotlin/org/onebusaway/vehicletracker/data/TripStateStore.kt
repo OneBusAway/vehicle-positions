@@ -161,8 +161,9 @@ class DataStoreTripStateStore(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val endsSerializer = ListSerializer(UnconfirmedEnd.serializer())
+    private val safeData: Flow<Preferences> = dataStore.data.orEmptyOnIoFailure(TAG, "the trip state")
 
-    override val activeTrip: Flow<ActiveTrip?> = dataStore.data.map { prefs ->
+    override val activeTrip: Flow<ActiveTrip?> = safeData.map { prefs ->
         val tripDbId = prefs[Keys.TRIP_DB_ID]
         val vehicleId = prefs[Keys.TRIP_VEHICLE_ID]
         val routeId = prefs[Keys.TRIP_ROUTE_ID]
@@ -188,9 +189,9 @@ class DataStoreTripStateStore(
         }
     }
 
-    override val unconfirmedEnds: Flow<List<UnconfirmedEnd>> = dataStore.data.map { it.unconfirmedEnds() }
+    override val unconfirmedEnds: Flow<List<UnconfirmedEnd>> = safeData.map { it.unconfirmedEnds() }
 
-    override val recentRoutes: Flow<List<String>> = dataStore.data.map { prefs ->
+    override val recentRoutes: Flow<List<String>> = safeData.map { prefs ->
         prefs[Keys.RECENT_ROUTES]?.split("|")?.filter { it.isNotEmpty() } ?: emptyList()
     }
 
@@ -236,7 +237,7 @@ class DataStoreTripStateStore(
     }
 
     override suspend fun sentCount(tripDbId: Long): Int {
-        val prefs = dataStore.data.first()
+        val prefs = safeData.first()
         return prefs[Keys.TRIP_SENT_COUNT]?.takeIf { prefs[Keys.TRIP_DB_ID] == tripDbId } ?: 0
     }
 
