@@ -56,6 +56,13 @@ SELECT id, name, email, role, active, created_at, updated_at, last_seen_at
 FROM users
 WHERE id = $1;
 
+-- name: ListUserNames :many
+-- The driver report keeps its drivers by id and names them from here, so a
+-- renamed driver has their new name on every day.
+SELECT id, name
+FROM users
+WHERE id = ANY(sqlc.arg(ids)::BIGINT[]);
+
 -- name: GetUserByEmail :one
 -- Matches the email in any case, for sign-in and for the CSV import:
 -- users_email_lower_key holds lower(email) unique and serves the lookup.

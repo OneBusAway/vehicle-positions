@@ -119,3 +119,31 @@ func TestStore_ServiceDaysSkipsARowThatDoesNotDecode(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []time.Time{day(3), day(4), day(5)}, dates(got), "worked out again, it is replaced")
 }
+
+// TestStore_ListUserNames: the names come back by id, as the accounts have
+// them now, and an id with no account is left out.
+func TestStore_ListUserNames(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	emails := []string{"names-asha@example.com", "names-brian@example.com"}
+	storetest.CleanupTestUsers(t, store, emails...)
+	t.Cleanup(func() { storetest.CleanupTestUsers(t, store, emails...) })
+	asha, err := store.CreateUser(ctx, "Asha", emails[0], "securepass", "driver")
+	require.NoError(t, err)
+	brian, err := store.CreateUser(ctx, "Brian", emails[1], "securepass", "driver")
+	require.NoError(t, err)
+
+	names, err := store.ListUserNames(ctx, []int64{asha.ID, brian.ID, -1})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]string{asha.ID: "Asha", brian.ID: "Brian"}, names)
+
+	_, err = store.Pool().Exec(ctx, `UPDATE users SET name = 'Asha Mwangi' WHERE id = $1`, asha.ID)
+	require.NoError(t, err)
+	names, err = store.ListUserNames(ctx, []int64{asha.ID})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]string{asha.ID: "Asha Mwangi"}, names, "renamed, the new name")
+
+	names, err = store.ListUserNames(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}

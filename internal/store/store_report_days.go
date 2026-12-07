@@ -62,6 +62,20 @@ func (s *Store) SaveServiceDay(ctx context.Context, day reporting.StoredServiceD
 	return nil
 }
 
+// ListUserNames returns the name of each of userIDs that has an account, by
+// id.
+func (s *Store) ListUserNames(ctx context.Context, userIDs []int64) (map[int64]string, error) {
+	rows, err := s.queries.ListUserNames(ctx, userIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list user names: %w", err)
+	}
+	names := make(map[int64]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.Name
+	}
+	return names, nil
+}
+
 // PruneServiceDays deletes the days whose service date is before cutoff's.
 func (s *Store) PruneServiceDays(ctx context.Context, cutoff time.Time) (int64, error) {
 	y, m, d := cutoff.UTC().Date()

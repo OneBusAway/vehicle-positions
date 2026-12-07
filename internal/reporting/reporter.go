@@ -54,6 +54,9 @@ type ServiceReportStore interface {
 	ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error)
 	ListServiceDays(ctx context.Context, first, last time.Time) ([]StoredServiceDay, error)
 	SaveServiceDay(ctx context.Context, day StoredServiceDay) error
+	// ListUserNames returns the name of each of userIDs that has an
+	// account, by id. The kept days name their drivers by id alone.
+	ListUserNames(ctx context.Context, userIDs []int64) (map[int64]string, error)
 }
 
 // ServiceReporter works out service reports on request and keeps those of
