@@ -54,6 +54,7 @@ type FeedHealthHour struct {
 	FeedInvalid         int64
 	FeedServerError     int64
 	Vehicles            int32
+	ReportsIgnored      int64
 }
 
 type GtfsFeedCache struct {

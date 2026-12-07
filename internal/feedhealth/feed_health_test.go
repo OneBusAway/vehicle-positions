@@ -1,6 +1,7 @@
 package feedhealth
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -217,15 +218,15 @@ func TestNewHealthPeriod_MapsEveryOutcome(t *testing.T) {
 	}
 
 	p := NewHealthPeriod(c)
-	assert.Equal(t, ReportOutcomes{Accepted: 10, Invalid: 11, Unauthorized: 12, RateLimited: 13, ServerError: 14}, p.Reports)
+	assert.Equal(t, ReportOutcomes{Accepted: 10, Invalid: 11, Unauthorized: 12, RateLimited: 13, ServerError: 14, Ignored: 15}, p.Reports)
 	// A 429 on the feed is a fetch not served, counted with bad requests.
 	assert.Equal(t, FeedOutcomes{Served: 20, Invalid: 21 + 23, Refused: 22, ServerError: 24}, p.Feed)
 }
 
 func TestOutcomeTotals(t *testing.T) {
-	r := ReportOutcomes{Accepted: 1, Invalid: 2, Unauthorized: 4, RateLimited: 8, ServerError: 16}
-	assert.Equal(t, uint64(30), r.Rejected())
-	assert.Equal(t, uint64(31), r.Total())
+	r := ReportOutcomes{Accepted: 1, Invalid: 2, Unauthorized: 4, RateLimited: 8, ServerError: 16, Ignored: 32}
+	assert.Equal(t, uint64(30), r.Rejected(), "an ignored report was not turned away")
+	assert.Equal(t, uint64(63), r.Total())
 
 	f := FeedOutcomes{Served: 1, Refused: 2, Invalid: 4, ServerError: 8}
 	assert.Equal(t, uint64(15), f.Total())
@@ -378,7 +379,7 @@ func TestHandleFeedHealth(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 
 	assert.Equal(t, "2026-11-14T09:15:30Z", body.Since)
-	wantReports := map[string]uint64{"accepted": 1, "invalid": 0, "unauthorized": 0, "rate_limited": 0, "server_error": 0}
+	wantReports := map[string]uint64{"accepted": 1, "ignored": 0, "invalid": 0, "unauthorized": 0, "rate_limited": 0, "server_error": 0}
 	wantFeed := map[string]uint64{"served": 0, "refused": 1, "invalid": 0, "server_error": 0}
 	assert.Equal(t, wantReports, body.LastHour.Reports)
 	assert.Equal(t, wantFeed, body.LastHour.Feed)
@@ -449,6 +450,47 @@ func TestFeedHealth_OnlyAcceptedLiveReportsCountAVehicle(t *testing.T) {
 
 	assert.Equal(t, make([]int, healthWindowMinutes), vehiclesByMinute(h))
 	assert.Equal(t, uint64(1), h.Snapshot().LastHour.Reports.Accepted)
+}
+
+// The live route answers 200, not 201, for a report whose fix it ignored. That
+// is not an accepted report and not a vehicle reporting: the feed has no
+// position from it, and Alerts shows the vehicle as gone quiet.
+func TestFeedHealth_AnIgnoredLiveReportIsNotAccepted(t *testing.T) {
+	clock := newHealthTestClock(healthTestStart)
+	store := newFakeHourStore()
+	h := newStoredFeedHealth(t, clock, store)
+
+	sendReport(t, h, liveReportPath, "bus-1", http.StatusOK)
+	sendReport(t, h, liveReportPath, "bus-1", http.StatusOK)
+
+	snap := h.Snapshot()
+	assert.Equal(t, ReportOutcomes{Ignored: 2}, snap.LastHour.Reports)
+	assert.Equal(t, ReportOutcomes{Ignored: 2}, snap.Total.Reports)
+	assert.Equal(t, make([]int, healthWindowMinutes), vehiclesByMinute(h), "an ignored report does not count its vehicle")
+
+	sendReport(t, h, liveReportPath, "bus-1", http.StatusCreated)
+	assert.Equal(t, ReportOutcomes{Accepted: 1, Ignored: 2}, h.Snapshot().LastHour.Reports)
+	assert.Equal(t, 1, vehiclesByMinute(h)[healthWindowMinutes-1], "the report the server took does")
+
+	// The hour keeps the count when it closes.
+	clock.advance(time.Hour)
+	h.record(HealthFeed, http.StatusOK)
+	h.saveClosedHours(context.Background())
+	assert.Equal(t, []HealthHour{{Hour: healthTestHour, Reports: ReportOutcomes{Accepted: 1, Ignored: 2}, Vehicles: 1}}, store.saved())
+}
+
+// Only the live route ignores a report. A 200 from the history upload, or
+// from the feed, is the success it always was.
+func TestFeedHealth_A200ElsewhereIsStillASuccess(t *testing.T) {
+	h := NewFeedHealth(newHealthTestClock(healthTestStart).now)
+
+	sendReport(t, h, "/api/v1/locations/history", "bus-1", http.StatusOK)
+	h.Count(HealthFeed)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).
+		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, liveReportPath, nil))
+
+	snap := h.Snapshot()
+	assert.Equal(t, ReportOutcomes{Accepted: 1}, snap.LastHour.Reports)
+	assert.Equal(t, FeedOutcomes{Served: 1}, snap.LastHour.Feed)
 }
 
 func TestFeedHealth_VehiclesLeaveTheHourAfterSixtyMinutes(t *testing.T) {

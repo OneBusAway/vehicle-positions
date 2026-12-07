@@ -77,7 +77,7 @@ func TestHandlePostLocationHistory_StoresOldFixes(t *testing.T) {
 	w := postHistory(t, store, LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{historyPoint(time.Hour), historyPoint(59 * time.Minute)}})
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"saved":2,"invalid":0}`, w.Body.String())
+	assert.JSONEq(t, `{"saved":2,"invalid":0,"ignored":0}`, w.Body.String())
 	assert.Equal(t, int64(42), store.userID)
 	assert.Equal(t, "bus-1", store.vehicleID)
 	require.Len(t, store.saved, 2)
@@ -124,15 +124,40 @@ func TestHandlePostLocationHistory_SkipsInvalidPoints(t *testing.T) {
 	w := postHistory(t, store, LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{tooOld, historyPoint(time.Hour), noFix}})
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"saved":1,"invalid":2}`, w.Body.String())
+	assert.JSONEq(t, `{"saved":1,"invalid":2,"ignored":0}`, w.Body.String())
 	require.Len(t, store.saved, 1)
 	assert.Equal(t, historyPoint(time.Hour).Timestamp, store.saved[0].Timestamp)
 
 	store = &fakeHistorySaver{}
 	w = postHistory(t, store, LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{tooOld}})
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"saved":0,"invalid":1}`, w.Body.String())
+	assert.JSONEq(t, `{"saved":0,"invalid":1,"ignored":0}`, w.Body.String())
 	assert.Nil(t, store.saved, "nothing to store")
+}
+
+// TestHandlePostLocationHistory_SkipsCoarsePoints: a fix coarser than
+// model.MaxAccuracy is counted apart from the invalid ones and left out, as the
+// realtime endpoint leaves it out.
+func TestHandlePostLocationHistory_SkipsCoarsePoints(t *testing.T) {
+	store := &fakeHistorySaver{}
+	coarse := historyPoint(2 * time.Minute)
+	coarse.Accuracy = float64ptr(600)
+	atTheLimit := historyPoint(time.Minute)
+	atTheLimit.Accuracy = float64ptr(model.MaxAccuracy)
+	tooOld := historyPoint(25 * time.Hour)
+	tooOld.Accuracy = float64ptr(600)
+	w := postHistory(t, store, LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{coarse, atTheLimit, historyPoint(time.Hour), tooOld}})
+
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"saved":2,"invalid":1,"ignored":1}`, w.Body.String())
+	require.Len(t, store.saved, 2)
+	assert.Equal(t, atTheLimit.Timestamp, store.saved[0].Timestamp)
+
+	store = &fakeHistorySaver{}
+	w = postHistory(t, store, LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{coarse}})
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"saved":0,"invalid":0,"ignored":1}`, w.Body.String())
+	assert.Nil(t, store.saved, "nothing to store, and the phone may delete the batch")
 }
 
 // TestHandlePostLocationHistory_NullReadings: a phone sends null for a reading
@@ -147,7 +172,7 @@ func TestHandlePostLocationHistory_NullReadings(t *testing.T) {
 	w := postHistory(t, store, body)
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"saved":2,"invalid":0}`, w.Body.String())
+	assert.JSONEq(t, `{"saved":2,"invalid":0,"ignored":0}`, w.Body.String())
 	require.Len(t, store.saved, 2)
 	assert.Nil(t, store.saved[0].Bearing)
 	assert.Nil(t, store.saved[0].Speed)

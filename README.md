@@ -437,10 +437,16 @@ and performs strict request validation before writing data:
 - Reports are rate limited to one per five seconds per driver.
 - The driver must be assigned to `vehicle_id`, the vehicle must be active, and
   the driver must have an active trip on it.
+- A fix whose `accuracy` is over 100 metres is ignored: a phone that has lost
+  its satellites reports a cell tower's position, hundreds of metres out. The
+  vehicle stays where its last good fix put it, and leaves the feed once that
+  is older than the staleness threshold. A report without `accuracy` is taken.
 
 Response codes:
 
 - `201 Created` — location accepted and persisted.
+- `200 OK` — the report was valid but its fix was too coarse, and was ignored:
+  neither persisted nor published. The body is `{"status":"ignored"}`.
 - `400 Bad Request` — invalid JSON or payload validation failure.
 - `401 Unauthorized` — missing, malformed, or expired bearer token.
 - `403 Forbidden` — valid token whose role cannot use the driver API (a rider or viewer token),

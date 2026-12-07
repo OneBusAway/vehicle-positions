@@ -18,6 +18,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds/feedstest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -1118,4 +1119,84 @@ func TestHandlePostLocation_TypeMismatchSanitized(t *testing.T) {
 	assert.Contains(t, resp["error"], "invalid JSON:")
 	assert.NotContains(t, resp["error"], "Go struct field")
 	assert.NotContains(t, resp["error"], "LocationReport")
+}
+
+// TestHandlePostLocation_CoarseFixIgnored: a fix coarser than
+// model.MaxAccuracy is answered and dropped, neither stored nor published.
+func TestHandlePostLocation_CoarseFixIgnored(t *testing.T) {
+	tests := []struct {
+		name     string
+		accuracy *float64
+		kept     bool
+	}{
+		{"no accuracy given", nil, true},
+		{"a satellite fix", float64ptr(8), true},
+		{"at the limit", float64ptr(model.MaxAccuracy), true},
+		{"just past the limit", float64ptr(model.MaxAccuracy + 0.5), false},
+		{"a cell tower's", float64ptr(600), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker := tracking.NewTracker(5 * time.Minute)
+			mStore := &apitest.MockStore{}
+			handler := HandlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
+
+			loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Accuracy: tc.accuracy, Timestamp: time.Now().Unix()}
+			w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
+
+			var resp map[string]string
+			require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+			if tc.kept {
+				assert.Equal(t, http.StatusCreated, w.Code)
+				assert.Equal(t, "ok", resp["status"])
+				assert.Equal(t, 1, mStore.SaveCount)
+				assert.Len(t, tracker.ActiveVehicles(), 1)
+				return
+			}
+			assert.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, "ignored", resp["status"])
+			assert.Zero(t, mStore.SaveCount, "a coarse fix must not be stored")
+			assert.Empty(t, tracker.ActiveVehicles(), "a coarse fix must not reach the feed")
+		})
+	}
+}
+
+// TestHandlePostLocation_CoarseFixLeavesTheVehicleWhereItWas: the feed keeps
+// the last good fix, position and time, when a coarse one follows it.
+func TestHandlePostLocation_CoarseFixLeavesTheVehicleWhereItWas(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	mStore := &apitest.MockStore{}
+	handler := HandlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
+	claims := jwt.MapClaims{"sub": "driver-1"}
+
+	good := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Accuracy: float64ptr(8), Timestamp: time.Now().Unix() - 10}
+	require.Equal(t, http.StatusCreated, postLocationWithClaims(handler, good, claims).Code)
+	coarse := model.LocationReport{VehicleID: "bus-1", Latitude: 1.004, Longitude: 2.004, Accuracy: float64ptr(600), Timestamp: time.Now().Unix()}
+	require.Equal(t, http.StatusOK, postLocationWithClaims(handler, coarse, claims).Code)
+
+	assert.Equal(t, 1, mStore.SaveCount)
+	feed := servedFeed(t, tracker)
+	require.Len(t, feed.Entity, 1)
+	vehicle := feed.Entity[0].GetVehicle()
+	assert.InDelta(t, 1, vehicle.GetPosition().GetLatitude(), 1e-6)
+	assert.InDelta(t, 2, vehicle.GetPosition().GetLongitude(), 1e-6)
+	assert.Equal(t, uint64(good.Timestamp), vehicle.GetTimestamp())
+}
+
+// TestHandlePostLocation_CoarseFixStillHearsTheTripEnded: the phone learns its
+// trip is over from the reply to a report, whatever the fix in it.
+func TestHandlePostLocation_CoarseFixStillHearsTheTripEnded(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	mStore := &apitest.MockStore{AuthErr: store.ErrNoActiveTrip}
+	handler := HandlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
+
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Accuracy: float64ptr(600), Timestamp: time.Now().Unix()}
+	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "42"})
+
+	assert.Equal(t, http.StatusConflict, w.Code)
+}
+
+// TestMaxAccuracy_IsTheRiderEngines: one limit for a fix from either app.
+func TestMaxAccuracy_IsTheRiderEngines(t *testing.T) {
+	assert.Equal(t, rider.DefaultThresholds().MaxAccuracy, model.MaxAccuracy)
 }

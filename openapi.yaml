@@ -218,6 +218,11 @@ paths:
         The driver must be assigned to `vehicle_id`, the vehicle must exist
         and be active, and the driver must have an active trip on it. A report
         never creates a vehicle.
+
+        A fix whose `accuracy` is over 100 metres is ignored, as the rider API
+        ignores one: it is answered with `200` and `{"status":"ignored"}`, and
+        is neither stored nor published. The vehicle stays where its last good
+        fix put it. A report without `accuracy` is taken.
       requestBody:
         required: true
         content:
@@ -225,8 +230,17 @@ paths:
             schema:
               $ref: '#/components/schemas/LocationReport'
       responses:
+        '200':
+          description: |
+            The report was valid, but its fix was coarser than 100 metres and
+            was ignored. `status` is `ignored`. The client has nothing to send
+            again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
         '201':
-          description: Location accepted and persisted.
+          description: Location accepted and persisted. `status` is `ok`.
           content:
             application/json:
               schema:
@@ -284,13 +298,16 @@ paths:
         playback and location history, never in the GTFS-RT feed. A fix may be
         up to 24 hours old; every other field is validated as in
         `POST /api/v1/locations`. A fix that fails validation is skipped and
-        counted in `invalid` rather than refusing the batch. A fix already
-        stored (the same vehicle, driver and timestamp), as when an upload is
-        retried after its reply was lost, is not stored again and is counted in
-        neither. The driver must be assigned to `vehicle_id`, or have been
-        running a trip on it when the fix was taken, give or take 5 minutes. A
-        fix that neither allows is skipped and counted in neither, and a batch of
-        such fixes alone is refused with `403`. Uploads are rate-limited per
+        counted in `invalid` rather than refusing the batch, and a fix whose
+        `accuracy` is over 100 metres is skipped and counted in `ignored`. A
+        fix already stored (the same vehicle, driver and timestamp), as when an
+        upload is retried after its reply was lost, is not stored again and is
+        counted in none of them. The driver must be assigned to `vehicle_id`,
+        or have been running a trip on it when the fix was taken, give or take
+        5 minutes. A fix that neither allows is skipped and counted in none of
+        them, and a batch of such fixes alone is refused with `403`. That check
+        is made on the fixes left to store: a batch with none left, every fix
+        invalid or ignored, is answered `201` without it. Uploads are rate-limited per
         driver (a burst of 3, then one per 5 seconds). Request bodies are capped
         at 1 MiB.
       requestBody:
@@ -306,7 +323,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [saved, invalid]
+                required: [saved, invalid, ignored]
                 properties:
                   saved:
                     type: integer
@@ -314,6 +331,9 @@ paths:
                   invalid:
                     type: integer
                     description: Fixes that failed validation and were skipped.
+                  ignored:
+                    type: integer
+                    description: Fixes coarser than 100 metres, which were skipped.
         '400':
           description: Invalid JSON, an empty or oversized batch, or an invalid `vehicle_id`.
           content:
@@ -1960,7 +1980,9 @@ paths:
         through a restart; `LOCATION_RETENTION_PERIOD` deletes the hours older
         than it. Requires the `admin` or `viewer` role.
 
-        A report is `accepted` (2xx), `invalid` (400, 409 for a report that
+        A report is `accepted` (2xx), `ignored` (the `200` of a live report
+        whose fix was coarser than 100 metres, which is not an accepted one and
+        does not count its vehicle), `invalid` (400, 409 for a report that
         does not match the driver's running trip, 415 and any other 4xx),
         `unauthorized` (401 or 403), `rate_limited` (429) or a `server_error`
         (5xx). A feed fetch is `served` (2xx), `refused` (401: a missing,
@@ -2883,7 +2905,7 @@ components:
           description: |
             GPS horizontal accuracy in metres. May be null or omitted if
             unknown. Unlike `bearing` and `speed`, this field is not
-            validated — any value the JSON decoder accepts is stored.
+            validated, but a fix with an accuracy over 100 metres is ignored.
         timestamp:
           type: integer
           format: int64
@@ -4589,12 +4611,20 @@ components:
 
     ReportOutcomes:
       type: object
-      required: [accepted, invalid, unauthorized, rate_limited, server_error]
+      required: [accepted, ignored, invalid, unauthorized, rate_limited, server_error]
       properties:
         accepted:
           type: integer
           format: int64
           minimum: 0
+          description: 2xx, but for an ignored live report.
+        ignored:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Live reports answered `200` and dropped, their fix coarser than
+            100 metres. Neither accepted nor rejected.
         invalid:
           type: integer
           format: int64

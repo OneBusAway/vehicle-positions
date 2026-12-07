@@ -71,11 +71,12 @@ func TestHealthPage_ServedPageAgreesWithTheAPI(t *testing.T) {
 
 	p := api.LastHour
 	want := []string{
-		admintest.HealthCountText(p.Reports.Accepted), admintest.HealthCountText(p.Reports.Invalid), admintest.HealthCountText(p.Reports.Unauthorized),
+		admintest.HealthCountText(p.Reports.Accepted), admintest.HealthCountText(p.Reports.Ignored),
+		admintest.HealthCountText(p.Reports.Invalid), admintest.HealthCountText(p.Reports.Unauthorized),
 		admintest.HealthCountText(p.Reports.RateLimited), admintest.HealthCountText(p.Reports.ServerError),
 		admintest.HealthCountText(p.Feed.Served), admintest.HealthCountText(p.Feed.Refused), admintest.HealthCountText(p.Feed.Invalid), admintest.HealthCountText(p.Feed.ServerError),
 	}
-	require.Equal(t, []string{"7", "1", "0", "0", "1", "0", "1", "0", "0"}, want)
+	require.Equal(t, []string{"7", "0", "1", "0", "0", "1", "0", "1", "0", "0"}, want)
 	assert.Equal(t, want, admintest.HealthColumn(admintest.HealthTableRows(t, page, "health-summary"), 0))
 	assert.Contains(t, page, "22.2% of reports, mostly invalid")
 	assert.Contains(t, page, `<h1 class="topbar-title">Feed health</h1>`)

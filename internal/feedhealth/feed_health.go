@@ -44,6 +44,9 @@ const (
 	outcomeDenied
 	outcomeRateLimited
 	outcomeServerError
+	// outcomeIgnored is a live report the server answered and dropped, its
+	// fix too coarse to use (api.HandlePostLocation). Only a report has it.
+	outcomeIgnored
 	numHealthOutcomes
 )
 
@@ -64,6 +67,16 @@ func classifyStatus(status int) healthOutcome {
 	default:
 		return outcomeOK
 	}
+}
+
+// reportOutcome is classifyStatus for a report, with the one answer a status
+// class does not tell apart: the live route answers 201 for a report it took
+// and 200 for one it ignored, and only the first is an accepted report.
+func reportOutcome(live bool, status int) healthOutcome {
+	if live && status == http.StatusOK {
+		return outcomeIgnored
+	}
+	return classifyStatus(status)
 }
 
 // HealthCounts is how many responses each endpoint gave, by outcome.
@@ -132,8 +145,11 @@ func unixMinute(t time.Time) int64 { return t.Unix() / 60 }
 
 // record counts a response to endpoint with status, in its minute and hour.
 func (h *FeedHealth) record(endpoint HealthEndpoint, status int) {
-	outcome := classifyStatus(status)
+	h.recordOutcome(endpoint, classifyStatus(status))
+}
 
+// recordOutcome counts one response to endpoint, in its minute and hour.
+func (h *FeedHealth) recordOutcome(endpoint HealthEndpoint, outcome healthOutcome) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// The minute is read under the lock, as in recordVehicle, so two answers
@@ -179,8 +195,10 @@ func (h *FeedHealth) bucket(minute int64) *healthBucket {
 //
 // A live report names its vehicle in the body, so count keeps a copy of what
 // the handler reads and, when the handler accepts the report, counts the
-// vehicle_id in it. The auth middleware refuses a request before anything
-// reads its body, so a refused one costs no copy.
+// vehicle_id in it. A report the handler ignored is not an accepted one and
+// does not count its vehicle: the feed has no position from it. The auth
+// middleware refuses a request before anything reads its body, so a refused
+// one costs no copy.
 func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -194,8 +212,12 @@ func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Hand
 				}{io.TeeReader(r.Body, &body), r.Body}
 			}
 			next.ServeHTTP(rec, r)
-			h.record(endpoint, rec.Status)
-			if live && classifyStatus(rec.Status) == outcomeOK {
+			outcome := classifyStatus(rec.Status)
+			if endpoint == HealthReports {
+				outcome = reportOutcome(live, rec.Status)
+			}
+			h.recordOutcome(endpoint, outcome)
+			if live && outcome == outcomeOK {
 				var report struct {
 					VehicleID string `json:"vehicle_id"`
 				}
@@ -209,7 +231,11 @@ func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Hand
 
 // ReportOutcomes is what became of the position reports driver phones sent.
 type ReportOutcomes struct {
-	Accepted     uint64 `json:"accepted"`
+	Accepted uint64 `json:"accepted"`
+	// Ignored is the live reports the server answered and dropped, their fix
+	// too coarse to use. The phone was not refused, and the server took no
+	// position: they are neither accepted nor rejected.
+	Ignored      uint64 `json:"ignored"`
 	Invalid      uint64 `json:"invalid"`
 	Unauthorized uint64 `json:"unauthorized"`
 	RateLimited  uint64 `json:"rate_limited"`
@@ -217,7 +243,7 @@ type ReportOutcomes struct {
 }
 
 // Total is every report sent, accepted or not.
-func (r ReportOutcomes) Total() uint64 { return r.Accepted + r.Rejected() }
+func (r ReportOutcomes) Total() uint64 { return r.Accepted + r.Ignored + r.Rejected() }
 
 // Rejected is every report the server did not accept, for whatever reason.
 func (r ReportOutcomes) Rejected() uint64 {
@@ -247,6 +273,7 @@ func NewHealthPeriod(c HealthCounts) HealthPeriod {
 	return HealthPeriod{
 		Reports: ReportOutcomes{
 			Accepted:     r[outcomeOK],
+			Ignored:      r[outcomeIgnored],
 			Invalid:      r[outcomeInvalid],
 			Unauthorized: r[outcomeDenied],
 			RateLimited:  r[outcomeRateLimited],

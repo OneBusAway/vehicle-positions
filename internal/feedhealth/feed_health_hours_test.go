@@ -568,7 +568,7 @@ func TestHandleFeedHealth_Hours(t *testing.T) {
 	require.Len(t, body.Hours, healthDayHours)
 	assert.Nil(t, body.HoursError)
 	assert.Equal(t, "2026-11-13T10:00:00Z", body.Hours[0].Hour)
-	assert.Equal(t, map[string]uint64{"accepted": 0, "invalid": 0, "unauthorized": 0, "rate_limited": 0, "server_error": 0}, body.Hours[0].Reports, "an hour with no row is listed with zeros")
+	assert.Equal(t, map[string]uint64{"accepted": 0, "ignored": 0, "invalid": 0, "unauthorized": 0, "rate_limited": 0, "server_error": 0}, body.Hours[0].Reports, "an hour with no row is listed with zeros")
 	assert.Equal(t, map[string]uint64{"served": 0, "refused": 0, "invalid": 0, "server_error": 0}, body.Hours[0].Feed)
 	assert.Equal(t, "2026-11-14T07:00:00Z", body.Hours[21].Hour)
 	assert.Equal(t, uint64(12), body.Hours[21].Reports["accepted"])

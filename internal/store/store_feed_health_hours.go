@@ -26,6 +26,7 @@ func (s *Store) ListFeedHealthHours(ctx context.Context, first, last time.Time) 
 			Hour: row.Hour.Time.UTC(),
 			Reports: feedhealth.ReportOutcomes{
 				Accepted:     uint64(row.ReportsAccepted),
+				Ignored:      uint64(row.ReportsIgnored),
 				Invalid:      uint64(row.ReportsInvalid),
 				Unauthorized: uint64(row.ReportsUnauthorized),
 				RateLimited:  uint64(row.ReportsRateLimited),
@@ -48,6 +49,7 @@ func (s *Store) SaveFeedHealthHour(ctx context.Context, hour feedhealth.HealthHo
 	if err := s.queries.SaveFeedHealthHour(ctx, db.SaveFeedHealthHourParams{
 		Hour:                pgtype.Timestamptz{Time: hour.Hour, Valid: true},
 		ReportsAccepted:     int64(hour.Reports.Accepted),
+		ReportsIgnored:      int64(hour.Reports.Ignored),
 		ReportsInvalid:      int64(hour.Reports.Invalid),
 		ReportsUnauthorized: int64(hour.Reports.Unauthorized),
 		ReportsRateLimited:  int64(hour.Reports.RateLimited),
