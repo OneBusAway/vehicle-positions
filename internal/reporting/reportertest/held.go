@@ -97,6 +97,11 @@ func (s *HeldStore) ListServiceDays(context.Context, time.Time, time.Time) ([]re
 	return nil, nil
 }
 
+// ListUserNames has no names: the held store has no accounts.
+func (s *HeldStore) ListUserNames(context.Context, []int64) (map[int64]string, error) {
+	return map[int64]string{}, nil
+}
+
 // SaveServiceDay keeps nothing.
 func (s *HeldStore) SaveServiceDay(context.Context, reporting.StoredServiceDay) error {
 	return nil

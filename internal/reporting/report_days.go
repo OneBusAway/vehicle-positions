@@ -22,7 +22,8 @@ import (
 // the rest of the day.
 // 4: the gaps are also measured where a route's timetable runs every
 // FrequentSpacing or more often at a stop.
-const dayTotalsVersion = 4
+// 5: each driver's runs, by route and by the hour their trips leave in.
+const dayTotalsVersion = 5
 
 // DayTotals is one service day as the Analytics page adds it up over a
 // period: each route's counts by the hour its trips leave in, and when the
@@ -43,6 +44,45 @@ type DayTotals struct {
 	// GapRatios counts the gaps judged between vehicles by which tenth of
 	// their scheduled gap each was, listing only the tenths with any.
 	GapRatios []GapRatioCount `json:"gap_ratios"`
+	// Drivers is each driver who ran a scheduled trip on the day, by user
+	// id. A driver is kept by id alone: the name is read from the account
+	// when a page is built, so a renamed driver has one name everywhere.
+	Drivers []DriverDayTotals `json:"drivers"`
+}
+
+// DriverDayTotals is one driver's runs on the day, a route at a time in the
+// day's order of routes.
+type DriverDayTotals struct {
+	UserID int64                  `json:"user_id"`
+	Routes []DriverRouteDayTotals `json:"routes"`
+}
+
+// DriverRouteDayTotals is a driver's runs on one route, by hour.
+type DriverRouteDayTotals struct {
+	RouteID string             `json:"route_id"`
+	Hours   []DriverHourTotals `json:"hours"`
+}
+
+// DriverHourTotals is a driver's runs on a route in one hour of the service
+// day: the hour a timetabled trip is scheduled to leave in, the one the
+// route's HourTotals counts it in, so a driver is set beside the others who
+// ran the route's trips of that hour; and for a run of a trip in
+// frequencies.txt, which has no stop judged, the hour the driver started it.
+type DriverHourTotals struct {
+	Hour  int `json:"hour"`
+	Trips int `json:"trips"`
+	// Timetabled is the trips of Trips that are in the timetable. Only
+	// they are set beside the other drivers'.
+	Timetabled int `json:"timetabled"`
+	OnTime     int `json:"on_time"`
+	Early      int `json:"early"`
+	Late       int `json:"late"`
+	Unknown    int `json:"unknown"`
+	// The first-stop counts are the runs known to have left their first
+	// stop, by how they left it.
+	FirstOnTime int `json:"first_on_time"`
+	FirstEarly  int `json:"first_early"`
+	FirstLate   int `json:"first_late"`
 }
 
 // StoredServiceDay is one row of service_day_totals: a day's totals and the
@@ -139,6 +179,7 @@ func NewDayTotals(rep *ServiceReport, s ReportSettings) DayTotals {
 		Routes:    make([]RouteDayTotals, 0, len(rep.Routes)),
 		Arrivals:  make([]ArrivalMinute, 0),
 		GapRatios: make([]GapRatioCount, 0),
+		Drivers:   newDriverDayTotals(rep),
 	}
 	arrivals := make(map[int]*ArrivalMinute)
 	var ratios [GapRatioTop + 1]int

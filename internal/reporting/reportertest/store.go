@@ -49,6 +49,33 @@ type Store struct {
 	// ReadFails the read of the trips started from that instant on.
 	SaveFails map[string]error
 	ReadFails map[time.Time]error
+
+	// Names are the accounts' names by user id, which the trips' own names
+	// stand in for when it is nil; NamesErr fails the read of them.
+	Names    map[int64]string
+	NamesErr error
+}
+
+// ListUserNames returns the name of each of userIDs in Names, or with no
+// Names the name its trips carry.
+func (f *Store) ListUserNames(_ context.Context, userIDs []int64) (map[int64]string, error) {
+	if f.NamesErr != nil {
+		return nil, f.NamesErr
+	}
+	known := f.Names
+	if known == nil {
+		known = make(map[int64]string)
+		for _, tr := range f.Trips {
+			known[tr.UserID] = tr.DriverName
+		}
+	}
+	names := make(map[int64]string, len(userIDs))
+	for _, id := range userIDs {
+		if name, ok := known[id]; ok {
+			names[id] = name
+		}
+	}
+	return names, nil
 }
 
 // ListServiceDays returns the kept days from first to last, oldest first.

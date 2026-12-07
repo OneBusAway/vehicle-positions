@@ -2,6 +2,7 @@ package reporting
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -51,7 +52,10 @@ type DriverRouteReport struct {
 // driverCounts is what runs count for the driver who ran them.
 type driverCounts struct {
 	trips int
-	stops stopCounts
+	// timetabled is the trips that are in the timetable, whose stops are
+	// judged; the others are runs of trips in frequencies.txt.
+	timetabled int
+	stops      stopCounts
 	// first tallies the runs by how they left their first stop; a run not
 	// known to have left it is in none.
 	first stopCounts
@@ -59,13 +63,14 @@ type driverCounts struct {
 
 func (c *driverCounts) merge(o driverCounts) {
 	c.trips += o.trips
+	c.timetabled += o.timetabled
 	c.stops.merge(o.stops)
 	c.first.merge(o.first)
 }
 
 // runTally is what one run of a timetabled trip counts for its driver.
 func runTally(eval RunEvaluation, s ReportSettings) driverCounts {
-	tally := driverCounts{trips: 1, stops: eval.counts}
+	tally := driverCounts{trips: 1, timetabled: 1, stops: eval.counts}
 	if eval.departure != nil {
 		tally.first.add(s.Verdict(*eval.departure))
 	}
@@ -123,5 +128,57 @@ func newDriverReports(routes []RouteReport) []DriverReport {
 			cmp.Compare(a.UserID, b.UserID),
 		)
 	})
+	return drivers
+}
+
+// newDriverDayTotals adds the runs of rep up by driver, route and hour.
+func newDriverDayTotals(rep *ServiceReport) []DriverDayTotals {
+	type routeHours map[int]*driverCounts
+	byDriver := make(map[int64]map[string]routeHours)
+	for _, route := range rep.Routes {
+		for _, trip := range route.Trips {
+			for i, tally := range trip.tallies {
+				at := trip.ScheduledDeparture
+				if trip.Frequencies != nil {
+					at = trip.starts[i]
+				}
+				userID := trip.Runs[i].UserID
+				if byDriver[userID] == nil {
+					byDriver[userID] = make(map[string]routeHours)
+				}
+				if byDriver[userID][route.RouteID] == nil {
+					byDriver[userID][route.RouteID] = make(routeHours)
+				}
+				hours := byDriver[userID][route.RouteID]
+				hour := serviceHour(rep, at)
+				if hours[hour] == nil {
+					hours[hour] = &driverCounts{}
+				}
+				hours[hour].merge(tally)
+			}
+		}
+	}
+
+	drivers := make([]DriverDayTotals, 0, len(byDriver))
+	for _, userID := range slices.Sorted(maps.Keys(byDriver)) {
+		driver := DriverDayTotals{UserID: userID, Routes: make([]DriverRouteDayTotals, 0, len(byDriver[userID]))}
+		for _, route := range rep.Routes {
+			hours, ok := byDriver[userID][route.RouteID]
+			if !ok {
+				continue
+			}
+			totals := DriverRouteDayTotals{RouteID: route.RouteID, Hours: make([]DriverHourTotals, 0, len(hours))}
+			for _, hour := range slices.Sorted(maps.Keys(hours)) {
+				c := hours[hour]
+				totals.Hours = append(totals.Hours, DriverHourTotals{
+					Hour: hour, Trips: c.trips, Timetabled: c.timetabled,
+					OnTime: c.stops.onTime, Early: c.stops.early, Late: c.stops.late, Unknown: c.stops.unknown,
+					FirstOnTime: c.first.onTime, FirstEarly: c.first.early, FirstLate: c.first.late,
+				})
+			}
+			driver.Routes = append(driver.Routes, totals)
+		}
+		drivers = append(drivers, driver)
+	}
 	return drivers
 }

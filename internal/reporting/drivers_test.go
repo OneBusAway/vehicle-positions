@@ -152,3 +152,116 @@ func TestServiceReporter_DriverJSON(t *testing.T) {
 			"first_stops_on_time": 0, "first_stops_early": 0, "first_stops_late": 0}]
 	}`, string(encoded))
 }
+
+// TestNewDayTotals_Drivers: a day's totals keep each driver's runs by route
+// and by the hour their trips are scheduled to leave in, which is the hour
+// the route's own totals count the trip in, and by user id alone.
+func TestNewDayTotals_Drivers(t *testing.T) {
+	totals := reporting.NewDayTotals(driverDayReport(t), reportertest.Settings)
+
+	assert.Equal(t, 5, totals.Version)
+	assert.Equal(t, []reporting.DriverDayTotals{
+		{UserID: 1, Routes: []reporting.DriverRouteDayTotals{
+			{RouteID: "R1", Hours: []reporting.DriverHourTotals{
+				{Hour: 8, Trips: 1, Timetabled: 1, OnTime: 3, FirstOnTime: 1},
+				{Hour: 9, Trips: 1, Timetabled: 1, Early: 3, FirstEarly: 1},
+			}},
+			{RouteID: "R6", Hours: []reporting.DriverHourTotals{{Hour: 7, Trips: 1, Timetabled: 1, OnTime: 2, FirstOnTime: 1}}},
+			// 7F is in frequencies.txt: counted in the hour she started it,
+			// 08:19, with no stop judged, and not as a timetabled trip.
+			{RouteID: "R7", Hours: []reporting.DriverHourTotals{{Hour: 8, Trips: 1}}},
+		}},
+		{UserID: 2, Routes: []reporting.DriverRouteDayTotals{
+			{RouteID: "R1", Hours: []reporting.DriverHourTotals{
+				{Hour: 11, Trips: 1, Timetabled: 1, OnTime: 1, Late: 2, FirstLate: 1},
+				{Hour: 13, Trips: 1, Timetabled: 1, OnTime: 2, Unknown: 1, FirstOnTime: 1},
+			}},
+		}},
+		{UserID: 3, Routes: []reporting.DriverRouteDayTotals{
+			{RouteID: "R6", Hours: []reporting.DriverHourTotals{{Hour: 7, Trips: 1, Timetabled: 1, Late: 1}}},
+		}},
+	}, totals.Drivers)
+
+	encoded, err := json.Marshal(totals.Drivers[2])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"user_id": 3, "routes": [{"route_id": "R6", "hours": [
+		{"hour": 7, "trips": 1, "timetabled": 1, "on_time": 0, "early": 0, "late": 1, "unknown": 0,
+		 "first_on_time": 0, "first_early": 0, "first_late": 0}]}]}`, string(encoded), "no name is kept")
+}
+
+// TestNewDayTotals_DriversAfterMidnight: a trip that leaves after midnight
+// counts for its driver in an hour past 23, as it does for its route.
+func TestNewDayTotals_DriversAfterMidnight(t *testing.T) {
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	rep, err := r.Report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	totals := reporting.NewDayTotals(rep, reportertest.Settings)
+
+	// RM, the fifth fixture run and so user 5's, leaves at 24:10.
+	for _, d := range totals.Drivers {
+		if d.UserID == 5 {
+			assert.Equal(t, []reporting.DriverRouteDayTotals{
+				{RouteID: "R1", Hours: []reporting.DriverHourTotals{{Hour: 24, Trips: 1, Timetabled: 1, OnTime: 3, FirstOnTime: 1}}},
+			}, d.Routes)
+			return
+		}
+	}
+	t.Fatal("user 5 is not in the day's totals")
+}
+
+// TestServiceReporter_ADayKeptBeforeDriversIsWorkedOutAgain: a day kept by a
+// server that did not add up drivers, version 4, is not read as kept. It is
+// worked out again from its trails and kept with its drivers. The pruner
+// deletes a kept day on the cutoff it deletes trails on, which retention's
+// TestLocationPruner_PrunesServiceDaysAtTheSameCutoff pins, so every kept
+// day still has the trails to work it out from.
+func TestServiceReporter_ADayKeptBeforeDriversIsWorkedOutAgain(t *testing.T) {
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	_, err := r.Report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	r.WaitForSaves()
+	want := store.Days["2026-09-02"].Totals
+	require.Len(t, want.Drivers, 7)
+
+	old := store.Days["2026-09-02"]
+	old.Totals.Version, old.Totals.Drivers = 4, nil
+	store.Days["2026-09-02"] = old
+	reads, saves := store.Reads, store.Saves
+
+	again := reporting.NewServiceReporter(store, r.Index, reportertest.Settings)
+	again.SetClock(r.Now)
+	days, err := again.StoredDays(context.Background(), reportingtest.ReportDay, reportingtest.ReportDay)
+	require.NoError(t, err)
+	assert.Empty(t, days, "a day kept before drivers is not read as kept")
+
+	_, err = again.Report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	again.WaitForSaves()
+	assert.Equal(t, reads+1, store.Reads, "worked out again")
+	assert.Equal(t, saves+1, store.Saves, "and kept again")
+	assert.Equal(t, want, store.Days["2026-09-02"].Totals, "with its drivers")
+}
+
+// TestServiceReporter_ADayPastRetentionIsNotWorkedOutAgain: a version 4 day
+// from before the pruner's cutoff has no trails left to work it out from.
+// It is not read as kept, and warming does not keep it again as a day that
+// nobody drove.
+func TestServiceReporter_ADayPastRetentionIsNotWorkedOutAgain(t *testing.T) {
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	// The cutoff is 12:00 on 15 August, as in
+	// TestServiceReporter_WarmStopsAtTheRetentionCutoff.
+	r.SetRetention(20 * 24 * time.Hour)
+	gone := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	old := reporting.StoredServiceDay{
+		Date: gone, OnTimeEarly: reportertest.Settings.OnTimeEarly, OnTimeLate: reportertest.Settings.OnTimeLate,
+		Totals: reporting.DayTotals{Version: 4, Routes: make([]reporting.RouteDayTotals, 0), Arrivals: make([]reporting.ArrivalMinute, 0)},
+	}
+	require.NoError(t, store.SaveServiceDay(context.Background(), old))
+
+	require.NoError(t, r.Warm(context.Background()))
+	r.WaitForSaves()
+	assert.Equal(t, 4, store.Days["2026-08-10"].Totals.Version, "left for the pruner, not saved again with no drivers")
+	days, err := r.StoredDays(context.Background(), gone, gone)
+	require.NoError(t, err)
+	assert.Empty(t, days)
+}

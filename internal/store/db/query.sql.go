@@ -2182,6 +2182,39 @@ func (q *Queries) ListTripSpans(ctx context.Context, arg ListTripSpansParams) ([
 	return items, nil
 }
 
+const listUserNames = `-- name: ListUserNames :many
+SELECT id, name
+FROM users
+WHERE id = ANY($1::BIGINT[])
+`
+
+type ListUserNamesRow struct {
+	ID   int64
+	Name string
+}
+
+// The driver report keeps its drivers by id and names them from here, so a
+// renamed driver has their new name on every day.
+func (q *Queries) ListUserNames(ctx context.Context, ids []int64) ([]ListUserNamesRow, error) {
+	rows, err := q.db.Query(ctx, listUserNames, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUserNamesRow
+	for rows.Next() {
+		var i ListUserNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserVehicleIDsAmong = `-- name: ListUserVehicleIDsAmong :many
 SELECT vehicle_id
 FROM user_vehicles
