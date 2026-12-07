@@ -1,6 +1,7 @@
 package notices
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -102,4 +103,35 @@ func TestCountReach_WithNoScheduleLoaded(t *testing.T) {
 	got := CountReach(nil, Draft{StartsAt: now, Targets: []Target{{RouteID: "R1"}}}, now)
 	require.True(t, got.Open)
 	assert.Equal(t, Reach{From: now, Until: now.Add(24 * time.Hour), Open: true}, got)
+}
+
+// TestCountReach_OnADayTheClocksChange: a service day's times count from
+// twelve hours before its noon, which is an hour off midnight on the two days
+// the clocks change. The Saturday trip, added to both Sundays, leaves at
+// 09:00 by the clock on the wall on each.
+func TestCountReach_OnADayTheClocksChange(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name == "calendar_dates.txt" {
+			return append(bytes.TrimRight(body, "\n"), []byte("\nSAT,20260308,1\nSAT,20261101,1\n")...)
+		}
+		return body
+	})
+	loc := ix.Timezone()
+	days := []struct {
+		name  string
+		month time.Month
+		day   int
+	}{
+		{"an hour is skipped", time.March, 8},
+		{"an hour comes twice", time.November, 1},
+	}
+	for _, tc := range days {
+		t.Run(tc.name, func(t *testing.T) {
+			trips := func(hour int) int {
+				from, end := time.Date(2026, tc.month, tc.day, hour, 30, 0, 0, loc), time.Date(2026, tc.month, tc.day, hour+1, 30, 0, 0, loc)
+				return CountReach(ix, Draft{StartsAt: from, EndsAt: &end, Targets: []Target{{RouteID: "R1"}}}, from).Trips
+			}
+			assert.Equal(t, [3]int{0, 1, 0}, [3]int{trips(7), trips(8), trips(9)}, "from 07:30, 08:30 and 09:30, an hour each")
+		})
+	}
 }

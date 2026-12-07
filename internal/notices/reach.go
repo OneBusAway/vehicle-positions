@@ -88,13 +88,19 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 
 	// A trip belongs to the service day it starts on and can run past
 	// midnight, so the day before the window opens is looked at too. A window
-	// that ends before it opens has no day in it.
+	// that ends before it opens has no day in it. A service day's times are
+	// counted from twelve hours before its noon, as GTFS has them, which is
+	// midnight except on the days the clocks change.
 	loc := ix.Timezone()
 	first := r.From.In(loc).AddDate(0, 0, -1)
 	var days []string
 	var begins []time.Time
-	for day := time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc); !day.After(r.Until); day = day.AddDate(0, 0, 1) {
-		days, begins = append(days, day.Format("20060102")), append(begins, day)
+	for noon := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, loc); ; noon = noon.AddDate(0, 0, 1) {
+		begin := noon.Add(-12 * time.Hour)
+		if begin.After(r.Until) {
+			break
+		}
+		days, begins = append(days, noon.Format("20060102")), append(begins, begin)
 	}
 	for _, id := range ix.TripIDs() {
 		trip, ok := ix.Trip(id)
@@ -130,15 +136,15 @@ func callsAtCovered(trip *rider.TripInfo, stops map[string]bool, pairs map[Targe
 }
 
 // passesDuring reports whether the trip, run on the service day that begins
-// at midnight, passes what is covered between from and until: anywhere on
-// its run when its whole route is covered, and at a covered stop otherwise.
-func passesDuring(trip *rider.TripInfo, midnight, from, until time.Time, whole bool, stops map[string]bool, pairs map[Target]bool) bool {
+// at begin, passes what is covered between from and until: anywhere on its
+// run when its whole route is covered, and at a covered stop otherwise.
+func passesDuring(trip *rider.TripInfo, begin, from, until time.Time, whole bool, stops map[string]bool, pairs map[Target]bool) bool {
 	during := func(at time.Duration) bool {
-		t := midnight.Add(at)
+		t := begin.Add(at)
 		return !t.Before(from) && t.Before(until)
 	}
 	if whole {
-		starts, ends := midnight.Add(trip.StopTimes[0].Departure), midnight.Add(trip.StopTimes[len(trip.StopTimes)-1].Arrival)
+		starts, ends := begin.Add(trip.StopTimes[0].Departure), begin.Add(trip.StopTimes[len(trip.StopTimes)-1].Arrival)
 		return starts.Before(until) && !ends.Before(from)
 	}
 	for _, st := range trip.StopTimes {
