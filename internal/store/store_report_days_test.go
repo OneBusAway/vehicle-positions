@@ -41,6 +41,10 @@ func TestStore_ServiceDays(t *testing.T) {
 		Arrivals:        []reporting.ArrivalMinute{{Minute: -3, Early: 1}, {Minute: 4, OnTime: 1, Late: 1}},
 		ArrivalsLeftOut: 1,
 		GapRatios:       []reporting.GapRatioCount{{Tenth: 2, Gaps: 1}, {Tenth: 18, Gaps: 1}},
+		Drivers: []reporting.DriverDayTotals{{UserID: 7, Routes: []reporting.DriverRouteDayTotals{{RouteID: "R1", Hours: []reporting.DriverHourTotals{
+			{Hour: 8, Trips: 3, Timetabled: 2, OnTime: 5, Early: 1, Late: 2, Unknown: 1, FirstOnTime: 1, FirstEarly: 1},
+			{Hour: 25, Trips: 1, FirstLate: 1},
+		}}}}},
 	}
 	quiet := reporting.DayTotals{Routes: make([]reporting.RouteDayTotals, 0), Arrivals: make([]reporting.ArrivalMinute, 0), GapRatios: make([]reporting.GapRatioCount, 0)}
 	window := func(d time.Time, totals reporting.DayTotals, late time.Duration) reporting.StoredServiceDay {

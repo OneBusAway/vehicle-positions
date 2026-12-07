@@ -93,6 +93,9 @@ type TripReport struct {
 	slots []runSlot
 	// tallies is what each of Runs counts for its driver, in their order.
 	tallies []driverCounts
+	// starts is when each of the runs of a trip in frequencies.txt was
+	// started, in their order and on the agency's clock.
+	starts []time.Time
 }
 
 // TripFrequencies is a trip that frequencies.txt runs, by headway or at exact
@@ -230,6 +233,10 @@ func newFrequencyTripReport(trip *rider.TripInfo, dayStart time.Time, runs []mod
 	starts := make([]time.Time, 0, len(runs))
 	for _, t := range runs {
 		starts = append(starts, t.StartTime)
+	}
+	tr.starts = make([]time.Time, 0, len(starts))
+	for _, start := range starts {
+		tr.starts = append(tr.starts, start.In(dayStart.Location()))
 	}
 	slots := scheduledRuns(rows, dayStart)
 	filled := fillRuns(slots, starts)
