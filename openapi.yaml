@@ -1911,12 +1911,16 @@ paths:
         counted.
 
         `drivers` adds the same day up by who drove. A driver alone on a
-        trip has the trip's stops. Where several driver trips ran one GTFS
-        trip, each is judged on its own vehicle's fixes alone, at the stops
-        from the first to the last it is known to have passed, so a stop
-        outside the part a driver drove is no missing report of theirs, and
-        a stop two of them passed is judged for both. A driver's run of a
-        trip in frequencies.txt is a trip run with no stop judged.
+        trip has the trip's stops, and a trip they ended and started again
+        is still one trip run. A GTFS trip is shared when more than one
+        driver's vehicle was placed on it, so a driver trip that sent no
+        fix on the route shares nothing. Each driver of a shared trip is
+        judged on their own vehicle's fixes alone, at the judged stops from
+        the first stop to the last it is known to have passed, timepoint or
+        not, so a stop outside the part a driver drove is no missing report
+        of theirs, and a stop two of them passed is judged for both. A
+        driver's run of a trip in frequencies.txt is a trip run with no
+        stop judged.
 
         A day before today's service date is kept in memory once its last
         scheduled arrival is an hour past, until the schedule is next
@@ -4662,8 +4666,9 @@ components:
           type: integer
           minimum: 0
           description: |
-            The driver's trips that ran a scheduled trip that day, a run of a
-            trip in frequencies.txt included.
+            The scheduled trips the driver ran that day, each run of a trip
+            in frequencies.txt included. A timetabled trip they ended and
+            started again is one.
         stops_on_time:
           type: integer
           minimum: 0
@@ -4671,8 +4676,8 @@ components:
             Judged stops the driver's own vehicle passed on time. The four
             stop counts are over the driver's runs of timetabled trips: every
             judged stop of a trip the driver ran alone, and of a trip several
-            drivers ran, the stops from the first to the last this driver's
-            vehicle is known to have passed.
+            drivers' vehicles were placed on, those from the first stop to
+            the last this driver's vehicle is known to have passed.
         stops_early:
           type: integer
           minimum: 0
@@ -4814,7 +4819,10 @@ components:
         trips_run:
           type: integer
           minimum: 0
-          description: The driver's trips matched to a scheduled trip, runs of trips in frequencies.txt among them.
+          description: |
+            The scheduled trips the driver ran, each run of a trip in
+            frequencies.txt among them. A timetabled trip they ended and
+            started again is one.
         stops_on_time:
           type: integer
           minimum: 0
