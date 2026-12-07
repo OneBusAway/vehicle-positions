@@ -274,7 +274,7 @@ Notes:
 ## Validating the Feed with gtfs-realtime-validator
 
 CI runs MobilityData's [gtfs-realtime-validator](https://github.com/MobilityData/gtfs-realtime-validator)
-against both feeds on every pull request that touches Go code
+against the three feeds on every pull request that touches Go code
 (`.github/workflows/gtfs-rt-validator.yml`). It fails on any error rule
 (`E...`) and prints the warnings (`W...`). To run the same check locally you
 need JDK 17, Maven and `jq`; no database or Docker.
@@ -284,12 +284,16 @@ need JDK 17, Maven and `jq`; no database or Docker.
    plus one trip timed around the time the test runs, so the driver on it is
    minutes off the timetable rather than the hours the fixture's own trips
    would give; its middle stop has no times, as between timepoints in many
-   real feeds. Three drivers report, a rider's trip is published, and both
-   feeds are fetched four times, five seconds apart. Each feed goes in its own
-   directory, `vehicle-positions/` and `trip-updates/`, because the validator
-   compares each snapshot with the one before it; `combined/` holds both in one
-   message, the only form on which the validator runs its cross-feed rules,
-   such as E047 (a trip paired with a different `vehicle.id` in each feed).
+   real feeds. Three drivers report, a rider's trip is published, four rider
+   notices are in force, and the three feeds are fetched four times, five
+   seconds apart. Each feed goes in its own directory, `vehicle-positions/`,
+   `trip-updates/` and `service-alerts/`, because the validator compares each
+   snapshot with the one before it; `combined/` holds the positions and the
+   trip updates in one message, the only form on which the validator runs its
+   cross-feed rules, such as E047 (a trip paired with a different `vehicle.id`
+   in each feed). The notices cover the whole network, a route, a stop and a
+   route at a stop; one starts tomorrow, one is published after the first
+   fetch and one is ended after the second.
    The GTFS feed they were measured against is written beside them as
    `gtfs.zip`. The directory must be empty or not exist:
 
@@ -313,7 +317,7 @@ need JDK 17, Maven and `jq`; no database or Docker.
    fetch time from the file name instead of the file's modified time:
 
    ```bash
-   for feed in vehicle-positions trip-updates combined; do
+   for feed in vehicle-positions trip-updates combined service-alerts; do
      java -jar /tmp/gtfs-realtime-validator/gtfs-realtime-validator-lib/target/gtfs-realtime-validator-lib-1.0.0-SNAPSHOT-withAllDependencies.jar \
        -gtfs /tmp/feed-snapshots/gtfs.zip -gtfsRealtimePath /tmp/feed-snapshots/$feed -sort name
    done
@@ -333,10 +337,10 @@ both for the vehicle whose driver knows only the route: `W006` because its trip
 has no `trip_id`, and `W009` (`schedule_relationship` not populated) because a
 route alone names no trip to be scheduled against. Every trip the feed does
 name is `SCHEDULED`, or `UNSCHEDULED` when `frequencies.txt` runs it by
-headway. `trip-updates/` has none. `combined/` repeats those two and adds
-`W003` for each vehicle and trip in the positions feed with no trip update: the
-route-only vehicle, the parked one, and the rider-reported trip, which the trip
-updates feed leaves out by design. Any line starting with `E` is what fails CI.
+headway. `trip-updates/` and `service-alerts/` have none. `combined/` repeats
+those two and adds `W003` for each vehicle and trip in the positions feed with
+no trip update: the route-only vehicle, the parked one, and the rider-reported
+trip, which the trip updates feed leaves out by design. Any line starting with `E` is what fails CI.
 
 ## Simulating Vehicle Traffic
 

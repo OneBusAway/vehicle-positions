@@ -1,6 +1,6 @@
 name: GTFS-RT validator
 
-# Runs MobilityData's gtfs-realtime-validator against snapshots of both feeds
+# Runs MobilityData's gtfs-realtime-validator against snapshots of the feeds
 # this server produces. docs/development.md has the same steps for a local run.
 on:
   push:
@@ -84,14 +84,14 @@ jobs:
 
       # One run per directory TestWriteFeedSnapshots writes: the validator
       # compares each snapshot with the one before it, so two feeds cannot
-      # share a run, and combined/ is both feeds in one message, the only way
-      # it runs its cross-feed rules (E047). gtfs.zip is the GTFS feed the
+      # share a run, and combined/ is the positions and the trip updates in
+      # one message, the only way it runs its cross-feed rules (E047). gtfs.zip is the GTFS feed the
       # test measured them against: internal/rider/testdata/fixture.zip with a trip
       # timed around the time it ran.
       - name: Run the validator
         run: |
           sha256sum "$VALIDATOR_JAR"
-          for feed in vehicle-positions trip-updates combined; do
+          for feed in vehicle-positions trip-updates combined service-alerts; do
             java -jar "$VALIDATOR_JAR" -gtfs "$FEED_SNAPSHOT_DIR/gtfs.zip" -gtfsRealtimePath "$FEED_SNAPSHOT_DIR/$feed" -sort name
           done
 
@@ -100,7 +100,7 @@ jobs:
           shopt -s nullglob
           # The validator skips a file it cannot read, so a missing result is
           # a snapshot nothing checked.
-          for feed in vehicle-positions trip-updates combined; do
+          for feed in vehicle-positions trip-updates combined service-alerts; do
             snapshots=("$FEED_SNAPSHOT_DIR/$feed"/*.pb)
             results=("$FEED_SNAPSHOT_DIR/$feed"/*.pb.results.json)
             if [ "${#snapshots[@]}" -eq 0 ] || [ "${#results[@]}" -ne "${#snapshots[@]}" ]; then

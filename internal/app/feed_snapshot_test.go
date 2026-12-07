@@ -24,6 +24,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
@@ -41,7 +42,7 @@ const (
 	feedSnapshotEvery = 5 * time.Second
 )
 
-// TestWriteFeedSnapshots writes both GTFS-RT feeds to FEED_SNAPSHOT_DIR once
+// TestWriteFeedSnapshots writes the GTFS-RT feeds to FEED_SNAPSHOT_DIR once
 // per round of reports, for MobilityData's gtfs-realtime-validator to check
 // against the GTFS feed it writes beside them, gtfs.zip
 // (.github/workflows/gtfs-rt-validator.yml, and docs/development.md for a
@@ -56,10 +57,15 @@ const (
 // time in the GTFS feed, the case E046 is about.
 //
 // Each feed gets its own directory, because the validator compares each
-// snapshot with the one before it. A third, combined, holds both feeds'
-// entities in one message: the validator runs its cross-feed rules, E047 among
+// snapshot with the one before it. combined holds the positions and the trip
+// updates in one message: the validator runs its cross-feed rules, E047 among
 // them (a trip paired with a different vehicle.id in each feed), only on a
 // message that carries both.
+//
+// The service alerts are the rider notices snapshotNotices puts on the board:
+// one for each thing a notice can cover, among them one that starts tomorrow
+// and one with no end. Another is published after the first round and one is
+// ended after the second, so the snapshots differ as a real feed's do.
 //
 // The feeds are the production mux's. admintest.NoopStore stands in for Postgres, so
 // every report is authorized and none is saved; the rest, from the auth
@@ -106,7 +112,10 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	const rideID = "snapshot-ride"
 	agg.Add(rider.NewSession(rideID, "snapshot-rider", rider.TripKey{TripID: t1.ID, StartDate: startDate}, t1, rider.TierTrusted, time.Now()))
 
-	srv := httptest.NewServer(newMux(&admintest.NoopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil))
+	open := snapshotNotices(time.Now())
+	board := notices.NewBoard(open, func() *rider.Index { return ix })
+
+	srv := httptest.NewServer(newMux(&admintest.NoopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), board))
 	t.Cleanup(srv.Close)
 
 	// One driver per vehicle: the report limiter is keyed on the token's subject.
@@ -148,6 +157,28 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		}
 		now := time.Now()
 		along := float64(round) * step
+		// A notice is published after the first round, and one is ended after
+		// the second.
+		wantAlerts := len(open)
+		if round >= 1 {
+			wantAlerts++
+		}
+		if round >= 2 {
+			wantAlerts--
+		}
+		switch round {
+		case 1:
+			late := open[1]
+			late.ID, late.Header = int64(len(open)+1), "Route 1: about 15 minutes late"
+			late.Effect, late.StartsAt = "SIGNIFICANT_DELAYS", now.Truncate(time.Second)
+			_, err := board.Write(func() (*notices.Notice, error) { return &late, nil })
+			require.NoError(t, err)
+		case 2:
+			ended := open[0]
+			ended.EndedAt = &now
+			_, err := board.Write(func() (*notices.Notice, error) { return &ended, nil })
+			require.NoError(t, err)
+		}
 
 		// A step along already, so bus-101 has left its first stop and has a
 		// delay in every round. It is heading to ST2 in all of them.
@@ -186,7 +217,10 @@ func TestWriteFeedSnapshots(t *testing.T) {
 
 		positionsBody, positions := fetchSnapshot(t, srv, "/gtfs-rt/vehicle-positions")
 		tripUpdatesBody, tripUpdates := fetchSnapshot(t, srv, "/gtfs-rt/trip-updates")
+		serviceAlertsBody, serviceAlerts := fetchSnapshot(t, srv, "/gtfs-rt/service-alerts")
 		fetched := time.Now().UTC()
+		require.Len(t, serviceAlerts.GetEntity(), wantAlerts,
+			"a snapshot missing an alert would pass the validator while checking less")
 
 		var ids []string
 		for _, e := range positions.GetEntity() {
@@ -215,7 +249,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 			combined.Entity = append(combined.Entity, e)
 		}
 		combined.Header.Timestamp = proto.Uint64(max(positions.GetHeader().GetTimestamp(), tripUpdates.GetHeader().GetTimestamp()))
-		for _, feed := range []*gtfsrt.FeedMessage{positions, tripUpdates, combined} {
+		for _, feed := range []*gtfsrt.FeedMessage{positions, tripUpdates, combined, serviceAlerts} {
 			requireUniqueEntityIDs(t, feed)
 		}
 		combinedBody, err := proto.Marshal(combined)
@@ -224,7 +258,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		// With -sort name the validator takes the fetch time from the last 20
 		// characters of the name, so the result does not depend on file mtimes.
 		stamp := fetched.Format("2006-01-02T15-04-05Z") + ".pb"
-		for feed, body := range map[string][]byte{"vehicle-positions": positionsBody, "trip-updates": tripUpdatesBody, "combined": combinedBody} {
+		for feed, body := range map[string][]byte{"vehicle-positions": positionsBody, "trip-updates": tripUpdatesBody, "combined": combinedBody, "service-alerts": serviceAlertsBody} {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, feed, feed+"-"+stamp), body, 0o644))
 		}
 	}
@@ -232,7 +266,31 @@ func TestWriteFeedSnapshots(t *testing.T) {
 
 // feedSnapshotDirs are the directories TestWriteFeedSnapshots writes, one
 // validator run each.
-var feedSnapshotDirs = []string{"vehicle-positions", "trip-updates", "combined"}
+var feedSnapshotDirs = []string{"vehicle-positions", "trip-updates", "combined", "service-alerts"}
+
+// snapshotNotices are the rider notices the service alerts snapshots start
+// with, over the fixture schedule: the whole network, a route, a stop and a
+// route at a stop; with and without an end, a link and a cause; one already
+// affecting service and one that starts tomorrow.
+func snapshotNotices(now time.Time) []notices.Notice {
+	now = now.Truncate(time.Second)
+	tomorrow, nextWeek := now.Add(24*time.Hour), now.Add(7*24*time.Hour)
+	notice := func(id int64, effect, cause, header string, starts time.Time, ends *time.Time, targets ...notices.Target) notices.Notice {
+		return notices.Notice{ID: id, Draft: notices.Draft{
+			Effect: effect, Cause: cause, Header: header, Description: header + ".\nAllow more time.",
+			StartsAt: starts, EndsAt: ends, Targets: targets,
+		}}
+	}
+	detour := notice(1, "DETOUR", "CONSTRUCTION", "Route 1: diverted between Stop ST1 and Stop ST3", now.Add(-time.Hour), &tomorrow,
+		notices.Target{RouteID: "R1"}, notices.Target{RouteID: "R1", StopID: "ST2"})
+	detour.URL = "https://example.org/detour"
+	return []notices.Notice{
+		detour,
+		notice(2, "STOP_MOVED", notices.UnknownCause, "Stop LP1 has moved across the road", now.Add(-72*time.Hour), nil, notices.Target{StopID: "LP1"}),
+		notice(3, "NO_SERVICE", "DEMONSTRATION", "Route 2: no service tomorrow morning", tomorrow, &nextWeek, notices.Target{RouteID: "R2"}),
+		notice(4, "MODIFIED_SERVICE", "HOLIDAY", "Sunday timetable on the holiday", tomorrow, nil, notices.Target{}),
+	}
+}
 
 // fetchSnapshot fetches one feed from srv as protobuf: its bytes as served,
 // and the feed they hold.
