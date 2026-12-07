@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/notices"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
@@ -171,7 +173,12 @@ func TestNoticeFormTargets(t *testing.T) {
 	}
 	require.Len(t, byName, 6)
 	require.Len(t, byName["Stop LP1"].Choices, 1)
-	assert.Equal(t, noticeFormTarget{Value: `{"stop_id":"LP1"}`, Label: "Stop LP1, every route"}, byName["Stop LP1"].Choices[0])
+	assert.Equal(t, noticeFormTarget{
+		Value: `{"stop_id":"LP1"}`, Label: "Stop LP1, every route", StopID: "LP1", Name: "Stop LP1", Lat: 47.6, Lon: -122.33,
+	}, byName["Stop LP1"].Choices[0])
+	assert.Equal(t, "R2", routes[0].RouteID)
+	assert.Equal(t, "T3", routes[0].TripID, "the trip whose shape draws the route's line")
+	assert.Equal(t, "T1", routes[1].TripID, "the longest, and the first of two as long")
 
 	shared := byName["Stop ST1"].Choices
 	require.Len(t, shared, 3)
@@ -185,8 +192,11 @@ func TestNoticeFormTargets(t *testing.T) {
 
 	only := byName["Stop ST3"].Choices
 	require.Len(t, only, 2, "a chosen route at a stop only it calls at is still a choice, so the form shows it")
-	assert.Equal(t, noticeFormTarget{Value: `{"stop_id":"ST3"}`, Label: "Stop ST3, every route"}, only[0])
+	assert.Equal(t, `{"stop_id":"ST3"}`, only[0].Value)
 	assert.Equal(t, `{"route_id":"R1","stop_id":"ST3"}`, only[1].Value)
+	assert.Equal(t, [2]string{"R1", "ST3"}, [2]string{only[1].RouteID, only[1].StopID})
+	assert.Equal(t, "Stop ST3", only[1].Name)
+	assert.InDelta(t, 47.609, only[1].Lat, 1e-9)
 	assert.True(t, only[1].Chosen)
 	require.Len(t, byName["Stop ST2"].Choices, 1, "a route that does not call there adds no choice")
 
@@ -203,12 +213,25 @@ func TestNoticeFormTargets(t *testing.T) {
 	assert.NotNil(t, stops)
 }
 
+// TestNoticeLineBetter: a route's line is its longest shape, and a shape
+// the schedule gives before one drawn through the stops however long.
+func TestNoticeLineBetter(t *testing.T) {
+	trip := func(length float64, fromStops bool) *rider.TripInfo {
+		return &rider.TripInfo{Shape: &rider.ShapeGeom{Length: length}, ShapeFromStops: fromStops}
+	}
+	assert.True(t, noticeLineBetter(trip(900, false), trip(800, false)), "the longer")
+	assert.False(t, noticeLineBetter(trip(800, false), trip(900, false)))
+	assert.False(t, noticeLineBetter(trip(800, false), trip(800, false)), "the first of two as long is kept")
+	assert.True(t, noticeLineBetter(trip(100, false), trip(900, true)), "a real shape before one through the stops")
+	assert.False(t, noticeLineBetter(trip(900, true), trip(100, false)))
+}
+
 func TestNoticeNewPage(t *testing.T) {
 	mux, _ := noticesSite(t, &fakeNoticeStore{})
 	body := getAdminPage(t, mux, "/admin/notices/new")
 
 	assert.Contains(t, body, "<title>New notice · Vehicle Tracker</title>")
-	assert.Contains(t, body, `<form class="card form-card" method="post" action="/admin/notices">`)
+	assert.Contains(t, body, `<form class="nt-cols" data-notice-form method="post" action="/admin/notices">`)
 	assert.Contains(t, body, "Publish notice")
 	for _, effect := range notices.Effects {
 		assert.Contains(t, body, `<input type="radio" name="effect" value="`+effect.Value+`" required>`+effect.Label)
@@ -216,8 +239,8 @@ func TestNoticeNewPage(t *testing.T) {
 	assert.NotContains(t, body, `name="effect" value="DETOUR" checked`, "no effect is chosen for the admin")
 	assert.Contains(t, body, `<option value="UNKNOWN_CAUSE" selected>`, "the cause starts as not given")
 	assert.Contains(t, body, `name="covers" value="targets" checked`)
-	assert.Contains(t, body, `<input type="checkbox" name="target" `+targetControl(notices.Target{RouteID: "R1"})+`>`)
-	assert.Contains(t, body, `<option `+targetControl(notices.Target{StopID: "LP1"})+`>Stop LP1, every route</option>`)
+	assert.Contains(t, body, `<input type="checkbox" name="target" `+targetControl(notices.Target{RouteID: "R1"})+` data-route="R1" data-trip="T1" data-color="#0077C0">`)
+	assert.Contains(t, body, `<option `+targetControl(notices.Target{StopID: "LP1"})+` data-stop="LP1" data-route="" data-name="Stop LP1" data-lat="47.6" data-lon="-122.33">Stop LP1, every route</option>`)
 	assert.NotContains(t, body, "<optgroup", "no stop of the fixture has two routes")
 	assert.Contains(t, body, `maxlength="`+strconv.Itoa(notices.MaxHeaderLength)+`"`)
 	assert.Contains(t, body, `maxlength="`+strconv.Itoa(notices.MaxDescriptionLength)+`"`)
@@ -225,6 +248,19 @@ func TestNoticeNewPage(t *testing.T) {
 	assert.NotContains(t, body, "End now")
 	assert.NotContains(t, body, "History")
 	assert.Equal(t, admintest.RailOpen, admintest.RailLink(body, "/admin/notices"), "the menu stays on Rider notices")
+}
+
+// TestNoticeForm_ItsMapAndScript: the form names the map's scripts and its
+// own after the shell's, each deferred, and has a map to draw on. They are
+// the form's extras: the fields above are whole without them.
+func TestNoticeForm_ItsMapAndScript(t *testing.T) {
+	mux, _ := noticesSite(t, &fakeNoticeStore{})
+	body := getAdminPage(t, mux, "/admin/notices/new")
+	assert.Equal(t, []string{"js/app.js", "vendor/leaflet/leaflet.js", "js/maps.js", "js/notices.js"}, deferredScripts(body))
+	assert.Contains(t, body, "vendor/leaflet/leaflet.css")
+	assert.Contains(t, body, `<aside class="nt-side js-only"`)
+	assert.Contains(t, body, `<div id="notice-map" class="map" data-gtfs-url="/api/v1/gtfs"></div>`)
+	assert.Contains(t, body, `<select class="select nt-stops" id="stops" name="target" multiple`, "the list the script reads is the form's own")
 }
 
 func TestNoticeNewPage_WithNoScheduleLoaded(t *testing.T) {
@@ -236,6 +272,8 @@ func TestNoticeNewPage_WithNoScheduleLoaded(t *testing.T) {
 	assert.Contains(t, body, "No schedule is loaded, so there is no route or stop for a notice to cover.")
 	assert.NotContains(t, body, `name="target"`)
 	assert.Contains(t, body, "Times are UTC time.")
+	assert.Equal(t, []string{"js/app.js"}, deferredScripts(body), "with nothing to draw there is no map")
+	assert.NotContains(t, body, `id="notice-map"`)
 }
 
 // TestNoticeNewPage_UseAgain: ?from= fills the form from a notice, ended or
@@ -255,8 +293,8 @@ func TestNoticeNewPage_UseAgain(t *testing.T) {
 	assert.Contains(t, body, ">What to do instead.</textarea>")
 	assert.Contains(t, body, `<option value="CONSTRUCTION" selected>`)
 	assert.Contains(t, body, `value="https://example.org/st1"`)
-	assert.Contains(t, body, `<option `+targetControl(notices.Target{StopID: "ST1"})+` selected>`)
-	assert.Contains(t, body, `name="target" `+targetControl(notices.Target{RouteID: "R2"})+` checked>`)
+	assert.Regexp(t, `<option `+regexp.QuoteMeta(targetControl(notices.Target{StopID: "ST1"}))+` [^>]* selected>`, body)
+	assert.Regexp(t, `name="target" `+regexp.QuoteMeta(targetControl(notices.Target{RouteID: "R2"}))+` [^>]* checked>`, body)
 	assert.Contains(t, body, `id="starts_at" name="starts_at" type="datetime-local" value=""`)
 	assert.Contains(t, body, `id="ends_at" name="ends_at" type="datetime-local" value=""`)
 	assert.NotContains(t, body, `name="open" value="1" checked`)
@@ -393,12 +431,12 @@ func TestNoticeEditPage(t *testing.T) {
 		body := getAdminPage(t, mux, "/admin/notices/1/edit")
 		assert.Contains(t, body, "<title>Edit notice · Vehicle Tracker</title>")
 		assert.Contains(t, body, `<h2 class="h1">Route 1: diverted</h2>`)
-		assert.Contains(t, body, `<form class="card form-card" method="post" action="/admin/notices/1">`)
+		assert.Contains(t, body, `<form class="nt-cols" data-notice-form method="post" action="/admin/notices/1">`)
 		assert.Contains(t, body, "Save changes")
 		assert.Contains(t, body, "In the feed now.")
 		assert.Contains(t, body, `name="effect" value="DETOUR" checked required>`)
-		assert.Contains(t, body, `name="target" `+targetControl(notices.Target{RouteID: "R1"})+` checked>`)
-		assert.Contains(t, body, `<option `+targetControl(notices.Target{StopID: "LP1"})+` selected>`)
+		assert.Regexp(t, `name="target" `+regexp.QuoteMeta(targetControl(notices.Target{RouteID: "R1"}))+` [^>]* checked>`, body)
+		assert.Regexp(t, `<option `+regexp.QuoteMeta(targetControl(notices.Target{StopID: "LP1"}))+` [^>]* selected>`, body)
 		assert.Contains(t, body, `name="starts_at" type="datetime-local" value="`+live.StartsAt.In(noticeLoc).Format(noticeFormTime)+`"`)
 		assert.Contains(t, body, `name="ends_at" type="datetime-local" value="`+end.In(noticeLoc).Format(noticeFormTime)+`"`)
 		assert.NotContains(t, body, `name="open" value="1" checked`)
@@ -412,7 +450,7 @@ func TestNoticeEditPage(t *testing.T) {
 		assert.Contains(t, body, `name="covers" value="network" checked`)
 		assert.Contains(t, body, `name="open" value="1" checked`)
 		assert.Contains(t, body, `name="ends_at" type="datetime-local" value=""`)
-		assert.NotContains(t, body, `name="target" `+targetControl(notices.Target{RouteID: "R1"})+` checked`)
+		assert.NotRegexp(t, `name="target" `+regexp.QuoteMeta(targetControl(notices.Target{RouteID: "R1"}))+` [^>]* checked`, body)
 	})
 
 	t.Run("a target the schedule lost is shown, and why the feed leaves the notice out", func(t *testing.T) {

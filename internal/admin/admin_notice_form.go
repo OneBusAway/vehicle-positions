@@ -35,6 +35,16 @@ type noticeFormTarget struct {
 	Label  string
 	Badge  tripRoute
 	Chosen bool
+
+	// What the form's map draws the target from. RouteID and StopID are the
+	// target's own. TripID is a trip whose shape is the route's line, and
+	// Name, Lat and Lon are the stop's.
+	RouteID string
+	StopID  string
+	TripID  string
+	Name    string
+	Lat     float64
+	Lon     float64
 }
 
 // noticeFormStop is a stop the form offers, with a choice for the stop
@@ -195,12 +205,18 @@ func noticeFormTargets(ix *rider.Index, chosen []notices.Target) (routes []notic
 	offered := make(map[notices.Target]bool)
 	offer := func(t notices.Target, label string, badge tripRoute) noticeFormTarget {
 		offered[t] = true
-		return noticeFormTarget{Value: noticeTargetValue(t), Label: label, Badge: badge, Chosen: slices.Contains(chosen, t)}
+		return noticeFormTarget{
+			Value: noticeTargetValue(t), Label: label, Badge: badge, Chosen: slices.Contains(chosen, t),
+			RouteID: t.RouteID, StopID: t.StopID,
+		}
 	}
 	if ix != nil {
+		lines := noticeRouteLines(ix)
 		for _, route := range ix.Routes() {
 			badge := newTripRoute(route)
-			routes = append(routes, offer(notices.Target{RouteID: route.ID}, badge.LongName, badge))
+			choice := offer(notices.Target{RouteID: route.ID}, badge.LongName, badge)
+			choice.TripID = lines[route.ID]
+			routes = append(routes, choice)
 		}
 		for _, stop := range ix.Stops() {
 			name := stop.Name
@@ -218,6 +234,9 @@ func noticeFormTargets(ix *rider.Index, chosen []notices.Target) (routes []notic
 					s.Choices = append(s.Choices, offer(notices.Target{RouteID: routeID, StopID: stop.ID}, name+", only route "+badge.Name, badge))
 				}
 			}
+			for i := range s.Choices {
+				s.Choices[i].Name, s.Choices[i].Lat, s.Choices[i].Lon = name, stop.Pos.Lat, stop.Pos.Lon
+			}
 			stops = append(stops, s)
 		}
 	}
@@ -228,6 +247,31 @@ func noticeFormTargets(ix *rider.Index, chosen []notices.Target) (routes []notic
 		}
 	}
 	return routes, stops, gone
+}
+
+// noticeRouteLines is, for each route, the trip whose shape the form's map
+// draws as the route's line: its longest, and one the schedule gives a
+// shape before one drawn through its stops.
+func noticeRouteLines(ix *rider.Index) map[string]string {
+	lines := make(map[string]string)
+	best := make(map[string]*rider.TripInfo)
+	for _, id := range ix.TripIDs() {
+		trip, ok := ix.Trip(id)
+		if !ok || trip.Shape == nil {
+			continue
+		}
+		if held := best[trip.RouteID]; held == nil || noticeLineBetter(trip, held) {
+			best[trip.RouteID], lines[trip.RouteID] = trip, trip.ID
+		}
+	}
+	return lines
+}
+
+func noticeLineBetter(trip, held *rider.TripInfo) bool {
+	if trip.ShapeFromStops != held.ShapeFromStops {
+		return held.ShapeFromStops
+	}
+	return trip.Shape.Length > held.Shape.Length
 }
 
 func noticeFormChoices(choices []notices.Choice, chosen string) []noticeFormChoice {
@@ -263,6 +307,7 @@ func (ui *AdminUI) renderNoticeForm(w http.ResponseWriter, r *http.Request, stat
 		"Stops":          stops,
 		"Gone":           gone,
 		"NoSchedule":     ix == nil,
+		"MapFile":        ui.mapFile,
 		"Timezone":       pageLocation(ix).String(),
 		"MaxHeader":      notices.MaxHeaderLength,
 		"MaxDescription": notices.MaxDescriptionLength,

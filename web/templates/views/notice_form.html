@@ -1,3 +1,9 @@
+{{define "stop-option"}}<option value="{{.Value}}" data-stop="{{.StopID}}" data-route="{{.RouteID}}" data-name="{{.Name}}" data-lat="{{.Lat}}" data-lon="{{.Lon}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>{{end}}
+{{define "head"}}{{if not .NoSchedule}}{{template "map-head" .MapFile}}{{end}}{{end}}
+{{define "scripts"}}
+{{if not .NoSchedule}}{{template "map-scripts" .MapFile}}
+<script src="{{asset "js/notices.js"}}" defer></script>{{end}}
+{{end}}
 {{define "content"}}
 {{with .Form}}
 {{$ro := or $.Shell.ReadOnly .Ended}}
@@ -20,7 +26,9 @@
   </div>
   {{with .Why}}<div class="banner banner-warn" style="margin-bottom:16px">{{template "icon" "warning"}}<div>{{.}}</div></div>{{end}}
   {{if $.NoSchedule}}<div class="banner banner-warn" style="margin-bottom:16px">{{template "icon" "warning"}}<div>No schedule is loaded, so there is no route or stop for a notice to cover.</div></div>{{end}}
-  {{if $ro}}<div class="card form-card">{{if $.Shell.ReadOnly}}{{template "viewer-note"}}{{end}}{{else}}<form class="card form-card" method="post" action="{{if .ID}}/admin/notices/{{.ID}}{{else}}/admin/notices{{end}}">{{end}}
+  {{if $ro}}<div class="nt-cols" data-notice-form="ro">{{else}}<form class="nt-cols" data-notice-form method="post" action="{{if .ID}}/admin/notices/{{.ID}}{{else}}/admin/notices{{end}}">{{end}}
+  <div class="card form-card">
+    {{if $.Shell.ReadOnly}}{{template "viewer-note"}}{{end}}
     {{if .Error}}<div class="banner banner-error" role="alert">{{template "icon" "error"}}<div><b style="font-weight:500">The notice was not {{if .ID}}saved{{else}}published{{end}}.</b> {{.Error}}</div></div>{{end}}
 
     <fieldset class="field"{{if eq .ErrorField "effect"}} aria-describedby="effect-err"{{end}}>
@@ -34,11 +42,11 @@
       <legend class="label">What it covers</legend>
       <div><span class="seg"><label><input type="radio" name="covers" value="network"{{if .Network}} checked{{end}}{{if $ro}} disabled{{end}}>Whole network</label><label><input type="radio" name="covers" value="targets"{{if not .Network}} checked{{end}}{{if $ro}} disabled{{end}}>Routes and stops</label></span></div>
       <div class="nt-targets">
-        {{if $.Routes}}<div class="nt-chips" role="group" aria-label="Routes">{{range $.Routes}}<label class="chip"><input type="checkbox" name="target" value="{{.Value}}"{{if .Chosen}} checked{{end}}{{if $ro}} disabled{{end}}>{{template "route-badge" .Badge}}{{.Label}}</label>{{end}}</div>{{end}}
+        {{if $.Routes}}<div class="nt-chips" role="group" aria-label="Routes">{{range $.Routes}}<label class="chip"><input type="checkbox" name="target" value="{{.Value}}" data-route="{{.RouteID}}" data-trip="{{.TripID}}" data-color="{{.Badge.Color}}"{{if .Chosen}} checked{{end}}{{if $ro}} disabled{{end}}>{{template "route-badge" .Badge}}{{.Label}}</label>{{end}}</div>{{end}}
         {{if $.Stops}}
         <label class="label" for="stops" style="font-weight:400;color:var(--ink-2)">Stops</label>
         <select class="select nt-stops" id="stops" name="target" multiple size="8"{{if $ro}} disabled{{end}} aria-describedby="stops-help">
-          {{range $.Stops}}{{if eq (len .Choices) 1}}{{range .Choices}}<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>{{end}}{{else}}<optgroup label="{{.Name}}">{{range .Choices}}<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}{{end}}
+          {{range $.Stops}}{{if eq (len .Choices) 1}}{{range .Choices}}{{template "stop-option" .}}{{end}}{{else}}<optgroup label="{{.Name}}">{{range .Choices}}{{template "stop-option" .}}{{end}}</optgroup>{{end}}{{end}}
         </select>
         <div class="help" id="stops-help">Hold Ctrl, or Cmd on a Mac, to choose more than one. Where several routes call at a stop, choose every route or only one.</div>
         {{end}}
@@ -87,7 +95,19 @@
         {{if eq .ErrorField "url"}}<div class="field-error" id="url-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
       </div>
     </div>
-    {{if $ro}}</div>{{else}}
+  </div>
+  {{if not $.NoSchedule}}
+  <aside class="nt-side js-only" aria-label="What the notice covers, on a map">
+    <div class="card nt-mapcard">
+      <div class="nt-map">
+        <div class="map-ctl"><div class="map-zoom"><button class="map-btn" type="button" id="notice-in" aria-label="Zoom in">{{template "icon" "add"}}</button><button class="map-btn" type="button" id="notice-out" aria-label="Zoom out">{{template "icon" "remove"}}</button></div></div>
+        <div id="notice-map" class="map" data-gtfs-url="/api/v1/gtfs"{{template "map-file" $.MapFile}}></div>
+      </div>
+      <p class="card-foot" id="notice-covers" aria-live="polite"></p>
+    </div>
+  </aside>
+  {{end}}
+  {{if $ro}}</div>{{else}}
     <div class="form-actions"><a class="btn" href="/admin/notices">Cancel</a><button class="btn btn-primary" type="submit">{{if .ID}}Save changes{{else}}Publish notice{{end}}</button></div>
   </form>{{end}}
 </div>

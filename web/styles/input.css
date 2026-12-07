@@ -507,7 +507,24 @@
   .nt-key { background: var(--primary); }
   .nt-link { color: var(--ink); font-weight: 500; }
   /* The notice form. Its choices are plain radios and checkboxes drawn as the site's chips, so it posts without a script. */
-  .nt-page { max-width: 640px; }
+  .nt-page { max-width: 1120px; }
+  .nt-page > .banner { max-width: 640px; }
+  /* The fields, then the map beside them, then the buttons under the fields. On a phone they follow one another in that order. */
+  .nt-cols { display: grid; grid-template-columns: minmax(0, 640px) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+  .nt-cols > * { grid-column: 1; }
+  .nt-side { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 72px; display: grid; gap: 16px; }
+  .nt-mapcard { overflow: hidden; }
+  .nt-map { position: relative; height: min(48vh, 420px); min-height: 260px; }
+  .nt-map .map-ctl { bottom: 16px; }
+  .nt-pick { display: grid; gap: 8px; }
+  .nt-chosen { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .nt-chosen li { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 2px 4px 2px 14px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+  .nt-chosen .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nt-chosen .select { width: auto; }
+  @media (max-width: 1199px) {
+    .nt-cols { grid-template-columns: minmax(0, 640px); }
+    .nt-side { grid-column: 1; grid-row: auto; position: static; }
+  }
   .nt-page .page-head { display: block; }
   .nt-page .page-actions { margin-top: 12px; flex-wrap: wrap; }
   .nt-page fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
