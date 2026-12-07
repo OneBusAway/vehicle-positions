@@ -41,6 +41,7 @@ func loadTemplates(static *staticAssets) (*embeddedTemplates, error) {
 		"import.html",
 		"map.html",
 		"more.html",
+		"report_drivers.html",
 		"reports.html",
 		"rider.html",
 		"trips.html",

@@ -1,0 +1,55 @@
+{{define "content"}}
+<div class="page-head">
+  <div class="page-head-main">
+    <h2 class="h1">{{.Headline}}</h2>
+    {{with .Lede}}<p class="lede">{{.}}</p>{{end}}
+  </div>
+  {{with .Views}}<div class="seg" role="group" aria-label="View">{{range .}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
+</div>
+
+{{if .NoSchedule}}
+<div class="card"><div class="empty"><span class="step-icon">{{template "icon-lg" "route"}}</span><div class="empty-title">The GTFS schedule has not loaded</div><p>Check that GTFS_STATIC_URL names a GTFS zip the server can reach, and look at the server's log. This page fills in from the first trip after the schedule loads.</p><a class="btn btn-tonal" href="https://github.com/OneBusAway/vehicle-positions/blob/main/docs/configuration.md" target="_blank" rel="noopener">{{template "icon" "open_in_new"}}How to load a schedule</a></div></div>
+{{else}}
+<form class="range-bar" method="get" action="/admin/reports/drivers">
+  {{with .Range}}<div class="seg" role="group" aria-label="Period">{{range .}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
+  {{if .OneDay}}<input type="hidden" name="range" value="day">{{else}}{{with .DaysParam}}<input type="hidden" name="days" value="{{.}}">{{end}}{{end}}
+  <span class="range-date">
+    {{with .PrevURL}}<a class="icon-btn" href="{{.}}" aria-label="Earlier">{{template "icon" "chevron_left"}}</a>{{end}}
+    <input class="input input-sm" type="date" name="date" value="{{.Date}}" aria-label="{{if .OneDay}}Service day{{else}}Last day shown{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="date-error"{{end}}>
+    {{if .NextURL}}<a class="icon-btn" href="{{.NextURL}}" aria-label="Later">{{template "icon" "chevron_right"}}</a>{{else if .PrevURL}}<span class="icon-btn off" aria-hidden="true">{{template "icon" "chevron_right"}}</span>{{end}}
+    <button class="btn btn-sm btn-outline" type="submit">Show</button>
+  </span>
+  <span style="flex:1"></span>
+  {{with .CSVURL}}<a class="btn btn-outline" href="{{.}}">{{template "icon" "download"}}Download CSV</a>{{end}}
+</form>
+
+{{if .Error}}
+<div class="banner banner-error" role="alert" id="date-error">{{template "icon" "error"}}<div>{{.Error}}</div></div>
+{{else}}
+{{with .Tiles}}
+<div class="rise tiles an-tiles">
+  <div class="card tile" data-count-key="drivers"><span class="tile-label">Drivers</span><span class="tile-value"><span class="count-up" data-count="{{.Drivers}}">{{.Drivers}}</span></span><span class="tile-note">{{.Compared}} with enough trips to compare</span></div>
+  <div class="card tile" data-count-key="on-time"><span class="tile-label">On time</span>{{if .Split.Known}}<span class="tile-value"><span class="count-up" data-count="{{.Split.Percent}}">{{.Split.Percent}}</span>%</span><span class="tile-foot">{{template "ot-stack" .Split}}</span>{{else}}<span class="tile-value muted">None</span><span class="tile-note">No stop was judged</span>{{end}}</div>
+  <div class="card tile" data-count-key="first-early"><span class="tile-label">Left the first stop early</span>{{if .FirstKnown}}<span class="tile-value tone-early"><span class="count-up" data-count="{{.FirstEarlyShare}}">{{.FirstEarlyShare}}</span>%</span><span class="tile-note">{{.FirstEarly}} of {{if eq .FirstKnown 1}}1 departure{{else}}{{.FirstKnown}} departures{{end}} more than {{$.OnTimeEarly}} ahead</span>{{else}}<span class="tile-value muted">None</span><span class="tile-note">No first stop had a report</span>{{end}}</div>
+  <div class="card tile" data-count-key="no-report"><span class="tile-label">Stops with no report</span>{{if .Stops}}<span class="tile-value"><span class="count-up" data-count="{{.UnknownShare}}">{{.UnknownShare}}</span>%</span><span class="tile-note">{{.Unknown}} of {{if eq .Stops 1}}1 stop{{else}}{{.Stops}} stops{{end}}</span>{{else}}<span class="tile-value muted">None</span><span class="tile-note">No stop was judged</span>{{end}}</div>
+</div>
+{{end}}
+<section class="card" aria-labelledby="dr-list">
+  <div class="card-head"><h3 id="dr-list" style="flex:1">By driver</h3><span class="legend"><span><i class="seg-early"></i>Early</span><span><i class="seg-ok"></i>On time</span><span><i class="seg-late"></i>Late</span></span></div>
+  {{if .Drivers}}
+  <div class="table-wrap"><table class="table cards">
+    <thead><tr><th>Driver</th><th class="right">Trips run</th><th>On time</th><th class="right">Early</th><th class="right">Late</th><th class="right">Left first stop early</th><th class="right">No report</th><th>Against their routes</th></tr></thead>
+    <tbody>
+      {{range .Drivers}}
+      <tr><td><span class="strong">{{.Name}}</span></td><td class="num right nowrap" data-label="Trips run">{{.TripsRun}}</td><td style="min-width:170px">{{if .OnTime}}<div class="an-share"><b class="num">{{.OnTime}}</b><span style="flex:1">{{template "ot-stack" .Split}}</span></div><span class="only-phone" style="display:block;margin-top:2px">{{.OnTime}} on time, {{.EarlyShare}} early, {{.LateShare}} late, {{.Unknown}} no report</span>{{else}}<span class="muted">no stop judged</span>{{end}}</td><td class="num right tone-early hide-phone">{{.EarlyShare}}</td><td class="num right tone-late hide-phone">{{.LateShare}}</td><td class="num right nowrap" data-label="Left first stop early">{{if .FirstKnown}}{{.FirstEarly}} <span class="muted">of {{.FirstKnown}}</span>{{else}}<span class="muted">no report</span>{{end}}</td><td class="num right muted hide-phone">{{.Unknown}}</td><td data-label="Against their routes" style="min-width:210px">{{with .Against}}{{if .Compared}}<b class="num{{if .Marked}} tone-warn{{end}}" style="font-weight:500">{{.Points}}</b>{{if .Marked}}<span class="sr-only">, well below the others</span>{{end}}<span class="sub">{{.Basis}}</span>{{else}}<span class="muted">{{.Text}}</span><span class="sub">{{.Sub}}</span>{{end}}{{end}}</td></tr>
+      {{end}}
+    </tbody>
+  </table></div>
+  <div class="card-foot">A stop is on time when the vehicle left it from {{.OnTimeEarly}} early to {{.OnTimeLate}} late. Against their routes sets a driver's on-time share beside that of the other drivers on the same route in the same hour of the day, counted only at stops where another driver ran too. It is shown from {{.MinTrips}} trips and {{.MinStops}} such stops, and marked when it is {{.MarkPoints}} points or more below over {{.MarkTrips}} trips or more. It is where to start a conversation, not a verdict: a driver who is late where everyone is late has a timetable problem. A trip run from the GTFS frequencies is counted and not judged.</div>
+  {{else}}
+  <p class="card-note">{{if .OneDay}}No driver ran a scheduled trip on this day.{{else}}No driver ran a scheduled trip on these days.{{end}}</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

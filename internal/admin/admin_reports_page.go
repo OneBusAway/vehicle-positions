@@ -340,6 +340,14 @@ func reportsPageView(ctx context.Context, reports *reporting.ServiceReporter, re
 		data["Metric"] = reporting.MetricOnTime
 	}
 
+	// A route's trips have no view by driver. The switch keeps the day the
+	// reader asked for, or none.
+	if query.RouteID == "" {
+		views := analyticsViews(driverReportQuery{Date: query.Date, Days: query.Days}, false)
+		views[0].URL = query.URL()
+		data["Views"] = views
+	}
+
 	date := day.Format(reporting.ReportDateLayout)
 	query.Date = date
 	settings := reports.Settings()

@@ -89,3 +89,43 @@ func TestReportsPage_DriverSession(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, api.Code)
 	assert.Zero(t, store.Reads)
 }
+
+// TestReportDriversPage: the Drivers view is a page of Analytics, signed in
+// to as its other pages are. A viewer sees it, as they see who drove each
+// trip on the Trips page.
+func TestReportDriversPage(t *testing.T) {
+	r, store, _ := reportertest.NewDriverReporter(t)
+	h := newReportsHandler(t, r)
+
+	page := admintest.Serve(h, "/admin/reports/drivers?days=28", nil)
+	assert.Equal(t, http.StatusSeeOther, page.Code)
+	assert.Equal(t, admintest.LoginLocation(http.MethodGet, "/admin/reports/drivers?days=28"), page.Header().Get("Location"))
+	page = admintest.Serve(h, "/admin/reports/drivers", admintest.CookieFor(t, "driver"))
+	assert.Equal(t, http.StatusSeeOther, page.Code)
+	assert.Zero(t, store.Reads, "nothing is worked out for a visitor who may not see it")
+
+	for _, role := range []string{"admin", "viewer"} {
+		rec := admintest.Serve(h, "/admin/reports/drivers?days=28", admintest.CookieFor(t, role))
+		require.Equal(t, http.StatusOK, rec.Code, role)
+		body := rec.Body.String()
+		assert.Contains(t, body, "<title>Analytics · Vehicle Tracker</title>")
+		assert.Equal(t, admintest.RailOpen, admintest.RailLink(body, "/admin/reports"), "the menu marks Analytics as the page open")
+		assert.Contains(t, body, "4 drivers ran 102 trips over the last 28 days")
+		assert.Contains(t, body, "Against their routes")
+	}
+
+	admin := admintest.CookieFor(t, "admin")
+	rec := admintest.Serve(h, "/admin/reports/drivers?date=13-11-2026", admin)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Date must be YYYY-MM-DD.")
+
+	// The view's Download CSV link goes to the API, which takes the same
+	// session cookie.
+	rec = admintest.Serve(h, "/api/v1/admin/reports/drivers?date=2026-09-03&days=28&format=csv", admin)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "text/csv", rec.Header().Get("Content-Type"))
+
+	rec = admintest.Serve(h, "/admin/reports?days=28", admin)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `<a href="/admin/reports/drivers?days=28">Drivers</a>`)
+}
