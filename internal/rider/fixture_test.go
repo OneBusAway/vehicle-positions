@@ -76,7 +76,7 @@ func fixtureIndexEditedFiles(t *testing.T, edits map[string]string) *Index {
 		}
 		require.True(t, replaced, "no fixture member named %q", name)
 	}
-	static, err := gtfs.ParseStatic(zipFixtureFiles(t, files), gtfs.ParseStaticOptions{})
+	static, err := parseStatic(zipFixtureFiles(t, files), "fixture")
 	require.NoError(t, err)
 	ix, err := BuildIndex(static, "fixture", fixtureLoadedAt)
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func fixtureIndexEditedFiles(t *testing.T, edits map[string]string) *Index {
 // fixtureStatic parses the test feed with the given agency timezone.
 func fixtureStatic(t *testing.T, timezone string) *gtfs.Static {
 	t.Helper()
-	static, err := gtfs.ParseStatic(buildFixtureZipWith(t, timezone, 1), gtfs.ParseStaticOptions{})
+	static, err := parseStatic(buildFixtureZipWith(t, timezone, 1), "fixture")
 	require.NoError(t, err)
 	return static
 }
@@ -103,7 +103,7 @@ func fixtureIndex(t *testing.T) *Index {
 // shape_dist_traveled values are multiplied by scale.
 func fixtureIndexWithShapeDistScale(t *testing.T, scale float64) *Index {
 	t.Helper()
-	static, err := gtfs.ParseStatic(buildFixtureZipWith(t, fixtureTimezone, scale), gtfs.ParseStaticOptions{})
+	static, err := parseStatic(buildFixtureZipWith(t, fixtureTimezone, scale), "fixture")
 	require.NoError(t, err)
 	ix, err := BuildIndex(static, "fixture", fixtureLoadedAt)
 	require.NoError(t, err)

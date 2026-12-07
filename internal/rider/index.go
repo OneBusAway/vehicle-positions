@@ -151,7 +151,8 @@ type serviceCalendar struct {
 // in GTFS, so a trip without a usable shape gets one drawn through its stops in
 // sequence. Trips with no stop times, and shapeless trips with fewer than two
 // distinct located stops, are skipped: neither can be verified against a
-// schedule. The static feed is not retained.
+// schedule. The static feed is not retained. It is the feed as parseStatic
+// returns it, which leaves an agency the feed gives no id without one.
 func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index, error) {
 	tz, err := feedTimezone(static)
 	if err != nil {
@@ -387,11 +388,10 @@ func (ix *Index) StopAgencyIDs(stopID string) []string {
 	return out
 }
 
-// feedAgencyID is the agency_id the feed gives an agency, or "". The parser
-// gives an agency with no agency_id the id "<name>_id". That id is not in the
-// feed, so it is not one a consumer could match.
+// feedAgencyID is the agency_id the feed gives an agency, or "": parseStatic
+// has taken off the id the parser makes up for an agency with none.
 func feedAgencyID(agency *gtfs.Agency) string {
-	if agency == nil || agency.Id == agency.Name+"_id" {
+	if agency == nil {
 		return ""
 	}
 	return agency.Id
