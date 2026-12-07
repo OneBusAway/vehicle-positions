@@ -13,6 +13,7 @@
 <form class="range-bar" method="get" action="/admin/reports/drivers">
   {{with .Range}}<div class="seg" role="group" aria-label="Period">{{range .}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
   {{if .OneDay}}<input type="hidden" name="range" value="day">{{else}}{{with .DaysParam}}<input type="hidden" name="days" value="{{.}}">{{end}}{{end}}
+  {{with .SortParam}}<input type="hidden" name="sort" value="{{.}}">{{end}}
   <span class="range-date">
     {{with .PrevURL}}<a class="icon-btn" href="{{.}}" aria-label="Earlier">{{template "icon" "chevron_left"}}</a>{{end}}
     <input class="input input-sm" type="date" name="date" value="{{.Date}}" aria-label="{{if .OneDay}}Service day{{else}}Last day shown{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="date-error"{{end}}>
@@ -35,7 +36,7 @@
 </div>
 {{end}}
 <section class="card" aria-labelledby="dr-list">
-  <div class="card-head"><h3 id="dr-list" style="flex:1">By driver</h3><span class="legend"><span><i class="seg-early"></i>Early</span><span><i class="seg-ok"></i>On time</span><span><i class="seg-late"></i>Late</span></span></div>
+  <div class="card-head filters"><h3 id="dr-list" style="flex:1 1 160px">By driver{{with .SortNote}}<span class="sub" style="margin-left:10px">{{.}}</span>{{end}}</h3>{{if .Drivers}}<div role="group" aria-label="Sort by" style="display:flex;flex-wrap:wrap;gap:8px">{{range .Sorts}}<a class="chip" href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}<span class="legend"><span><i class="seg-early"></i>Early</span><span><i class="seg-ok"></i>On time</span><span><i class="seg-late"></i>Late</span></span></div>
   {{if .Drivers}}
   <div class="table-wrap"><table class="table cards">
     <thead><tr><th>Driver</th><th class="right">Trips run</th><th>On time</th><th class="right">Early</th><th class="right">Late</th><th class="right">Left first stop early</th><th class="right">No report</th><th>Against their routes</th></tr></thead>

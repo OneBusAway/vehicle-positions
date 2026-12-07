@@ -262,6 +262,10 @@ func TestParseDriverReportQuery(t *testing.T) {
 		{"days=14", driverReportQuery{Days: 7}},
 		{"days=28&range=day", driverReportQuery{Days: 1}},
 		{"date=2026-09-02&days=7", driverReportQuery{Date: "2026-09-02", Days: 7}},
+		{"sort=difference", driverReportQuery{Days: 7, Sort: "difference"}},
+		{"sort=on_time&days=28", driverReportQuery{Days: 28, Sort: "on_time"}},
+		{"sort=first_early&range=day", driverReportQuery{Days: 1, Sort: "first_early"}},
+		{"sort=rank", driverReportQuery{Days: 7}},
 	}
 	for _, tt := range tests {
 		q, err := url.ParseQuery(tt.query)
@@ -339,4 +343,140 @@ func TestReportsPage_SwitchToDrivers(t *testing.T) {
 	data, _ = reportsView(t, r, "date=2026-09-02&route_id=R6")
 	assert.Nil(t, data["Views"])
 	assert.NotContains(t, renderReportsContent(t, data), `aria-label="View"`)
+}
+
+// driverNames are the names of the view's rows, in their order.
+func driverNames(data map[string]interface{}) []string {
+	names := make([]string, 0)
+	for _, row := range data["Drivers"].([]driverRow) {
+		names = append(names, row.Name)
+	}
+	return names
+}
+
+// TestReportDriversView_Sorted: the drivers are in the order of their names
+// until another is asked for, and each other order puts first the drivers a
+// supervisor would look at first.
+func TestReportDriversView_Sorted(t *testing.T) {
+	tests := []struct {
+		query string
+		want  []string
+		note  string
+	}{
+		{"days=28", []string{"Asha", "Brian", "Chege", "Dalia"}, ""},
+		{"days=28&sort=rank", []string{"Asha", "Brian", "Chege", "Dalia"}, ""},
+		// Brian is 22.2 points below and Chege 16.6; Dalia has nobody to be
+		// set beside.
+		{"days=28&sort=difference", []string{"Brian", "Chege", "Asha", "Dalia"}, "Furthest below the others first."},
+		// Brian and Chege are both at 66.7%, and Asha and Dalia at 100%.
+		{"days=28&sort=on_time", []string{"Brian", "Chege", "Asha", "Dalia"}, "Lowest share on time first."},
+		// Only Brian leaves a first stop early.
+		{"days=28&sort=first_early", []string{"Brian", "Asha", "Chege", "Dalia"}, "Most first stops left early first."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			data, status := driversView(t, nil, tt.query)
+			require.Equal(t, http.StatusOK, status)
+			assert.Equal(t, tt.want, driverNames(data))
+			assert.Equal(t, tt.note, data["SortNote"])
+
+			html := renderDriversContent(t, data)
+			at := 0
+			for _, name := range tt.want {
+				next := strings.Index(html, `<span class="strong">`+name+`</span>`)
+				require.Greater(t, next, at, name)
+				at = next
+			}
+			if tt.note != "" {
+				assert.Contains(t, html, tt.note)
+			}
+			assert.NotContains(t, html, "<ol", "the rows are not numbered")
+		})
+	}
+}
+
+func TestSortDrivers(t *testing.T) {
+	pct := func(p float64) *float64 { return &p }
+	driver := func(name string, onTime, difference *float64, firstEarly, firstOnTime int) reporting.DriverPeriod {
+		return reporting.DriverPeriod{
+			DriverName: name, OnTimePercent: onTime,
+			FirstStopsEarly: firstEarly, FirstStopsOnTime: firstOnTime,
+			Comparison: reporting.DriverComparison{DifferencePoints: difference},
+		}
+	}
+	// In the order of their names, as the report lists them.
+	drivers := func() []reporting.DriverPeriod {
+		return []reporting.DriverPeriod{
+			driver("Ama", pct(90), pct(4), 0, 10),
+			driver("Ben", nil, nil, 0, 0),
+			driver("Cai", pct(70), pct(-12), 3, 7),
+			driver("Dee", pct(70), nil, 1, 1),
+			driver("Eli", pct(80), pct(-12), 3, 7),
+			driver("Fay", pct(95), pct(0), 2, 18),
+		}
+	}
+	tests := []struct {
+		by   string
+		want []string
+	}{
+		{"", []string{"Ama", "Ben", "Cai", "Dee", "Eli", "Fay"}},
+		{"rank", []string{"Ama", "Ben", "Cai", "Dee", "Eli", "Fay"}},
+		{"difference", []string{"Cai", "Eli", "Fay", "Ama", "Ben", "Dee"}},
+		{"on_time", []string{"Cai", "Dee", "Eli", "Ama", "Fay", "Ben"}},
+		// Dee left her one first stop early, Cai and Eli 3 of 10, Fay 2 of
+		// 20, Ama none of 10; Ben has no first stop judged.
+		{"first_early", []string{"Dee", "Cai", "Eli", "Fay", "Ama", "Ben"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.by, func(t *testing.T) {
+			got := drivers()
+			sortDrivers(got, tt.by)
+			names := make([]string, 0, len(got))
+			for _, d := range got {
+				names = append(names, d.DriverName)
+			}
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}
+
+// TestReportDriversView_SortLinks: the order asked for is kept by the
+// period, the days either side and the Show button, and belongs to this view
+// alone.
+func TestReportDriversView_SortLinks(t *testing.T) {
+	data, _ := driversView(t, nil, "date=2026-08-20&days=28&sort=difference")
+	assert.Equal(t, []analyticsLink{
+		{Label: "Name", URL: "/admin/reports/drivers?date=2026-08-20&days=28"},
+		{Label: "Against their routes", URL: "/admin/reports/drivers?date=2026-08-20&days=28&sort=difference", Current: true},
+		{Label: "On time", URL: "/admin/reports/drivers?date=2026-08-20&days=28&sort=on_time"},
+		{Label: "First stop early", URL: "/admin/reports/drivers?date=2026-08-20&days=28&sort=first_early"},
+	}, data["Sorts"])
+	assert.Equal(t, "/admin/reports/drivers?date=2026-08-20&sort=difference", data["Range"].([]analyticsLink)[1].URL)
+	assert.Equal(t, "/admin/reports/drivers?date=2026-07-23&days=28&sort=difference", data["PrevURL"])
+	assert.Equal(t, "/admin/reports/drivers?date=2026-09-04&days=28&sort=difference", data["NextURL"])
+	assert.Equal(t, []analyticsLink{
+		{Label: "Routes", URL: "/admin/reports?date=2026-08-20&days=28"},
+		{Label: "Drivers", URL: "/admin/reports/drivers?date=2026-08-20&days=28&sort=difference", Current: true},
+	}, data["Views"])
+	assert.Equal(t, "/api/v1/admin/reports/drivers?date=2026-08-20&days=28&format=csv", data["CSVURL"], "the file is in the order of names")
+
+	html := renderDriversContent(t, data)
+	assert.Contains(t, html, `<input type="hidden" name="sort" value="difference">`)
+	assert.Contains(t, html, `<div role="group" aria-label="Sort by"`)
+	assert.Contains(t, html, `<a class="chip" href="/admin/reports/drivers?date=2026-08-20&amp;days=28&amp;sort=difference" aria-current="true">Against their routes</a>`)
+
+	// With no date asked for the chips name none either, and with no order
+	// asked for the form sends none.
+	data, _ = driversView(t, nil, "")
+	assert.Equal(t, "/admin/reports/drivers?sort=on_time", data["Sorts"].([]analyticsLink)[2].URL)
+	assert.True(t, data["Sorts"].([]analyticsLink)[0].Current)
+	assert.NotContains(t, renderDriversContent(t, data), `name="sort"`)
+
+	// A day nobody drove on has nothing to put in order.
+	data, _ = driversView(t, nil, "date=2026-08-30&range=day&sort=difference")
+	assert.NotContains(t, renderDriversContent(t, data), `aria-label="Sort by"`)
+
+	// A date that cannot be read keeps the order for the next one typed.
+	data, _ = driversView(t, nil, "date=13-11-2026&sort=on_time")
+	assert.Contains(t, renderDriversContent(t, data), `<input type="hidden" name="sort" value="on_time">`)
 }

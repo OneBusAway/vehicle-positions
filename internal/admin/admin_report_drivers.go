@@ -1,12 +1,14 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -21,10 +23,73 @@ type driverReportQuery struct {
 	Date string
 	// Days is 1 or one of reporting.AnalyticsPeriods.
 	Days int
+	// Sort is one of driverSorts' keys; "" is by name.
+	Sort string
+}
+
+// driverSorts are the orders the view lists its drivers in. It is not a
+// league table: the order is by name until the reader asks for another, each
+// of the others puts first the drivers a supervisor would look at first and
+// last the ones it has no figure for, and no row is numbered.
+var driverSorts = []struct{ key, label, note string }{
+	{"", "Name", ""},
+	{"difference", "Against their routes", "Furthest below the others first."},
+	{"on_time", "On time", "Lowest share on time first."},
+	{"first_early", "First stop early", "Most first stops left early first."},
+}
+
+// sortDrivers puts drivers, which are in the order of their names, in the
+// order by asks for. Drivers level on it stay in the order of their names.
+func sortDrivers(drivers []reporting.DriverPeriod, by string) {
+	var figure func(d reporting.DriverPeriod) (float64, bool)
+	switch by {
+	case "difference":
+		figure = func(d reporting.DriverPeriod) (float64, bool) {
+			if d.Comparison.DifferencePoints == nil {
+				return 0, false
+			}
+			return *d.Comparison.DifferencePoints, true
+		}
+	case "on_time":
+		figure = func(d reporting.DriverPeriod) (float64, bool) {
+			if d.OnTimePercent == nil {
+				return 0, false
+			}
+			return *d.OnTimePercent, true
+		}
+	case "first_early":
+		figure = func(d reporting.DriverPeriod) (float64, bool) {
+			known := d.FirstStopsOnTime + d.FirstStopsEarly + d.FirstStopsLate
+			if known == 0 {
+				return 0, false
+			}
+			return -float64(d.FirstStopsEarly) / float64(known), true
+		}
+	default:
+		return
+	}
+	slices.SortStableFunc(drivers, func(a, b reporting.DriverPeriod) int {
+		fa, oka := figure(a)
+		fb, okb := figure(b)
+		switch {
+		case oka && okb:
+			return cmp.Compare(fa, fb)
+		case oka:
+			return -1
+		case okb:
+			return 1
+		}
+		return 0
+	})
 }
 
 func parseDriverReportQuery(q url.Values) driverReportQuery {
 	a := driverReportQuery{Date: q.Get("date"), Days: reporting.AnalyticsPeriods[0]}
+	for _, sort := range driverSorts {
+		if q.Get("sort") == sort.key {
+			a.Sort = sort.key
+		}
+	}
 	for _, days := range reporting.AnalyticsPeriods {
 		if q.Get("days") == strconv.Itoa(days) {
 			a.Days = days
@@ -47,6 +112,9 @@ func (q driverReportQuery) values() url.Values {
 		v.Set("range", "day")
 	case q.Days != reporting.AnalyticsPeriods[0]:
 		v.Set("days", strconv.Itoa(q.Days))
+	}
+	if q.Sort != "" {
+		v.Set("sort", q.Sort)
 	}
 	return v
 }
@@ -228,10 +296,11 @@ func driversHeadline(drivers []reporting.DriverPeriod, when string, isToday bool
 func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, q url.Values) (map[string]interface{}, int, error) {
 	query := parseDriverReportQuery(q)
 	data := map[string]interface{}{
-		"Title":  "Analytics",
-		"Page":   "reports",
-		"Date":   query.Date,
-		"OneDay": query.Days == 1,
+		"Title":     "Analytics",
+		"Page":      "reports",
+		"Date":      query.Date,
+		"OneDay":    query.Days == 1,
+		"SortParam": query.Sort,
 	}
 	noSchedule := func() (map[string]interface{}, int, error) {
 		data["NoSchedule"] = true
@@ -251,7 +320,7 @@ func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, 
 	case errors.Is(err, reporting.ErrBadReportDate):
 		data["Headline"] = "That date could not be read"
 		data["Error"] = "Date must be YYYY-MM-DD."
-		data["Views"] = analyticsViews(driverReportQuery{Days: query.Days}, true)
+		data["Views"] = analyticsViews(driverReportQuery{Days: query.Days, Sort: query.Sort}, true)
 		return data, http.StatusBadRequest, nil
 	case errors.Is(err, reporting.ErrNoSchedule):
 		return noSchedule()
@@ -264,6 +333,7 @@ func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, 
 	// The switch and the period keep the day the reader asked for, or none,
 	// so a view opened on yesterday is still on yesterday tomorrow.
 	data["Views"] = analyticsViews(query, true)
+	asked := query
 	oneDay := query
 	oneDay.Days = 1
 	periods := []analyticsLink{{Label: "Day", URL: oneDay.URL(), Current: query.Days == 1}}
@@ -298,6 +368,18 @@ func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, 
 	}
 	data["Lede"] = lede
 
+	sorts := make([]analyticsLink, 0, len(driverSorts))
+	for _, sort := range driverSorts {
+		sorted := query
+		sorted.Date, sorted.Sort = asked.Date, sort.key
+		sorts = append(sorts, analyticsLink{Label: sort.label, URL: sorted.URL(), Current: query.Sort == sort.key})
+		if query.Sort == sort.key {
+			data["SortNote"] = sort.note
+		}
+	}
+	data["Sorts"] = sorts
+
+	sortDrivers(rep.Drivers, query.Sort)
 	rows := make([]driverRow, 0, len(rep.Drivers))
 	for _, d := range rep.Drivers {
 		rows = append(rows, newDriverRow(d))
