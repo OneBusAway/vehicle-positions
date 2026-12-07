@@ -32,7 +32,7 @@ func newHealthTestHandler(t *testing.T, health *feedhealth.FeedHealth) http.Hand
 	t.Cleanup(ll.Stop)
 	h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, apitest.TestMetricsToken, nil, nil, nil,
-		alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, health)
+		alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, health, nil)
 	require.NoError(t, err)
 	return h
 }

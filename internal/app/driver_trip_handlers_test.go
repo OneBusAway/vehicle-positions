@@ -29,7 +29,7 @@ func TestDriverTripsRoute_Wiring(t *testing.T) {
 		return "Bearer " + signed
 	}
 	store := &ownTripsStore{}
-	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil)
 	tests := []struct {
 		name string
 		auth string

@@ -34,7 +34,7 @@ func TestRiderPage_ServedFromTheRiderService(t *testing.T) {
 	t.Cleanup(ll.Stop)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return env.Index }, reportertest.Settings)
 	build := func(svc *api.RiderService) http.Handler {
-		h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", svc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", svc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), nil)
 		require.NoError(t, err)
 		return h
 	}

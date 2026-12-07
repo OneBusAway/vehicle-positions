@@ -45,7 +45,7 @@ func TestTripRoutes_NewTripStartsAtItsFirstStop(t *testing.T) {
 	tracker := trackingtest.NewPlacingTracker(t, ix)
 	limiter := auth.NewVehicleRateLimiter()
 	t.Cleanup(limiter.Stop)
-	mux := newMux(&tripsOnBus1{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&tripsOnBus1{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil)
 	token, err := authtest.GenerateJWT(&model.User{ID: 42, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 	post := func(path string, body any) *httptest.ResponseRecorder {

@@ -48,7 +48,7 @@ func TestAuditLog_FailedSignInsThroughTheServer(t *testing.T) {
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	h, err := newHandler(serverStore{store, recorder}, tracker, nil, ll, adminLL, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		admin.AdminUIConfig{Enabled: true, TrustProxy: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), nil)
 	require.NoError(t, err)
 	serve := func(req *http.Request) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

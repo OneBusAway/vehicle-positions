@@ -77,7 +77,7 @@ func newTextServer(t *testing.T) *textServer {
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	s.Handler, err = newHandler(serverStore{store, &admintest.NoopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), nil)
 	require.NoError(t, err)
 	s.logs = captureLogs(t)
 	return s

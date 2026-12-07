@@ -29,7 +29,7 @@ func TestServer_DatabaseAway(t *testing.T) {
 	t.Cleanup(limiter.Stop)
 	catalog, _ := serverCatalog(t)
 	mux := newMux(serverStore{away, &admintest.NoopStore{}}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "",
-		nil, catalog, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+		nil, catalog, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil)
 
 	checked := map[int]int{}
 	for _, route := range extractRegisteredRoutes(t) {

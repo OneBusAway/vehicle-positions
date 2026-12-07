@@ -30,7 +30,7 @@ func newReportsHandler(t *testing.T, r *reporting.ServiceReporter) http.Handler 
 	t.Cleanup(ll.Stop)
 	h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), r, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), r, feedhealth.NewFeedHealth(time.Now), nil)
 	require.NoError(t, err)
 	return h
 }

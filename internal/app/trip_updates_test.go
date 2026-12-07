@@ -56,7 +56,7 @@ func TestTripUpdates_RiderVehiclesExcluded(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Published, "the rider's trip must be in the positions feed: %+v", res.Summary)
 
-	mux := newMux(&admintest.NoopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), nil, nil, false, false, "", riderSvc, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil)
 	positions := apitest.FetchFeed(t, mux, "/gtfs-rt/vehicle-positions")
 	require.Len(t, positions.GetEntity(), 1)
 	require.Equal(t, "rider:T1:"+startDate, positions.GetEntity()[0].GetId())

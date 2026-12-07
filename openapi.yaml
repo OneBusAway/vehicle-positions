@@ -952,6 +952,91 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /gtfs-rt/service-alerts:
+    get:
+      tags: [feed]
+      summary: GTFS-RT Service Alerts feed
+      description: |
+        Returns a standards-compliant GTFS-RT `FeedMessage` with one `Alert`
+        per rider notice in force: what the agency tells riders about its
+        service, such as a detour, a closed stop or no service on a route. A
+        OneBusAway server reads it with `service-alerts-url` and shows each
+        alert on the routes and stops it covers.
+
+        A notice is in the feed from the moment it is published until it
+        ends, so an app can tell riders ahead; it is taken out when its end
+        passes or an admin ends it. With no notice in force the feed is a
+        header and no entity. The feed is a full dataset on every fetch,
+        stamped with the time of the fetch.
+
+        Each `Alert` carries:
+
+        - a `FeedEntity.id` of `notice-` and the notice's number, the same for
+          the notice's whole life;
+        - `header_text` and `description_text`, plain text, and `url` when the
+          notice has a link: one translation each, tagged with the schedule's
+          `agency_lang` when it gives one;
+        - `effect`, never `UNKNOWN_EFFECT`, and `cause`, `UNKNOWN_CAUSE` when
+          the notice gives none;
+        - one `active_period`, the time service is affected: `start`, and
+          `end` unless the notice runs until further notice. GTFS Realtime
+          deprecated `active_period` in June 2026 for `communication_period`
+          and `impact_period`; this feed moves to them once the generated
+          code it is built with has them;
+        - `informed_entity`: a `route_id`, a `stop_id`, or both for a route at
+          one stop. A stop for every route comes with the `agency_id` of each
+          agency whose routes call there, one entity per agency, because some
+          readers drop an alert they cannot tie to an agency. A notice for the
+          whole network names each agency by `agency_id`. When the schedule's
+          one agency has no id, a stop goes alone and the network is every
+          route.
+
+        `severity_level`, the `tts_` texts, `cause_detail`, `effect_detail`
+        and images are not published. After a schedule reload, a route or
+        stop the new schedule does not have is left out of `informed_entity`,
+        and a notice with none left is left out of the feed, until a schedule
+        that has it is loaded.
+
+        Defaults to protobuf; pass `?format=json` for the protojson-encoded
+        form for debugging.
+
+        Access is the positions feed's: with `FEED_AUTH_ENABLED` it sits
+        behind `requireAPIKey` and needs an `X-API-Key` header; without it the
+        feed is public and the header is ignored.
+      security:
+        - apiKey: []
+      parameters:
+        - in: query
+          name: format
+          required: false
+          schema:
+            type: string
+            enum: [json]
+          description: When set to `json`, returns the protojson-encoded feed.
+      responses:
+        '200':
+          description: GTFS-RT FeedMessage.
+          content:
+            application/x-protobuf:
+              schema:
+                type: string
+                format: binary
+                description: Serialized GTFS-RT `FeedMessage` protobuf.
+            application/json:
+              schema:
+                type: object
+                description: protojson-encoded GTFS-RT `FeedMessage`.
+        '401':
+          description: |
+            The API key was missing, unknown or deactivated. Only reachable
+            when the server runs with `FEED_AUTH_ENABLED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /health:
     get:
       tags: [health]
@@ -2078,8 +2163,8 @@ paths:
         The same counts the admin UI's Feed health page shows. Every response to
         a driver's position report (`POST /api/v1/locations` and
         `POST /api/v1/locations/history`) and to a feed fetch
-        (`GET /gtfs-rt/vehicle-positions` or `GET /gtfs-rt/trip-updates`, in
-        either format) is counted by its status, including requests refused
+        (`GET /gtfs-rt/vehicle-positions`, `GET /gtfs-rt/trip-updates` or
+        `GET /gtfs-rt/service-alerts`, in either format) is counted by its status, including requests refused
         before they reach the handler. The
         minutes and the total are kept in memory: a restart starts them again
         from `since`. Each hour is saved to the database when it closes, and
