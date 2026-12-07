@@ -161,7 +161,7 @@ func renumbered(t *testing.T, store *Store, trips []model.TripSummary, trails ma
 }
 
 // assertSameReport holds a report worked out from the database to the one
-// worked out from memory, route by route.
+// worked out from memory, route by route and then its drivers.
 func assertSameReport(t *testing.T, want, got *reporting.ServiceReport) {
 	t.Helper()
 	require.Len(t, got.Routes, len(want.Routes))
@@ -173,4 +173,5 @@ func assertSameReport(t *testing.T, want, got *reporting.ServiceReport) {
 		}
 		assert.Equal(t, wantRoute, gotRoute, "route %s", wantRoute.RouteID)
 	}
+	assert.Equal(t, want.Drivers, got.Drivers)
 }

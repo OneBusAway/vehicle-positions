@@ -37,6 +37,8 @@ type ServiceReport struct {
 	OnTimeEarlyS int           `json:"on_time_early_s"`
 	OnTimeLateS  int           `json:"on_time_late_s"`
 	Routes       []RouteReport `json:"routes"`
+	// Drivers is each driver who ran a scheduled trip that day.
+	Drivers []DriverReport `json:"drivers"`
 
 	// serviceEnds is the day's last scheduled arrival.
 	serviceEnds time.Time
@@ -89,6 +91,8 @@ type TripReport struct {
 
 	// slots are the runs a trip in frequencies.txt is scheduled to run.
 	slots []runSlot
+	// tallies is what each of Runs counts for its driver, in their order.
+	tallies []driverCounts
 }
 
 // TripFrequencies is a trip that frequencies.txt runs, by headway or at exact
@@ -141,6 +145,7 @@ func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 		OnTimeEarlyS: int(s.OnTimeEarly / time.Second),
 		OnTimeLateS:  int(s.OnTimeLate / time.Second),
 		Routes:       make([]RouteReport, 0),
+		Drivers:      make([]DriverReport, 0),
 		serviceEnds:  dayStart,
 		Location:     ix.Timezone(),
 	}
@@ -160,6 +165,7 @@ func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 		for _, trip := range scheduled {
 			if trip.InFrequencies() {
 				tr := newFrequencyTripReport(trip, dayStart, runs[trip.ID])
+				tr.setRunTallies(nil, s)
 				if ends := tr.ScheduledArrival; ends.After(rep.serviceEnds) {
 					rep.serviceEnds = ends
 				}
@@ -175,8 +181,9 @@ func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 			row.TripsScheduled++
 			if len(tr.Runs) > 0 {
 				row.TripsRun++
-				eval := EvaluateRuns(trip, dayStart, trails[trip.ID], s)
+				eval, each := evaluateRuns(trip, dayStart, trails[trip.ID], s)
 				tr.SetEvaluation(eval)
+				tr.setRunTallies(each, s)
 				counts.merge(eval.counts)
 			}
 			row.Trips = append(row.Trips, tr)
@@ -186,6 +193,7 @@ func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 		row.Gaps = routeGaps(rep, scheduled, dayStart, runs, trails, s)
 		rep.Routes = append(rep.Routes, row)
 	}
+	rep.Drivers = newDriverReports(rep.Routes)
 	return rep, nil
 }
 
@@ -326,6 +334,20 @@ func (tr *TripReport) SetEvaluation(eval RunEvaluation) {
 	tr.ArrivalDeviationS = durationSeconds(eval.arrival)
 	tr.StopsOnTime, tr.StopsEarly, tr.StopsLate, tr.StopsUnknown = eval.counts.onTime, eval.counts.early, eval.counts.late, eval.counts.unknown
 	tr.OnTimePercent, tr.UnknownPercent = eval.counts.onTimePercent(), eval.counts.unknownPercent()
+}
+
+// setRunTallies works out what each of tr's runs counts for its driver: a
+// trip run, and with each, the runs judged on their own trails in the runs'
+// order, how its stops and its first stop stood. A run with no evaluation,
+// as every run of a trip in frequencies.txt is, counts no stop.
+func (tr *TripReport) setRunTallies(each []RunEvaluation, s ReportSettings) {
+	tr.tallies = make([]driverCounts, len(tr.Runs))
+	for i := range tr.Runs {
+		tr.tallies[i] = driverCounts{trips: 1}
+		if i < len(each) {
+			tr.tallies[i] = runTally(each[i], s)
+		}
+	}
 }
 
 func durationSeconds(d *time.Duration) *int {
