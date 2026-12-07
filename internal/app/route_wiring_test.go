@@ -271,6 +271,7 @@ func TestAdminPageRoutes_Wiring(t *testing.T) {
 		{"POST", "/admin/trips/1/end"},
 		{"GET", "/admin/reports"},
 		{"GET", "/admin/reports/drivers"},
+		{"GET", "/admin/reports/drivers/1"},
 		{"GET", "/admin/health"},
 		{"GET", "/admin/rider"},
 		{"GET", "/admin/api-keys"},

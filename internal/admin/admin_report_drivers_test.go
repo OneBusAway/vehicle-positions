@@ -90,7 +90,7 @@ func TestReportDriversView_FourWeeks(t *testing.T) {
 	rows := data["Drivers"].([]driverRow)
 	require.Len(t, rows, 4)
 	assert.Equal(t, driverRow{
-		Name: "Asha", TripsRun: 40,
+		Name: "Asha", URL: "/admin/reports/drivers/1?days=28", TripsRun: 40,
 		OnTime: "100.0%", EarlyShare: "0.0%", LateShare: "0.0%", Unknown: "0.0%",
 		Split:      reporting.OnTimeSplit{Known: true, Percent: 100},
 		FirstEarly: 0, FirstKnown: 40,
@@ -383,7 +383,7 @@ func TestReportDriversView_Sorted(t *testing.T) {
 			html := renderDriversContent(t, data)
 			at := 0
 			for _, name := range tt.want {
-				next := strings.Index(html, `<span class="strong">`+name+`</span>`)
+				next := strings.Index(html, `>`+name+`</a>`)
 				require.Greater(t, next, at, name)
 				at = next
 			}
