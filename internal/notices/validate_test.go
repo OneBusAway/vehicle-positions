@@ -222,5 +222,13 @@ func TestValidate_RefusesEveryDraftWithNoScheduleLoaded(t *testing.T) {
 		require.ErrorAs(t, err, &fe)
 		assert.Equal(t, "targets", fe.Field)
 		assert.Equal(t, "no schedule is loaded, so there is nothing for a notice to cover", fe.Message)
+		assert.ErrorIs(t, err, ErrNoSchedule, "the admin API tells it from a draft at fault")
 	}
+
+	// A draft the rules refuse with a schedule loaded is not this one.
+	d := goodDraft()
+	d.Targets = nil
+	_, err := Validate(d, ridertest.PlainFixtureIndex(t), validateNow)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoSchedule)
 }

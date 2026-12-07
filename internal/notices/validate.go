@@ -37,6 +37,12 @@ func fieldError(field, format string, args ...any) *FieldError {
 	return &FieldError{Field: field, Message: fmt.Sprintf(format, args...)}
 }
 
+// ErrNoSchedule refuses every draft while no schedule is loaded. It is a
+// *FieldError as any refusal is, so the form says it at what the notice
+// covers. The admin API tells it apart: nothing the request holds is wrong,
+// and the same request is taken once a schedule is loaded.
+var ErrNoSchedule = fieldError("targets", "no schedule is loaded, so there is nothing for a notice to cover")
+
 // htmlTag matches an opening or closing tag. No app that shows a notice
 // reads markup, so a rider would see the tag as it is written.
 var htmlTag = regexp.MustCompile(`</?[A-Za-z][^<>]*>`)
@@ -51,7 +57,7 @@ func Validate(d Draft, ix *rider.Index, now time.Time) (Draft, error) {
 	}
 
 	if ix == nil {
-		return d, fieldError("targets", "no schedule is loaded, so there is nothing for a notice to cover")
+		return d, ErrNoSchedule
 	}
 	targets, err := validTargets(d.Targets, ix)
 	if err != nil {
