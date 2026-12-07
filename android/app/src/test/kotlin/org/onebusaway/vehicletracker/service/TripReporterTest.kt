@@ -215,7 +215,7 @@ class TripReporterTest {
 
         reporter.gpsAvailable(false)
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
-        reporter.fixArrived()
+        assertTrue(reporter.fixArrived(fix()))
         assertEquals("cleared as the fix arrives, before its report", TrackingProblem.NONE, tracking.state.value.problem)
         reporter.report(trip, fix())
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
@@ -230,11 +230,48 @@ class TripReporterTest {
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
         val (reporter, tracking) = reporterWith(server)
 
-        reporter.fixArrived()
+        assertTrue(reporter.fixArrived(fix()))
         reporter.gpsAvailable(false)
         reporter.report(trip, fix())
         assertEquals(1, server.requestCount)
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        server.shutdown()
+    }
+
+    // A phone with no satellites still gets fixes, from cell towers, and Play services still calls location
+    // available. Seen on a Motorola: 34 fixes of 200 m and 600 m accuracy in a night, each one reported.
+    @Test fun `a fix too coarse to use says no gps and the next good one clears it`() = runTest {
+        val server = MockWebServer().apply { start() }
+        val (reporter, tracking) = reporterWith(server)
+        fun fixOf(accuracy: Double?) = fix().copy(accuracy = accuracy)
+
+        assertTrue("no accuracy is nothing to judge by", reporter.fixArrived(fixOf(null)))
+        assertTrue("the limit itself is fine", reporter.fixArrived(fixOf(MAX_FIX_ACCURACY_M)))
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+
+        assertFalse(reporter.fixArrived(fixOf(MAX_FIX_ACCURACY_M + 0.5)))
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        assertFalse("a cell tower's", reporter.fixArrived(fixOf(600.0)))
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+
+        assertTrue(reporter.fixArrived(fixOf(12.0)))
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+        assertEquals("fixArrived sends nothing itself", 0, server.requestCount)
+        server.shutdown()
+    }
+
+    // The send's own problem is still there under No GPS, as it is when Play services says location has gone.
+    @Test fun `a coarse fix keeps the send's problem for when a good one comes`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
+        val (reporter, tracking) = reporterWith(server)
+
+        reporter.report(trip, fix())
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        assertFalse(reporter.fixArrived(fix().copy(accuracy = 600.0)))
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
         server.shutdown()
     }
 
