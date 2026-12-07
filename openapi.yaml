@@ -1910,6 +1910,14 @@ paths:
         not serve the stop and is not in the order. Only driver trips are
         counted.
 
+        `drivers` adds the same day up by who drove. A driver alone on a
+        trip has the trip's stops. Where several driver trips ran one GTFS
+        trip, each is judged on its own vehicle's fixes alone, at the stops
+        from the first to the last it is known to have passed, so a stop
+        outside the part a driver drove is no missing report of theirs, and
+        a stop two of them passed is judged for both. A driver's run of a
+        trip in frequencies.txt is a trip run with no stop judged.
+
         A day before today's service date is kept in memory once its last
         scheduled arrival is an hour past, until the schedule is next
         reloaded; today is worked out again on every request.
@@ -4242,7 +4250,7 @@ components:
 
     ServiceReport:
       type: object
-      required: [date, timezone, on_time_early_s, on_time_late_s, routes]
+      required: [date, timezone, on_time_early_s, on_time_late_s, routes, drivers]
       properties:
         date:
           type: string
@@ -4266,6 +4274,13 @@ components:
             catalog's display order. Empty when nothing is scheduled.
           items:
             $ref: '#/components/schemas/RouteServiceReport'
+        drivers:
+          type: array
+          description: |
+            Each driver who ran a scheduled trip that day, by name. Empty
+            when none did.
+          items:
+            $ref: '#/components/schemas/ServiceReportDriver'
 
     RouteServiceReport:
       type: object
@@ -4508,7 +4523,7 @@ components:
 
     ServiceReportRun:
       type: object
-      required: [id, vehicle_id, vehicle_label, driver_name]
+      required: [id, vehicle_id, vehicle_label, user_id, driver_name]
       properties:
         id:
           type: integer
@@ -4518,8 +4533,130 @@ components:
           $ref: '#/components/schemas/VehicleID'
         vehicle_label:
           type: string
+        user_id:
+          type: integer
+          format: int64
+          description: The driver's user id, as in `GET /api/v1/admin/users`.
         driver_name:
           type: string
+
+    ServiceReportDriver:
+      type: object
+      required:
+        - user_id
+        - driver_name
+        - trips_run
+        - stops_on_time
+        - stops_early
+        - stops_late
+        - stops_unknown
+        - first_stops_on_time
+        - first_stops_early
+        - first_stops_late
+        - on_time_percent
+        - unknown_percent
+        - routes
+      properties:
+        user_id:
+          type: integer
+          format: int64
+        driver_name:
+          type: string
+        trips_run:
+          type: integer
+          minimum: 0
+          description: |
+            The driver's trips that ran a scheduled trip that day, a run of a
+            trip in frequencies.txt included.
+        stops_on_time:
+          type: integer
+          minimum: 0
+          description: |
+            Judged stops the driver's own vehicle passed on time. The four
+            stop counts are over the driver's runs of timetabled trips: every
+            judged stop of a trip the driver ran alone, and of a trip several
+            drivers ran, the stops from the first to the last this driver's
+            vehicle is known to have passed.
+        stops_early:
+          type: integer
+          minimum: 0
+        stops_late:
+          type: integer
+          minimum: 0
+        stops_unknown:
+          type: integer
+          minimum: 0
+          description: Judged stops with no fix of the driver's vehicle within 2 minutes either side of it passing them.
+        first_stops_on_time:
+          type: integer
+          minimum: 0
+          description: |
+            Runs of timetabled trips that left their first stop inside the
+            on-time window. The three first-stop counts leave out a run not
+            known to have left its first stop.
+        first_stops_early:
+          type: integer
+          minimum: 0
+          description: Runs that left their first stop more than `on_time_early_s` before its scheduled departure.
+        first_stops_late:
+          type: integer
+          minimum: 0
+          description: Runs that left their first stop more than `on_time_late_s` after its scheduled departure.
+        on_time_percent:
+          type: [number, 'null']
+          description: |
+            `stops_on_time` as a percentage of the stops with a known time, to
+            one decimal place. Null when no stop time is known.
+        unknown_percent:
+          type: [number, 'null']
+          description: |
+            `stops_unknown` as a percentage of the driver's judged stops, to
+            one decimal place. Null when the driver has none.
+        routes:
+          type: array
+          description: The driver's runs on each route they drove, in the order of the report's routes.
+          items:
+            $ref: '#/components/schemas/ServiceReportDriverRoute'
+
+    ServiceReportDriverRoute:
+      type: object
+      required:
+        - route_id
+        - trips_run
+        - stops_on_time
+        - stops_early
+        - stops_late
+        - stops_unknown
+        - first_stops_on_time
+        - first_stops_early
+        - first_stops_late
+      properties:
+        route_id:
+          type: string
+        trips_run:
+          type: integer
+          minimum: 0
+        stops_on_time:
+          type: integer
+          minimum: 0
+        stops_early:
+          type: integer
+          minimum: 0
+        stops_late:
+          type: integer
+          minimum: 0
+        stops_unknown:
+          type: integer
+          minimum: 0
+        first_stops_on_time:
+          type: integer
+          minimum: 0
+        first_stops_early:
+          type: integer
+          minimum: 0
+        first_stops_late:
+          type: integer
+          minimum: 0
 
     FeedHealth:
       type: object

@@ -104,8 +104,17 @@ func TestServiceReporter_DemoDayIsUnchanged(t *testing.T) {
 		routes = append(routes, fmt.Sprintf("%s scheduled %d run %d stops %d/%d/%d/%d",
 			route.RouteID, route.TripsScheduled, route.TripsRun, route.StopsOnTime, route.StopsEarly, route.StopsLate, route.StopsUnknown))
 		for _, trip := range route.Trips {
+			// A run as it was then, before it named its driver's user id.
+			type runThen struct {
+				ID                                  int64
+				VehicleID, VehicleLabel, DriverName string
+			}
+			runs := make([]runThen, 0, len(trip.Runs))
+			for _, run := range trip.Runs {
+				runs = append(runs, runThen{run.ID, run.VehicleID, run.VehicleLabel, run.DriverName})
+			}
 			fmt.Fprintf(digest, "%s %d %d %v %v %v %d/%d/%d/%d\n", trip.GtfsTripID,
-				trip.ScheduledDeparture.Unix(), trip.ScheduledArrival.Unix(), trip.Runs,
+				trip.ScheduledDeparture.Unix(), trip.ScheduledArrival.Unix(), runs,
 				deref(trip.DepartureDeviationS), deref(trip.ArrivalDeviationS),
 				trip.StopsOnTime, trip.StopsEarly, trip.StopsLate, trip.StopsUnknown)
 		}

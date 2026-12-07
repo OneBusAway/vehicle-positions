@@ -267,6 +267,106 @@ func TestEvaluateRuns_ASecondVehicleFinishesTheTrip(t *testing.T) {
 	assert.Equal(t, stopCounts{onTime: 2, late: 1}, got.counts)
 }
 
+// TestEvaluateRuns_ATripRunOnceIsItsRun: a driver alone on a trip is judged
+// as the trip is, a stop with no report included, so the drivers of a day
+// add up to its routes.
+func TestEvaluateRuns_ATripRunOnceIsItsRun(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
+	for i, run := range reportingtest.ReportFixtureRuns {
+		trip := ridertest.MustTrip(t, ix, run.TripID)
+		whole, each := evaluateRuns(trip, reportingtest.ReportDayStart, [][]model.LocationPoint{trails[trips[i].ID]}, testReportSettings)
+		assert.Equal(t, []RunEvaluation{whole}, each, run.TripID)
+	}
+
+	// A driver who ended the trip past ST2 with nobody to take it on: ST3 is
+	// a stop of theirs with no report.
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	endedShort := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(7, 57, 0), Along: 0}, {At: reportingtest.HMS(8, 0, 0), Along: 0}, {At: reportingtest.HMS(8, 1, 40), Along: 500}, {At: reportingtest.HMS(8, 5, 0), Along: 500}, {At: reportingtest.HMS(8, 5, 40), Along: 700},
+	}, nil)
+	_, each := evaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{endedShort}, testReportSettings)
+	require.Len(t, each, 1)
+	assert.Equal(t, stopCounts{onTime: 2, unknown: 1}, each[0].counts)
+}
+
+// TestEvaluateRuns_EachDriverOfASharedTrip: the vehicle that broke down past
+// ST2 is judged at ST1 and ST2 and the one that took the trip on at ST3.
+// Neither has a stop with no report for the part the other drove.
+func TestEvaluateRuns_EachDriverOfASharedTrip(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	brokeDown := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(7, 57, 0), Along: 0}, {At: reportingtest.HMS(8, 0, 0), Along: 0}, {At: reportingtest.HMS(8, 1, 40), Along: 500}, {At: reportingtest.HMS(8, 5, 0), Along: 500}, {At: reportingtest.HMS(8, 5, 40), Along: 700},
+	}, nil)
+	replacement := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, []reportingtest.ReportLeg{
+		{At: reportingtest.HMS(8, 20, 0), Along: 650}, {At: reportingtest.HMS(8, 21, 10), Along: t1.Shape.Length}, {At: reportingtest.HMS(8, 23, 0), Along: t1.Shape.Length},
+	}, nil)
+
+	whole, each := evaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{brokeDown, replacement}, testReportSettings)
+	assert.Equal(t, stopCounts{onTime: 2, late: 1}, whole.counts)
+	require.Len(t, each, 2)
+	assert.Equal(t, stopCounts{onTime: 2}, each[0].counts)
+	require.NotNil(t, each[0].departure, "the first vehicle left ST1")
+	assert.Equal(t, 6*time.Second, *each[0].departure)
+	assert.Nil(t, each[0].arrival)
+	assert.Equal(t, stopCounts{late: 1}, each[1].counts)
+	assert.Nil(t, each[1].departure, "the second vehicle never left ST1")
+	require.NotNil(t, each[1].arrival)
+}
+
+// TestEvaluateRuns_ATripRunTwiceIsJudgedForBoth: the trip is on time, as its
+// first run was, and the driver who ran it again an hour later was late at
+// every stop.
+func TestEvaluateRuns_ATripRunTwiceIsJudgedForBoth(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	onTime := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, reportingtest.StraightLegs(reportingtest.HMS(7, 57, 0), reportingtest.HMS(8, 0, 0), reportingtest.HMS(8, 8, 10))(t1), nil)
+	anHourLater := reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, reportingtest.StraightLegs(reportingtest.HMS(8, 57, 0), reportingtest.HMS(9, 0, 0), reportingtest.HMS(9, 8, 10))(t1), nil)
+
+	whole, each := evaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{anHourLater, onTime}, testReportSettings)
+	assert.Equal(t, stopCounts{onTime: 3}, whole.counts)
+	require.Len(t, each, 2)
+	assert.Equal(t, stopCounts{late: 3}, each[0].counts)
+	assert.Equal(t, stopCounts{onTime: 3}, each[1].counts)
+}
+
+// TestEvaluateRuns_ASharedTripKeepsASilenceInsideARun: a phone silent past
+// ST2 between two stops it reported at is a stop with no report of that
+// driver's, shared trip or not, and a run that sent nothing has no stop.
+func TestEvaluateRuns_ASharedTripKeepsASilenceInsideARun(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	silent := reportingtest.WithoutFixes(
+		reportingtest.DriveTrip(t1, reportingtest.ReportDayStart, reportingtest.StraightLegs(reportingtest.HMS(7, 57, 0), reportingtest.HMS(8, 0, 0), reportingtest.HMS(8, 8, 10))(t1), nil),
+		reportingtest.ReportDayStart, reportingtest.HMS(8, 6, 50), reportingtest.HMS(8, 9, 20))
+
+	_, each := evaluateRuns(t1, reportingtest.ReportDayStart, [][]model.LocationPoint{silent, nil}, testReportSettings)
+	require.Len(t, each, 2)
+	assert.Equal(t, stopCounts{onTime: 2, unknown: 1}, each[0].counts)
+	assert.Equal(t, RunEvaluation{}, each[1])
+}
+
+func TestDrivenCounts(t *testing.T) {
+	cases := []struct {
+		name     string
+		verdicts []StopVerdict
+		want     stopCounts
+	}{
+		{"every stop known", []StopVerdict{stopOnTime, stopEarly, stopLate}, stopCounts{onTime: 1, early: 1, late: 1}},
+		{"unknown before the first and after the last are left out", []StopVerdict{stopUnknown, stopLate, stopOnTime, stopUnknown, stopUnknown}, stopCounts{onTime: 1, late: 1}},
+		{"unknown between two known is counted", []StopVerdict{stopOnTime, stopUnknown, stopUnknown, stopEarly}, stopCounts{onTime: 1, early: 1, unknown: 2}},
+		{"one known stop", []StopVerdict{stopUnknown, stopEarly, stopUnknown}, stopCounts{early: 1}},
+		{"none known", []StopVerdict{stopUnknown, stopUnknown}, stopCounts{}},
+		{"no stops", nil, stopCounts{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, drivenCounts(tc.verdicts))
+		})
+	}
+}
+
 func TestEvaluateRuns_NoPoints(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	got := EvaluateRuns(ridertest.MustTrip(t, ix, "T1"), reportingtest.ReportDayStart, nil, testReportSettings)
@@ -285,6 +385,11 @@ func TestEvaluateRuns_ShapeDrawnThroughStops(t *testing.T) {
 
 	got := EvaluateRuns(t4, reportingtest.ReportDayStart, [][]model.LocationPoint{points}, testReportSettings)
 	assert.Equal(t, RunEvaluation{counts: stopCounts{unknown: 2}}, got)
+
+	// Run twice, neither driver has a stop: no vehicle is placed on it.
+	whole, each := evaluateRuns(t4, reportingtest.ReportDayStart, [][]model.LocationPoint{points, points}, testReportSettings)
+	assert.Equal(t, RunEvaluation{counts: stopCounts{unknown: 2}}, whole)
+	assert.Equal(t, []RunEvaluation{{}, {}}, each)
 }
 
 func TestStopCounts_Percentages(t *testing.T) {
