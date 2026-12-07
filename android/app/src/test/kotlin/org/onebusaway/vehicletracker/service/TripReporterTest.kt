@@ -275,6 +275,38 @@ class TripReporterTest {
         server.shutdown()
     }
 
+    // A send's result that landed just as a coarse fix arrived could write its own status over No GPS (Aaron on
+    // #977). Only the first coarse fix said No GPS then, so nothing brought it back while the fixes stayed coarse.
+    @Test fun `every coarse fix says no gps again, whatever was shown since`() = runTest {
+        val server = MockWebServer().apply { start() }
+        val (reporter, tracking) = reporterWith(server)
+        val coarse = fix().copy(accuracy = 600.0)
+
+        assertFalse(reporter.fixArrived(coarse))
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        tracking.update { it.copy(problem = TrackingProblem.NONE) }
+        assertFalse(reporter.fixArrived(coarse))
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        server.shutdown()
+    }
+
+    // Each good fix shows the send's problem as it stands, so one a report has cleared does not come back with it.
+    @Test fun `a good fix after a report went through shows no problem`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        val (reporter, tracking) = reporterWith(server)
+
+        reporter.report(trip, fix())
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        reporter.report(trip, fix())
+        assertEquals(2, server.requestCount)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+        server.shutdown()
+    }
+
     @Test fun `invalid bearing dropped and negative speed clamped`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
