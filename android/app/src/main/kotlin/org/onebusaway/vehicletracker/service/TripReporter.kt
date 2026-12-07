@@ -105,14 +105,13 @@ class TripReporter @Inject constructor(
      *
      * The service calls this as the fix arrives, on the callback's thread, and only then launches its [report]. Were
      * the report to clear it, No GPS said between the two would be undone by a fix older than it.
+     *
+     * Every fix says which it is, not only the first after a change, so each coarse one says No GPS again whatever
+     * has been shown since.
      */
     fun fixArrived(fix: LocationFix): Boolean {
-        if (fix.isTooCoarse) {
-            if (gpsAvailable) gpsAvailable(false)
-            return false
-        }
-        if (!gpsAvailable) gpsAvailable(true)
-        return true
+        gpsAvailable(!fix.isTooCoarse)
+        return !fix.isTooCoarse
     }
 
     /**
