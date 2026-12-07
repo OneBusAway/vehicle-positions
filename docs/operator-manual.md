@@ -835,12 +835,15 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
 
 - The top shows the vehicle, the route in its colour, whether the trip is
   **Running** or **Completed**, and how it stood at its last stop. Under it
-  are the driver, whose name opens their day in **Analytics** (see
-  [Drivers](#drivers)), the vehicle's ID when its name is something else, the
+  are the driver, the vehicle's ID when its name is something else, the
   GTFS trip and block, when it started and ended, how long it
   took, how many of its stops were on time and how many reports the phone
-  sent. An active trip has **End trip** here too; it works as on **Trips** and
-  takes you back there.
+  sent. The driver's name opens their day in **Analytics** (see
+  [Drivers](#drivers)) when the trip was a run of a scheduled trip. A trip
+  started with only a route, or one the schedule now loaded does not have on
+  that day, counts for no driver's day, so its name is not a link. An active
+  trip has **End trip** here too; it works as on **Trips** and takes you back
+  there.
 - The map draws the trail in the route's colour over the trip's route in
   grey, with its stops. A dashed line is a gap: more than 5 minutes (the
   staleness threshold) with no report. The marker starts on the last report.
@@ -1084,7 +1087,8 @@ the date box work as on **Routes**, and **Download CSV** saves the rows.
 
 - **Trips run**: the scheduled trips the driver ran. A trip two drivers ran,
   the second taking over after a breakdown, counts for both, each judged at
-  the stops their own vehicle passed.
+  the stops their own vehicle passed. A trip one driver ended and started
+  again counts once.
 - **On time**, **Early**, **Late** and **No report** are counted as on
   **Routes**, over the driver's own stops.
 - **Left first stop early**: on how many of their trips the vehicle left the
@@ -1133,8 +1137,10 @@ line, with a row for each day they drove, and **By route** sets them against
 each of their routes in turn. Click a day to see that day alone: **Trips**
 then lists each trip the driver ran, with how it left the first stop and
 reached the last and how many of its stops were on time, and each opens the
-trip's page. **Trips by this driver** opens **Trips** searched for their name,
-and **All drivers** goes back to the list in the order you left it.
+trip's page. A trip they ended and started again is one row, which says how
+many times it was started, names each vehicle and opens the first of those
+runs. **Trips by this driver** opens **Trips** searched for their name, and
+**All drivers** goes back to the list in the order you left it.
 
 ### The feed itself
 
