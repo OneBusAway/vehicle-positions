@@ -338,6 +338,32 @@ class TripReporterTest {
         server.shutdown()
     }
 
+    // A send's problem says more than No Network, and No GPS comes first as it does over a send's problem. Neither
+    // forgets that the network is gone.
+    @Test fun `no network from Android does not replace a send's problem or no gps`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        val (reporter, tracking) = reporterWith(server)
+
+        reporter.report(trip, fix())
+        reporter.networkLost()
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+
+        reporter.report(trip, fix())
+        assertEquals(2, server.requestCount)
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+
+        assertFalse(reporter.fixArrived(fix().copy(accuracy = 600.0)))
+        reporter.networkLost()
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
+        server.shutdown()
+    }
+
     @Test fun `invalid bearing dropped and negative speed clamped`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
