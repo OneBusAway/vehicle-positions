@@ -1162,6 +1162,7 @@ hours or 7 days, and since the server started:
 | Row | What it means |
 |---|---|
 | **Reports accepted** | The server took the position. |
+| **Ignored, fix coarser than 100 m** | The phone sent a position it was unsure of by more than 100 metres, as it does with no view of the sky, and the server dropped it. The phone is not at fault and sends nothing again. A vehicle with only these is not counted in **Vehicles reporting**, and shows as **Gone quiet** in Alerts. |
 | **Rejected as invalid** | The phone sent a report the server would not take: malformed (400), for a trip the driver is not running (409), or in the wrong format (415). |
 | **Rejected, signed out or not allowed** | The phone was not signed in, or the driver is not assigned to the vehicle, or the vehicle is deactivated (401, 403). |
 | **Rejected, rate limited** | The phone reported more often than once every 5 seconds on average (429). |
