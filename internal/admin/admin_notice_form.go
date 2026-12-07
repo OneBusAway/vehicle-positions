@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -170,6 +171,92 @@ func (f noticeFormData) draft(loc *time.Location, now time.Time) (notices.Draft,
 	return req.Draft(now)
 }
 
+// noticeOutlook is what the form says about a notice beside its fields, before
+// it is published: when it runs, what it reaches in the schedule, and what
+// an admin may want to think about again. None of it stops a notice.
+type noticeOutlook struct {
+	Period string   `json:"period"`
+	Reach  string   `json:"reach"`
+	Hints  []string `json:"hints"`
+}
+
+// noticeLongRun is how long a notice runs before the form says it belongs in
+// the schedule.
+const noticeLongRun = 31 * 24 * time.Hour
+
+// outlook is the form's outlook as of now. A form with no end yet is read as
+// open, so the reach is there while the rest is still being written; one
+// whose times cannot be read has none.
+func (f noticeFormData) outlook(ix *rider.Index, now time.Time) noticeOutlook {
+	out := noticeOutlook{Hints: make([]string, 0)}
+	loc := pageLocation(ix)
+	if f.EndsAt == "" {
+		f.Open = true
+	}
+	d, err := f.draft(loc, now)
+	if err != nil {
+		return out
+	}
+	period := noticePeriod(d.StartsAt, d.EndsAt, loc, now)
+	out.Period = strings.ToUpper(period[:1]) + period[1:]
+	out.Reach = noticeReachWords(notices.CountReach(ix, d, now), len(d.Targets))
+
+	if d.EndsAt != nil && d.EndsAt.Sub(d.StartsAt) > noticeLongRun {
+		out.Hints = append(out.Hints, "This notice runs for more than 31 days. A change that long belongs in the schedule itself.")
+	}
+	if d.Effect == notices.NoService && ix != nil {
+		for _, t := range d.Targets {
+			switch stop, ok := ix.Stop(t.StopID); {
+			case t.Network():
+				out.Hints = append(out.Hints, "This tells riders that nothing runs anywhere on the network.")
+			case ok && t.RouteID == "" && len(stop.Routes) > 1:
+				out.Hints = append(out.Hints, countOf(len(stop.Routes), "route calls", "routes call")+" at "+stop.Name+". Apps may show it closed for all of them: choose the route if only one is affected.")
+			}
+		}
+	}
+	return out
+}
+
+// noticeReachWords is a reach as the form says it. targets is how many
+// targets the notice has, which tells nothing chosen yet from nothing found.
+func noticeReachWords(r notices.Reach, targets int) string {
+	switch {
+	case targets == 0:
+		return "Nothing is covered yet."
+	case r.Routes == 0 && r.Stops == 0:
+		return "Nothing in the schedule loaded now is covered."
+	}
+	trips := "about " + countOf(r.Trips, "scheduled trip", "scheduled trips")
+	switch {
+	case r.Trips == 0 && r.Headway:
+		trips = "trips that run by headway"
+	case r.Trips == 0:
+		trips = "no scheduled trip"
+	}
+	window := " before it ends"
+	switch {
+	case r.Open:
+		window = " a day"
+	case r.Capped:
+		window = " in the next " + strconv.Itoa(notices.ReachDays) + " days"
+	}
+	words := countOf(r.Routes, "route", "routes") + ", " + countOf(r.Stops, "stop", "stops") + " and " + trips + window + "."
+	if r.Headway && r.Trips > 0 {
+		words += " Trips that run by headway are not counted."
+	}
+	return words
+}
+
+// noticeReach answers the form's script with the outlook of the form as it
+// stands, read exactly as a post to publish it would be. It changes nothing.
+func (ui *AdminUI) noticeReach(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, noticeFormFromRequest(r).outlook(ui.notices.Schedule(), time.Now()))
+}
+
 // noticeFieldLabels is each field of a notice the rules name at the start of
 // a refusal, as the form names it, and noticeTimeWords the two times
 // wherever a refusal names them.
@@ -308,6 +395,7 @@ func (ui *AdminUI) renderNoticeForm(w http.ResponseWriter, r *http.Request, stat
 		"Gone":           gone,
 		"NoSchedule":     ix == nil,
 		"MapFile":        ui.mapFile,
+		"Outlook":        form.outlook(ix, time.Now()),
 		"Timezone":       pageLocation(ix).String(),
 		"MaxHeader":      notices.MaxHeaderLength,
 		"MaxDescription": notices.MaxDescriptionLength,

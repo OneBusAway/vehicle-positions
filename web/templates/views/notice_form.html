@@ -73,7 +73,7 @@
       <label class="label" for="header">Header</label>
       <input class="input" id="header" name="header" type="text" value="{{.Header}}" maxlength="{{$.MaxHeader}}"{{if $ro}} readonly{{else}} required{{end}}{{if eq .ErrorField "header"}} aria-invalid="true" aria-describedby="header-err header-help"{{else}} aria-describedby="header-help"{{end}}>
       {{if eq .ErrorField "header"}}<div class="field-error" id="header-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
-      <div class="help" id="header-help">One line that says what and where, up to {{$.MaxHeader}} characters. It is all a rider sees in a notification.</div>
+      <div class="help" id="header-help">One line that says what and where, up to {{$.MaxHeader}} characters. It is all a rider sees in a notification.{{if not $ro}} <span class="js-only" id="header-left"></span>{{end}}</div>
     </div>
 
     <div class="field">
@@ -105,6 +105,24 @@
       </div>
       <p class="card-foot" id="notice-covers" aria-live="polite"></p>
     </div>
+    <section class="card" aria-labelledby="pv-h">
+      <div class="card-head"><h3 id="pv-h">What riders will see</h3></div>
+      <div class="nt-alert">
+        <div><span class="pill" id="pv-effect">{{range $.Effects}}{{if .Chosen}}{{.Label}}{{end}}{{end}}</span></div>
+        <div class="hd" id="pv-header" data-empty="The header">{{.Header}}</div>
+        <div class="when" id="pv-period">{{$.Outlook.Period}}</div>
+        <div class="tx" id="pv-text" data-empty="What riders should do instead">{{.Description}}</div>
+        <div class="lk" id="pv-link"{{if not .URL}} hidden{{end}}>{{template "icon-sm" "open_in_new"}}<span>{{.URL}}</span></div>
+      </div>
+      <p class="card-foot">Each app lays a notice out its own way. The words are these.</p>
+    </section>
+    <section class="card" aria-labelledby="reach-h">
+      <div class="card-head"><h3 id="reach-h">Reach</h3></div>
+      <div class="nt-reach" aria-live="polite">
+        <p id="notice-reach">{{$.Outlook.Reach}}</p>
+        <ul class="nt-hints" id="notice-hints">{{range $.Outlook.Hints}}<li>{{.}}</li>{{end}}</ul>
+      </div>
+    </section>
   </aside>
   {{end}}
   {{if $ro}}</div>{{else}}

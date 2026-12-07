@@ -517,6 +517,18 @@
   .nt-map { position: relative; height: min(48vh, 420px); min-height: 260px; }
   .nt-map .map-ctl { bottom: 16px; }
   .nt-pick { display: grid; gap: 8px; }
+  /* The notice as an app shows it: its kind, its header, when, its words. An empty line holds its place, so the card does not jump as the admin types. */
+  .nt-alert { display: grid; gap: 6px; padding: 4px 18px 16px; min-width: 0; overflow-wrap: anywhere; }
+  .nt-alert .hd { font: 500 16px/22px var(--font-sans); }
+  .nt-alert .when, .nt-alert .lk { font-size: 13px; line-height: 18px; color: var(--ink-3); }
+  .nt-alert .tx { font-size: 14px; line-height: 20px; color: var(--ink-2); white-space: pre-line; }
+  .nt-alert .lk { display: flex; gap: 6px; align-items: flex-start; color: var(--primary); }
+  .nt-alert .hd:empty::before, .nt-alert .tx:empty::before { content: attr(data-empty); color: var(--ink-3); font-weight: 400; }
+  .nt-alert .pill:empty, .nt-alert .when:empty { display: none; }
+  .nt-reach { display: grid; gap: 8px; padding: 0 18px 16px; font-size: 14px; line-height: 20px; }
+  .nt-reach p { margin: 0; min-height: 20px; }
+  .nt-hints { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 18px; color: var(--warn-text); }
+  .nt-hints:empty { display: none; }
   .nt-chosen { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .nt-chosen li { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 2px 4px 2px 14px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
   .nt-chosen .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

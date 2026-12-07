@@ -190,7 +190,50 @@
       : "Nothing is covered yet. Choose a route above, or a stop here on the map.";
   }
 
-  changed = function () { rows(); draw(); say(); };
+  /* What riders will see, and what the notice reaches. The words are copied from the fields as they are typed.
+     When it runs, its reach and its hints are the server's, which reads the form as a post to publish it would
+     be read, and are asked for once the typing has paused. */
+  var by = function (id) { return document.getElementById(id); };
+  var header = by("header"), words = by("description"), link = by("url"), left = by("header-left");
+  var asking = 0, asked = 0;
+  function mirror() {
+    if (!by("pv-header")) return;
+    var effect = form.querySelector('input[name="effect"]:checked');
+    by("pv-effect").textContent = effect ? effect.parentNode.textContent : "";
+    by("pv-header").textContent = header.value;
+    by("pv-text").textContent = words.value;
+    by("pv-link").hidden = !link.value;
+    by("pv-link").lastChild.textContent = link.value;
+    if (left) left.textContent = count(header.maxLength - header.value.length, "character", "characters") + " left.";
+    // "No service" for the whole network is the one notice that asks before it goes out.
+    if (locked) return;
+    if (network.checked && effect && effect.value === "NO_SERVICE") {
+      form.dataset.confirm = "Tell riders that nothing is running?";
+      form.dataset.confirmText = "This notice says there is no service on any route or at any stop.";
+      form.dataset.confirmOk = form.querySelector('[type="submit"]').textContent;
+    } else delete form.dataset.confirm;
+  }
+  function outlook() {
+    if (locked || !by("notice-reach")) return;
+    clearTimeout(asking);
+    asking = setTimeout(function () {
+      var mine = ++asked;
+      fetch("/admin/notices/reach", { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams(new FormData(form)) })
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+        .then(function (o) {
+          // An answer to an older state of the form is dropped.
+          if (mine !== asked) return;
+          by("pv-period").textContent = o.period;
+          by("notice-reach").textContent = o.reach;
+          var hints = by("notice-hints");
+          hints.textContent = "";
+          o.hints.forEach(function (h) { hints.appendChild(make("li", "", h)); });
+        }, function () {});
+    }, 350);
+  }
+
+  changed = function () { rows(); draw(); say(); mirror(); outlook(); };
   form.addEventListener("change", changed);
-  changed();
+  form.addEventListener("input", function (e) { if (e.target !== find) { mirror(); outlook(); } });
+  rows(); draw(); say(); mirror();
 })();
