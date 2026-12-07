@@ -870,6 +870,61 @@ A trip run twice, say by a second vehicle after a breakdown, shows each run on
 its own page, while **Analytics** takes each stop from whichever run passed it
 first.
 
+### Rider notices
+
+**Rider notices** is where you tell riders what a moving dot on a map cannot:
+route 2 is diverted this week, a stop has moved, nothing runs on Saturday
+morning. Riders see a notice in their apps, beside the route or stop it is
+about, from the moment you publish it until it ends.
+
+The page opens on a headline that counts the notices in the feed, and **Now
+and the week ahead**: one row per notice on a line of days from yesterday to
+a week ahead, with now marked. A bar runs from a notice's start to its end. A
+filled bar is **Live**, an outlined one is **Coming**, and a notice with no
+end runs off the edge and says **until further notice**. A row that says
+**Not in the feed** gives the reason under it, most often that its route or
+stop is not in the schedule loaded now. Such a notice is kept and goes out
+again when a schedule that has them is loaded.
+
+To write one, click **New notice**:
+
+1. **What is happening.** Choose one: **No service**, **Reduced service**,
+   **Significant delays**, **Detour**, **Extra service**, **Changed
+   service**, **Stop moved**, **Accessibility**, **Something else** or
+   **Information only**. Apps show this as the kind of notice.
+2. **What it covers.** **Whole network**, or **Routes and stops**: click each
+   route, and add stops by name or by clicking them on the map. Where several
+   routes call at a stop, the stop's row lets you choose every route or only
+   one. The map draws exactly what you have chosen.
+3. **When service is affected.** Leave **From** empty to start now. Give
+   **Until**, or tick **Until further notice** if you do not know the end: a
+   wrong end is worse than none. Times are in your schedule's timezone.
+4. **Header.** One line that says what and where, up to 120 characters. It is
+   all a rider sees in a notification.
+5. **Description.** What riders should do instead, up to 1,200 characters.
+6. **Cause** and, if you have a page about it, a **Link**.
+
+Beside the fields, **What riders will see** shows the notice as you type, and
+**Reach** counts the routes, stops and scheduled trips it touches, for up to
+7 days ahead. A trip that runs by headway is not counted, and the line says
+so. The page may add a hint: a notice that runs for more than 31 days belongs
+in the schedule itself, and **No service** at a stop that several routes use
+may show the stop closed for all of them. Hints do not stop you. **No
+service** for the whole network asks you to confirm first.
+
+Click **Publish notice**. The page says **Notice published. It is in the
+feed from its next fetch.**, and the list marks the notice you just wrote.
+
+Click a notice to change it. **Save changes** sends the change out as a
+change to the same notice, so apps replace what they showed. **End now**
+takes it out of the feed whatever its planned end, after asking **End this
+notice now?** An ended notice cannot be changed or started again. It moves to
+**Ended**, which says how each one ended, **Ran to its end** or **Ended by an
+admin**, and **Use again** starts a new notice from it with the times left
+empty. **History** lists who wrote, changed and ended a notice.
+
+A viewer sees the same pages without the buttons.
+
 ### Analytics
 
 **Analytics** answers two questions about your service: did the scheduled
@@ -1084,7 +1139,17 @@ https://your-server/gtfs-rt/trip-updates
 ```
 
 It shows a vehicle only while the server knows how late it is, so not one on a
-headway route, one whose driver gave only the route, or one off its route. See
+headway route, one whose driver gave only the route, or one off its route.
+
+What you write on [Rider notices](#rider-notices) goes out at a third address,
+the service alerts feed. Hand it over with the others so that riders' apps
+show your notices:
+
+```
+https://your-server/gtfs-rt/service-alerts
+```
+
+See
 [`deployment.md` §11](deployment.md#11-connecting-the-feed-to-onebusaway) for
 the details your IT contact needs.
 
@@ -1101,8 +1166,8 @@ appears once under an `id` — the **Vehicle ID** you gave it on the vehicle for
 (plus `tripId` if the driver typed a GTFS trip id). An empty list means no
 vehicle has reported inside the staleness window.
 
-If your server administrator has turned on feed authentication, opening either
-address in a browser shows `missing API key` instead — a browser cannot send the
+If your server administrator has turned on feed authentication, opening any of
+these addresses in a browser shows `missing API key` instead — a browser cannot send the
 key the feed now requires. That is expected, and it does not mean the feed is
 down. Make yourself a key (see [API keys](#api-keys) below) and check
 the feed with
@@ -1221,6 +1286,8 @@ reports, not as rejections. **Alerts** tells you which vehicle has gone quiet.
    call the driver before assuming a fault.
 3. Spot-check the feed with `?format=json` if a rider or OneBusAway reports
    something missing.
+4. When a road closes or a stop moves, write it on **Rider notices** so that
+   riders' apps say so.
 
 **After service**
 
@@ -1232,6 +1299,8 @@ reports, not as rejections. **Alerts** tells you which vehicle has gone quiet.
    back to the tracking screen.
 3. **Overview**: **On a trip now** back to 0, and the top bar back to **0
    reporting** a few minutes after the last vehicle.
+4. **Rider notices**: end any notice that no longer applies, above all one
+   that runs until further notice.
 
 ---
 
