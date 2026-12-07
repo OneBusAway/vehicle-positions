@@ -325,6 +325,7 @@ func loadDriverReport(ctx context.Context, reports *reporting.ServiceReporter, r
 		"Page":      "reports",
 		"Date":      l.query.Date,
 		"OneDay":    l.query.Days == 1,
+		"DaysParam": l.query.values().Get("days"),
 		"SortParam": l.query.Sort,
 	}
 	noSchedule := func() (*driverReportLoad, map[string]interface{}, int, error) {
@@ -358,7 +359,6 @@ func loadDriverReport(ctx context.Context, reports *reporting.ServiceReporter, r
 	shown := l.query
 	shown.Date = rep.Date
 	data["Date"] = rep.Date
-	data["DaysParam"] = shown.values().Get("days")
 	settings := reports.Settings()
 	data["OnTimeEarly"] = humanizeDuration(settings.OnTimeEarly)
 	data["OnTimeLate"] = humanizeDuration(settings.OnTimeLate)
