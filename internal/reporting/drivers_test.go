@@ -202,7 +202,7 @@ func TestServiceReporter_DriverJSON(t *testing.T) {
 func TestNewDayTotals_Drivers(t *testing.T) {
 	totals := reporting.NewDayTotals(driverDayReport(t), reportertest.Settings)
 
-	assert.Equal(t, 5, totals.Version)
+	assert.Equal(t, 6, totals.Version)
 	assert.Equal(t, []reporting.DriverDayTotals{
 		{UserID: 1, Routes: []reporting.DriverRouteDayTotals{
 			{RouteID: "R1", Hours: []reporting.DriverHourTotals{
