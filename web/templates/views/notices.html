@@ -13,7 +13,7 @@
   <div class="nt-head" aria-hidden="true"><span>Notice</span><span class="nt-days">{{range .Days}}<span>{{if .Today}}<b>Today</b>{{else}}{{.Text}}{{end}}</span>{{end}}<span class="nt-now-label" style="left:{{.NowLeft}}%">{{.NowClock}}</span></span></div>
   <ul class="nt-list">
     {{range .Rows}}
-    <li><a class="nt-row" href="{{.URL}}" data-notice="{{.ID}}">
+    <li><a class="nt-row{{if eq .ID $.Written}} tone-in{{end}}" href="{{.URL}}" data-notice="{{.ID}}">
       <span class="nt-what">
         <span class="top"><span class="pill{{if .Severe}} pill-warn{{end}}">{{.Effect}}</span><span><b>{{.State}}</b> · {{.When}}</span></span>
         <span class="hd">{{.Header}}</span>
@@ -36,7 +36,7 @@
       <thead><tr><th>Notice</th><th>Covered</th><th>Ran</th><th>How it ended</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
         {{range .Ended}}
-        <tr data-notice="{{.ID}}">
+        <tr data-notice="{{.ID}}"{{if eq .ID $.Written}} class="tone-in"{{end}}>
           <td><a class="nt-link" href="{{.URL}}">{{.Header}}</a><span class="sub">{{.Effect}}</span></td>
           <td data-label="Covered"><span class="cov">{{template "covers" .}}</span></td>
           <td data-label="Ran">{{.Ran}}</td>

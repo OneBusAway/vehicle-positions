@@ -314,7 +314,7 @@ func TestNoticeCreate(t *testing.T) {
 	w := postNoticeForm(t, mux, "/admin/notices", aNoticeForm())
 
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
-	assert.Equal(t, "/admin/notices", w.Header().Get("Location"))
+	assert.Equal(t, "/admin/notices?written=101", w.Header().Get("Location"), "back to the list, which marks the new notice")
 	assert.Equal(t, "notice_published", flashOf(t, w))
 	require.Len(t, st.created, 1)
 	d := st.created[0]
@@ -510,7 +510,7 @@ func TestNoticeUpdate(t *testing.T) {
 		w := postNoticeForm(t, mux, "/admin/notices/1", with(aNoticeForm(), "header", "Route 1: back on Main Street from Friday"))
 
 		require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
-		assert.Equal(t, "/admin/notices", w.Header().Get("Location"))
+		assert.Equal(t, "/admin/notices?written=1", w.Header().Get("Location"))
 		assert.Equal(t, "notice_changed", flashOf(t, w))
 		assert.Empty(t, st.created)
 		require.Contains(t, st.updated, int64(1))
@@ -558,6 +558,9 @@ func TestNoticeUpdate(t *testing.T) {
 
 			assert.Equal(t, tc.status, w.Code)
 			assert.Equal(t, tc.flash, flashOf(t, w))
+			if tc.status == http.StatusSeeOther {
+				assert.Equal(t, "/admin/notices", w.Header().Get("Location"))
+			}
 			assert.NotContains(t, w.Body.String(), "connection refused")
 			p, _ := board.Snapshot(time.Now()).Posting(1)
 			assert.Equal(t, "Route 1: diverted", p.Notice.Header, "the board keeps the notice as it was")
@@ -582,7 +585,7 @@ func TestNoticeEnd(t *testing.T) {
 		w := postNoticeForm(t, mux, "/admin/notices/1/end", url.Values{})
 
 		require.Equal(t, http.StatusSeeOther, w.Code)
-		assert.Equal(t, "/admin/notices", w.Header().Get("Location"))
+		assert.Equal(t, "/admin/notices?written=1#ended", w.Header().Get("Location"), "back to the list, at the ended notices")
 		assert.Equal(t, "notice_ended", flashOf(t, w))
 		assert.Equal(t, []int64{1}, st.endedIDs)
 		assert.Empty(t, board.Snapshot(time.Now()).Postings)
@@ -660,4 +663,27 @@ func TestNoticesPage_LinksToTheForm(t *testing.T) {
 	assert.NotContains(t, viewer, "Use again")
 	assert.Contains(t, viewer, `href="/admin/notices/1/edit"`, "a viewer can still open a notice")
 	assert.Contains(t, viewer, `href="/admin/notices/4/edit"`)
+}
+
+// TestNoticesPage_MarksTheNoticeJustWritten: the list a write comes back to
+// marks that notice's row, live or ended, and no other.
+func TestNoticesPage_MarksTheNoticeJustWritten(t *testing.T) {
+	end := time.Now().Add(-time.Hour)
+	over := aNotice(4, "DETOUR", "Over and done", time.Now().Add(-48*time.Hour), &end, notices.Target{RouteID: "R1"})
+	live := aNotice(1, "DETOUR", "Route 1: diverted", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R1"})
+	other := aNotice(2, "DETOUR", "Route 2: diverted", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R2"})
+	mux, _ := noticesSite(t, &fakeNoticeStore{ended: []notices.Notice{over}}, live, other)
+
+	body := getAdminPage(t, mux, "/admin/notices?written=1")
+	assert.Contains(t, body, `<a class="nt-row tone-in" href="/admin/notices/1/edit" data-notice="1">`)
+	assert.Contains(t, body, `<a class="nt-row" href="/admin/notices/2/edit" data-notice="2">`)
+	assert.Contains(t, body, `<tr data-notice="4">`)
+
+	body = getAdminPage(t, mux, "/admin/notices?written=4")
+	assert.Contains(t, body, `<tr data-notice="4" class="tone-in">`)
+	assert.Equal(t, 1, strings.Count(body, "tone-in"))
+
+	for _, path := range []string{"/admin/notices", "/admin/notices?written=abc", "/admin/notices?written=9"} {
+		assert.NotContains(t, getAdminPage(t, mux, path), "tone-in", path)
+	}
 }

@@ -335,6 +335,21 @@ func noticesPageURL(page int) string {
 
 // noticesPage renders the notices that have not ended on a time axis, read
 // from the board the feed is served from, and one page of the ended ones.
+// noticesURLAfter is the list as a write to the notice with the id sends the
+// admin back to it, and writtenNotice the id it names: the page marks that
+// notice's row for a moment, so the eye lands on what was just written.
+func noticesURLAfter(id int64) string {
+	return "/admin/notices?written=" + strconv.FormatInt(id, 10)
+}
+
+func writtenNotice(r *http.Request) int64 {
+	id, err := strconv.ParseInt(r.URL.Query().Get("written"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
 func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	page := adminPageNumber(r.URL.Query())
@@ -374,6 +389,7 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 		"Headline": noticesHeadline(inFeed),
 		"Timezone": loc.String(),
 		"Rows":     rows,
+		"Written":  writtenNotice(r),
 		"Days":     axis.days(now),
 		"NowLeft":  percent(axis.at(now)),
 		"NowClock": now.In(loc).Format("15:04"),

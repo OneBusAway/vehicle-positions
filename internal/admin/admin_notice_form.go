@@ -507,7 +507,7 @@ func (ui *AdminUI) noticeSave(w http.ResponseWriter, r *http.Request, id int64) 
 		slog.Info("rider notice changed", "notice_id", n.ID, "admin_sub", api.AdminSub(r))
 		setFlash(w, "notice_changed")
 	}
-	http.Redirect(w, r, "/admin/notices", http.StatusSeeOther)
+	http.Redirect(w, r, noticesURLAfter(n.ID), http.StatusSeeOther)
 }
 
 func (ui *AdminUI) noticeCreate(w http.ResponseWriter, r *http.Request) { ui.noticeSave(w, r, 0) }
@@ -533,6 +533,8 @@ func (ui *AdminUI) noticeEnd(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		slog.Info("rider notice ended", "notice_id", id, "admin_sub", api.AdminSub(r))
 		setFlash(w, "notice_ended")
+		http.Redirect(w, r, noticesURLAfter(id)+"#ended", http.StatusSeeOther)
+		return
 	case errors.Is(err, store.ErrNoticeEnded):
 		setFlash(w, "notice_already_ended")
 	case errors.Is(err, store.ErrNoticeNotFound):
