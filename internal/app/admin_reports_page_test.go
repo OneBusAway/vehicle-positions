@@ -157,7 +157,7 @@ func TestReportDriverPage(t *testing.T) {
 	users := &userNames{names: map[int64]string{4: "Dalia"}}
 	h, err := newHandler(users, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), r, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), r, feedhealth.NewFeedHealth(time.Now), nil)
 	require.NoError(t, err)
 
 	page := admintest.Serve(h, "/admin/reports/drivers/2?days=28", nil)
