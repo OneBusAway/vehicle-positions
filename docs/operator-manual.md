@@ -199,7 +199,7 @@ a spreadsheet file named `<vehicle-id>_locations.csv`. It contains the last
 | `latitude`, `longitude` | Where it was. |
 | `bearing` | Direction of travel in degrees, if the phone reported one. |
 | `speed` | Metres per second, if the phone reported one. |
-| `accuracy` | The phone's own estimate of how far off the fix may be, in metres. |
+| `accuracy` | The phone's own estimate of how far off the fix may be, in metres. The server ignores a fix coarser than 100 metres, so none is stored. |
 | `trip_id` | The GTFS trip id the driver entered, if any. |
 | `received_at` | When your server received the point. |
 
@@ -683,8 +683,10 @@ on it.
 **Alerts** lists the vehicles that need a look. There are five kinds:
 
 - **Gone quiet**: the vehicle has sent no report for over 3 minutes. The phone
-  may have lost signal or been switched off, or the app may have stopped. At 5
-  minutes the vehicle also drops off the Live map and out of the feed.
+  may have lost signal or been switched off, or the app may have stopped. A
+  report whose fix is coarser than 100 metres does not count, so a phone that
+  has lost its satellites goes quiet too. At 5 minutes the vehicle also drops
+  off the Live map and out of the feed.
 - **Not moving**: the vehicle is still reporting but has moved under 50 m in 10
   minutes. It may have broken down or be stuck in traffic. A driver waiting at
   the first stop before departure shows here too.
