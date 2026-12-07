@@ -22,6 +22,18 @@ var ErrNoticeNotFound = errors.New("notice not found")
 // hand or because its end has passed. An ended notice is kept as it was.
 var ErrNoticeEnded = errors.New("notice has ended")
 
+// NoticeReader reads stored notices. The ones that have not ended are also on
+// the board (notices.Board), which the feed and the open list read instead.
+type NoticeReader interface {
+	GetNotice(ctx context.Context, id int64) (*notices.Notice, error)
+	ListEndedNotices(ctx context.Context, now time.Time, limit, offset int) ([]notices.Notice, error)
+}
+
+var (
+	_ NoticeReader   = (*Store)(nil)
+	_ notices.Writer = (*Store)(nil)
+)
+
 // CreateNotice stores a new notice. d is a draft notices.Validate returned.
 func (s *Store) CreateNotice(ctx context.Context, d notices.Draft) (*notices.Notice, error) {
 	var notice notices.Notice
@@ -113,6 +125,34 @@ func (s *Store) ListOpenNotices(ctx context.Context, now time.Time) ([]notices.N
 	rows, err := s.queries.ListOpenRiderNotices(ctx, timestamptz(&now))
 	if err != nil {
 		return nil, fmt.Errorf("list open notices: %w", err)
+	}
+	return withNoticeTargets(ctx, s.queries, rows)
+}
+
+// GetNotice returns the notice with the id, ended or not.
+func (s *Store) GetNotice(ctx context.Context, id int64) (*notices.Notice, error) {
+	row, err := s.queries.GetRiderNotice(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoticeNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get notice: %w", err)
+	}
+	found, err := withNoticeTargets(ctx, s.queries, []db.RiderNotice{row})
+	if err != nil {
+		return nil, err
+	}
+	return &found[0], nil
+}
+
+// ListEndedNotices returns up to limit of the notices that have ended at
+// now, the latest to end first, skipping the first offset.
+func (s *Store) ListEndedNotices(ctx context.Context, now time.Time, limit, offset int) ([]notices.Notice, error) {
+	rows, err := s.queries.ListEndedRiderNotices(ctx, db.ListEndedRiderNoticesParams{
+		Now: timestamptz(&now), RowLimit: int32(limit), RowOffset: int32(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list ended notices: %w", err)
 	}
 	return withNoticeTargets(ctx, s.queries, rows)
 }

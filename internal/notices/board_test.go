@@ -1,6 +1,7 @@
 package notices
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -147,6 +148,16 @@ func TestBoard_Selectors(t *testing.T) {
 	assert.Empty(t, snap.Language, "the fixture gives no language")
 }
 
+func TestSnapshot_Posting(t *testing.T) {
+	board := NewBoard([]Notice{boardNotice(4, nil, Target{RouteID: "R1"})}, fixtureSchedule(t).Index)
+	snap := board.Snapshot(boardNow)
+	p, ok := snap.Posting(4)
+	require.True(t, ok)
+	assert.Equal(t, int64(4), p.Notice.ID)
+	_, ok = snap.Posting(5)
+	assert.False(t, ok)
+}
+
 func TestBoard_NetworkOfSeveralAgenciesAndOfOneWithNoID(t *testing.T) {
 	schedule := &swappable{}
 	schedule.ix.Store(withFile(t, "agency.txt", "agency_id,agency_name,agency_url,agency_timezone,agency_lang\n"+
@@ -272,6 +283,93 @@ func TestBoard_ConcurrentWritesAndReads(t *testing.T) {
 	}
 	wg.Wait()
 	assert.Len(t, board.Snapshot(boardNow).Postings, 20)
+}
+
+// memoryWriter is a Writer that keeps what it is given and numbers it.
+type memoryWriter struct {
+	saved map[int64]Notice
+	err   error
+}
+
+func (m *memoryWriter) CreateNotice(_ context.Context, d Draft) (*Notice, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	n := Notice{ID: int64(len(m.saved) + 1), Draft: d}
+	m.saved[n.ID] = n
+	return &n, nil
+}
+
+func (m *memoryWriter) UpdateNotice(_ context.Context, id int64, d Draft, _ time.Time) (*Notice, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	n := m.saved[id]
+	n.Draft = d
+	m.saved[id] = n
+	return &n, nil
+}
+
+func (m *memoryWriter) EndNotice(_ context.Context, id int64, now time.Time) (*Notice, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	n := m.saved[id]
+	n.EndedAt = &now
+	m.saved[id] = n
+	return &n, nil
+}
+
+func TestBoard_PublishChangeEnd(t *testing.T) {
+	ctx := context.Background()
+	st := &memoryWriter{saved: map[int64]Notice{}}
+	board := NewBoard(nil, fixtureSchedule(t).Index)
+
+	d := boardNotice(0, nil, Target{RouteID: "R1"}, Target{RouteID: "R1"}).Draft
+	d.Header = "  Route 1: diverted  "
+	published, err := board.Publish(ctx, st, d, boardNow)
+	require.NoError(t, err)
+	assert.Equal(t, "Route 1: diverted", published.Header, "stored as Validate returns it")
+	assert.Equal(t, []Target{{RouteID: "R1"}}, st.saved[published.ID].Targets)
+	assert.Equal(t, []string{"Route 1: diverted"}, headers(board.Snapshot(boardNow)), "in the feed at once")
+
+	d.Header = "Route 1: no service"
+	changed, err := board.Change(ctx, st, published.ID, d, boardNow)
+	require.NoError(t, err)
+	assert.Equal(t, published.ID, changed.ID)
+	assert.Equal(t, []string{"Route 1: no service"}, headers(board.Snapshot(boardNow)))
+
+	_, err = board.End(ctx, st, published.ID, boardNow)
+	require.NoError(t, err)
+	assert.Empty(t, board.Snapshot(boardNow).Postings, "out of the feed at once")
+	require.NotNil(t, st.saved[published.ID].EndedAt)
+}
+
+func TestBoard_ARefusedWriteReachesNeitherTheStoreNorTheBoard(t *testing.T) {
+	ctx := context.Background()
+	st := &memoryWriter{saved: map[int64]Notice{}}
+	board := NewBoard(nil, fixtureSchedule(t).Index)
+	good := boardNotice(0, nil, Target{RouteID: "R1"}).Draft
+	published, err := board.Publish(ctx, st, good, boardNow)
+	require.NoError(t, err)
+
+	bad := good
+	bad.Targets = []Target{{RouteID: "R9"}}
+	var fe *FieldError
+	_, err = board.Publish(ctx, st, bad, boardNow)
+	require.ErrorAs(t, err, &fe, "checked against the loaded schedule")
+	assert.Equal(t, "targets", fe.Field)
+	_, err = board.Change(ctx, st, published.ID, bad, boardNow)
+	require.ErrorAs(t, err, &fe)
+	assert.Len(t, st.saved, 1)
+	assert.Equal(t, good.Targets, st.saved[published.ID].Targets)
+
+	st.err = errors.New("the database is away")
+	_, err = board.Publish(ctx, st, good, boardNow)
+	assert.ErrorIs(t, err, st.err)
+	_, err = board.End(ctx, st, published.ID, boardNow)
+	assert.ErrorIs(t, err, st.err)
+	assert.Len(t, board.Snapshot(boardNow).Postings, 1, "the board is as the database left it")
 }
 
 func TestBoard_WithNoScheduleNothingIsSentAndNothingIsLost(t *testing.T) {

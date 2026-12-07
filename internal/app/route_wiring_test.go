@@ -71,6 +71,19 @@ var adminRoutes = []struct {
 	{"POST", "/api/v1/admin/api-keys"},
 	{"DELETE", "/api/v1/admin/api-keys/1"},
 	{"GET", "/api/v1/admin/audit"},
+	{"GET", "/api/v1/admin/notices"},
+	{"GET", "/api/v1/admin/notices/1"},
+	{"POST", "/api/v1/admin/notices"},
+	{"PUT", "/api/v1/admin/notices/1"},
+	{"POST", "/api/v1/admin/notices/1/end"},
+}
+
+// emptyBoard is a board of rider notices with none on it, over the fixture
+// schedule.
+func emptyBoard(t *testing.T) *notices.Board {
+	t.Helper()
+	ix := ridertest.PlainFixtureIndex(t)
+	return notices.NewBoard(nil, func() *rider.Index { return ix })
 }
 
 // TestAdminRoutes_DriverTokenRejected verifies that every /api/v1/admin/* route
@@ -101,8 +114,8 @@ func TestAdminRoutes_DriverTokenRejected(t *testing.T) {
 	}
 }
 
-// existingRecordsStore is a admintest.NoopStore whose vehicle and trip lookups succeed,
-// so no admin handler answers 404 for a missing record and a 404 can only
+// existingRecordsStore is a admintest.NoopStore whose vehicle, trip and notice
+// lookups succeed, so no admin handler answers 404 for a missing record and a 404 can only
 // come from the mux.
 type existingRecordsStore struct{ admintest.NoopStore }
 
@@ -116,6 +129,14 @@ func (s *existingRecordsStore) GetTripSummary(_ context.Context, id int64) (*mod
 
 func (s *existingRecordsStore) EndTripByID(_ context.Context, id int64) (*model.TripSummary, error) {
 	return &model.TripSummary{ID: id}, nil
+}
+
+func (s *existingRecordsStore) GetNotice(_ context.Context, id int64) (*notices.Notice, error) {
+	return &notices.Notice{ID: id}, nil
+}
+
+func (s *existingRecordsStore) EndNotice(_ context.Context, id int64, now time.Time) (*notices.Notice, error) {
+	return &notices.Notice{ID: id, EndedAt: &now}, nil
 }
 
 // TestAdminRoutes_AdminTokenAllowed verifies that every admin route is
@@ -132,7 +153,7 @@ func TestAdminRoutes_AdminTokenAllowed(t *testing.T) {
 	// With no schedule the reports handler answers 503, which is enough to
 	// show the route reached it.
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
-	mux := newMux(&existingRecordsStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), nil)
+	mux := newMux(&existingRecordsStore{}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), emptyBoard(t))
 
 	for _, tc := range adminRoutes {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -593,8 +614,7 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 		t.Run(fmt.Sprintf("feed auth %t", feedAuthEnabled), func(t *testing.T) {
 			tracker := tracking.NewTracker(5 * time.Minute)
 			defer tracker.Stop()
-			ix := ridertest.PlainFixtureIndex(t)
-			board := notices.NewBoard(nil, func() *rider.Index { return ix })
+			board := emptyBoard(t)
 			mux := newMux(&apiKeyStubStore{rawKey: rawKey}, tracker, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, feedAuthEnabled, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), board)
 
 			require.Equal(t, http.StatusUnauthorized, serve(mux, http.MethodPost, "/api/v1/locations", ""))

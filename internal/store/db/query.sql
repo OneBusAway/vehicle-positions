@@ -803,3 +803,18 @@ SELECT notice_id, route_id, stop_id
 FROM rider_notice_targets
 WHERE notice_id = ANY(sqlc.arg(notice_ids)::BIGINT[])
 ORDER BY notice_id, position;
+
+-- name: GetRiderNotice :one
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE id = $1;
+
+-- name: ListEndedRiderNotices :many
+-- One page of the notices that have ended, by hand or because their end has
+-- passed, the latest to end first. A notice ended by hand ended then, whatever
+-- its planned end. The id tiebreaker makes the order total.
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE ended_at IS NOT NULL OR ends_at <= sqlc.arg(now)
+ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);

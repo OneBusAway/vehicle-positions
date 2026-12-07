@@ -83,6 +83,8 @@ type appStore interface {
 	store.APIKeyStore
 	store.APIKeyManager
 	store.APIKeyCounter
+	store.NoticeReader
+	notices.Writer
 	store.TokenRevoker
 	store.TokenChecker
 	store.RefreshTokenCreator
@@ -158,6 +160,11 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	mux.Handle("GET /api/v1/admin/reports/drivers", authMiddleware(adminMiddleware(api.HandleDriverReport(reports))))
 	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(feedhealth.HandleFeedHealth(health))))
 	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store))))
+	mux.Handle("GET /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleListNotices(store, board))))
+	mux.Handle("GET /api/v1/admin/notices/{id}", authMiddleware(adminMiddleware(api.HandleGetNotice(store, board))))
+	mux.Handle("POST /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleCreateNotice(store, board))))
+	mux.Handle("PUT /api/v1/admin/notices/{id}", authMiddleware(adminMiddleware(api.HandleUpdateNotice(store, board))))
+	mux.Handle("POST /api/v1/admin/notices/{id}/end", authMiddleware(adminMiddleware(api.HandleEndNotice(store, board))))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})

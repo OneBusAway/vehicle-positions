@@ -1200,6 +1200,31 @@ func (q *Queries) GetRider(ctx context.Context, id string) (Rider, error) {
 	return i, err
 }
 
+const getRiderNotice = `-- name: GetRiderNotice :one
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE id = $1
+`
+
+func (q *Queries) GetRiderNotice(ctx context.Context, id int64) (RiderNotice, error) {
+	row := q.db.QueryRow(ctx, getRiderNotice, id)
+	var i RiderNotice
+	err := row.Scan(
+		&i.ID,
+		&i.Effect,
+		&i.Cause,
+		&i.Header,
+		&i.Description,
+		&i.Url,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getRiderNoticeForUpdate = `-- name: GetRiderNoticeForUpdate :one
 SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
 FROM rider_notices
@@ -1964,6 +1989,55 @@ func (q *Queries) ListClearedAlertsOfKind(ctx context.Context, arg ListClearedAl
 			&i.RouteID,
 			&i.RaisedAt,
 			&i.ClearedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEndedRiderNotices = `-- name: ListEndedRiderNotices :many
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE ended_at IS NOT NULL OR ends_at <= $1
+ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListEndedRiderNoticesParams struct {
+	Now       pgtype.Timestamptz
+	RowOffset int32
+	RowLimit  int32
+}
+
+// One page of the notices that have ended, by hand or because their end has
+// passed, the latest to end first. A notice ended by hand ended then, whatever
+// its planned end. The id tiebreaker makes the order total.
+func (q *Queries) ListEndedRiderNotices(ctx context.Context, arg ListEndedRiderNoticesParams) ([]RiderNotice, error) {
+	rows, err := q.db.Query(ctx, listEndedRiderNotices, arg.Now, arg.RowOffset, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RiderNotice
+	for rows.Next() {
+		var i RiderNotice
+		if err := rows.Scan(
+			&i.ID,
+			&i.Effect,
+			&i.Cause,
+			&i.Header,
+			&i.Description,
+			&i.Url,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.EndedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

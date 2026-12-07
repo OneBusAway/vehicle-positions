@@ -2,6 +2,7 @@ package notices
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -38,6 +39,17 @@ type Snapshot struct {
 	Postings []Posting
 	// Language is the schedule's language, a BCP 47 tag, or "".
 	Language string
+}
+
+// Posting returns the posting of the notice with the id, and false when the
+// notice is not on the board: it has ended, or there is none.
+func (s *Snapshot) Posting(id int64) (Posting, bool) {
+	for _, p := range s.Postings {
+		if p.Notice.ID == id {
+			return p, true
+		}
+	}
+	return Posting{}, false
 }
 
 // Board is the notices that have not ended, kept in memory so the feed does
@@ -91,6 +103,41 @@ func (b *Board) Write(save func() (*Notice, error)) (*Notice, error) {
 	b.notices[n.ID] = *n
 	b.snap = nil
 	return n, nil
+}
+
+// Writer is the database a notice is written to.
+type Writer interface {
+	CreateNotice(ctx context.Context, d Draft) (*Notice, error)
+	UpdateNotice(ctx context.Context, id int64, d Draft, now time.Time) (*Notice, error)
+	EndNotice(ctx context.Context, id int64, now time.Time) (*Notice, error)
+}
+
+// Publish checks d against the rules and the loaded schedule, stores it as a
+// new notice and puts it on the board, so it is in the feed from the next
+// fetch. A draft the rules refuse is answered with a *FieldError. The admin
+// API and the admin site both publish through it.
+func (b *Board) Publish(ctx context.Context, st Writer, d Draft, now time.Time) (*Notice, error) {
+	d, err := Validate(d, b.schedule(), now)
+	if err != nil {
+		return nil, err
+	}
+	return b.Write(func() (*Notice, error) { return st.CreateNotice(ctx, d) })
+}
+
+// Change replaces the fields and targets of the notice with the id, as
+// Publish stores a new one. The store refuses a notice that has ended.
+func (b *Board) Change(ctx context.Context, st Writer, id int64, d Draft, now time.Time) (*Notice, error) {
+	d, err := Validate(d, b.schedule(), now)
+	if err != nil {
+		return nil, err
+	}
+	return b.Write(func() (*Notice, error) { return st.UpdateNotice(ctx, id, d, now) })
+}
+
+// End ends the notice with the id at now and takes it off the board, so it is
+// out of the feed from the next fetch.
+func (b *Board) End(ctx context.Context, st Writer, id int64, now time.Time) (*Notice, error) {
+	return b.Write(func() (*Notice, error) { return st.EndNotice(ctx, id, now) })
 }
 
 // Snapshot returns the board as of now.
