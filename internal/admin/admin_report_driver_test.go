@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -358,7 +359,7 @@ func TestReportDriverView_TheTripsOfADay(t *testing.T) {
 		Scheduled: "07:10 to 07:20", Vehicle: "Bus Brian",
 		Departure: reportDeviation{Text: "2:54 early", Tone: "early", Signed: "-2:54"},
 		Arrival:   reportDeviation{Text: "0:16 early", Tone: "on-time", Signed: "-0:16"},
-		OnTime:    2, Known: 3, URL: "/admin/trips/93",
+		OnTime:    2, Known: 3, Starts: 1, URL: "/admin/trips/93",
 	}, trips[0])
 	assert.Equal(t, [2]string{"6E", "07:30 to 07:40"}, [2]string{trips[1].Trip, trips[1].Scheduled}, "in the order they leave")
 
@@ -374,10 +375,11 @@ func TestReportDriverView_TheTripsOfADay(t *testing.T) {
 	require.Len(t, trips, 2)
 	assert.Equal(t, "T1", trips[0].Trip)
 	assert.Equal(t, [2]int{3, 3}, [2]int{trips[0].OnTime, trips[0].Known})
-	assert.Equal(t, driverTripRow{Badge: tripRoute{ID: "R7", Name: "7", LongName: "Mixed"}, Trip: "7F", Headsign: "North", Vehicle: "Bus Dalia", URL: "/admin/trips/102"}, trips[1])
+	assert.Equal(t, driverTripRow{Badge: tripRoute{ID: "R7", Name: "7", LongName: "Mixed"}, Trip: "7F", Headsign: "North", Vehicle: "Bus Dalia", Starts: 1, URL: "/admin/trips/102"}, trips[1])
 	html = renderDriverContent(t, data)
 	assert.Contains(t, html, `<span class="muted">Runs by frequency</span>`)
 	assert.Contains(t, html, `<span class="muted">no stop judged</span>`)
+	assert.NotContains(t, html, "counted as one trip", "no trip of hers was started again")
 
 	data, _ = driverView(t, nil, 2, "date=2026-09-02")
 	assert.Nil(t, data["Trips"])
@@ -466,4 +468,66 @@ func TestDriverTripRows(t *testing.T) {
 	assert.NotEqual(t, asha[0].URL, chege[0].URL, "each opens their own trip")
 
 	assert.Empty(t, driverTripRows(ix, rep, 99, day))
+}
+
+// TestReportDriverView_ATripStartedAgain: Asha ends 6B past ST2 and starts it
+// again in the spare vehicle, two driver trips of one scheduled trip. Her day
+// lists the trip once, with the figures of the two runs together, and says
+// it was started twice; the row opens her first run. Her two runs of 7F, a
+// trip in frequencies.txt, are two trips run and two rows.
+func TestReportDriverView_ATripStartedAgain(t *testing.T) {
+	ix := reportingtest.TimetableFixtureIndex(t)
+	trips, trails := reportingtest.DriverTrips(t, ix, 1, []reportingtest.DriverRun{
+		{UserID: 1, TripID: "6B", Legs: func(*rider.TripInfo) []reportingtest.ReportLeg {
+			return []reportingtest.ReportLeg{
+				{At: reportingtest.HMS(6, 57, 0), Along: 0}, {At: reportingtest.HMS(7, 0, 0), Along: 0},
+				{At: reportingtest.HMS(7, 1, 40), Along: 500}, {At: reportingtest.HMS(7, 5, 0), Along: 500}, {At: reportingtest.HMS(7, 5, 40), Along: 700},
+			}
+		}},
+		{UserID: 1, TripID: "6B", Legs: func(trip *rider.TripInfo) []reportingtest.ReportLeg {
+			return []reportingtest.ReportLeg{
+				{At: reportingtest.HMS(7, 20, 0), Along: 650}, {At: reportingtest.HMS(7, 21, 10), Along: trip.Shape.Length}, {At: reportingtest.HMS(7, 23, 0), Along: trip.Shape.Length},
+			}
+		}},
+		{UserID: 1, TripID: "7F", Legs: reportingtest.North(reportingtest.HMS(8, 20, 0), reportingtest.HMS(8, 25, 0))},
+		{UserID: 1, TripID: "7F", Legs: reportingtest.North(reportingtest.HMS(8, 40, 0), reportingtest.HMS(8, 45, 0))},
+	})
+	trips[1].VehicleID, trips[1].VehicleLabel = "bus-spare", "Bus Spare"
+	r := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
+
+	data, status := driverView(t, r, 1, "date=2026-09-02&range=day")
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, 3, data["Tiles"].(driverPageTiles).TripsRun, "6B once and 7F twice")
+	rows := data["Trips"].([]driverTripRow)
+	require.Len(t, rows, 3, "a row for each trip run")
+
+	b6 := rows[0]
+	assert.Equal(t, [2]string{"6B", "Bus Asha, Bus Spare"}, [2]string{b6.Trip, b6.Vehicle})
+	assert.Equal(t, 2, b6.Starts)
+	assert.Equal(t, "/admin/trips/1", b6.URL)
+	// She left the first stop on time on the first run and reached the last
+	// stop late on the second.
+	assert.Equal(t, [3]int{2, 3, 0}, [3]int{b6.OnTime, b6.Known, b6.NoReport})
+	assert.Equal(t, "on-time", b6.Departure.Tone)
+	assert.Equal(t, "late", b6.Arrival.Tone)
+
+	assert.Equal(t, [2]string{"7F", "7F"}, [2]string{rows[1].Trip, rows[2].Trip})
+	assert.Equal(t, [2]int{1, 1}, [2]int{rows[1].Starts, rows[2].Starts})
+	assert.Equal(t, [2]string{"/admin/trips/3", "/admin/trips/4"}, [2]string{rows[1].URL, rows[2].URL})
+
+	html := renderDriverContent(t, data)
+	assert.Equal(t, 1, strings.Count(html, `<span class="sub">Started 2 times, counted as one trip</span>`))
+	assert.Equal(t, 1, strings.Count(html, `aria-label="Trip 6B"`), "the second run has no row of its own")
+	assert.NotContains(t, html, `href="/admin/trips/2"`)
+
+	// A trip the same vehicle ran both times names it once.
+	trips[1].VehicleID, trips[1].VehicleLabel = trips[0].VehicleID, trips[0].VehicleLabel
+	same := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	same.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
+	data, _ = driverView(t, same, 1, "date=2026-09-02&range=day")
+	rows = data["Trips"].([]driverTripRow)
+	require.Len(t, rows, 3)
+	assert.Equal(t, "Bus Asha", rows[0].Vehicle)
+	assert.Equal(t, 2, rows[0].Starts)
 }

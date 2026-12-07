@@ -101,6 +101,15 @@ func TestServiceReporter_ATripStartedAgainIsOneTripRun(t *testing.T) {
 	b6 := reportertest.Trip(t, r6, "6B")
 	require.Len(t, b6.Runs, 2)
 	assert.Equal(t, [4]int{2, 0, 1, 0}, [4]int{b6.StopsOnTime, b6.StopsEarly, b6.StopsLate, b6.StopsUnknown})
+	// The two are judged together and the figures are on her first run.
+	first, again := b6.Runs[0], b6.Runs[1]
+	assert.Equal(t, [4]int{2, 0, 1, 0}, [4]int{first.StopsOnTime, first.StopsEarly, first.StopsLate, first.StopsUnknown})
+	assert.Equal(t, b6.DepartureDeviationS, first.DepartureDeviationS)
+	assert.Equal(t, b6.ArrivalDeviationS, first.ArrivalDeviationS)
+	require.NotNil(t, first.ArrivalDeviationS, "the last stop was reached on the second run")
+	assert.Equal(t, [4]int{}, [4]int{again.StopsOnTime, again.StopsEarly, again.StopsLate, again.StopsUnknown})
+	assert.Nil(t, again.DepartureDeviationS)
+	assert.Nil(t, again.ArrivalDeviationS)
 
 	require.Len(t, rep.Drivers, 1)
 	asha := rep.Drivers[0]

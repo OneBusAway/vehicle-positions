@@ -163,11 +163,17 @@ type driverTripRow struct {
 	// OnTime and Known are the stops the run was on time at and those it
 	// has a known time at; NoReport those it has none at.
 	OnTime, Known, NoReport int
-	URL                     string
+	// Starts is how many runs of the trip the row stands for: more than one
+	// when the driver ended a timetabled trip and started it again.
+	Starts int
+	URL    string
 }
 
 // driverTripRows are the trips the driver with user id ran in rep, in the
-// order they are scheduled to leave.
+// order they are scheduled to leave. A timetabled trip they ended and started
+// again is one trip run and one row: its figures are on their first run of
+// it, which the row opens, and the later runs add only their vehicles. Each
+// run of a trip in frequencies.txt is a run of its own.
 func driverTripRows(ix *rider.Index, rep *reporting.ServiceReport, id int64, day time.Time) []driverTripRow {
 	settings := reporting.ReportSettings{
 		OnTimeEarly: time.Duration(rep.OnTimeEarlyS) * time.Second,
@@ -180,18 +186,32 @@ func driverTripRows(ix *rider.Index, rep *reporting.ServiceReport, id int64, day
 	var found []timed
 	for _, route := range rep.Routes {
 		for _, trip := range route.Trips {
+			first := -1
+			var vehicles []string
 			for _, run := range trip.Runs {
 				if run.UserID != id {
 					continue
 				}
+				vehicle := cmp.Or(run.VehicleLabel, run.VehicleID)
+				if trip.Frequencies == nil && first >= 0 {
+					row := &found[first].row
+					row.Starts++
+					if !slices.Contains(vehicles, vehicle) {
+						vehicles = append(vehicles, vehicle)
+						row.Vehicle += ", " + vehicle
+					}
+					continue
+				}
+				first, vehicles = len(found), []string{vehicle}
 				row := driverTripRow{
 					Badge:    routeBadge(ix, route.RouteID),
 					Trip:     trip.GtfsTripID,
 					Headsign: trip.Headsign,
-					Vehicle:  cmp.Or(run.VehicleLabel, run.VehicleID),
+					Vehicle:  vehicle,
 					OnTime:   run.StopsOnTime,
 					Known:    run.StopsOnTime + run.StopsEarly + run.StopsLate,
 					NoReport: run.StopsUnknown,
+					Starts:   1,
 					URL:      "/admin/trips/" + strconv.FormatInt(run.ID, 10),
 				}
 				if trip.Frequencies == nil {

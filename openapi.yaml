@@ -4627,10 +4627,12 @@ components:
         A driver's trip that ran a scheduled trip. The deviations and the
         stop counts are the run judged on its own vehicle's trail, as its
         driver's totals count it. A trip run once has the trip's figures.
-        Of a trip run more than once, each run is judged at the stops from
-        the first to the last its own vehicle is known to have passed. A run
-        of a trip in `frequencies.txt` is not judged: its deviations are null
-        and its counts 0.
+        Of a trip more than one driver ran, each is judged at the stops from
+        the first to the last their own vehicle is known to have passed. A
+        driver's runs of one trip, ended and started again, are judged
+        together and the figures are on their first run: on a later run of
+        theirs the deviations are null and the counts 0, as they are on a run
+        of a trip in `frequencies.txt`, which is not judged.
       required:
         - id
         - vehicle_id

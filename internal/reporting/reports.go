@@ -136,7 +136,9 @@ type TripRun struct {
 	// first stop and reached its last, in seconds and positive when late,
 	// each nil when the run is not known to have, and the trip's
 	// timepoints it is judged at. A trip run once has the trip's figures.
-	// A run of a trip in frequencies.txt is not judged and has none.
+	// A driver's runs of one trip are judged together and the figures are
+	// on their first: a later run of theirs has none. A run of a trip in
+	// frequencies.txt is not judged and has none.
 	DepartureDeviationS *int `json:"departure_deviation_s"`
 	ArrivalDeviationS   *int `json:"arrival_deviation_s"`
 	StopsOnTime         int  `json:"stops_on_time"`
