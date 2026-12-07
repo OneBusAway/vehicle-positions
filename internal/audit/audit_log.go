@@ -22,6 +22,7 @@ const (
 	AuditTrip    = "trip"
 	AuditAPIKey  = "api_key"
 	AuditSession = "session"
+	AuditNotice  = "notice"
 )
 
 // What the audit log records, as its action column names it: the changes to
@@ -84,6 +85,22 @@ type AssignmentAudit struct {
 // log keeps of it: never a password, a token or its id.
 type SessionAudit struct {
 	Via string `json:"via"`
+}
+
+// NoticeAudit is a rider notice: every field an admin sets, so no edit goes
+// unrecorded, with what it covers as one line and its times as RFC 3339
+// text. A notice with no link, no end, or not ended by hand leaves that
+// field out.
+type NoticeAudit struct {
+	Header      string `json:"header"`
+	Effect      string `json:"effect"`
+	Cause       string `json:"cause"`
+	Description string `json:"description"`
+	URL         string `json:"url,omitempty"`
+	Covers      string `json:"covers"`
+	StartsAt    string `json:"starts_at"`
+	EndsAt      string `json:"ends_at,omitempty"`
+	EndedAt     string `json:"ended_at,omitempty"`
 }
 
 // AuditActor is who a row is recorded against: the signed-in admin, or the

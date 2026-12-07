@@ -174,7 +174,7 @@ func TestListAuditEntries_BadQuery(t *testing.T) {
 		query string
 		want  string
 	}{
-		{"?type=bus", "type must be vehicle, user, trip, api_key or session"},
+		{"?type=bus", "type must be vehicle, user, trip, api_key, session or notice"},
 		{"?id=bus-1", "id needs a type"},
 		{"?actor=ops", "actor must be a user id"},
 		{"?actor=0", "actor must be a user id"},
