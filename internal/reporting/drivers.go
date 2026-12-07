@@ -9,12 +9,13 @@ import (
 
 // DriverReport is one driver's runs of a service day's scheduled trips: how
 // many they ran and how their own vehicle kept to the timetable. A driver
-// alone on a trip has the trip's figures. On a trip more than one driver
-// ran, each is judged on their own vehicle's trail, at the stops from the
-// first to the last it is known to have passed, so a stop two of them passed
-// is judged for both and the drivers of a day can count more stops than its
-// routes. A run of a trip in frequencies.txt is a trip run with no stop
-// judged, as its trip has none.
+// alone on a trip has the trip's figures, and a trip they ended and started
+// again is still one trip run. On a trip more than one driver's vehicle was
+// placed on, each is judged on their own vehicle's trail, at the stops from
+// the first to the last it is known to have passed, so a stop two of them
+// passed is judged for both and the drivers of a day can count more stops
+// than its routes. A run of a trip in frequencies.txt is a trip run with no
+// stop judged, as its trip has none.
 type DriverReport struct {
 	UserID     int64  `json:"user_id"`
 	DriverName string `json:"driver_name"`
@@ -68,8 +69,12 @@ func (c *driverCounts) merge(o driverCounts) {
 	c.first.merge(o.first)
 }
 
-// runTally is what one run of a timetabled trip counts for its driver.
+// runTally is what one run of a timetabled trip counts for its driver:
+// nothing when it repeats an earlier run of theirs, which counts the trip.
 func runTally(eval RunEvaluation, s ReportSettings) driverCounts {
+	if eval.repeat {
+		return driverCounts{}
+	}
 	tally := driverCounts{trips: 1, timetabled: 1, stops: eval.counts}
 	if eval.departure != nil {
 		tally.first.add(s.Verdict(*eval.departure))

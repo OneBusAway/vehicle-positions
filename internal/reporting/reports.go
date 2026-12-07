@@ -184,7 +184,11 @@ func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 			row.TripsScheduled++
 			if len(tr.Runs) > 0 {
 				row.TripsRun++
-				eval, each := evaluateRuns(trip, dayStart, trails[trip.ID], s)
+				drivers := make([]int64, 0, len(tr.Runs))
+				for _, run := range tr.Runs {
+					drivers = append(drivers, run.UserID)
+				}
+				eval, each := evaluateRuns(trip, dayStart, trails[trip.ID], drivers, s)
 				tr.SetEvaluation(eval)
 				tr.setRunTallies(each, s)
 				counts.merge(eval.counts)
