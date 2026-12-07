@@ -79,6 +79,15 @@ func HandlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *a
 			return
 		}
 
+		// After the report is authorized, so a phone whose trip has ended
+		// still hears so from a coarse fix. Answered with a 2xx: the phone
+		// sent what it had, and has nothing to send again.
+		if loc.TooCoarse() {
+			slog.Debug("ignoring a coarse location report", "vehicle_id", loc.VehicleID, "accuracy", *loc.Accuracy)
+			httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
+			return
+		}
+
 		if err := st.SaveLocation(r.Context(), &loc); err != nil {
 			slog.Error("failed to save location", "vehicle_id", loc.VehicleID, "error", err)
 			httpx.WriteReportFailure(w, err, "failed to save location")
