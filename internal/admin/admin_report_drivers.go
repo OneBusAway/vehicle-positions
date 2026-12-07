@@ -14,6 +14,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // driverReportQuery is what the Drivers view of Analytics was asked for. As
@@ -127,6 +128,16 @@ func (q driverReportQuery) URL() string {
 	return "/admin/reports/drivers"
 }
 
+// driverURL is the page of the driver with user id over q's days, which
+// keeps the order of the view it goes back to.
+func (q driverReportQuery) driverURL(id int64) string {
+	u := "/admin/reports/drivers/" + strconv.FormatInt(id, 10)
+	if v := q.values(); len(v) > 0 {
+		return u + "?" + v.Encode()
+	}
+	return u
+}
+
 // routesURL is the page of routes over the same days.
 func (q driverReportQuery) routesURL() string {
 	return analyticsQuery{Date: q.Date, Days: q.Days, Metric: reporting.MetricOnTime, Compare: true}.URL()
@@ -143,7 +154,9 @@ func analyticsViews(q driverReportQuery, drivers bool) []analyticsLink {
 
 // driverRow is one driver's row of the Drivers view, over the days it covers.
 type driverRow struct {
-	Name     string
+	Name string
+	// URL is the driver's own page over the same days.
+	URL      string
 	TripsRun int
 	// OnTime, EarlyShare and LateShare are percentages of the stops judged
 	// and Unknown of every stop, each "" with nothing to take it of. Split
@@ -290,79 +303,125 @@ func driversHeadline(drivers []reporting.DriverPeriod, when string, isToday bool
 	return fmt.Sprintf("%s ran %s %s", countOf(len(drivers), "driver", "drivers"), countOf(trips, "trip", "trips"), when)
 }
 
-// reportDriversView builds the Drivers view of Analytics for its query. As
-// reportsPageView does, it puts a date it cannot read, or no schedule to
-// report against, on the page under the status it is sent with.
-func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, q url.Values) (map[string]interface{}, int, error) {
-	query := parseDriverReportQuery(q)
+// driverReportLoad is what both pages of the driver report start from: the
+// drivers of the days asked for.
+type driverReportLoad struct {
+	// query is what was asked for, its date the one the reader gave or none.
+	query driverReportQuery
+	rep   *reporting.DriverPeriodReport
+	ix    *rider.Index
+	// day is the last day shown and today the service day it is now.
+	day, today time.Time
+}
+
+// loadDriverReport reads the drivers of the days q asks for and starts data,
+// the page's. As reportsPageView does, it puts a date it cannot read, or no
+// schedule to report against, on the page: the status is then not 200, and
+// the page has only that to say.
+func loadDriverReport(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, q url.Values) (*driverReportLoad, map[string]interface{}, int, error) {
+	l := &driverReportLoad{query: parseDriverReportQuery(q)}
 	data := map[string]interface{}{
 		"Title":     "Analytics",
 		"Page":      "reports",
-		"Date":      query.Date,
-		"OneDay":    query.Days == 1,
-		"DaysParam": query.values().Get("days"),
-		"SortParam": query.Sort,
+		"Date":      l.query.Date,
+		"OneDay":    l.query.Days == 1,
+		"DaysParam": l.query.values().Get("days"),
+		"SortParam": l.query.Sort,
 	}
-	noSchedule := func() (map[string]interface{}, int, error) {
+	noSchedule := func() (*driverReportLoad, map[string]interface{}, int, error) {
 		data["NoSchedule"] = true
 		data["Headline"] = "The schedule is not loaded"
 		data["Lede"] = "On-time figures compare each trip with the timetable, so there is nothing to measure against yet."
-		return data, http.StatusServiceUnavailable, nil
+		return l, data, http.StatusServiceUnavailable, nil
 	}
 
-	ix := reports.Index()
-	if ix == nil {
+	l.ix = reports.Index()
+	if l.ix == nil {
 		return noSchedule()
 	}
 	// ServiceDate writes the date in the layout it is parsed with here.
-	today, _ := time.Parse(model.GtfsDateLayout, ix.ServiceDate(reports.Now()))
-	rep, err := reports.DriverReport(ctx, query.Date, query.Days, recent.reporter(reports, ix, today))
+	l.today, _ = time.Parse(model.GtfsDateLayout, l.ix.ServiceDate(reports.Now()))
+	rep, err := reports.DriverReport(ctx, l.query.Date, l.query.Days, recent.reporter(reports, l.ix, l.today))
 	switch {
 	case errors.Is(err, reporting.ErrBadReportDate):
 		data["Headline"] = "That date could not be read"
 		data["Error"] = "Date must be YYYY-MM-DD."
-		data["Views"] = analyticsViews(driverReportQuery{Days: query.Days, Sort: query.Sort}, true)
-		return data, http.StatusBadRequest, nil
+		return l, data, http.StatusBadRequest, nil
 	case errors.Is(err, reporting.ErrNoSchedule):
 		return noSchedule()
 	case err != nil:
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
+	l.rep = rep
 	// DriverReport writes the date in the layout it is parsed with here.
-	day, _ := time.Parse(reporting.ReportDateLayout, rep.Date)
+	l.day, _ = time.Parse(reporting.ReportDateLayout, rep.Date)
 
-	// The switch and the period keep the day the reader asked for, or none,
-	// so a view opened on yesterday is still on yesterday tomorrow.
-	data["Views"] = analyticsViews(query, true)
-	asked := query
-	oneDay := query
+	shown := l.query
+	shown.Date = rep.Date
+	data["Date"] = rep.Date
+	settings := reports.Settings()
+	data["OnTimeEarly"] = humanizeDuration(settings.OnTimeEarly)
+	data["OnTimeLate"] = humanizeDuration(settings.OnTimeLate)
+	data["MinTrips"] = reporting.DriverCompareMinTrips
+	data["MinStops"] = reporting.DriverCompareMinStops
+	data["MarkPoints"] = reporting.DriverMarkBelowPoints
+	data["MarkTrips"] = reporting.DriverMarkMinTrips
+	return l, data, http.StatusOK, nil
+}
+
+// isToday is a page of today alone, whose figures are still coming in.
+func (l *driverReportLoad) isToday() bool { return l.query.Days == 1 && l.day.Equal(l.today) }
+
+// setRange puts on data the period picker and the steps to the days either
+// side, each at the address link gives it.
+func (l *driverReportLoad) setRange(data map[string]interface{}, link func(driverReportQuery) string) {
+	// The period keeps the day the reader asked for, or none, so a page
+	// opened on yesterday is still on yesterday tomorrow.
+	oneDay := l.query
 	oneDay.Days = 1
-	periods := []analyticsLink{{Label: "Day", URL: oneDay.URL(), Current: query.Days == 1}}
+	periods := []analyticsLink{{Label: "Day", URL: link(oneDay), Current: l.query.Days == 1}}
 	for _, days := range reporting.AnalyticsPeriods {
-		period := query
+		period := l.query
 		period.Days = days
-		periods = append(periods, analyticsLink{Label: strconv.Itoa(days) + " days", URL: period.URL(), Current: query.Days == days})
+		periods = append(periods, analyticsLink{Label: strconv.Itoa(days) + " days", URL: link(period), Current: l.query.Days == days})
 	}
 	data["Range"] = periods
 
-	query.Date = rep.Date
-	data["Date"] = rep.Date
-	earlier := query
-	earlier.Date = day.AddDate(0, 0, -query.Days).Format(reporting.ReportDateLayout)
-	data["PrevURL"] = earlier.URL()
-	// Nothing has run after today, so the view does not step past it.
-	if day.Before(today) {
-		later := query
-		later.Date = minTime(day.AddDate(0, 0, query.Days), today).Format(reporting.ReportDateLayout)
-		data["NextURL"] = later.URL()
+	earlier := l.query
+	earlier.Date = l.day.AddDate(0, 0, -l.query.Days).Format(reporting.ReportDateLayout)
+	data["PrevURL"] = link(earlier)
+	// Nothing has run after today, so the page does not step past it.
+	if l.day.Before(l.today) {
+		later := l.query
+		later.Date = minTime(l.day.AddDate(0, 0, l.query.Days), l.today).Format(reporting.ReportDateLayout)
+		data["NextURL"] = link(later)
 	}
+}
+
+// reportDriversView builds the Drivers view of Analytics for its query.
+func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, q url.Values) (map[string]interface{}, int, error) {
+	l, data, status, err := loadDriverReport(ctx, reports, recent, q)
+	if err != nil {
+		return nil, 0, err
+	}
+	query := l.query
+	if status == http.StatusBadRequest {
+		data["Views"] = analyticsViews(driverReportQuery{Days: query.Days, Sort: query.Sort}, true)
+	}
+	if status != http.StatusOK {
+		return data, status, nil
+	}
+	rep := l.rep
+
+	// The switch keeps the day the reader asked for too.
+	data["Views"] = analyticsViews(query, true)
+	l.setRange(data, driverReportQuery.URL)
 	data["CSVURL"] = "/api/v1/admin/reports/drivers?" + url.Values{
 		"date": {rep.Date}, "days": {strconv.Itoa(query.Days)}, "format": {"csv"},
 	}.Encode()
 
-	isToday := query.Days == 1 && day.Equal(today)
-	data["Headline"] = driversHeadline(rep.Drivers, periodPhrase(day, today, query.Days), isToday)
-	lede := "Times are " + ix.Timezone().String() + " time."
+	data["Headline"] = driversHeadline(rep.Drivers, periodPhrase(l.day, l.today, query.Days), l.isToday())
+	lede := "Times are " + l.ix.Timezone().String() + " time."
 	if len(rep.Drivers) > 0 {
 		lede = "Each driver is set beside the other drivers on the same routes at the same hours, so a hard route does not count against the person driving it. " + lede
 	}
@@ -371,7 +430,7 @@ func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, 
 	sorts := make([]analyticsLink, 0, len(driverSorts))
 	for _, sort := range driverSorts {
 		sorted := query
-		sorted.Date, sorted.Sort = asked.Date, sort.key
+		sorted.Sort = sort.key
 		sorts = append(sorts, analyticsLink{Label: sort.label, URL: sorted.URL(), Current: query.Sort == sort.key})
 		if query.Sort == sort.key {
 			data["SortNote"] = sort.note
@@ -382,18 +441,12 @@ func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, 
 	sortDrivers(rep.Drivers, query.Sort)
 	rows := make([]driverRow, 0, len(rep.Drivers))
 	for _, d := range rep.Drivers {
-		rows = append(rows, newDriverRow(d))
+		row := newDriverRow(d)
+		row.URL = query.driverURL(d.UserID)
+		rows = append(rows, row)
 	}
 	data["Drivers"] = rows
 	data["Tiles"] = newDriverTiles(rep.Drivers)
-
-	settings := reports.Settings()
-	data["OnTimeEarly"] = humanizeDuration(settings.OnTimeEarly)
-	data["OnTimeLate"] = humanizeDuration(settings.OnTimeLate)
-	data["MinTrips"] = reporting.DriverCompareMinTrips
-	data["MinStops"] = reporting.DriverCompareMinStops
-	data["MarkPoints"] = reporting.DriverMarkBelowPoints
-	data["MarkTrips"] = reporting.DriverMarkMinTrips
 	return data, http.StatusOK, nil
 }
 

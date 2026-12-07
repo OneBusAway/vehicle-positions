@@ -134,6 +134,10 @@ func TestNewLineChart(t *testing.T) {
 		{X: "572.0", W: "357.3", Tip: "c|no figure (before: 75%)"},
 		{X: "929.3", W: "178.7", Tip: "d|0% (before: no figure)"},
 	}, c.Hits, "each day's strip stays inside the plot")
+
+	// A second series that is not the period before is named in the tip.
+	named := newLineChart([]string{"a", "b"}, ptrs(50, 100), ptrs(-1, 75), lineChartOptions{Name: "n", Min: 0, Max: 100, PrevLabel: "other drivers"})
+	assert.Equal(t, []string{"a|50% (other drivers: no figure)", "b|100% (other drivers: 75%)"}, []string{named.Hits[0].Tip, named.Hits[1].Tip})
 }
 
 func TestNewLineChart_Edges(t *testing.T) {

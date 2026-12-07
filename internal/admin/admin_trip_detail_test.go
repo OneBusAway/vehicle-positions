@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"math"
 	"net/http"
@@ -180,6 +181,9 @@ func TestTripDetail_TimetabledTrip(t *testing.T) {
 	assert.Equal(t, "#0077C0", d.Map.Color, "the trail is in the route's colour")
 	assert.Equal(t, "North", d.Headsign)
 	assert.Empty(t, d.Note)
+	assert.Equal(t, fmt.Sprintf("/admin/reports/drivers/%d?date=2026-09-02&range=day", trip.UserID), d.DriverURL)
+	assert.Contains(t, renderTripDetailContent(t, d), `<a class="row-link" href="`+html.EscapeString(d.DriverURL)+`">`+trip.DriverName+`</a>`,
+		"the driver's name opens their day in Analytics")
 	assert.Equal(t, []tripStopRow{
 		{Sequence: 1, Name: "Stop ST1", Scheduled: "08:00", Passed: "08:00:06", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 0, 6)).Unix(), Deviation: reportDeviation{Text: "0:06 late", Tone: "on-time", Signed: "+0:06"}, Timed: true},
 		{Sequence: 2, Name: "Stop ST2", Scheduled: "08:05", Passed: "08:08:16", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 16)).Unix(), Deviation: reportDeviation{Text: "3:16 late", Tone: "on-time", Signed: "+3:16"}, Timed: true},
@@ -312,6 +316,7 @@ func TestTripDetail_HeadwayTrip(t *testing.T) {
 	assert.False(t, d.Timetable)
 	assert.Equal(t, reportTripRow{}, d.Summary)
 	assert.Contains(t, d.Note, "no timetable")
+	assert.Equal(t, "/admin/reports/drivers/0?date=2026-09-02&range=day", d.DriverURL, "a run by frequency counts for its driver too")
 	assert.Equal(t, []tripStopRow{
 		{Sequence: 1, Name: "Stop ST1", Passed: "09:20:06", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 20, 6)).Unix(), Timed: true},
 		{Sequence: 2, Name: "Stop ST2", Passed: "09:28:16", PassedAt: reportingtest.ReportDayStart.Add(reportingtest.HMS(9, 28, 16)).Unix(), Timed: true},
@@ -338,6 +343,8 @@ func TestTripDetail_NoRunNearby(t *testing.T) {
 	d := newTripDetail(summary, points, ix, reportertest.Settings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	assert.False(t, d.Timetable)
 	assert.Contains(t, d.Note, "No run of trip T1 is scheduled within 12 h")
+	assert.Empty(t, d.DriverURL, "a trip that is no run of the schedule's counts for nobody")
+	assert.Contains(t, renderTripDetailContent(t, d), `<dt>Driver</dt><dd></dd>`)
 	assert.Equal(t, "08:00:06", d.Stops[0].Passed)
 	assert.Empty(t, d.Stops[0].Scheduled)
 }

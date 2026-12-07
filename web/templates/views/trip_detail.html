@@ -23,7 +23,7 @@
   {{if gt (len .CSV) 1}}<p class="help" style="flex-basis:100%;margin:0">Download CSV in {{len .CSV}} parts: {{range $i, $part := .CSV}}{{if $i}}, {{end}}<a href="{{.URL}}">{{.Label}}</a>{{end}}</p>{{end}}
 </div>
 <dl class="card kv strip" id="trip-facts">
-  <div><dt>Driver</dt><dd>{{.DriverName}}</dd></div>
+  <div><dt>Driver</dt><dd>{{if .DriverURL}}<a class="row-link" href="{{.DriverURL}}">{{.DriverName}}</a>{{else}}{{.DriverName}}{{end}}</dd></div>
   {{if ne .VehicleID .VehicleLabel}}<div><dt>Vehicle ID</dt><dd>{{.VehicleID}}</dd></div>{{end}}
   <div><dt>GTFS trip</dt><dd>{{if .GtfsTripID}}{{.GtfsTripID}}{{else}}<span class="muted" style="font-weight:400">None, route only</span>{{end}}</dd></div>
   {{with .BlockID}}<div><dt>Block</dt><dd>{{.}}</dd></div>{{end}}
