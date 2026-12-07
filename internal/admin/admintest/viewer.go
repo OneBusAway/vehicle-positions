@@ -12,13 +12,31 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // ViewerPagesStore holds one of everything a page draws a control for: an
 // active and a deactivated vehicle, a driver with a vehicle and another to
-// assign, a deactivated viewer, a running trip, an API key and an audit row.
+// assign, a deactivated viewer, a running trip, an API key, an audit row, a
+// rider notice that is live and one that has ended.
 type ViewerPagesStore struct{ NoopStore }
+
+// GetNotice: any id is a notice that is live.
+func (s *ViewerPagesStore) GetNotice(_ context.Context, id int64) (*notices.Notice, error) {
+	return &notices.Notice{ID: id, Draft: notices.Draft{
+		Effect: "DETOUR", Cause: notices.UnknownCause, Header: "Route 1: diverted", Description: "Board at Stop ST3.",
+		StartsAt: time.Now().Add(-time.Hour), Targets: []notices.Target{{RouteID: "R1"}},
+	}}, nil
+}
+
+func (s *ViewerPagesStore) ListEndedNotices(_ context.Context, now time.Time, _, _ int) ([]notices.Notice, error) {
+	end := now.Add(-time.Hour)
+	return []notices.Notice{{ID: 2, Draft: notices.Draft{
+		Effect: "STOP_MOVED", Cause: notices.UnknownCause, Header: "Stop ST1 has moved", Description: "It is 50 m on.",
+		StartsAt: now.Add(-48 * time.Hour), EndsAt: &end, Targets: []notices.Target{{StopID: "ST1"}},
+	}}}, nil
+}
 
 var viewerPagesVehicles = []store.VehicleResponse{
 	{ID: "bus-1", Label: "Bus 1", Active: true},

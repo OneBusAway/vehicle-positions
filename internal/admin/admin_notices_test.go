@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,18 +23,62 @@ import (
 // that have ended, latest first.
 type fakeNoticeStore struct {
 	ended []notices.Notice
-	err   error
+	// kept is the notices that have not ended, for a read by id.
+	kept []notices.Notice
+	err  error
 	// limit and offset are what the page last asked for.
 	limit, offset int
+
+	// created, updated and endedIDs are the writes that were asked for, and
+	// writeErr what each of them answers when it is set.
+	created  []notices.Draft
+	updated  map[int64]notices.Draft
+	endedIDs []int64
+	writeErr error
 }
 
 func (f *fakeNoticeStore) GetNotice(_ context.Context, id int64) (*notices.Notice, error) {
-	for _, n := range f.ended {
+	if f.err != nil {
+		return nil, f.err
+	}
+	for _, n := range slices.Concat(f.ended, f.kept) {
 		if n.ID == id {
 			return &n, nil
 		}
 	}
 	return nil, store.ErrNoticeNotFound
+}
+
+func (f *fakeNoticeStore) CreateNotice(_ context.Context, d notices.Draft) (*notices.Notice, error) {
+	if f.writeErr != nil {
+		return nil, f.writeErr
+	}
+	f.created = append(f.created, d)
+	return &notices.Notice{ID: int64(100 + len(f.created)), Draft: d}, nil
+}
+
+func (f *fakeNoticeStore) UpdateNotice(_ context.Context, id int64, d notices.Draft, _ time.Time) (*notices.Notice, error) {
+	if f.writeErr != nil {
+		return nil, f.writeErr
+	}
+	if f.updated == nil {
+		f.updated = make(map[int64]notices.Draft)
+	}
+	f.updated[id] = d
+	return &notices.Notice{ID: id, Draft: d}, nil
+}
+
+func (f *fakeNoticeStore) EndNotice(ctx context.Context, id int64, now time.Time) (*notices.Notice, error) {
+	if f.writeErr != nil {
+		return nil, f.writeErr
+	}
+	n, err := f.GetNotice(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	f.endedIDs = append(f.endedIDs, id)
+	n.EndedAt = &now
+	return n, nil
 }
 
 func (f *fakeNoticeStore) ListEndedNotices(_ context.Context, _ time.Time, limit, offset int) ([]notices.Notice, error) {
@@ -50,6 +95,7 @@ func noticesSite(t *testing.T, st *fakeNoticeStore, open ...notices.Notice) (*ht
 	t.Helper()
 	ix := ridertest.PlainFixtureIndex(t)
 	board := notices.NewBoard(open, func() *rider.Index { return ix })
+	st.kept = append(st.kept, open...)
 	ui := newTestAdminUI(t)
 	ui.noticeStore = st
 	ui.SetNotices(board)
@@ -317,7 +363,7 @@ func TestNoticesPage(t *testing.T) {
 // noticeRowsIn is each open notice's row on the page, in order.
 func noticeRowsIn(t *testing.T, body string) []string {
 	t.Helper()
-	parts := strings.Split(body, `<li class="nt-row"`)
+	parts := strings.Split(body, `<a class="nt-row"`)
 	rows := make([]string, 0, len(parts)-1)
 	for _, part := range parts[1:] {
 		row, _, found := strings.Cut(part, "</li>")

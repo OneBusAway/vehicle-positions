@@ -273,6 +273,11 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("POST /admin/api-keys/{id}/deactivate", protect(http.HandlerFunc(ui.apiKeyDeactivate)))
 	mux.Handle("GET /admin/audit", protect(http.HandlerFunc(ui.auditPage)))
 	mux.Handle("GET /admin/notices", protect(http.HandlerFunc(ui.noticesPage)))
+	mux.Handle("GET /admin/notices/new", protect(http.HandlerFunc(ui.noticeNewPage)))
+	mux.Handle("POST /admin/notices", protect(http.HandlerFunc(ui.noticeCreate)))
+	mux.Handle("GET /admin/notices/{id}/edit", protect(http.HandlerFunc(ui.noticeEditPage)))
+	mux.Handle("POST /admin/notices/{id}", protect(http.HandlerFunc(ui.noticeUpdate)))
+	mux.Handle("POST /admin/notices/{id}/end", protect(http.HandlerFunc(ui.noticeEnd)))
 	// An address under /admin/ that is no page: signed in, the error page
 	// says so; signed out, the guard sends the visitor to sign in like any
 	// other, which tells them nothing about which pages exist.

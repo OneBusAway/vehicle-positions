@@ -1,0 +1,625 @@
+package admin
+
+import (
+	"bytes"
+	"errors"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// aNoticeForm is a form the rules accept: a detour on route R1 and at stop
+// LP1, from now until further notice.
+func aNoticeForm() url.Values {
+	return url.Values{
+		"effect":      {"DETOUR"},
+		"cause":       {"CONSTRUCTION"},
+		"header":      {"Route 1: diverted off Main Street"},
+		"description": {"Board at Stop ST3.\nAllow 10 more minutes."},
+		"url":         {"https://example.org/detour"},
+		"covers":      {"targets"},
+		"target":      {`{"route_id":"R1"}`, `{"stop_id":"LP1"}`},
+		"open":        {"1"},
+	}
+}
+
+// with returns the form with one field set to the values.
+func with(form url.Values, field string, values ...string) url.Values {
+	form[field] = values
+	return form
+}
+
+func postNoticeForm(t *testing.T, mux *http.ServeMux, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	return postAdminForm(t, mux, path, form.Encode())
+}
+
+// flashOf is the message code the response leaves for the next page.
+func flashOf(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	for _, c := range w.Result().Cookies() {
+		if c.Name == flashCookieName {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+// targetControl is the value attribute of the control that posts the target.
+func targetControl(t notices.Target) string {
+	return `value="` + html.EscapeString(noticeTargetValue(t)) + `"`
+}
+
+func TestNoticeFormMessage(t *testing.T) {
+	cases := []struct {
+		field, message, want string
+	}{
+		{"effect", "effect must be one of the effects a notice can have", "Choose what is happening."},
+		{"header", "header is required", "The header is required."},
+		{"description", "description must be at most 4000 characters", "The description must be at most 4000 characters."},
+		{"url", "url must be an http or https link", "The link must be an http or https link."},
+		{"cause", "cause must be one of the causes a notice can give", "The cause must be one of the causes a notice can give."},
+		{"ends_at", "ends_at must be after starts_at", "The end must be after the start."},
+		{"ends_at", "ends_at has already passed", "The end has already passed."},
+		{"starts_at", "starts_at is not a date and time", "The start is not a date and time."},
+		{"targets", "route R9 is not in the schedule", "Route R9 is not in the schedule."},
+		{"targets", "a notice covers the whole network, or at least one route or stop", "A notice covers the whole network, or at least one route or stop."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.message, func(t *testing.T) {
+			assert.Equal(t, tc.want, noticeFormMessage(&notices.FieldError{Field: tc.field, Message: tc.message}))
+		})
+	}
+}
+
+func TestNoticeFormData_Draft(t *testing.T) {
+	now := noticeAt(7, 14, 20)
+	base := noticeFormData{Effect: "DETOUR", Cause: "CONSTRUCTION", Header: "h", Description: "d", URL: "https://example.org"}
+
+	t.Run("times are on the schedule's clock", func(t *testing.T) {
+		form := base
+		form.StartsAt, form.EndsAt = "2026-12-08T06:30", "2026-12-09T18:00"
+		form.Targets = []notices.Target{{RouteID: "R1"}, {RouteID: "R2", StopID: "LP1"}}
+		d, err := form.draft(noticeLoc, now)
+		require.NoError(t, err)
+		assert.True(t, noticeAt(8, 6, 30).Equal(d.StartsAt), d.StartsAt)
+		require.NotNil(t, d.EndsAt)
+		assert.True(t, noticeAt(9, 18, 0).Equal(*d.EndsAt), d.EndsAt)
+		assert.Equal(t, form.Targets, d.Targets)
+		assert.Equal(t, "DETOUR", d.Effect)
+		assert.Equal(t, "CONSTRUCTION", d.Cause)
+		assert.Equal(t, "https://example.org", d.URL)
+	})
+
+	t.Run("no start is now, and open has no end whatever the end field holds", func(t *testing.T) {
+		form := base
+		form.Open, form.EndsAt = true, "2026-12-09T18:00"
+		form.Targets = []notices.Target{{StopID: "ST1"}}
+		d, err := form.draft(noticeLoc, now)
+		require.NoError(t, err)
+		assert.Equal(t, now, d.StartsAt)
+		assert.Nil(t, d.EndsAt)
+	})
+
+	t.Run("the whole network leaves out the routes and stops still ticked under it", func(t *testing.T) {
+		form := base
+		form.Open, form.Network = true, true
+		form.Targets = []notices.Target{{RouteID: "R1"}}
+		d, err := form.draft(noticeLoc, now)
+		require.NoError(t, err)
+		assert.Equal(t, []notices.Target{{}}, d.Targets)
+	})
+
+	refusals := []struct {
+		name   string
+		change func(*noticeFormData)
+		field  string
+	}{
+		{"an end is needed unless the notice is open", func(f *noticeFormData) { f.EndsAt = "" }, "ends_at"},
+		{"an end that is not a time", func(f *noticeFormData) { f.EndsAt = "tomorrow" }, "ends_at"},
+		{"a start that is not a time", func(f *noticeFormData) { f.StartsAt = "2026-12-08 06:30" }, "starts_at"},
+	}
+	for _, tc := range refusals {
+		t.Run(tc.name, func(t *testing.T) {
+			form := base
+			form.StartsAt, form.EndsAt = "2026-12-08T06:30", "2026-12-09T18:00"
+			form.Targets = []notices.Target{{RouteID: "R1"}}
+			tc.change(&form)
+			_, err := form.draft(noticeLoc, now)
+			var refused *notices.FieldError
+			require.ErrorAs(t, err, &refused)
+			assert.Equal(t, tc.field, refused.Field)
+		})
+	}
+}
+
+// TestNoticeFormTargets: a stop one route calls at is one choice, and a stop
+// two routes call at is also offered for each route alone. A chosen target
+// the schedule lacks is listed apart.
+func TestNoticeFormTargets(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name == "stop_times.txt" {
+			return append(bytes.TrimRight(body, "\n"), []byte("\nT3,25:25:00,25:25:00,ST1,5,\n")...)
+		}
+		return body
+	})
+	chosen := []notices.Target{{RouteID: "R2"}, {RouteID: "R2", StopID: "ST1"}, {StopID: "GONE"}, {RouteID: "R9", StopID: "ST2"}, {RouteID: "R1", StopID: "ST3"}}
+	routes, stops, gone := noticeFormTargets(ix, chosen)
+
+	require.Len(t, routes, 2)
+	assert.Equal(t, []string{`{"route_id":"R2"}`, `{"route_id":"R1"}`}, []string{routes[0].Value, routes[1].Value}, "in the schedule's order")
+	assert.True(t, routes[0].Chosen)
+	assert.False(t, routes[1].Chosen)
+	assert.Equal(t, "Loop", routes[0].Label)
+	assert.Equal(t, "2", routes[0].Badge.Name)
+
+	byName := make(map[string]noticeFormStop, len(stops))
+	for _, s := range stops {
+		byName[s.Name] = s
+	}
+	require.Len(t, byName, 6)
+	require.Len(t, byName["Stop LP1"].Choices, 1)
+	assert.Equal(t, noticeFormTarget{Value: `{"stop_id":"LP1"}`, Label: "Stop LP1, every route"}, byName["Stop LP1"].Choices[0])
+
+	shared := byName["Stop ST1"].Choices
+	require.Len(t, shared, 3)
+	assert.Equal(t, `{"stop_id":"ST1"}`, shared[0].Value)
+	assert.False(t, shared[0].Chosen)
+	labels := map[string]bool{}
+	for _, c := range shared[1:] {
+		labels[c.Label] = c.Chosen
+	}
+	assert.Equal(t, map[string]bool{"Stop ST1, only route 1": false, "Stop ST1, only route 2": true}, labels)
+
+	only := byName["Stop ST3"].Choices
+	require.Len(t, only, 2, "a chosen route at a stop only it calls at is still a choice, so the form shows it")
+	assert.Equal(t, noticeFormTarget{Value: `{"stop_id":"ST3"}`, Label: "Stop ST3, every route"}, only[0])
+	assert.Equal(t, `{"route_id":"R1","stop_id":"ST3"}`, only[1].Value)
+	assert.True(t, only[1].Chosen)
+	require.Len(t, byName["Stop ST2"].Choices, 1, "a route that does not call there adds no choice")
+
+	require.Len(t, gone, 2)
+	assert.Equal(t, noticeFormTarget{Value: `{"stop_id":"GONE"}`, Label: "Stop GONE", Chosen: true}, gone[0])
+	assert.Equal(t, `{"route_id":"R9","stop_id":"ST2"}`, gone[1].Value)
+	assert.True(t, gone[1].Chosen)
+
+	routes, stops, gone = noticeFormTargets(nil, []notices.Target{{RouteID: "R1"}})
+	assert.Empty(t, routes)
+	assert.Empty(t, stops)
+	require.Len(t, gone, 1, "with no schedule a chosen target is still shown")
+	assert.NotNil(t, routes)
+	assert.NotNil(t, stops)
+}
+
+func TestNoticeNewPage(t *testing.T) {
+	mux, _ := noticesSite(t, &fakeNoticeStore{})
+	body := getAdminPage(t, mux, "/admin/notices/new")
+
+	assert.Contains(t, body, "<title>New notice · Vehicle Tracker</title>")
+	assert.Contains(t, body, `<form class="card form-card" method="post" action="/admin/notices">`)
+	assert.Contains(t, body, "Publish notice")
+	for _, effect := range notices.Effects {
+		assert.Contains(t, body, `<input type="radio" name="effect" value="`+effect.Value+`" required>`+effect.Label)
+	}
+	assert.NotContains(t, body, `name="effect" value="DETOUR" checked`, "no effect is chosen for the admin")
+	assert.Contains(t, body, `<option value="UNKNOWN_CAUSE" selected>`, "the cause starts as not given")
+	assert.Contains(t, body, `name="covers" value="targets" checked`)
+	assert.Contains(t, body, `<input type="checkbox" name="target" `+targetControl(notices.Target{RouteID: "R1"})+`>`)
+	assert.Contains(t, body, `<option `+targetControl(notices.Target{StopID: "LP1"})+`>Stop LP1, every route</option>`)
+	assert.NotContains(t, body, "<optgroup", "no stop of the fixture has two routes")
+	assert.Contains(t, body, `maxlength="`+strconv.Itoa(notices.MaxHeaderLength)+`"`)
+	assert.Contains(t, body, `maxlength="`+strconv.Itoa(notices.MaxDescriptionLength)+`"`)
+	assert.Contains(t, body, "Times are America/Los_Angeles time.")
+	assert.NotContains(t, body, "End now")
+	assert.NotContains(t, body, "History")
+	assert.Equal(t, admintest.RailOpen, admintest.RailLink(body, "/admin/notices"), "the menu stays on Rider notices")
+}
+
+func TestNoticeNewPage_WithNoScheduleLoaded(t *testing.T) {
+	ui := newTestAdminUI(t)
+	ui.noticeStore = &fakeNoticeStore{}
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+	body := getAdminPage(t, mux, "/admin/notices/new")
+	assert.Contains(t, body, "No schedule is loaded, so there is no route or stop for a notice to cover.")
+	assert.NotContains(t, body, `name="target"`)
+	assert.Contains(t, body, "Times are UTC time.")
+}
+
+// TestNoticeNewPage_UseAgain: ?from= fills the form from a notice, ended or
+// not, and leaves its times out, so a new notice is never published with an
+// old one's dates.
+func TestNoticeNewPage_UseAgain(t *testing.T) {
+	end := noticeAt(2, 18, 0)
+	ended := aNotice(7, "STOP_MOVED", "Stop ST1 has moved", noticeAt(1, 6, 0), &end, notices.Target{StopID: "ST1"}, notices.Target{RouteID: "R2"})
+	ended.Cause, ended.URL = "CONSTRUCTION", "https://example.org/st1"
+	mux, _ := noticesSite(t, &fakeNoticeStore{ended: []notices.Notice{ended}})
+
+	body := getAdminPage(t, mux, "/admin/notices/new?from=7")
+	assert.Contains(t, body, `action="/admin/notices"`, "it posts a new notice")
+	assert.NotContains(t, body, `action="/admin/notices/7"`)
+	assert.Contains(t, body, `name="effect" value="STOP_MOVED" checked required>`)
+	assert.Contains(t, body, `id="header" name="header" type="text" value="Stop ST1 has moved"`)
+	assert.Contains(t, body, ">What to do instead.</textarea>")
+	assert.Contains(t, body, `<option value="CONSTRUCTION" selected>`)
+	assert.Contains(t, body, `value="https://example.org/st1"`)
+	assert.Contains(t, body, `<option `+targetControl(notices.Target{StopID: "ST1"})+` selected>`)
+	assert.Contains(t, body, `name="target" `+targetControl(notices.Target{RouteID: "R2"})+` checked>`)
+	assert.Contains(t, body, `id="starts_at" name="starts_at" type="datetime-local" value=""`)
+	assert.Contains(t, body, `id="ends_at" name="ends_at" type="datetime-local" value=""`)
+	assert.NotContains(t, body, `name="open" value="1" checked`)
+	assert.Contains(t, body, "<title>New notice · Vehicle Tracker</title>")
+
+	for _, path := range []string{"/admin/notices/new?from=8", "/admin/notices/new?from=abc", "/admin/notices/new?from=0"} {
+		assert.Equal(t, http.StatusNotFound, requestAdminPage(t, mux, path).Code, path)
+	}
+}
+
+func TestNoticeCreate(t *testing.T) {
+	st := &fakeNoticeStore{}
+	mux, board := noticesSite(t, st)
+	logs := captureLogs(t)
+	before := time.Now()
+
+	w := postNoticeForm(t, mux, "/admin/notices", aNoticeForm())
+
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	assert.Equal(t, "/admin/notices", w.Header().Get("Location"))
+	assert.Equal(t, "notice_published", flashOf(t, w))
+	require.Len(t, st.created, 1)
+	d := st.created[0]
+	assert.Equal(t, "DETOUR", d.Effect)
+	assert.Equal(t, "CONSTRUCTION", d.Cause)
+	assert.Equal(t, "Route 1: diverted off Main Street", d.Header)
+	assert.Equal(t, "Board at Stop ST3.\nAllow 10 more minutes.", d.Description)
+	assert.Equal(t, "https://example.org/detour", d.URL)
+	assert.Equal(t, []notices.Target{{RouteID: "R1"}, {StopID: "LP1"}}, d.Targets)
+	assert.Nil(t, d.EndsAt)
+	assert.WithinDuration(t, before, d.StartsAt, 5*time.Second, "no start is now")
+
+	p, onBoard := board.Snapshot(time.Now()).Posting(101)
+	require.True(t, onBoard, "the feed has it from its next fetch")
+	assert.True(t, p.InFeed())
+	assert.Contains(t, logs.String(), `msg="rider notice published" notice_id=101 effect=DETOUR targets=2 admin_sub=9`)
+}
+
+func TestNoticeCreate_TimesAndTheWholeNetwork(t *testing.T) {
+	st := &fakeNoticeStore{}
+	mux, _ := noticesSite(t, st)
+	form := aNoticeForm()
+	form.Del("open")
+	form.Set("covers", "network")
+	form.Set("starts_at", "2099-01-02T08:30")
+	form.Set("ends_at", "2099-01-03T09:00")
+
+	w := postNoticeForm(t, mux, "/admin/notices", form)
+
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	require.Len(t, st.created, 1)
+	d := st.created[0]
+	assert.True(t, time.Date(2099, 1, 2, 8, 30, 0, 0, noticeLoc).Equal(d.StartsAt), "the times are on the schedule's clock: %s", d.StartsAt)
+	require.NotNil(t, d.EndsAt)
+	assert.True(t, time.Date(2099, 1, 3, 9, 0, 0, 0, noticeLoc).Equal(*d.EndsAt), d.EndsAt)
+	assert.Equal(t, []notices.Target{{}}, d.Targets, "the routes and stops still ticked under the whole network are left out")
+}
+
+// TestNoticeCreate_Refused: a form the rules refuse is shown again as it was
+// sent, with a 422 and the reason beside its field, and nothing is stored.
+func TestNoticeCreate_Refused(t *testing.T) {
+	cases := []struct {
+		name    string
+		form    url.Values
+		message string
+		marked  string
+	}{
+		{"no effect", with(aNoticeForm(), "effect"), "Choose what is happening.", `aria-describedby="effect-err"`},
+		{"an effect that is not one", with(aNoticeForm(), "effect", "PARTY"), "Choose what is happening.", `id="effect-err"`},
+		{"nothing covered", with(aNoticeForm(), "target"), "A notice covers the whole network, or at least one route or stop.", `id="targets-err"`},
+		{"a route the schedule lacks", with(aNoticeForm(), "target", `{"route_id":"R9"}`), "Route R9 is not in the schedule.", `id="targets-err"`},
+		{"a target that is not one", with(aNoticeForm(), "target", `{"route":"R1"}`), "One of the routes or stops could not be read. Choose them again.", `id="targets-err"`},
+		{"a target that names nothing", with(aNoticeForm(), "target", `{}`), "Each target names a route, a stop or both.", `id="targets-err"`},
+		{"no header", with(aNoticeForm(), "header", " "), "The header is required.", `id="header" name="header" type="text" value=" " maxlength="` + strconv.Itoa(notices.MaxHeaderLength) + `" required aria-invalid="true"`},
+		{"a header of two lines", with(aNoticeForm(), "header", "one\ntwo"), "The header must be one line.", `id="header-err"`},
+		{"no description", with(aNoticeForm(), "description", ""), "The description is required.", `id="description-err"`},
+		{"markup in the description", with(aNoticeForm(), "description", "<b>Closed</b>"), "The description must be plain text: apps show a tag as it is written.", `id="description-err"`},
+		{"a link that is not to a web page", with(aNoticeForm(), "url", "ftp://example.org/detour"), "The link must be an http or https link.", `id="url-err"`},
+		{"a cause that is not one", with(aNoticeForm(), "cause", "BOREDOM"), "The cause must be one of the causes a notice can give.", `id="cause-err"`},
+		{"neither an end nor open", with(aNoticeForm(), "open"), "The end is required, unless the notice runs until further notice.", `id="ends-err"`},
+		{"an end before the start", with(with(with(aNoticeForm(), "open"), "starts_at", "2099-01-03T09:00"), "ends_at", "2099-01-02T09:00"), "The end must be after the start.", `id="ends_at" name="ends_at" type="datetime-local" value="2099-01-02T09:00" aria-invalid="true"`},
+		{"an end that has passed", with(with(with(aNoticeForm(), "open"), "starts_at", "2001-01-01T09:00"), "ends_at", "2001-01-02T09:00"), "The end has already passed.", `id="ends-err"`},
+		{"a start that is not a time", with(aNoticeForm(), "starts_at", "soon"), "The start is not a date and time.", `id="starts-err"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeNoticeStore{}
+			mux, board := noticesSite(t, st)
+
+			w := postNoticeForm(t, mux, "/admin/notices", tc.form)
+
+			require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+			body := w.Body.String()
+			assert.Contains(t, body, html.EscapeString(tc.message))
+			assert.Contains(t, body, tc.marked)
+			assert.Contains(t, body, "The notice was not published.")
+			assert.Contains(t, body, `action="/admin/notices"`)
+			if tc.form.Get("description") != "" {
+				assert.Contains(t, body, html.EscapeString(tc.form.Get("description"))+"</textarea>", "what was typed is kept")
+			}
+			if tc.form.Get("effect") == "DETOUR" {
+				assert.Contains(t, body, `name="effect" value="DETOUR" checked`)
+			}
+			assert.Empty(t, st.created)
+			assert.Empty(t, board.Snapshot(time.Now()).Postings)
+			assert.Empty(t, flashOf(t, w))
+		})
+	}
+}
+
+func TestNoticeCreate_AStoreErrorIsA500(t *testing.T) {
+	st := &fakeNoticeStore{writeErr: errors.New("connection refused")}
+	mux, board := noticesSite(t, st)
+	logs := captureLogs(t)
+
+	w := postNoticeForm(t, mux, "/admin/notices", aNoticeForm())
+
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.NotContains(t, w.Body.String(), "connection refused")
+	assert.Contains(t, logs.String(), "notice save: write notice")
+	assert.Empty(t, board.Snapshot(time.Now()).Postings)
+}
+
+func TestNoticeEditPage(t *testing.T) {
+	end := time.Now().Add(48 * time.Hour)
+	live := aNotice(1, "DETOUR", "Route 1: diverted", time.Now().Add(-time.Hour), &end, notices.Target{RouteID: "R1"}, notices.Target{StopID: "LP1"})
+	open := aNotice(2, "NO_SERVICE", "Everything is off", time.Now().Add(time.Hour), nil, notices.Target{})
+	lost := aNotice(3, "STOP_MOVED", "A stop that is gone", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "GONE"})
+	past := time.Now().Add(-time.Hour)
+	over := aNotice(4, "DETOUR", "Over and done", time.Now().Add(-48*time.Hour), &past, notices.Target{RouteID: "R1"})
+	mux, _ := noticesSite(t, &fakeNoticeStore{ended: []notices.Notice{over}}, live, open, lost)
+
+	t.Run("a live notice is a form to change it", func(t *testing.T) {
+		body := getAdminPage(t, mux, "/admin/notices/1/edit")
+		assert.Contains(t, body, "<title>Edit notice · Vehicle Tracker</title>")
+		assert.Contains(t, body, `<h2 class="h1">Route 1: diverted</h2>`)
+		assert.Contains(t, body, `<form class="card form-card" method="post" action="/admin/notices/1">`)
+		assert.Contains(t, body, "Save changes")
+		assert.Contains(t, body, "In the feed now.")
+		assert.Contains(t, body, `name="effect" value="DETOUR" checked required>`)
+		assert.Contains(t, body, `name="target" `+targetControl(notices.Target{RouteID: "R1"})+` checked>`)
+		assert.Contains(t, body, `<option `+targetControl(notices.Target{StopID: "LP1"})+` selected>`)
+		assert.Contains(t, body, `name="starts_at" type="datetime-local" value="`+live.StartsAt.In(noticeLoc).Format(noticeFormTime)+`"`)
+		assert.Contains(t, body, `name="ends_at" type="datetime-local" value="`+end.In(noticeLoc).Format(noticeFormTime)+`"`)
+		assert.NotContains(t, body, `name="open" value="1" checked`)
+		assert.Contains(t, body, `<form method="post" action="/admin/notices/1/end" data-confirm="End this notice now?"`)
+		assert.Contains(t, body, `href="/admin/notices/new?from=1"`)
+		assert.Contains(t, body, `href="/admin/audit?type=notice&amp;id=1"`)
+	})
+
+	t.Run("an open notice over the whole network", func(t *testing.T) {
+		body := getAdminPage(t, mux, "/admin/notices/2/edit")
+		assert.Contains(t, body, `name="covers" value="network" checked`)
+		assert.Contains(t, body, `name="open" value="1" checked`)
+		assert.Contains(t, body, `name="ends_at" type="datetime-local" value=""`)
+		assert.NotContains(t, body, `name="target" `+targetControl(notices.Target{RouteID: "R1"})+` checked`)
+	})
+
+	t.Run("a target the schedule lost is shown, and why the feed leaves the notice out", func(t *testing.T) {
+		body := getAdminPage(t, mux, "/admin/notices/3/edit")
+		assert.Contains(t, body, "Not in the feed now.")
+		assert.Contains(t, body, "Stop GONE is not in the schedule loaded now, so apps could not place this notice.")
+		assert.Contains(t, body, `name="target" `+targetControl(notices.Target{StopID: "GONE"})+` checked> Stop GONE`)
+	})
+
+	t.Run("an ended notice is shown as it was", func(t *testing.T) {
+		body := getAdminPage(t, mux, "/admin/notices/4/edit")
+		assert.Contains(t, body, "This notice has ended and is kept as it was.")
+		assert.Contains(t, body, "<title>Rider notice · Vehicle Tracker</title>", "an ended notice is not being edited")
+		assert.NotContains(t, body, `method="post"`+` action="/admin/notices/4"`)
+		assert.NotContains(t, body, "Save changes")
+		assert.NotContains(t, body, "End now")
+		assert.Contains(t, body, `id="header" name="header" type="text" value="Over and done" maxlength="`+strconv.Itoa(notices.MaxHeaderLength)+`" readonly`)
+		assert.Contains(t, body, `name="effect" value="DETOUR" checked disabled>`)
+		assert.Contains(t, body, `href="/admin/notices/new?from=4"`)
+	})
+
+	t.Run("a viewer sees it read-only", func(t *testing.T) {
+		w := admintest.ServeAs(t, mux, "viewer", http.MethodGet, "/admin/notices/1/edit")
+		require.Equal(t, http.StatusOK, w.Code)
+		body := w.Body.String()
+		assert.NotContains(t, body, `action="/admin/notices/1`)
+		assert.NotContains(t, body, "Save changes")
+		assert.NotContains(t, body, "Use again")
+		assert.Contains(t, body, "You are signed in as a viewer, so you can look but not change anything.")
+		assert.Contains(t, body, "<title>Rider notice · Vehicle Tracker</title>", "a viewer is not told it is editing")
+		assert.Contains(t, body, `value="Route 1: diverted" maxlength="`+strconv.Itoa(notices.MaxHeaderLength)+`" readonly`)
+		assert.Contains(t, body, "History")
+	})
+
+	for _, path := range []string{"/admin/notices/9/edit", "/admin/notices/abc/edit", "/admin/notices/0/edit"} {
+		assert.Equal(t, http.StatusNotFound, requestAdminPage(t, mux, path).Code, path)
+	}
+}
+
+func TestNoticeEditPage_AStoreErrorIsA500(t *testing.T) {
+	mux, _ := noticesSite(t, &fakeNoticeStore{err: errors.New("connection refused")})
+	logs := captureLogs(t)
+	w := requestAdminPage(t, mux, "/admin/notices/1/edit")
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.NotContains(t, w.Body.String(), "connection refused")
+	assert.Contains(t, logs.String(), "notice edit: get notice")
+}
+
+func TestNoticeUpdate(t *testing.T) {
+	live := aNotice(1, "DETOUR", "Route 1: diverted", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R1"})
+
+	t.Run("a change is stored and on the board", func(t *testing.T) {
+		st := &fakeNoticeStore{}
+		mux, board := noticesSite(t, st, live)
+		logs := captureLogs(t)
+
+		w := postNoticeForm(t, mux, "/admin/notices/1", with(aNoticeForm(), "header", "Route 1: back on Main Street from Friday"))
+
+		require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+		assert.Equal(t, "/admin/notices", w.Header().Get("Location"))
+		assert.Equal(t, "notice_changed", flashOf(t, w))
+		assert.Empty(t, st.created)
+		require.Contains(t, st.updated, int64(1))
+		assert.Equal(t, "Route 1: back on Main Street from Friday", st.updated[1].Header)
+		p, onBoard := board.Snapshot(time.Now()).Posting(1)
+		require.True(t, onBoard)
+		assert.Equal(t, "Route 1: back on Main Street from Friday", p.Notice.Header)
+		assert.Contains(t, logs.String(), `msg="rider notice changed" notice_id=1 admin_sub=9`)
+	})
+
+	t.Run("a refused change is the form again, still this notice's", func(t *testing.T) {
+		st := &fakeNoticeStore{}
+		mux, board := noticesSite(t, st, live)
+
+		w := postNoticeForm(t, mux, "/admin/notices/1", with(aNoticeForm(), "header", ""))
+
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		body := w.Body.String()
+		assert.Contains(t, body, `action="/admin/notices/1">`)
+		assert.Contains(t, body, "The notice was not saved.")
+		assert.Contains(t, body, "The header is required.")
+		assert.Contains(t, body, "Save changes")
+		assert.Empty(t, st.updated)
+		p, _ := board.Snapshot(time.Now()).Posting(1)
+		assert.Equal(t, "Route 1: diverted", p.Notice.Header)
+	})
+
+	failures := []struct {
+		name   string
+		err    error
+		status int
+		flash  string
+	}{
+		{"a notice that has ended is not changed", store.ErrNoticeEnded, http.StatusSeeOther, "notice_already_ended"},
+		{"no such notice", store.ErrNoticeNotFound, http.StatusNotFound, ""},
+		{"a store error", errors.New("connection refused"), http.StatusInternalServerError, ""},
+	}
+	for _, tc := range failures {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeNoticeStore{writeErr: tc.err}
+			mux, board := noticesSite(t, st, live)
+			captureLogs(t)
+
+			w := postNoticeForm(t, mux, "/admin/notices/1", with(aNoticeForm(), "header", "Changed"))
+
+			assert.Equal(t, tc.status, w.Code)
+			assert.Equal(t, tc.flash, flashOf(t, w))
+			assert.NotContains(t, w.Body.String(), "connection refused")
+			p, _ := board.Snapshot(time.Now()).Posting(1)
+			assert.Equal(t, "Route 1: diverted", p.Notice.Header, "the board keeps the notice as it was")
+		})
+	}
+
+	mux, _ := noticesSite(t, &fakeNoticeStore{}, live)
+	for _, path := range []string{"/admin/notices/abc", "/admin/notices/0", "/admin/notices/-1"} {
+		assert.Equal(t, http.StatusNotFound, postNoticeForm(t, mux, path, aNoticeForm()).Code, path)
+	}
+}
+
+func TestNoticeEnd(t *testing.T) {
+	live := aNotice(1, "DETOUR", "Route 1: diverted", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R1"})
+
+	t.Run("it leaves the board", func(t *testing.T) {
+		st := &fakeNoticeStore{}
+		mux, board := noticesSite(t, st, live)
+		logs := captureLogs(t)
+		require.Len(t, board.Snapshot(time.Now()).Postings, 1)
+
+		w := postNoticeForm(t, mux, "/admin/notices/1/end", url.Values{})
+
+		require.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "/admin/notices", w.Header().Get("Location"))
+		assert.Equal(t, "notice_ended", flashOf(t, w))
+		assert.Equal(t, []int64{1}, st.endedIDs)
+		assert.Empty(t, board.Snapshot(time.Now()).Postings)
+		assert.Contains(t, logs.String(), `msg="rider notice ended" notice_id=1 admin_sub=9`)
+	})
+
+	failures := []struct {
+		name   string
+		err    error
+		status int
+		flash  string
+	}{
+		{"one that had already ended", store.ErrNoticeEnded, http.StatusSeeOther, "notice_already_ended"},
+		{"no such notice", store.ErrNoticeNotFound, http.StatusNotFound, ""},
+		{"a store error", errors.New("connection refused"), http.StatusInternalServerError, ""},
+	}
+	for _, tc := range failures {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, board := noticesSite(t, &fakeNoticeStore{writeErr: tc.err}, live)
+			captureLogs(t)
+
+			w := postNoticeForm(t, mux, "/admin/notices/1/end", url.Values{})
+
+			assert.Equal(t, tc.status, w.Code)
+			assert.Equal(t, tc.flash, flashOf(t, w))
+			assert.NotContains(t, w.Body.String(), "connection refused")
+			assert.Len(t, board.Snapshot(time.Now()).Postings, 1, "the board keeps the notice")
+		})
+	}
+
+	mux, _ := noticesSite(t, &fakeNoticeStore{}, live)
+	assert.Equal(t, http.StatusNotFound, postNoticeForm(t, mux, "/admin/notices/abc/end", url.Values{}).Code)
+}
+
+// TestNoticeWrites_AViewerIsRefused: the guard refuses every post of the
+// form to a viewer, and nothing is written.
+func TestNoticeWrites_AViewerIsRefused(t *testing.T) {
+	live := aNotice(1, "DETOUR", "Route 1: diverted", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R1"})
+	st := &fakeNoticeStore{}
+	mux, board := noticesSite(t, st, live)
+	captureLogs(t)
+
+	for _, path := range []string{"/admin/notices", "/admin/notices/1", "/admin/notices/1/end"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(aNoticeForm().Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(admintest.CookieFor(t, "viewer"))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusForbidden, w.Code, path)
+	}
+	assert.Empty(t, st.created)
+	assert.Empty(t, st.updated)
+	assert.Empty(t, st.endedIDs)
+	assert.Len(t, board.Snapshot(time.Now()).Postings, 1)
+}
+
+// TestNoticesPage_LinksToTheForm: a row opens its notice, an ended one can be
+// used again, and a viewer is offered neither a new notice nor that.
+func TestNoticesPage_LinksToTheForm(t *testing.T) {
+	end := time.Now().Add(-time.Hour)
+	over := aNotice(4, "DETOUR", "Over and done", time.Now().Add(-48*time.Hour), &end, notices.Target{RouteID: "R1"})
+	live := aNotice(1, "DETOUR", "Route 1: diverted", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R1"})
+	mux, _ := noticesSite(t, &fakeNoticeStore{ended: []notices.Notice{over}}, live)
+
+	admin := getAdminPage(t, mux, "/admin/notices")
+	assert.Contains(t, admin, `<a class="btn btn-primary" href="/admin/notices/new">`)
+	assert.Contains(t, admin, `<a class="nt-row" href="/admin/notices/1/edit" data-notice="1">`)
+	assert.Contains(t, admin, `<a class="nt-link" href="/admin/notices/4/edit">Over and done</a>`)
+	assert.Contains(t, admin, `href="/admin/notices/new?from=4">Use again</a>`)
+
+	w := admintest.ServeAs(t, mux, "viewer", http.MethodGet, "/admin/notices")
+	require.Equal(t, http.StatusOK, w.Code)
+	viewer := w.Body.String()
+	assert.NotContains(t, viewer, "/admin/notices/new")
+	assert.NotContains(t, viewer, "Use again")
+	assert.Contains(t, viewer, `href="/admin/notices/1/edit"`, "a viewer can still open a notice")
+	assert.Contains(t, viewer, `href="/admin/notices/4/edit"`)
+}

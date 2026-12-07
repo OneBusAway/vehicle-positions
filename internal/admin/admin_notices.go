@@ -15,6 +15,7 @@ import (
 // noticePageStore is the database behind the Rider notices page.
 type noticePageStore interface {
 	store.NoticeReader
+	notices.Writer
 }
 
 // SetNotices gives the Rider notices page the board the service alerts feed
@@ -52,6 +53,7 @@ type noticeBar struct {
 // noticeRow is a notice that has not ended, as the list shows it.
 type noticeRow struct {
 	ID     int64
+	URL    string
 	Effect string
 	// Severe marks the effect apps act on hardest.
 	Severe bool
@@ -78,6 +80,8 @@ type endedNoticeRow struct {
 	// How says how it ended, and At when, for one ended by hand.
 	How        string
 	At         string
+	URL        string
+	AgainURL   string
 	HistoryURL string
 }
 
@@ -267,6 +271,7 @@ func newNoticeRow(p notices.Posting, ix *rider.Index, axis noticeAxis, now time.
 	loc := axis.start.Location()
 	row := noticeRow{
 		ID:     n.ID,
+		URL:    noticeEditURL(n.ID),
 		Effect: notices.Label(notices.Effects, n.Effect),
 		Severe: n.Effect == notices.NoService,
 		Header: n.Header,
@@ -296,6 +301,8 @@ func newEndedNoticeRow(n notices.Notice, ix *rider.Index, loc *time.Location, no
 		Header:     n.Header,
 		Ran:        noticePeriod(n.StartsAt, n.EndsAt, loc, now),
 		How:        "Ran to its end",
+		URL:        noticeEditURL(n.ID),
+		AgainURL:   noticeAgainURL(n.ID),
 		HistoryURL: "/admin/audit?type=notice&id=" + strconv.FormatInt(n.ID, 10),
 	}
 	row.Covers, row.More = noticeCovers(n, ix)
