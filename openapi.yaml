@@ -3795,8 +3795,9 @@ components:
         effect:
           $ref: '#/components/schemas/NoticeEffect'
         cause:
-          allOf:
+          anyOf:
             - $ref: '#/components/schemas/NoticeCause'
+            - const: ''
           description: Left out, or empty, is `UNKNOWN_CAUSE`.
         header:
           type: string

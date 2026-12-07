@@ -1122,6 +1122,24 @@ func TestOpenAPI_NoticeChoicesMatchCode(t *testing.T) {
 	}
 }
 
+// TestOpenAPI_NoticeRequestTakesAnEmptyCause: the API reads an empty cause as
+// none given (TestHandleCreateNotice_AnEmptyCauseIsNotGiven), so the
+// request's schema takes "" beside the causes, and a client that checks its
+// body against the spec can send it.
+func TestOpenAPI_NoticeRequestTakesAnEmptyCause(t *testing.T) {
+	t.Parallel()
+	schema, ok := apitest.LoadOpenAPISpec(t).Mappings()["#/components/schemas/NoticeRequest"]
+	require.True(t, ok, "schema NoticeRequest must exist")
+	properties, ok := schema["properties"].(map[string]any)
+	require.True(t, ok)
+	cause, ok := properties["cause"].(map[string]any)
+	require.True(t, ok, "NoticeRequest.cause must exist")
+	assert.Equal(t, []any{
+		map[string]any{"$ref": "#/components/schemas/NoticeCause"},
+		map[string]any{"const": ""},
+	}, cause["anyOf"])
+}
+
 // TestOpenAPI_NoticeLimitsMatchCode holds the lengths the spec gives a rider
 // notice's fields to the ones notices.Validate enforces.
 func TestOpenAPI_NoticeLimitsMatchCode(t *testing.T) {
