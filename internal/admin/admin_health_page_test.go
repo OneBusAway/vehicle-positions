@@ -103,6 +103,9 @@ func TestHealthPage_AgreesWithTheJSON(t *testing.T) {
 			feedhealthtest.Record(h, s.endpoint, s.status)
 		}
 	}
+	// Two live reports the server ignored, their fix too coarse.
+	feedhealthtest.SendReport(t, h, "/api/v1/locations", "bus-1", http.StatusOK)
+	feedhealthtest.SendReport(t, h, "/api/v1/locations", "bus-1", http.StatusOK)
 	// One more report in the next minute, so the hour and the total differ
 	// from any single minute.
 	clock.Advance(time.Minute)
@@ -112,13 +115,14 @@ func TestHealthPage_AgreesWithTheJSON(t *testing.T) {
 	page := renderHealthContent(t, snap)
 
 	summary := admintest.HealthTableRows(t, page, "health-summary")
-	require.Len(t, summary, 9)
+	require.Len(t, summary, 10)
 	want := []string{
-		admintest.HealthCountText(snap.LastHour.Reports.Accepted), admintest.HealthCountText(snap.LastHour.Reports.Invalid), admintest.HealthCountText(snap.LastHour.Reports.Unauthorized),
+		admintest.HealthCountText(snap.LastHour.Reports.Accepted), admintest.HealthCountText(snap.LastHour.Reports.Ignored),
+		admintest.HealthCountText(snap.LastHour.Reports.Invalid), admintest.HealthCountText(snap.LastHour.Reports.Unauthorized),
 		admintest.HealthCountText(snap.LastHour.Reports.RateLimited), admintest.HealthCountText(snap.LastHour.Reports.ServerError),
 		admintest.HealthCountText(snap.LastHour.Feed.Served), admintest.HealthCountText(snap.LastHour.Feed.Refused), admintest.HealthCountText(snap.LastHour.Feed.Invalid), admintest.HealthCountText(snap.LastHour.Feed.ServerError),
 	}
-	assert.Equal(t, []string{"10", "1", "2", "3", "4", "8", "5", "6", "7"}, want)
+	assert.Equal(t, []string{"10", "2", "1", "2", "3", "4", "8", "5", "6", "7"}, want)
 	// The outcome's name has no class, so the two counts are the cells read.
 	assert.Equal(t, want, admintest.HealthColumn(summary, 0))
 	assert.Equal(t, want, admintest.HealthColumn(summary, 1), "the hour is the only one of the day with counts")
@@ -126,18 +130,22 @@ func TestHealthPage_AgreesWithTheJSON(t *testing.T) {
 
 	rows := admintest.HealthTableRows(t, page, "health-minutes")
 	require.Len(t, rows, 60)
-	assert.Equal(t, []string{"09:16", "1", "0", "0", "0", "0", "0", "0", "0", "0"}, healthCellTexts(rows[0]))
-	assert.Equal(t, []string{"09:15", "9", "1", "2", "3", "4", "8", "5", "6", "7"}, healthCellTexts(rows[1]))
+	assert.Equal(t, []string{"09:16", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0"}, healthCellTexts(rows[0]))
+	assert.Equal(t, []string{"09:15", "9", "2", "1", "2", "3", "4", "8", "5", "6", "7"}, healthCellTexts(rows[1]))
 
 	// A rejection stands out in the minute it happened, and only then.
-	assert.Equal(t, "num right tone-warn strong", rows[1][2].Class)
+	assert.Equal(t, "num right tone-warn strong", rows[1][3].Class)
+	assert.Equal(t, "num right muted", rows[0][3].Class)
+	// An ignored report is not a rejection: it shows, without the warning.
+	assert.Equal(t, "num right", rows[1][2].Class)
 	assert.Equal(t, "num right muted", rows[0][2].Class)
 	assert.Contains(t, page, `<span class="tile-value tone-warn"><span class="count-up" data-count="10">10</span>`)
 
 	assert.Contains(t, page, "2026-11-14 09:15 UTC")
 	assert.Contains(t, page, `<h2 class="h1">The server failed 11 requests in the last hour</h2>`)
 	assert.Contains(t, page, `<span class="count-up" data-count="10">10</span></span><span class="tile-note">Under 1 a minute</span>`)
-	assert.Contains(t, page, `<span class="count-up" data-count="10">10</span></span><span class="tile-note">50.0% of reports, mostly server error</span>`)
+	// 10 rejected of 22 sent: the two ignored reports are reports too.
+	assert.Contains(t, page, `<span class="count-up" data-count="10">10</span></span><span class="tile-note">45.5% of reports, mostly server error</span>`)
 	assert.Contains(t, page, `<span class="count-up" data-count="8">8</span></span><span class="tile-note">Last one at 09:15 UTC</span>`)
 	assert.Contains(t, page, `<span class="count-up" data-count="5">5</span></span><span class="tile-note">Missing or bad API key</span>`)
 	assert.Contains(t, page, `role="img" aria-label="Location reports a minute over the last hour: 60 bars, the highest 19"`)
@@ -283,7 +291,7 @@ func TestHealthPage_LastDay(t *testing.T) {
 	earlier := feedhealthtest.HealthTestHour.Add(-2 * time.Hour)
 	store.Rows[earlier] = feedhealth.HealthHour{
 		Hour:     earlier,
-		Reports:  feedhealth.ReportOutcomes{Accepted: 300, Invalid: 4, Unauthorized: 1},
+		Reports:  feedhealth.ReportOutcomes{Accepted: 300, Ignored: 7, Invalid: 4, Unauthorized: 1},
 		Feed:     feedhealth.FeedOutcomes{Served: 120, Refused: 2},
 		Vehicles: 6,
 	}
@@ -307,14 +315,14 @@ func TestHealthPage_LastDay(t *testing.T) {
 
 	rows := admintest.HealthTableRows(t, page, "health-hours-table")
 	require.Len(t, rows, 24)
-	assert.Equal(t, []string{"09:00", "1", "1", "0", "0", "0", "0", "1", "0", "0", "0"}, healthCellTexts(rows[0]), "newest first")
-	assert.Equal(t, []string{"08:00", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"}, healthCellTexts(rows[1]))
-	assert.Equal(t, []string{"07:00", "6", "300", "4", "1", "0", "0", "120", "2", "0", "0"}, healthCellTexts(rows[2]))
-	assert.Equal(t, "num right tone-warn strong", rows[2][3].Class, "a rejection stands out in its hour")
+	assert.Equal(t, []string{"09:00", "1", "1", "0", "0", "0", "0", "0", "1", "0", "0", "0"}, healthCellTexts(rows[0]), "newest first")
+	assert.Equal(t, []string{"08:00", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"}, healthCellTexts(rows[1]))
+	assert.Equal(t, []string{"07:00", "6", "300", "7", "4", "1", "0", "0", "120", "2", "0", "0"}, healthCellTexts(rows[2]))
+	assert.Equal(t, "num right tone-warn strong", rows[2][4].Class, "a rejection stands out in its hour")
 	assert.Equal(t, "10:00", healthCellTexts(rows[23])[0])
 
 	summary := admintest.HealthTableRows(t, page, "health-summary")
-	assert.Equal(t, []string{"301", "4", "1", "0", "0", "121", "2", "0", "0"}, admintest.HealthColumn(summary, 1), "the day's outcomes")
+	assert.Equal(t, []string{"301", "7", "4", "1", "0", "0", "121", "2", "0", "0"}, admintest.HealthColumn(summary, 1), "the day's outcomes")
 	assert.Contains(t, page, `<th class="right">Last 24 hours</th>`)
 }
 
@@ -350,5 +358,5 @@ func TestHealthPage_HoursUnreadable(t *testing.T) {
 	assert.Contains(t, page, "The hourly counts could not be read from the database.")
 	assert.NotContains(t, page, `id="health-hours-table"`)
 	assert.Contains(t, page, `<h2 class="h1">Reports and the feed are healthy</h2>`, "the last hour still shows")
-	assert.Equal(t, []string{"1", "0", "0", "0", "0", "0", "0", "0", "0"}, admintest.HealthColumn(admintest.HealthTableRows(t, page, "health-summary"), 0))
+	assert.Equal(t, []string{"1", "0", "0", "0", "0", "0", "0", "0", "0", "0"}, admintest.HealthColumn(admintest.HealthTableRows(t, page, "health-summary"), 0))
 }

@@ -1843,7 +1843,7 @@ func (q *Queries) ListClearedAlertsOfKind(ctx context.Context, arg ListClearedAl
 }
 
 const listFeedHealthHours = `-- name: ListFeedHealthHours :many
-SELECT hour, reports_accepted, reports_invalid, reports_unauthorized, reports_rate_limited,
+SELECT hour, reports_accepted, reports_ignored, reports_invalid, reports_unauthorized, reports_rate_limited,
        reports_server_error, feed_served, feed_refused, feed_invalid, feed_server_error, vehicles
 FROM feed_health_hours
 WHERE hour BETWEEN $1 AND $2
@@ -1855,18 +1855,34 @@ type ListFeedHealthHoursParams struct {
 	LastHour  pgtype.Timestamptz
 }
 
-func (q *Queries) ListFeedHealthHours(ctx context.Context, arg ListFeedHealthHoursParams) ([]FeedHealthHour, error) {
+type ListFeedHealthHoursRow struct {
+	Hour                pgtype.Timestamptz
+	ReportsAccepted     int64
+	ReportsIgnored      int64
+	ReportsInvalid      int64
+	ReportsUnauthorized int64
+	ReportsRateLimited  int64
+	ReportsServerError  int64
+	FeedServed          int64
+	FeedRefused         int64
+	FeedInvalid         int64
+	FeedServerError     int64
+	Vehicles            int32
+}
+
+func (q *Queries) ListFeedHealthHours(ctx context.Context, arg ListFeedHealthHoursParams) ([]ListFeedHealthHoursRow, error) {
 	rows, err := q.db.Query(ctx, listFeedHealthHours, arg.FirstHour, arg.LastHour)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []FeedHealthHour
+	var items []ListFeedHealthHoursRow
 	for rows.Next() {
-		var i FeedHealthHour
+		var i ListFeedHealthHoursRow
 		if err := rows.Scan(
 			&i.Hour,
 			&i.ReportsAccepted,
+			&i.ReportsIgnored,
 			&i.ReportsInvalid,
 			&i.ReportsUnauthorized,
 			&i.ReportsRateLimited,
@@ -2511,14 +2527,16 @@ func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) (int64
 }
 
 const saveFeedHealthHour = `-- name: SaveFeedHealthHour :exec
-INSERT INTO feed_health_hours (hour, reports_accepted, reports_invalid, reports_unauthorized,
+INSERT INTO feed_health_hours (hour, reports_accepted, reports_ignored, reports_invalid, reports_unauthorized,
     reports_rate_limited, reports_server_error, feed_served, feed_refused, feed_invalid,
     feed_server_error, vehicles)
 VALUES ($1, $2, $3, $4,
-    $5, $6, $7, $8,
-    $9, $10, $11)
+    $5, $6, $7,
+    $8, $9, $10, $11,
+    $12)
 ON CONFLICT (hour) DO UPDATE
-SET reports_accepted = EXCLUDED.reports_accepted, reports_invalid = EXCLUDED.reports_invalid,
+SET reports_accepted = EXCLUDED.reports_accepted, reports_ignored = EXCLUDED.reports_ignored,
+    reports_invalid = EXCLUDED.reports_invalid,
     reports_unauthorized = EXCLUDED.reports_unauthorized, reports_rate_limited = EXCLUDED.reports_rate_limited,
     reports_server_error = EXCLUDED.reports_server_error, feed_served = EXCLUDED.feed_served,
     feed_refused = EXCLUDED.feed_refused, feed_invalid = EXCLUDED.feed_invalid,
@@ -2528,6 +2546,7 @@ SET reports_accepted = EXCLUDED.reports_accepted, reports_invalid = EXCLUDED.rep
 type SaveFeedHealthHourParams struct {
 	Hour                pgtype.Timestamptz
 	ReportsAccepted     int64
+	ReportsIgnored      int64
 	ReportsInvalid      int64
 	ReportsUnauthorized int64
 	ReportsRateLimited  int64
@@ -2545,6 +2564,7 @@ func (q *Queries) SaveFeedHealthHour(ctx context.Context, arg SaveFeedHealthHour
 	_, err := q.db.Exec(ctx, saveFeedHealthHour,
 		arg.Hour,
 		arg.ReportsAccepted,
+		arg.ReportsIgnored,
 		arg.ReportsInvalid,
 		arg.ReportsUnauthorized,
 		arg.ReportsRateLimited,

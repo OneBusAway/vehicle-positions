@@ -858,7 +858,7 @@ scrape_configs:
 
 | Series | What it is |
 |---|---|
-| `vehicle_positions_reports_total{outcome}` | Counter of position reports since the server started: `accepted`, `invalid`, `unauthorized`, `rate_limited`, `server_error`. |
+| `vehicle_positions_reports_total{outcome}` | Counter of position reports since the server started: `accepted`, `ignored` (a fix coarser than 100 m, answered and dropped), `invalid`, `unauthorized`, `rate_limited`, `server_error`. |
 | `vehicle_positions_feed_fetches_total{outcome}` | Counter of GTFS-RT feed fetches: `served`, `refused`, `invalid`, `server_error`. |
 | `..._reports_last_hour`, `..._feed_fetches_last_hour` | The same over the last hour, the Health page's numbers. |
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |

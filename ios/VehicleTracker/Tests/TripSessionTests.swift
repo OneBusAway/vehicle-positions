@@ -929,6 +929,43 @@ import VehiclePositionsKit
         #expect(s.latest?.fix.latitude == 47.6065)
     }
 
+    /// A phone with no satellites still gets fixes, from cell towers, and
+    /// Core Location names no problem with them. One coarser than the server
+    /// takes is no position: not judged, not reported, and shown as No GPS
+    /// until a good fix comes.
+    @Test func aFixTooCoarseToUseIsNoGPSAndIsNotReported() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        locations.emit(LocationSample(
+            fix: TripFixtures.fix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5),
+                                  accuracy: TripSession.maxFixAccuracy)))
+        #expect(await eventually { api.posted.count == 1 }, "a fix at the limit is used")
+        #expect(s.reporting == .connected)
+        let good = s.latest
+
+        clock.advance(10)
+        locations.emit(LocationSample(
+            fix: TripFixtures.fix(lat: 47.6060, lon: -122.3300, at: TripFixtures.at(8, 5, 10),
+                                  accuracy: TripSession.maxFixAccuracy + 0.5)))
+        #expect(await eventually { s.reporting == .noGPS })
+        clock.advance(10)
+        locations.emit(LocationSample(
+            fix: TripFixtures.fix(lat: 47.6090, lon: -122.3300, at: TripFixtures.at(8, 5, 20), accuracy: 600)))
+        await Task.yield()
+        #expect(s.reporting == .noGPS)
+        #expect(s.latest == good, "the card holds the last fix it could trust")
+        #expect(api.posted.count == 1, "a coarse fix is not reported")
+        #expect(s.fixesSent == 1)
+
+        clock.advance(10)
+        locations.emitFix(lat: 47.6065, lon: -122.3300, at: TripFixtures.at(8, 5, 30))
+        #expect(await eventually { s.fixesSent == 2 })
+        #expect(s.reporting == .connected)
+        #expect(s.latest?.fix.latitude == 47.6065)
+    }
+
     /// A refused location is not a lost signal: the driver can turn it back on
     /// in Settings, and the banner has to say so.
     @Test func locationTurnedOffDuringATripIsNamedNotNoGPS() async throws {

@@ -57,12 +57,15 @@ type LocationHistorySaver interface {
 }
 
 // historyUploadResponse counts the batch's points: saved are newly stored,
-// invalid failed validation and were skipped. A point already stored, from an
-// upload retried after its reply was lost, is in neither, and nor is one taken
-// outside the driver's own trips on a vehicle they are no longer assigned to.
+// invalid failed validation and were skipped, ignored were coarser than
+// model.MaxAccuracy and were skipped too. A point already stored, from an
+// upload retried after its reply was lost, is in none of them, and nor is one
+// taken outside the driver's own trips on a vehicle they are no longer
+// assigned to.
 type historyUploadResponse struct {
 	Saved   int `json:"saved"`
 	Invalid int `json:"invalid"`
+	Ignored int `json:"ignored"`
 }
 
 // HandlePostLocationHistory stores fixes a phone recorded while it could not
@@ -73,7 +76,9 @@ type historyUploadResponse struct {
 // have been running a trip on it when a point was taken: a phone can come back
 // into coverage after dispatch has moved its driver to another. A point that
 // fails validation, or that neither allows, is skipped rather than costing the
-// rest of the batch, which the phone deletes once it gets 201.
+// rest of the batch, which the phone deletes once it gets 201. So is a fix
+// coarser than model.MaxAccuracy, which the realtime endpoint ignores as well:
+// playback would draw it and on-time analysis would place it on the shape.
 func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !httpx.RequireJSON(w, r) {
@@ -114,6 +119,7 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 		driverID := strconv.FormatInt(userID, 10)
 		reports := make([]*model.LocationReport, 0, len(req.Points))
 		var firstInvalid error
+		ignored := 0
 		for i, p := range req.Points {
 			loc := &model.LocationReport{
 				VehicleID: req.VehicleID, TripID: strings.TrimSpace(p.TripID), RouteID: strings.TrimSpace(p.RouteID),
@@ -127,6 +133,10 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 				}
 				continue
 			}
+			if loc.TooCoarse() {
+				ignored++
+				continue
+			}
 			reports = append(reports, loc)
 		}
 
@@ -135,12 +145,12 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: too many history uploads"})
 			return
 		}
-		invalid := len(req.Points) - len(reports)
+		invalid := len(req.Points) - len(reports) - ignored
 		if invalid > 0 {
 			slog.Warn("skipping invalid points in location history upload", "vehicle_id", req.VehicleID, "invalid", invalid, "first", firstInvalid)
 		}
 		if len(reports) == 0 {
-			httpx.WriteJSON(w, http.StatusCreated, historyUploadResponse{Invalid: invalid})
+			httpx.WriteJSON(w, http.StatusCreated, historyUploadResponse{Invalid: invalid, Ignored: ignored})
 			return
 		}
 		saved, err := st.SaveLocationHistory(r.Context(), userID, req.VehicleID, reports)
@@ -153,6 +163,6 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 			httpx.WriteReportFailure(w, err, "failed to save location history")
 			return
 		}
-		httpx.WriteJSON(w, http.StatusCreated, historyUploadResponse{Saved: saved, Invalid: invalid})
+		httpx.WriteJSON(w, http.StatusCreated, historyUploadResponse{Saved: saved, Invalid: invalid, Ignored: ignored})
 	}
 }

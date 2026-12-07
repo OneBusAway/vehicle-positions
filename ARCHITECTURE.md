@@ -443,7 +443,7 @@ Authentication is per endpoint, not global:
 | `longitude` | ✅ | Decimal degrees, range `-180` to `180`. |
 | `bearing` | ❌ | Direction of travel in degrees. |
 | `speed` | ❌ | Speed in metres per second. |
-| `accuracy` | ❌ | GPS accuracy in metres. Stored in PostgreSQL, but not emitted in the GTFS-RT feed. |
+| `accuracy` | ❌ | GPS accuracy in metres. Stored in PostgreSQL, but not emitted in the GTFS-RT feed. A fix with an accuracy over 100 m (`model.MaxAccuracy`) is ignored. |
 | `timestamp` | ✅ | Positive Unix epoch timestamp in seconds. |
 | `occupancy_status` | ❌ | How full the vehicle is, as the driver sees it: one of the GTFS-RT `OccupancyStatus` names `EMPTY`, `MANY_SEATS_AVAILABLE`, `FEW_SEATS_AVAILABLE`, `STANDING_ROOM_ONLY`, `CRUSHED_STANDING_ROOM_ONLY`, `FULL` or `NOT_ACCEPTING_PASSENGERS`. Left out when the driver has not said. |
 
@@ -472,6 +472,7 @@ Authentication is per endpoint, not global:
 - A body over 1 MiB returns `413` with `{"error":"request body too large"}`.
 - Unknown JSON properties are rejected because the decoder uses `DisallowUnknownFields()`.
 - A second JSON object or other non-whitespace trailing data is rejected with `invalid JSON: request body must contain a single JSON object and no trailing data`.
+- A valid, authorized report whose `accuracy` is over `model.MaxAccuracy` (100 m, the rider engine's limit) returns `200` with `{"status":"ignored"}` and is neither stored nor handed to the tracker: the trip locator allows a fix its own accuracy, so a cell tower's position would be placed on the shape. `POST /api/v1/locations/history` skips such a fix and counts it in `ignored`.
 - `bearing`, `speed`, `accuracy` and `occupancy_status` are pointer fields, so one left out (or sent as `null`) stays absent: it is stored as `NULL` and the feed leaves it out, while `bearing: 0`, due north, is kept and published as `0`.
 
 ### 6.3 GTFS-Realtime Feed Generation

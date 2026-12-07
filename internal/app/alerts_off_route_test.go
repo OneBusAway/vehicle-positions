@@ -68,12 +68,13 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	}
 
 	post(ridertest.AlongT1(100, 3), 5)
-	post(ridertest.AlongT1(100, 200), 150)
-	post(ridertest.AlongT1(100, 200), 150)
-	assert.Empty(t, listedAlerts(t, alerts), "200 m out with 150 m accuracy is not off route, twice over")
+	// model.MaxAccuracy is the coarsest fix the route takes at all.
+	post(ridertest.AlongT1(100, 140), model.MaxAccuracy)
+	post(ridertest.AlongT1(100, 140), model.MaxAccuracy)
+	assert.Empty(t, listedAlerts(t, alerts), "140 m out with 100 m accuracy is not off route, twice over")
 
-	post(ridertest.AlongT1(100, 200), 10)
-	post(ridertest.AlongT1(100, 200), 10)
+	post(ridertest.AlongT1(100, 140), 10)
+	post(ridertest.AlongT1(100, 140), 10)
 	got := listedAlerts(t, alerts)
 	// The alert is only for a vehicle that joined the route of this trip,
 	// the one that started at alertingtest.AlertT0, as AuthorizeLocation found it.

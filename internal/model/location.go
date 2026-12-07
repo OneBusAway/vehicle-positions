@@ -97,6 +97,20 @@ func ParseOccupancyStatus(name string) (gtfsrt.VehiclePosition_OccupancyStatus, 
 	return 0, false
 }
 
+// MaxAccuracy is the coarsest fix, in metres, the server takes from a driver's
+// phone: the rider engine's limit (rider.Thresholds.MaxAccuracy). A phone that
+// loses its satellites falls back to cell towers and reports an accuracy of
+// hundreds of metres. The trip locator allows a fix its own accuracy, so such
+// a fix would be placed on the shape and name a stop and a delay for a vehicle
+// that may be nowhere near either.
+const MaxAccuracy = 100.0
+
+// TooCoarse reports whether r's accuracy is worse than MaxAccuracy. A report
+// that gives no accuracy is not too coarse: there is nothing to judge it by.
+func (r *LocationReport) TooCoarse() bool {
+	return r.Accuracy != nil && *r.Accuracy > MaxAccuracy
+}
+
 // MaxTimestampSkew is how far a realtime report's timestamp may be from the
 // server's clock, either way.
 const MaxTimestampSkew = 5 * time.Minute

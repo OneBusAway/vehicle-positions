@@ -612,3 +612,54 @@ func TestFeedHealthRoutes_Wiring(t *testing.T) {
 		})
 	}
 }
+
+// TestFeedHealthRoutes_AnIgnoredReportIsNotAccepted drives a coarse fix and a
+// good one through the real mux and handler. The handler's 200 for the coarse
+// one must reach Feed health as ignored: not an accepted report, and not a
+// vehicle reporting, which is what Alerts and the feed say of it too.
+func TestFeedHealthRoutes_AnIgnoredReportIsNotAccepted(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	limiter := auth.NewKeyedRateLimiter(time.Millisecond, 5, false)
+	defer limiter.Stop()
+	mux := newMux(&startedAtT0Store{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
+	require.NoError(t, err)
+	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
+	require.NoError(t, err)
+
+	post := func(accuracy float64) int {
+		body := fmt.Sprintf(`{"vehicle_id":"bus-7","latitude":47.6,"longitude":-122.33,"accuracy":%g,"timestamp":%d}`, accuracy, time.Now().Unix())
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/locations", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+driverToken)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w.Code
+	}
+	health := func() (feedhealth.ReportOutcomes, int) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/health", nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var body feedhealth.FeedHealthResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		vehicles := 0
+		for _, m := range body.Minutes {
+			vehicles += m.Vehicles
+		}
+		return body.LastHour.Reports, vehicles
+	}
+
+	require.Equal(t, http.StatusOK, post(model.MaxAccuracy+500))
+	reports, vehicles := health()
+	assert.Equal(t, feedhealth.ReportOutcomes{Ignored: 1}, reports)
+	assert.Zero(t, vehicles, "a vehicle whose only report was ignored is not one reporting")
+	assert.Empty(t, tracker.ActiveVehicles())
+
+	require.Equal(t, http.StatusCreated, post(8))
+	reports, vehicles = health()
+	assert.Equal(t, feedhealth.ReportOutcomes{Accepted: 1, Ignored: 1}, reports)
+	assert.Equal(t, 1, vehicles)
+}

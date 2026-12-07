@@ -43,6 +43,9 @@ type RunEvaluation struct {
 	departure *time.Duration
 	arrival   *time.Duration
 	counts    stopCounts
+	// repeat is a run by a driver who has an earlier run of the same trip,
+	// which is judged for the two together.
+	repeat bool
 }
 
 // stopCounts tallies the verdicts at the stops a run is judged at.
@@ -121,38 +124,96 @@ func (s ReportSettings) Verdict(deviation time.Duration) StopVerdict {
 // points put together read as one vehicle jumping between them, and a time
 // worked out across the jump is one that neither vehicle kept.
 func EvaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.LocationPoint, s ReportSettings) RunEvaluation {
-	whole, _ := evaluateRuns(trip, dayStart, trails, s)
+	whole, _ := judgeRuns(trip, dayStart, placeRuns(trip, trails, s), s)
 	return whole
 }
 
 // evaluateRuns is EvaluateRuns, and each run judged for the driver who ran
-// it, in the order of trails. A trip run once is its run. Of a trip run more
-// than once, each run is judged on its own trail alone, at the stops from the
-// first to the last its vehicle is known to have passed: the part of the trip
-// that driver drove. A stop outside it is another driver's, or nobody's, and
-// is no missing report of theirs; a stop two runs passed is judged for both.
-func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.LocationPoint, s ReportSettings) (RunEvaluation, []RunEvaluation) {
-	var runs [][]PlacedFix
-	if !trip.ShapeFromStops {
-		for _, points := range trails {
-			runs = append(runs, PlaceFixes(trip, points, s.MaxShapeDistance))
-		}
-	}
+// it, in the order of trails; drivers is who ran each of them.
+//
+// A driver's runs of the trip, say one ended and started again in the app,
+// are one trip run and judged together, on the first of them: a later one
+// is a repeat, which counts nothing more. A trip is shared when more than
+// one driver's vehicle was placed on it, so a run that placed no fix shares
+// nothing. On a trip that is not shared the driver whose vehicle was placed
+// has the trip's figures, a stop with no report included, and so has every
+// driver of a trip nobody was placed on, as each would alone. On a shared
+// trip each driver is judged on their own runs, at the stops from the first
+// to the last their vehicle is known to have passed, timepoint or not: the
+// part of the trip that driver drove. A stop outside it is another
+// driver's, or nobody's, and is no missing report of theirs; a stop two of
+// them passed is judged for both.
+func evaluateRuns(trip *rider.TripInfo, dayStart time.Time, trails [][]model.LocationPoint, drivers []int64, s ReportSettings) (RunEvaluation, []RunEvaluation) {
+	runs := placeRuns(trip, trails, s)
 	whole, _ := judgeRuns(trip, dayStart, runs, s)
 	if len(trails) == 1 {
 		return whole, []RunEvaluation{whole}
 	}
-	each := make([]RunEvaluation, 0, len(trails))
-	for i := range trails {
-		var own [][]PlacedFix
-		if runs != nil {
-			own = runs[i : i+1]
+
+	placed := make(map[int64][][]PlacedFix)
+	for i, fixes := range runs {
+		if len(fixes) > 0 {
+			placed[drivers[i]] = append(placed[drivers[i]], fixes)
 		}
-		eval, verdicts := judgeRuns(trip, dayStart, own, s)
-		eval.counts = drivenCounts(verdicts)
-		each = append(each, eval)
+	}
+	each := make([]RunEvaluation, len(trails))
+	judged := make(map[int64]bool, len(drivers))
+	for i, driver := range drivers {
+		if judged[driver] {
+			each[i].repeat = true
+			continue
+		}
+		judged[driver] = true
+		own := placed[driver]
+		switch {
+		case len(placed) == 0, len(placed) == 1 && own != nil:
+			each[i] = whole
+		case own != nil:
+			each[i] = judgeDriven(trip, dayStart, own, s)
+		}
 	}
 	return whole, each
+}
+
+// placeRuns places each of trails on trip's shape, in their order. A trip
+// whose shape was drawn through its stops has no run placed.
+func placeRuns(trip *rider.TripInfo, trails [][]model.LocationPoint, s ReportSettings) [][]PlacedFix {
+	runs := make([][]PlacedFix, len(trails))
+	if trip.ShapeFromStops {
+		return runs
+	}
+	for i, points := range trails {
+		runs[i] = PlaceFixes(trip, points, s.MaxShapeDistance)
+	}
+	return runs
+}
+
+// judgeDriven judges trip from one driver's runs of it, counting the judged
+// stops from the first stop to the last their vehicle is known to have
+// passed. The two are looked for among all the trip's stops, so a timepoint
+// with no report next to a stop the vehicle was seen at is a stop with no
+// report, not one outside the part the driver drove.
+func judgeDriven(trip *rider.TripInfo, dayStart time.Time, runs [][]PlacedFix, s ReportSettings) RunEvaluation {
+	eval, verdicts := judgeRuns(trip, dayStart, runs, s)
+	eval.counts = stopCounts{}
+	passed := func(i int) bool {
+		_, ok := firstPassedAt(runs, judgedAt(trip, i))
+		return ok
+	}
+	first := 0
+	for first < len(trip.StopTimes) && !passed(first) {
+		first++
+	}
+	last := len(trip.StopTimes) - 1
+	for last > first && !passed(last) {
+		last--
+	}
+	for n, i := range JudgedStops(trip.StopTimes) {
+		if i >= first && i <= last {
+			eval.counts.add(verdicts[n])
+		}
+	}
+	return eval
 }
 
 // judgeRuns judges trip from runs, the fixes of each of its runs placed on
@@ -166,7 +227,7 @@ func judgeRuns(trip *rider.TripInfo, dayStart time.Time, runs [][]PlacedFix, s R
 	}
 	arrival := func(i int) (time.Duration, bool) {
 		stop := trip.StopTimes[i]
-		at, ok := firstPassedAt(runs, math.Max(stop.AlongShape-tracking.StoppedAtDistance, 0))
+		at, ok := firstPassedAt(runs, judgedAt(trip, i))
 		return at.Sub(dayStart.Add(stop.Arrival)), ok
 	}
 
@@ -194,30 +255,22 @@ func judgeRuns(trip *rider.TripInfo, dayStart time.Time, runs [][]PlacedFix, s R
 	return eval, verdicts
 }
 
-// drivenCounts tallies verdicts from the first stop known to have been
-// passed to the last, leaving out the unknown stops before and after them.
-func drivenCounts(verdicts []StopVerdict) stopCounts {
-	var counts stopCounts
-	first := slices.IndexFunc(verdicts, func(v StopVerdict) bool { return v != stopUnknown })
-	if first < 0 {
-		return counts
-	}
-	last := len(verdicts) - 1
-	for verdicts[last] == stopUnknown {
-		last--
-	}
-	for _, v := range verdicts[first : last+1] {
-		counts.add(v)
-	}
-	return counts
-}
-
 // leftStopAt is how far along trip's shape a run has left its i'th stop:
 // tracking.StoppedAtDistance past it, or the end of the shape if that is nearer. On
 // time judges a departure there and the gaps between vehicles are measured
 // there, so the two agree on when a vehicle left a stop.
 func leftStopAt(trip *rider.TripInfo, i int) float64 {
 	return math.Min(trip.StopTimes[i].AlongShape+tracking.StoppedAtDistance, trip.Shape.Length)
+}
+
+// judgedAt is how far along trip's shape a run is when its i'th stop is
+// judged: where it has left the stop, or at the last stop where it reaches
+// it.
+func judgedAt(trip *rider.TripInfo, i int) float64 {
+	if i == len(trip.StopTimes)-1 {
+		return math.Max(trip.StopTimes[i].AlongShape-tracking.StoppedAtDistance, 0)
+	}
+	return leftStopAt(trip, i)
 }
 
 // JudgedStops returns the indexes of the stops a run is judged at: the

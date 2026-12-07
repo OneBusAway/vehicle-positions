@@ -199,7 +199,7 @@ a spreadsheet file named `<vehicle-id>_locations.csv`. It contains the last
 | `latitude`, `longitude` | Where it was. |
 | `bearing` | Direction of travel in degrees, if the phone reported one. |
 | `speed` | Metres per second, if the phone reported one. |
-| `accuracy` | The phone's own estimate of how far off the fix may be, in metres. |
+| `accuracy` | The phone's own estimate of how far off the fix may be, in metres. The server ignores a fix coarser than 100 metres, so none is stored. |
 | `trip_id` | The GTFS trip id the driver entered, if any. |
 | `received_at` | When your server received the point. |
 
@@ -573,7 +573,7 @@ through, a dark line with an amber icon joins the bottom of the card:
 | Line under the card | What is happening | What the driver should do |
 |---|---|---|
 | **No connection** · Riders can't see you | The phone cannot reach the server. Positions taken now are kept on the phone and sent for the trip's history once it can; riders never see them. | Keep driving; the line goes away by itself when signal returns. |
-| **No GPS signal** · Position paused | The phone is not producing location fixes. | Check that location services are still on and the phone has a view of the sky. |
+| **No GPS signal** · Position paused | The phone is not producing location fixes, or only ones over 100 metres out, which are too rough to use and which the server ignores. | Check that location services are still on and the phone has a view of the sky. |
 | **Phone clock is wrong** · Set automatic time | The server has rejected several reports because the phone's clock is wrong. | Turn on automatic date and time in Android settings. |
 | **Reports refused** · Ask your dispatcher | The server is turning the reports down, usually because the vehicle was deactivated during the trip or the trip was ended on **Trips**. Positions taken meanwhile are not kept, not even for the trip's history. | The driver will contact you. Find the trip on **Trips**. If it is still **Running** and **Vehicles**, with **Show deactivated**, marks its vehicle **Deactivated**, click **Activate** on that row: the line goes away with the next report. If the trip has ended, the driver ends it in the app too (see [Trips and trails](#trips-and-trails)) and starts the run again. |
 | **Server error** · Riders can't see you | The phone is online, but the server is failing, or turning the reports down for a reason none of the lines above covers, so the vehicle is missing from the feed. When the server is down or too slow to answer, positions are kept on the phone and sent for the trip's history once it is back, as with no connection; after any other error they are not kept. | Keep driving; the line goes away with the first report the server takes. On your side, open **Feed health** (see [Feed health](#feed-health)) to see which rejection is climbing and since when, and tell your IT contact the minute it started: the server's logs and its `/ready` check say whether the database is reachable. If the admin pages don't load either, the server itself is down. |
@@ -683,8 +683,10 @@ on it.
 **Alerts** lists the vehicles that need a look. There are five kinds:
 
 - **Gone quiet**: the vehicle has sent no report for over 3 minutes. The phone
-  may have lost signal or been switched off, or the app may have stopped. At 5
-  minutes the vehicle also drops off the Live map and out of the feed.
+  may have lost signal or been switched off, or the app may have stopped. A
+  report whose fix is coarser than 100 metres does not count, so a phone that
+  has lost its satellites goes quiet too. At 5 minutes the vehicle also drops
+  off the Live map and out of the feed.
 - **Not moving**: the vehicle is still reporting but has moved under 50 m in 10
   minutes. It may have broken down or be stuck in traffic. A driver waiting at
   the first stop before departure shows here too.
@@ -1230,6 +1232,7 @@ hours or 7 days, and since the server started:
 | Row | What it means |
 |---|---|
 | **Reports accepted** | The server took the position. |
+| **Ignored, fix coarser than 100 m** | The phone sent a position it was unsure of by more than 100 metres, as it does with no view of the sky, and the server dropped it. The phone is not at fault and sends nothing again. A vehicle with only these is not counted in **Vehicles reporting**, and shows as **Gone quiet** in Alerts. |
 | **Rejected as invalid** | The phone sent a report the server would not take: malformed (400), for a trip the driver is not running (409), or in the wrong format (415). |
 | **Rejected, signed out or not allowed** | The phone was not signed in, or the driver is not assigned to the vehicle, or the vehicle is deactivated (401, 403). |
 | **Rejected, rate limited** | The phone reported more often than once every 5 seconds on average (429). |
