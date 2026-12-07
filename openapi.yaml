@@ -1999,13 +1999,38 @@ paths:
             enum: [1, 7, 28]
             default: 7
           description: How many days the period has.
+        - in: query
+          name: format
+          required: false
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+          description: |
+            Response encoding. `csv` returns `text/csv` with a
+            `Content-Disposition: attachment` header naming the file
+            `driver-report-<first_date>-to-<date>.csv`, or
+            `driver-report-<date>.csv` for one day.
       responses:
         '200':
-          description: The report. `drivers` is empty when nobody drove a scheduled trip in the period.
+          description: |
+            The report. `drivers` is empty when nobody drove a scheduled trip
+            in the period. The CSV variant has one line per driver under the
+            header
+            `first_date,date,user_id,driver_name,trips_run,stops_on_time,stops_early,stops_late,stops_unknown,on_time_percent,unknown_percent,first_stops_on_time,first_stops_early,first_stops_late,comparison,compared_trips,compared_stops,others_stops,compared_on_time_percent,others_on_time_percent,difference_points,marked`.
+            `comparison` is the comparison's `status` and the seven columns
+            after it its other fields, the percentages and the difference to
+            one decimal place and empty where the JSON has null. A driver's
+            name starting with a character a spreadsheet would treat as a
+            formula is prefixed with `'`.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/DriverReport'
+            text/csv:
+              schema:
+                type: string
+                format: binary
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

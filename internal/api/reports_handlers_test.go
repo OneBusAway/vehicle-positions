@@ -268,3 +268,76 @@ func TestHandleDriverReport_Errors(t *testing.T) {
 		assert.NotContains(t, rec.Body.String(), "database down")
 	})
 }
+
+// TestHandleDriverReport_CSVMatchesJSON: the CSV has a line for each driver
+// of the JSON, with the same figures.
+func TestHandleDriverReport_CSVMatchesJSON(t *testing.T) {
+	r, _, _ := reportertest.NewDriverReporter(t)
+
+	rec := getDriverReport(t, r, "?date=2026-09-03&days=28&format=csv")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "text/csv", rec.Header().Get("Content-Type"))
+	assert.Equal(t, `attachment; filename="driver-report-2026-08-07-to-2026-09-03.csv"`, rec.Header().Get("Content-Disposition"))
+	records, err := csv.NewReader(rec.Body).ReadAll()
+	require.NoError(t, err)
+
+	var body reporting.DriverPeriodReport
+	require.NoError(t, json.Unmarshal(getDriverReport(t, r, "?date=2026-09-03&days=28").Body.Bytes(), &body))
+	require.Len(t, records, 1+len(body.Drivers))
+	assert.Equal(t, driverReportCSVHeader, records[0])
+	assert.Equal(t, []string{
+		"2026-08-07", "2026-09-03", "1", "Asha", "40",
+		"120", "0", "0", "0", "100.0", "0.0",
+		"40", "0", "0",
+		"compared", "40", "120", "180", "100.0", "66.7", "33.3", "false",
+	}, records[1])
+	assert.Equal(t, []string{
+		"2026-08-07", "2026-09-03", "2", "Brian", "40",
+		"80", "40", "0", "0", "66.7", "0.0",
+		"0", "40", "0",
+		"compared", "40", "120", "180", "66.7", "88.9", "-22.2", "true",
+	}, records[2])
+	assert.Equal(t, []string{
+		"2026-08-07", "2026-09-03", "4", "Dalia", "2",
+		"3", "0", "0", "0", "100.0", "0.0",
+		"1", "0", "0",
+		"no_other_driver", "0", "0", "0", "", "", "", "false",
+	}, records[4], "with nothing to compare the shares are empty")
+	for i, d := range body.Drivers {
+		assert.Equal(t, strconv.FormatInt(d.UserID, 10), records[i+1][2])
+		assert.Equal(t, strconv.Itoa(d.TripsRun), records[i+1][4])
+		assert.Equal(t, d.Comparison.Status, records[i+1][14])
+	}
+}
+
+func TestHandleDriverReport_CSVOfADay(t *testing.T) {
+	r, _, _ := reportertest.NewDriverReporter(t)
+
+	rec := getDriverReport(t, r, "?date=2026-08-30&days=1&format=csv")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, `attachment; filename="driver-report-2026-08-30.csv"`, rec.Header().Get("Content-Disposition"))
+	records, err := csv.NewReader(rec.Body).ReadAll()
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{driverReportCSVHeader}, records, "a day nobody drove is the header alone")
+
+	rec = getDriverReport(t, r, "?format=xml")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "format must be json or csv")
+}
+
+// A driver's name is typed by an admin, and one starting like a formula
+// must not run in the spreadsheet the CSV is opened in.
+func TestHandleDriverReport_CSVEscapesFormulas(t *testing.T) {
+	r, store, _ := reportertest.NewDriverReporter(t)
+	store.Names = map[int64]string{1: "=HYPERLINK(\"http://evil.example\")", 2: "Brian", 3: "Chege", 4: "Dalia"}
+
+	rec := getDriverReport(t, r, "?date=2026-09-03&days=7&format=csv")
+	require.Equal(t, http.StatusOK, rec.Code)
+	records, err := csv.NewReader(rec.Body).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 5)
+	assert.Equal(t, "'=HYPERLINK(\"http://evil.example\")", records[1][3])
+	for _, record := range records[1:] {
+		assert.NotContains(t, "=+-@", record[3][:1])
+	}
+}

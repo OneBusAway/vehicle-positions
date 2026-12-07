@@ -285,7 +285,7 @@ migrations/  web/         embedded in the binary
 | `retention` | The pruners of location points, the audit log and tokens | `audit`, `config`, `store` |
 | `store` | PostgreSQL: every query and transaction | `alerting`, `audit`, `feedhealth`, `model`, `reporting`, `rider`, `store/db`, `migrations` |
 | `alerting` | The alert rules and watcher, alert history and the webhook | `config`, `model`, `reporting`, `rider`, `tracking` |
-| `reporting` | Service reports, gaps and headways, the reporter and its warmer | `model`, `rider`, `tracking` |
+| `reporting` | Service reports, gaps and headways, each driver's runs beside the other drivers', the reporter and its warmer | `model`, `rider`, `tracking` |
 | `feeds` | The GTFS-RT VehiclePositions and TripUpdates feeds | `httpx`, `model`, `rider`, `tracking` |
 | `tracking` | Live vehicle state, the trip locator, schedule deviation | `model`, `rider` |
 | `feedhealth` | The feeds' request counters and hourly totals | `httpx` |
