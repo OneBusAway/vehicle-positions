@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	gtfs "github.com/OneBusAway/go-gtfs"
@@ -89,6 +90,16 @@ type RouteInfo struct {
 	SortOrder *int32 // route_sort_order, nil when the feed gives none
 }
 
+// StopInfo is one stop that an indexed trip calls at.
+type StopInfo struct {
+	ID   string
+	Name string
+	Pos  LatLon
+	// Routes are the ids of the routes with an indexed trip that calls here,
+	// in Routes() order.
+	Routes []string
+}
+
 // IndexStats summarises a loaded index.
 type IndexStats struct {
 	Routes int
@@ -110,6 +121,11 @@ type Index struct {
 	routes       map[string]RouteInfo
 	routeList    []RouteInfo            // Routes() order
 	tripsByRoute map[string][]*TripInfo // first-departure order
+	stops        map[string]StopInfo
+	stopList     []StopInfo // Stops() order
+	agencyIDs    []string
+	routeAgency  map[string]string // route id to its agency's agency_id, when the feed gives one
+	language     string
 	services     map[string]serviceCalendar
 	tz           *time.Location
 	stats        IndexStats
@@ -146,8 +162,12 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		trips:        make(map[string]*TripInfo, len(static.Trips)),
 		routes:       make(map[string]RouteInfo),
 		tripsByRoute: make(map[string][]*TripInfo),
+		stops:        make(map[string]StopInfo),
+		routeAgency:  make(map[string]string),
 		services:     make(map[string]serviceCalendar, len(static.Services)),
 		tz:           tz,
+		// feedTimezone has checked there is a first agency.
+		language: strings.TrimSpace(static.Agencies[0].Language),
 
 		runningLateGrace: DefaultThresholds().ScheduleLate,
 	}
@@ -225,8 +245,17 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		}
 		ix.routes[r.Id] = info
 		ix.routeList = append(ix.routeList, info)
+		if id := feedAgencyID(r.Agency); id != "" {
+			ix.routeAgency[r.Id] = id
+		}
 	}
 	slices.SortStableFunc(ix.routeList, compareRoutes)
+	ix.indexStops()
+	for i := range static.Agencies {
+		if id := feedAgencyID(&static.Agencies[i]); id != "" {
+			ix.agencyIDs = append(ix.agencyIDs, id)
+		}
+	}
 
 	ix.stats = IndexStats{
 		Routes:     len(ix.routeList),
@@ -280,6 +309,97 @@ func (ix *Index) TripsOnRoute(routeID, serviceDate string) []*TripInfo {
 	}
 	return out
 }
+
+// indexStops gathers the stops of the indexed trips, each with the routes
+// that call at it. A stop no indexed trip calls at is left out, as a route
+// with no indexed trip is: nothing the server publishes can be about it.
+func (ix *Index) indexStops() {
+	call := func(trip *TripInfo) {
+		for _, st := range trip.StopTimes {
+			stop, seen := ix.stops[st.StopID]
+			if !seen {
+				stop = StopInfo{ID: st.StopID, Name: st.StopName, Pos: st.Pos}
+			}
+			if trip.RouteID != "" && !slices.Contains(stop.Routes, trip.RouteID) {
+				stop.Routes = append(stop.Routes, trip.RouteID)
+			}
+			ix.stops[st.StopID] = stop
+		}
+	}
+	// Route by route, so each stop's routes come out in Routes() order.
+	for _, route := range ix.routeList {
+		for _, trip := range ix.tripsByRoute[route.ID] {
+			call(trip)
+		}
+	}
+	for _, id := range ix.tripIDs {
+		if trip := ix.trips[id]; trip.RouteID == "" {
+			call(trip)
+		}
+	}
+	ix.stopList = make([]StopInfo, 0, len(ix.stops))
+	for _, stop := range ix.stops {
+		ix.stopList = append(ix.stopList, stop)
+	}
+	slices.SortFunc(ix.stopList, func(a, b StopInfo) int {
+		if c := compareNatural(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+}
+
+// Stop returns the stop with the given ID, if an indexed trip calls at it.
+func (ix *Index) Stop(id string) (StopInfo, bool) {
+	stop, ok := ix.stops[id]
+	if ok {
+		stop.Routes = slices.Clone(stop.Routes)
+	}
+	return stop, ok
+}
+
+// Stops returns every stop an indexed trip calls at, by name in natural
+// order ("Stage 7" before "Stage 10"), then by ID.
+func (ix *Index) Stops() []StopInfo {
+	out := make([]StopInfo, len(ix.stopList))
+	for i, stop := range ix.stopList {
+		stop.Routes = slices.Clone(stop.Routes)
+		out[i] = stop
+	}
+	return out
+}
+
+// AgencyIDs returns the agency_id of each agency in agency.txt that has one,
+// in the file's order. GTFS lets a feed with one agency leave it out, so this
+// can be empty.
+func (ix *Index) AgencyIDs() []string { return slices.Clone(ix.agencyIDs) }
+
+// StopAgencyIDs returns the agency_id of each agency with a route that calls
+// at the stop, in AgencyIDs() order. An agency the feed gives no id is left
+// out, so this can be empty for a stop that has routes.
+func (ix *Index) StopAgencyIDs(stopID string) []string {
+	out := make([]string, 0, 1)
+	for _, id := range ix.agencyIDs {
+		if slices.ContainsFunc(ix.stops[stopID].Routes, func(route string) bool { return ix.routeAgency[route] == id }) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// feedAgencyID is the agency_id the feed gives an agency, or "". The parser
+// gives an agency with no agency_id the id "<name>_id". That id is not in the
+// feed, so it is not one a consumer could match.
+func feedAgencyID(agency *gtfs.Agency) string {
+	if agency == nil || agency.Id == agency.Name+"_id" {
+		return ""
+	}
+	return agency.Id
+}
+
+// Language returns the first agency's agency_lang, a BCP 47 tag, or "" when
+// the feed gives none.
+func (ix *Index) Language() string { return ix.language }
 
 // Timezone returns the agency timezone of the feed.
 func (ix *Index) Timezone() *time.Location { return ix.tz }
