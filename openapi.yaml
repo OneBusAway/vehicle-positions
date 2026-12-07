@@ -4486,7 +4486,7 @@ components:
 
     ServiceReportRun:
       type: object
-      required: [id, vehicle_id, vehicle_label, driver_name]
+      required: [id, vehicle_id, vehicle_label, user_id, driver_name]
       properties:
         id:
           type: integer
@@ -4496,6 +4496,10 @@ components:
           $ref: '#/components/schemas/VehicleID'
         vehicle_label:
           type: string
+        user_id:
+          type: integer
+          format: int64
+          description: The driver's user id, as in `GET /api/v1/admin/users`.
         driver_name:
           type: string
 

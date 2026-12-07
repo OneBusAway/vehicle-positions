@@ -64,7 +64,7 @@ func TestServiceReporter_FixtureDay(t *testing.T) {
 
 	t1 := r1.Trips[0]
 	require.Len(t, t1.Runs, 1, "T1 the next morning is the next day's run")
-	assert.Equal(t, reporting.TripRun{ID: 1, VehicleID: "bus-T1", VehicleLabel: "Bus T1", DriverName: "Driver T1"}, t1.Runs[0])
+	assert.Equal(t, reporting.TripRun{ID: 1, VehicleID: "bus-T1", VehicleLabel: "Bus T1", UserID: 1, DriverName: "Driver T1"}, t1.Runs[0])
 	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 0, 0)), t1.ScheduledDeparture, 0)
 	assert.WithinDuration(t, reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 10, 0)), t1.ScheduledArrival, 0)
 	assert.Equal(t, "North", t1.Headsign)

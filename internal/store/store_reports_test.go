@@ -87,7 +87,7 @@ func TestServiceReporter_ReadsTheFixtureDayFromTheStore(t *testing.T) {
 
 	ix := reportingtest.ReportFixtureIndex(t)
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
-	trips, trails = renumbered(trips, trails, storetest.StoreReportDay(t, store, trips, trails))
+	trips, trails = renumbered(t, store, trips, trails, storetest.StoreReportDay(t, store, trips, trails))
 
 	memory := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	want, err := memory.Report(ctx, "2026-09-02")
@@ -121,7 +121,7 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 
 	ix := reportingtest.GapFixtureIndex(t)
 	trips, trails := reportingtest.GapFixtureTrips(t, ix)
-	trips, trails = renumbered(trips, trails, storetest.StoreReportDay(t, store, trips, trails))
+	trips, trails = renumbered(t, store, trips, trails, storetest.StoreReportDay(t, store, trips, trails))
 
 	memory := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
 	want, err := memory.Report(ctx, "2026-09-02")
@@ -144,14 +144,17 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 }
 
 // renumbered is trips and their trails under the ids the database gave them
-// (StoreReportDay), which numbers its trips its own way. A report worked out
-// from them in memory then names each run as the one from the database does.
-func renumbered(trips []model.TripSummary, trails map[int64][]model.LocationPoint, ids map[int64]int64) ([]model.TripSummary, map[int64][]model.LocationPoint) {
+// and their drivers (StoreReportDay), which numbers both its own way. A
+// report worked out from them in memory then names each run and its driver
+// as the one from the database does.
+func renumbered(t *testing.T, store *Store, trips []model.TripSummary, trails map[int64][]model.LocationPoint, ids map[int64]int64) ([]model.TripSummary, map[int64][]model.LocationPoint) {
+	t.Helper()
 	outTrips := make([]model.TripSummary, 0, len(trips))
 	outTrails := make(map[int64][]model.LocationPoint, len(trails))
 	for _, tr := range trips {
 		outTrails[ids[tr.ID]] = trails[tr.ID]
 		tr.ID = ids[tr.ID]
+		require.NoError(t, store.Pool().QueryRow(context.Background(), `SELECT user_id FROM trips WHERE id = $1`, tr.ID).Scan(&tr.UserID))
 		outTrips = append(outTrips, tr)
 	}
 	return outTrips, outTrails

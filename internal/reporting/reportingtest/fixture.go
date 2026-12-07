@@ -233,8 +233,9 @@ var ReportFixtureRuns = []fixtureRun{
 }
 
 // ReportFixtureTrips is the fixture day as the store holds it: a driver trip
-// for each fixture run, numbered from 1 in order, started at its first
-// waypoint, and each run's points. RN is not run. Three more trips are not
+// for each fixture run, numbered from 1 in order, each by a driver of its
+// own with the trip's number for a user id, started at its first waypoint,
+// and each run's points. RN is not run. Three more trips are not
 // the day's: T1 run the next morning, a trip of a GTFS trip the schedule no
 // longer has, and a trip of T2, which runs only on Saturdays.
 func ReportFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map[int64][]model.LocationPoint) {
@@ -251,7 +252,7 @@ func ReportFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map
 		id := int64(i + 1)
 		trips = append(trips, model.TripSummary{
 			ID: id, VehicleID: "bus-" + run.TripID, VehicleLabel: "Bus " + run.TripID,
-			DriverName: "Driver " + run.TripID, RouteID: trip.RouteID, GtfsTripID: run.TripID,
+			UserID: id, DriverName: "Driver " + run.TripID, RouteID: trip.RouteID, GtfsTripID: run.TripID,
 			StartTime: ReportDayStart.Add(legs[0].At), Status: "completed",
 		})
 		trails[id] = points
@@ -267,7 +268,7 @@ func ReportFixtureTrips(t *testing.T, ix *rider.Index) ([]model.TripSummary, map
 	} {
 		next++
 		trips = append(trips, model.TripSummary{
-			ID: next, VehicleID: "bus-x", VehicleLabel: "Bus X", DriverName: "Driver X",
+			ID: next, VehicleID: "bus-x", VehicleLabel: "Bus X", UserID: 100, DriverName: "Driver X",
 			GtfsTripID: other.tripID, StartTime: ReportDayStart.Add(other.start), Status: "completed",
 		})
 	}

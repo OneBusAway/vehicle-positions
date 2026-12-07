@@ -122,6 +122,7 @@ type TripRun struct {
 	ID           int64  `json:"id"`
 	VehicleID    string `json:"vehicle_id"`
 	VehicleLabel string `json:"vehicle_label"`
+	UserID       int64  `json:"user_id"`
 	DriverName   string `json:"driver_name"`
 }
 
@@ -198,7 +199,7 @@ func NewTripReport(trip *rider.TripInfo, dayStart time.Time, runs []model.TripSu
 		Runs:               make([]TripRun, 0, len(runs)),
 	}
 	for _, t := range runs {
-		tr.Runs = append(tr.Runs, TripRun{ID: t.ID, VehicleID: t.VehicleID, VehicleLabel: t.VehicleLabel, DriverName: t.DriverName})
+		tr.Runs = append(tr.Runs, TripRun{ID: t.ID, VehicleID: t.VehicleID, VehicleLabel: t.VehicleLabel, UserID: t.UserID, DriverName: t.DriverName})
 	}
 	return tr
 }
