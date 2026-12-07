@@ -329,6 +329,7 @@ The feed is served at a configurable HTTP endpoint (e.g., `GET /gtfs-rt/vehicle-
 |`GET /gtfs-rt/service-alerts`       |GET   |GTFS-RT Service Alerts: the notices written for riders |
 |`GET /api/v1/admin/notices`         |GET   |List rider notices                                  |
 |`POST /api/v1/admin/notices`        |POST  |Publish a rider notice                              |
+|`GET /api/v1/admin/notices/{id}`    |GET   |Read one rider notice                               |
 |`PUT /api/v1/admin/notices/{id}`    |PUT   |Change a rider notice                               |
 |`POST /api/v1/admin/notices/{id}/end`|POST |End a rider notice now                              |
 |`GET /api/v1/admin/vehicles`        |GET   |List vehicles                                       |

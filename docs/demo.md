@@ -48,9 +48,10 @@ vehicle's trips, and opening one draws where that trip has been.
 **Rider notices.** **Rider notices** in the menu is where an agency tells
 riders about a detour, a stop that has moved or a route that is not running.
 Click **New notice**, choose **Detour** and route 2, write a header and a
-description and click **Publish notice**. It is in
-`/gtfs-rt/service-alerts`, the GTFS Realtime Service Alerts feed, from the
-next fetch:
+description, tick **Until further notice** and click **Publish notice**. A
+notice needs an end or that box, and the form says so when it has neither. It
+is in `/gtfs-rt/service-alerts`, the GTFS Realtime Service Alerts feed, from
+the next fetch:
 
 ```bash
 curl -s 'http://localhost:18080/gtfs-rt/service-alerts?format=json' \
