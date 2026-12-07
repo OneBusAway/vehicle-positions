@@ -81,7 +81,7 @@ class TripReporter @Inject constructor(
     private val reportInFlight = AtomicBoolean(false)
     @Volatile private var gpsAvailable = true
     private var consecutiveTimestampRejects = 0
-    private var currentSendProblem = TrackingProblem.NONE
+    @Volatile private var currentSendProblem = TrackingProblem.NONE
 
     /**
      * How many of the trip's reports the server took. Kept here rather than read off the tracking state, which the
@@ -91,7 +91,7 @@ class TripReporter @Inject constructor(
 
     fun gpsAvailable(available: Boolean) {
         gpsAvailable = available
-        refreshProblem(sendProblem = currentSendProblem)
+        showProblem()
     }
 
     /**
@@ -297,7 +297,16 @@ class TripReporter @Inject constructor(
 
     private fun refreshProblem(sendProblem: TrackingProblem) {
         currentSendProblem = sendProblem
-        val effective = if (!gpsAvailable) TrackingProblem.NO_GPS else sendProblem
-        tracking.update { it.copy(problem = effective) }
+        showProblem()
+    }
+
+    /**
+     * Shows No GPS, or with a position the last send's problem. Both are read inside the update, which runs again
+     * when another thread's update lands first. Read before it, a send's result could be written over the No GPS a
+     * coarse fix set a moment earlier on the callback's thread, and No GPS could bring back a send's problem that a
+     * report had just cleared.
+     */
+    private fun showProblem() {
+        tracking.update { it.copy(problem = if (gpsAvailable) currentSendProblem else TrackingProblem.NO_GPS) }
     }
 }
