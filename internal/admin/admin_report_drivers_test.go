@@ -193,6 +193,10 @@ func TestReportDriversView_NobodyDrove(t *testing.T) {
 	assert.Contains(t, html, `<p class="card-note">No driver ran a scheduled trip on this day.</p>`)
 	assert.NotContains(t, html, "<table")
 	assert.Contains(t, html, "No first stop had a report")
+	// The last tile counts every stop, with a report or without, so with
+	// none it does not say none was judged, as the on-time tile does.
+	assert.Contains(t, html, `<span class="tile-label">On time</span><span class="tile-value muted">None</span><span class="tile-note">No stop was judged</span>`)
+	assert.Contains(t, html, `<span class="tile-label">Stops with no report</span><span class="tile-value muted">None</span><span class="tile-note">No stop was counted</span>`)
 }
 
 func TestReportDriversView_Today(t *testing.T) {
