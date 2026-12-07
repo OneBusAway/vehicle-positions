@@ -186,3 +186,85 @@ func TestHandleServiceReport_Errors(t *testing.T) {
 		assert.NotContains(t, rec.Body.String(), "database down")
 	})
 }
+
+func getDriverReport(t *testing.T, r *reporting.ServiceReporter, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/drivers"+query, nil)
+	rec := httptest.NewRecorder()
+	HandleDriverReport(r).ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHandleDriverReport_JSON(t *testing.T) {
+	r, _, _ := reportertest.NewDriverReporter(t)
+
+	rec := getDriverReport(t, r, "?date=2026-09-03&days=28")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+
+	var body reporting.DriverPeriodReport
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "2026-08-07", body.FirstDate)
+	assert.Equal(t, "2026-09-03", body.Date)
+	assert.Equal(t, 28, body.Days)
+	assert.Equal(t, "America/Los_Angeles", body.Timezone)
+	assert.Equal(t, 60, body.OnTimeEarlyS)
+	assert.Equal(t, 300, body.OnTimeLateS)
+	require.Len(t, body.Drivers, 4)
+	brian := body.Drivers[1]
+	assert.Equal(t, "Brian", brian.DriverName)
+	assert.Equal(t, 40, brian.TripsRun)
+	assert.Equal(t, 40, brian.FirstStopsEarly)
+	assert.Equal(t, reporting.DriverCompared, brian.Comparison.Status)
+	require.NotNil(t, brian.Comparison.DifferencePoints)
+	assert.Equal(t, -22.2, *brian.Comparison.DifferencePoints)
+	assert.True(t, brian.Comparison.Marked)
+	assert.Len(t, brian.Days, 28)
+	assert.Contains(t, rec.Body.String(), `"comparison":{"status":"no_other_driver","trips":0,"stops":0,"others_stops":0,"on_time_percent":null,"others_on_time_percent":null,"difference_points":null,"marked":false}`)
+}
+
+func TestHandleDriverReport_Defaults(t *testing.T) {
+	r, _, _ := reportertest.NewDriverReporter(t)
+
+	rec := getDriverReport(t, r, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"first_date":"2026-08-28","date":"2026-09-03","days":7`, "the 7 days to yesterday")
+
+	rec = getDriverReport(t, r, "?date=2026-08-30&days=1")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"drivers":[]`, "a day nobody drove")
+}
+
+func TestHandleDriverReport_Errors(t *testing.T) {
+	r, store, _ := reportertest.NewDriverReporter(t)
+	cases := []struct {
+		name    string
+		r       *reporting.ServiceReporter
+		query   string
+		status  int
+		message string
+	}{
+		{"a date not in YYYY-MM-DD", r, "?date=2026-9-2", http.StatusBadRequest, "date must be YYYY-MM-DD"},
+		{"a period the page does not offer", r, "?days=14", http.StatusBadRequest, "days must be 1, 7 or 28"},
+		{"no days", r, "?days=0", http.StatusBadRequest, "days must be 1, 7 or 28"},
+		{"days that is not a number", r, "?days=week", http.StatusBadRequest, "days must be 1, 7 or 28"},
+		{"no schedule loaded", reporting.NewServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings), "?date=2026-09-02", http.StatusServiceUnavailable, "schedule data unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := getDriverReport(t, tc.r, tc.query)
+			require.Equal(t, tc.status, rec.Code)
+			var body map[string]string
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, tc.message, body["error"])
+		})
+	}
+
+	t.Run("a database error", func(t *testing.T) {
+		store.Err = errors.New("database down")
+		t.Cleanup(func() { store.Err = nil })
+		rec := getDriverReport(t, r, "?date=2026-09-02")
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.NotContains(t, rec.Body.String(), "database down")
+	})
+}

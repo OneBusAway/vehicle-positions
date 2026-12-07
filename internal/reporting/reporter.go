@@ -42,6 +42,9 @@ var (
 	// ErrBadReportDate is the error of a report asked for with a date that is
 	// not one.
 	ErrBadReportDate = errors.New("date must be YYYY-MM-DD")
+	// ErrBadReportDays is the error of a driver report asked for over a
+	// number of days that is not one day or one of AnalyticsPeriods.
+	ErrBadReportDays = errors.New("days must be 1, 7 or 28")
 )
 
 // ServiceReportStore is what a service report reads: the trips started around

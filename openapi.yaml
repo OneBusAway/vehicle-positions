@@ -1951,6 +1951,76 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/admin/reports/drivers:
+    get:
+      tags: [admin]
+      summary: Each driver's trips and on-time performance over a period
+      description: |
+        The same report the admin UI's Analytics page shows by driver: for
+        each driver who ran a scheduled trip in the `days` days that end on
+        `date`, the trips they ran and how their own vehicle kept to the
+        timetable, in all, on each route and on each day. A driver is
+        counted as the `drivers` of
+        `GET /api/v1/admin/reports/service` count them, a day at a time.
+        Requires the `admin` or `viewer` role.
+
+        `comparison` sets a driver's on-time share beside the other
+        drivers' on the same routes in the same hours of the day over the
+        period, the hour being the one a trip is scheduled to leave in. The
+        driver is left out of what they are set beside, so one who runs
+        most of a route's trips is not compared with themselves. Only the
+        stops on a route and hour where another driver has stops with a
+        known time are compared, and the others' share is weighted by
+        where the driver's own stops were. The direction and the day of the
+        week are not part of it.
+
+        A difference is shown only when the driver has 10 timetabled trips
+        and 50 stops with a known time to compare, and the other drivers 50
+        stops. A driver is `marked` when 10 points or more below the others
+        over 30 trips or more; a driver above them is never marked. These
+        numbers are a judgement, not a standard.
+
+        A driver is named as their account is named now. The days are read
+        as the Analytics page reads them: a day older than yesterday from
+        its kept totals, the others worked out on request.
+      parameters:
+        - in: query
+          name: date
+          required: false
+          schema:
+            type: string
+            format: date
+          description: The last service day of the period, `YYYY-MM-DD`. Defaults to yesterday in the agency's timezone.
+        - in: query
+          name: days
+          required: false
+          schema:
+            type: integer
+            enum: [1, 7, 28]
+            default: 7
+          description: How many days the period has.
+      responses:
+        '200':
+          description: The report. `drivers` is empty when nobody drove a scheduled trip in the period.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: No GTFS schedule is loaded (`schedule data unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/admin/health:
     get:
       tags: [admin]
@@ -2675,7 +2745,8 @@ components:
         can't be reached so: the other routes answer it with a `500`, and
         `GET /ready` with its own `503`. A `503` from the schedule's routes, from
         starting a rider's ride, from a trip's rider status or from
-        `GET /api/v1/admin/reports/service` means something else: no schedule
+        `GET /api/v1/admin/reports/service` or
+        `GET /api/v1/admin/reports/drivers` means something else: no schedule
         is loaded.
       content:
         application/json:
@@ -4635,6 +4706,262 @@ components:
         first_stops_late:
           type: integer
           minimum: 0
+
+    DriverReport:
+      type: object
+      required: [first_date, date, days, timezone, on_time_early_s, on_time_late_s, drivers]
+      properties:
+        first_date:
+          type: string
+          format: date
+          description: The period's first service day.
+        date:
+          type: string
+          format: date
+          description: The period's last service day.
+        days:
+          type: integer
+          enum: [1, 7, 28]
+        timezone:
+          type: string
+          description: The agency's timezone, which the service days are in.
+        on_time_early_s:
+          type: integer
+          description: How early a stop may be passed and still be on time, in seconds.
+        on_time_late_s:
+          type: integer
+          description: How late a stop may be passed and still be on time, in seconds.
+        drivers:
+          type: array
+          description: The drivers in the order of their names, two of one name by user id.
+          items:
+            $ref: '#/components/schemas/DriverReportDriver'
+
+    DriverReportDriver:
+      type: object
+      required:
+        - user_id
+        - driver_name
+        - trips_run
+        - stops_on_time
+        - stops_early
+        - stops_late
+        - stops_unknown
+        - first_stops_on_time
+        - first_stops_early
+        - first_stops_late
+        - on_time_percent
+        - early_percent
+        - late_percent
+        - unknown_percent
+        - comparison
+        - routes
+        - days
+      properties:
+        user_id:
+          type: integer
+          format: int64
+        driver_name:
+          type: string
+          description: The name the driver's account has now, or `Driver` and the user id when the account is gone.
+        trips_run:
+          type: integer
+          minimum: 0
+          description: The driver's trips matched to a scheduled trip, runs of trips in frequencies.txt among them.
+        stops_on_time:
+          type: integer
+          minimum: 0
+        stops_early:
+          type: integer
+          minimum: 0
+        stops_late:
+          type: integer
+          minimum: 0
+        stops_unknown:
+          type: integer
+          minimum: 0
+        first_stops_on_time:
+          type: integer
+          minimum: 0
+          description: The runs known to have left their first stop on time. A run of a trip in frequencies.txt is in none of the three.
+        first_stops_early:
+          type: integer
+          minimum: 0
+        first_stops_late:
+          type: integer
+          minimum: 0
+        on_time_percent:
+          type: [number, 'null']
+          description: |
+            `stops_on_time` as a percentage of the stops with a known time, to
+            one decimal place. Null when no stop time is known.
+        early_percent:
+          type: [number, 'null']
+          description: '`stops_early`, as `on_time_percent` is.'
+        late_percent:
+          type: [number, 'null']
+          description: '`stops_late`, as `on_time_percent` is.'
+        unknown_percent:
+          type: [number, 'null']
+          description: |
+            `stops_unknown` as a percentage of every judged stop, to one decimal
+            place. Null when no stop was judged.
+        comparison:
+          $ref: '#/components/schemas/DriverReportComparison'
+        routes:
+          type: array
+          description: The routes the driver ran a trip of.
+          items:
+            $ref: '#/components/schemas/DriverReportRoute'
+        days:
+          type: array
+          description: Every day of the period, oldest first, whether the driver drove on it or not.
+          items:
+            $ref: '#/components/schemas/DriverReportDay'
+
+    DriverReportComparison:
+      type: object
+      required:
+        - status
+        - trips
+        - stops
+        - others_stops
+        - on_time_percent
+        - others_on_time_percent
+        - difference_points
+        - marked
+      properties:
+        status:
+          type: string
+          enum: [compared, too_few_trips, too_few_others, no_other_driver, nothing_judged]
+          description: |
+            `compared` when the difference is shown. `too_few_trips` when the
+            driver has under 10 timetabled trips or 50 stops to compare, and
+            `too_few_others` when the other drivers have under 50 stops.
+            `no_other_driver` when no other driver has a stop with a known
+            time on any route and hour the driver has one on.
+            `nothing_judged` when the driver has no stop with a known time,
+            as one who ran only trips in frequencies.txt has none.
+        trips:
+          type: integer
+          minimum: 0
+          description: The driver's timetabled trips on the routes and hours compared.
+        stops:
+          type: integer
+          minimum: 0
+          description: The driver's stops with a known time on the routes and hours compared.
+        others_stops:
+          type: integer
+          minimum: 0
+          description: The other drivers' stops with a known time there.
+        on_time_percent:
+          type: [number, 'null']
+          description: The driver's on-time share of `stops`, to one decimal place. Null unless `status` is `compared`.
+        others_on_time_percent:
+          type: [number, 'null']
+          description: |
+            The other drivers' on-time share on each route and hour, weighted
+            by the driver's stops there, to one decimal place. Null unless
+            `status` is `compared`.
+        difference_points:
+          type: [number, 'null']
+          description: '`on_time_percent` less `others_on_time_percent`. Null unless `status` is `compared`.'
+        marked:
+          type: boolean
+          description: True when the driver is 10 points or more below the others over 30 trips or more.
+
+    DriverReportRoute:
+      type: object
+      required:
+        - route_id
+        - short_name
+        - long_name
+        - trips_run
+        - stops_on_time
+        - stops_early
+        - stops_late
+        - stops_unknown
+        - first_stops_on_time
+        - first_stops_early
+        - first_stops_late
+        - on_time_percent
+        - comparison
+      properties:
+        route_id:
+          type: string
+        short_name:
+          type: string
+        long_name:
+          type: string
+        trips_run:
+          type: integer
+          minimum: 0
+        stops_on_time:
+          type: integer
+          minimum: 0
+        stops_early:
+          type: integer
+          minimum: 0
+        stops_late:
+          type: integer
+          minimum: 0
+        stops_unknown:
+          type: integer
+          minimum: 0
+        first_stops_on_time:
+          type: integer
+          minimum: 0
+        first_stops_early:
+          type: integer
+          minimum: 0
+        first_stops_late:
+          type: integer
+          minimum: 0
+        on_time_percent:
+          type: [number, 'null']
+        comparison:
+          $ref: '#/components/schemas/DriverReportComparison'
+          description: The driver beside the other drivers on this route alone.
+
+    DriverReportDay:
+      type: object
+      required:
+        - date
+        - trips_run
+        - stops_on_time
+        - stops_early
+        - stops_late
+        - stops_unknown
+        - on_time_percent
+        - others_on_time_percent
+      properties:
+        date:
+          type: string
+          format: date
+        trips_run:
+          type: integer
+          minimum: 0
+        stops_on_time:
+          type: integer
+          minimum: 0
+        stops_early:
+          type: integer
+          minimum: 0
+        stops_late:
+          type: integer
+          minimum: 0
+        stops_unknown:
+          type: integer
+          minimum: 0
+        on_time_percent:
+          type: [number, 'null']
+        others_on_time_percent:
+          type: [number, 'null']
+          description: |
+            The share the other drivers kept to over the whole period on the
+            routes and hours the driver's stops were on this day. Null on a
+            day with no stop to compare, and on every day unless the driver's
+            `comparison` is `compared`.
 
     FeedHealth:
       type: object

@@ -53,6 +53,7 @@ var adminRoutes = []struct {
 	{"POST", "/api/v1/admin/trips/1/end"},
 	{"GET", "/api/v1/admin/alerts"},
 	{"GET", "/api/v1/admin/reports/service"},
+	{"GET", "/api/v1/admin/reports/drivers"},
 	{"GET", "/api/v1/admin/health"},
 	{"GET", "/api/v1/admin/users"},
 	{"GET", "/api/v1/admin/users/1"},
@@ -528,6 +529,25 @@ func TestServiceReportRoute_Wiring(t *testing.T) {
 	var resp map[string]string
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.Equal(t, "date must be YYYY-MM-DD", resp["error"])
+}
+
+// TestDriverReportRoute_Wiring is TestServiceReportRoute_Wiring for the
+// driver report, with a number of days only its handler refuses.
+func TestDriverReportRoute_Wiring(t *testing.T) {
+	adminToken, err := authtest.GenerateJWT(&model.User{ID: 2, Email: "admin@test.com", Role: "admin"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
+	require.NoError(t, err)
+	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return reportingtest.ReportFixtureIndex(t) }, reportertest.Settings)
+	mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/drivers?days=3", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	var resp map[string]string
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Equal(t, "days must be 1, 7 or 28", resp["error"])
 }
 
 // TestFeedHealthRoutes_Wiring drives the real mux to pin which routes are

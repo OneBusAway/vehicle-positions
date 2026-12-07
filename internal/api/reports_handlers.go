@@ -55,6 +55,39 @@ func HandleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 	}
 }
 
+// HandleDriverReport serves the drivers of a period: who ran which trips
+// over the days that end on a date, and how each kept to the timetable
+// beside the other drivers on the same routes and hours.
+func HandleDriverReport(reports *reporting.ServiceReporter) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		days := reporting.AnalyticsPeriods[0]
+		if raw := q.Get("days"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": reporting.ErrBadReportDays.Error()})
+				return
+			}
+			days = n
+		}
+
+		rep, err := reports.DriverReport(r.Context(), q.Get("date"), days, nil)
+		switch {
+		case errors.Is(err, reporting.ErrBadReportDate), errors.Is(err, reporting.ErrBadReportDays):
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		case errors.Is(err, reporting.ErrNoSchedule):
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		case err != nil:
+			slog.Error("reports: work out a driver report", "date", q.Get("date"), "days", days, "error", err)
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, rep)
+	}
+}
+
 // writeServiceReportCSV writes the report's route rows. Route ids and names
 // come from the agency's GTFS, text no one here checked, so they are escaped
 // against formula injection like any other free text in a CSV export.
