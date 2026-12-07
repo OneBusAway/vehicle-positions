@@ -326,6 +326,11 @@ The feed is served at a configurable HTTP endpoint (e.g., `GET /gtfs-rt/vehicle-
 |`POST /api/v1/locations`            |POST  |Single location report from driver app              |
 |`GET /gtfs-rt/vehicle-positions`    |GET   |GTFS-RT feed (protobuf or JSON) — see Feed API Keys |
 |`GET /gtfs-rt/trip-updates`         |GET   |GTFS-RT Trip Updates: each vehicle's measured delay |
+|`GET /gtfs-rt/service-alerts`       |GET   |GTFS-RT Service Alerts: the notices written for riders |
+|`GET /api/v1/admin/notices`         |GET   |List rider notices                                  |
+|`POST /api/v1/admin/notices`        |POST  |Publish a rider notice                              |
+|`PUT /api/v1/admin/notices/{id}`    |PUT   |Change a rider notice                               |
+|`POST /api/v1/admin/notices/{id}/end`|POST |End a rider notice now                              |
 |`GET /api/v1/admin/vehicles`        |GET   |List vehicles                                       |
 |`POST /api/v1/admin/vehicles`       |POST  |Create/update vehicle                               |
 |`GET /api/v1/admin/users`           |GET   |List users                                          |
@@ -527,10 +532,11 @@ export LOCATION_PRUNE_INTERVAL=1h
 
 **Feed API Keys**
 
-The GTFS-RT feeds, `GET /gtfs-rt/vehicle-positions` and
-`GET /gtfs-rt/trip-updates`, are the only data endpoints the server can serve
-without authentication. An agency that doesn't want its live fleet positions on
-the open internet can require an API key on both:
+The GTFS-RT feeds, `GET /gtfs-rt/vehicle-positions`,
+`GET /gtfs-rt/trip-updates` and `GET /gtfs-rt/service-alerts`, are the only
+data endpoints the server can serve without authentication. An agency that
+doesn't want its live fleet positions on the open internet can require an API
+key on all three:
 
 |Variable           |Default|Purpose                                          |
 |-------------------|-------|-------------------------------------------------|
@@ -1012,6 +1018,8 @@ This timeline follows the GSoC 2026 standard coding period (May 25 – August 24
 ## 8. How This Connects to OneBusAway
 
 The output of this project is a GTFS-RT Vehicle Positions feed, with a Trip Updates feed beside it. [Maglev](https://github.com/OneBusAway/maglev), the OneBusAway server written in Go, reads the positions feed as-is and shows the vehicles: once a transit agency deploys the Vehicle Tracker server and equips its drivers with the app, the feed can be pointed at a Maglev instance as a realtime data source, with no changes to Maglev. The Java OneBusAway server (the application suite that onebusaway-docker runs, as of 2.7.2) builds vehicle records only from a trip updates feed and uses a vehicle position only to place the vehicle of a trip update, so it needs both. `GET /gtfs-rt/trip-updates` carries, for each driver vehicle, the delay the server measured from its position against the schedule and the `vehicle.id` the positions feed gives it. A vehicle whose delay is not known (a trip in `frequencies.txt`, a driver who gave only the route, a vehicle off its route or more than 90 minutes off its timetable, or a rider-reported trip) is left out of it rather than published as on time, so the Java server does not show that vehicle at that moment. [docs/deployment.md](docs/deployment.md#11-connecting-the-feed-to-onebusaway) shows how to point each server at the feeds.
+
+A third feed, `GET /gtfs-rt/service-alerts`, carries what the agency tells its riders: a detour, a stop that has moved, no service on a route. An admin writes a notice on the **Rider notices** page of the admin UI, or a script posts it to `/api/v1/admin/notices`, saying what is happening, which routes and stops it covers and until when. The feed sends each notice that has not ended as one GTFS-RT `Alert`, from its next fetch, and Maglev shows it beside the arrivals of those routes and stops once the feed is its `service-alerts-url`. [`docs/operator-manual.md`](docs/operator-manual.md#rider-notices) has the page, and [`docs/deployment.md`](docs/deployment.md#11-connecting-the-feed-to-onebusaway) has what the feed carries.
 
 This makes the Vehicle Tracker a force multiplier for OBA adoption: it removes the single biggest prerequisite (an AVL system) that has historically prevented transit agencies in developing countries from using OneBusAway. A city that has a GTFS static feed and a fleet of Android phones can go from zero realtime data to a working Maglev deployment in a day.
 
