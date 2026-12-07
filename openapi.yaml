@@ -4597,7 +4597,26 @@ components:
 
     ServiceReportRun:
       type: object
-      required: [id, vehicle_id, vehicle_label, user_id, driver_name]
+      description: >-
+        A driver's trip that ran a scheduled trip. The deviations and the
+        stop counts are the run judged on its own vehicle's trail, as its
+        driver's totals count it. A trip run once has the trip's figures.
+        Of a trip run more than once, each run is judged at the stops from
+        the first to the last its own vehicle is known to have passed. A run
+        of a trip in `frequencies.txt` is not judged: its deviations are null
+        and its counts 0.
+      required:
+        - id
+        - vehicle_id
+        - vehicle_label
+        - user_id
+        - driver_name
+        - departure_deviation_s
+        - arrival_deviation_s
+        - stops_on_time
+        - stops_early
+        - stops_late
+        - stops_unknown
       properties:
         id:
           type: integer
@@ -4613,6 +4632,26 @@ components:
           description: The driver's user id, as in `GET /api/v1/admin/users`.
         driver_name:
           type: string
+        departure_deviation_s:
+          type: [integer, "null"]
+          description: >-
+            Seconds from schedule at which this run left the trip's first
+            stop, positive when late. Null when it is not known to have left
+            it.
+        arrival_deviation_s:
+          type: [integer, "null"]
+          description: >-
+            Seconds from schedule at which this run reached the trip's last
+            stop, positive when late. Null when it is not known to have
+            reached it.
+        stops_on_time:
+          type: integer
+        stops_early:
+          type: integer
+        stops_late:
+          type: integer
+        stops_unknown:
+          type: integer
 
     ServiceReportDriver:
       type: object

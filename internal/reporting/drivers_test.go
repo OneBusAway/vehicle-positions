@@ -265,3 +265,46 @@ func TestServiceReporter_ADayPastRetentionIsNotWorkedOutAgain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, days)
 }
+
+// TestServiceReporter_RunsAreJudgedOnTheirOwn: each run says how its own
+// vehicle did, which for a trip two drivers ran is not what the trip says,
+// and a driver's totals are their runs added up.
+func TestServiceReporter_RunsAreJudgedOnTheirOwn(t *testing.T) {
+	rep := driverDayReport(t)
+
+	b6 := reportertest.Trip(t, reportertest.Route(t, rep, "R6"), "6B")
+	require.Len(t, b6.Runs, 2)
+	asha, chege := b6.Runs[0], b6.Runs[1]
+	assert.Equal(t, [4]int{2, 0, 0, 0}, [4]int{asha.StopsOnTime, asha.StopsEarly, asha.StopsLate, asha.StopsUnknown}, "the two stops she reached")
+	assert.Equal(t, b6.DepartureDeviationS, asha.DepartureDeviationS, "she left the first stop")
+	require.NotNil(t, asha.DepartureDeviationS)
+	assert.Nil(t, asha.ArrivalDeviationS, "and never reached the last")
+	assert.Equal(t, [4]int{0, 0, 1, 0}, [4]int{chege.StopsOnTime, chege.StopsEarly, chege.StopsLate, chege.StopsUnknown}, "only the last stop is his")
+	assert.Nil(t, chege.DepartureDeviationS)
+	assert.Equal(t, b6.ArrivalDeviationS, chege.ArrivalDeviationS)
+	require.NotNil(t, chege.ArrivalDeviationS)
+
+	f7 := reportertest.Trip(t, reportertest.Route(t, rep, "R7"), "7F")
+	require.Len(t, f7.Runs, 1)
+	assert.Equal(t, reporting.TripRun{ID: f7.Runs[0].ID, VehicleID: f7.Runs[0].VehicleID, VehicleLabel: f7.Runs[0].VehicleLabel, UserID: 1, DriverName: "Asha"},
+		f7.Runs[0], "a trip in frequencies.txt is not judged")
+
+	stops, trips := map[int64][4]int{}, map[int64]int{}
+	for _, route := range rep.Routes {
+		for _, trip := range route.Trips {
+			for _, run := range trip.Runs {
+				sum := stops[run.UserID]
+				for i, n := range [4]int{run.StopsOnTime, run.StopsEarly, run.StopsLate, run.StopsUnknown} {
+					sum[i] += n
+				}
+				stops[run.UserID] = sum
+				trips[run.UserID]++
+			}
+		}
+	}
+	require.NotEmpty(t, rep.Drivers)
+	for _, d := range rep.Drivers {
+		assert.Equal(t, [4]int{d.StopsOnTime, d.StopsEarly, d.StopsLate, d.StopsUnknown}, stops[d.UserID], d.DriverName)
+		assert.Equal(t, d.TripsRun, trips[d.UserID], d.DriverName)
+	}
+}
