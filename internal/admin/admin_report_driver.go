@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,6 +145,71 @@ func driverHeadline(name string, ran bool, when string, isToday bool) string {
 	return name + " ran no scheduled trip " + when
 }
 
+// driverTripRow is one of a driver's trips of a day, judged on their own
+// vehicle's trail.
+type driverTripRow struct {
+	Badge    tripRoute
+	Trip     string
+	Headsign string
+	// Scheduled is when the trip leaves its first stop and reaches its
+	// last, and empty for a trip in frequencies.txt, which no run is judged
+	// against.
+	Scheduled string
+	Vehicle   string
+	Departure reportDeviation
+	Arrival   reportDeviation
+	// OnTime and Known are the stops the run was on time at and those it
+	// has a known time at; NoReport those it has none at.
+	OnTime, Known, NoReport int
+	URL                     string
+}
+
+// driverTripRows are the trips the driver with user id ran in rep, in the
+// order they are scheduled to leave.
+func driverTripRows(ix *rider.Index, rep *reporting.ServiceReport, id int64, day time.Time) []driverTripRow {
+	settings := reporting.ReportSettings{
+		OnTimeEarly: time.Duration(rep.OnTimeEarlyS) * time.Second,
+		OnTimeLate:  time.Duration(rep.OnTimeLateS) * time.Second,
+	}
+	type timed struct {
+		leaves time.Time
+		row    driverTripRow
+	}
+	var found []timed
+	for _, route := range rep.Routes {
+		for _, trip := range route.Trips {
+			for _, run := range trip.Runs {
+				if run.UserID != id {
+					continue
+				}
+				row := driverTripRow{
+					Badge:    routeBadge(ix, route.RouteID),
+					Trip:     trip.GtfsTripID,
+					Headsign: trip.Headsign,
+					Vehicle:  cmp.Or(run.VehicleLabel, run.VehicleID),
+					OnTime:   run.StopsOnTime,
+					Known:    run.StopsOnTime + run.StopsEarly + run.StopsLate,
+					NoReport: run.StopsUnknown,
+					URL:      "/admin/trips/" + strconv.FormatInt(run.ID, 10),
+				}
+				if trip.Frequencies == nil {
+					row.Scheduled = formatScheduledTime(trip.ScheduledDeparture, rep.Location, day) + " to " +
+						formatScheduledTime(trip.ScheduledArrival, rep.Location, day)
+					row.Departure = formatDeviation(run.DepartureDeviationS, settings)
+					row.Arrival = formatDeviation(run.ArrivalDeviationS, settings)
+				}
+				found = append(found, timed{trip.ScheduledDeparture, row})
+			}
+		}
+	}
+	slices.SortStableFunc(found, func(a, b timed) int { return a.leaves.Compare(b.leaves) })
+	rows := make([]driverTripRow, 0, len(found))
+	for _, f := range found {
+		rows = append(rows, f.row)
+	}
+	return rows
+}
+
 // driverLede is the page's few sentences: the driver's on-time share, how it
 // stands beside the other drivers', and how they leave their first stop.
 func driverLede(d reporting.DriverPeriod, timezone string) string {
@@ -257,6 +323,14 @@ func reportDriverView(ctx context.Context, reports *reporting.ServiceReporter, r
 		routes = append(routes, newDriverRouteRow(l.ix, r))
 	}
 	data["Routes"] = routes
+
+	if query.Days == 1 {
+		day, err := recent.report(ctx, reports, l.ix, l.today, l.day)
+		if err != nil {
+			return nil, 0, err
+		}
+		data["Trips"] = driverTripRows(l.ix, day, id, l.day)
+	}
 	return data, http.StatusOK, nil
 }
 

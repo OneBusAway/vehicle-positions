@@ -169,6 +169,7 @@ func TestReportDriverView_ADay(t *testing.T) {
 	html := renderDriverContent(t, data)
 	assert.NotContains(t, html, "On time by day")
 	assert.NotContains(t, html, "Choose a day")
+	assert.Contains(t, html, `id="dr-trips"`)
 	assert.Contains(t, html, `<input type="hidden" name="range" value="day">`)
 
 	r, _, _ := reportertest.NewDriverReporter(t)
@@ -341,6 +342,46 @@ func TestReportDriversView_RowsOpenTheirDrivers(t *testing.T) {
 	assert.Equal(t, "/admin/reports/drivers/1", driverRowOf(t, data, "Asha").URL)
 }
 
+// TestReportDriverView_TheTripsOfADay: a day lists the driver's trips, each
+// judged on their own vehicle and open to its page; a longer period lists
+// none.
+func TestReportDriverView_TheTripsOfADay(t *testing.T) {
+	data, _ := driverView(t, nil, 2, "date=2026-09-02&range=day")
+	trips := data["Trips"].([]driverTripRow)
+	require.Len(t, trips, 2)
+	// He leaves 07:07 for 07:10 and is 30 m out 6 s later; he is 30 m short
+	// of the last stop at 07:19:44 for 07:20.
+	assert.Equal(t, driverTripRow{
+		Badge: tripRoute{ID: "R6", Name: "6", LongName: "Peak by timetable"}, Trip: "6C", Headsign: "North",
+		Scheduled: "07:10 to 07:20", Vehicle: "Bus Brian",
+		Departure: reportDeviation{Text: "2:54 early", Tone: "early", Signed: "-2:54"},
+		Arrival:   reportDeviation{Text: "0:16 early", Tone: "on-time", Signed: "-0:16"},
+		OnTime:    2, Known: 3, URL: "/admin/trips/93",
+	}, trips[0])
+	assert.Equal(t, [2]string{"6E", "07:30 to 07:40"}, [2]string{trips[1].Trip, trips[1].Scheduled}, "in the order they leave")
+
+	html := renderDriverContent(t, data)
+	assert.Contains(t, html, `<a class="row-link" href="/admin/trips/93">6C</a>`)
+	assert.Contains(t, html, `<span class="pill pill-early">2:54 early</span>`)
+	assert.Contains(t, html, `2 of 3<span class="only-phone muted"> stops on time</span>`)
+	assert.Contains(t, html, `<a class="icon-btn" href="/admin/trips/94" aria-label="Trip 6E">`)
+
+	// Dalia's second trip is in frequencies.txt, which no run is judged by.
+	data, _ = driverView(t, nil, 4, "date=2026-09-02&range=day")
+	trips = data["Trips"].([]driverTripRow)
+	require.Len(t, trips, 2)
+	assert.Equal(t, "T1", trips[0].Trip)
+	assert.Equal(t, [2]int{3, 3}, [2]int{trips[0].OnTime, trips[0].Known})
+	assert.Equal(t, driverTripRow{Badge: tripRoute{ID: "R7", Name: "7", LongName: "Mixed"}, Trip: "7F", Headsign: "North", Vehicle: "Bus Dalia", URL: "/admin/trips/102"}, trips[1])
+	html = renderDriverContent(t, data)
+	assert.Contains(t, html, `<span class="muted">Runs by frequency</span>`)
+	assert.Contains(t, html, `<span class="muted">no stop judged</span>`)
+
+	data, _ = driverView(t, nil, 2, "date=2026-09-02")
+	assert.Nil(t, data["Trips"])
+	assert.NotContains(t, renderDriverContent(t, data), `id="dr-trips"`)
+}
+
 func TestNewDriverTrend(t *testing.T) {
 	share := func(p float64) *float64 { return &p }
 	days := []reporting.DriverDayPeriod{
@@ -373,4 +414,39 @@ func TestNewDriverTrend(t *testing.T) {
 
 	// A driver who ran only trips in frequencies.txt has no day to draw.
 	assert.Nil(t, newDriverTrend("Asha", []reporting.DriverDayPeriod{{Date: "2026-09-01", TripsRun: 2}, {Date: "2026-09-02", TripsRun: 1}}))
+}
+
+// TestDriverTripRows: a driver's trips of a day are in the order they are
+// scheduled to leave, whatever their routes, and a trip two drivers ran is in
+// each one's list with what their own vehicle did.
+func TestDriverTripRows(t *testing.T) {
+	ix := reportingtest.TimetableFixtureIndex(t)
+	trips, trails := reportingtest.DriverTrips(t, ix, 1, reportingtest.DriverDayRuns)
+	r := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
+	rep, err := r.Report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	r.WaitForSaves()
+	day := time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
+
+	asha := driverTripRows(ix, rep, 1, day)
+	names := make([]string, 0, len(asha))
+	for _, row := range asha {
+		names = append(names, row.Trip)
+	}
+	assert.Equal(t, []string{"6B", "T1", "7F", "RE"}, names, "route 6 at 07:00 comes before route 1 at 08:00")
+	// She drove 6B to its second stop, and Chege took it to the last.
+	assert.Equal(t, [3]int{2, 2, 0}, [3]int{asha[0].OnTime, asha[0].Known, asha[0].NoReport})
+	assert.Equal(t, "on-time", asha[0].Departure.Tone)
+	assert.Equal(t, "unknown", asha[0].Arrival.Tone)
+
+	chege := driverTripRows(ix, rep, 3, day)
+	require.Len(t, chege, 1)
+	assert.Equal(t, "6B", chege[0].Trip)
+	assert.Equal(t, [3]int{0, 1, 0}, [3]int{chege[0].OnTime, chege[0].Known, chege[0].NoReport})
+	assert.Equal(t, "unknown", chege[0].Departure.Tone)
+	assert.Equal(t, "late", chege[0].Arrival.Tone)
+	assert.NotEqual(t, asha[0].URL, chege[0].URL, "each opens their own trip")
+
+	assert.Empty(t, driverTripRows(ix, rep, 99, day))
 }
