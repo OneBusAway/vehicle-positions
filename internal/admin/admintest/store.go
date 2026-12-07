@@ -7,6 +7,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
@@ -214,6 +215,14 @@ func (n *NoopStore) CreateAPIKey(_ context.Context, _, _ string) (*model.APIKey,
 
 func (n *NoopStore) ListAPIKeysPage(_ context.Context, _, _ int) ([]model.APIKey, error) {
 	return make([]model.APIKey, 0), nil
+}
+
+func (n *NoopStore) GetNotice(_ context.Context, _ int64) (*notices.Notice, error) {
+	return nil, store.ErrNoticeNotFound
+}
+
+func (n *NoopStore) ListEndedNotices(_ context.Context, _ time.Time, _, _ int) ([]notices.Notice, error) {
+	return make([]notices.Notice, 0), nil
 }
 
 func (n *NoopStore) CountActiveAPIKeys(_ context.Context) (int, error) {

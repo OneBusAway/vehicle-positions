@@ -196,6 +196,17 @@ func TestNotice_Over(t *testing.T) {
 	assert.True(t, Notice{EndedAt: &end}.Over(end.Add(-time.Hour)), "ended by hand, whatever the planned end")
 }
 
+func TestNotice_State(t *testing.T) {
+	start, end := validateNow, validateNow.Add(time.Hour)
+	n := Notice{Draft: Draft{StartsAt: start, EndsAt: &end}}
+	assert.Equal(t, StateComing, n.State(start.Add(-time.Nanosecond)))
+	assert.Equal(t, StateLive, n.State(start), "the start is inclusive")
+	assert.Equal(t, StateLive, n.State(end.Add(-time.Nanosecond)))
+	assert.Equal(t, StateEnded, n.State(end))
+	n.EndedAt = &start
+	assert.Equal(t, StateEnded, n.State(start.Add(-time.Hour)), "ended by hand before it started")
+}
+
 func TestLabel(t *testing.T) {
 	assert.Equal(t, "Extra service", Label(Effects, "ADDITIONAL_SERVICE"))
 	assert.Equal(t, "Not given", Label(Causes, UnknownCause))

@@ -110,6 +110,26 @@ type Notice struct {
 	EndedAt *time.Time
 }
 
+// The states of a notice. A notice is in the feed while it is Coming or
+// Live, so riders hear of it before it starts.
+const (
+	StateComing = "coming" // service is not affected yet
+	StateLive   = "live"   // service is affected now
+	StateEnded  = "ended"  // by hand, or its end has passed
+)
+
+// State is which of the states n is in at now.
+func (n Notice) State(now time.Time) string {
+	switch {
+	case n.Over(now):
+		return StateEnded
+	case now.Before(n.StartsAt):
+		return StateComing
+	default:
+		return StateLive
+	}
+}
+
 // Over reports whether n has ended at now: by hand, or because its end has
 // passed. The end is exclusive, as a GTFS-RT TimeRange's is.
 func (n Notice) Over(now time.Time) bool {

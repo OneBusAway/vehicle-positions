@@ -40,6 +40,17 @@ type Snapshot struct {
 	Language string
 }
 
+// Posting returns the posting of the notice with the id, and false when the
+// notice is not on the board: it has ended, or there is none.
+func (s *Snapshot) Posting(id int64) (Posting, bool) {
+	for _, p := range s.Postings {
+		if p.Notice.ID == id {
+			return p, true
+		}
+	}
+	return Posting{}, false
+}
+
 // Board is the notices that have not ended, kept in memory so the feed does
 // not read the database on every fetch. The feed and the admin site read the
 // same snapshot of it, so the site cannot say a notice is in the feed while

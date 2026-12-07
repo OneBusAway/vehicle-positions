@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -161,6 +162,9 @@ var schemaStructs = map[string]string{
 	// Feed API keys and the GTFS catalog.
 	"APIKey":             "APIKey",
 	"APIKeyList":         "apiKeyListResponse",
+	"Notice":             "noticeResponse",
+	"NoticeList":         "noticeListResponse",
+	"NoticeTarget":       "NoticeTarget",
 	"CatalogRoutes":      "catalogRoutesResponse",
 	"CatalogRoute":       "catalogRoute",
 	"CatalogRouteTrips":  "catalogRouteTripsResponse",
@@ -1090,4 +1094,21 @@ func jsonRequestSchema(operation map[string]any) string {
 	}
 	ref, _ := schema["$ref"].(string)
 	return strings.TrimPrefix(ref, "#/components/schemas/")
+}
+
+// TestOpenAPI_NoticeChoicesMatchCode holds the effects and causes the spec
+// lists for a rider notice to the ones notices.Validate accepts, in the order
+// the form offers them.
+func TestOpenAPI_NoticeChoicesMatchCode(t *testing.T) {
+	t.Parallel()
+	mappings := apitest.LoadOpenAPISpec(t).Mappings()
+	for schemaName, choices := range map[string][]notices.Choice{"NoticeEffect": notices.Effects, "NoticeCause": notices.Causes} {
+		schema, ok := mappings["#/components/schemas/"+schemaName]
+		require.Truef(t, ok, "schema %s must exist", schemaName)
+		want := make([]any, len(choices))
+		for i, c := range choices {
+			want[i] = c.Value
+		}
+		assert.Equal(t, want, schema["enum"], schemaName)
+	}
 }

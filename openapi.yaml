@@ -1157,6 +1157,80 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/admin/notices:
+    get:
+      tags: [admin]
+      summary: List rider notices
+      description: |
+        A rider notice is what the agency tells riders about its service: a
+        detour, a closed stop, no service on a route. The notices that have
+        not ended are published as `GET /gtfs-rt/service-alerts`.
+
+        Returns one page of the notices that have not ended, by start, or
+        with `state=ended` of the ones that have, the latest to end first.
+        The first are read from the same memory the feed is served from, so
+        a notice's `in_feed` here is what the feed is sending. Requires the
+        `admin` or `viewer` role.
+
+        Paging is offset-based. The handler reads one notice past `limit` to
+        set `has_more`, so a truncated page is distinguishable from an exact
+        fit.
+      parameters:
+        - in: query
+          name: state
+          required: false
+          schema:
+            type: string
+            enum: [open, ended]
+            default: open
+          description: |
+            `open` for the notices that have not ended, coming or live;
+            `ended` for the ones ended by hand or whose end has passed.
+        - $ref: '#/components/parameters/ListLimitQuery'
+        - $ref: '#/components/parameters/ListOffsetQuery'
+      responses:
+        '200':
+          description: One page of notices.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoticeList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/notices/{id}:
+    parameters:
+      - $ref: '#/components/parameters/NoticeIDPath'
+    get:
+      tags: [admin]
+      summary: Read one rider notice
+      description: |
+        The notice with this number, ended or not. Requires the `admin` or
+        `viewer` role.
+      responses:
+        '200':
+          description: The notice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/admin/audit:
     get:
       tags: [admin]
@@ -2770,6 +2844,15 @@ components:
         format: int64
         minimum: 1
       description: API key identifier.
+    NoticeIDPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      description: The rider notice's number.
     RouteIDPath:
       name: route_id
       in: path
@@ -3485,6 +3568,118 @@ components:
           type: string
           minLength: 1
           maxLength: 255
+
+    NoticeList:
+      type: object
+      required: [count, has_more, notices]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: Number of notices in `notices`, after the `limit` cap is applied.
+        has_more:
+          type: boolean
+          description: True when there are more notices than this page returned.
+        notices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notice'
+
+    Notice:
+      type: object
+      description: |
+        A rider notice. `starts_at` and `ends_at` are when service is
+        affected; the notice is in the service alerts feed from the moment it
+        is published until it ends, so riders hear of it before it starts.
+      required: [id, state, in_feed, effect, cause, header, description, url, starts_at, ends_at, ended_at, whole_network, targets, not_in_schedule, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: |
+            The notice's number. Its alert in the feed has the entity id
+            `notice-` and this number.
+        state:
+          type: string
+          enum: [coming, live, ended]
+          description: |
+            `coming` before `starts_at`, `live` from it, and `ended` once the
+            notice is ended by hand or `ends_at` has passed.
+        in_feed:
+          type: boolean
+          description: |
+            Whether the service alerts feed is sending the notice now. A
+            `coming` or `live` notice is left out only while the loaded
+            schedule has none of its routes and stops.
+        effect:
+          $ref: '#/components/schemas/NoticeEffect'
+        cause:
+          $ref: '#/components/schemas/NoticeCause'
+        header:
+          type: string
+          description: The one line a rider sees first. Plain text.
+        description:
+          type: string
+          description: The rest of the notice, with its line breaks. Plain text.
+        url:
+          type: string
+          description: A page with more, or empty.
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: [string, 'null']
+          format: date-time
+          description: Null for a notice that runs until further notice.
+        ended_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            When an admin ended the notice by hand. Null for one that runs, or
+            ran, to its `ends_at`.
+        whole_network:
+          type: boolean
+          description: True when the notice covers every route and stop. `targets` is then empty.
+        targets:
+          type: array
+          description: The routes and stops the notice covers, in the order they were chosen.
+          items:
+            $ref: '#/components/schemas/NoticeTarget'
+        not_in_schedule:
+          type: array
+          description: |
+            The targets the loaded schedule does not have. The feed leaves
+            them out until a schedule that has them is loaded. Empty for an
+            ended notice.
+          items:
+            $ref: '#/components/schemas/NoticeTarget'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    NoticeTarget:
+      type: object
+      description: |
+        A route (`route_id`), a stop (`stop_id`), or a route at one stop
+        (both). The ids are the schedule's.
+      properties:
+        route_id:
+          type: string
+        stop_id:
+          type: string
+
+    NoticeEffect:
+      type: string
+      description: The GTFS-RT `Alert.Effect` the notice is published with.
+      enum: [NO_SERVICE, REDUCED_SERVICE, SIGNIFICANT_DELAYS, DETOUR, ADDITIONAL_SERVICE, MODIFIED_SERVICE, STOP_MOVED, ACCESSIBILITY_ISSUE, OTHER_EFFECT, NO_EFFECT]
+
+    NoticeCause:
+      type: string
+      description: The GTFS-RT `Alert.Cause` the notice is published with.
+      enum: [UNKNOWN_CAUSE, CONSTRUCTION, MAINTENANCE, ACCIDENT, WEATHER, TECHNICAL_PROBLEM, POLICE_ACTIVITY, MEDICAL_EMERGENCY, DEMONSTRATION, STRIKE, HOLIDAY, OTHER_CAUSE]
 
     AuditLog:
       type: object

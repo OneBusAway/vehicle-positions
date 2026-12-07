@@ -147,6 +147,16 @@ func TestBoard_Selectors(t *testing.T) {
 	assert.Empty(t, snap.Language, "the fixture gives no language")
 }
 
+func TestSnapshot_Posting(t *testing.T) {
+	board := NewBoard([]Notice{boardNotice(4, nil, Target{RouteID: "R1"})}, fixtureSchedule(t).Index)
+	snap := board.Snapshot(boardNow)
+	p, ok := snap.Posting(4)
+	require.True(t, ok)
+	assert.Equal(t, int64(4), p.Notice.ID)
+	_, ok = snap.Posting(5)
+	assert.False(t, ok)
+}
+
 func TestBoard_NetworkOfSeveralAgenciesAndOfOneWithNoID(t *testing.T) {
 	schedule := &swappable{}
 	schedule.ix.Store(withFile(t, "agency.txt", "agency_id,agency_name,agency_url,agency_timezone,agency_lang\n"+

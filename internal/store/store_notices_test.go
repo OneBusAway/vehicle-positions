@@ -283,3 +283,76 @@ func TestStore_Notices_RefusesAnEndBeforeTheStart(t *testing.T) {
 	n, _ := storetest.CountNoticeRows(t, store)
 	assert.Zero(t, n)
 }
+
+func TestStore_Notices_Get(t *testing.T) {
+	store := storetest.New(t)
+	storetest.ClearNotices(t, store)
+	ctx := context.Background()
+	created, err := store.CreateNotice(ctx, noticeDraft())
+	require.NoError(t, err)
+
+	got, err := store.GetNotice(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, created, got)
+
+	_, err = store.EndNotice(ctx, created.ID, noticeNow)
+	require.NoError(t, err)
+	got, err = store.GetNotice(ctx, created.ID)
+	require.NoError(t, err, "an ended notice is still read")
+	require.NotNil(t, got.EndedAt)
+	assert.Equal(t, noticeDraft().Targets, got.Targets)
+
+	_, err = store.GetNotice(ctx, created.ID+1000)
+	assert.ErrorIs(t, err, ErrNoticeNotFound)
+}
+
+func TestStore_Notices_ListEnded(t *testing.T) {
+	store := storetest.New(t)
+	storetest.ClearNotices(t, store)
+	ctx := context.Background()
+
+	create := func(header string, end *time.Time) *notices.Notice {
+		d := noticeDraft()
+		d.Header, d.EndsAt = header, end
+		d.StartsAt = noticeNow.Add(-30 * 24 * time.Hour)
+		n, err := store.CreateNotice(ctx, d)
+		require.NoError(t, err)
+		return n
+	}
+	hours := func(n int) *time.Time {
+		at := noticeNow.Add(time.Duration(n) * time.Hour)
+		return &at
+	}
+	create("ran out three hours ago", hours(-3))
+	create("ran out an hour ago", hours(-1))
+	create("its end is now", hours(0))
+	create("still running", hours(1))
+	create("no end", nil)
+	// Planned to run for another day, and ended two hours ago.
+	byHand := create("ended by hand two hours ago", hours(24))
+	_, err := store.EndNotice(ctx, byHand.ID, *hours(-2))
+	require.NoError(t, err)
+
+	headersOf := func(list []notices.Notice) []string {
+		out := make([]string, 0, len(list))
+		for _, n := range list {
+			out = append(out, n.Header)
+		}
+		return out
+	}
+	all, err := store.ListEndedNotices(ctx, noticeNow, 10, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"its end is now", "ran out an hour ago", "ended by hand two hours ago", "ran out three hours ago"},
+		headersOf(all), "the latest to end first; one ended by hand ended then")
+	assert.Len(t, all[2].Targets, 3, "each with its targets")
+
+	page, err := store.ListEndedNotices(ctx, noticeNow, 2, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ran out an hour ago", "ended by hand two hours ago"}, headersOf(page))
+
+	storetest.ClearNotices(t, store)
+	none, err := store.ListEndedNotices(ctx, noticeNow, 10, 0)
+	require.NoError(t, err)
+	assert.NotNil(t, none)
+	assert.Empty(t, none)
+}
