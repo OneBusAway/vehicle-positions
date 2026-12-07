@@ -158,6 +158,27 @@ type Rider struct {
 	LastSeenAt        pgtype.Timestamptz
 }
 
+type RiderNotice struct {
+	ID          int64
+	Effect      string
+	Cause       string
+	Header      string
+	Description string
+	Url         string
+	StartsAt    pgtype.Timestamptz
+	EndsAt      pgtype.Timestamptz
+	EndedAt     pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type RiderNoticeTarget struct {
+	NoticeID int64
+	Position int32
+	RouteID  string
+	StopID   string
+}
+
 type ServiceDayTotal struct {
 	ServiceDate  pgtype.Date
 	OnTimeEarlyS int32

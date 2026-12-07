@@ -1103,7 +1103,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [vehicle, user, trip, api_key, session]
+            enum: [vehicle, user, trip, api_key, session, notice]
           description: |
             Only entries about this kind of object. `session` is the sign-ins,
             failed sign-ins and sign-outs. Omit for every kind.
@@ -1114,8 +1114,8 @@ paths:
             type: string
           description: |
             Only entries about this one object: a vehicle's id, or an
-            account's, trip's or API key's number; for a `session`, its
-            account's number. Needs `type`; an `id` without it is a `400`.
+            account's, trip's, API key's or rider notice's number; for a
+            `session`, its account's number. Needs `type`; an `id` without it is a `400`.
         - in: query
           name: actor
           required: false
@@ -3425,7 +3425,9 @@ components:
         `after` hold the object's small fields, never a password, a key or a
         token: a vehicle's `label`, `agency_tag` and `active`; an account's
         `name`, `email`, `role` and `active`; an API key's `name` and `active`;
-        a trip's `status`. An account's `assign_vehicle` and `unassign_vehicle`
+        a trip's `status`; a rider notice's `header`, `effect`, `cause`,
+        `description`, `covers` (what it covers, as one line) and `starts_at`,
+        with `url`, `ends_at` and `ended_at` when it has them. An account's `assign_vehicle` and `unassign_vehicle`
         hold the `vehicle_id`. A session's `sign_in` and `sign_out` hold `via`
         in `after`: `admin` for the admin UI, or `api` for
         `POST /api/v1/auth/login` and `POST /api/v1/auth/logout`, which the
@@ -3471,11 +3473,12 @@ components:
             viewer's entries.
         object_type:
           type: string
-          enum: [vehicle, user, trip, api_key, session]
+          enum: [vehicle, user, trip, api_key, session, notice]
         object_id:
           type: string
           description: |
-            The vehicle's id, or the account's, trip's or API key's number. A
+            The vehicle's id, or the account's, trip's, API key's or rider
+            notice's number. A
             session's is its account's number: for a `sign_in_failed`, the
             account that could not be signed in to.
         action:
