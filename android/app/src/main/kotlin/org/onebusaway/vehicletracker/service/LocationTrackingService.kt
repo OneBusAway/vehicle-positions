@@ -132,12 +132,14 @@ class LocationTrackingService : Service() {
                 accuracy = if (loc.hasAccuracy()) loc.accuracy.toDouble() else null,
                 timeEpochSec = loc.time / 1000,
             )
+            // A fix too coarse to be a position is neither judged nor reported: the card keeps
+            // what the last good one said, under No GPS.
+            if (!tripReporter.fixArrived(fix)) return
             // Judged here, beside the report rather than inside it: the reporter is about reaching
             // the server, and adherence holds with no network at all.
             adherenceTracker?.onFix(fix)?.let { adherence ->
                 trackingRepository.update { it.copy(adherence = adherence) }
             }
-            tripReporter.fixArrived()
             scope.launch { tripReporter.report(trip, fix) }
         }
 

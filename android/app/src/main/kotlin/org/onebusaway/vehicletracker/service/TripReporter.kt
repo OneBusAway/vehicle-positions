@@ -27,7 +27,20 @@ data class LocationFix(
     val speed: Double?,
     val accuracy: Double?,
     val timeEpochSec: Long,
-)
+) {
+    /**
+     * Whether the phone is unsure of this fix by more than [MAX_FIX_ACCURACY_M]. One with no accuracy is not: there
+     * is nothing to judge it by, and the server takes it too.
+     */
+    val isTooCoarse: Boolean get() = accuracy != null && accuracy > MAX_FIX_ACCURACY_M
+}
+
+/**
+ * The coarsest fix, in metres, that is a position at all: the server's `model.MaxAccuracy`, past which it ignores a
+ * report. A phone that has lost its satellites still gets fixes, from cell towers, hundreds of metres out. On-route
+ * and on-time are judged with a fix's own accuracy allowed for, so one of those would pass for a place on the route.
+ */
+const val MAX_FIX_ACCURACY_M = 100.0
 
 private const val CLOCK_SKEW_THRESHOLD = 3
 
@@ -82,14 +95,24 @@ class TripReporter @Inject constructor(
     }
 
     /**
-     * A fix is a location, whatever Play services last said. It does not always say location is back after it said
-     * it had gone, and then the trip said No GPS while it reported every 10 seconds. iOS clears it the same way.
+     * Whether [fix] is a position to use. A fix is a location, whatever Play services last said. It does not always
+     * say location is back after it said it had gone, and then the trip said No GPS while it reported every 10
+     * seconds. iOS clears it the same way.
+     *
+     * A fix that [is too coarse][LocationFix.isTooCoarse] is no position, and Play services goes on calling location
+     * available while it has only those. So it says No GPS, as the phone having no fix does, and the service neither
+     * judges the trip by it nor reports it. The next good fix clears that.
      *
      * The service calls this as the fix arrives, on the callback's thread, and only then launches its [report]. Were
      * the report to clear it, No GPS said between the two would be undone by a fix older than it.
      */
-    fun fixArrived() {
+    fun fixArrived(fix: LocationFix): Boolean {
+        if (fix.isTooCoarse) {
+            if (gpsAvailable) gpsAvailable(false)
+            return false
+        }
         if (!gpsAvailable) gpsAvailable(true)
+        return true
     }
 
     /**
