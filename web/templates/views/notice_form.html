@@ -12,7 +12,7 @@
     <div class="page-head-main">
       <a class="back" href="/admin/notices">{{template "icon-sm" "arrow_back"}}Rider notices</a>
       <h2 class="h1">{{if .ID}}{{.Header}}{{else if $.Shell.ReadOnly}}Rider notice{{else}}New notice{{end}}</h2>
-      <p class="lede">{{if .Ended}}This notice has ended and is kept as it was.{{if not $.Shell.ReadOnly}} Use again starts a new one from it.{{end}}{{else if and (not .ID) $.Shell.ReadOnly}}What a notice to riders holds. An admin writes it.{{else if not .ID}}Riders see it in their apps from the moment you publish, beside what it covers, until it ends.{{else if .InFeed}}In the feed now. A change goes out with the feed's next fetch, as a change to the same alert.{{else}}Not in the feed now.{{end}}</p>
+      <p class="lede">{{if .Ended}}{{if .EndedHow}}{{.EndedHow}}. Until is when it ended, and the rest is kept as it was.{{else}}This notice has ended and is kept as it was.{{end}}{{if not $.Shell.ReadOnly}} Use again starts a new one from it.{{end}}{{else if and (not .ID) $.Shell.ReadOnly}}What a notice to riders holds. An admin writes it.{{else if not .ID}}Riders see it in their apps from the moment you publish, beside what it covers, until it ends.{{else if .InFeed}}In the feed now. A change goes out with the feed's next fetch, as a change to the same alert.{{else}}Not in the feed now.{{end}}</p>
     </div>
     {{if .ID}}
     <div class="page-actions">

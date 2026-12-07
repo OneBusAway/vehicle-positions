@@ -63,8 +63,10 @@ type noticeFormData struct {
 	// ID is the notice being changed or shown, 0 for a new one.
 	ID int64
 	// Ended is set for a notice that has ended, which is shown and not
-	// changed.
-	Ended bool
+	// changed. EndedHow says how and when an admin ended one by hand, as
+	// the list does, and is empty for one that ran to its end.
+	Ended    bool
+	EndedHow string
 	// InFeed and Why are what the feed does with a notice that has not
 	// ended.
 	InFeed bool
@@ -139,6 +141,21 @@ func noticeFormFromRequest(r *http.Request) noticeFormData {
 	return form
 }
 
+// keepTimes gives d the stored notice's times where the form posts them as
+// its page showed them. An input holds a time to the minute, and a notice
+// starts on the second it was published, or on any second through the API:
+// read back from the input, a change to the header alone would move both
+// times by up to 59 seconds.
+func (f noticeFormData) keepTimes(d *notices.Draft, stored notices.Notice, loc *time.Location) {
+	if f.StartsAt == stored.StartsAt.In(loc).Format(noticeFormTime) {
+		d.StartsAt = stored.StartsAt
+	}
+	if !f.Open && stored.EndsAt != nil && f.EndsAt == stored.EndsAt.In(loc).Format(noticeFormTime) {
+		end := *stored.EndsAt
+		d.EndsAt = &end
+	}
+}
+
 // draft is the form as the draft the rules check. Its error is a
 // *notices.FieldError.
 func (f noticeFormData) draft(loc *time.Location, now time.Time) (notices.Draft, error) {
@@ -198,6 +215,9 @@ func (f noticeFormData) outlook(ix *rider.Index, now time.Time) noticeOutlook {
 		return out
 	}
 	period := noticePeriod(d.StartsAt, d.EndsAt, loc, now)
+	if f.EndedHow != "" {
+		period = f.EndedHow
+	}
 	out.Period = strings.ToUpper(period[:1]) + period[1:]
 	out.Reach = noticeReachWords(notices.CountReach(ix, d, now), len(d.Targets))
 
@@ -449,8 +469,16 @@ func (ui *AdminUI) noticeEditPage(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	ix := ui.notices.Schedule()
-	form := noticeFormFromNotice(*n, pageLocation(ix))
+	loc := pageLocation(ix)
+	form := noticeFormFromNotice(*n, loc)
 	form.Ended = n.Over(now)
+	if n.EndedAt != nil {
+		// It ended when the admin ended it, whatever end it was given: one
+		// with none would read as still open, and one with a later end as
+		// having run to it.
+		form.EndedHow = noticeEndedByHand(*n) + ", " + noticeMoment(*n.EndedAt, loc, now)
+		form.EndsAt, form.Open = n.EndedAt.In(loc).Format(noticeFormTime), false
+	}
 	if p, onBoard := ui.notices.Snapshot(now).Posting(n.ID); onBoard {
 		form.InFeed, form.Why = p.InFeed(), noticeWhy(p, ix)
 	}
@@ -473,7 +501,11 @@ func (ui *AdminUI) noticeSave(w http.ResponseWriter, r *http.Request, id int64) 
 		return
 	}
 	now := time.Now()
-	draft, err := form.draft(pageLocation(ui.notices.Schedule()), now)
+	loc := pageLocation(ui.notices.Schedule())
+	draft, err := form.draft(loc, now)
+	if p, onBoard := ui.notices.Snapshot(now).Posting(id); err == nil && onBoard {
+		form.keepTimes(&draft, p.Notice, loc)
+	}
 	var n *notices.Notice
 	if err == nil {
 		if id == 0 {
