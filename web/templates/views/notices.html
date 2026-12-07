@@ -1,0 +1,53 @@
+{{define "covers"}}{{range .Covers}}<span class="nt-cov">{{template "route-badge" .Badge}}{{with .Text}}<span>{{.}}</span>{{end}}</span>{{end}}{{if .More}}<span class="muted">and {{.More}} more</span>{{end}}{{end}}
+{{define "content"}}
+<div class="page-head">
+  <div class="page-head-main">
+    <h2 class="h1">{{.Headline}}</h2>
+    <p class="lede">What riders are told in their apps, beside the route or stop it is about. The service alerts feed carries exactly what is listed here as in the feed. Times are {{.Timezone}} time.</p>
+  </div>
+</div>
+<section class="card nt-card" aria-labelledby="nt-now">
+  <div class="card-head"><h3 id="nt-now" style="flex:1">Now and the week ahead</h3>{{if .Rows}}<span class="legend" aria-hidden="true"><span><i class="nt-key"></i>Live</span><span><i class="nt-key coming"></i>Coming</span></span>{{end}}</div>
+  {{if .Rows}}
+  <div class="nt-head" aria-hidden="true"><span>Notice</span><span class="nt-days">{{range .Days}}<span>{{if .Today}}<b>Today</b>{{else}}{{.Text}}{{end}}</span>{{end}}<span class="nt-now-label" style="left:{{.NowLeft}}%">{{.NowClock}}</span></span></div>
+  <ul class="nt-list">
+    {{range .Rows}}
+    <li class="nt-row" data-notice="{{.ID}}">
+      <div class="nt-what">
+        <div class="top"><span class="pill{{if .Severe}} pill-warn{{end}}">{{.Effect}}</span><span><b>{{.State}}</b> · {{.When}}</span></div>
+        <div class="hd">{{.Header}}</div>
+        <div class="cov">{{template "covers" .}}</div>
+        {{with .Why}}<div class="why">{{template "icon-sm" "warning"}}<span>{{.}}</span></div>{{end}}
+      </div>
+      <div class="nt-track" aria-hidden="true">{{if .Bar.Show}}<span class="nt-bar{{with .Bar.Class}} {{.}}{{end}}" style="left:{{.Bar.Left}}%;width:{{.Bar.Width}}%"></span>{{end}}<span class="nt-now" style="left:{{$.NowLeft}}%"></span></div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty"><span class="step-icon">{{template "icon-lg" "campaign"}}</span><div class="empty-title">Nothing to tell riders now</div><p>A notice says a route is diverted, a stop has moved or service is cut. Riders see it in their apps from the moment it is published until it ends.</p></div>
+  {{end}}
+</section>
+{{if or .Ended (gt .PageNum 1)}}
+<section class="card" id="ended" aria-labelledby="nt-ended">
+  <div class="card-head"><h3 id="nt-ended" style="flex:1">Ended</h3></div>
+  <div class="table-wrap">
+    <table class="table cards">
+      <thead><tr><th>Notice</th><th>Covered</th><th>Ran</th><th>How it ended</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {{range .Ended}}
+        <tr data-notice="{{.ID}}">
+          <td><span class="strong">{{.Header}}</span><span class="sub">{{.Effect}}</span></td>
+          <td data-label="Covered"><span class="cov">{{template "covers" .}}</span></td>
+          <td data-label="Ran">{{.Ran}}</td>
+          <td class="nowrap" data-label="">{{.How}}{{with .At}}<span class="sub">{{.}}</span>{{end}}</td>
+          <td class="right c-side"><a class="btn btn-sm btn-plain" href="{{.HistoryURL}}">History</a></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-foot">An ended notice is kept as it was.</div>
+  {{template "pagination" .}}
+</section>
+{{end}}
+{{end}}

@@ -22,6 +22,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -112,6 +113,8 @@ type AdminUI struct {
 	importer       store.CSVImporter
 	apiKeys        apiKeyPageStore
 	auditLog       audit.AuditLogLister
+	notices        *notices.Board
+	noticeStore    noticePageStore
 	rider          RiderPageSource
 	rides          store.RideLister
 	rideDays       store.RideDayCounter
@@ -148,6 +151,7 @@ type SiteStore interface {
 	store.CSVImporter
 	apiKeyPageStore
 	audit.AuditLogLister
+	noticePageStore
 	store.RideLister
 	store.RideDayCounter
 	store.TokenChecker
@@ -194,6 +198,8 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		importer:       store,
 		apiKeys:        store,
 		auditLog:       store,
+		notices:        notices.NewBoard(nil, reports.Index),
+		noticeStore:    store,
 		rider:          api.RiderOff{},
 		rides:          store,
 		rideDays:       store,
@@ -266,6 +272,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("POST /admin/api-keys", protect(http.HandlerFunc(ui.apiKeyCreate)))
 	mux.Handle("POST /admin/api-keys/{id}/deactivate", protect(http.HandlerFunc(ui.apiKeyDeactivate)))
 	mux.Handle("GET /admin/audit", protect(http.HandlerFunc(ui.auditPage)))
+	mux.Handle("GET /admin/notices", protect(http.HandlerFunc(ui.noticesPage)))
 	// An address under /admin/ that is no page: signed in, the error page
 	// says so; signed out, the guard sends the visitor to sign in like any
 	// other, which tells them nothing about which pages exist.

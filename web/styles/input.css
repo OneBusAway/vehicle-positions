@@ -476,6 +476,40 @@
   .newkey { align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
   .keybox { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--surface); font: 500 13px/18px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; user-select: all; }
 
+  /* Rider notices: each notice that has not ended is a row, its period a bar on one axis of eight days. */
+  .nt-card { margin-bottom: 16px; overflow: hidden; }
+  .nt-list { margin: 0; padding: 0; list-style: none; }
+  .nt-head, .nt-row { display: grid; grid-template-columns: minmax(280px, 40%) minmax(0, 1fr); }
+  .nt-head { border-top: 1px solid var(--line); font: 400 12px/16px var(--font-sans); color: var(--ink-3); }
+  .nt-head > :first-child { padding: 8px 18px; }
+  .nt-days { position: relative; display: grid; grid-template-columns: repeat(8, 1fr); }
+  .nt-days > span { padding: 8px 0 8px 6px; border-left: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  .nt-days b { font-weight: 500; color: var(--ink); }
+  .nt-days > .nt-now-label { position: absolute; top: 100%; z-index: 1; transform: translate(-50%, -50%); padding: 0 6px; border: 0; border-radius: 8px; background: var(--ink); color: var(--surface); font: 500 11px/18px var(--font-sans); }
+  .nt-row { border-top: 1px solid var(--line); }
+  .nt-what { display: grid; gap: 4px; padding: 12px 18px; min-width: 0; }
+  .nt-what .top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+  .nt-what .top b { font-weight: 500; color: var(--ink-2); }
+  .nt-what .hd { font: 500 14px/20px var(--font-sans); color: var(--ink); overflow-wrap: anywhere; }
+  .cov { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
+  .nt-cov { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .nt-what .why { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; line-height: 18px; color: var(--warn-text); }
+  .nt-what .why .icon { flex: none; margin-top: 1px; }
+  .nt-track { position: relative; min-height: 64px; background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 12.5%); }
+  .nt-bar { position: absolute; top: 50%; min-width: 6px; height: 12px; margin-top: -6px; border-radius: 6px; background: var(--primary); }
+  .nt-bar.coming, .nt-key.coming { background: var(--surface); box-shadow: inset 0 0 0 2px var(--primary); }
+  .nt-bar.held { background: var(--surface); box-shadow: inset 0 0 0 2px var(--line-strong); }
+  .nt-bar.open { border-radius: 6px 0 0 6px; -webkit-mask-image: linear-gradient(to right, #000 70%, transparent); mask-image: linear-gradient(to right, #000 70%, transparent); }
+  .nt-bar.from-before { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .nt-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); }
+  .nt-key { background: var(--primary); }
+  @media (max-width: 767px) {
+    .nt-head { display: none; }
+    .nt-row { grid-template-columns: minmax(0, 1fr); }
+    .nt-what { padding: 12px 14px 4px; }
+    .nt-track { min-height: 36px; margin: 0 14px 6px; }
+  }
+
   /* A run of steps drawn as the Line (the import and the welcome), the import's file box, and a
      password shown once */
   .steps-line { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; }
