@@ -307,6 +307,63 @@ class TripReporterTest {
         server.shutdown()
     }
 
+    // Android's word that the network is gone was written into the status by the service, and since #988 the next
+    // good fix, a second later with the tracking screen open, wrote No problem over it (#989).
+    @Test fun `no network from Android stays through good fixes until a send has a result`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"rate limit exceeded"}"""))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        val (reporter, tracking) = reporterWith(server)
+        reporter.report(trip, fix())
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+
+        reporter.networkLost()
+        assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
+        assertTrue(reporter.fixArrived(fix()))
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
+
+        // A 429 keeps the status as it was, and so this too.
+        reporter.report(trip, fix())
+        assertEquals(2, server.requestCount)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
+
+        reporter.report(trip, fix())
+        assertEquals(3, server.requestCount)
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+        server.shutdown()
+    }
+
+    // A send's problem says more than No Network, and No GPS comes first as it does over a send's problem. Neither
+    // forgets that the network is gone.
+    @Test fun `no network from Android does not replace a send's problem or no gps`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        val (reporter, tracking) = reporterWith(server)
+
+        reporter.report(trip, fix())
+        reporter.networkLost()
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+
+        reporter.report(trip, fix())
+        assertEquals(2, server.requestCount)
+        assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
+
+        assertFalse(reporter.fixArrived(fix().copy(accuracy = 600.0)))
+        reporter.networkLost()
+        assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
+        assertTrue(reporter.fixArrived(fix()))
+        assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
+        server.shutdown()
+    }
+
     @Test fun `invalid bearing dropped and negative speed clamped`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
