@@ -300,6 +300,7 @@ func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, 
 		"Page":      "reports",
 		"Date":      query.Date,
 		"OneDay":    query.Days == 1,
+		"DaysParam": query.values().Get("days"),
 		"SortParam": query.Sort,
 	}
 	noSchedule := func() (map[string]interface{}, int, error) {
@@ -346,7 +347,6 @@ func reportDriversView(ctx context.Context, reports *reporting.ServiceReporter, 
 
 	query.Date = rep.Date
 	data["Date"] = rep.Date
-	data["DaysParam"] = query.values().Get("days")
 	earlier := query
 	earlier.Date = day.AddDate(0, 0, -query.Days).Format(reporting.ReportDateLayout)
 	data["PrevURL"] = earlier.URL()

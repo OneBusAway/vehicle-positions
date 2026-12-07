@@ -283,9 +283,41 @@ func TestReportDriversView_ADateThatCannotBeRead(t *testing.T) {
 	assert.Contains(t, html, `<div class="banner banner-error" role="alert" id="date-error">`)
 	assert.Contains(t, html, "Date must be YYYY-MM-DD.")
 	assert.Contains(t, html, `value="13-11-2026"`, "the date typed is still in the box")
+	assert.Contains(t, html, `<input type="hidden" name="days" value="28">`, "and Show with it put right keeps the four weeks")
 	assert.Contains(t, html, `aria-invalid="true"`)
 	assert.Contains(t, html, `<a href="/admin/reports?days=28">Routes</a>`, "the way back to the routes does not carry the bad date")
 	assert.NotContains(t, html, "<table")
+}
+
+// A bad date with a day or a sort asked for keeps those too.
+func TestReportDriversView_ABadDateKeepsTheDayAndTheSort(t *testing.T) {
+	data, status := driversView(t, nil, "date=13-11-2026&range=day&sort=on_time")
+	require.Equal(t, http.StatusBadRequest, status)
+	html := renderDriversContent(t, data)
+	assert.Contains(t, html, `<input type="hidden" name="range" value="day">`)
+	assert.NotContains(t, html, `name="days"`)
+	assert.Contains(t, html, `<input type="hidden" name="sort" value="on_time">`)
+}
+
+// TestReportDriversView_NoStopJudgedOnAPhone: a driver whose stops all went
+// without a report has no on-time share, and the No report column is hidden
+// on a phone, so the card says it under "no stop judged". A driver with no
+// stop at all, on trips from the GTFS frequencies, has nothing to add.
+func TestReportDriversView_NoStopJudgedOnAPhone(t *testing.T) {
+	all := 100.0
+	data, _ := driversView(t, nil, "days=28")
+	data["Drivers"] = []driverRow{
+		newDriverRow(reporting.DriverPeriod{DriverName: "Silent", TripsRun: 2, StopsUnknown: 6, UnknownPercent: &all}),
+		newDriverRow(reporting.DriverPeriod{DriverName: "Looper", TripsRun: 3}),
+	}
+	html := renderDriversContent(t, data)
+
+	silent := driverTableRow(t, html, "Silent")
+	assert.Contains(t, silent, `no stop judged</span><span class="only-phone" style="display:block;margin-top:2px">100.0% no report</span>`)
+	assert.Contains(t, silent, `<td class="num right muted hide-phone">100.0%</td>`, "the column a wide screen has")
+	looper := driverTableRow(t, html, "Looper")
+	assert.Contains(t, looper, "no stop judged")
+	assert.NotContains(t, looper, "only-phone")
 }
 
 func TestReportDriversView_NoSchedule(t *testing.T) {
