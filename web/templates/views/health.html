@@ -56,12 +56,12 @@
     <div class="table-wrap">
       <table id="health-hours-table" class="table table-dense">
         <thead>
-          <tr><td></td><td></td><th colspan="5" scope="colgroup">Reports</th><th colspan="4" scope="colgroup">Feed fetches</th></tr>
-          <tr><th>Hour</th><th class="right">Vehicles</th><th class="right">Accepted</th><th class="right">Invalid</th><th class="right">Auth</th><th class="right">Rate limited</th><th class="right">Server error</th><th class="right">Served</th><th class="right">Refused</th><th class="right">Bad request</th><th class="right">Server error</th></tr>
+          <tr><td></td><td></td><th colspan="6" scope="colgroup">Reports</th><th colspan="4" scope="colgroup">Feed fetches</th></tr>
+          <tr><th>Hour</th><th class="right">Vehicles</th><th class="right">Accepted</th><th class="right">Ignored</th><th class="right">Invalid</th><th class="right">Auth</th><th class="right">Rate limited</th><th class="right">Server error</th><th class="right">Served</th><th class="right">Refused</th><th class="right">Bad request</th><th class="right">Server error</th></tr>
         </thead>
         <tbody>
           {{range .Rows}}
-          <tr><td class="num">{{.Hour}}</td><td class="num right">{{.Vehicles}}</td><td class="num right">{{.Reports.Accepted}}</td><td class="num right {{if .Reports.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Invalid}}</td><td class="num right {{if .Reports.Unauthorized}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Unauthorized}}</td><td class="num right {{if .Reports.RateLimited}}tone-warn strong{{else}}muted{{end}}">{{.Reports.RateLimited}}</td><td class="num right {{if .Reports.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Reports.ServerError}}</td><td class="num right">{{.Feed.Served}}</td><td class="num right {{if .Feed.Refused}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Refused}}</td><td class="num right {{if .Feed.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Invalid}}</td><td class="num right {{if .Feed.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Feed.ServerError}}</td></tr>
+          <tr><td class="num">{{.Hour}}</td><td class="num right">{{.Vehicles}}</td><td class="num right">{{.Reports.Accepted}}</td><td class="num right{{if not .Reports.Ignored}} muted{{end}}">{{.Reports.Ignored}}</td><td class="num right {{if .Reports.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Invalid}}</td><td class="num right {{if .Reports.Unauthorized}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Unauthorized}}</td><td class="num right {{if .Reports.RateLimited}}tone-warn strong{{else}}muted{{end}}">{{.Reports.RateLimited}}</td><td class="num right {{if .Reports.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Reports.ServerError}}</td><td class="num right">{{.Feed.Served}}</td><td class="num right {{if .Feed.Refused}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Refused}}</td><td class="num right {{if .Feed.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Invalid}}</td><td class="num right {{if .Feed.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Feed.ServerError}}</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -78,6 +78,7 @@
       <thead><tr><th>Outcome</th><th class="right">Last hour</th>{{if not .Hours.Error}}<th class="right">Last {{.Hours.Period}}</th>{{end}}<th class="right hide-phone">Since the server started</th></tr></thead>
       <tbody>
         <tr><td>Reports accepted</td><td class="num right">{{.LastHour.Reports.Accepted}}</td>{{if not .Hours.Error}}<td class="num right">{{.Hours.Total.Reports.Accepted}}</td>{{end}}<td class="num right muted hide-phone">{{.Total.Reports.Accepted}}</td></tr>
+        <tr><td>Ignored, fix coarser than 100 m (200)</td><td class="num right">{{.LastHour.Reports.Ignored}}</td>{{if not .Hours.Error}}<td class="num right">{{.Hours.Total.Reports.Ignored}}</td>{{end}}<td class="num right muted hide-phone">{{.Total.Reports.Ignored}}</td></tr>
         <tr><td>Rejected as invalid (400, 409, 415)</td><td class="num right">{{.LastHour.Reports.Invalid}}</td>{{if not .Hours.Error}}<td class="num right">{{.Hours.Total.Reports.Invalid}}</td>{{end}}<td class="num right muted hide-phone">{{.Total.Reports.Invalid}}</td></tr>
         <tr><td>Rejected, signed out or not allowed (401, 403)</td><td class="num right">{{.LastHour.Reports.Unauthorized}}</td>{{if not .Hours.Error}}<td class="num right">{{.Hours.Total.Reports.Unauthorized}}</td>{{end}}<td class="num right muted hide-phone">{{.Total.Reports.Unauthorized}}</td></tr>
         <tr><td>Rejected, rate limited (429)</td><td class="num right">{{.LastHour.Reports.RateLimited}}</td>{{if not .Hours.Error}}<td class="num right">{{.Hours.Total.Reports.RateLimited}}</td>{{end}}<td class="num right muted hide-phone">{{.Total.Reports.RateLimited}}</td></tr>
@@ -95,12 +96,12 @@
     <div class="table-wrap">
       <table id="health-minutes" class="table table-dense">
         <thead>
-          <tr><td></td><th colspan="5" scope="colgroup">Reports</th><th colspan="4" scope="colgroup">Feed fetches</th></tr>
-          <tr><th>Minute</th><th class="right">Accepted</th><th class="right">Invalid</th><th class="right">Auth</th><th class="right">Rate limited</th><th class="right">Server error</th><th class="right">Served</th><th class="right">Refused</th><th class="right">Bad request</th><th class="right">Server error</th></tr>
+          <tr><td></td><th colspan="6" scope="colgroup">Reports</th><th colspan="4" scope="colgroup">Feed fetches</th></tr>
+          <tr><th>Minute</th><th class="right">Accepted</th><th class="right">Ignored</th><th class="right">Invalid</th><th class="right">Auth</th><th class="right">Rate limited</th><th class="right">Server error</th><th class="right">Served</th><th class="right">Refused</th><th class="right">Bad request</th><th class="right">Server error</th></tr>
         </thead>
         <tbody>
           {{range .Minutes}}
-          <tr><td class="num">{{.Minute}}</td><td class="num right">{{.Reports.Accepted}}</td><td class="num right {{if .Reports.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Invalid}}</td><td class="num right {{if .Reports.Unauthorized}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Unauthorized}}</td><td class="num right {{if .Reports.RateLimited}}tone-warn strong{{else}}muted{{end}}">{{.Reports.RateLimited}}</td><td class="num right {{if .Reports.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Reports.ServerError}}</td><td class="num right">{{.Feed.Served}}</td><td class="num right {{if .Feed.Refused}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Refused}}</td><td class="num right {{if .Feed.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Invalid}}</td><td class="num right {{if .Feed.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Feed.ServerError}}</td></tr>
+          <tr><td class="num">{{.Minute}}</td><td class="num right">{{.Reports.Accepted}}</td><td class="num right{{if not .Reports.Ignored}} muted{{end}}">{{.Reports.Ignored}}</td><td class="num right {{if .Reports.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Invalid}}</td><td class="num right {{if .Reports.Unauthorized}}tone-warn strong{{else}}muted{{end}}">{{.Reports.Unauthorized}}</td><td class="num right {{if .Reports.RateLimited}}tone-warn strong{{else}}muted{{end}}">{{.Reports.RateLimited}}</td><td class="num right {{if .Reports.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Reports.ServerError}}</td><td class="num right">{{.Feed.Served}}</td><td class="num right {{if .Feed.Refused}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Refused}}</td><td class="num right {{if .Feed.Invalid}}tone-warn strong{{else}}muted{{end}}">{{.Feed.Invalid}}</td><td class="num right {{if .Feed.ServerError}}tone-warn strong{{else}}muted{{end}}">{{.Feed.ServerError}}</td></tr>
           {{end}}
         </tbody>
       </table>

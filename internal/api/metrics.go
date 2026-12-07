@@ -158,6 +158,7 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 		reports := func(p feedhealth.HealthPeriod) []metricSample {
 			return []metricSample{
 				{metricLabel("outcome", "accepted"), p.Reports.Accepted},
+				{metricLabel("outcome", "ignored"), p.Reports.Ignored},
 				{metricLabel("outcome", "invalid"), p.Reports.Invalid},
 				{metricLabel("outcome", "unauthorized"), p.Reports.Unauthorized},
 				{metricLabel("outcome", "rate_limited"), p.Reports.RateLimited},

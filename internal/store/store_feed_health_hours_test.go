@@ -42,7 +42,7 @@ func TestStore_FeedHealthHours(t *testing.T) {
 	busy := func(h int) feedhealth.HealthHour {
 		return feedhealth.HealthHour{
 			Hour:     at(h),
-			Reports:  feedhealth.ReportOutcomes{Accepted: 3600, Invalid: 2, Unauthorized: 3, RateLimited: 4, ServerError: 5},
+			Reports:  feedhealth.ReportOutcomes{Accepted: 3600, Ignored: 9, Invalid: 2, Unauthorized: 3, RateLimited: 4, ServerError: 5},
 			Feed:     feedhealth.FeedOutcomes{Served: 1800, Refused: 6, Invalid: 7, ServerError: 8},
 			Vehicles: 12,
 		}

@@ -305,7 +305,9 @@ paths:
         counted in none of them. The driver must be assigned to `vehicle_id`,
         or have been running a trip on it when the fix was taken, give or take
         5 minutes. A fix that neither allows is skipped and counted in none of
-        them, and a batch of such fixes alone is refused with `403`. Uploads are rate-limited per
+        them, and a batch of such fixes alone is refused with `403`. That check
+        is made on the fixes left to store: a batch with none left, every fix
+        invalid or ignored, is answered `201` without it. Uploads are rate-limited per
         driver (a burst of 3, then one per 5 seconds). Request bodies are capped
         at 1 MiB.
       requestBody:
@@ -1978,7 +1980,9 @@ paths:
         through a restart; `LOCATION_RETENTION_PERIOD` deletes the hours older
         than it. Requires the `admin` or `viewer` role.
 
-        A report is `accepted` (2xx), `invalid` (400, 409 for a report that
+        A report is `accepted` (2xx), `ignored` (the `200` of a live report
+        whose fix was coarser than 100 metres, which is not an accepted one and
+        does not count its vehicle), `invalid` (400, 409 for a report that
         does not match the driver's running trip, 415 and any other 4xx),
         `unauthorized` (401 or 403), `rate_limited` (429) or a `server_error`
         (5xx). A feed fetch is `served` (2xx), `refused` (401: a missing,
@@ -4607,12 +4611,20 @@ components:
 
     ReportOutcomes:
       type: object
-      required: [accepted, invalid, unauthorized, rate_limited, server_error]
+      required: [accepted, ignored, invalid, unauthorized, rate_limited, server_error]
       properties:
         accepted:
           type: integer
           format: int64
           minimum: 0
+          description: 2xx, but for an ignored live report.
+        ignored:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Live reports answered `200` and dropped, their fix coarser than
+            100 metres. Neither accepted nor rejected.
         invalid:
           type: integer
           format: int64

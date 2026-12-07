@@ -66,6 +66,7 @@ func CountsOf(row HealthHour) HealthCounts {
 	r, f := &c[HealthReports], &c[HealthFeed]
 	r[outcomeOK], r[outcomeInvalid], r[outcomeDenied] = row.Reports.Accepted, row.Reports.Invalid, row.Reports.Unauthorized
 	r[outcomeRateLimited], r[outcomeServerError] = row.Reports.RateLimited, row.Reports.ServerError
+	r[outcomeIgnored] = row.Reports.Ignored
 	f[outcomeOK], f[outcomeDenied], f[outcomeInvalid], f[outcomeServerError] = row.Feed.Served, row.Feed.Refused, row.Feed.Invalid, row.Feed.ServerError
 	return c
 }

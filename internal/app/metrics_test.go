@@ -322,11 +322,13 @@ func TestMetrics_Output(t *testing.T) {
 
 	wantSamples := map[string]string{
 		`vehicle_positions_reports_total{outcome="accepted"}`:              "13",
+		`vehicle_positions_reports_total{outcome="ignored"}`:               "0",
 		`vehicle_positions_reports_total{outcome="invalid"}`:               "1",
 		`vehicle_positions_reports_total{outcome="unauthorized"}`:          "2",
 		`vehicle_positions_reports_total{outcome="rate_limited"}`:          "3",
 		`vehicle_positions_reports_total{outcome="server_error"}`:          "4",
 		`vehicle_positions_reports_last_hour{outcome="accepted"}`:          "2",
+		`vehicle_positions_reports_last_hour{outcome="ignored"}`:           "0",
 		`vehicle_positions_reports_last_hour{outcome="invalid"}`:           "0",
 		`vehicle_positions_reports_last_hour{outcome="unauthorized"}`:      "0",
 		`vehicle_positions_reports_last_hour{outcome="rate_limited"}`:      "0",
@@ -454,13 +456,14 @@ func TestMetrics_AgreeWithTheHealthPage(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	page := w.Body.String()
 	summary := admintest.HealthTableRows(t, page, "health-summary")
-	require.Len(t, summary, 9)
+	require.Len(t, summary, 10)
 
 	m := scrape(t, h)
 
 	series := func(family string) []string {
 		return []string{
 			m.value(t, `vehicle_positions_reports_`+family+`{outcome="accepted"}`),
+			m.value(t, `vehicle_positions_reports_`+family+`{outcome="ignored"}`),
 			m.value(t, `vehicle_positions_reports_`+family+`{outcome="invalid"}`),
 			m.value(t, `vehicle_positions_reports_`+family+`{outcome="unauthorized"}`),
 			m.value(t, `vehicle_positions_reports_`+family+`{outcome="rate_limited"}`),
@@ -475,7 +478,7 @@ func TestMetrics_AgreeWithTheHealthPage(t *testing.T) {
 	require.NotEqual(t, lastHour, total, "the fixture must tell the hour from the total")
 	assert.Equal(t, lastHour, series("last_hour"))
 	assert.Equal(t, total, series("total"))
-	assert.Equal(t, []string{"15", "1", "2", "3", "4", "9", "5", "6", "7"}, total)
+	assert.Equal(t, []string{"15", "0", "1", "2", "3", "4", "9", "5", "6", "7"}, total)
 
 	vehicles := m.value(t, "vehicle_positions_vehicles_reporting")
 	assert.Equal(t, "1", vehicles)
