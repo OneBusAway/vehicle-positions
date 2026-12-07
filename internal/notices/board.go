@@ -88,6 +88,9 @@ func NewBoard(open []Notice, schedule func() *rider.Index) *Board {
 	return b
 }
 
+// Schedule returns the schedule the board reads its notices against.
+func (b *Board) Schedule() *rider.Index { return b.schedule() }
+
 // Write runs save, which stores one change to a notice, and puts the notice
 // it returns on the board. One that save ended leaves the board with the next
 // snapshot, as one whose end has passed does. Nothing changes when save fails.

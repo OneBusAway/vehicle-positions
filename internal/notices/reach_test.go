@@ -1,0 +1,105 @@
+package notices
+
+import (
+	"testing"
+	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The fixture schedule, on its own clock: route R1 runs T1 at 08:00 and T4
+// at 10:00 on weekdays and T2 at 09:00 on Saturdays; route R2 runs T3 on
+// weekdays at 25:00, which is 01:00 the next morning. T4 skips stop ST2.
+func TestCountReach(t *testing.T) {
+	ix := ridertest.PlainFixtureIndex(t)
+	loc := ix.Timezone()
+	at := func(day, hour, minute int) time.Time { return time.Date(2026, 12, day, hour, minute, 0, 0, loc) }
+	until := func(day, hour, minute int) *time.Time { end := at(day, hour, minute); return &end }
+	monday := at(7, 6, 0)
+
+	cases := []struct {
+		name    string
+		now     time.Time
+		start   time.Time
+		end     *time.Time
+		targets []Target
+		want    Reach
+	}{
+		{"a route for a morning", monday, monday, until(7, 12, 0), []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, Trips: 2, From: monday, Until: at(7, 12, 0)}},
+		{"with no end, a day is counted", monday, monday, nil, []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, Trips: 2, From: monday, Until: at(8, 6, 0), Open: true}},
+		{"a week less a day: five weekdays and a Saturday", monday, monday, until(13, 23, 0), []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, Trips: 11, From: monday, Until: at(13, 23, 0)}},
+		{"a longer notice is counted for seven days", monday, monday, until(30, 0, 0), []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, Trips: 11, From: monday, Until: at(14, 6, 0), Capped: true}},
+		{"it counts from now when the notice has started", monday, at(1, 0, 0), until(7, 9, 0), []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, Trips: 1, From: monday, Until: at(7, 9, 0)}},
+		{"it counts from the start when that is to come", monday, at(9, 9, 0), until(9, 11, 0), []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, Trips: 1, From: at(9, 9, 0), Until: at(9, 11, 0)}},
+		{"a trip on its way when the window opens passes a covered route", monday, at(7, 8, 5), until(7, 8, 7), []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, Trips: 1, From: at(7, 8, 5), Until: at(7, 8, 7)}},
+		{"but not a stop it has left", monday, at(7, 8, 1), until(7, 8, 4), []Target{{StopID: "ST1"}},
+			Reach{Routes: 1, Stops: 1, Trips: 0, From: at(7, 8, 1), Until: at(7, 8, 4)}},
+		{"a stop, by the trips that call there", monday, monday, until(7, 12, 0), []Target{{StopID: "ST2"}},
+			Reach{Routes: 1, Stops: 1, Trips: 1, From: monday, Until: at(7, 12, 0)}},
+		{"a stop for one route, after midnight on the day before's service", at(8, 0, 30), at(8, 0, 30), until(8, 2, 0), []Target{{RouteID: "R2", StopID: "LP2"}},
+			Reach{Routes: 1, Stops: 1, Trips: 1, From: at(8, 0, 30), Until: at(8, 2, 0)}},
+		{"a stop for a route that does not call there", monday, monday, until(7, 12, 0), []Target{{RouteID: "R1", StopID: "LP2"}},
+			Reach{From: monday, Until: at(7, 12, 0)}},
+		{"a route and a stop the schedule lacks", monday, monday, until(7, 12, 0), []Target{{RouteID: "R9"}, {StopID: "GONE"}},
+			Reach{From: monday, Until: at(7, 12, 0)}},
+		{"the whole network", monday, monday, until(7, 12, 0), []Target{{}},
+			Reach{Routes: 2, Stops: 6, Trips: 2, From: monday, Until: at(7, 12, 0)}},
+		{"a route and one of its stops are not counted twice", monday, monday, until(7, 12, 0), []Target{{RouteID: "R1"}, {StopID: "ST2"}, {RouteID: "R1", StopID: "ST3"}},
+			Reach{Routes: 1, Stops: 3, Trips: 2, From: monday, Until: at(7, 12, 0)}},
+		{"an end that has passed reaches no trip", monday, at(1, 0, 0), until(2, 0, 0), []Target{{RouteID: "R1"}},
+			Reach{Routes: 1, Stops: 3, From: monday, Until: at(2, 0, 0)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CountReach(ix, Draft{StartsAt: tc.start, EndsAt: tc.end, Targets: tc.targets}, tc.now)
+			assert.True(t, tc.want.From.Equal(got.From), "from %s", got.From)
+			assert.True(t, tc.want.Until.Equal(got.Until), "until %s", got.Until)
+			got.From, got.Until, tc.want.From, tc.want.Until = time.Time{}, time.Time{}, time.Time{}, time.Time{}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestCountReach_FollowsTheCalendar: on the fixture's holiday Monday the
+// weekday trips do not run and the Saturday one does.
+func TestCountReach_FollowsTheCalendar(t *testing.T) {
+	ix := ridertest.PlainFixtureIndex(t)
+	loc := ix.Timezone()
+	from, end := time.Date(2026, 9, 7, 6, 0, 0, 0, loc), time.Date(2026, 9, 7, 12, 0, 0, 0, loc)
+	got := CountReach(ix, Draft{StartsAt: from, EndsAt: &end, Targets: []Target{{RouteID: "R1"}}}, from)
+	assert.Equal(t, 1, got.Trips)
+}
+
+// TestCountReach_LeavesOutTripsRunByHeadway: the schedule does not say how
+// many times such a trip runs, so it is not counted and the reach says so.
+func TestCountReach_LeavesOutTripsRunByHeadway(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(_ string, body []byte) []byte { return body },
+		ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs\nT4,10:00:00,12:00:00,600\n"})
+	loc := ix.Timezone()
+	from, end := time.Date(2026, 12, 7, 6, 0, 0, 0, loc), time.Date(2026, 12, 7, 12, 0, 0, 0, loc)
+
+	got := CountReach(ix, Draft{StartsAt: from, EndsAt: &end, Targets: []Target{{RouteID: "R1"}}}, from)
+	assert.Equal(t, 1, got.Trips)
+	assert.True(t, got.Headway)
+
+	early := time.Date(2026, 12, 7, 9, 0, 0, 0, loc)
+	got = CountReach(ix, Draft{StartsAt: from, EndsAt: &early, Targets: []Target{{RouteID: "R1"}}}, from)
+	assert.Equal(t, 1, got.Trips)
+	assert.False(t, got.Headway, "no headway trip passes before 09:00")
+}
+
+func TestCountReach_WithNoScheduleLoaded(t *testing.T) {
+	now := time.Date(2026, 12, 7, 6, 0, 0, 0, time.UTC)
+	got := CountReach(nil, Draft{StartsAt: now, Targets: []Target{{RouteID: "R1"}}}, now)
+	require.True(t, got.Open)
+	assert.Equal(t, Reach{From: now, Until: now.Add(24 * time.Hour), Open: true}, got)
+}

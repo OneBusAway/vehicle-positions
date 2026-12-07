@@ -167,7 +167,7 @@ func TestViewer_EveryRoute(t *testing.T) {
 
 var (
 	postForm   = regexp.MustCompile(`<form\b[^>]*\bmethod="post"[^>]*>`)
-	writeLinks = regexp.MustCompile(`href="(/admin/(?:vehicles|users)/new|/admin/import/(?:vehicles|drivers))"`)
+	writeLinks = regexp.MustCompile(`href="(/admin/(?:vehicles|users|notices)/new(?:\?[^"]*)?|/admin/import/(?:vehicles|drivers))"`)
 )
 
 // writeControls lists what a page offers to change something: each form it
@@ -208,6 +208,7 @@ func TestViewer_PagesHaveNoWriteControls(t *testing.T) {
 		"/admin/vehicles", "/admin/vehicles?include_inactive=1", "/admin/vehicles/new", "/admin/vehicles/1/edit",
 		"/admin/users", "/admin/users/new", "/admin/users/1/edit", "/admin/import/vehicles", "/admin/import/drivers",
 		"/admin/trips", "/admin/trips/1", "/admin/api-keys",
+		"/admin/notices", "/admin/notices/new", "/admin/notices/1/edit",
 	}
 	for _, p := range withControls {
 		require.Contains(t, paths, p)

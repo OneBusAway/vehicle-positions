@@ -476,6 +476,95 @@
   .newkey { align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
   .keybox { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--surface); font: 500 13px/18px ui-monospace, Menlo, Consolas, monospace; word-break: break-all; user-select: all; }
 
+  /* Rider notices: each notice that has not ended is a row, its period a bar on one axis of eight days. */
+  .nt-card { margin-bottom: 16px; overflow: hidden; }
+  .nt-list { margin: 0; padding: 0; list-style: none; }
+  .nt-head, .nt-row { display: grid; grid-template-columns: minmax(280px, 40%) minmax(0, 1fr); }
+  .nt-head { border-top: 1px solid var(--line); font: 400 12px/16px var(--font-sans); color: var(--ink-3); }
+  .nt-head > :first-child { padding: 8px 18px; }
+  .nt-days { position: relative; display: grid; grid-template-columns: repeat(8, 1fr); }
+  .nt-days > span { padding: 8px 0 8px 6px; border-left: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  .nt-days b { font-weight: 500; color: var(--ink); }
+  .nt-days > .nt-now-label { position: absolute; top: 100%; z-index: 1; transform: translate(-50%, -50%); padding: 0 6px; border: 0; border-radius: 8px; background: var(--ink); color: var(--surface); font: 500 11px/18px var(--font-sans); }
+  .nt-row { border-top: 1px solid var(--line); color: inherit; }
+  .nt-row:hover { background: var(--surface-2); text-decoration: none; }
+  .nt-list > li:first-child .nt-row { border-top: 0; }
+  .nt-what { display: grid; gap: 4px; padding: 12px 18px; min-width: 0; }
+  .nt-what .top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+  .nt-what .top b { font-weight: 500; color: var(--ink-2); }
+  .nt-what .hd { font: 500 14px/20px var(--font-sans); color: var(--ink); overflow-wrap: anywhere; }
+  .cov { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; line-height: 18px; color: var(--ink-2); }
+  .nt-cov { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .nt-what .why { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; line-height: 18px; color: var(--warn-text); }
+  .nt-what .why .icon { flex: none; margin-top: 1px; }
+  .nt-track { position: relative; min-height: 64px; background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 12.5%); }
+  .nt-bar { position: absolute; top: 50%; min-width: 6px; height: 12px; margin-top: -6px; border-radius: 6px; background: var(--primary); }
+  .nt-bar.coming, .nt-key.coming { background: var(--surface); box-shadow: inset 0 0 0 2px var(--primary); }
+  .nt-bar.held { background: var(--surface); box-shadow: inset 0 0 0 2px var(--line-strong); }
+  .nt-bar.open { border-radius: 6px 0 0 6px; -webkit-mask-image: linear-gradient(to right, #000 70%, transparent); mask-image: linear-gradient(to right, #000 70%, transparent); }
+  .nt-bar.from-before { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .nt-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); }
+  .nt-key { background: var(--primary); }
+  .nt-link { color: var(--ink); font-weight: 500; }
+  /* The notice form. Its choices are plain radios and checkboxes drawn as the site's chips, so it posts without a script. */
+  .nt-page { max-width: 1120px; }
+  .nt-page > .banner { max-width: 640px; }
+  /* The fields, then the map beside them, then the buttons under the fields. On a phone they follow one another in that order. */
+  .nt-cols { display: grid; grid-template-columns: minmax(0, 640px) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+  .nt-cols > * { grid-column: 1; }
+  .nt-side { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 72px; display: grid; gap: 16px; }
+  .nt-mapcard { overflow: hidden; }
+  .nt-map { position: relative; height: min(48vh, 420px); min-height: 260px; }
+  .nt-map .map-ctl { bottom: 16px; }
+  .nt-pick { display: grid; gap: 8px; }
+  /* The notice as an app shows it: its kind, its header, when, its words. An empty line holds its place, so the card does not jump as the admin types. */
+  .nt-alert { display: grid; gap: 6px; padding: 4px 18px 16px; min-width: 0; overflow-wrap: anywhere; }
+  .nt-alert .hd { font: 500 16px/22px var(--font-sans); }
+  .nt-alert .when, .nt-alert .lk { font-size: 13px; line-height: 18px; color: var(--ink-3); }
+  .nt-alert .tx { font-size: 14px; line-height: 20px; color: var(--ink-2); white-space: pre-line; }
+  .nt-alert .lk { display: flex; gap: 6px; align-items: flex-start; color: var(--primary); }
+  .nt-alert .hd:empty::before, .nt-alert .tx:empty::before { content: attr(data-empty); color: var(--ink-3); font-weight: 400; }
+  .nt-alert .pill:empty, .nt-alert .when:empty { display: none; }
+  .nt-reach { display: grid; gap: 8px; padding: 0 18px 16px; font-size: 14px; line-height: 20px; }
+  .nt-reach p { margin: 0; min-height: 20px; }
+  .nt-hints { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 18px; color: var(--warn-text); }
+  .nt-hints:empty { display: none; }
+  .nt-chosen { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .nt-chosen li { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 2px 4px 2px 14px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+  .nt-chosen .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nt-chosen .select { width: auto; }
+  @media (max-width: 1199px) {
+    .nt-cols { grid-template-columns: minmax(0, 640px); }
+    .nt-side { grid-column: 1; grid-row: auto; position: static; }
+  }
+  .nt-page .page-head { display: block; }
+  .nt-page .page-actions { margin-top: 12px; flex-wrap: wrap; }
+  .nt-page fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .nt-page legend { padding: 0; margin-bottom: 6px; }
+  .nt-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .nt-chips .chip { position: relative; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .nt-chips .chip input, .nt-covers .seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .nt-chips .chip:has(input:checked) { background: var(--selected); color: var(--on-selected); box-shadow: none; }
+  .nt-chips .chip:has(input:focus-visible), .nt-covers .seg > :has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .nt-chips .chip:has(input:disabled) { cursor: default; }
+  .nt-covers .seg > * { position: relative; }
+  .nt-covers .seg > :has(input:checked) { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
+  .nt-targets { display: grid; gap: 10px; }
+  .nt-covers:has(input[value="network"]:checked) .nt-targets { display: none; }
+  .select.nt-stops { height: auto; padding: 6px; border-radius: 12px; }
+  .nt-stops option, .nt-stops optgroup { padding: 4px 8px; }
+  .nt-gone { display: grid; gap: 6px; font-size: 14px; color: var(--warn-text); }
+  .nt-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .nt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .input.nt-area { height: auto; min-height: 132px; padding: 10px 14px; resize: vertical; }
+  @media (max-width: 767px) {
+    .nt-head { display: none; }
+    .nt-row { grid-template-columns: minmax(0, 1fr); }
+    .nt-what { padding: 12px 14px 4px; }
+    .nt-track { min-height: 36px; margin: 0 14px 6px; }
+    .nt-two { grid-template-columns: 1fr; }
+  }
+
   /* A run of steps drawn as the Line (the import and the welcome), the import's file box, and a
      password shown once */
   .steps-line { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; }

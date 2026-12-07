@@ -253,6 +253,9 @@ func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Veh
 		if appConfig != nil {
 			ui.SetMapFile(admin.NewMapFile(appConfig.MapPMTilesURL))
 		}
+		if board != nil {
+			ui.SetNotices(board)
+		}
 		mux.Handle("GET /static/", ui.Static())
 		admin.RegisterAdminUI(mux, ui)
 	}

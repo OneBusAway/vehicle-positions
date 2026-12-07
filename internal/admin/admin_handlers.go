@@ -50,6 +50,8 @@ func loadTemplates(static *staticAssets) (*embeddedTemplates, error) {
 		"vehicles.html",
 		"vehicle_form.html",
 		"user_form.html",
+		"notices.html",
+		"notice_form.html",
 	}
 
 	admin := make(map[string]*template.Template, len(adminViews))
