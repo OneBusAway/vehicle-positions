@@ -201,13 +201,15 @@ type noticeOutlook struct {
 // the schedule.
 const noticeLongRun = 31 * 24 * time.Hour
 
-// outlook is the form's outlook as of now. A form with no end yet is read as
-// open, so the reach is there while the rest is still being written; one
-// whose times cannot be read has none.
+// outlook is the form's outlook as of now. A form with no end yet is counted
+// as open, so the reach is there while the rest is still being written, but
+// its period says the end is missing, as publishing it would; one whose
+// times cannot be read has none.
 func (f noticeFormData) outlook(ix *rider.Index, now time.Time) noticeOutlook {
 	out := noticeOutlook{Hints: make([]string, 0)}
 	loc := pageLocation(ix)
-	if f.EndsAt == "" {
+	noEnd := f.EndsAt == "" && !f.Open
+	if noEnd {
 		f.Open = true
 	}
 	d, err := f.draft(loc, now)
@@ -215,8 +217,11 @@ func (f noticeFormData) outlook(ix *rider.Index, now time.Time) noticeOutlook {
 		return out
 	}
 	period := noticePeriod(d.StartsAt, d.EndsAt, loc, now)
-	if f.EndedHow != "" {
+	switch {
+	case f.EndedHow != "":
 		period = f.EndedHow
+	case noEnd:
+		period = "from " + noticeMoment(d.StartsAt, loc, now) + ". No end yet: set Until, or tick Until further notice"
 	}
 	out.Period = strings.ToUpper(period[:1]) + period[1:]
 	out.Reach = noticeReachWords(notices.CountReach(ix, d, now), len(d.Targets))
