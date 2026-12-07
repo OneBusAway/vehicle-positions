@@ -14,6 +14,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -26,6 +31,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.time.ZoneId
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Exercises [DataStoreTripStateStore] against a real file-backed DataStore, including trips
@@ -460,5 +466,52 @@ class TripStateStoreTest {
 
         val corrupt = DataStoreTripStateStore(FailingDataStore(CorruptionException("bad pb")), nairobi)
         assertTrue(runCatching { corrupt.activeTrip.first() }.exceptionOrNull() is CorruptionException)
+    }
+
+    @Test fun `after a read failure activeTrip emits null and recovers once storage can be read`() = runTest {
+        val disk = FlakyDataStore(failures = 1)
+        val store = DataStoreTripStateStore(disk, nairobi)
+        store.saveActiveTrip(trip7)
+        val seen = mutableListOf<ActiveTrip?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.activeTrip.toList(seen) }
+
+        assertEquals(listOf<ActiveTrip?>(null), seen)
+        advanceTimeBy(PREFS_RETRY_INITIAL_DELAY)
+        runCurrent()
+        assertEquals(listOf(null, trip7), seen)
+
+        val trip8 = ActiveTrip(8L, "trip-0900", "bus-2", "5", "20260804", 200L)
+        store.saveActiveTrip(trip8)
+        runCurrent()
+        assertEquals(listOf(null, trip7, trip8), seen)
+    }
+
+    @Test fun `repeated read failures cap backoff and keep retrying without giving up`() = runTest {
+        val disk = FlakyDataStore(failures = 6)
+        val store = DataStoreTripStateStore(disk, nairobi)
+        store.saveActiveTrip(trip7)
+        val seen = mutableListOf<ActiveTrip?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.activeTrip.toList(seen) }
+
+        assertEquals(listOf<ActiveTrip?>(null), seen)
+        // Backoffs across 6 failures: 1s + 2s + 4s + 8s + 16s + 16s = 47s (capped at PREFS_RETRY_MAX_DELAY).
+        advanceTimeBy(46.seconds)
+        runCurrent()
+        assertEquals(listOf<ActiveTrip?>(null), seen)
+
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(null, trip7), seen)
+    }
+
+    @Test fun `readActiveTrip distinguishes empty from an IO failure`() = runTest {
+        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+        assertNull(store.readActiveTrip())
+
+        store.saveActiveTrip(trip7)
+        assertEquals(trip7, store.readActiveTrip())
+
+        val unreadable = DataStoreTripStateStore(FailingDataStore(IOException("disk error")), nairobi)
+        assertTrue(runCatching { unreadable.readActiveTrip() }.exceptionOrNull() is IOException)
     }
 }

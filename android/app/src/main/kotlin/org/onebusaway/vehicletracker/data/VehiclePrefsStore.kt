@@ -35,7 +35,7 @@ class DataStoreVehiclePrefsStore(private val dataStore: DataStore<Preferences>) 
         val RECENT_VEHICLES = stringPreferencesKey("recent_vehicles")
     }
 
-    private val safeData: Flow<Preferences> = dataStore.data.orEmptyOnIoFailure(TAG, "the vehicle preferences")
+    private val safeData: Flow<Preferences> = dataStore.data.retryWithEmptyOnIoFailure(TAG, "the vehicle preferences")
 
     override val favorites: Flow<Set<String>> = safeData.map { prefs ->
         decode(prefs[Keys.FAVORITE_VEHICLES]).toSet()

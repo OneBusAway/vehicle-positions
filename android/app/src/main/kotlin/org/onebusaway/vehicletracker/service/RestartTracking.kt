@@ -1,9 +1,9 @@
 package org.onebusaway.vehicletracker.service
 
 import android.util.Log
-import kotlinx.coroutines.flow.first
 import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.TripStateStore
+import java.io.IOException
 import java.time.Duration
 
 private const val TAG = "RestartTracking"
@@ -43,7 +43,12 @@ class RestartTracking(
     private val appInFront: () -> Boolean,
 ) {
     suspend fun restart(): RestartOutcome {
-        val trip = tripStateStore.activeTrip.first() ?: return RestartOutcome.NoTrip
+        val trip = try {
+            tripStateStore.readActiveTrip()
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Could not read the stored trip", e)
+            return if (appInFront()) RestartOutcome.AppInFront else askDriver()
+        } ?: return RestartOutcome.NoTrip
         if (appInFront()) return RestartOutcome.AppInFront
         val ageSec = clock() - trip.startedAtEpochSec
         // A start later than the clock reads was made under a clock since set back, so the trip's age can't be told.

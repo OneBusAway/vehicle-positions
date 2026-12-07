@@ -124,7 +124,7 @@ class TripReporter @Inject constructor(
         val kept = try {
             tripStateStore.sentCount(trip.tripDbId)
         } catch (e: IOException) {
-            // Nothing above this catches it, so it would crash the app as the trip starts: the count starts from 0.
+            // DataStoreTripStateStore already falls back to 0 on I/O errors; kept as a defensive boundary for any TripStateStore.
             AppLog.w(TAG, "Could not read the sent count of trip ${trip.tripDbId}", e)
             0
         }
@@ -281,7 +281,7 @@ class TripReporter @Inject constructor(
     private suspend fun occupancy(trip: ActiveTrip): OccupancyStatus? = try {
         tripStateStore.activeTrip.first()?.takeIf { it.tripDbId == trip.tripDbId }?.occupancy
     } catch (e: IOException) {
-        // Nothing above this catches it, so it would end tracking mid-trip: the report goes without it instead.
+        // DataStoreTripStateStore already falls back to null on I/O errors; kept as a defensive boundary for any TripStateStore.
         AppLog.w(TAG, "Could not read the trip's occupancy", e)
         null
     }

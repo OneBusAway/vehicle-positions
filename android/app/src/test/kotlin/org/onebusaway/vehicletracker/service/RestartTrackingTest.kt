@@ -7,8 +7,12 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.onebusaway.vehicletracker.data.ActiveTrip
+import org.onebusaway.vehicletracker.data.DataStoreTripStateStore
+import org.onebusaway.vehicletracker.data.FailingDataStore
 import org.onebusaway.vehicletracker.data.FakeServiceController
 import org.onebusaway.vehicletracker.data.FakeTripStateStore
+import java.io.IOException
+import java.time.ZoneId
 
 class RestartTrackingTest {
     private val now = 1_794_067_200L
@@ -173,5 +177,21 @@ class RestartTrackingTest {
         assertFalse(canReportInBackground(sdk = 34, fine = true, coarse = true, background = false))
         assertTrue(canReportInBackground(sdk = 34, fine = true, coarse = true, background = true))
         assertFalse(canReportInBackground(sdk = 34, fine = false, coarse = false, background = false))
+    }
+
+    @Test fun `an unreadable trip store asks the driver instead of reporting no trip`() = runTest {
+        val restart = RestartTracking(
+            tripStateStore = DataStoreTripStateStore(FailingDataStore(IOException("disk error")), ZoneId.of("UTC")),
+            serviceController = services,
+            resumeNotifier = { asked++ },
+            clock = { now },
+            canReportInBackground = { true },
+            appInFront = { false },
+        )
+
+        assertEquals(RestartOutcome.AskedDriver, restart.restart())
+
+        assertEquals(0, services.startCount)
+        assertEquals(1, asked)
     }
 }

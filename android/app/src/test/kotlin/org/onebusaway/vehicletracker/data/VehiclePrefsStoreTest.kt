@@ -7,7 +7,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -119,5 +124,21 @@ class VehiclePrefsStoreTest {
 
         val corrupt = DataStoreVehiclePrefsStore(FailingDataStore(CorruptionException("bad pb")))
         assertTrue(runCatching { corrupt.favorites.first() }.exceptionOrNull() is CorruptionException)
+    }
+
+    @Test fun `after a read failure vehicle preferences recover once storage can be read`() = runTest {
+        val store = DataStoreVehiclePrefsStore(FlakyDataStore(failures = 1))
+        store.toggleFavorite("bus-1")
+        val seen = mutableListOf<Set<String>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.favorites.toList(seen) }
+
+        assertEquals(listOf(emptySet<String>()), seen)
+        advanceTimeBy(PREFS_RETRY_INITIAL_DELAY)
+        runCurrent()
+        assertEquals(listOf(emptySet(), setOf("bus-1")), seen)
+
+        store.toggleFavorite("van-2")
+        runCurrent()
+        assertEquals(listOf(emptySet(), setOf("bus-1"), setOf("bus-1", "van-2")), seen)
     }
 }

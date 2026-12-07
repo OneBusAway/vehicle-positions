@@ -2,14 +2,17 @@ package org.onebusaway.vehicletracker.data
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import org.onebusaway.vehicletracker.data.map.MapFileSource
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.service.ServiceController
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.Base64
 import java.util.Collections
@@ -18,6 +21,20 @@ import java.util.Collections
 class FailingDataStore(private val failure: Throwable) : DataStore<Preferences> {
     override val data: Flow<Preferences> = flow { throw failure }
     override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw failure
+}
+
+/** Preferences in memory that throw [IOException] for the first [failures] reads, then serve stored writes. */
+class FlakyDataStore(private var failures: Int) : DataStore<Preferences> {
+    private val stored = MutableStateFlow(emptyPreferences())
+    override val data: Flow<Preferences> = flow {
+        if (failures > 0) {
+            failures--
+            throw IOException("the file can't be read right now")
+        }
+        emitAll(stored)
+    }
+    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+        transform(stored.value).also { stored.value = it }
 }
 
 /**
@@ -125,6 +142,7 @@ class FakeTripStateStore : TripStateStore {
     val routesState = MutableStateFlow<List<String>>(emptyList())
     val unconfirmedEndsState = MutableStateFlow<List<UnconfirmedEnd>>(emptyList())
     override val activeTrip = tripState
+    override suspend fun readActiveTrip(): ActiveTrip? = tripState.value
     override val unconfirmedEnds = unconfirmedEndsState
     override val recentRoutes = routesState
     override suspend fun saveActiveTrip(trip: ActiveTrip) { tripState.value = trip }
