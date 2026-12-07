@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -271,62 +269,10 @@ func dayCounts(rep *reporting.ServiceReport) reporting.ReportCounts {
 	return c
 }
 
-// analyticsTotals adds up each of the days that end on last, oldest first.
-// The days the reporter keeps totals for are read in one go; the others,
-// yesterday and today and any day not kept yet, are worked out.
+// analyticsTotals adds up each of the days that end on last, oldest first,
+// reading today's and yesterday's through recent.
 func analyticsTotals(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, ix *rider.Index, today, last time.Time, days int) ([]reporting.DayTotals, error) {
-	first := last.AddDate(0, 0, 1-days)
-	stored, err := reports.StoredDays(ctx, first, last)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]reporting.DayTotals, days)
-	var missing []time.Time
-	var at []int
-	for i := range out {
-		day := first.AddDate(0, 0, i)
-		if totals, ok := stored[day.Format(reporting.ReportDateLayout)]; ok {
-			out[i] = totals
-			continue
-		}
-		missing = append(missing, day)
-		at = append(at, i)
-	}
-	reps, err := analyticsDays(ctx, reports, recent, ix, today, missing)
-	if err != nil {
-		return nil, err
-	}
-	for j, rep := range reps {
-		out[at[j]] = reporting.NewDayTotals(rep, reports.Settings())
-	}
-	return out, nil
-}
-
-// analyticsDays works out the service report of each of days, in their
-// order. Days are asked for reporting.ReportReadsAtOnce at a time, so a cold
-// cache costs a few days' reads rather than all of them in a row, the first
-// days are read first, and two requests' days take turns at the reporter's
-// slots. The first day that fails, or the request ending, stops the days not
-// started yet and gives up those under way, whose reads stop unless another
-// request waits for them.
-func analyticsDays(ctx context.Context, reports *reporting.ServiceReporter, recent *overviewReports, ix *rider.Index, today time.Time, days []time.Time) ([]*reporting.ServiceReport, error) {
-	out := make([]*reporting.ServiceReport, len(days))
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(reporting.ReportReadsAtOnce)
-	for i, day := range days {
-		g.Go(func() error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			rep, err := recent.report(ctx, reports, ix, today, day)
-			out[i] = rep
-			return err
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return reports.PeriodTotals(ctx, last, days, recent.reporter(reports, ix, today))
 }
 
 // reportsPageView builds the Analytics page for its query: a period's trend

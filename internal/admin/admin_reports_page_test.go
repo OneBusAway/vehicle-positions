@@ -807,7 +807,7 @@ type analyticsDaysResult struct {
 	err  error
 }
 
-// heldWeek is the week analyticsDays is asked for in these tests, oldest
+// heldWeek is the week DayReports is asked for in these tests, oldest
 // first, a month before today so no day goes through the Overview's cache.
 var heldWeek = []string{"2026-08-27", "2026-08-28", "2026-08-29", "2026-08-30", "2026-08-31", "2026-09-01", "2026-09-02"}
 
@@ -829,7 +829,7 @@ func startAnalyticsWeek(ctx context.Context, r *reporting.ServiceReporter, ix *r
 		for i := range days {
 			days[i] = last.AddDate(0, 0, i+1-len(heldWeek))
 		}
-		reps, err := analyticsDays(ctx, r, &overviewReports{}, ix, today, days)
+		reps, err := r.DayReports(ctx, days, (&overviewReports{}).reporter(r, ix, today))
 		done <- analyticsDaysResult{reps, err}
 	}()
 	return done
@@ -841,7 +841,7 @@ func awaitAnalyticsDays(t *testing.T, done <-chan analyticsDaysResult) analytics
 	case res := <-done:
 		return res
 	case <-time.After(5 * time.Second):
-		require.FailNow(t, "analyticsDays did not return")
+		require.FailNow(t, "DayReports did not return")
 		return analyticsDaysResult{}
 	}
 }

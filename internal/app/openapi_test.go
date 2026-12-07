@@ -129,12 +129,17 @@ var schemaStructs = map[string]string{
 	"FeedOutcomes":         "FeedOutcomes",
 
 	// A service report's trips run from frequencies.txt, the gaps between
-	// their vehicles, and its day added up by driver.
+	// their vehicles, and its day added up by driver; and the driver report.
 	"ServiceReportFrequencies":     "TripFrequencies",
 	"ServiceReportFrequencyWindow": "FrequencyWindow",
 	"ServiceReportGaps":            "DirectionGaps",
 	"ServiceReportDriver":          "DriverReport",
 	"ServiceReportDriverRoute":     "DriverRouteReport",
+	"DriverReport":                 "DriverPeriodReport",
+	"DriverReportDriver":           "DriverPeriod",
+	"DriverReportComparison":       "DriverComparison",
+	"DriverReportRoute":            "DriverRoutePeriod",
+	"DriverReportDay":              "DriverDayPeriod",
 
 	// Rider mode (#94).
 	"RiderRegisterResponse": "riderRegisterResponse",

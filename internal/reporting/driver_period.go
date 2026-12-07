@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The rules a driver is set beside the other drivers by. They are a
@@ -384,4 +385,53 @@ func (r *ServiceReporter) DriverNames(ctx context.Context, days []DayTotals) (ma
 		return map[int64]string{}, nil
 	}
 	return r.store.ListUserNames(ctx, slices.Sorted(maps.Keys(ids)))
+}
+
+// DriverPeriodReport is the drivers of a period: the Days days that end on
+// Date.
+type DriverPeriodReport struct {
+	// FirstDate and Date are the period's first and last service dates,
+	// YYYY-MM-DD.
+	FirstDate    string         `json:"first_date"`
+	Date         string         `json:"date"`
+	Days         int            `json:"days"`
+	Timezone     string         `json:"timezone"`
+	OnTimeEarlyS int            `json:"on_time_early_s"`
+	OnTimeLateS  int            `json:"on_time_late_s"`
+	Drivers      []DriverPeriod `json:"drivers"`
+}
+
+// DriverReport is the drivers of the days that end on date, YYYY-MM-DD, or
+// on yesterday in the agency's timezone when date is empty. days is one day
+// or one of AnalyticsPeriods. The days not kept are worked out by report, or
+// by the reporter when report is nil.
+func (r *ServiceReporter) DriverReport(ctx context.Context, date string, days int, report DayReporter) (*DriverPeriodReport, error) {
+	if days != 1 && !slices.Contains(AnalyticsPeriods, days) {
+		return nil, ErrBadReportDays
+	}
+	ix := r.index()
+	if ix == nil {
+		return nil, ErrNoSchedule
+	}
+	last, err := r.ReportDay(ix, date)
+	if err != nil {
+		return nil, err
+	}
+	totals, err := r.PeriodTotals(ctx, last, days, report)
+	if err != nil {
+		return nil, err
+	}
+	names, err := r.DriverNames(ctx, totals)
+	if err != nil {
+		return nil, err
+	}
+	return &DriverPeriodReport{
+		FirstDate:    last.AddDate(0, 0, 1-days).Format(ReportDateLayout),
+		Date:         last.Format(ReportDateLayout),
+		Days:         days,
+		Timezone:     ix.Timezone().String(),
+		OnTimeEarlyS: int(r.settings.OnTimeEarly / time.Second),
+		OnTimeLateS:  int(r.settings.OnTimeLate / time.Second),
+		Drivers:      NewDriverPeriods(totals, names),
+	}, nil
 }

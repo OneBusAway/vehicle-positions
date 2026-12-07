@@ -24,6 +24,18 @@ func NewFixtureReporter(t *testing.T, now time.Time) (*reporting.ServiceReporter
 	return r, store, ix
 }
 
+// NewDriverReporter is a reporter over DriverMonthRuns, its clock at the
+// fixture's now, the day after the last of them.
+func NewDriverReporter(t *testing.T) (*reporting.ServiceReporter, *Store, *rider.Index) {
+	t.Helper()
+	ix := reportingtest.TimetableFixtureIndex(t)
+	trips, trails := reportingtest.DriverTrips(t, ix, 1, reportingtest.DriverMonthRuns())
+	store := &Store{Trips: trips, Trails: trails}
+	r := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, Settings)
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
+	return r, store, ix
+}
+
 // NewHeadwayReporter is a reporter over the headway fixture, its clock at the
 // fixture's now.
 func NewHeadwayReporter(t *testing.T) (*reporting.ServiceReporter, *Store, *rider.Index) {

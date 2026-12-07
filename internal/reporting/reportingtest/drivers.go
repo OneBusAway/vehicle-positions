@@ -10,7 +10,7 @@ import (
 )
 
 // DriverNames are the drivers of the driver fixtures, by user id.
-var DriverNames = map[int64]string{1: "Asha", 2: "Brian", 3: "Chege"}
+var DriverNames = map[int64]string{1: "Asha", 2: "Brian", 3: "Chege", 4: "Dalia"}
 
 // DriverRun is one driver trip of a driver fixture: who drove which GTFS
 // trip, how many days after ReportDay, the vehicle's waypoints, and a
@@ -67,4 +67,46 @@ var DriverDayRuns = []DriverRun{
 	{UserID: 1, TripID: "7F", Legs: North(HMS(8, 20, 0), HMS(8, 25, 0))},
 	{UserID: 2, TripID: "RL", Legs: StraightLegs(HMS(11, 0, 0), HMS(11, 7, 0), HMS(11, 12, 0))},
 	{UserID: 2, TripID: "RG", Legs: StraightLegs(HMS(12, 57, 0), HMS(13, 0, 0), HMS(13, 8, 10)), Silent: [2]time.Duration{HMS(13, 6, 50), HMS(13, 9, 20)}},
+}
+
+// DriverMonthRuns is four weeks of four drivers on the timetable fixture,
+// the 20 weekdays from 7 August to 3 September, the day before
+// ReportFixtureNow. Route 6's trips from 07:00 are all in one hour, so its
+// drivers are set beside each other. Each weekday Asha runs 6B and 6D on
+// time, Brian leaves the first stop of 6C and 6E three minutes early and is
+// on time after it, and Chege leaves 6F's first stop seven minutes late and
+// is on time after it. Dalia drives once, on ReportDay: T1, where no other
+// driver is, and then 7F, a trip in frequencies.txt.
+//
+// Over the 28 days Asha is on time at 120 stops of 120, Brian at 80 of 120
+// and Chege at 40 of 60, so she is beside 66.7%, he beside 88.9% and Chege
+// beside 83.3%. The 7 days to 3 September have five weekdays, which leave
+// each of them under the 50 stops a comparison needs.
+func DriverMonthRuns() []DriverRun {
+	onTime := func(leave time.Duration) func(*rider.TripInfo) []ReportLeg {
+		return StraightLegs(leave-3*time.Minute, leave, leave+HMS(0, 8, 10))
+	}
+	earlyAway := func(leave time.Duration) func(*rider.TripInfo) []ReportLeg {
+		return StraightLegs(leave-6*time.Minute, leave-3*time.Minute, leave+HMS(0, 8, 10))
+	}
+	lateAway := func(leave time.Duration) func(*rider.TripInfo) []ReportLeg {
+		return StraightLegs(leave+4*time.Minute, leave+7*time.Minute, leave+HMS(0, 8, 50))
+	}
+	runs := make([]DriverRun, 0, 102)
+	for day := -26; day <= 1; day++ {
+		if weekday := ReportDay.AddDate(0, 0, day).Weekday(); weekday == time.Saturday || weekday == time.Sunday {
+			continue
+		}
+		runs = append(runs,
+			DriverRun{UserID: 1, Day: day, TripID: "6B", Legs: onTime(HMS(7, 0, 0))},
+			DriverRun{UserID: 1, Day: day, TripID: "6D", Legs: onTime(HMS(7, 20, 0))},
+			DriverRun{UserID: 2, Day: day, TripID: "6C", Legs: earlyAway(HMS(7, 10, 0))},
+			DriverRun{UserID: 2, Day: day, TripID: "6E", Legs: earlyAway(HMS(7, 30, 0))},
+			DriverRun{UserID: 3, Day: day, TripID: "6F", Legs: lateAway(HMS(7, 42, 0))},
+		)
+	}
+	return append(runs,
+		DriverRun{UserID: 4, TripID: "T1", Legs: onTime(HMS(8, 0, 0))},
+		DriverRun{UserID: 4, TripID: "7F", Legs: North(HMS(8, 20, 0), HMS(8, 25, 0))},
+	)
 }

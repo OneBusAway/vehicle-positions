@@ -50,6 +50,14 @@ func (o *overviewReports) report(ctx context.Context, reports *reporting.Service
 	return reports.Report(ctx, date)
 }
 
+// reporter is report as the reporter asks for a day, where today is today's
+// service date.
+func (o *overviewReports) reporter(reports *reporting.ServiceReporter, ix *rider.Index, today time.Time) reporting.DayReporter {
+	return func(ctx context.Context, day time.Time) (*reporting.ServiceReport, error) {
+		return o.report(ctx, reports, ix, today, day)
+	}
+}
+
 // reportCache keeps one day's service report for overviewReportTTL. The zero
 // value is ready to use.
 type reportCache struct {

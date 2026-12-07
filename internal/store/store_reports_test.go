@@ -143,6 +143,61 @@ func TestServiceReporter_ReadsTheHeadwayGapsFromTheStore(t *testing.T) {
 	assert.Contains(t, string(encoded), `"gap_ratios":[{"tenth":2,"gaps":5}`)
 }
 
+// TestServiceReporter_DriverReportFromTheStore: four weeks of drivers read
+// through the real queries make the driver report they make from memory;
+// the same again once every day is read back from service_day_totals; and a
+// driver renamed since is named as their account is now.
+func TestServiceReporter_DriverReportFromTheStore(t *testing.T) {
+	store := storetest.New(t)
+	storetest.ClearTripTestData(t, store)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, store) })
+	ctx := context.Background()
+	first, last := reportingtest.ReportDay.AddDate(0, 0, -26), reportingtest.ReportDay.AddDate(0, 0, 1)
+	clearKept := func() {
+		_, err := store.Pool().Exec(ctx, `DELETE FROM service_day_totals WHERE service_date BETWEEN $1 AND $2`, first, last)
+		require.NoError(t, err)
+	}
+	clearKept()
+	t.Cleanup(clearKept)
+
+	ix := reportingtest.TimetableFixtureIndex(t)
+	trips, trails := reportingtest.DriverTrips(t, ix, 1, reportingtest.DriverMonthRuns())
+	trips, trails = renumbered(t, store, trips, trails, storetest.StoreReportDay(t, store, trips, trails))
+
+	memory := reporting.NewServiceReporter(&reportertest.Store{Trips: trips, Trails: trails}, func() *rider.Index { return ix }, reportertest.Settings)
+	want, err := memory.DriverReport(ctx, "2026-09-03", 28, nil)
+	require.NoError(t, err)
+	require.Len(t, want.Drivers, 4)
+	require.Equal(t, reporting.DriverCompared, want.Drivers[0].Comparison.Status)
+
+	fromStore := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	got, err := fromStore.DriverReport(ctx, "2026-09-03", 28, nil)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	// Every day is long settled, so its totals are kept; a reporter that
+	// has worked nothing out reads them all back.
+	fromStore.WaitForSaves()
+	kept, err := store.ListServiceDays(ctx, first, last)
+	require.NoError(t, err)
+	require.Len(t, kept, 28)
+	again := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	got, err = again.DriverReport(ctx, "2026-09-03", 28, func(context.Context, time.Time) (*reporting.ServiceReport, error) {
+		require.FailNow(t, "a kept day was worked out again")
+		return nil, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	_, err = store.Pool().Exec(ctx, `UPDATE users SET name = 'Zawadi' WHERE id = $1`, want.Drivers[0].UserID)
+	require.NoError(t, err)
+	got, err = again.DriverReport(ctx, "2026-09-03", 28, nil)
+	require.NoError(t, err)
+	require.Len(t, got.Drivers, 4)
+	assert.Equal(t, "Zawadi", got.Drivers[3].DriverName, "renamed, and so last in the order of names")
+	assert.Equal(t, want.Drivers[0].Comparison, got.Drivers[3].Comparison)
+}
+
 // renumbered is trips and their trails under the ids the database gave them
 // and their drivers (StoreReportDay), which numbers both its own way. A
 // report worked out from them in memory then names each run and its driver
