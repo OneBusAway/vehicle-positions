@@ -203,6 +203,13 @@ final class TripSession {
     /// position is sent again: the report interval of the Android app.
     static let standingStillInterval: TimeInterval = 10
 
+    /// The coarsest fix, in metres, that is a position at all: the server's
+    /// `model.MaxAccuracy`, past which it ignores a report. A phone that has
+    /// lost its satellites still gets fixes, from cell towers, hundreds of
+    /// metres out, and on-route is judged with a fix's own accuracy allowed
+    /// for, so one of those would pass for a place on the route.
+    static let maxFixAccuracy: Double = 100
+
     init(
         settings: AppSettings,
         tokens: any TokenStoring,
@@ -837,6 +844,14 @@ final class TripSession {
             dropsFix = true
         case nil:
             break
+        }
+        // A fix coarser than `maxFixAccuracy` is no position either. Core
+        // Location does not call that unavailable, so it is said here: No
+        // GPS, until a good fix clears it. A fix with no accuracy (negative)
+        // is used, as the server takes a report without one.
+        if let fix = sample.fix, fix.horizontalAccuracy > Self.maxFixAccuracy {
+            gpsAvailable = false
+            dropsFix = true
         }
         standingStill = sample.isStationary
         if !dropsFix, let fix = sample.fix, let evaluator, let reporter {
