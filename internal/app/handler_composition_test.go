@@ -27,7 +27,7 @@ func newTestHandler(t *testing.T, enabled bool) http.Handler {
 	t.Cleanup(tracker.Stop)
 	ll := auth.NewLoginRateLimiter()
 	t.Cleanup(ll.Stop)
-	h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), admin.AdminUIConfig{Enabled: enabled, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), admin.AdminUIConfig{Enabled: enabled, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil)
 	require.NoError(t, err)
 	return h
 }

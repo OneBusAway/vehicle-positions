@@ -111,7 +111,7 @@ func TestSignIn_RacingAPasswordChange_ThroughTheServer(t *testing.T) {
 			t.Cleanup(limiter.Stop)
 			h, err := newHandler(racing, tracker, nil, limiter, limiter, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 				admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-				alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+				alerting.NewAlertWatcher(st, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), nil)
 			require.NoError(t, err)
 			racing.meanwhile = storetest.OwnPasswordChange(t, st, ana.ID)
 			mark := storetest.LastAuditID(t, st)

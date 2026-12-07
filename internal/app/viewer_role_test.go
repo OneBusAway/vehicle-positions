@@ -44,7 +44,7 @@ func newViewerTestHandler(t *testing.T) http.Handler {
 	store := &admintest.ViewerPagesStore{}
 	h, err := newHandler(store, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil,
-		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), nil)
 	require.NoError(t, err)
 	return h
 }

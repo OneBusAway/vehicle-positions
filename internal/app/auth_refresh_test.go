@@ -52,7 +52,7 @@ func TestRefresh_DoesNotSpendLoginBudget(t *testing.T) {
 	defer loginLimiter.Stop()
 	refreshLimiter := auth.NewRefreshRateLimiter()
 	defer refreshLimiter.Stop()
-	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, loginLimiter, refreshLimiter, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(store, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, loginLimiter, refreshLimiter, false, false, "", nil, nil, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil)
 
 	// Sixty refreshes from one address fit in the limiter's window, so the
 	// one after them is refused.

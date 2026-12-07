@@ -25,6 +25,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/retention"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -107,7 +108,7 @@ type serverStore struct {
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) *http.ServeMux {
+func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	authMiddleware := auth.RequireAuth(jwtSecret, store)
@@ -128,15 +129,18 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	countFeed := health.Count(feedhealth.HealthFeed)
 	positions := feeds.HandleGetFeed(tracker, riderEstimates)
 	tripUpdates := feeds.HandleGetTripUpdates(tracker)
+	serviceAlerts := feeds.HandleGetServiceAlerts(board)
 	if feedAuthEnabled {
-		// One middleware for both feeds, so a consumer polling both shares one
+		// One middleware for every feed, so a consumer polling them shares one
 		// key's grace window and last-used stamp.
 		apiKey := auth.RequireAPIKey(store, trustProxy)
 		mux.Handle("GET /gtfs-rt/vehicle-positions", countFeed(apiKey(positions)))
 		mux.Handle("GET /gtfs-rt/trip-updates", countFeed(apiKey(tripUpdates)))
+		mux.Handle("GET /gtfs-rt/service-alerts", countFeed(apiKey(serviceAlerts)))
 	} else {
 		mux.Handle("GET /gtfs-rt/vehicle-positions", countFeed(positions))
 		mux.Handle("GET /gtfs-rt/trip-updates", countFeed(tripUpdates))
+		mux.Handle("GET /gtfs-rt/service-alerts", countFeed(serviceAlerts))
 	}
 	mux.Handle("GET /api/v1/admin/status", authMiddleware(adminMiddleware(api.HandleAdminStatus(tracker, startTime))))
 	mux.Handle("GET /api/v1/admin/vehicles", authMiddleware(adminMiddleware(api.HandleListVehicles(store))))
@@ -224,9 +228,9 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 // and cross-cutting middleware come together.
 func newHandler(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter,
 	loginLimiter, adminLoginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time,
-	cfg admin.AdminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth) (http.Handler, error) {
+	cfg admin.AdminUIConfig, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board) (http.Handler, error) {
 
-	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.TrustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
+	mux := newMux(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, cfg.TrustProxy, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
 
 	if cfg.Enabled {
 		ui, err := admin.NewAdminUI(store, tracker, alerts, reports, health, jwtSecret, adminLoginLimiter, cfg)
@@ -500,6 +504,16 @@ func Main() {
 		slog.Info("seeded tracker", "active_vehicles", seeded)
 	}
 
+	// The service alerts feed serves the rider notices from memory, so it has
+	// to know them before the first fetch: without them it would publish an
+	// empty feed, and apps would take every notice down.
+	openNotices, err := store.ListOpenNotices(ctx, time.Now())
+	if err != nil {
+		slog.Error("refusing to start: the rider notices could not be read", "error", err)
+		os.Exit(1)
+	}
+	board := notices.NewBoard(openNotices, schedule.Index)
+
 	startTime := time.Now()
 	// Counted from here, so the counts and the uptime start together.
 	health := feedhealth.NewFeedHealth(time.Now)
@@ -509,7 +523,7 @@ func Main() {
 	defer healthHours.Stop()
 
 	handler, err := newHandler(serverStore{store, failedSignIns}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health)
+		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)
