@@ -207,6 +207,7 @@ var requestSchemaStructs = map[string]string{
 	"EndTripRequest":          "EndTripRequest",
 	"CreateAssignmentRequest": "AssignmentRequest",
 	"CreateAPIKeyRequest":     "CreateAPIKeyRequest",
+	"NoticeRequest":           "NoticeRequest",
 	"RiderRegisterRequest":    "riderRegisterRequest",
 	"StartRideRequest":        "startRideRequest",
 	"PositionsRequest":        "positionsRequest",
@@ -1110,5 +1111,28 @@ func TestOpenAPI_NoticeChoicesMatchCode(t *testing.T) {
 			want[i] = c.Value
 		}
 		assert.Equal(t, want, schema["enum"], schemaName)
+	}
+}
+
+// TestOpenAPI_NoticeLimitsMatchCode holds the lengths the spec gives a rider
+// notice's fields to the ones notices.Validate enforces.
+func TestOpenAPI_NoticeLimitsMatchCode(t *testing.T) {
+	t.Parallel()
+	schema, ok := apitest.LoadOpenAPISpec(t).Mappings()["#/components/schemas/NoticeRequest"]
+	require.True(t, ok, "schema NoticeRequest must exist")
+	properties, ok := schema["properties"].(map[string]any)
+	require.True(t, ok)
+	for field, want := range map[string]struct {
+		key   string
+		limit int
+	}{
+		"header":      {"maxLength", notices.MaxHeaderLength},
+		"description": {"maxLength", notices.MaxDescriptionLength},
+		"url":         {"maxLength", notices.MaxURLLength},
+		"targets":     {"maxItems", notices.MaxTargets},
+	} {
+		property, ok := properties[field].(map[string]any)
+		require.Truef(t, ok, "NoticeRequest.%s must exist", field)
+		assert.EqualValuesf(t, want.limit, property[want.key], "NoticeRequest.%s %s", field, want.key)
 	}
 }

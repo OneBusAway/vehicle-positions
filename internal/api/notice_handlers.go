@@ -161,3 +161,143 @@ func writeNoticeError(w http.ResponseWriter, action string, id int64, err error)
 	slog.Error("failed to "+action+" notice", "notice_id", id, "error", err)
 	httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 }
+
+// maxNoticeBody holds the longest notice: a description of 1,200 characters
+// and 100 targets, with every character escaped.
+const maxNoticeBody = 64 << 10
+
+// NoticeRequest is the body of POST /api/v1/admin/notices and of PUT
+// /api/v1/admin/notices/{id}, which replaces every field.
+type NoticeRequest struct {
+	Effect      string `json:"effect"`
+	Cause       string `json:"cause"`
+	Header      string `json:"header"`
+	Description string `json:"description"`
+	URL         string `json:"url"`
+	// StartsAt left out is the time of the request.
+	StartsAt *time.Time `json:"starts_at"`
+	EndsAt   *time.Time `json:"ends_at"`
+	// WholeNetwork is the notice covering every route and stop; Targets is
+	// then empty.
+	WholeNetwork bool           `json:"whole_network"`
+	Targets      []NoticeTarget `json:"targets"`
+}
+
+// Draft is the request as the draft notices.Validate checks. Its error is a
+// *notices.FieldError.
+func (r NoticeRequest) Draft(now time.Time) (notices.Draft, error) {
+	d := notices.Draft{
+		Effect: r.Effect, Cause: r.Cause, Header: r.Header, Description: r.Description, URL: r.URL,
+		StartsAt: now, EndsAt: r.EndsAt, Targets: make([]notices.Target, 0, len(r.Targets)),
+	}
+	if r.StartsAt != nil {
+		d.StartsAt = *r.StartsAt
+	}
+	if r.WholeNetwork {
+		if len(r.Targets) > 0 {
+			return d, &notices.FieldError{Field: "targets", Message: "targets must be empty when whole_network is true"}
+		}
+		d.Targets = append(d.Targets, notices.Target{})
+		return d, nil
+	}
+	for _, t := range r.Targets {
+		if t.RouteID == "" && t.StopID == "" {
+			return d, &notices.FieldError{Field: "targets", Message: "each target names a route, a stop or both"}
+		}
+		d.Targets = append(d.Targets, notices.Target(t))
+	}
+	return d, nil
+}
+
+// decodeNoticeDraft reads a notice write's body as a draft, having answered
+// when it could not.
+func decodeNoticeDraft(w http.ResponseWriter, r *http.Request, now time.Time) (notices.Draft, bool) {
+	if !httpx.RequireJSON(w, r) {
+		return notices.Draft{}, false
+	}
+	var req NoticeRequest
+	if !httpx.DecodeJSONBody(w, r, &req, maxNoticeBody) {
+		return notices.Draft{}, false
+	}
+	d, err := req.Draft(now)
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return notices.Draft{}, false
+	}
+	return d, true
+}
+
+// writeNoticeWriteError answers a failed write: 400 for a draft the rules
+// refuse, 409 for a notice that has ended, and the rest as a read's errors.
+func writeNoticeWriteError(w http.ResponseWriter, action string, id int64, err error) {
+	var refused *notices.FieldError
+	switch {
+	case errors.As(err, &refused):
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": refused.Message})
+	case errors.Is(err, store.ErrNoticeEnded):
+		httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "notice has ended"})
+	default:
+		writeNoticeError(w, action, id, err)
+	}
+}
+
+// HandleCreateNotice serves POST /api/v1/admin/notices: it publishes a new
+// notice, which is in the feed from the next fetch.
+func HandleCreateNotice(st notices.Writer, board *notices.Board) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		d, ok := decodeNoticeDraft(w, r, now)
+		if !ok {
+			return
+		}
+		n, err := board.Publish(r.Context(), st, d, now)
+		if err != nil {
+			writeNoticeWriteError(w, "publish", 0, err)
+			return
+		}
+		slog.Info("rider notice published", "notice_id", n.ID, "effect", n.Effect, "targets", len(n.Targets))
+		httpx.WriteJSON(w, http.StatusCreated, newNoticeResponse(*n, board.Snapshot(now), now))
+	}
+}
+
+// HandleUpdateNotice serves PUT /api/v1/admin/notices/{id}: it replaces a
+// notice that has not ended.
+func HandleUpdateNotice(st notices.Writer, board *notices.Board) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := noticeID(w, r)
+		if !ok {
+			return
+		}
+		now := time.Now()
+		d, ok := decodeNoticeDraft(w, r, now)
+		if !ok {
+			return
+		}
+		n, err := board.Change(r.Context(), st, id, d, now)
+		if err != nil {
+			writeNoticeWriteError(w, "change", id, err)
+			return
+		}
+		slog.Info("rider notice changed", "notice_id", n.ID)
+		httpx.WriteJSON(w, http.StatusOK, newNoticeResponse(*n, board.Snapshot(now), now))
+	}
+}
+
+// HandleEndNotice serves POST /api/v1/admin/notices/{id}/end: it ends a
+// notice now, which takes it out of the feed from the next fetch.
+func HandleEndNotice(st notices.Writer, board *notices.Board) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := noticeID(w, r)
+		if !ok {
+			return
+		}
+		now := time.Now()
+		n, err := board.End(r.Context(), st, id, now)
+		if err != nil {
+			writeNoticeWriteError(w, "end", id, err)
+			return
+		}
+		slog.Info("rider notice ended", "notice_id", n.ID)
+		httpx.WriteJSON(w, http.StatusOK, newNoticeResponse(*n, board.Snapshot(now), now))
+	}
+}

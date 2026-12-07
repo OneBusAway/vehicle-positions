@@ -221,6 +221,18 @@ func (n *NoopStore) GetNotice(_ context.Context, _ int64) (*notices.Notice, erro
 	return nil, store.ErrNoticeNotFound
 }
 
+func (n *NoopStore) CreateNotice(_ context.Context, d notices.Draft) (*notices.Notice, error) {
+	return &notices.Notice{Draft: d}, nil
+}
+
+func (n *NoopStore) UpdateNotice(_ context.Context, _ int64, _ notices.Draft, _ time.Time) (*notices.Notice, error) {
+	return nil, store.ErrNoticeNotFound
+}
+
+func (n *NoopStore) EndNotice(_ context.Context, _ int64, _ time.Time) (*notices.Notice, error) {
+	return nil, store.ErrNoticeNotFound
+}
+
 func (n *NoopStore) ListEndedNotices(_ context.Context, _ time.Time, _, _ int) ([]notices.Notice, error) {
 	return make([]notices.Notice, 0), nil
 }

@@ -73,6 +73,9 @@ var adminRoutes = []struct {
 	{"GET", "/api/v1/admin/audit"},
 	{"GET", "/api/v1/admin/notices"},
 	{"GET", "/api/v1/admin/notices/1"},
+	{"POST", "/api/v1/admin/notices"},
+	{"PUT", "/api/v1/admin/notices/1"},
+	{"POST", "/api/v1/admin/notices/1/end"},
 }
 
 // emptyBoard is a board of rider notices with none on it, over the fixture
@@ -130,6 +133,10 @@ func (s *existingRecordsStore) EndTripByID(_ context.Context, id int64) (*model.
 
 func (s *existingRecordsStore) GetNotice(_ context.Context, id int64) (*notices.Notice, error) {
 	return &notices.Notice{ID: id}, nil
+}
+
+func (s *existingRecordsStore) EndNotice(_ context.Context, id int64, now time.Time) (*notices.Notice, error) {
+	return &notices.Notice{ID: id, EndedAt: &now}, nil
 }
 
 // TestAdminRoutes_AdminTokenAllowed verifies that every admin route is

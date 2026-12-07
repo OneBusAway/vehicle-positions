@@ -1203,6 +1203,44 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+    post:
+      tags: [admin]
+      summary: Publish a rider notice
+      description: |
+        Stores a new notice, which is in the service alerts feed from the
+        next fetch, whether its `starts_at` has come or not. Requires the
+        `admin` role, and is recorded in the audit log.
+
+        The texts are trimmed and must be plain: one with an HTML tag or a
+        control character is refused, since apps show a notice's text as it
+        is written. Each route and stop must be in the loaded schedule, and
+        a route named with a stop must call there. A notice whose `ends_at`
+        has already passed is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeRequest'
+      responses:
+        '201':
+          description: The notice, published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /api/v1/admin/notices/{id}:
     parameters:
@@ -1228,6 +1266,82 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [admin]
+      summary: Change a rider notice
+      description: |
+        Replaces every field of a notice that has not ended, under the rules
+        of publishing one: a field left out is not kept, and `starts_at` left
+        out is the time of the request. The feed sends the change from the
+        next fetch, under the same entity id. Requires the `admin` role, and
+        is recorded in the audit log with the fields before and after.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeRequest'
+      responses:
+        '200':
+          description: The notice, as changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The notice has ended. An ended notice is kept as it was.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/admin/notices/{id}/end:
+    parameters:
+      - $ref: '#/components/parameters/NoticeIDPath'
+    post:
+      tags: [admin]
+      summary: End a rider notice now
+      description: |
+        Ends a notice that has not ended, whatever its `ends_at`, which is
+        kept. The feed leaves it out from the next fetch. Takes no body.
+        Requires the `admin` role, and is recorded in the audit log.
+      responses:
+        '200':
+          description: The notice, ended.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The notice has already ended, by hand or because its end has passed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -3659,6 +3773,51 @@ components:
         updated_at:
           type: string
           format: date-time
+
+    NoticeRequest:
+      type: object
+      additionalProperties: false
+      required: [effect, header, description]
+      properties:
+        effect:
+          $ref: '#/components/schemas/NoticeEffect'
+        cause:
+          allOf:
+            - $ref: '#/components/schemas/NoticeCause'
+          description: Left out, or empty, is `UNKNOWN_CAUSE`.
+        header:
+          type: string
+          maxLength: 120
+          description: One line of plain text.
+        description:
+          type: string
+          maxLength: 1200
+          description: Plain text. Its line breaks are kept.
+        url:
+          type: string
+          maxLength: 500
+          description: An `http` or `https` link to a page with more. Optional.
+        starts_at:
+          type: [string, 'null']
+          format: date-time
+          description: When service is first affected. Left out is the time of the request.
+        ends_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            When service is no longer affected, after `starts_at` and not yet
+            passed. Left out is until further notice.
+        whole_network:
+          type: boolean
+          description: True for a notice that covers every route and stop. `targets` must then be empty.
+        targets:
+          type: array
+          maxItems: 100
+          description: |
+            The routes and stops the notice covers: at least one unless
+            `whole_network` is true. One named twice is kept once.
+          items:
+            $ref: '#/components/schemas/NoticeTarget'
 
     NoticeTarget:
       type: object

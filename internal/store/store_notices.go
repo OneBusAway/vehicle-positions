@@ -29,7 +29,10 @@ type NoticeReader interface {
 	ListEndedNotices(ctx context.Context, now time.Time, limit, offset int) ([]notices.Notice, error)
 }
 
-var _ NoticeReader = (*Store)(nil)
+var (
+	_ NoticeReader   = (*Store)(nil)
+	_ notices.Writer = (*Store)(nil)
+)
 
 // CreateNotice stores a new notice. d is a draft notices.Validate returned.
 func (s *Store) CreateNotice(ctx context.Context, d notices.Draft) (*notices.Notice, error) {
