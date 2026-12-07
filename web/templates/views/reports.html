@@ -5,6 +5,7 @@
     <h2 class="h1{{if .Route}} an-route{{end}}">{{with .Route}}{{template "route-badge-lg" .Badge}}{{end}}{{.Headline}}</h2>
     {{with .Lede}}<p class="lede">{{.}}</p>{{end}}
   </div>
+  {{with .Views}}<div class="seg" role="group" aria-label="View">{{range .}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
 </div>
 
 {{if .NoSchedule}}
