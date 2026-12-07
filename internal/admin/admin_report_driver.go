@@ -124,10 +124,12 @@ func newDriverTrend(name string, days []reporting.DriverDayPeriod) *driverTrend 
 		others = nil
 	}
 	// As on the page of routes: up to 100 from the twenty under the lowest
-	// day, and no higher a floor than 60.
+	// day, and no higher a floor than 60. The line behind is the other
+	// drivers' and not the driver's own days before, so a day's tip says so.
 	o := lineChartOptions{
 		Name: fmt.Sprintf("On time by day, %s, %s to %s", name, labels[0], labels[len(labels)-1]),
 		Min:  max(0, min(60, int(math.Floor((low-5)/20))*20)), Max: 100,
+		PrevLabel: "other drivers",
 	}
 	return &driverTrend{Chart: newLineChart(labels, own, others, o), Others: beside}
 }

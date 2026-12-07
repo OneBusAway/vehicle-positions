@@ -106,6 +106,8 @@ func TestReportDriverView_Rendered(t *testing.T) {
 	assert.Contains(t, html, `<span class="count-up" data-count="40">40</span><span class="tile-unit">of 40 left early</span>`)
 	assert.Contains(t, html, `aria-label="On time by day, Brian, 7 Aug to 3 Sep"`)
 	assert.Contains(t, html, "Other drivers, same routes and hours")
+	assert.Contains(t, html, "(other drivers: ", "a day's tip names the line behind")
+	assert.NotContains(t, html, "(before: ")
 	assert.Contains(t, html, `<a class="row-link" href="/admin/reports/drivers/2?date=2026-08-07&amp;range=day">Fri 7 Aug</a>`)
 	assert.Contains(t, html, "Against this route")
 	assert.Contains(t, html, "A difference is shown from 10 trips and 50 such stops.")
@@ -390,13 +392,27 @@ func TestNewDriverTrend(t *testing.T) {
 		{Date: "2026-09-03", TripsRun: 2, OnTimePercent: share(70), OthersOnTimePercent: share(95)},
 	}
 	labels, own := []string{"1 Sep", "2 Sep", "3 Sep"}, []*float64{share(80), nil, share(70)}
-	o := lineChartOptions{Name: "On time by day, Asha, 1 Sep to 3 Sep", Min: 60, Max: 100}
+	o := lineChartOptions{Name: "On time by day, Asha, 1 Sep to 3 Sep", Min: 60, Max: 100, PrevLabel: "other drivers"}
+	tips := func(c lineChartView) []string {
+		out := make([]string, 0, len(c.Hits))
+		for _, hit := range c.Hits {
+			out = append(out, hit.Tip)
+		}
+		return out
+	}
 
 	trend := newDriverTrend("Asha", days)
 	require.NotNil(t, trend)
 	assert.True(t, trend.Others)
 	assert.Equal(t, newLineChart(labels, own, []*float64{share(90), nil, share(95)}, o), trend.Chart)
 	assert.NotEmpty(t, trend.Chart.PrevPath, "the other drivers are the line behind")
+	// The second figure under the pointer is the other drivers', and is
+	// not read as the driver's own days before.
+	assert.Equal(t, []string{
+		"1 Sep|80% (other drivers: 90%)",
+		"2 Sep|no figure (other drivers: no figure)",
+		"3 Sep|70% (other drivers: 95%)",
+	}, tips(trend.Chart))
 
 	// With nobody beside the driver on any day there is one line, and no
 	// second figure under the pointer.
@@ -407,6 +423,7 @@ func TestNewDriverTrend(t *testing.T) {
 	require.NotNil(t, trend)
 	assert.False(t, trend.Others)
 	assert.Equal(t, newLineChart(labels, own, nil, o), trend.Chart)
+	assert.Equal(t, []string{"1 Sep|80%", "2 Sep|no figure", "3 Sep|70%"}, tips(trend.Chart))
 
 	// The floor drops with the lowest day, the others' days included.
 	days[0].OnTimePercent, days[2].OthersOnTimePercent = share(41), share(30)
