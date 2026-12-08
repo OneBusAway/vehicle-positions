@@ -53,7 +53,7 @@ type VehicleState struct {
 	// whose shape was drawn through its stops, off route, not yet left its
 	// first stop or past its last, a stop with no time and no timed stop
 	// after it, no run of the trip to judge against, further from it than
-	// maxScheduleDeviation, and a vehicle seeded at startup until it next
+	// MaxScheduleDeviation, and a vehicle seeded at startup until it next
 	// reports. Only driver reports reach the tracker, so a rider-derived
 	// vehicle never has one.
 	ScheduleDeviation *time.Duration

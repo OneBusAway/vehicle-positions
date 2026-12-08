@@ -51,7 +51,7 @@ func TestScheduleDeviation(t *testing.T) {
 		{"past the last stop", t6, t6.Shape.Length + tracking.StoppedAtDistance + 1, trackingtest.Clock(day, 12, 21, 0), nil},
 		{"a trip run by headway", headway, between, trackingtest.Clock(day, 12, 13, 30), nil},
 		{"a shape drawn through the stops", t4, 300, trackingtest.Clock(day, 10, 5, 0), nil},
-		// Further off than maxScheduleDeviation, either way, the vehicle is
+		// Further off than MaxScheduleDeviation, either way, the vehicle is
 		// on some other run.
 		{"90 minutes late", t6, between, trackingtest.Clock(day, 13, 37, 30), trackingtest.Dur(90 * time.Minute)},
 		{"over 90 minutes late", t6, between, trackingtest.Clock(day, 13, 37, 31), nil},
