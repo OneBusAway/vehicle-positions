@@ -861,9 +861,15 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
   window says **On time** in green with the difference beside it. An early
   stop is red and a late one is blue, as in the OneBusAway apps. A stop your
   schedule does not mark as a timepoint shows its time but is not counted. On
-  a running trip, a stop the vehicle has not got to yet says **not yet**. A
-  trip run by headway shows only when it passed each stop, and a trip started
-  with only a route has no stop list.
+  a running trip, a stop the vehicle has not got to yet says **not yet**. If
+  your server has arrival predictions on (`ARRIVAL_PREDICTIONS_ENABLED`; ask
+  whoever runs it), such a stop says instead when the vehicle is expected
+  there, in grey, with how far that is from its scheduled arrival, and on a
+  wide screen the column is headed **Passed or expected**. These are the times the feed sends
+  riders' apps, predicted from how long vehicles have taken between those
+  stops before, so they get no **On time** verdict until the vehicle is
+  there. A trip run by headway shows only when it passed each stop, and a
+  trip started with only a route has no stop list.
 - **Gaps in reports** lists each gap's times, and **Show** goes to it on the
   map.
 - **Download CSV** saves the trip's reports. One file holds at most 1,000, so
@@ -1218,6 +1224,8 @@ https://your-server/gtfs-rt/trip-updates
 
 It shows a vehicle only while the server knows how late it is, so not one on a
 headway route, one whose driver gave only the route, or one off its route.
+With arrival predictions on, the same feed also says when each vehicle is
+expected at each stop ahead of it.
 
 What you write on [Rider notices](#rider-notices) goes out at a third address,
 the service alerts feed. Hand it over with the others so that riders' apps

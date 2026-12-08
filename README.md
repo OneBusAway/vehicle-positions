@@ -30,6 +30,8 @@ To watch the whole system run on your machine, `make demo` starts it with a
 sample agency's schedule and simulated vehicles: see
 [`docs/demo.md`](docs/demo.md). How the server held up with 50, 100 and 200
 vehicles on one CPU and 1 GB is in [`docs/load-test.md`](docs/load-test.md).
+How arrival predictions are made, and how they scored against the measured
+delay alone, is in [`docs/arrival-predictions.md`](docs/arrival-predictions.md).
 
 ### Admin web UI
 
@@ -258,7 +260,7 @@ This project fills that gap by creating a lightweight, open-source vehicle track
 ### Non-Goals
 
 - Offline data queuing and sync for the GSoC deliverable (v1 required an active network connection to report locations). Both driver apps have it now; see [v2: Offline Queuing and Sync](#v2-offline-queuing-and-sync)
-- Arrival predictions (the server publishes a Trip Updates feed, but it carries only the delay measured from each driver vehicle's position against the schedule, so that OneBusAway servers, which build their vehicles from trip updates, can show them; there is no arrival-time model, no learning from history and no dwell or traffic estimates, a separate, significantly more complex problem that can build on this data later)
+- Arrival predictions for the GSoC deliverable (the Trip Updates feed carried only the delay measured from each driver vehicle's position against the schedule, so that OneBusAway servers, which build their vehicles from trip updates, can show them). Built since, off by default: the server learns how long vehicles take between stops from its ended trips and predicts the arrival at each stop ahead; see [`docs/arrival-predictions.md`](docs/arrival-predictions.md)
 - iOS driver app for the GSoC deliverable (the target user base overwhelmingly uses Android). An iOS driver app with CarPlay was added later by the project owner; see docs/superpowers/specs/2026-09-14-ios-driver-app-carplay-design.md
 - Rider-facing features (riders consume the GTFS-RT feed through existing apps like OneBusAway; this project focuses on the data production side)
 - Replacing existing AVL systems for agencies that already have them
@@ -1018,7 +1020,7 @@ This timeline follows the GSoC 2026 standard coding period (May 25 – August 24
 
 ## 8. How This Connects to OneBusAway
 
-The output of this project is a GTFS-RT Vehicle Positions feed, with a Trip Updates feed beside it. [Maglev](https://github.com/OneBusAway/maglev), the OneBusAway server written in Go, reads the positions feed as-is and shows the vehicles: once a transit agency deploys the Vehicle Tracker server and equips its drivers with the app, the feed can be pointed at a Maglev instance as a realtime data source, with no changes to Maglev. The Java OneBusAway server (the application suite that onebusaway-docker runs, as of 2.7.2) builds vehicle records only from a trip updates feed and uses a vehicle position only to place the vehicle of a trip update, so it needs both. `GET /gtfs-rt/trip-updates` carries, for each driver vehicle, the delay the server measured from its position against the schedule and the `vehicle.id` the positions feed gives it. A vehicle whose delay is not known (a trip in `frequencies.txt`, a driver who gave only the route, a vehicle off its route or more than 90 minutes off its timetable, or a rider-reported trip) is left out of it rather than published as on time, so the Java server does not show that vehicle at that moment. [docs/deployment.md](docs/deployment.md#11-connecting-the-feed-to-onebusaway) shows how to point each server at the feeds.
+The output of this project is a GTFS-RT Vehicle Positions feed, with a Trip Updates feed beside it. [Maglev](https://github.com/OneBusAway/maglev), the OneBusAway server written in Go, reads the positions feed as-is and shows the vehicles: once a transit agency deploys the Vehicle Tracker server and equips its drivers with the app, the feed can be pointed at a Maglev instance as a realtime data source, with no changes to Maglev. The Java OneBusAway server (the application suite that onebusaway-docker runs, as of 2.7.2) builds vehicle records only from a trip updates feed and uses a vehicle position only to place the vehicle of a trip update, so it needs both. `GET /gtfs-rt/trip-updates` carries, for each driver vehicle, the delay the server measured from its position against the schedule and the `vehicle.id` the positions feed gives it. With `ARRIVAL_PREDICTIONS_ENABLED` on, it also carries a predicted arrival at each stop ahead, learned from how long vehicles took between those stops before ([`docs/arrival-predictions.md`](docs/arrival-predictions.md)). A vehicle whose delay is not known (a trip in `frequencies.txt`, a driver who gave only the route, a vehicle off its route or more than 90 minutes off its timetable, or a rider-reported trip) is left out of it rather than published as on time, so the Java server does not show that vehicle at that moment. [docs/deployment.md](docs/deployment.md#11-connecting-the-feed-to-onebusaway) shows how to point each server at the feeds.
 
 A third feed, `GET /gtfs-rt/service-alerts`, carries what the agency tells its riders: a detour, a stop that has moved, no service on a route. An admin writes a notice on the **Rider notices** page of the admin UI, or a script posts it to `/api/v1/admin/notices`, saying what is happening, which routes and stops it covers and until when. The feed sends each notice that has not ended as one GTFS-RT `Alert`, from its next fetch, and Maglev shows it beside the arrivals of those routes and stops once the feed is its `service-alerts-url`. [`docs/operator-manual.md`](docs/operator-manual.md#rider-notices) has the page, and [`docs/deployment.md`](docs/deployment.md#11-connecting-the-feed-to-onebusaway) has what the feed carries.
 
@@ -1034,7 +1036,7 @@ Left out of v1 to keep the GSoC scope achievable, and built since in both driver
 
 ### Other Future Work
 
-- **Arrival predictions:** Use the historical location data to estimate arrival times at stops, rather than leaving consumers to add the current measured delay to the timetable as the Trip Updates feed does today
+- **Arrival predictions:** Built since, off by default (`ARRIVAL_PREDICTIONS_ENABLED`). The server learns stop-to-stop times from the trails of ended trips, and the Trip Updates feed carries a predicted arrival at each stop ahead. On a large agency's bus times for the second half of October 2026, learned from the weeks before, its mean miss was 114 s, against 160 s for the timetable plus the measured delay. [`docs/arrival-predictions.md`](docs/arrival-predictions.md) has how it works and how to measure it on your own trips first
 - **Driver incentives and gamification:** Track on-time performance, route adherence, and other metrics to help agencies improve service quality
 - **Passenger counting:** Integrate with Android’s camera or simple tap-counter UI to estimate ridership
 - **Multi-agency support:** Add tenant isolation so a single server instance can serve multiple transit agencies

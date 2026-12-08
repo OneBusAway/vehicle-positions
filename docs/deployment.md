@@ -12,7 +12,8 @@ What you are deploying is one Go binary plus one PostgreSQL database. The
 binary ingests location reports from the Android driver app, keeps the current
 position of every active vehicle in memory, and publishes a standard GTFS
 Realtime **Vehicle Positions** feed at `GET /gtfs-rt/vehicle-positions`, with
-a **Trip Updates** feed carrying each vehicle's measured delay at
+a **Trip Updates** feed carrying each vehicle's measured delay (and, with
+arrival predictions on, its expected arrival at each stop ahead) at
 `GET /gtfs-rt/trip-updates` and a **Service Alerts** feed carrying the notices
 an admin writes for riders at `GET /gtfs-rt/service-alerts`. The
 same binary serves a browser admin UI at `/admin` (sign-in, dashboard, live
@@ -1084,6 +1085,19 @@ server restored at startup, until its next report; every rider-reported trip;
 and a vehicle more than 90 minutes early or late, which is on another run
 than the one it names, most often because the phone sent another day's
 `start_date`. Maglev reads the positions feed alone and needs none of this.
+
+With `ARRIVAL_PREDICTIONS_ENABLED` on (off by default; see
+[arrival-predictions.md](arrival-predictions.md), and measure it on your own
+trips first), each `TripUpdate` has one `stop_time_update` for each stop from
+the one the vehicle is at or heading to through the last of its trip, each
+with the arrival `delay` and `time` predicted for that stop. The trip's
+`delay` stays the one measured. Maglev uses these once it is given the trip
+updates feed too, as the `trip-updates-url` beside the `vehicle-positions-url`
+of the same entry in `gtfs-rt-feeds`: it then shows each stop at its own
+update's time. The Java server takes each update's delay as the trip's from
+that stop on, so it should show the same times; that is read from its code,
+not tried. The feed grows with it: for 200 vehicles, about 15 KB with one
+update each and about 135 KB with 30 stops ahead of each.
 
 **Rider notices** go out in a third feed, GTFS Realtime Service Alerts:
 

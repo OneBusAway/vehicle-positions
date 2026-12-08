@@ -232,7 +232,7 @@ was before this setting existed.
 
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
-| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips, and publish a predicted arrival for each stop ahead of each vehicle in the Trip Updates feed. When off, no trip is read, nothing is kept and the feed carries one `stop_time_update` per vehicle. Unparseable: warn and default. |
+| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips, and publish a predicted arrival for each stop ahead of each vehicle in the Trip Updates feed. When off, no trip is read, nothing is kept and the feed carries one `stop_time_update` per vehicle. Measure it on your own trips before turning it on: see [arrival-predictions.md](arrival-predictions.md). Unparseable: warn and default. |
 
 ## Security and proxying
 
