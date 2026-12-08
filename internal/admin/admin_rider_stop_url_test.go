@@ -66,6 +66,10 @@ func TestRiderStopURL_For(t *testing.T) {
 		{"in a fragment after a query a space is escaped as in the path, not as in the query", RiderStopURL("https://rider.example.org/?lang=en#/stops/{stop_id}"), "Bay 4", "https://rider.example.org/?lang=en#/stops/Bay%204"},
 		{"a fragment after the ID's part of the path does not hide a step", anchored, "..", ""},
 		{"and is kept after an ID", anchored, "75403", "https://wayfinder.example.org/stops/75403#map"},
+		{"an escaped dot written beside the ID makes a step with a dot ID", RiderStopURL("https://wayfinder.example.org/stops/%2e{stop_id}"), ".", ""},
+		{"in either case, on either side", RiderStopURL("https://wayfinder.example.org/stops/{stop_id}%2E"), ".", ""},
+		{"and with any other ID is part of a name", RiderStopURL("https://wayfinder.example.org/stops/%2e{stop_id}"), "ST2", "https://wayfinder.example.org/stops/%2eST2"},
+		{"an ID that is %2E is escaped, so it is a name, not a step", part, "%2E", "https://wayfinder.example.org/stops/%252E"},
 		{"no rider app, no address", "", "75403", ""},
 	} {
 		assert.Equal(t, tc.want, tc.stops.For(tc.stopID), tc.name)

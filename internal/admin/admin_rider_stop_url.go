@@ -55,7 +55,9 @@ func (r RiderStopURL) For(stopID string) string {
 			continue
 		}
 		parts[i] = strings.ReplaceAll(part, riderStopPlaceholder, url.PathEscape(stopID))
-		if parts[i] == "." || parts[i] == ".." {
+		// The ID cannot bring a %2E (PathEscape turns its % into %25), but
+		// the address as written can put one beside it.
+		if step := strings.ReplaceAll(strings.ToLower(parts[i]), "%2e", "."); step == "." || step == ".." {
 			return ""
 		}
 	}
