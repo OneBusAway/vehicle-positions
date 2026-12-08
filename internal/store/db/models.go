@@ -179,6 +179,17 @@ type RiderNoticeTarget struct {
 	StopID   string
 }
 
+type SegmentTime struct {
+	FromStopID string
+	ToStopID   string
+	DayType    int16
+	Hour       int16
+	Runs       int32
+	MeanS      float64
+	ScheduledS float64
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type ServiceDayTotal struct {
 	ServiceDate  pgtype.Date
 	OnTimeEarlyS int32
@@ -188,16 +199,17 @@ type ServiceDayTotal struct {
 }
 
 type Trip struct {
-	ID         int64
-	UserID     int64
-	VehicleID  string
-	RouteID    string
-	GtfsTripID string
-	StartTime  pgtype.Timestamptz
-	EndTime    pgtype.Timestamptz
-	Status     string
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
+	ID                int64
+	UserID            int64
+	VehicleID         string
+	RouteID           string
+	GtfsTripID        string
+	StartTime         pgtype.Timestamptz
+	EndTime           pgtype.Timestamptz
+	Status            string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	ArrivalsLearnedAt pgtype.Timestamptz
 }
 
 type User struct {
