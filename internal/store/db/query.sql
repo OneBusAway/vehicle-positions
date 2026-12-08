@@ -828,10 +828,25 @@ LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 -- the status adds nothing to that test: it is there because
 -- idx_trips_arrivals_unlearned is only used by a query that repeats its
 -- condition.
-SELECT id, gtfs_trip_id
-FROM trips
-WHERE status = 'completed' AND arrivals_learned_at IS NULL AND end_time < sqlc.arg(ended_before)
-ORDER BY id
+--
+-- A trip is taken once its trail reaches its end, a fix recorded from
+-- early_seconds before end_time to late_seconds after it (the arrivals.Store
+-- contract says why), or once its end is before uploads_closed_before and no
+-- fix of it can still be uploaded. The fix is looked for as ListTrails looks
+-- for the trail, by vehicle, driver and time, so
+-- idx_location_points_vehicle_driver_timestamp answers it.
+SELECT t.id, t.gtfs_trip_id
+FROM trips t
+WHERE t.status = 'completed' AND t.arrivals_learned_at IS NULL AND t.end_time < sqlc.arg(ended_before)
+  AND (t.end_time < sqlc.arg(uploads_closed_before)
+       OR EXISTS (
+           SELECT 1
+           FROM location_points lp
+           WHERE lp.vehicle_id = t.vehicle_id
+             AND lp.driver_id = t.user_id::text
+             AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint - sqlc.arg(early_seconds)::bigint
+             AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint + sqlc.arg(late_seconds)::bigint))
+ORDER BY t.id
 LIMIT sqlc.arg(batch_size)
 FOR UPDATE SKIP LOCKED;
 

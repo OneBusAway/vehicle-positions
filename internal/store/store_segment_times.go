@@ -44,8 +44,11 @@ func (s *Store) LearnEndedTrips(ctx context.Context, endedBefore time.Time, limi
 	taken := 0
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		trips, err := q.ClaimTripsToLearn(ctx, db.ClaimTripsToLearnParams{
-			EndedBefore: pgtype.Timestamptz{Time: endedBefore, Valid: true},
-			BatchSize:   int32(limit),
+			EndedBefore:         pgtype.Timestamptz{Time: endedBefore, Valid: true},
+			UploadsClosedBefore: pgtype.Timestamptz{Time: endedBefore.Add(-model.MaxHistoryAge), Valid: true},
+			EarlySeconds:        int64(arrivals.TrailEndEarly / time.Second),
+			LateSeconds:         int64(arrivals.TrailEndLate / time.Second),
+			BatchSize:           int32(limit),
 		})
 		if err != nil {
 			return fmt.Errorf("claim trips to learn: %w", err)

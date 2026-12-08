@@ -166,17 +166,28 @@ func (q *Queries) CheckUserVehicleAssignmentForShare(ctx context.Context, arg Ch
 }
 
 const claimTripsToLearn = `-- name: ClaimTripsToLearn :many
-SELECT id, gtfs_trip_id
-FROM trips
-WHERE status = 'completed' AND arrivals_learned_at IS NULL AND end_time < $1
-ORDER BY id
-LIMIT $2
+SELECT t.id, t.gtfs_trip_id
+FROM trips t
+WHERE t.status = 'completed' AND t.arrivals_learned_at IS NULL AND t.end_time < $1
+  AND (t.end_time < $2
+       OR EXISTS (
+           SELECT 1
+           FROM location_points lp
+           WHERE lp.vehicle_id = t.vehicle_id
+             AND lp.driver_id = t.user_id::text
+             AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint - $3::bigint
+             AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint + $4::bigint))
+ORDER BY t.id
+LIMIT $5
 FOR UPDATE SKIP LOCKED
 `
 
 type ClaimTripsToLearnParams struct {
-	EndedBefore pgtype.Timestamptz
-	BatchSize   int32
+	EndedBefore         pgtype.Timestamptz
+	UploadsClosedBefore pgtype.Timestamptz
+	EarlySeconds        int64
+	LateSeconds         int64
+	BatchSize           int32
 }
 
 type ClaimTripsToLearnRow struct {
@@ -192,8 +203,21 @@ type ClaimTripsToLearnRow struct {
 // the status adds nothing to that test: it is there because
 // idx_trips_arrivals_unlearned is only used by a query that repeats its
 // condition.
+//
+// A trip is taken once its trail reaches its end, a fix recorded from
+// early_seconds before end_time to late_seconds after it (the arrivals.Store
+// contract says why), or once its end is before uploads_closed_before and no
+// fix of it can still be uploaded. The fix is looked for as ListTrails looks
+// for the trail, by vehicle, driver and time, so
+// idx_location_points_vehicle_driver_timestamp answers it.
 func (q *Queries) ClaimTripsToLearn(ctx context.Context, arg ClaimTripsToLearnParams) ([]ClaimTripsToLearnRow, error) {
-	rows, err := q.db.Query(ctx, claimTripsToLearn, arg.EndedBefore, arg.BatchSize)
+	rows, err := q.db.Query(ctx, claimTripsToLearn,
+		arg.EndedBefore,
+		arg.UploadsClosedBefore,
+		arg.EarlySeconds,
+		arg.LateSeconds,
+		arg.BatchSize,
+	)
 	if err != nil {
 		return nil, err
 	}
