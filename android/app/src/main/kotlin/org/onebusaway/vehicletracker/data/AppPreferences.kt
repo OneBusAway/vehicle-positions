@@ -48,6 +48,9 @@ internal val PREFS_RETRY_MAX_DELAY = 16.seconds
  * The failures are counted since the last read that worked, not for the life of the collector, as `retryWhen`'s own
  * count is. A screen's collector lives for hours: counted that way, a failure long after one that recovered was not
  * logged, and waited the longest backoff before its first retry.
+ *
+ * So a file that reads and fails by turns never backs off past [initialDelay], and logs each failure. That is meant:
+ * each is a new failure after a read that worked, and one read a second is no load on the phone.
  */
 internal fun Flow<Preferences>.retryWithEmptyOnIoFailure(
     tag: String,

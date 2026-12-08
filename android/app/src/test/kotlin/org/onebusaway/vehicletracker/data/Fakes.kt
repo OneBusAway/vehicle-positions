@@ -179,6 +179,9 @@ class FakeTripStateStore : TripStateStore {
     /** How many reads of the trip still fail, as the real store's do while its file can't be read. */
     var readFailures = 0
 
+    /** How many reads fail after the next one that works: a second failure, for the caller that reads next. */
+    var readFailuresAfterAGoodRead = 0
+
     /** As the real store's flow does, it answers a read that fails as no trip. */
     override val activeTrip: Flow<ActiveTrip?> = tripState.map { if (readFailures > 0) null else it }
     override suspend fun readActiveTrip(): ActiveTrip? {
@@ -186,6 +189,8 @@ class FakeTripStateStore : TripStateStore {
             readFailures--
             throw IOException("the file can't be read right now")
         }
+        readFailures = readFailuresAfterAGoodRead
+        readFailuresAfterAGoodRead = 0
         return tripState.value
     }
     override val unconfirmedEnds = unconfirmedEndsState
