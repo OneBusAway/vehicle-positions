@@ -818,3 +818,37 @@ FROM rider_notices
 WHERE ended_at IS NOT NULL OR ends_at <= sqlc.arg(now)
 ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: ClaimTripsToLearn :many
+-- Ended trips not yet learned from, the oldest first, locked until the
+-- transaction that learns from them ends. A trip another server has locked is
+-- passed over, so no two learn from the same trip. A trip counts as ended once
+-- end_time is before ended_before: the caller keeps it a little in the past,
+-- so the trail is whole when it is read. A running trip has no end_time, so
+-- the status adds nothing to that test: it is there because
+-- idx_trips_arrivals_unlearned is only used by a query that repeats its
+-- condition.
+SELECT id, gtfs_trip_id
+FROM trips
+WHERE status = 'completed' AND arrivals_learned_at IS NULL AND end_time < sqlc.arg(ended_before)
+ORDER BY id
+LIMIT sqlc.arg(batch_size)
+FOR UPDATE SKIP LOCKED;
+
+-- name: MarkTripsLearned :exec
+UPDATE trips SET arrivals_learned_at = now() WHERE id = ANY(sqlc.arg(ids)::bigint[]);
+
+-- name: FoldSegmentTime :exec
+-- Adds one drive to its row. A row's means are those of its last max_runs
+-- drives, more or less: once runs is at the cap a drive moves each by one part
+-- in the cap.
+INSERT INTO segment_times (from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s)
+VALUES (sqlc.arg(from_stop_id), sqlc.arg(to_stop_id), sqlc.arg(day_type), sqlc.arg(hour), 1,
+        sqlc.arg(took_s), sqlc.arg(scheduled_s))
+ON CONFLICT (from_stop_id, to_stop_id, day_type, hour) DO UPDATE
+SET runs = LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
+    mean_s = segment_times.mean_s
+        + (EXCLUDED.mean_s - segment_times.mean_s) / LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
+    scheduled_s = segment_times.scheduled_s
+        + (EXCLUDED.scheduled_s - segment_times.scheduled_s) / LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
+    updated_at = now();

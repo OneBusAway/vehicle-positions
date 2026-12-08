@@ -165,6 +165,53 @@ func (q *Queries) CheckUserVehicleAssignmentForShare(ctx context.Context, arg Ch
 	return i, err
 }
 
+const claimTripsToLearn = `-- name: ClaimTripsToLearn :many
+SELECT id, gtfs_trip_id
+FROM trips
+WHERE status = 'completed' AND arrivals_learned_at IS NULL AND end_time < $1
+ORDER BY id
+LIMIT $2
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimTripsToLearnParams struct {
+	EndedBefore pgtype.Timestamptz
+	BatchSize   int32
+}
+
+type ClaimTripsToLearnRow struct {
+	ID         int64
+	GtfsTripID string
+}
+
+// Ended trips not yet learned from, the oldest first, locked until the
+// transaction that learns from them ends. A trip another server has locked is
+// passed over, so no two learn from the same trip. A trip counts as ended once
+// end_time is before ended_before: the caller keeps it a little in the past,
+// so the trail is whole when it is read. A running trip has no end_time, so
+// the status adds nothing to that test: it is there because
+// idx_trips_arrivals_unlearned is only used by a query that repeats its
+// condition.
+func (q *Queries) ClaimTripsToLearn(ctx context.Context, arg ClaimTripsToLearnParams) ([]ClaimTripsToLearnRow, error) {
+	rows, err := q.db.Query(ctx, claimTripsToLearn, arg.EndedBefore, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimTripsToLearnRow
+	for rows.Next() {
+		var i ClaimTripsToLearnRow
+		if err := rows.Scan(&i.ID, &i.GtfsTripID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearAlert = `-- name: ClearAlert :exec
 UPDATE alert_history SET cleared_at = $1
 WHERE id = $2 AND cleared_at IS NULL
@@ -818,6 +865,45 @@ func (q *Queries) EndTripByID(ctx context.Context, id int64) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const foldSegmentTime = `-- name: FoldSegmentTime :exec
+INSERT INTO segment_times (from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s)
+VALUES ($1, $2, $3, $4, 1,
+        $5, $6)
+ON CONFLICT (from_stop_id, to_stop_id, day_type, hour) DO UPDATE
+SET runs = LEAST(segment_times.runs + 1, $7::int),
+    mean_s = segment_times.mean_s
+        + (EXCLUDED.mean_s - segment_times.mean_s) / LEAST(segment_times.runs + 1, $7::int),
+    scheduled_s = segment_times.scheduled_s
+        + (EXCLUDED.scheduled_s - segment_times.scheduled_s) / LEAST(segment_times.runs + 1, $7::int),
+    updated_at = now()
+`
+
+type FoldSegmentTimeParams struct {
+	FromStopID string
+	ToStopID   string
+	DayType    int16
+	Hour       int16
+	TookS      float64
+	ScheduledS float64
+	MaxRuns    int32
+}
+
+// Adds one drive to its row. A row's means are those of its last max_runs
+// drives, more or less: once runs is at the cap a drive moves each by one part
+// in the cap.
+func (q *Queries) FoldSegmentTime(ctx context.Context, arg FoldSegmentTimeParams) error {
+	_, err := q.db.Exec(ctx, foldSegmentTime,
+		arg.FromStopID,
+		arg.ToStopID,
+		arg.DayType,
+		arg.Hour,
+		arg.TookS,
+		arg.ScheduledS,
+		arg.MaxRuns,
+	)
+	return err
+}
+
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
 SELECT id, name, key_hash, active, last_used_at, created_at, updated_at
 FROM api_keys
@@ -863,9 +949,22 @@ FROM trips
 WHERE user_id = $1 AND status = 'active'
 `
 
-func (q *Queries) GetActiveTripByUser(ctx context.Context, userID int64) (Trip, error) {
+type GetActiveTripByUserRow struct {
+	ID         int64
+	UserID     int64
+	VehicleID  string
+	RouteID    string
+	GtfsTripID string
+	StartTime  pgtype.Timestamptz
+	EndTime    pgtype.Timestamptz
+	Status     string
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) GetActiveTripByUser(ctx context.Context, userID int64) (GetActiveTripByUserRow, error) {
 	row := q.db.QueryRow(ctx, getActiveTripByUser, userID)
-	var i Trip
+	var i GetActiveTripByUserRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -2730,6 +2829,15 @@ func (q *Queries) MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const markTripsLearned = `-- name: MarkTripsLearned :exec
+UPDATE trips SET arrivals_learned_at = now() WHERE id = ANY($1::bigint[])
+`
+
+func (q *Queries) MarkTripsLearned(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, markTripsLearned, ids)
+	return err
+}
+
 const raiseAlert = `-- name: RaiseAlert :one
 INSERT INTO alert_history (kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -2954,14 +3062,27 @@ type StartTripParams struct {
 	GtfsTripID string
 }
 
-func (q *Queries) StartTrip(ctx context.Context, arg StartTripParams) (Trip, error) {
+type StartTripRow struct {
+	ID         int64
+	UserID     int64
+	VehicleID  string
+	RouteID    string
+	GtfsTripID string
+	StartTime  pgtype.Timestamptz
+	EndTime    pgtype.Timestamptz
+	Status     string
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) StartTrip(ctx context.Context, arg StartTripParams) (StartTripRow, error) {
 	row := q.db.QueryRow(ctx, startTrip,
 		arg.UserID,
 		arg.VehicleID,
 		arg.RouteID,
 		arg.GtfsTripID,
 	)
-	var i Trip
+	var i StartTripRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,

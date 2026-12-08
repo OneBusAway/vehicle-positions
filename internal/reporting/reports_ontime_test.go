@@ -75,9 +75,9 @@ func TestPassedAt(t *testing.T) {
 func TestLeftStopAt(t *testing.T) {
 	t1 := *ridertest.MustTrip(t, reportingtest.ReportFixtureIndex(t), "T1")
 	t1.StopTimes = slices.Clone(t1.StopTimes)
-	assert.InDelta(t, 530, leftStopAt(&t1, 1), 0.001)
+	assert.InDelta(t, 530, LeftStopAt(&t1, 1), 0.001)
 	t1.StopTimes[1].AlongShape = t1.Shape.Length - 10
-	assert.InDelta(t, t1.Shape.Length, leftStopAt(&t1, 1), 0.001)
+	assert.InDelta(t, t1.Shape.Length, LeftStopAt(&t1, 1), 0.001)
 }
 
 func TestJudgedStops(t *testing.T) {

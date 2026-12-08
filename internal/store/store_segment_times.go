@@ -1,0 +1,77 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+var _ arrivals.Store = (*Store)(nil)
+
+// LearnEndedTrips implements arrivals.Store. The trips it takes stay locked
+// until it returns, and a trip another server holds is passed over, so two
+// servers on one database never learn from the same trip.
+func (s *Store) LearnEndedTrips(ctx context.Context, endedBefore time.Time, limit int,
+	stretches func(trip arrivals.EndedTrip, trail []model.LocationPoint) []arrivals.Stretch) (int, error) {
+	taken := 0
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		trips, err := q.ClaimTripsToLearn(ctx, db.ClaimTripsToLearnParams{
+			EndedBefore: pgtype.Timestamptz{Time: endedBefore, Valid: true},
+			BatchSize:   int32(limit),
+		})
+		if err != nil {
+			return fmt.Errorf("claim trips to learn: %w", err)
+		}
+		if len(trips) == 0 {
+			return nil
+		}
+		ids := make([]int64, 0, len(trips))
+		for _, trip := range trips {
+			ids = append(ids, trip.ID)
+		}
+		trails, err := listTrails(ctx, q, ids)
+		if err != nil {
+			return err
+		}
+		var learned []arrivals.Stretch
+		for _, trip := range trips {
+			learned = append(learned, stretches(arrivals.EndedTrip{ID: trip.ID, GTFSTripID: trip.GtfsTripID}, trails[trip.ID])...)
+		}
+		// Rows are written in key order, so two servers adding to the same
+		// rows lock them in the same order and neither waits on the other
+		// for ever. The sort is stable: one row's drives stay oldest first.
+		slices.SortStableFunc(learned, func(a, b arrivals.Stretch) int {
+			return cmp.Or(cmp.Compare(a.FromStopID, b.FromStopID), cmp.Compare(a.ToStopID, b.ToStopID),
+				cmp.Compare(a.DayType, b.DayType), cmp.Compare(a.Hour, b.Hour))
+		})
+		for _, st := range learned {
+			if err := q.FoldSegmentTime(ctx, db.FoldSegmentTimeParams{
+				FromStopID: st.FromStopID,
+				ToStopID:   st.ToStopID,
+				DayType:    int16(st.DayType),
+				Hour:       int16(st.Hour),
+				TookS:      st.Took.Seconds(),
+				ScheduledS: st.Scheduled.Seconds(),
+				MaxRuns:    arrivals.MaxRuns,
+			}); err != nil {
+				return fmt.Errorf("add a drive from %s to %s: %w", st.FromStopID, st.ToStopID, err)
+			}
+		}
+		if err := q.MarkTripsLearned(ctx, ids); err != nil {
+			return fmt.Errorf("mark trips learned: %w", err)
+		}
+		taken = len(trips)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return taken, nil
+}

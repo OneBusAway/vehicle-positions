@@ -357,7 +357,12 @@ func (s *Store) ListTripLocations(ctx context.Context, tripID int64) ([]model.Lo
 // id asked for has a trail, empty when the trip has no points or does not
 // exist.
 func (s *Store) ListTrails(ctx context.Context, tripIDs []int64) (map[int64][]model.LocationPoint, error) {
-	rows, err := s.queries.ListTrails(ctx, tripIDs)
+	return listTrails(ctx, s.queries, tripIDs)
+}
+
+// listTrails is ListTrails through q, for a caller already in a transaction.
+func listTrails(ctx context.Context, q *db.Queries, tripIDs []int64) (map[int64][]model.LocationPoint, error) {
+	rows, err := q.ListTrails(ctx, tripIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list trip locations: %w", err)
 	}

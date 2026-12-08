@@ -222,7 +222,7 @@ func judgeDriven(trip *rider.TripInfo, dayStart time.Time, runs [][]PlacedFix, s
 func judgeRuns(trip *rider.TripInfo, dayStart time.Time, runs [][]PlacedFix, s ReportSettings) (RunEvaluation, []StopVerdict) {
 	last := len(trip.StopTimes) - 1
 	departure := func(i int) (time.Duration, bool) {
-		at, ok := firstPassedAt(runs, leftStopAt(trip, i))
+		at, ok := firstPassedAt(runs, LeftStopAt(trip, i))
 		return at.Sub(dayStart.Add(trip.StopTimes[i].Departure)), ok
 	}
 	arrival := func(i int) (time.Duration, bool) {
@@ -255,11 +255,12 @@ func judgeRuns(trip *rider.TripInfo, dayStart time.Time, runs [][]PlacedFix, s R
 	return eval, verdicts
 }
 
-// leftStopAt is how far along trip's shape a run has left its i'th stop:
+// LeftStopAt is how far along trip's shape a run has left its i'th stop:
 // tracking.StoppedAtDistance past it, or the end of the shape if that is nearer. On
-// time judges a departure there and the gaps between vehicles are measured
-// there, so the two agree on when a vehicle left a stop.
-func leftStopAt(trip *rider.TripInfo, i int) float64 {
+// time judges a departure there, the gaps between vehicles are measured there
+// and a trip's first stretch is timed from there (internal/arrivals), so all
+// three agree on when a vehicle left a stop.
+func LeftStopAt(trip *rider.TripInfo, i int) float64 {
 	return math.Min(trip.StopTimes[i].AlongShape+tracking.StoppedAtDistance, trip.Shape.Length)
 }
 
@@ -270,7 +271,7 @@ func judgedAt(trip *rider.TripInfo, i int) float64 {
 	if i == len(trip.StopTimes)-1 {
 		return math.Max(trip.StopTimes[i].AlongShape-tracking.StoppedAtDistance, 0)
 	}
-	return leftStopAt(trip, i)
+	return LeftStopAt(trip, i)
 }
 
 // JudgedStops returns the indexes of the stops a run is judged at: the
