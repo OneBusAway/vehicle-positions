@@ -1219,8 +1219,9 @@ paths:
 
         `400` means the notice breaks one of these rules; `503` means no
         schedule is loaded, so there is no route or stop for a notice to
-        cover. Nothing in the request is wrong then, and the same request is
-        taken once a schedule is loaded.
+        cover. The schedule is looked for before the times and the texts are
+        checked, so the request may succeed once a schedule is loaded, or be
+        refused then for a rule it breaks.
       requestBody:
         required: true
         content:

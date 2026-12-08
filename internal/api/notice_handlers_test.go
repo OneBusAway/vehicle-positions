@@ -412,7 +412,8 @@ func TestHandleCreateNotice_Refusals(t *testing.T) {
 
 // TestHandleWriteNotice_WithNoScheduleLoaded: a write with no schedule loaded
 // is a 503, as the schedule's own routes answer then, and not the 400 of a
-// notice at fault: the same request is taken once a schedule is loaded.
+// notice at fault: a request the rules accept is taken once a schedule is
+// loaded.
 func TestHandleWriteNotice_WithNoScheduleLoaded(t *testing.T) {
 	st, _, _ := noticeFixture(t)
 	var loaded *rider.Index

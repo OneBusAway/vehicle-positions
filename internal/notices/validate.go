@@ -40,7 +40,9 @@ func fieldError(field, format string, args ...any) *FieldError {
 // ErrNoSchedule refuses every draft while no schedule is loaded. It is a
 // *FieldError as any refusal is, so the form says it at what the notice
 // covers. The admin API tells it apart: nothing the request holds is wrong,
-// and the same request is taken once a schedule is loaded.
+// and the request may succeed once a schedule is loaded. It is looked for
+// before the times and the texts are checked, so a draft with those at fault
+// is refused for them only then.
 var ErrNoSchedule = fieldError("targets", "no schedule is loaded, so there is nothing for a notice to cover")
 
 // htmlTag matches an opening or closing tag. No app that shows a notice
