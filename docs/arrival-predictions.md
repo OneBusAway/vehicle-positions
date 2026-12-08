@@ -26,7 +26,12 @@ published, and how to measure them on your own trips before you turn them on.
   stops, kind of day and hour that vehicles have driven. Each ended trip gets
   `arrivals_learned_at` once it has been learned from. Nothing in
   `segment_times` names a driver or a vehicle or keeps a position, so
-  `LOCATION_RETENTION_PERIOD` leaves it alone.
+  `LOCATION_RETENTION_PERIOD` leaves it alone. An index lists the completed
+  trips not yet learned from, so that turning the setting on finds them. While
+  the setting is off it lists every completed trip, at 22.5 bytes a trip, as
+  much as the `trips` table's own key: about 25 MB a year for 200 vehicles
+  driving 15 trips a day each. The trail of a 50-minute trip, a fix every
+  10 seconds, takes 95 KB.
 
 ## How it learns
 
