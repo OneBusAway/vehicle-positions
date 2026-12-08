@@ -265,6 +265,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/trips/{id}", protect(http.HandlerFunc(ui.tripDetailPage)))
 	mux.Handle("GET /admin/reports", protect(http.HandlerFunc(ui.reportsPage)))
 	mux.Handle("GET /admin/reports/drivers", protect(http.HandlerFunc(ui.reportDriversPage)))
+	mux.Handle("GET /admin/reports/drivers/{id}", protect(http.HandlerFunc(ui.reportDriverPage)))
 	mux.Handle("GET /admin/health", protect(http.HandlerFunc(ui.healthPage)))
 	mux.Handle("GET /admin/rider", protect(http.HandlerFunc(ui.riderPage)))
 	mux.Handle("POST /admin/trips/{id}/end", protect(http.HandlerFunc(ui.tripEnd)))

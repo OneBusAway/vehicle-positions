@@ -34,10 +34,13 @@ type tripDetail struct {
 	VehicleID    string
 	VehicleLabel string
 	DriverName   string
-	Route        tripRoute
-	GtfsTripID   string
-	Headsign     string
-	BlockID      string
+	// DriverURL is the driver's page of Analytics on the day this trip
+	// counts in, and empty for a trip that is no run of the schedule's.
+	DriverURL  string
+	Route      tripRoute
+	GtfsTripID string
+	Headsign   string
+	BlockID    string
 	// RouteLine names where the trip goes, from the route's long name and
 	// the trip's headsign: "Thika Road to Roysambu". Empty with neither.
 	RouteLine  string
@@ -248,6 +251,11 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 		return d
 	}
 	d.Headsign, d.BlockID = info.Headsign, info.BlockID
+	if date, ok := tracking.RunServiceDate(ix, info, trip.StartTime); ok {
+		// RunServiceDate writes the date in the layout it is parsed with here.
+		day, _ := time.Parse(model.GtfsDateLayout, date)
+		d.DriverURL = driverReportQuery{Date: day.Format(reporting.ReportDateLayout), Days: 1}.driverURL(trip.UserID)
+	}
 	switch {
 	case d.RouteLine != "" && d.Headsign != "":
 		d.RouteLine += " to " + d.Headsign

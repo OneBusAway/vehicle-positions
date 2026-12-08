@@ -835,11 +835,15 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
 
 - The top shows the vehicle, the route in its colour, whether the trip is
   **Running** or **Completed**, and how it stood at its last stop. Under it
-  are the driver, the vehicle's ID when its name is something else, the GTFS
-  trip and block, when it started and ended, how long it
+  are the driver, the vehicle's ID when its name is something else, the
+  GTFS trip and block, when it started and ended, how long it
   took, how many of its stops were on time and how many reports the phone
-  sent. An active trip has **End trip** here too; it works as on **Trips** and
-  takes you back there.
+  sent. The driver's name opens their day in **Analytics** (see
+  [Drivers](#drivers)) when the trip was a run of a scheduled trip. A trip
+  started with only a route, or one the schedule now loaded does not have on
+  that day, counts for no driver's day, so its name is not a link. An active
+  trip has **End trip** here too; it works as on **Trips** and takes you back
+  there.
 - The map draws the trail in the route's colour over the trip's route in
   grey, with its stops. A dashed line is a gap: more than 5 minutes (the
   staleness threshold) with no report. The marker starts on the last report.
@@ -937,6 +941,9 @@ gaps were bunched and 18% were long over the last 7 days**, and the line under
 it names the route bunched most often, when one is above the rest (see
 [Gaps between vehicles](#gaps-between-vehicles)). Frequent timetabled service
 is judged on time as well as by its gaps, so it keeps the On time headline.
+
+**Routes** and **Drivers**, at the top, are two views of the same stops: by
+route, described first, and by who drove (see [Drivers](#drivers)).
 
 It opens on the seven days that end yesterday. **Day** shows one day,
 **7 days** a week and **28 days** four weeks. The date box picks the last day
@@ -1120,6 +1127,75 @@ A timetabled trip whose departure from a stop has no other within 12 minutes
 of it, such as an early trip half an hour before the rest, is left out of the
 gaps at that stop: it adds nothing to the scheduled gap, and its vehicle is
 not counted in any gap there. **On time** still judges it.
+
+#### Drivers
+
+**Drivers** shows how each driver kept to the timetable. It is there to tell
+you who to talk to and what about, not to rank anyone: the list is in name
+order and has no positions. Admins and read-only accounts can open it; drivers
+cannot.
+
+It has a row for each driver who ran a scheduled trip in the days shown, under
+their account's name as it is now. A driver whose account has been deleted
+shows as **Driver 12**, the number being their old account's. The period and
+the date box work as on **Routes**, and **Download CSV** saves the rows.
+
+- **Trips run**: the scheduled trips the driver ran. A trip two drivers ran,
+  the second taking over after a breakdown, counts for both, each judged at
+  the stops their own vehicle passed. A trip one driver ended and started
+  again counts once.
+- **On time**, **Early**, **Late** and **No report** are counted as on
+  **Routes**, over the driver's own stops.
+- **Left first stop early**: on how many of their trips the vehicle left the
+  first stop more than 1 minute before time. Leaving early is the one thing
+  here that is nearly always the driver's own choice, and a rider who arrives
+  on time misses the vehicle.
+- **Against their routes**: the driver's on-time share less that of the other
+  drivers on the same route in the same hour of the day, in points, such as
+  **+6.0 points** or **−22.2 points**, with the two shares under it. Only
+  stops in a route and hour that another driver also ran are counted, on both
+  sides, so a driver on a slow route at the busiest hour is set beside others
+  who had the same traffic. Each route and hour counts by how many of the
+  driver's own stops were in it, so both sides are measured on the same mix
+  of work.
+
+The difference is shown once the driver has 10 trips and 50 stops to compare
+and the other drivers have 50 too. Under that the row says **Too few trips to
+compare** or **Too few trips by other drivers**, and **No other driver to
+compare with** when nobody else drove the same routes at the same hours. One
+day is rarely enough: use **28 days**. A difference of 10 points or more below
+the others, over 30 trips or more, is marked in amber. Nothing is marked for
+being above.
+
+**Name**, **Against their routes**, **On time** and **First stop early**,
+above the table, put the rows in that order, the drivers furthest below first.
+
+Read the difference as a place to start, not a verdict:
+
+- A driver who is late where everyone is late has a timetable problem. Check
+  the route on **Routes** before you speak to the driver.
+- The comparison takes the route and the hour into account and nothing else.
+  It does not know the direction of travel or the day of the week, so a driver
+  who always has the busier direction, or only works Saturdays, can sit below
+  the others for that reason alone.
+- A trip run from the GTFS frequencies has no timetable, so it counts as a
+  trip run and none of its stops is judged.
+- **No report** stops are left out, so a driver whose phone loses signal a lot
+  is judged on fewer stops, not marked down.
+
+Click a driver to open their own page. Its sentence says the same in words,
+such as **On time at 88.0% of 301 stops, 6.0 points above the other drivers on
+the same routes at the same hours. Left the first stop early on 1 of 44
+trips.** Under four figures, **On time by day** draws the driver's share for
+each day beside the other drivers' on the same routes and hours as a dashed
+line, with a row for each day they drove, and **By route** sets them against
+each of their routes in turn. Click a day to see that day alone: **Trips**
+then lists each trip the driver ran, with how it left the first stop and
+reached the last and how many of its stops were on time, and each opens the
+trip's page. A trip they ended and started again is one row, which says how
+many times it was started, names each vehicle and opens the first of those
+runs. **Trips by this driver** opens **Trips** searched for their name, and
+**All drivers** goes back to the list in the order you left it.
 
 ### The feed itself
 

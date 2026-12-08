@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -158,6 +159,9 @@ type lineChartOptions struct {
 	Name string
 	Min  int
 	Max  int
+	// PrevLabel names the second series in a day's tip. It is "before" when
+	// empty, for the same days of the period before.
+	PrevLabel string
 }
 
 // The size every trend is drawn at; the page scales the drawing to its card.
@@ -180,7 +184,7 @@ type lineChartView struct {
 	BaseY               string
 	Grid                []chartGridLine
 	Path                string
-	// PrevPath is the period before, drawn dashed; "" when it is not shown.
+	// PrevPath is the second series, drawn dashed; "" when it is not shown.
 	PrevPath string
 	Dots     []chartPoint
 	// Last is the newest day with a figure; nil when no day has one.
@@ -190,7 +194,8 @@ type lineChartView struct {
 }
 
 // newLineChart draws series, one percentage a day and nil for a day with
-// none, over prev, the same days of the period before, which may be nil.
+// none, over prev, which may be nil: the same days of the period before, or
+// the series o.PrevLabel names.
 func newLineChart(labels []string, series, prev []*float64, o lineChartOptions) lineChartView {
 	const padLeft, padRight, padTop, padBottom = 36.0, 12.0, 12.0, 26.0
 	px := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
@@ -269,7 +274,7 @@ func newLineChart(labels []string, series, prev []*float64, o lineChartOptions) 
 		}
 		tip := labels[i] + "|" + percentTip(v)
 		if i < len(prev) {
-			tip += " (before: " + percentTip(prev[i]) + ")"
+			tip += " (" + cmp.Or(o.PrevLabel, "before") + ": " + percentTip(prev[i]) + ")"
 		}
 		// A day's strip runs halfway to the days either side, and no further
 		// than the plot.
