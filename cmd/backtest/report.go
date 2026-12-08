@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // printReport writes what a replay scored: for each way of predicting, the
@@ -62,14 +63,16 @@ func printScores(w io.Writer, label string, s *arrivals.Scores) {
 }
 
 // parseDay reads a -score-from day as the start of that service day on tz's
-// clock, and "" as no day: score everything.
+// clock, as rider.ServiceDayStart gives it to the runs, and "" as no day:
+// score everything. On the day a clock goes forward the service day starts an
+// hour before that day's midnight.
 func parseDay(s string, tz *time.Location) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, nil
 	}
-	day, err := time.ParseInLocation(time.DateOnly, s, tz)
+	day, err := time.Parse(time.DateOnly, s)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("-score-from %q is not YYYY-MM-DD", s)
 	}
-	return day, nil
+	return rider.ServiceDayStart(day.Format("20060102"), tz)
 }

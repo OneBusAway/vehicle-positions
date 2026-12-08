@@ -109,6 +109,20 @@ func TestRun_EventsScoredFromADay(t *testing.T) {
 	assert.Equal(t, []string{"10", "108", "(125)", "72", "(125)", "50", "(85)", "30.8%", "lower"}, lineOf(t, out, "all"))
 }
 
+// New York's clocks went forward on Sunday 8 March 2026, so that service day
+// began at 23:00 on the 7th. Taught by the Sunday before and scored from the
+// 8th, its run is scored as the run of 3 September is in
+// TestRun_EventsScoredFromADay.
+func TestRun_EventsScoredFromTheDayAClockGoesForward(t *testing.T) {
+	file := writeEvents(t, "2026-03-01", "2026-03-08")
+
+	out, err := backtest(t, "-events", file, "-timezone", "America/New_York", "-score-from", "2026-03-08")
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "runs replayed 2, stretches learned 8, predictions scored 10\n")
+	assert.Equal(t, []string{"10", "108", "(125)", "72", "(125)", "50", "(85)", "30.8%", "lower"}, lineOf(t, out, "all"))
+}
+
 func TestRun_SaysWhenLearnedIsWorse(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "events.csv")
 	onTime := "2026-09-03,T,1,A,8:00:00,8:00:00\n2026-09-03,T,2,B,8:05:00,8:05:00\n2026-09-03,T,3,C,8:10:00,8:10:00\n2026-09-03,T,4,D,8:15:00,8:15:01\n2026-09-03,T,5,E,8:20:00,8:20:00\n"
