@@ -472,6 +472,10 @@ func TestNoticeEditPage(t *testing.T) {
 		assert.Contains(t, body, `href="/admin/notices/new?from=4"`)
 	})
 
+	t.Run("a notice ran to its end has no word of an admin", func(t *testing.T) {
+		assert.NotContains(t, getAdminPage(t, mux, "/admin/notices/4/edit"), "Ended by an admin")
+	})
+
 	t.Run("a viewer sees it read-only", func(t *testing.T) {
 		w := admintest.ServeAs(t, mux, "viewer", http.MethodGet, "/admin/notices/1/edit")
 		require.Equal(t, http.StatusOK, w.Code)
@@ -488,6 +492,45 @@ func TestNoticeEditPage(t *testing.T) {
 	for _, path := range []string{"/admin/notices/9/edit", "/admin/notices/abc/edit", "/admin/notices/0/edit"} {
 		assert.Equal(t, http.StatusNotFound, requestAdminPage(t, mux, path).Code, path)
 	}
+}
+
+// TestNoticeEditPage_EndedByHand: a notice an admin ended shows when it
+// ended, not the end it was given. One with no end would read as still open,
+// with "Until further notice" ticked and in the preview, and one with a later
+// end as having run to it.
+func TestNoticeEditPage_EndedByHand(t *testing.T) {
+	started := time.Now().Add(-48 * time.Hour)
+	stopped := time.Now().Add(-24 * time.Hour)
+	later := time.Now().Add(72 * time.Hour)
+	open := aNotice(5, "DETOUR", "Open, then ended", started, nil, notices.Target{RouteID: "R1"})
+	open.EndedAt = &stopped
+	planned := aNotice(6, "DETOUR", "Ended before its end", started, &later, notices.Target{RouteID: "R1"})
+	planned.EndedAt = &stopped
+	coming := time.Now().Add(96 * time.Hour)
+	never := aNotice(7, "DETOUR", "Called off", coming, nil, notices.Target{RouteID: "R1"})
+	never.EndedAt = &stopped
+	mux, _ := noticesSite(t, &fakeNoticeStore{ended: []notices.Notice{open, planned, never}})
+	at := noticeMoment(stopped, noticeLoc, time.Now())
+	until := `name="ends_at" type="datetime-local" value="` + stopped.In(noticeLoc).Format(noticeFormTime) + `" readonly`
+
+	for _, id := range []string{"5", "6"} {
+		body := getAdminPage(t, mux, "/admin/notices/"+id+"/edit")
+		assert.Contains(t, body, "Ended by an admin, "+at+". Until is when it ended, and the rest is kept as it was. Use again starts a new one from it.", id)
+		assert.Contains(t, body, until, id)
+		assert.NotContains(t, body, `name="open" value="1" checked`, id)
+		assert.Contains(t, body, `<div class="when" id="pv-period">Ended by an admin, `+at+`</div>`, id)
+		assert.NotContains(t, body, "ntil further notice</div>", id)
+		assert.NotContains(t, body, "This notice has ended and is kept as it was.", id)
+	}
+
+	body := getAdminPage(t, mux, "/admin/notices/7/edit")
+	assert.Contains(t, body, "Ended before it started, "+at+".")
+	assert.Contains(t, body, `<div class="when" id="pv-period">Ended before it started, `+at+`</div>`)
+
+	// Used again, it starts with no times, as any notice does.
+	body = getAdminPage(t, mux, "/admin/notices/new?from=5")
+	assert.Contains(t, body, `name="ends_at" type="datetime-local" value=""`)
+	assert.NotContains(t, body, "Ended by an admin")
 }
 
 func TestNoticeEditPage_AStoreErrorIsA500(t *testing.T) {
@@ -519,6 +562,44 @@ func TestNoticeUpdate(t *testing.T) {
 		require.True(t, onBoard)
 		assert.Equal(t, "Route 1: back on Main Street from Friday", p.Notice.Header)
 		assert.Contains(t, logs.String(), `msg="rider notice changed" notice_id=1 admin_sub=9`)
+	})
+
+	// The inputs hold a time to the minute. A notice starts on the second it
+	// was published, so a change that leaves the times alone keeps them to
+	// the second, and one that sets a time takes the minute written.
+	t.Run("times the form did not change are kept to the second", func(t *testing.T) {
+		start := time.Date(2026, 12, 7, 9, 15, 42, 0, noticeLoc)
+		end := time.Date(2099, 1, 2, 18, 30, 7, 0, noticeLoc)
+		timed := aNotice(1, "DETOUR", "Route 1: diverted", start, &end, notices.Target{RouteID: "R1"})
+		form := func() url.Values {
+			f := with(aNoticeForm(), "starts_at", start.Format(noticeFormTime))
+			delete(f, "open")
+			return with(f, "ends_at", end.Format(noticeFormTime))
+		}
+
+		st := &fakeNoticeStore{}
+		mux, _ := noticesSite(t, st, timed)
+		w := postNoticeForm(t, mux, "/admin/notices/1", with(form(), "header", "Route 1: still diverted"))
+		require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+		require.Contains(t, st.updated, int64(1))
+		assert.True(t, start.Equal(st.updated[1].StartsAt), "the start keeps its seconds: %s", st.updated[1].StartsAt)
+		require.NotNil(t, st.updated[1].EndsAt)
+		assert.True(t, end.Equal(*st.updated[1].EndsAt), "the end keeps its seconds: %s", st.updated[1].EndsAt)
+
+		st = &fakeNoticeStore{}
+		mux, _ = noticesSite(t, st, timed)
+		w = postNoticeForm(t, mux, "/admin/notices/1", with(with(form(), "starts_at", "2026-12-07T09:16"), "ends_at", "2099-01-02T18:31"))
+		require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+		assert.True(t, time.Date(2026, 12, 7, 9, 16, 0, 0, noticeLoc).Equal(st.updated[1].StartsAt), "a start that was set is the minute written: %s", st.updated[1].StartsAt)
+		assert.True(t, time.Date(2099, 1, 2, 18, 31, 0, 0, noticeLoc).Equal(*st.updated[1].EndsAt), "and so is an end: %s", st.updated[1].EndsAt)
+
+		// An end taken off for "until further notice" is not put back.
+		st = &fakeNoticeStore{}
+		mux, _ = noticesSite(t, st, timed)
+		w = postNoticeForm(t, mux, "/admin/notices/1", with(form(), "open", "1"))
+		require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+		assert.Nil(t, st.updated[1].EndsAt)
+		assert.True(t, start.Equal(st.updated[1].StartsAt))
 	})
 
 	t.Run("a refused change is the form again, still this notice's", func(t *testing.T) {

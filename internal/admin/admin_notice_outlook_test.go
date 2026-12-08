@@ -64,12 +64,30 @@ func TestNoticeFormData_Outlook(t *testing.T) {
 		}, got)
 	})
 
-	t.Run("with no end written yet it is read as open", func(t *testing.T) {
+	// Publishing a form with no end and the box unticked is refused, so the
+	// preview does not say it runs until further notice.
+	t.Run("with no end written yet it is counted as open, and says the end is missing", func(t *testing.T) {
 		f := form
 		f.StartsAt, f.EndsAt = "", ""
 		got := f.outlook(ix, now)
+		assert.Equal(t, "From 06:00 today. No end yet: set Until, or tick Until further notice", got.Period)
+		assert.Equal(t, "1 route, 3 stops and about 2 scheduled trips a day.", got.Reach)
+		_, err := f.draft(noticeLoc, now)
+		assert.Error(t, err, "as publishing it would")
+	})
+
+	t.Run("until further notice, once the box is ticked", func(t *testing.T) {
+		f := form
+		f.StartsAt, f.EndsAt, f.Open = "", "", true
+		got := f.outlook(ix, now)
 		assert.Equal(t, "From 06:00 today, until further notice", got.Period)
 		assert.Equal(t, "1 route, 3 stops and about 2 scheduled trips a day.", got.Reach)
+	})
+
+	t.Run("a notice an admin ended says so in place of its period", func(t *testing.T) {
+		f := form
+		f.EndedHow = "Ended by an admin, 09:30 today"
+		assert.Equal(t, "Ended by an admin, 09:30 today", f.outlook(ix, now).Period)
 	})
 
 	t.Run("nothing chosen yet", func(t *testing.T) {

@@ -45,7 +45,8 @@ const noticeFormProbe = `
 		dot: (lat, lon) => { let found; maps[0].eachLayer((l) => { if (l instanceof L.CircleMarker && l.getLatLng().lat === lat && l.getLatLng().lng === lon) found = l; }); return found; },
 		chosen: () => Array.from(document.querySelectorAll(".nt-chosen li .nm")).map((e) => e.textContent),
 		picked: () => Array.from(document.getElementById("stops").selectedOptions).map((o) => o.value),
-		type: (id, value) => { const e = document.getElementById(id); e.value = value; e.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" })); },
+		edit: (id, value, how) => { const e = document.getElementById(id); e.value = value; e.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: how })); },
+		type: (id, value) => nf.edit(id, value, "insertText"),
 		shows: (places) => places.every((p) => maps[0].getBounds().contains(p)),
 	};`
 
@@ -78,6 +79,17 @@ func TestNoticeForm_InABrowser(t *testing.T) {
 	b.Until("the note counts both", `nf.text("notice-covers") === "Covers 1 route and 1 stop."`)
 	b.Until("the reach has both", `/^2 routes, 4 stops and /.test(nf.text("notice-reach"))`)
 
+	// What deleting leaves waits as a typed name does: it may be the start of the name being corrected. A name
+	// picked from the ones offered is added at once.
+	b.Eval(`nf.type("stop-find", "Stop ST3x")`, nil)
+	b.Eval(`nf.edit("stop-find", "Stop ST3", "deleteContentBackward")`, nil)
+	assert.Equal(t, []string{"Stop LP1"}, evalStrings(b, `nf.chosen()`), "what deleting leaves waits for Enter")
+	assert.Equal(t, "Stop ST3", evalString(b, `nf.by("stop-find").value`))
+	b.Eval(`nf.edit("stop-find", "Stop ST3", "insertReplacementText")`, nil)
+	b.Until("a picked name is added at once", `nf.chosen().sort().join() === "Stop LP1,Stop ST3" && nf.by("stop-find").value === ""`)
+	b.Eval(`document.querySelector('.nt-chosen button[aria-label="Remove Stop ST3"]').click()`, nil)
+	b.Until("and taken off again", `nf.chosen().join() === "Stop LP1"`)
+
 	// A stop on the map: a click chooses it, and another lets it go.
 	b.Eval(`void nf.dot(47.6045, -122.33).fire("click")`, nil)
 	b.Until("the stop clicked on the map is chosen", `nf.chosen().sort().join() === "Stop LP1,Stop ST2" && nf.dot(47.6045, -122.33).getRadius() === 7`)
@@ -90,7 +102,7 @@ func TestNoticeForm_InABrowser(t *testing.T) {
 	b.Eval(`nf.type("description", "Board at Stop ST3.")`, nil)
 	b.Until("the preview has the words", `nf.text("pv-effect") === "Detour" && nf.text("pv-header") === "Route 1: diverted off Main Street" && nf.text("pv-text") === "Board at Stop ST3."`)
 	assert.Equal(t, "87 characters left.", evalString(b, `nf.text("header-left")`))
-	b.Until("the preview says when", `/^From \d\d:\d\d today, until further notice$/.test(nf.text("pv-period"))`)
+	b.Until("the preview says it has no end yet, as publishing it now would", `/^From \d\d:\d\d today\. No end yet: set Until, or tick Until further notice$/.test(nf.text("pv-period"))`)
 
 	// "No service" for the whole network is said plainly, and asks before it goes out.
 	b.Eval(`document.querySelector('input[name="effect"][value="NO_SERVICE"]').click()`, nil)
@@ -106,6 +118,7 @@ func TestNoticeForm_InABrowser(t *testing.T) {
 
 	// Publish. The list comes back with the new notice marked, and the board has what the form showed.
 	b.Eval(`nf.by("open") || document.querySelector('input[name="open"]').click()`, nil)
+	b.Until("the preview says until further notice once the box is ticked", `/^From \d\d:\d\d today, until further notice$/.test(nf.text("pv-period"))`)
 	b.Eval(form+`.requestSubmit()`, nil)
 	b.Until("the list is back, with the new notice marked", `location.pathname === "/admin/notices" && location.search === "?written=101" && document.querySelector('a.nt-row.tone-in[data-notice="101"]')`)
 	p, onBoard := board.Snapshot(time.Now()).Posting(101)

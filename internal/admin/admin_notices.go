@@ -307,13 +307,18 @@ func newEndedNoticeRow(n notices.Notice, ix *rider.Index, loc *time.Location, no
 	}
 	row.Covers, row.More = noticeCovers(n, ix)
 	if n.EndedAt != nil {
-		row.How = "Ended by an admin"
-		if n.EndedAt.Before(n.StartsAt) {
-			row.How = "Ended before it started"
-		}
+		row.How = noticeEndedByHand(n)
 		row.At = noticeMoment(*n.EndedAt, loc, now)
 	}
 	return row
+}
+
+// noticeEndedByHand is how a notice an admin ended did end.
+func noticeEndedByHand(n notices.Notice) string {
+	if n.EndedAt.Before(n.StartsAt) {
+		return "Ended before it started"
+	}
+	return "Ended by an admin"
 }
 
 // noticesHeadline is the Rider notices page's headline, from how many

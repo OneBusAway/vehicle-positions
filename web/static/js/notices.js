@@ -57,8 +57,10 @@
         changed();
       };
       // A name picked from the offered ones is added at once. A typed one waits for Enter or for the box to be
-      // left, since it may be the start of a longer name. Enter in the box is not the form's Publish.
-      find.addEventListener("input", function (e) { if (e.inputType !== "insertText") add(); });
+      // left, since it may be the start of a longer name, and so does what deleting leaves, which may be the
+      // start of the name being corrected. Enter in the box is not the form's Publish.
+      var edits = /^(insertText|insertCompositionText|delete)/;
+      find.addEventListener("input", function (e) { if (!edits.test(e.inputType || "")) add(); });
       find.addEventListener("change", function (e) { e.stopPropagation(); add(); });
       find.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); add(); } });
       pick.appendChild(find);
