@@ -73,14 +73,28 @@ type tripDetail struct {
 	// Note says why the page has no stops, or no timetable for them.
 	Note  string
 	Stops []tripStopRow
-	Gaps  []tripGap
-	CSV   []tripCSVPart
-	Map   tripMap
+	// Expected is set when a stop ahead has a predicted arrival.
+	Expected bool
+	Gaps     []tripGap
+	CSV      []tripCSVPart
+	Map      tripMap
 
 	GapAfter    string
 	OnTimeEarly string
 	OnTimeLate  string
 	FixWindow   string
+
+	// clock is what a predicted arrival is shown with; nil unless the
+	// trip has a timetable.
+	clock *tripClock
+}
+
+// tripClock is how a trip page shows a time against its timetable: on loc,
+// "next day" after day, and judged with settings.
+type tripClock struct {
+	loc      *time.Location
+	day      time.Time
+	settings reporting.ReportSettings
 }
 
 // tripRoute is the route badge: the route's short name, or its long name, or
@@ -108,6 +122,11 @@ type tripStopRow struct {
 	Deviation reportDeviation
 	// Ahead is a stop a running trip has not got to yet.
 	Ahead bool
+	// Expected is when the vehicle of a running trip is predicted to reach
+	// a stop ahead, to the second, and ExpectedDelay how that compares with
+	// the stop's scheduled arrival. "" when nothing is predicted for it.
+	Expected      string
+	ExpectedDelay reportDeviation
 	// Timed is whether the Reports page counts the stop: a timepoint, or any
 	// stop when the schedule marks none.
 	Timed bool
@@ -173,6 +192,7 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	detail := newTripDetail(*trip, points, ui.reports.Index(), ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
+	detail.expect(ui.predictedArrivals(*trip))
 	ui.renderAdmin(w, r, http.StatusOK, "trip_detail.html", map[string]interface{}{
 		"Title":   "Trip " + strconv.FormatInt(id, 10),
 		"Page":    "trips",
@@ -309,6 +329,7 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 		Location:     loc,
 	}
 	d.Timetable = true
+	d.clock = &tripClock{loc: loc, day: day, settings: s}
 	d.Summary = newReportTripRow(rep, tr, day)
 	d.Stops = tripStopRows(info, fixes, reached, &tripTimetable{dayStart: dayStart, settings: s}, loc, day)
 	d.summarizeStops(tr)
@@ -354,6 +375,44 @@ func (d *tripDetail) summarizeStops(tr reporting.TripReport) {
 		d.StopsSummary += "; 1 has no report"
 	default:
 		d.StopsSummary += fmt.Sprintf("; %d have no report", noReport)
+	}
+}
+
+// predictedArrivals is what the tracker predicts for trip's vehicle while it
+// reports on trip: nil for an ended trip, and with arrival predictions off.
+func (ui *AdminUI) predictedArrivals(trip model.TripSummary) []tracking.PredictedArrival {
+	if trip.Status != "active" || trip.GtfsTripID == "" {
+		return nil
+	}
+	for _, v := range ui.tracker.ActiveVehicles() {
+		if v.VehicleID == trip.VehicleID && v.TripID == trip.GtfsTripID {
+			return v.PredictedArrivals
+		}
+	}
+	return nil
+}
+
+// expect shows, at each stop still ahead of a running trip, when predicted
+// has its vehicle reaching it. A stop already passed keeps what the trail
+// says, and an ended trip has no stop ahead.
+func (d *tripDetail) expect(predicted []tracking.PredictedArrival) {
+	if d.clock == nil || len(predicted) == 0 {
+		return
+	}
+	bySequence := make(map[int]tracking.PredictedArrival, len(predicted))
+	for _, a := range predicted {
+		bySequence[a.StopSequence] = a
+	}
+	for i := range d.Stops {
+		row := &d.Stops[i]
+		a, ok := bySequence[row.Sequence]
+		if !row.Ahead || !ok {
+			continue
+		}
+		row.Expected = formatPassedTime(a.Time, d.clock.loc, d.clock.day)
+		seconds := int(a.Delay.Round(time.Second) / time.Second)
+		row.ExpectedDelay = formatDeviation(&seconds, d.clock.settings)
+		d.Expected = true
 	}
 }
 

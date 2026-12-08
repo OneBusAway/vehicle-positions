@@ -61,12 +61,12 @@
     {{if or .Stops .Note}}
     <section class="card" id="trip-stops" aria-labelledby="trip-stops-h" style="grid-column:span 2">
       <div class="card-head"><h3 id="trip-stops-h">Stops</h3>{{with .StopsSummary}}<span class="sub">{{.}}</span>{{end}}</div>
-      {{if .Timetable}}<p class="card-note">Scheduled {{.Summary.Scheduled}}.{{if not .Active}} First stop {{template "deviation" .Summary.Departure}}, last stop {{template "deviation" .Summary.Arrival}}.{{end}}</p>{{end}}
+      {{if .Timetable}}<p class="card-note">Scheduled {{.Summary.Scheduled}}.{{if not .Active}} First stop {{template "deviation" .Summary.Departure}}, last stop {{template "deviation" .Summary.Arrival}}.{{end}}{{if .Expected}} Expected times are predicted from how long vehicles have taken between these stops before.{{end}}</p>{{end}}
       {{with .Note}}<p class="card-note">{{.}}</p>{{end}}
       {{if .Stops}}
       <div class="table-wrap">
         <table class="table table-dense">
-          <thead><tr><th class="hide-phone">#</th><th>Stop</th>{{if .Timetable}}<th class="hide-phone">Scheduled</th>{{end}}<th>Passed</th>{{if .Timetable}}<th>Difference</th>{{end}}</tr></thead>
+          <thead><tr><th class="hide-phone">#</th><th>Stop</th>{{if .Timetable}}<th class="hide-phone">Scheduled</th>{{end}}<th>{{if .Expected}}<span class="hide-phone">Passed or expected</span><span class="only-phone">Passed</span>{{else}}Passed{{end}}</th>{{if .Timetable}}<th>Difference</th>{{end}}</tr></thead>
           <tbody>
             {{$timetable := .Timetable}}
             {{range .Stops}}
@@ -74,8 +74,8 @@
               <td class="num muted hide-phone">{{.Sequence}}</td>
               <td class="strong">{{.Name}}{{if $timetable}}<span class="sub only-phone">Due {{.Scheduled}}</span>{{end}}</td>
               {{if $timetable}}<td class="num hide-phone">{{.Scheduled}}</td>{{end}}
-              <td class="num">{{if .Passed}}{{.Passed}}{{else if .Ahead}}<span class="muted">not yet</span>{{else}}<span class="muted">no report</span>{{end}}</td>
-              {{if $timetable}}<td class="nowrap">{{if .Passed}}{{if .Timed}}{{template "deviation" .Deviation}}{{else}}<span class="muted">{{.Deviation.Text}}, not a timepoint</span>{{end}}{{end}}</td>{{end}}
+              <td class="num">{{if .Passed}}{{.Passed}}{{else if .Expected}}<span class="muted">expected {{.Expected}}</span>{{else if .Ahead}}<span class="muted">not yet</span>{{else}}<span class="muted">no report</span>{{end}}</td>
+              {{if $timetable}}<td class="nowrap">{{if .Passed}}{{if .Timed}}{{template "deviation" .Deviation}}{{else}}<span class="muted">{{.Deviation.Text}}, not a timepoint</span>{{end}}{{else if .Expected}}<span class="muted">{{.ExpectedDelay.Text}}</span>{{end}}</td>{{end}}
             </tr>
             {{end}}
           </tbody>
