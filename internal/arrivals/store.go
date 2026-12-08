@@ -28,4 +28,6 @@ type Store interface {
 	// or, when anything fails, not yet. It returns how many trips it took.
 	LearnEndedTrips(ctx context.Context, endedBefore time.Time, limit int,
 		stretches func(trip EndedTrip, trail []model.LocationPoint) []Stretch) (int, error)
+	// SegmentTimes is every kept time, in no order.
+	SegmentTimes(ctx context.Context) ([]SegmentTime, error)
 }

@@ -470,9 +470,11 @@ func Main() {
 		riderSvc = rt.svc
 	}
 	catalog := api.NewGTFSCatalog(schedule.Index, riderCfg.Thresholds)
+	predictArrivals, stopLearning := startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)
+	defer stopLearning()
 	// Driver vehicles are placed on their trips against the same schedule, and
 	// called off route at the same distance the catalog gives the driver apps.
-	tracker.SetTripLocator(tracking.NewTripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance))
+	tracker.SetTripLocator(tripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance, predictArrivals))
 	reports := reporting.NewServiceReporter(store, schedule.Index, reporting.ReportSettings{
 		OnTimeEarly:      config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", reporting.DefaultReportOnTimeEarly),
 		OnTimeLate:       config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", reporting.DefaultReportOnTimeLate),
@@ -482,7 +484,6 @@ func Main() {
 	reports.SetRetention(locationRetention)
 	warmer := reporting.StartReportWarmer(reports, reporting.ReportWarmInterval)
 	defer warmer.Stop()
-	defer startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)()
 	// The alerts judge off route against the same schedule, and bunching from
 	// where the tracker has placed each vehicle on its trip.
 	alerts := alerting.NewAlertWatcher(store, alerting.AlertSettingsFromEnv(riderCfg.Thresholds.MaxShapeDistance))

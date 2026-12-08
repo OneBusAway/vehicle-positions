@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // LearnInterval is how often the learner looks for ended trips.
@@ -25,11 +27,19 @@ const learnBatch = 50
 // a live report may still arrive for it. A trip the schedule does not have,
 // and one whose trail shows nothing, are done with all the same: the trail of
 // an ended trip does not get better.
+//
+// It also holds the kept times to predict from (Predictor). It reads them
+// when it starts, before working through any trips waiting, and again after
+// each pass, so they follow what this server and any other on the same
+// database have learned.
 type Learner struct {
 	store            Store
 	index            func() *rider.Index
 	maxShapeDistance float64
 	every            time.Duration
+	// table is nil until the kept times have first been read, and
+	// predictions until then are the timetable plus the delay.
+	table atomic.Pointer[Table]
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -64,9 +74,15 @@ func (l *Learner) Stop() {
 	l.wg.Wait()
 }
 
+// Predictor predicts with the kept times as last read. It takes no lock.
+func (l *Learner) Predictor() tracking.ArrivalPredictor {
+	return Predictor(l.table.Load)
+}
+
 func (l *Learner) run() {
 	ticker := time.NewTicker(l.every)
 	defer ticker.Stop()
+	l.reload()
 	for {
 		trips, err := l.learn()
 		switch {
@@ -78,12 +94,26 @@ func (l *Learner) run() {
 		case trips > 0:
 			slog.Info("arrivals: learned from ended trips", "trips", trips)
 		}
+		l.reload()
 		select {
 		case <-ticker.C:
 		case <-l.done:
 			return
 		}
 	}
+}
+
+// reload reads the kept times to predict from. When they cannot be read,
+// predictions go on from the ones read last.
+func (l *Learner) reload() {
+	rows, err := l.store.SegmentTimes(l.ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			slog.Warn("arrivals: read the kept times", "error", err)
+		}
+		return
+	}
+	l.table.Store(NewTable(rows))
 }
 
 // learn learns from every trip that is ready, a batch at a time, and returns
