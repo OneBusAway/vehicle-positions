@@ -571,12 +571,16 @@ final class TripSession {
         // Only one caller drains pending ends at a time so concurrent triggers
         // (such as My trips, Start, and Sign out) do not send duplicates or
         // overwrite each other's store updates across await points.
+        let generation = sessionGeneration
         try await acquirePendingEndsTurn()
         defer { releasePendingEndsTurn() }
+
+        guard generation == sessionGeneration else { return }
 
         let pending = try store.loadPendingEnds()
         for pendingEnd in pending where pendingEnd.isOwed(to: settings.serverURLString)
             && pendingEnd.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame {
+            guard generation == sessionGeneration else { return }
             do {
                 try await api.endTrip(id: pendingEnd.serverTripID, endedAt: pendingEnd.endedAt)
                 log.notice("sent the end of trip \(pendingEnd.serverTripID), which was ended on this phone only")

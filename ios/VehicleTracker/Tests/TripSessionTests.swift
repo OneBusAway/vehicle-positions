@@ -895,13 +895,51 @@ import VehiclePositionsKit
 
         let second = Task { try await s.myTrips(limit: 50, offset: 0) }
         await Task.yield()
-        #expect(api.ends.isEmpty, "the second caller waits for the first instead of sending a duplicate")
+        #expect(gate.asked.count == 1, "the second caller waits for the first instead of sending a duplicate")
 
         gate.fire()
         _ = try await first.value
         _ = try await second.value
 
         #expect(api.ends == [7])
+        #expect(try store.loadPendingEnds().isEmpty)
+    }
+
+    /// A sign-in to another server landing while a second caller is waiting for
+    /// the pending-ends turn must not let that waiter send the new server's
+    /// pending ends through the old API client it captured before waiting.
+    @Test func signInToAnotherServerWhileWaitingDoesNotSendViaOldClient() async throws {
+        let otherServer = URL(string: "https://other.example.org")!
+        let oldAPI = FakeTrackerAPI()
+        let newAPI = FakeTrackerAPI()
+        let firstOwed = PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        let otherOwed = PendingTripEnd(serverTripID: 88, driverEmail: "d@test.com", serverURL: otherServer.absoluteString)
+        try store.savePendingEnds([firstOwed, otherOwed])
+
+        let gate = ManualSleep()
+        oldAPI.whileEnding = { try await gate.sleep(for: .zero) }
+        let s = TripSession(settings: AppSettings(defaults: defaults), tokens: tokens, store: store, locations: locations,
+                            access: access, makeAPI: { url, _ in url == server ? oldAPI : newAPI }, now: { clock.now })
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+
+        let first = Task { try await s.myTrips(limit: 50, offset: 0) }
+        #expect(await eventually { gate.asked.count == 1 })
+
+        let second = Task { try await s.myTrips(limit: 50, offset: 0) }
+        await Task.yield()
+
+        try await s.signIn(serverURL: otherServer, email: "d@test.com", password: "pw")
+
+        gate.fire()
+        _ = try await first.value
+        _ = try await second.value
+
+        #expect(oldAPI.ends == [7])
+        #expect(newAPI.ends.isEmpty)
+        #expect(try store.loadPendingEnds() == [otherOwed])
+
+        _ = try await s.myTrips(limit: 50, offset: 0)
+        #expect(newAPI.ends == [88])
         #expect(try store.loadPendingEnds().isEmpty)
     }
 
