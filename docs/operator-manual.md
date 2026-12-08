@@ -933,7 +933,37 @@ notice now?** An ended notice cannot be changed or started again. It moves to
 admin**, and **Use again** starts a new notice from it with the times left
 empty. **History** lists who wrote, changed and ended a notice.
 
-A viewer sees the same pages without the buttons.
+#### Printing it for the stops
+
+Riders without an app see a notice only if it is on paper at their stop.
+**Print for stops**, on the page of a notice that is live or coming, makes a
+sheet for each stop the notice reaches, to tape up where riders wait:
+
+- The stops the notice names are listed first, already ticked. Under them,
+  each route it covers lists its stops in the order its vehicles call at
+  them, one direction at a time, with **Choose all** and **None**. A notice
+  on the whole network prints one sheet with no stop on it: choose the number
+  of copies when you print.
+- Each ticked stop shows its sheet as it will print. Click **Print N
+  sheets**: each sheet fills one page of A4 or US Letter, whichever your
+  printer has.
+- A sheet gives the kind of notice in letters large enough to read from a step
+  away, the stop's name and code, the header, when it applies, the
+  description, and a QR code. At its foot are the notice's number, the stop's
+  ID for whoever takes it down, the day it was printed and when to take it
+  down.
+- The QR code opens the notice's **Link**. A notice with no link gives each
+  stop's sheet a code to that stop's page in your rider app instead, when
+  `RIDER_STOP_URL` is set ([configuration](configuration.md#printed-rider-notices)),
+  and otherwise no code. A link too long for a code a rider can scan from half
+  a metre away prints the site's name in its place.
+- If the description is too long for its sheet, the sheet says so on the
+  page. Shorten the description to print it in full.
+
+Print one sheet first and scan its code with a phone. Take the sheets down
+when the notice ends.
+
+A viewer sees the same pages without the buttons, and can print for stops.
 
 ### Analytics
 

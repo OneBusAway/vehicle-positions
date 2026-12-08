@@ -70,8 +70,9 @@ Rules that apply to the whole table:
   is **ignored**, logged as a warning, and the default is used instead — so
   check the logs after a change rather than assuming it took effect.
   `FEED_AUTH_ENABLED` (see [Feed access](#feed-access)), `MAP_PMTILES_URL`
-  (see [Driver app map](#driver-app-map)) and `PRIVACY_POLICY_URL` (see
-  [Driver app privacy policy](#driver-app-privacy-policy)) are stricter on
+  (see [Driver app map](#driver-app-map)), `PRIVACY_POLICY_URL` (see
+  [Driver app privacy policy](#driver-app-privacy-policy)) and
+  `RIDER_STOP_URL` (see [Printed rider notices](#printed-rider-notices)) are stricter on
   purpose: a value they cannot use stops the server at startup. So does a `DATABASE_URL` or
   `PORT` the server cannot use.
 - Booleans accept anything Go's `strconv.ParseBool` accepts: `true`, `false`,
@@ -107,6 +108,12 @@ Rules that apply to the whole table:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PRIVACY_POLICY_URL` | unset | The agency's privacy policy, an `https` URL the driver apps open in the phone's browser. The server hands it to drivers at `GET /api/v1/agency`. Unset, the apps show no link. A value that is not an `https` URL with a host, or that contains a username or password, stops the server at startup. |
+
+### Printed rider notices
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `RIDER_STOP_URL` | unset | The stop's page in your rider app, an `https` URL with `{stop_id}` where the stop's GTFS ID goes. For OneBusAway Wayfinder that is `https://<your wayfinder>/stops/<agency id>_{stop_id}`, with the agency ID your OneBusAway server gives the feed. A sheet printed for a stop carries a QR code to that page when its notice has no link of its own. Unset, such a sheet has no code. A value that is not an `https` URL with a host and `{stop_id}` stops the server at startup. |
 
 ### Admin UI and proxying
 
