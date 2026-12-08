@@ -945,7 +945,8 @@ sheet for each stop the notice reaches, to tape up where riders wait:
   on the whole network prints one sheet with no stop on it: choose the number
   of copies when you print.
 - Each ticked stop shows its sheet as it will print. Click **Print N
-  sheets**: each sheet fills one page of A4 or US Letter, whichever your
+  sheets** (with JavaScript off, **Update the sheets**, then print from the
+  browser): each sheet fills one page of A4 or US Letter, whichever your
   printer has.
 - A sheet gives the kind of notice in letters large enough to read from a step
   away, the stop's name and code, the header, when it applies, the
