@@ -159,6 +159,10 @@ func TestLearnEndedTrips_WaitsForTheWholeTrail(t *testing.T) {
 	short, shortEnd := trip("C", 2, 60, hour-early-1)
 	none, noneEnd := trip("D", 3)
 	tooLate, _ := trip("E", 4, hour+late+1)
+	// A three-minute trip whose only fix is from a minute before it started:
+	// within TrailEndEarly of its end, but not in its trail.
+	shortStart := fx.now.Add(-10 * time.Hour)
+	beforeStart := fx.ended("H", shortStart, shortStart.Add(3*time.Minute), -60)
 	closed := fx.ended("F", fx.dayAgo.Add(-time.Hour-time.Second), fx.dayAgo.Add(-time.Second))
 	stillOpen := fx.ended("G", fx.dayAgo.Add(-time.Hour), fx.dayAgo)
 
@@ -199,6 +203,7 @@ func TestLearnEndedTrips_WaitsForTheWholeTrail(t *testing.T) {
 	assert.NotContains(t, learned, none)
 	assert.NotContains(t, learned, tooLate)
 	assert.NotContains(t, learned, stillOpen)
+	assert.NotContains(t, learned, beforeStart)
 }
 
 // TestLearnEndedTrips_KeepsTheLastFiftyDrives: up to arrivals.MaxRuns drives a

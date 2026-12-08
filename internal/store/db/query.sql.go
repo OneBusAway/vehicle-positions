@@ -175,6 +175,7 @@ WHERE t.status = 'completed' AND t.arrivals_learned_at IS NULL AND t.end_time < 
            FROM location_points lp
            WHERE lp.vehicle_id = t.vehicle_id
              AND lp.driver_id = t.user_id::text
+             AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
              AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint - $3::bigint
              AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint + $4::bigint))
 ORDER BY t.id
@@ -209,7 +210,9 @@ type ClaimTripsToLearnRow struct {
 // contract says why), or once its end is before uploads_closed_before and no
 // fix of it can still be uploaded. The fix is looked for as ListTrails looks
 // for the trail, by vehicle, driver and time, so
-// idx_location_points_vehicle_driver_timestamp answers it.
+// idx_location_points_vehicle_driver_timestamp answers it, and no earlier than
+// ListTrails' trail starts: on a trip shorter than early_seconds, a fix from
+// before it started is not in its trail.
 func (q *Queries) ClaimTripsToLearn(ctx context.Context, arg ClaimTripsToLearnParams) ([]ClaimTripsToLearnRow, error) {
 	rows, err := q.db.Query(ctx, claimTripsToLearn,
 		arg.EndedBefore,
