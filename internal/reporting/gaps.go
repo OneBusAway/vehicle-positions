@@ -405,7 +405,7 @@ func directionStops(trips []*rider.TripInfo, dayStart time.Time, runs map[string
 		for _, i := range inOrder {
 			stop := stops[keys[i]]
 			for k, run := range tripRuns {
-				p, served := runPassing(fixes[k], leftStopAt(trip, i), run, open)
+				p, served := runPassing(fixes[k], LeftStopAt(trip, i), run, open)
 				p.run = run.ID
 				if served {
 					stop.passings = append(stop.passings, p)
@@ -430,7 +430,7 @@ func endedBeforeLeaving(trip *rider.TripInfo, run model.TripSummary, trail []mod
 	}
 	// open only bounds when a run that served the stop could have left it,
 	// so it does not change whether the run served it.
-	_, served := runPassing(PlaceFixes(trip, trail, maxShapeDistance), leftStopAt(trip, 0), run, 0)
+	_, served := runPassing(PlaceFixes(trip, trail, maxShapeDistance), LeftStopAt(trip, 0), run, 0)
 	return !served
 }
 
