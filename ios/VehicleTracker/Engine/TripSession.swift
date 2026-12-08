@@ -148,6 +148,9 @@ final class TripSession {
     private var sessionGeneration = 0
     /// The generation whose sign-out is waiting on the server, if any.
     private var signingOutGeneration: Int?
+    private var isSendingPendingEnds = false
+    private var pendingEndsWaiters: [Int: CheckedContinuation<Void, any Error>] = [:]
+    private var nextPendingEndsWaiterID = 0
     /// A sign-out is waiting on the server for the current session. No trip
     /// may start or resume meanwhile: the logout is revoking the token it
     /// would report with.
@@ -565,7 +568,13 @@ final class TripSession {
     /// sign-out or My trips: their open trips do not block this driver's. Ends
     /// owed to another server wait until the driver signs in there again.
     private func sendPendingEnds(_ api: any TrackerAPI) async throws {
-        var pending = try store.loadPendingEnds()
+        // Only one caller drains pending ends at a time so concurrent triggers
+        // (such as My trips, Start, and Sign out) do not send duplicates or
+        // overwrite each other's store updates across await points.
+        try await acquirePendingEndsTurn()
+        defer { releasePendingEndsTurn() }
+
+        let pending = try store.loadPendingEnds()
         for pendingEnd in pending where pendingEnd.isOwed(to: settings.serverURLString)
             && pendingEnd.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame {
             do {
@@ -581,8 +590,41 @@ final class TripSession {
                 if case APIError.status(401, _) = error { throw error }
                 throw TripSessionError.previousTripNotEnded
             }
-            pending.removeAll { $0 == pendingEnd }
-            try store.savePendingEnds(pending)
+            var remaining = try store.loadPendingEnds()
+            remaining.removeAll { $0 == pendingEnd }
+            try store.savePendingEnds(remaining)
+        }
+    }
+
+    private func acquirePendingEndsTurn() async throws {
+        while isSendingPendingEnds {
+            try Task.checkCancellation()
+            let id = nextPendingEndsWaiterID
+            nextPendingEndsWaiterID += 1
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        pendingEndsWaiters[id] = continuation
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.pendingEndsWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+                }
+            }
+        }
+        try Task.checkCancellation()
+        isSendingPendingEnds = true
+    }
+
+    private func releasePendingEndsTurn() {
+        isSendingPendingEnds = false
+        let waiters = pendingEndsWaiters
+        pendingEndsWaiters = [:]
+        for waiter in waiters.values {
+            waiter.resume()
         }
     }
 
@@ -674,7 +716,14 @@ final class TripSession {
         default:
             return
         }
-        guard let active = activeTrip, let api else { return }
+        guard let active = activeTrip else { return }
+        // A trip open on another server cannot be ended through the signed-in
+        // client: it would hit the wrong host, and a 404 there would drop a
+        // live trip.
+        if let tripServer = active.serverURL, !isSameServer(tripServer.absoluteString, settings.serverURLString) {
+            throw TripSessionError.notSignedIn
+        }
+        guard let api else { return }
         phase = .ending(active)
         do {
             try await api.endTrip(id: active.serverTripID)
@@ -708,7 +757,7 @@ final class TripSession {
     private func rememberEnd(of active: ActiveTrip) {
         do {
             var pending = try store.loadPendingEnds()
-            let server = settings.serverURLString
+            let server = active.server(sessionServer: settings.serverURL)?.absoluteString ?? settings.serverURLString
             if !pending.contains(where: { $0.serverTripID == active.serverTripID && $0.isOwed(to: server) }) {
                 pending.append(PendingTripEnd(serverTripID: active.serverTripID, driverEmail: active.driverEmail,
                                               serverURL: server, endedAt: now()))

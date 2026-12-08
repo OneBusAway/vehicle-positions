@@ -880,6 +880,86 @@ import VehiclePositionsKit
         ])
     }
 
+    /// Concurrent triggers (e.g. My trips opening right before another load or
+    /// sign-out) wait their turn instead of sending duplicates of the same end.
+    @Test func concurrentPendingEndsSendOnceWithoutSendingDuplicates() async throws {
+        let owed = PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        try store.savePendingEnds([owed])
+        let gate = ManualSleep()
+        api.whileEnding = { try await gate.sleep(for: .zero) }
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+
+        let first = Task { try await s.myTrips(limit: 50, offset: 0) }
+        #expect(await eventually { gate.asked.count == 1 })
+
+        let second = Task { try await s.myTrips(limit: 50, offset: 0) }
+        await Task.yield()
+        #expect(api.ends.isEmpty, "the second caller waits for the first instead of sending a duplicate")
+
+        gate.fire()
+        _ = try await first.value
+        _ = try await second.value
+
+        #expect(api.ends == [7])
+        #expect(try store.loadPendingEnds().isEmpty)
+    }
+
+    /// A sign-out whose deadline expires while another pending-end flush holds
+    /// the turn aborts its wait instead of hanging past the deadline.
+    @Test func cancellingAWaitingPendingEndCallerUnblocksPromptly() async throws {
+        let owed = PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        try store.savePendingEnds([owed])
+        let gate = ManualSleep()
+        let deadline = ManualSleep()
+        api.whileEnding = { try await gate.sleep(for: .zero) }
+        let s = session(deadline: deadline)
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+
+        let loading = Task { try await s.myTrips(limit: 50, offset: 0) }
+        #expect(await eventually { gate.asked.count == 1 })
+
+        let signingOut = Task { await s.signOut() }
+        #expect(await eventually { deadline.asked == [.seconds(10)] })
+        deadline.fire()
+        await signingOut.value
+
+        #expect(s.phase == .signedOut)
+        #expect(api.logouts == 0)
+        #expect(api.ends.isEmpty, "the first send is still held at the gate")
+
+        gate.fire()
+        _ = try await loading.value
+        #expect(api.ends == [7])
+        #expect(try store.loadPendingEnds().isEmpty)
+    }
+
+    /// A pending end written while an earlier send is in flight must not be
+    /// overwritten when that send finishes and saves back to the store.
+    @Test func aPendingEndAddedWhileSendingAnotherSurvives() async throws {
+        let first = PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        let added = PendingTripEnd(serverTripID: 99, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        try store.savePendingEnds([first])
+        let gate = ManualSleep()
+        api.whileEnding = { try await gate.sleep(for: .zero) }
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+
+        let loading = Task { try await s.myTrips(limit: 50, offset: 0) }
+        #expect(await eventually { gate.asked.count == 1 })
+
+        try store.savePendingEnds([first, added])
+        api.whileEnding = nil
+        gate.fire()
+        _ = try await loading.value
+
+        #expect(try store.loadPendingEnds() == [added])
+
+        _ = try await s.myTrips(limit: 50, offset: 0)
+        #expect(api.ends == [7, 99])
+        #expect(try store.loadPendingEnds().isEmpty)
+    }
+
     @Test func relaunchWithAStoredTripIsPausedAndResumes() async throws {
         let (s, active) = try pausedSession()
         #expect(s.phase == .paused(active))
@@ -1598,6 +1678,38 @@ import VehiclePositionsKit
         var form = SignInForm()
         form.failed(try #require(error), server: server.absoluteString)
         #expect(form.failure == .serverError)
+    }
+
+    @Test func endingATripOnAnotherServerThrowsWithoutCallingTheSignedInServer() async throws {
+        try tokens.save(StoredToken(token: "jwt", issuedAt: clock.now.addingTimeInterval(-60)))
+        defaults.set(server.absoluteString, forKey: "serverURL")
+        defaults.set("d@test.com", forKey: "email")
+        let active = trip(on: tripServer)
+        try store.save(active)
+        let s = session()
+        try #require(s.resumeNeedsSignIn)
+
+        await #expect(throws: TripSessionError.notSignedIn) { try await s.end() }
+        #expect(api.ends.isEmpty, "the signed-in server must not be asked to end another server's trip")
+        #expect(s.phase == .paused(active))
+        #expect(try store.load() == active)
+    }
+
+    @Test func endLocallyRemembersTheEndForTheTripsServerNotTheSignedInServer() throws {
+        try tokens.save(StoredToken(token: "jwt", issuedAt: clock.now.addingTimeInterval(-60)))
+        defaults.set(server.absoluteString, forKey: "serverURL")
+        defaults.set("d@test.com", forKey: "email")
+        let active = trip(on: tripServer)
+        try store.save(active)
+        let s = session()
+        try #require(s.resumeNeedsSignIn)
+
+        s.endLocally()
+        #expect(s.phase == .idle)
+        #expect(try store.load() == nil)
+        #expect(try store.loadPendingEnds() == [
+            PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: tripServer.absoluteString, endedAt: clock.now),
+        ])
     }
 
     // MARK: A viewer's account
