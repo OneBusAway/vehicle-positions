@@ -1091,7 +1091,10 @@ With `ARRIVAL_PREDICTIONS_ENABLED` on (off by default; see
 trips first), each `TripUpdate` has one `stop_time_update` for each stop from
 the one the vehicle is at or heading to through the last of its trip, each
 with the arrival `delay` and `time` predicted for that stop. The trip's
-`delay` stays the one measured. Maglev uses these once it is given the trip
+`delay` stays the one measured. A vehicle that has not reported for a while
+is sent with no arrival ahead of it in the past: one the clock has passed is
+sent as now, and the ones after it a second apart, until the vehicle reports
+again or drops out of the feed. Maglev uses these once it is given the trip
 updates feed too, as the `trip-updates-url` beside the `vehicle-positions-url`
 of the same entry in `gtfs-rt-feeds`: it then shows each stop at its own
 update's time. The Java server takes each update's delay as the trip's from

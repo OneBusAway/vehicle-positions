@@ -1,6 +1,7 @@
 package tracking
 
 import (
+	"slices"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -15,6 +16,31 @@ type PredictedArrival struct {
 	// the stop's scheduled arrival that is.
 	Time  time.Time
 	Delay time.Duration
+}
+
+// arrivalsAfterQuiet is what arrivals, predicted from a report at reported,
+// say once the vehicle has been quiet for quiet since. A vehicle not heard from
+// cannot be known to have reached a stop ahead, so an arrival that has fallen
+// into the past moves to the present, and the ones after it stay a second
+// apart, as the predictor keeps them; each one's delay grows with it. The
+// present is the report's own time plus quiet, so a phone clock that is off
+// moves nothing. An arrival at or before the report is at the stop the vehicle
+// was at, when it got there, and stays.
+func arrivalsAfterQuiet(arrivals []PredictedArrival, reported time.Time, quiet time.Duration) []PredictedArrival {
+	held := slices.Clone(arrivals)
+	// The times are to the second, so the present is too, rounded up.
+	earliest := reported.Add(quiet + time.Second - 1).Truncate(time.Second)
+	for i := range held {
+		if !held[i].Time.After(reported) {
+			continue
+		}
+		if late := earliest.Sub(held[i].Time); late > 0 {
+			held[i].Time = earliest
+			held[i].Delay += late
+		}
+		earliest = held[i].Time.Add(time.Second)
+	}
+	return held
 }
 
 // ArrivalPredictor works out when a vehicle running trip is expected at each
