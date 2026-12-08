@@ -540,6 +540,25 @@ class TripStateStoreTest {
         assertEquals(before + 2, logged())
     }
 
+    @Test fun `a patient read of the trip reads again past a failure, and gives up after its retries`() = runTest {
+        val flaky = DataStoreTripStateStore(FlakyDataStore(failures = TRIP_READ_RETRIES), nairobi)
+        flaky.saveActiveTrip(trip7)
+        assertEquals(trip7, flaky.readActiveTripPatiently())
+        assertEquals("250 ms, 500 ms and a second", 1_750L, testScheduler.currentTime)
+
+        val fine = DataStoreTripStateStore(newDataStore(), nairobi)
+        assertNull(fine.readActiveTripPatiently())
+        assertEquals("a read that works waits for nothing", 1_750L, testScheduler.currentTime)
+
+        val gone = DataStoreTripStateStore(FlakyDataStore(failures = TRIP_READ_RETRIES + 1), nairobi)
+        assertTrue(runCatching { gone.readActiveTripPatiently() }.exceptionOrNull() is IOException)
+        assertEquals(3_500L, testScheduler.currentTime)
+
+        val broken = DataStoreTripStateStore(FailingDataStore(IllegalStateException("bug")), nairobi)
+        assertTrue("only a file that can't be read is read again", runCatching { broken.readActiveTripPatiently() }.exceptionOrNull() is IllegalStateException)
+        assertEquals(3_500L, testScheduler.currentTime)
+    }
+
     @Test fun `readActiveTrip distinguishes empty from an IO failure`() = runTest {
         val store = DataStoreTripStateStore(newDataStore(), nairobi)
         assertNull(store.readActiveTrip())

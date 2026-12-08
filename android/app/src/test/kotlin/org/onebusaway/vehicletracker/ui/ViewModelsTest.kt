@@ -1039,9 +1039,10 @@ class ViewModelsTest {
         sessionStore: SessionStore = FakeSessionStore().apply { state.value = session },
         queue: OfflineFixQueue = FakeOfflineFixQueue(),
         backlogScheduler: BacklogUploadScheduler = FakeBacklogUploadScheduler(),
+        trips: FakeTripStateStore = FakeTripStateStore().apply { tripState.value = trip },
     ) = AppNavViewModel(
         sessionStore,
-        FakeTripStateStore().apply { tripState.value = trip },
+        trips,
         tracking,
         queue,
         backlogScheduler,
@@ -1119,6 +1120,30 @@ class ViewModelsTest {
         dispatcher.scheduler.runCurrent()
 
         assertEquals("resume", vm.startDestination.value)
+    }
+
+    // The trip was read off the store's flow, which answers a read that fails as no trip: the app opened on the bus
+    // step with a trip still open, and nothing sent the driver to Resume once the file could be read (#1003).
+    @Test fun storedTrip_whoseFirstReadsFail_stillGoesToResume() = runTest(dispatcher) {
+        val trips = FakeTripStateStore().apply { tripState.value = t1Trip; readFailures = TRIP_READ_RETRIES }
+        val vm = appNavViewModel(trips = trips)
+        dispatcher.scheduler.runCurrent()
+        assertNull("no screen is chosen while the trip is read again", vm.startDestination.value)
+
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("resume", vm.startDestination.value)
+        assertEquals(0, trips.readFailures)
+    }
+
+    // Resume can't tell a trip it can't read from none, and would show a card that never fills.
+    @Test fun storedTrip_thatCannotBeReadAtAll_opensAsWithNoTrip() = runTest(dispatcher) {
+        val trips = FakeTripStateStore().apply { tripState.value = t1Trip; readFailures = Int.MAX_VALUE }
+        val vm = appNavViewModel(trips = trips)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("vehicles", vm.startDestination.value)
+        assertEquals("read once, and again for each retry", Int.MAX_VALUE - (TRIP_READ_RETRIES + 1), trips.readFailures)
     }
 
     // --- Launch: a driver signed in before the offline queue shipped, so it has no owner (#237) ---

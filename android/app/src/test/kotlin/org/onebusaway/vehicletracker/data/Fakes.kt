@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import org.onebusaway.vehicletracker.data.map.MapFileSource
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.engine.TripGeometry
@@ -174,8 +175,19 @@ class FakeTripStateStore : TripStateStore {
     val tripState = MutableStateFlow<ActiveTrip?>(null)
     val routesState = MutableStateFlow<List<String>>(emptyList())
     val unconfirmedEndsState = MutableStateFlow<List<UnconfirmedEnd>>(emptyList())
-    override val activeTrip = tripState
-    override suspend fun readActiveTrip(): ActiveTrip? = tripState.value
+
+    /** How many reads of the trip still fail, as the real store's do while its file can't be read. */
+    var readFailures = 0
+
+    /** As the real store's flow does, it answers a read that fails as no trip. */
+    override val activeTrip: Flow<ActiveTrip?> = tripState.map { if (readFailures > 0) null else it }
+    override suspend fun readActiveTrip(): ActiveTrip? {
+        if (readFailures > 0) {
+            readFailures--
+            throw IOException("the file can't be read right now")
+        }
+        return tripState.value
+    }
     override val unconfirmedEnds = unconfirmedEndsState
     override val recentRoutes = routesState
     override suspend fun saveActiveTrip(trip: ActiveTrip) { tripState.value = trip }

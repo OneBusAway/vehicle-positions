@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.onebusaway.vehicletracker.data.ActiveTrip
 import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.DriverFlag
 import org.onebusaway.vehicletracker.data.DriverFlagsStore
@@ -51,6 +52,7 @@ import org.onebusaway.vehicletracker.data.SessionStore
 import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.offlineQueueAccount
+import org.onebusaway.vehicletracker.data.readActiveTripPatiently
 import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import org.onebusaway.vehicletracker.di.ServiceAnnounceGrace
 import org.onebusaway.vehicletracker.service.BacklogUploadScheduler
@@ -243,7 +245,7 @@ class AppNavViewModel @Inject constructor(
         viewModelScope.launch {
             val session = sessionStore.session.first()
             claimQueueForRestoredDriver(session)
-            val activeTrip = tripStateStore.activeTrip.first()
+            val activeTrip = storedTrip()
             _startDestination.value = when {
                 activeTrip != null && serviceIsRunning() -> ROUTE_TRACKING
                 activeTrip != null -> ROUTE_RESUME
@@ -253,6 +255,21 @@ class AppNavViewModel @Inject constructor(
             // queued fixes. After the first screen is chosen, which does not wait for the queue to be read.
             backlogScheduler.scheduleIfQueued(offlineQueue)
         }
+    }
+
+    /**
+     * The trip the first screen is chosen by. Read with [readActiveTripPatiently] and not off
+     * [TripStateStore.activeTrip], which answers a read that failed as it answers no trip: the app then opened on the
+     * bus step with a trip still open, and nothing sent the driver to Tracking or Resume once the file could be read.
+     *
+     * When the file still can't be read after the retries, the app opens as with no trip. Resume can't tell an
+     * unreadable trip from none either, and would leave a driver who has no trip looking at a card that never fills.
+     */
+    private suspend fun storedTrip(): ActiveTrip? = try {
+        tripStateStore.readActiveTripPatiently()
+    } catch (e: IOException) {
+        AppLog.w(TAG, "Could not read the stored trip; opening as with none", e)
+        null
     }
 
     /**
