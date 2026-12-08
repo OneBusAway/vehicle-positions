@@ -1,18 +1,21 @@
 package admin
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 )
 
 // runningT1 is fixture trip 1, T1, still running at 08:01, a minute after it
@@ -95,4 +98,51 @@ func TestTripDetail_NothingExpected(t *testing.T) {
 	untimed := newTripDetail(summary, nil, headway, reportertest.Settings, 5*time.Minute, reportingtest.ReportFixtureNow)
 	untimed.expect(t1Predicted())
 	assert.False(t, untimed.Expected, "a trip with no timetable has no delay to predict from")
+}
+
+// TestTripDetailPage_ExpectedFromTheTracker: the page shows what the tracker
+// predicts for the trip's own vehicle while it reports on the trip, and
+// nothing for another vehicle on the same trip.
+func TestTripDetailPage_ExpectedFromTheTracker(t *testing.T) {
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	t1 := ridertest.MustTrip(t, ix, "T1")
+	trip, sofar := runningT1(t, ix)
+	day := reportingtest.ReportDayStart
+	// Each vehicle is predicted at ST2 three minutes after it reports, and at
+	// ST3 five minutes after ST2.
+	predict := func(trip *rider.TripInfo, dayStart time.Time, _ *time.Location, _ float64, at time.Time, _ time.Duration) []tracking.PredictedArrival {
+		st2, st3 := at.Add(3*time.Minute), at.Add(8*time.Minute)
+		return []tracking.PredictedArrival{
+			{StopID: "ST2", StopSequence: 2, Time: st2, Delay: st2.Sub(dayStart.Add(trip.StopTimes[1].Arrival))},
+			{StopID: "ST3", StopSequence: 3, Time: st3, Delay: st3.Sub(dayStart.Add(trip.StopTimes[2].Arrival))},
+		}
+	}
+	ui := newTestAdminUI(t)
+	ui.tripTrails = &apitest.FakeTripTrailStore{Trip: &trip, Points: sofar}
+	ui.reports = r
+	ui.tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance).PredictingArrivals(predict))
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	require.True(t, ui.tracker.UpdateAuthorized(trackingtest.DeviationReport(t1, "bus-other", trackingtest.DeviationServiceDate, 250, day.Add(reportingtest.HMS(8, 3, 0))), time.Now()))
+	body := getAdminPage(t, mux, "/admin/trips/1")
+	assert.NotContains(t, body, "expected 08:", "another vehicle's predictions are not this trip's")
+
+	// The trip's own vehicle, already reporting on the trip after it, RE.
+	re := ridertest.MustTrip(t, ix, "RE")
+	require.True(t, ui.tracker.UpdateAuthorized(trackingtest.DeviationReport(re, trip.VehicleID, trackingtest.DeviationServiceDate, 100, day.Add(reportingtest.HMS(8, 0, 30))), time.Now()))
+	body = getAdminPage(t, mux, "/admin/trips/1")
+	assert.NotContains(t, body, "expected 08:", "the vehicle's predictions on another trip are not this trip's")
+
+	require.True(t, ui.tracker.UpdateAuthorized(trackingtest.DeviationReport(t1, trip.VehicleID, trackingtest.DeviationServiceDate, 100, day.Add(reportingtest.HMS(8, 1, 0))), time.Now()))
+	body = getAdminPage(t, mux, "/admin/trips/1")
+	assert.Contains(t, body, `<span class="muted">expected 08:04:00</span>`)
+	assert.Contains(t, body, `<span class="muted">expected 08:09:00</span>`)
+	assert.Contains(t, body, "Expected times are predicted")
+
+	// Once the trip has ended its vehicle's predictions are not looked up,
+	// though the tracker still holds them.
+	require.NotNil(t, ui.predictedArrivals(trip))
+	trip.Status = "completed"
+	assert.Nil(t, ui.predictedArrivals(trip))
 }

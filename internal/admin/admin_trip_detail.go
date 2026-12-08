@@ -192,6 +192,7 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	detail := newTripDetail(*trip, points, ui.reports.Index(), ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
+	detail.expect(ui.predictedArrivals(*trip))
 	ui.renderAdmin(w, r, http.StatusOK, "trip_detail.html", map[string]interface{}{
 		"Title":   "Trip " + strconv.FormatInt(id, 10),
 		"Page":    "trips",
@@ -375,6 +376,20 @@ func (d *tripDetail) summarizeStops(tr reporting.TripReport) {
 	default:
 		d.StopsSummary += fmt.Sprintf("; %d have no report", noReport)
 	}
+}
+
+// predictedArrivals is what the tracker predicts for trip's vehicle while it
+// reports on trip: nil for an ended trip, and with arrival predictions off.
+func (ui *AdminUI) predictedArrivals(trip model.TripSummary) []tracking.PredictedArrival {
+	if trip.Status != "active" || trip.GtfsTripID == "" {
+		return nil
+	}
+	for _, v := range ui.tracker.ActiveVehicles() {
+		if v.VehicleID == trip.VehicleID && v.TripID == trip.GtfsTripID {
+			return v.PredictedArrivals
+		}
+	}
+	return nil
 }
 
 // expect shows, at each stop still ahead of a running trip, when predicted
