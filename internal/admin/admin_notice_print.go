@@ -227,7 +227,8 @@ type noticePrint struct {
 	General bool
 	Groups  []noticePrintGroup
 	// Gone says which targets the loaded schedule does not have, and so have
-	// no sheet, or is "".
+	// no sheet, or is "". With no schedule it is "": every target is gone
+	// then, and NoSchedule says so once.
 	Gone string
 	// Capped is how many stops the page lists when the notice reaches more,
 	// or 0.
@@ -276,19 +277,19 @@ func newNoticePrint(n notices.Notice, gone []notices.Target, ix *rider.Index, ch
 		return p
 	}
 	p.General = slices.ContainsFunc(n.Targets, notices.Target.Network)
-	if len(gone) > 0 {
-		names := make([]string, len(gone))
-		for i, t := range gone {
-			names[i] = targetWords(t)
-		}
-		is := " is not in the schedule loaded now, so it has no sheet."
-		if len(gone) > 1 {
-			is = " are not in the schedule loaded now, so they have no sheet."
-		}
-		p.Gone = joinWords(names)
-		p.Gone = strings.ToUpper(p.Gone[:1]) + p.Gone[1:] + is
-	}
 	if ix != nil {
+		if len(gone) > 0 {
+			names := make([]string, len(gone))
+			for i, t := range gone {
+				names[i] = targetWords(t)
+			}
+			is := " is not in the schedule loaded now, so it has no sheet."
+			if len(gone) > 1 {
+				is = " are not in the schedule loaded now, so they have no sheet."
+			}
+			p.Gone = joinWords(names)
+			p.Gone = strings.ToUpper(p.Gone[:1]) + p.Gone[1:] + is
+		}
 		p.listStops(n, gone, ix, chosen)
 	}
 
