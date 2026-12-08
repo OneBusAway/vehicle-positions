@@ -410,6 +410,47 @@ func TestHandleCreateNotice_Refusals(t *testing.T) {
 	})
 }
 
+// TestHandleWriteNotice_WithNoScheduleLoaded: a write with no schedule loaded
+// is a 503, as the schedule's own routes answer then, and not the 400 of a
+// notice at fault: a request the rules accept is taken once a schedule is
+// loaded.
+func TestHandleWriteNotice_WithNoScheduleLoaded(t *testing.T) {
+	st, _, _ := noticeFixture(t)
+	var loaded *rider.Index
+	board := notices.NewBoard([]notices.Notice{st.notices[1]}, func() *rider.Index { return loaded })
+	const message = "no schedule is loaded, so there is nothing for a notice to cover"
+
+	var refused map[string]string
+	assert.Equal(t, http.StatusServiceUnavailable, sendNotice(t, HandleCreateNotice(st, board), http.MethodPost, "", "application/json", goodNoticeBody, &refused))
+	assert.Equal(t, message, refused["error"])
+	assert.Len(t, st.notices, 4, "nothing stored")
+	assert.Equal(t, http.StatusServiceUnavailable, sendNotice(t, HandleUpdateNotice(st, board), http.MethodPut, "1", "application/json", goodNoticeBody, &refused))
+	assert.Equal(t, message, refused["error"])
+	assert.Equal(t, "Notice", st.notices[1].Header, "nothing changed")
+
+	// A notice with no effect is at fault whatever is loaded.
+	assert.Equal(t, http.StatusBadRequest, sendNotice(t, HandleCreateNotice(st, board), http.MethodPost, "", "application/json", `{"effect":""}`, &refused))
+
+	loaded = ridertest.PlainFixtureIndex(t)
+	var got noticeResponse
+	assert.Equal(t, http.StatusCreated, sendNotice(t, HandleCreateNotice(st, board), http.MethodPost, "", "application/json", goodNoticeBody, &got), "the same request, once a schedule is loaded")
+}
+
+// TestHandleCreateNotice_AnEmptyCauseIsNotGiven: the spec lets a client send
+// "" for no cause, as leaving the field out.
+func TestHandleCreateNotice_AnEmptyCauseIsNotGiven(t *testing.T) {
+	st, board, _ := noticeFixture(t)
+	var body map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(goodNoticeBody), &body))
+	body["cause"] = json.RawMessage(`""`)
+	sent, err := json.Marshal(body)
+	require.NoError(t, err)
+
+	var got noticeResponse
+	require.Equal(t, http.StatusCreated, sendNotice(t, HandleCreateNotice(st, board), http.MethodPost, "", "application/json", string(sent), &got))
+	assert.Equal(t, notices.UnknownCause, got.Cause)
+}
+
 func TestHandleUpdateNotice(t *testing.T) {
 	st, board, _ := noticeFixture(t)
 	h := HandleUpdateNotice(st, board)

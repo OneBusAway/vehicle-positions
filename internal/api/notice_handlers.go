@@ -228,10 +228,13 @@ func decodeNoticeDraft(w http.ResponseWriter, r *http.Request, now time.Time) (n
 }
 
 // writeNoticeWriteError answers a failed write: 400 for a draft the rules
-// refuse, 409 for a notice that has ended, and the rest as a read's errors.
+// refuse, 409 for a notice that has ended, 503 while no schedule is loaded,
+// as the schedule's own routes answer then, and the rest as a read's errors.
 func writeNoticeWriteError(w http.ResponseWriter, action string, id int64, err error) {
 	var refused *notices.FieldError
 	switch {
+	case errors.Is(err, notices.ErrNoSchedule):
+		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": notices.ErrNoSchedule.Message})
 	case errors.As(err, &refused):
 		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": refused.Message})
 	case errors.Is(err, store.ErrNoticeEnded):

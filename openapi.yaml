@@ -1216,6 +1216,12 @@ paths:
         is written. Each route and stop must be in the loaded schedule, and
         a route named with a stop must call there. A notice whose `ends_at`
         has already passed is refused.
+
+        `400` means the notice breaks one of these rules; `503` means no
+        schedule is loaded, so there is no route or stop for a notice to
+        cover. The schedule is looked for before the times and the texts are
+        checked, so the request may succeed once a schedule is loaded, or be
+        refused then for a rule it breaks.
       requestBody:
         required: true
         content:
@@ -1241,6 +1247,8 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ScheduleUnavailable'
 
   /api/v1/admin/notices/{id}:
     parameters:
@@ -1277,6 +1285,9 @@ paths:
         out is the time of the request. The feed sends the change from the
         next fetch, under the same entity id. Requires the `admin` role, and
         is recorded in the audit log with the fields before and after.
+
+        As on publishing, `400` means the notice breaks a rule and `503`
+        that no schedule is loaded.
       requestBody:
         required: true
         content:
@@ -1310,6 +1321,8 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ScheduleUnavailable'
 
   /api/v1/admin/notices/{id}/end:
     parameters:
@@ -3065,7 +3078,8 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     ScheduleUnavailable:
       description: |
-        No GTFS schedule is loaded, so the rider engine cannot match trips.
+        No GTFS schedule is loaded, so there is nothing to match a trip
+        against, to report on or for a rider notice to cover.
       content:
         application/json:
           schema:
@@ -3077,10 +3091,10 @@ components:
         stored once. Only the routes reports come in by answer a database that
         can't be reached so: the other routes answer it with a `500`, and
         `GET /ready` with its own `503`. A `503` from the schedule's routes, from
-        starting a rider's ride, from a trip's rider status or from
+        starting a rider's ride, from a trip's rider status, from
         `GET /api/v1/admin/reports/service` or
-        `GET /api/v1/admin/reports/drivers` means something else: no schedule
-        is loaded.
+        `GET /api/v1/admin/reports/drivers`, or from publishing or changing a
+        rider notice means something else: no schedule is loaded.
       content:
         application/json:
           schema:
@@ -3782,8 +3796,9 @@ components:
         effect:
           $ref: '#/components/schemas/NoticeEffect'
         cause:
-          allOf:
+          anyOf:
             - $ref: '#/components/schemas/NoticeCause'
+            - const: ''
           description: Left out, or empty, is `UNKNOWN_CAUSE`.
         header:
           type: string
