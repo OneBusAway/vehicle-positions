@@ -1,0 +1,47 @@
+{{define "content"}}
+{{with .Print}}
+<div class="np-page">
+<div class="page-head">
+  <div class="page-head-main">
+    <a class="back" href="/admin/notices/{{.ID}}/edit">{{template "icon-sm" "arrow_back"}}Rider notice</a>
+    <h2 class="h1">Print for stops</h2>
+    <p class="lede">A sheet for each stop, to tape up where riders wait, for those who do not use an app. Each fits one page of A4 or US Letter.</p>
+  </div>
+</div>
+{{if .Ended}}
+<div class="banner">{{template "icon" "info"}}<div>This notice has ended, so there is nothing to post. Take down any sheet still up for it.</div></div>
+{{else}}
+{{if .NoSchedule}}<div class="banner banner-warn">{{template "icon" "warning"}}<div>No schedule is loaded, so this page cannot tell which stops the notice reaches.{{if .General}} Its sheet for the whole network can still be printed.{{end}}</div></div>{{end}}
+{{with .Gone}}<div class="banner banner-warn">{{template "icon" "warning"}}<div>{{.}}</div></div>{{end}}
+<div class="np-grid">
+  <div class="np-side no-print">
+    <section class="card np-notice" aria-label="The notice">
+      <span class="pill{{if .Severe}} pill-warn{{end}}">{{.Effect}}</span>
+      <div class="hd">{{.Header}}</div>
+      <div class="when">{{.Period}}</div>
+    </section>
+    {{if or .Groups .General}}
+    <form class="card np-pick" method="get" action="/admin/notices/{{.ID}}/print" data-stop-picker>
+      <input type="hidden" name="pick" value="1">
+      {{if .General}}<div class="np-general">{{template "icon" "campaign"}}<div><div class="np-name">Whole network</div><div class="help">One sheet with no stop on it, the same at every stop. Choose the number of copies when you print.</div></div></div>{{end}}
+      {{range .Groups}}
+      <fieldset class="np-group">
+        <legend class="np-legend">{{template "route-badge" .Badge}}<span>{{.Title}}</span></legend>
+        <ul class="np-stops" role="list">
+          {{range .Stops}}<li><label class="np-stop"><input type="checkbox" name="stop" value="{{.ID}}"{{if .Chosen}} checked{{end}}><span class="np-name">{{.Name}}{{with .Code}} <span class="muted">{{.}}</span>{{end}}</span>{{range .Routes}}{{template "route-badge" .}}{{end}}</label></li>
+          {{end}}
+        </ul>
+      </fieldset>
+      {{end}}
+      {{with .Capped}}<p class="help">This lists the first {{.}} stops.</p>{{end}}
+      <noscript><button class="btn btn-tonal" type="submit">Update the sheets</button></noscript>
+    </form>
+    {{else if not .NoSchedule}}
+    <div class="card empty"><span class="step-icon">{{template "icon-lg" "print"}}</span><div class="empty-title">No stop to print for</div><p>None of the stops this notice covers is in the schedule loaded now.</p></div>
+    {{end}}
+  </div>
+</div>
+{{end}}
+</div>
+{{end}}
+{{end}}

@@ -565,6 +565,30 @@
     .nt-two { grid-template-columns: 1fr; }
   }
 
+  /* Print for stops: the stops to choose beside the sheets. The list keeps its place while the sheets
+     scroll past it; on a phone it comes first and the page scrolls as one. */
+  .np-page > .banner { max-width: 760px; margin-bottom: 16px; }
+  .np-grid { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .np-side { display: grid; gap: 16px; position: sticky; top: 72px; max-height: calc(100dvh - 96px); overflow-y: auto; overscroll-behavior: contain; }
+  .np-notice { display: grid; gap: 6px; justify-items: start; padding: 16px 18px; overflow-wrap: anywhere; }
+  .np-notice .hd { font: 500 16px/22px var(--font-sans); }
+  .np-notice .when { font-size: 13px; line-height: 18px; color: var(--ink-3); }
+  .np-pick { display: grid; gap: 14px; padding: 12px 10px 14px; }
+  .np-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .np-legend { display: flex; align-items: center; gap: 8px; padding: 0 8px; margin-bottom: 4px; font: 500 13px/20px var(--font-sans); color: var(--ink-2); }
+  .np-stops { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .np-stop { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 8px; border-radius: 12px; font-size: 14px; line-height: 20px; cursor: pointer; transition: background-color var(--t-hover) ease-out; }
+  .np-stop:hover { background: var(--surface-2); }
+  .np-stop input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+  .np-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .np-general { display: flex; align-items: flex-start; gap: 12px; padding: 4px 8px; }
+  .np-general .np-name { font-weight: 500; }
+  .np-pick noscript .btn { justify-self: start; }
+  @media (max-width: 980px) {
+    .np-grid { grid-template-columns: minmax(0, 1fr); }
+    .np-side { position: static; max-height: none; overflow: visible; }
+  }
+
   /* A run of steps drawn as the Line (the import and the welcome), the import's file box, and a
      password shown once */
   .steps-line { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; }

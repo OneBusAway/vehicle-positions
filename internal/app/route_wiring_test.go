@@ -300,6 +300,7 @@ func TestAdminPageRoutes_Wiring(t *testing.T) {
 		{"POST", "/admin/api-keys"},
 		{"POST", "/admin/api-keys/1/deactivate"},
 		{"GET", "/admin/audit"},
+		{"GET", "/admin/notices/1/print"},
 	}
 
 	for _, tc := range tests {

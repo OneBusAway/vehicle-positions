@@ -66,6 +66,7 @@ var htmlUIRoutes = map[string]struct{}{
 	"POST /admin/notices":                                {},
 	"POST /admin/notices/reach":                          {},
 	"GET /admin/notices/{id}/edit":                       {},
+	"GET /admin/notices/{id}/print":                      {},
 	"POST /admin/notices/{id}":                           {},
 	"POST /admin/notices/{id}/end":                       {},
 	"GET /admin/vehicles":                                {},
