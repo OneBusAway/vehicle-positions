@@ -51,7 +51,7 @@ func TestLocationRoute_FeedsOffRoute(t *testing.T) {
 	alerts := alerting.NewAlertWatcher(&alertingtest.TripLister{Trips: []model.TripSummary{alertingtest.AlertTrip("bus-7", alertingtest.AlertT0)}}, settings)
 	alerts.SetWatchingSince(alertingtest.AlertT0.Add(-time.Hour))
 	alerts.WatchRoutes(func() *rider.Index { return ix })
-	mux := newMux(&startedAtT0Store{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&startedAtT0Store{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now), nil)
 	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 

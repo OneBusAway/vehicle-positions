@@ -33,7 +33,6 @@ import kotlinx.coroutines.runBlocking
 import org.onebusaway.vehicletracker.data.ActiveTrip
 import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.ReportsWaiting
-import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.TrackingState
 import org.onebusaway.vehicletracker.data.TripGeometryStore
@@ -166,11 +165,9 @@ class LocationTrackingService : Service() {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLost(network: Network) {
-            // TripReporter owns send-result status; this is only the faster "we definitely have
-            // no network" signal, so don't stomp a more specific problem already in effect.
-            trackingRepository.update {
-                if (it.problem == TrackingProblem.NONE) it.copy(problem = TrackingProblem.NO_NETWORK) else it
-            }
+            // The faster "we definitely have no network" signal. TripReporter keeps it beside the send's result
+            // and shows the two as one status, so the next good fix does not write over it.
+            tripReporter.networkLost()
         }
     }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -112,6 +113,8 @@ type AdminUI struct {
 	importer       store.CSVImporter
 	apiKeys        apiKeyPageStore
 	auditLog       audit.AuditLogLister
+	notices        *notices.Board
+	noticeStore    noticePageStore
 	rider          RiderPageSource
 	rides          store.RideLister
 	rideDays       store.RideDayCounter
@@ -148,6 +151,7 @@ type SiteStore interface {
 	store.CSVImporter
 	apiKeyPageStore
 	audit.AuditLogLister
+	noticePageStore
 	store.RideLister
 	store.RideDayCounter
 	store.TokenChecker
@@ -194,6 +198,8 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		importer:       store,
 		apiKeys:        store,
 		auditLog:       store,
+		notices:        notices.NewBoard(nil, reports.Index),
+		noticeStore:    store,
 		rider:          api.RiderOff{},
 		rides:          store,
 		rideDays:       store,
@@ -258,6 +264,8 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/trips", protect(http.HandlerFunc(ui.tripsPage)))
 	mux.Handle("GET /admin/trips/{id}", protect(http.HandlerFunc(ui.tripDetailPage)))
 	mux.Handle("GET /admin/reports", protect(http.HandlerFunc(ui.reportsPage)))
+	mux.Handle("GET /admin/reports/drivers", protect(http.HandlerFunc(ui.reportDriversPage)))
+	mux.Handle("GET /admin/reports/drivers/{id}", protect(http.HandlerFunc(ui.reportDriverPage)))
 	mux.Handle("GET /admin/health", protect(http.HandlerFunc(ui.healthPage)))
 	mux.Handle("GET /admin/rider", protect(http.HandlerFunc(ui.riderPage)))
 	mux.Handle("POST /admin/trips/{id}/end", protect(http.HandlerFunc(ui.tripEnd)))
@@ -265,6 +273,13 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("POST /admin/api-keys", protect(http.HandlerFunc(ui.apiKeyCreate)))
 	mux.Handle("POST /admin/api-keys/{id}/deactivate", protect(http.HandlerFunc(ui.apiKeyDeactivate)))
 	mux.Handle("GET /admin/audit", protect(http.HandlerFunc(ui.auditPage)))
+	mux.Handle("GET /admin/notices", protect(http.HandlerFunc(ui.noticesPage)))
+	mux.Handle("GET /admin/notices/new", protect(http.HandlerFunc(ui.noticeNewPage)))
+	mux.Handle("POST /admin/notices", protect(http.HandlerFunc(ui.noticeCreate)))
+	mux.Handle("POST /admin/notices/reach", protect(http.HandlerFunc(ui.noticeReach)))
+	mux.Handle("GET /admin/notices/{id}/edit", protect(http.HandlerFunc(ui.noticeEditPage)))
+	mux.Handle("POST /admin/notices/{id}", protect(http.HandlerFunc(ui.noticeUpdate)))
+	mux.Handle("POST /admin/notices/{id}/end", protect(http.HandlerFunc(ui.noticeEnd)))
 	// An address under /admin/ that is no page: signed in, the error page
 	// says so; signed out, the guard sends the visitor to sign in like any
 	// other, which tells them nothing about which pages exist.

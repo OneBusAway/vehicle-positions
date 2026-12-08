@@ -72,7 +72,7 @@ func TestLocationRoute_FeedsAlerts(t *testing.T) {
 	limiter := auth.NewVehicleRateLimiter()
 	defer limiter.Stop()
 	alerts := quietSinceAnHour(t)
-	mux := newMux(&admintest.NoopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now))
+	mux := newMux(&admintest.NoopStore{}, tracker, limiter, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, nil, alerts, nil, feedhealth.NewFeedHealth(time.Now), nil)
 	driverToken, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "driver@test.com", Role: "driver"}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
 	require.NoError(t, err)
 

@@ -1,0 +1,133 @@
+{{define "stop-option"}}<option value="{{.Value}}" data-stop="{{.StopID}}" data-route="{{.RouteID}}" data-name="{{.Name}}" data-lat="{{.Lat}}" data-lon="{{.Lon}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>{{end}}
+{{define "head"}}{{if not .NoSchedule}}{{template "map-head" .MapFile}}{{end}}{{end}}
+{{define "scripts"}}
+{{if not .NoSchedule}}{{template "map-scripts" .MapFile}}
+<script src="{{asset "js/notices.js"}}" defer></script>{{end}}
+{{end}}
+{{define "content"}}
+{{with .Form}}
+{{$ro := or $.Shell.ReadOnly .Ended}}
+<div class="nt-page">
+  <div class="page-head">
+    <div class="page-head-main">
+      <a class="back" href="/admin/notices">{{template "icon-sm" "arrow_back"}}Rider notices</a>
+      <h2 class="h1">{{if .ID}}{{.Header}}{{else if $.Shell.ReadOnly}}Rider notice{{else}}New notice{{end}}</h2>
+      <p class="lede">{{if .Ended}}{{if .EndedHow}}{{.EndedHow}}. Until is when it ended, and the rest is kept as it was.{{else}}This notice has ended and is kept as it was.{{end}}{{if not $.Shell.ReadOnly}} Use again starts a new one from it.{{end}}{{else if and (not .ID) $.Shell.ReadOnly}}What a notice to riders holds. An admin writes it.{{else if not .ID}}Riders see it in their apps from the moment you publish, beside what it covers, until it ends.{{else if .InFeed}}In the feed now. A change goes out with the feed's next fetch, as a change to the same alert.{{else}}Not in the feed now.{{end}}</p>
+    </div>
+    {{if .ID}}
+    <div class="page-actions">
+      <a class="btn btn-outline" href="/admin/audit?type=notice&amp;id={{.ID}}">{{template "icon" "history"}}History</a>
+      {{if not $.Shell.ReadOnly}}
+      <a class="btn btn-outline" href="/admin/notices/new?from={{.ID}}">Use again</a>
+      {{if not .Ended}}<form method="post" action="/admin/notices/{{.ID}}/end" data-confirm="End this notice now?" data-confirm-text="It leaves the feed with its next fetch, whatever its planned end. An ended notice cannot be changed or started again." data-confirm-ok="End notice"><button class="btn btn-outline" type="submit">End now</button></form>{{end}}
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{with .Why}}<div class="banner banner-warn" style="margin-bottom:16px">{{template "icon" "warning"}}<div>{{.}}</div></div>{{end}}
+  {{if $.NoSchedule}}<div class="banner banner-warn" style="margin-bottom:16px">{{template "icon" "warning"}}<div>No schedule is loaded, so there is no route or stop for a notice to cover.</div></div>{{end}}
+  {{if $ro}}<div class="nt-cols" data-notice-form="ro">{{else}}<form class="nt-cols" data-notice-form method="post" action="{{if .ID}}/admin/notices/{{.ID}}{{else}}/admin/notices{{end}}">{{end}}
+  <div class="card form-card">
+    {{if $.Shell.ReadOnly}}{{template "viewer-note"}}{{end}}
+    {{if .Error}}<div class="banner banner-error" role="alert">{{template "icon" "error"}}<div><b style="font-weight:500">The notice was not {{if .ID}}saved{{else}}published{{end}}.</b> {{.Error}}</div></div>{{end}}
+
+    <fieldset class="field"{{if eq .ErrorField "effect"}} aria-describedby="effect-err"{{end}}>
+      <legend class="label">What is happening</legend>
+      <div class="nt-chips">{{range $.Effects}}<label class="chip"><input type="radio" name="effect" value="{{.Value}}"{{if .Chosen}} checked{{end}}{{if $ro}} disabled{{else}} required{{end}}>{{.Label}}</label>{{end}}</div>
+      {{if eq .ErrorField "effect"}}<div class="field-error" id="effect-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+      <div class="help">Apps show this as the kind of notice, and sort and colour it by it.</div>
+    </fieldset>
+
+    <fieldset class="field nt-covers"{{if eq .ErrorField "targets"}} aria-describedby="targets-err"{{end}}>
+      <legend class="label">What it covers</legend>
+      <div><span class="seg"><label><input type="radio" name="covers" value="network"{{if .Network}} checked{{end}}{{if $ro}} disabled{{end}}>Whole network</label><label><input type="radio" name="covers" value="targets"{{if not .Network}} checked{{end}}{{if $ro}} disabled{{end}}>Routes and stops</label></span></div>
+      <div class="nt-targets">
+        {{if $.Routes}}<div class="nt-chips" role="group" aria-label="Routes">{{range $.Routes}}<label class="chip"><input type="checkbox" name="target" value="{{.Value}}" data-route="{{.RouteID}}" data-trip="{{.TripID}}" data-color="{{.Badge.Color}}"{{if .Chosen}} checked{{end}}{{if $ro}} disabled{{end}}>{{template "route-badge" .Badge}}{{.Label}}</label>{{end}}</div>{{end}}
+        {{if $.Stops}}
+        <label class="label" for="stops" style="font-weight:400;color:var(--ink-2)">Stops</label>
+        <select class="select nt-stops" id="stops" name="target" multiple size="8"{{if $ro}} disabled{{end}} aria-describedby="stops-help">
+          {{range $.Stops}}{{if eq (len .Choices) 1}}{{range .Choices}}{{template "stop-option" .}}{{end}}{{else}}<optgroup label="{{.Name}}">{{range .Choices}}{{template "stop-option" .}}{{end}}</optgroup>{{end}}{{end}}
+        </select>
+        <div class="help" id="stops-help">Hold Ctrl, or Cmd on a Mac, to choose more than one. Where several routes call at a stop, choose every route or only one.</div>
+        {{end}}
+        {{if $.Gone}}
+        <div class="nt-gone">{{range $.Gone}}<label><input type="checkbox" name="target" value="{{.Value}}" checked{{if $ro}} disabled{{end}}> {{.Label}} <span class="muted">is not in the schedule loaded now</span></label>{{end}}</div>
+        {{end}}
+      </div>
+      {{if eq .ErrorField "targets"}}<div class="field-error" id="targets-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+    </fieldset>
+
+    <fieldset class="field">
+      <legend class="label">When service is affected</legend>
+      <div class="nt-two">
+        <div class="field"><label class="help" for="starts_at">From</label><input class="input" id="starts_at" name="starts_at" type="datetime-local" value="{{.StartsAt}}"{{if $ro}} readonly{{end}}{{if eq .ErrorField "starts_at"}} aria-invalid="true" aria-describedby="starts-err when-help"{{else}} aria-describedby="when-help"{{end}}></div>
+        <div class="field"><label class="help" for="ends_at">Until</label><input class="input" id="ends_at" name="ends_at" type="datetime-local" value="{{.EndsAt}}"{{if $ro}} readonly{{end}}{{if eq .ErrorField "ends_at"}} aria-invalid="true" aria-describedby="ends-err when-help"{{else}} aria-describedby="when-help"{{end}}></div>
+      </div>
+      <label class="nt-check"><input type="checkbox" name="open" value="1"{{if .Open}} checked{{end}}{{if $ro}} disabled{{end}}> Until further notice</label>
+      {{if eq .ErrorField "starts_at"}}<div class="field-error" id="starts-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+      {{if eq .ErrorField "ends_at"}}<div class="field-error" id="ends-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+      <div class="help" id="when-help">Leave From empty to start now. Leave the end open if you do not know it: a wrong end is worse than none. Times are {{$.Timezone}} time.</div>
+    </fieldset>
+
+    <div class="field">
+      <label class="label" for="header">Header</label>
+      <input class="input" id="header" name="header" type="text" value="{{.Header}}" maxlength="{{$.MaxHeader}}"{{if $ro}} readonly{{else}} required{{end}}{{if eq .ErrorField "header"}} aria-invalid="true" aria-describedby="header-err header-help"{{else}} aria-describedby="header-help"{{end}}>
+      {{if eq .ErrorField "header"}}<div class="field-error" id="header-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+      <div class="help" id="header-help">One line that says what and where, up to {{$.MaxHeader}} characters. It is all a rider sees in a notification.{{if not $ro}} <span class="js-only" id="header-left"></span>{{end}}</div>
+    </div>
+
+    <div class="field">
+      <label class="label" for="description">Description</label>
+      <textarea class="input nt-area" id="description" name="description" maxlength="{{$.MaxDescription}}"{{if $ro}} readonly{{else}} required{{end}}{{if eq .ErrorField "description"}} aria-invalid="true" aria-describedby="description-err description-help"{{else}} aria-describedby="description-help"{{end}}>{{.Description}}</textarea>
+      {{if eq .ErrorField "description"}}<div class="field-error" id="description-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+      <div class="help" id="description-help">What riders should do instead. Plain text; line breaks are kept.</div>
+    </div>
+
+    <div class="nt-two">
+      <div class="field">
+        <label class="label" for="cause">Cause</label>
+        <select class="select" id="cause" name="cause"{{if $ro}} disabled{{end}}{{if eq .ErrorField "cause"}} aria-invalid="true" aria-describedby="cause-err"{{end}}>{{range $.Causes}}<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+        {{if eq .ErrorField "cause"}}<div class="field-error" id="cause-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+      </div>
+      <div class="field">
+        <label class="label" for="url">Link <span class="muted" style="font-weight:400">(optional)</span></label>
+        <input class="input" id="url" name="url" type="url" value="{{.URL}}" maxlength="{{$.MaxURL}}" placeholder="https://"{{if $ro}} readonly{{end}}{{if eq .ErrorField "url"}} aria-invalid="true" aria-describedby="url-err"{{end}}>
+        {{if eq .ErrorField "url"}}<div class="field-error" id="url-err">{{template "icon-sm" "error"}}<span>{{.Error}}</span></div>{{end}}
+      </div>
+    </div>
+  </div>
+  {{if not $.NoSchedule}}
+  <aside class="nt-side js-only" aria-label="What the notice covers, on a map">
+    <div class="card nt-mapcard">
+      <div class="nt-map">
+        <div class="map-ctl"><div class="map-zoom"><button class="map-btn" type="button" id="notice-in" aria-label="Zoom in">{{template "icon" "add"}}</button><button class="map-btn" type="button" id="notice-out" aria-label="Zoom out">{{template "icon" "remove"}}</button></div></div>
+        <div id="notice-map" class="map" data-gtfs-url="/api/v1/gtfs"{{template "map-file" $.MapFile}}></div>
+      </div>
+      <p class="card-foot" id="notice-covers" aria-live="polite"></p>
+    </div>
+    <section class="card" aria-labelledby="pv-h">
+      <div class="card-head"><h3 id="pv-h">What riders will see</h3></div>
+      <div class="nt-alert">
+        <div><span class="pill" id="pv-effect">{{range $.Effects}}{{if .Chosen}}{{.Label}}{{end}}{{end}}</span></div>
+        <div class="hd" id="pv-header" data-empty="The header">{{.Header}}</div>
+        <div class="when" id="pv-period">{{$.Outlook.Period}}</div>
+        <div class="tx" id="pv-text" data-empty="What riders should do instead">{{.Description}}</div>
+        <div class="lk" id="pv-link"{{if not .URL}} hidden{{end}}>{{template "icon-sm" "open_in_new"}}<span>{{.URL}}</span></div>
+      </div>
+      <p class="card-foot">Each app lays a notice out its own way. The words are these.</p>
+    </section>
+    <section class="card" aria-labelledby="reach-h">
+      <div class="card-head"><h3 id="reach-h">Reach</h3></div>
+      <div class="nt-reach" aria-live="polite">
+        <p id="notice-reach">{{$.Outlook.Reach}}</p>
+        <ul class="nt-hints" id="notice-hints">{{range $.Outlook.Hints}}<li>{{.}}</li>{{end}}</ul>
+      </div>
+    </section>
+  </aside>
+  {{end}}
+  {{if $ro}}</div>{{else}}
+    <div class="form-actions"><a class="btn" href="/admin/notices">Cancel</a><button class="btn btn-primary" type="submit">{{if .ID}}Save changes{{else}}Publish notice{{end}}</button></div>
+  </form>{{end}}
+</div>
+{{end}}
+{{end}}

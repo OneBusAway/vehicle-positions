@@ -1,0 +1,82 @@
+{{define "content"}}
+<div class="page-head">
+  <div class="page-head-main">
+    {{with .BackURL}}<a class="back" href="{{.}}">{{template "icon-sm" "arrow_back"}}All drivers</a>{{end}}
+    <h2 class="h1">{{.Headline}}</h2>
+    {{with .Lede}}<p class="lede">{{.}}</p>{{end}}
+  </div>
+  {{with .TripsURL}}<div class="page-actions"><a class="btn btn-outline" href="{{.}}">{{template "icon" "route"}}Trips by this driver</a></div>{{end}}
+</div>
+
+{{if .NoSchedule}}
+<div class="card"><div class="empty"><span class="step-icon">{{template "icon-lg" "route"}}</span><div class="empty-title">The GTFS schedule has not loaded</div><p>Check that GTFS_STATIC_URL names a GTFS zip the server can reach, and look at the server's log. This page fills in from the first trip after the schedule loads.</p><a class="btn btn-outline" href="/admin/health">Open Feed health</a></div></div>
+{{else}}
+<form class="range-bar" method="get">
+  {{with .Range}}<div class="seg" role="group" aria-label="Period">{{range .}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
+  {{if .OneDay}}<input type="hidden" name="range" value="day">{{else}}{{with .DaysParam}}<input type="hidden" name="days" value="{{.}}">{{end}}{{end}}
+  {{with .SortParam}}<input type="hidden" name="sort" value="{{.}}">{{end}}
+  <span class="range-date">
+    {{with .PrevURL}}<a class="icon-btn" href="{{.}}" aria-label="Earlier">{{template "icon" "chevron_left"}}</a>{{end}}
+    <input class="input input-sm" type="date" name="date" value="{{.Date}}" aria-label="{{if .OneDay}}Service day{{else}}Last day shown{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="date-error"{{end}}>
+    {{if .NextURL}}<a class="icon-btn" href="{{.NextURL}}" aria-label="Later">{{template "icon" "chevron_right"}}</a>{{else if .PrevURL}}<span class="icon-btn off" aria-hidden="true">{{template "icon" "chevron_right"}}</span>{{end}}
+    <button class="btn btn-sm btn-outline" type="submit">Show</button>
+  </span>
+</form>
+
+{{if .Error}}
+<div class="banner banner-error" role="alert" id="date-error">{{template "icon" "error"}}<div>{{.Error}}</div></div>
+{{else if not .Ran}}
+<div class="card"><p class="card-note">{{if .OneDay}}{{.Name}} ran no scheduled trip on this day.{{else}}{{.Name}} ran no scheduled trip on these days.{{end}} Choose another day or period above.</p></div>
+{{else}}
+{{with .Tiles}}
+<div class="rise tiles an-tiles">
+  <div class="card tile" data-count-key="on-time"><span class="tile-label">On time</span>{{if .Split.Known}}<span class="tile-value"><span class="count-up" data-count="{{.Split.Percent}}">{{.Split.Percent}}</span>%</span><span class="tile-foot">{{template "ot-stack" .Split}}</span>{{else}}<span class="tile-value muted">None</span><span class="tile-note">No stop has a known time</span>{{end}}</div>
+  <div class="card tile" data-count-key="against"><span class="tile-label">Against their routes</span>{{with .Against}}{{if .Compared}}<span class="tile-value{{if .Marked}} tone-warn{{end}}">{{$.Tiles.AgainstFigure}}{{with $.Tiles.AgainstUnit}}<span class="tile-unit">{{.}}</span>{{end}}</span>{{if .Marked}}<span class="sr-only">Well below the others.</span>{{end}}<span class="tile-note">{{.Basis}}</span>{{else}}<span class="tile-value muted">None</span><span class="tile-note">{{.Text}}: {{.Sub}}</span>{{end}}{{end}}</div>
+  <div class="card tile" data-count-key="first-stop"><span class="tile-label">First stop</span>{{if .FirstKnown}}<span class="tile-value{{if .FirstEarly}} tone-early{{end}}"><span class="count-up" data-count="{{.FirstEarly}}">{{.FirstEarly}}</span><span class="tile-unit">of {{.FirstKnown}} left early</span></span><span class="tile-note">{{.FirstOnTime}} on time, {{.FirstLate}} late</span>{{else}}<span class="tile-value muted">None</span><span class="tile-note">No first stop had a report</span>{{end}}</div>
+  <div class="card tile" data-count-key="trips"><span class="tile-label">Trips run</span><span class="tile-value"><span class="count-up" data-count="{{.TripsRun}}">{{.TripsRun}}</span></span><span class="tile-note">{{if eq .Unknown 1}}1 stop{{else}}{{.Unknown}} stops{{end}} with no report</span></div>
+</div>
+{{end}}
+<div class="an-grid">
+  {{if .Days}}
+  <section class="card an-wide" aria-labelledby="dr-days">
+    <div class="card-head" style="flex-wrap:wrap;row-gap:2px"><h3 id="dr-days" style="flex:1 1 160px">On time by day</h3>{{with .Trend}}<span class="legend"><span><i class="line-key"></i>{{$.Name}}</span>{{if .Others}}<span><i style="background:var(--chart-neutral)"></i>Other drivers, same routes and hours</span>{{end}}</span>{{end}}</div>
+    {{with .Trend}}<div class="an-chart"><div class="chart-wrap">{{template "line-chart" .Chart}}</div></div>{{end}}
+    <div class="table-wrap"><table class="table cards">
+      <thead><tr><th>Day</th><th class="right">Trips run</th><th class="right">On time</th><th class="right">Other drivers</th><th><span class="sr-only">Trips</span></th></tr></thead>
+      <tbody>
+        {{range .Days}}
+        <tr><td><a class="row-link" href="{{.URL}}">{{.Day}}</a></td><td class="num right" data-label="Trips run">{{.TripsRun}}</td><td class="num right" data-label="On time">{{if .OnTime}}{{.OnTime}}{{else}}<span class="muted">no stop judged</span>{{end}}</td><td class="num right muted"{{if .Others}} data-label="Other drivers"{{end}}>{{.Others}}</td><td class="right c-actions"><a class="icon-btn" href="{{.URL}}" aria-label="{{.Day}}">{{template "icon" "chevron_right"}}</a></td></tr>
+        {{end}}
+      </tbody>
+    </table></div>
+  </section>
+  {{end}}
+  {{if .Trips}}
+  <section class="card an-wide" aria-labelledby="dr-trips">
+    <div class="card-head"><h3 id="dr-trips" style="flex:1">Trips</h3><span class="sub">First and last stop against the timetable</span></div>
+    <div class="table-wrap"><table class="table cards">
+      <thead><tr><th>Trip</th><th>Scheduled</th><th class="hide-md">Vehicle</th><th>First stop</th><th>Last stop</th><th class="right">Stops on time</th><th><span class="sr-only">Open</span></th></tr></thead>
+      <tbody>
+        {{range .Trips}}
+        <tr><td class="nowrap"><span style="display:inline-flex;align-items:center;gap:10px">{{template "route-badge" .Badge}}<a class="row-link" href="{{.URL}}">{{.Trip}}</a></span>{{with .Headsign}}<span class="sub">to {{.}}</span>{{end}}{{if gt .Starts 1}}<span class="sub">Started {{.Starts}} times, counted as one trip</span>{{end}}</td><td class="num nowrap"{{if .Scheduled}} data-label="Scheduled"{{end}}>{{if .Scheduled}}{{.Scheduled}}{{else}}<span class="muted">Runs by frequency</span>{{end}}</td><td class="nowrap hide-md">{{.Vehicle}}</td><td{{if .Scheduled}} data-label="First stop"{{end}}>{{if .Scheduled}}{{template "deviation" .Departure}}{{end}}</td><td{{if .Scheduled}} data-label="Last stop"{{end}}>{{if .Scheduled}}{{template "deviation" .Arrival}}{{end}}</td><td class="num right c-side nowrap">{{if .Known}}{{.OnTime}} of {{.Known}}<span class="only-phone muted"> stops on time</span>{{else}}<span class="muted">no stop judged</span>{{end}}{{if .NoReport}}<span class="sub hide-phone">{{.NoReport}} with no report</span>{{end}}</td><td class="right c-actions"><a class="icon-btn" href="{{.URL}}" aria-label="Trip {{.Trip}}">{{template "icon" "chevron_right"}}</a></td></tr>
+        {{end}}
+      </tbody>
+    </table></div>
+  </section>
+  {{end}}
+  <section class="card an-wide" aria-labelledby="dr-routes">
+    <div class="card-head"><h3 id="dr-routes" style="flex:1">By route</h3><span class="legend"><span><i class="seg-early"></i>Early</span><span><i class="seg-ok"></i>On time</span><span><i class="seg-late"></i>Late</span></span></div>
+    <div class="table-wrap"><table class="table cards">
+      <thead><tr><th>Route</th><th class="right">Trips run</th><th>On time</th><th class="right">Early</th><th class="right">Late</th><th>Against this route</th></tr></thead>
+      <tbody>
+        {{range .Routes}}
+        <tr><td><span class="strong" style="display:inline-flex;align-items:center;gap:10px">{{template "route-badge" .Badge}}{{.Name}}</span></td><td class="num right nowrap" data-label="Trips run">{{.TripsRun}}</td><td style="min-width:170px">{{if .OnTime}}<div class="an-share"><b class="num">{{.OnTime}}</b><span style="flex:1">{{template "ot-stack" .Split}}</span></div><span class="only-phone" style="display:block;margin-top:2px">{{.OnTime}} on time, {{.EarlyShare}} early, {{.LateShare}} late</span>{{else}}<span class="muted">no stop judged</span>{{end}}</td><td class="num right tone-early hide-phone">{{.EarlyShare}}</td><td class="num right tone-late hide-phone">{{.LateShare}}</td><td data-label="Against this route" style="min-width:210px">{{with .Against}}{{if .Compared}}<b class="num{{if .Marked}} tone-warn{{end}}" style="font-weight:500">{{.Points}}</b>{{if .Marked}}<span class="sr-only">, well below the others</span>{{end}}<span class="sub">{{.Basis}}</span>{{else}}<span class="muted">{{.Text}}</span><span class="sub">{{.Sub}}</span>{{end}}{{end}}</td></tr>
+        {{end}}
+      </tbody>
+    </table></div>
+    <div class="card-foot">Each route is set beside the other drivers on that route in the same hours of the day, counted only at stops where another driver ran too. A difference is shown from {{.MinTrips}} trips and {{.MinStops}} such stops. A stop is on time when the vehicle left it from {{.OnTimeEarly}} early to {{.OnTimeLate}} late.{{if .Days}} Choose a day to see the driver on that day alone.{{end}}</div>
+  </section>
+</div>
+{{end}}
+{{end}}
+{{end}}

@@ -1,6 +1,8 @@
 package rider
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,11 +11,14 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	gtfs "github.com/OneBusAway/go-gtfs"
+	"github.com/OneBusAway/go-gtfs/constants"
+	gtfscsv "github.com/OneBusAway/go-gtfs/csv"
 )
 
 const (
@@ -63,12 +68,49 @@ func IndexFromBytes(body []byte, source string, now time.Time) (*Index, error) {
 	return ix, nil
 }
 
+// parseStatic parses the raw zip of a feed. The parser gives each agency of
+// a feed whose agency.txt has no agency_id column the id "<name>_id". That
+// id is not in the feed, so no consumer could match it, and it is taken off
+// here, where the feed's own header tells it from an agency whose real id
+// happens to be its name with "_id".
 func parseStatic(body []byte, source string) (*gtfs.Static, error) {
 	static, err := gtfs.ParseStatic(body, gtfs.ParseStaticOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("rider: parse GTFS from %q: %w", ShownGTFSSource(source), err)
 	}
+	if !hasAgencyIDColumn(body) {
+		for i := range static.Agencies {
+			static.Agencies[i].Id = ""
+		}
+	}
 	return static, nil
+}
+
+// hasAgencyIDColumn reports whether the feed's agency.txt has an agency_id
+// column, read as the parser reads a header. A feed the parser took has an
+// agency.txt it could read; were this not to find it, the ids are left as
+// they are.
+func hasAgencyIDColumn(body []byte) bool {
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		return true
+	}
+	for _, member := range zr.File {
+		if member.Name != string(constants.AgencyFile) {
+			continue
+		}
+		rc, err := member.Open()
+		if err != nil {
+			return true
+		}
+		file, err := gtfscsv.New(constants.AgencyFile, rc)
+		if err != nil {
+			return true
+		}
+		defer file.Close()
+		return slices.Contains(file.HeaderContent(), "agency_id")
+	}
+	return true
 }
 
 // FetchFeed returns the raw bytes of the feed at source, an http(s) URL or a

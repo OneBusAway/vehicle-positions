@@ -835,11 +835,15 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
 
 - The top shows the vehicle, the route in its colour, whether the trip is
   **Running** or **Completed**, and how it stood at its last stop. Under it
-  are the driver, the vehicle's ID when its name is something else, the GTFS
-  trip and block, when it started and ended, how long it
+  are the driver, the vehicle's ID when its name is something else, the
+  GTFS trip and block, when it started and ended, how long it
   took, how many of its stops were on time and how many reports the phone
-  sent. An active trip has **End trip** here too; it works as on **Trips** and
-  takes you back there.
+  sent. The driver's name opens their day in **Analytics** (see
+  [Drivers](#drivers)) when the trip was a run of a scheduled trip. A trip
+  started with only a route, or one the schedule now loaded does not have on
+  that day, counts for no driver's day, so its name is not a link. An active
+  trip has **End trip** here too; it works as on **Trips** and takes you back
+  there.
 - The map draws the trail in the route's colour over the trip's route in
   grey, with its stops. A dashed line is a gap: more than 5 minutes (the
   staleness threshold) with no report. The marker starts on the last report.
@@ -870,6 +874,61 @@ A trip run twice, say by a second vehicle after a breakdown, shows each run on
 its own page, while **Analytics** takes each stop from whichever run passed it
 first.
 
+### Rider notices
+
+**Rider notices** is where you tell riders what a moving dot on a map cannot:
+route 2 is diverted this week, a stop has moved, nothing runs on Saturday
+morning. Riders see a notice in their apps, beside the route or stop it is
+about, from the moment you publish it until it ends.
+
+The page opens on a headline that counts the notices in the feed, and **Now
+and the week ahead**: one row per notice on a line of days from yesterday to
+a week ahead, with now marked. A bar runs from a notice's start to its end. A
+filled bar is **Live**, an outlined one is **Coming**, and a notice with no
+end runs off the edge and says **until further notice**. A row that says
+**Not in the feed** gives the reason under it, most often that its route or
+stop is not in the schedule loaded now. Such a notice is kept and goes out
+again when a schedule that has them is loaded.
+
+To write one, click **New notice**:
+
+1. **What is happening.** Choose one: **No service**, **Reduced service**,
+   **Significant delays**, **Detour**, **Extra service**, **Changed
+   service**, **Stop moved**, **Accessibility**, **Something else** or
+   **Information only**. Apps show this as the kind of notice.
+2. **What it covers.** **Whole network**, or **Routes and stops**: click each
+   route, and add stops by name or by clicking them on the map. Where several
+   routes call at a stop, the stop's row lets you choose every route or only
+   one. The map draws exactly what you have chosen.
+3. **When service is affected.** Leave **From** empty to start now. Give
+   **Until**, or tick **Until further notice** if you do not know the end: a
+   wrong end is worse than none. Times are in your schedule's timezone.
+4. **Header.** One line that says what and where, up to 120 characters. It is
+   all a rider sees in a notification.
+5. **Description.** What riders should do instead, up to 1,200 characters.
+6. **Cause** and, if you have a page about it, a **Link**.
+
+Beside the fields, **What riders will see** shows the notice as you type, and
+**Reach** counts the routes, stops and scheduled trips it touches, for up to
+7 days ahead. A trip that runs by headway is not counted, and the line says
+so. The page may add a hint: a notice that runs for more than 31 days belongs
+in the schedule itself, and **No service** at a stop that several routes use
+may show the stop closed for all of them. Hints do not stop you. **No
+service** for the whole network asks you to confirm first.
+
+Click **Publish notice**. The page says **Notice published. It is in the
+feed from its next fetch.**, and the list marks the notice you just wrote.
+
+Click a notice to change it. **Save changes** sends the change out as a
+change to the same notice, so apps replace what they showed. **End now**
+takes it out of the feed whatever its planned end, after asking **End this
+notice now?** An ended notice cannot be changed or started again. It moves to
+**Ended**, which says how each one ended, **Ran to its end** or **Ended by an
+admin**, and **Use again** starts a new notice from it with the times left
+empty. **History** lists who wrote, changed and ended a notice.
+
+A viewer sees the same pages without the buttons.
+
 ### Analytics
 
 **Analytics** answers two questions about your service: did the scheduled
@@ -882,6 +941,9 @@ gaps were bunched and 18% were long over the last 7 days**, and the line under
 it names the route bunched most often, when one is above the rest (see
 [Gaps between vehicles](#gaps-between-vehicles)). Frequent timetabled service
 is judged on time as well as by its gaps, so it keeps the On time headline.
+
+**Routes** and **Drivers**, at the top, are two views of the same stops: by
+route, described first, and by who drove (see [Drivers](#drivers)).
 
 It opens on the seven days that end yesterday. **Day** shows one day,
 **7 days** a week and **28 days** four weeks. The date box picks the last day
@@ -1066,6 +1128,77 @@ of it, such as an early trip half an hour before the rest, is left out of the
 gaps at that stop: it adds nothing to the scheduled gap, and its vehicle is
 not counted in any gap there. **On time** still judges it.
 
+#### Drivers
+
+**Drivers** shows how each driver kept to the timetable. It is there to tell
+you who to talk to and what about, not to rank anyone: the list is in name
+order and has no positions. Admins and read-only accounts can open it; drivers
+cannot.
+
+It has a row for each driver who ran a scheduled trip in the days shown, under
+their account's name as it is now. A driver whose account has been deleted
+shows as **Driver 12**, the number being their old account's. The period and
+the date box work as on **Routes**, and **Download CSV** saves the rows.
+
+- **Trips run**: the scheduled trips the driver ran. A trip two drivers ran,
+  the second taking over after a breakdown, counts for both, each judged at
+  the stops their own vehicle passed. A trip one driver ended and started
+  again counts once.
+- **On time**, **Early**, **Late** and **No report** are counted as on
+  **Routes**, over the driver's own stops.
+- **Left first stop early**: on how many of their trips the vehicle left the
+  first stop more than 1 minute before time. Leaving early is the one thing
+  here that is nearly always the driver's own choice, and a rider who arrives
+  on time misses the vehicle.
+- **Against their routes**: the driver's on-time share less that of the other
+  drivers on the same route in the same hour of the day, in points, such as
+  **+6.0 points** or **−22.2 points**, with the two shares under it. Only
+  stops in a route and hour that another driver also ran are counted, on both
+  sides, so a driver on a slow route at the busiest hour is set beside others
+  who had the same traffic. Each route and hour counts by how many of the
+  driver's own stops were in it, so both sides are measured on the same mix
+  of work.
+
+The difference is shown once the driver has 10 trips and 50 stops to compare
+and the other drivers have 50 too. Under that the row says **Too few trips to
+compare** or **Too few trips by other drivers**, and **No other driver to
+compare with** when nobody else drove the same routes at the same hours. One
+day is rarely enough: use **28 days**. A difference of 10 points or more below
+the others, over 30 trips or more, is marked in amber. Nothing is marked for
+being above.
+
+**Name**, **Against their routes**, **On time** and **First stop early**,
+above the table, put the rows in that order, the drivers furthest below first.
+
+Read the difference as a place to start, not a verdict:
+
+- A driver who is late where everyone is late has a timetable problem. Check
+  the route on **Routes** before you speak to the driver.
+- The comparison takes the route and the hour into account and nothing else.
+  It does not know the direction of travel or the day of the week, so a driver
+  who always has the busier direction, or only works Saturdays, can sit below
+  the others for that reason alone.
+- A trip run from the GTFS frequencies has no timetable, so it counts as a
+  trip run and none of its stops is judged.
+- **No report** stops are left out, so a driver whose phone loses signal a lot
+  is judged on fewer stops, not marked down.
+
+Click a driver to open their own page. Its sentence says the same in words,
+such as **On time at 88.0% of 301 stops, 6.0 points above the other drivers on
+the same routes at the same hours. Left the first stop early on 1 of 44
+trips.** Under four figures, **On time by day** draws the driver's share for
+each day beside the other drivers' on the same routes and hours as a dashed
+line, with a row for each day they drove, and **By route** sets them against
+each of their routes in turn. Click a day to see that day alone: **Trips**
+then lists each trip the driver ran, with how it left the first stop and
+reached the last and how many of its stops were on time, and each opens the
+trip's page. A trip they ended and started again is one row, which says how
+many times it was started, names each vehicle and opens the first of those
+runs. Runs of a trip from the GTFS frequencies are not folded like that: each
+is a trip run, so each keeps its own row. **Trips by this driver** opens
+**Trips** searched for their name, and **All drivers** goes back to the list
+in the order you left it.
+
 ### The feed itself
 
 Hand this address to whoever runs your OneBusAway instance, or to any other
@@ -1084,7 +1217,17 @@ https://your-server/gtfs-rt/trip-updates
 ```
 
 It shows a vehicle only while the server knows how late it is, so not one on a
-headway route, one whose driver gave only the route, or one off its route. See
+headway route, one whose driver gave only the route, or one off its route.
+
+What you write on [Rider notices](#rider-notices) goes out at a third address,
+the service alerts feed. Hand it over with the others so that riders' apps
+show your notices:
+
+```
+https://your-server/gtfs-rt/service-alerts
+```
+
+See
 [`deployment.md` §11](deployment.md#11-connecting-the-feed-to-onebusaway) for
 the details your IT contact needs.
 
@@ -1101,8 +1244,8 @@ appears once under an `id` — the **Vehicle ID** you gave it on the vehicle for
 (plus `tripId` if the driver typed a GTFS trip id). An empty list means no
 vehicle has reported inside the staleness window.
 
-If your server administrator has turned on feed authentication, opening either
-address in a browser shows `missing API key` instead — a browser cannot send the
+If your server administrator has turned on feed authentication, opening any of
+these addresses in a browser shows `missing API key` instead — a browser cannot send the
 key the feed now requires. That is expected, and it does not mean the feed is
 down. Make yourself a key (see [API keys](#api-keys) below) and check
 the feed with
@@ -1221,6 +1364,8 @@ reports, not as rejections. **Alerts** tells you which vehicle has gone quiet.
    call the driver before assuming a fault.
 3. Spot-check the feed with `?format=json` if a rider or OneBusAway reports
    something missing.
+4. When a road closes or a stop moves, write it on **Rider notices** so that
+   riders' apps say so.
 
 **After service**
 
@@ -1232,6 +1377,8 @@ reports, not as rejections. **Alerts** tells you which vehicle has gone quiet.
    back to the tracking screen.
 3. **Overview**: **On a trip now** back to 0, and the top bar back to **0
    reporting** a few minutes after the last vehicle.
+4. **Rider notices**: end any notice that no longer applies, above all one
+   that runs until further notice.
 
 ---
 

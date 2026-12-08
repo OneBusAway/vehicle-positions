@@ -1,6 +1,7 @@
-// Package feeds serves the server's two GTFS-Realtime feeds, vehicle positions
-// and trip updates, built from the tracker's driver vehicles and the rider
-// engine's estimates.
+// Package feeds serves the server's three GTFS-Realtime feeds: vehicle
+// positions and trip updates, built from the tracker's driver vehicles and the
+// rider engine's estimates, and service alerts, built from the rider notices
+// in force.
 package feeds
 
 import (
@@ -56,7 +57,7 @@ func HandleGetFeed(tracker *tracking.Tracker, estimates EstimateSource) http.Han
 }
 
 // writeFeed answers a GTFS-RT feed request with feed: protobuf, or with
-// ?format=json the protojson encoding for reading by hand. Both feeds answer
+// ?format=json the protojson encoding for reading by hand. Every feed answers
 // through it.
 func writeFeed(w http.ResponseWriter, r *http.Request, feed *gtfsrt.FeedMessage) {
 	if r.URL.Query().Get("format") == "json" {

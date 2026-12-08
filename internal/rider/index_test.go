@@ -487,7 +487,7 @@ func TestBuildIndex_FrequencyBased(t *testing.T) {
 			"T1,06:00:00,22:00:00,600,0\n" +
 			"T2,06:00:00,22:00:00,600,1\n" +
 			"T3,06:00:00,09:00:00,900,\n"})
-	static, err := gtfs.ParseStatic(zipFixtureFiles(t, files), gtfs.ParseStaticOptions{})
+	static, err := parseStatic(zipFixtureFiles(t, files), "fixture")
 	require.NoError(t, err)
 	ix, err := BuildIndex(static, "fixture", fixtureLoadedAt)
 	require.NoError(t, err)
@@ -554,4 +554,99 @@ func TestTripsOnRoute_SortedByFirstDeparture(t *testing.T) {
 	// TripsOnRoute hands out a fresh slice: mutating it must not touch the index.
 	trips[0] = nil
 	assert.Equal(t, "T2", ix.TripsOnRoute("R1", "20260902")[0].ID)
+}
+
+func TestBuildIndex_Stops(t *testing.T) {
+	ix := fixtureIndex(t)
+	stops := ix.Stops()
+	var ids []string
+	for _, s := range stops {
+		ids = append(ids, s.ID)
+	}
+	assert.Equal(t, []string{"LP1", "LP2", "LP3", "ST1", "ST2", "ST3"}, ids, "by name")
+
+	st2, ok := ix.Stop("ST2")
+	require.True(t, ok)
+	assert.Equal(t, StopInfo{ID: "ST2", Name: "Stop ST2", Pos: LatLon{Lat: 47.6045, Lon: -122.33}, Routes: []string{"R1"}}, st2)
+	lp1, ok := ix.Stop("LP1")
+	require.True(t, ok)
+	assert.Equal(t, []string{"R2"}, lp1.Routes, "the loop calls here twice, and is one route")
+	_, ok = ix.Stop("ST9")
+	assert.False(t, ok)
+
+	// What a caller is handed is its own.
+	st2.Routes[0], stops[0].Routes[0] = "changed", "changed"
+	again, _ := ix.Stop("ST2")
+	assert.Equal(t, []string{"R1"}, again.Routes)
+	assert.Equal(t, []string{"R2"}, ix.Stops()[0].Routes)
+}
+
+func TestBuildIndex_StopsNameTheirRoutesInDisplayOrder(t *testing.T) {
+	// The loop now calls at ST1 too. R2 lists before R1 (route_sort_order).
+	ix := fixtureIndexEdited(t, "stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"+
+		"T1,08:00:00,08:00:00,ST1,1\nT1,08:05:00,08:05:00,ST2,2\nT1,08:10:00,08:10:00,ST3,3\n"+
+		"T3,25:00:00,25:00:00,ST1,1\nT3,25:10:00,25:10:00,LP2,2\nT3,25:15:00,25:15:00,LP3,3\n")
+	st1, ok := ix.Stop("ST1")
+	require.True(t, ok)
+	assert.Equal(t, []string{"R2", "R1"}, st1.Routes)
+	_, ok = ix.Stop("LP1")
+	assert.False(t, ok, "no trip calls at it now")
+}
+
+func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
+	ix := fixtureIndex(t)
+	assert.Equal(t, []string{"A"}, ix.AgencyIDs())
+	assert.Empty(t, ix.Language(), "the fixture gives no agency_lang")
+
+	ix = fixtureIndexEdited(t, "agency.txt", "agency_id,agency_name,agency_url,agency_timezone,agency_lang\n"+
+		"A,Test,http://example.com,America/Los_Angeles, sw \n"+
+		"B,Other,http://example.com,America/Los_Angeles,en\n")
+	assert.Equal(t, []string{"A", "B"}, ix.AgencyIDs())
+	assert.Equal(t, "sw", ix.Language(), "the first agency's")
+	assert.Equal(t, []string{"A"}, ix.StopAgencyIDs("ST1"), "only the agency whose routes call there")
+
+	// Two agencies share a stop when a route of each calls there.
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n" +
+			"B,Other,http://example.com,America/Los_Angeles\nA,Test,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,A,1,Straight,3\nR2,B,2,Loop,3\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+			"T1,08:00:00,08:00:00,ST1,1\nT1,08:05:00,08:05:00,ST2,2\nT1,08:10:00,08:10:00,ST3,3\n" +
+			"T3,25:00:00,25:00:00,ST1,1\nT3,25:10:00,25:10:00,LP2,2\nT3,25:15:00,25:15:00,LP3,3\n",
+	})
+	assert.Equal(t, []string{"B", "A"}, ix.StopAgencyIDs("ST1"), "in the order of agency.txt")
+	assert.Equal(t, []string{"B"}, ix.StopAgencyIDs("LP2"))
+	assert.Empty(t, ix.StopAgencyIDs("no-such-stop"))
+
+	// GTFS lets a feed with one agency leave its id out.
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "agency_name,agency_url,agency_timezone\nTest,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,route_short_name,route_long_name,route_type\nR1,1,Straight,3\nR2,2,Loop,3\n",
+	})
+	assert.Empty(t, ix.AgencyIDs())
+	assert.Len(t, ix.Routes(), 2)
+	assert.Empty(t, ix.StopAgencyIDs("ST1"), "an agency with no id cannot be named")
+
+	// The parser gives that agency the id "Test_id". An agency the feed
+	// itself gives that id has it, and is named like any other.
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nTest_id,Test,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,Test_id,1,Straight,3\nR2,,2,Loop,3\n",
+	})
+	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
+	assert.Equal(t, []string{"Test_id"}, ix.StopAgencyIDs("ST1"))
+	assert.Equal(t, []string{"Test_id"}, ix.StopAgencyIDs("LP2"), "a route that leaves the id out is the one agency's")
+
+	// A column that is there and empty is no id either, and the header is
+	// read past a byte order mark, as the parser reads it.
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "\ufeffagency_id,agency_name,agency_url,agency_timezone\n,Test,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,route_short_name,route_long_name,route_type\nR1,1,Straight,3\nR2,2,Loop,3\n",
+	})
+	assert.Empty(t, ix.AgencyIDs())
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "\ufeffagency_id,agency_name,agency_url,agency_timezone\nTest_id,Test,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,route_short_name,route_long_name,route_type\nR1,1,Straight,3\nR2,2,Loop,3\n",
+	})
+	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
 }

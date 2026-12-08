@@ -42,7 +42,7 @@ func metricsMux(t *testing.T, health *feedhealth.FeedHealth, catalog *api.GTFSCa
 // /metrics off.
 func metricsMuxWithToken(t *testing.T, token string, health *feedhealth.FeedHealth, catalog *api.GTFSCatalog, alerts *alerting.AlertWatcher) *http.ServeMux {
 	t.Helper()
-	return newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health)
+	return newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health, nil)
 }
 
 // quietAlerts is an alert watcher with no trips, for tests that only need

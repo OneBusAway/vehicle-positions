@@ -756,3 +756,65 @@ LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 -- AUDIT_LOG_RETENTION_PERIOD's sweep. The table's trigger refuses UPDATE
 -- only, so a row is never rewritten but can be deleted once it is old enough.
 DELETE FROM audit_log WHERE at < sqlc.arg(cutoff);
+
+-- name: CreateRiderNotice :one
+INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+
+-- name: AddRiderNoticeTarget :exec
+INSERT INTO rider_notice_targets (notice_id, position, route_id, stop_id)
+VALUES ($1, $2, $3, $4);
+
+-- name: DeleteRiderNoticeTargets :exec
+DELETE FROM rider_notice_targets WHERE notice_id = $1;
+
+-- name: GetRiderNoticeForUpdate :one
+-- Locks the notice for the rest of the transaction, so two changes to it
+-- cannot cross and each one's audit row has the fields it really replaced.
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE id = $1
+FOR UPDATE;
+
+-- name: UpdateRiderNotice :one
+UPDATE rider_notices
+SET effect = $2, cause = $3, header = $4, description = $5, url = $6, starts_at = $7, ends_at = $8,
+    updated_at = NOW()
+WHERE id = $1
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+
+-- name: EndRiderNotice :one
+UPDATE rider_notices
+SET ended_at = sqlc.arg(ended_at), updated_at = NOW()
+WHERE id = $1
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+
+-- name: ListOpenRiderNotices :many
+-- The notices not ended by hand whose end has not passed: the ones the board
+-- is seeded with.
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE ended_at IS NULL AND (ends_at IS NULL OR ends_at > sqlc.arg(now))
+ORDER BY starts_at, id;
+
+-- name: ListRiderNoticeTargets :many
+SELECT notice_id, route_id, stop_id
+FROM rider_notice_targets
+WHERE notice_id = ANY(sqlc.arg(notice_ids)::BIGINT[])
+ORDER BY notice_id, position;
+
+-- name: GetRiderNotice :one
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE id = $1;
+
+-- name: ListEndedRiderNotices :many
+-- One page of the notices that have ended, by hand or because their end has
+-- passed, the latest to end first. A notice ended by hand ended then, whatever
+-- its planned end. The id tiebreaker makes the order total.
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE ended_at IS NOT NULL OR ends_at <= sqlc.arg(now)
+ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);

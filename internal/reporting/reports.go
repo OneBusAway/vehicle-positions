@@ -131,6 +131,20 @@ type TripRun struct {
 	VehicleLabel string `json:"vehicle_label"`
 	UserID       int64  `json:"user_id"`
 	DriverName   string `json:"driver_name"`
+	// The rest is the run judged on its own vehicle's trail, as its
+	// driver's totals count it: how far from schedule it left the trip's
+	// first stop and reached its last, in seconds and positive when late,
+	// each nil when the run is not known to have, and the trip's
+	// timepoints it is judged at. A trip run once has the trip's figures.
+	// A driver's runs of one trip are judged together and the figures are
+	// on their first: a later run of theirs has none. A run of a trip in
+	// frequencies.txt is not judged and has none.
+	DepartureDeviationS *int `json:"departure_deviation_s"`
+	ArrivalDeviationS   *int `json:"arrival_deviation_s"`
+	StopsOnTime         int  `json:"stops_on_time"`
+	StopsEarly          int  `json:"stops_early"`
+	StopsLate           int  `json:"stops_late"`
+	StopsUnknown        int  `json:"stops_unknown"`
 }
 
 // buildServiceReport is a day's report from the driver trips that ran its
@@ -184,7 +198,11 @@ func buildServiceReport(ix *rider.Index, day time.Time, runs map[string][]model.
 			row.TripsScheduled++
 			if len(tr.Runs) > 0 {
 				row.TripsRun++
-				eval, each := evaluateRuns(trip, dayStart, trails[trip.ID], s)
+				drivers := make([]int64, 0, len(tr.Runs))
+				for _, run := range tr.Runs {
+					drivers = append(drivers, run.UserID)
+				}
+				eval, each := evaluateRuns(trip, dayStart, trails[trip.ID], drivers, s)
 				tr.SetEvaluation(eval)
 				tr.setRunTallies(each, s)
 				counts.merge(eval.counts)
@@ -345,14 +363,18 @@ func (tr *TripReport) SetEvaluation(eval RunEvaluation) {
 
 // setRunTallies works out what each of tr's runs counts for its driver: a
 // trip run, and with each, the runs judged on their own trails in the runs'
-// order, how its stops and its first stop stood. A run with no evaluation,
-// as every run of a trip in frequencies.txt is, counts no stop.
+// order, how its stops and its first stop stood, which the run then says
+// too. A run with no evaluation, as every run of a trip in frequencies.txt
+// is, counts no stop.
 func (tr *TripReport) setRunTallies(each []RunEvaluation, s ReportSettings) {
 	tr.tallies = make([]driverCounts, len(tr.Runs))
 	for i := range tr.Runs {
 		tr.tallies[i] = driverCounts{trips: 1}
 		if i < len(each) {
 			tr.tallies[i] = runTally(each[i], s)
+			run, counts := &tr.Runs[i], each[i].counts
+			run.DepartureDeviationS, run.ArrivalDeviationS = durationSeconds(each[i].departure), durationSeconds(each[i].arrival)
+			run.StopsOnTime, run.StopsEarly, run.StopsLate, run.StopsUnknown = counts.onTime, counts.early, counts.late, counts.unknown
 		}
 	}
 }

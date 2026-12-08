@@ -77,7 +77,7 @@ func newTextServer(t *testing.T) *textServer {
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, func() *rider.Index { return nil }, reportertest.Settings)
 	s.Handler, err = newHandler(serverStore{store, &admintest.NoopStore{}}, tracker, reportLimiter, newLimiter(), newLimiter(), nil, authtest.TestSecret, authtest.TestTTLs, time.Now(),
 		admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, nil, nil,
-		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+		alerting.NewAlertWatcher(store, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), emptyBoard(t))
 	require.NoError(t, err)
 	s.logs = captureLogs(t)
 	return s
@@ -155,6 +155,8 @@ func TestServer_BodiesPostgresCannotHold(t *testing.T) {
 		{"POST", "/api/v1/admin/users", s.admin, map[string]any{"name": "X", "email": "\"a\x00\"@example.org", "password": "a-password", "role": "driver"}, "email is not valid"},
 		{"PUT", fmt.Sprintf("/api/v1/admin/users/%d", s.driverID), s.admin, map[string]any{"name": "a\x00", "email": "aud-ana@example.org", "role": "driver"}, "name" + cannotBeSaved},
 		{"POST", "/api/v1/admin/api-keys", s.admin, map[string]any{"name": "a\x00"}, "name" + cannotBeSaved},
+		{"POST", "/api/v1/admin/notices", s.admin, map[string]any{"effect": "DETOUR", "whole_network": true, "header": "a\x00", "description": "b"}, "header" + cannotBeSaved},
+		{"POST", "/api/v1/admin/notices", s.admin, map[string]any{"effect": "DETOUR", "whole_network": true, "header": "a", "description": "b\x00"}, "description" + cannotBeSaved},
 		{"POST", "/api/v1/trips/start", s.driver, map[string]any{"vehicle_id": "aud-v", "route_id": "a\x00"}, "route_id" + cannotBeSaved},
 		{"POST", "/api/v1/trips/start", s.driver, map[string]any{"vehicle_id": "aud-v", "gtfs_trip_id": "a\x00"}, "gtfs_trip_id" + cannotBeSaved},
 		{"POST", "/api/v1/locations", s.driver, map[string]any{"vehicle_id": "aud-v", "latitude": 1, "longitude": 2, "timestamp": time.Now().Unix(), "trip_id": "a\x00"}, "trip_id" + cannotBeSaved},

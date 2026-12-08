@@ -952,6 +952,91 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /gtfs-rt/service-alerts:
+    get:
+      tags: [feed]
+      summary: GTFS-RT Service Alerts feed
+      description: |
+        Returns a standards-compliant GTFS-RT `FeedMessage` with one `Alert`
+        per rider notice in force: what the agency tells riders about its
+        service, such as a detour, a closed stop or no service on a route. A
+        OneBusAway server reads it with `service-alerts-url` and shows each
+        alert on the routes and stops it covers.
+
+        A notice is in the feed from the moment it is published until it
+        ends, so an app can tell riders ahead; it is taken out when its end
+        passes or an admin ends it. With no notice in force the feed is a
+        header and no entity. The feed is a full dataset on every fetch,
+        stamped with the time of the fetch.
+
+        Each `Alert` carries:
+
+        - a `FeedEntity.id` of `notice-` and the notice's number, the same for
+          the notice's whole life;
+        - `header_text` and `description_text`, plain text, and `url` when the
+          notice has a link: one translation each, tagged with the schedule's
+          `agency_lang` when it gives one;
+        - `effect`, never `UNKNOWN_EFFECT`, and `cause`, `UNKNOWN_CAUSE` when
+          the notice gives none;
+        - one `active_period`, the time service is affected: `start`, and
+          `end` unless the notice runs until further notice. GTFS Realtime
+          deprecated `active_period` in June 2026 for `communication_period`
+          and `impact_period`; this feed moves to them once the generated
+          code it is built with has them;
+        - `informed_entity`: a `route_id`, a `stop_id`, or both for a route at
+          one stop. A stop for every route comes with the `agency_id` of each
+          agency whose routes call there, one entity per agency, because some
+          readers drop an alert they cannot tie to an agency. A notice for the
+          whole network names each agency by `agency_id`. When the schedule's
+          one agency has no id, a stop goes alone and the network is every
+          route.
+
+        `severity_level`, the `tts_` texts, `cause_detail`, `effect_detail`
+        and images are not published. After a schedule reload, a route or
+        stop the new schedule does not have is left out of `informed_entity`,
+        and a notice with none left is left out of the feed, until a schedule
+        that has it is loaded.
+
+        Defaults to protobuf; pass `?format=json` for the protojson-encoded
+        form for debugging.
+
+        Access is the positions feed's: with `FEED_AUTH_ENABLED` it sits
+        behind `requireAPIKey` and needs an `X-API-Key` header; without it the
+        feed is public and the header is ignored.
+      security:
+        - apiKey: []
+      parameters:
+        - in: query
+          name: format
+          required: false
+          schema:
+            type: string
+            enum: [json]
+          description: When set to `json`, returns the protojson-encoded feed.
+      responses:
+        '200':
+          description: GTFS-RT FeedMessage.
+          content:
+            application/x-protobuf:
+              schema:
+                type: string
+                format: binary
+                description: Serialized GTFS-RT `FeedMessage` protobuf.
+            application/json:
+              schema:
+                type: object
+                description: protojson-encoded GTFS-RT `FeedMessage`.
+        '401':
+          description: |
+            The API key was missing, unknown or deactivated. Only reachable
+            when the server runs with `FEED_AUTH_ENABLED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /health:
     get:
       tags: [health]
@@ -1072,6 +1157,207 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/admin/notices:
+    get:
+      tags: [admin]
+      summary: List rider notices
+      description: |
+        A rider notice is what the agency tells riders about its service: a
+        detour, a closed stop, no service on a route. The notices that have
+        not ended are published as `GET /gtfs-rt/service-alerts`.
+
+        Returns one page of the notices that have not ended, by start, or
+        with `state=ended` of the ones that have, the latest to end first.
+        The first are read from the same memory the feed is served from, so
+        a notice's `in_feed` here is what the feed is sending. Requires the
+        `admin` or `viewer` role.
+
+        Paging is offset-based. The handler reads one notice past `limit` to
+        set `has_more`, so a truncated page is distinguishable from an exact
+        fit.
+      parameters:
+        - in: query
+          name: state
+          required: false
+          schema:
+            type: string
+            enum: [open, ended]
+            default: open
+          description: |
+            `open` for the notices that have not ended, coming or live;
+            `ended` for the ones ended by hand or whose end has passed.
+        - $ref: '#/components/parameters/ListLimitQuery'
+        - $ref: '#/components/parameters/ListOffsetQuery'
+      responses:
+        '200':
+          description: One page of notices.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoticeList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [admin]
+      summary: Publish a rider notice
+      description: |
+        Stores a new notice, which is in the service alerts feed from the
+        next fetch, whether its `starts_at` has come or not. Requires the
+        `admin` role, and is recorded in the audit log.
+
+        The texts are trimmed and must be plain: one with an HTML tag or a
+        control character is refused, since apps show a notice's text as it
+        is written. Each route and stop must be in the loaded schedule, and
+        a route named with a stop must call there. A notice whose `ends_at`
+        has already passed is refused.
+
+        `400` means the notice breaks one of these rules; `503` means no
+        schedule is loaded, so there is no route or stop for a notice to
+        cover. The schedule is looked for before the times and the texts are
+        checked, so the request may succeed once a schedule is loaded, or be
+        refused then for a rule it breaks.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeRequest'
+      responses:
+        '201':
+          description: The notice, published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ScheduleUnavailable'
+
+  /api/v1/admin/notices/{id}:
+    parameters:
+      - $ref: '#/components/parameters/NoticeIDPath'
+    get:
+      tags: [admin]
+      summary: Read one rider notice
+      description: |
+        The notice with this number, ended or not. Requires the `admin` or
+        `viewer` role.
+      responses:
+        '200':
+          description: The notice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [admin]
+      summary: Change a rider notice
+      description: |
+        Replaces every field of a notice that has not ended, under the rules
+        of publishing one: a field left out is not kept, and `starts_at` left
+        out is the time of the request. The feed sends the change from the
+        next fetch, under the same entity id. Requires the `admin` role, and
+        is recorded in the audit log with the fields before and after.
+
+        As on publishing, `400` means the notice breaks a rule and `503`
+        that no schedule is loaded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeRequest'
+      responses:
+        '200':
+          description: The notice, as changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The notice has ended. An ended notice is kept as it was.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ScheduleUnavailable'
+
+  /api/v1/admin/notices/{id}/end:
+    parameters:
+      - $ref: '#/components/parameters/NoticeIDPath'
+    post:
+      tags: [admin]
+      summary: End a rider notice now
+      description: |
+        Ends a notice that has not ended, whatever its `ends_at`, which is
+        kept. The feed leaves it out from the next fetch. Takes no body.
+        Requires the `admin` role, and is recorded in the audit log.
+      responses:
+        '200':
+          description: The notice, ended.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The notice has already ended, by hand or because its end has passed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/admin/audit:
     get:
       tags: [admin]
@@ -1103,7 +1389,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [vehicle, user, trip, api_key, session]
+            enum: [vehicle, user, trip, api_key, session, notice]
           description: |
             Only entries about this kind of object. `session` is the sign-ins,
             failed sign-ins and sign-outs. Omit for every kind.
@@ -1114,8 +1400,8 @@ paths:
             type: string
           description: |
             Only entries about this one object: a vehicle's id, or an
-            account's, trip's or API key's number; for a `session`, its
-            account's number. Needs `type`; an `id` without it is a `400`.
+            account's, trip's, API key's or rider notice's number; for a
+            `session`, its account's number. Needs `type`; an `id` without it is a `400`.
         - in: query
           name: actor
           required: false
@@ -1911,12 +2197,16 @@ paths:
         counted.
 
         `drivers` adds the same day up by who drove. A driver alone on a
-        trip has the trip's stops. Where several driver trips ran one GTFS
-        trip, each is judged on its own vehicle's fixes alone, at the stops
-        from the first to the last it is known to have passed, so a stop
-        outside the part a driver drove is no missing report of theirs, and
-        a stop two of them passed is judged for both. A driver's run of a
-        trip in frequencies.txt is a trip run with no stop judged.
+        trip has the trip's stops, and a trip they ended and started again
+        is still one trip run. A GTFS trip is shared when more than one
+        driver's vehicle was placed on it, so a driver trip that sent no
+        fix on the route shares nothing. Each driver of a shared trip is
+        judged on their own vehicle's fixes alone, at the judged stops from
+        the first stop to the last it is known to have passed, timepoint or
+        not, so a stop outside the part a driver drove is no missing report
+        of theirs, and a stop two of them passed is judged for both. A
+        driver's run of a trip in frequencies.txt is a trip run with no
+        stop judged.
 
         A day before today's service date is kept in memory once its last
         scheduled arrival is an hour past, until the schedule is next
@@ -2074,8 +2364,8 @@ paths:
         The same counts the admin UI's Feed health page shows. Every response to
         a driver's position report (`POST /api/v1/locations` and
         `POST /api/v1/locations/history`) and to a feed fetch
-        (`GET /gtfs-rt/vehicle-positions` or `GET /gtfs-rt/trip-updates`, in
-        either format) is counted by its status, including requests refused
+        (`GET /gtfs-rt/vehicle-positions`, `GET /gtfs-rt/trip-updates` or
+        `GET /gtfs-rt/service-alerts`, in either format) is counted by its status, including requests refused
         before they reach the handler. The
         minutes and the total are kept in memory: a restart starts them again
         from `since`. Each hour is saved to the database when it closes, and
@@ -2681,6 +2971,15 @@ components:
         format: int64
         minimum: 1
       description: API key identifier.
+    NoticeIDPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      description: The rider notice's number.
     RouteIDPath:
       name: route_id
       in: path
@@ -2779,7 +3078,8 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     ScheduleUnavailable:
       description: |
-        No GTFS schedule is loaded, so the rider engine cannot match trips.
+        No GTFS schedule is loaded, so there is nothing to match a trip
+        against, to report on or for a rider notice to cover.
       content:
         application/json:
           schema:
@@ -2791,10 +3091,10 @@ components:
         stored once. Only the routes reports come in by answer a database that
         can't be reached so: the other routes answer it with a `500`, and
         `GET /ready` with its own `503`. A `503` from the schedule's routes, from
-        starting a rider's ride, from a trip's rider status or from
+        starting a rider's ride, from a trip's rider status, from
         `GET /api/v1/admin/reports/service` or
-        `GET /api/v1/admin/reports/drivers` means something else: no schedule
-        is loaded.
+        `GET /api/v1/admin/reports/drivers`, or from publishing or changing a
+        rider notice means something else: no schedule is loaded.
       content:
         application/json:
           schema:
@@ -3397,6 +3697,164 @@ components:
           minLength: 1
           maxLength: 255
 
+    NoticeList:
+      type: object
+      required: [count, has_more, notices]
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: Number of notices in `notices`, after the `limit` cap is applied.
+        has_more:
+          type: boolean
+          description: True when there are more notices than this page returned.
+        notices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notice'
+
+    Notice:
+      type: object
+      description: |
+        A rider notice. `starts_at` and `ends_at` are when service is
+        affected; the notice is in the service alerts feed from the moment it
+        is published until it ends, so riders hear of it before it starts.
+      required: [id, state, in_feed, effect, cause, header, description, url, starts_at, ends_at, ended_at, whole_network, targets, not_in_schedule, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: |
+            The notice's number. Its alert in the feed has the entity id
+            `notice-` and this number.
+        state:
+          type: string
+          enum: [coming, live, ended]
+          description: |
+            `coming` before `starts_at`, `live` from it, and `ended` once the
+            notice is ended by hand or `ends_at` has passed.
+        in_feed:
+          type: boolean
+          description: |
+            Whether the service alerts feed is sending the notice now. A
+            `coming` or `live` notice is left out only while the loaded
+            schedule has none of its routes and stops.
+        effect:
+          $ref: '#/components/schemas/NoticeEffect'
+        cause:
+          $ref: '#/components/schemas/NoticeCause'
+        header:
+          type: string
+          description: The one line a rider sees first. Plain text.
+        description:
+          type: string
+          description: The rest of the notice, with its line breaks. Plain text.
+        url:
+          type: string
+          description: A page with more, or empty.
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: [string, 'null']
+          format: date-time
+          description: Null for a notice that runs until further notice.
+        ended_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            When an admin ended the notice by hand. Null for one that runs, or
+            ran, to its `ends_at`.
+        whole_network:
+          type: boolean
+          description: True when the notice covers every route and stop. `targets` is then empty.
+        targets:
+          type: array
+          description: The routes and stops the notice covers, in the order they were chosen.
+          items:
+            $ref: '#/components/schemas/NoticeTarget'
+        not_in_schedule:
+          type: array
+          description: |
+            The targets the loaded schedule does not have. The feed leaves
+            them out until a schedule that has them is loaded. Empty for an
+            ended notice.
+          items:
+            $ref: '#/components/schemas/NoticeTarget'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    NoticeRequest:
+      type: object
+      additionalProperties: false
+      required: [effect, header, description]
+      properties:
+        effect:
+          $ref: '#/components/schemas/NoticeEffect'
+        cause:
+          anyOf:
+            - $ref: '#/components/schemas/NoticeCause'
+            - const: ''
+          description: Left out, or empty, is `UNKNOWN_CAUSE`.
+        header:
+          type: string
+          maxLength: 120
+          description: One line of plain text.
+        description:
+          type: string
+          maxLength: 1200
+          description: Plain text. Its line breaks are kept.
+        url:
+          type: string
+          maxLength: 500
+          description: An `http` or `https` link to a page with more. Optional.
+        starts_at:
+          type: [string, 'null']
+          format: date-time
+          description: When service is first affected. Left out is the time of the request.
+        ends_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            When service is no longer affected, after `starts_at` and not yet
+            passed. Left out is until further notice.
+        whole_network:
+          type: boolean
+          description: True for a notice that covers every route and stop. `targets` must then be empty.
+        targets:
+          type: array
+          maxItems: 100
+          description: |
+            The routes and stops the notice covers: at least one unless
+            `whole_network` is true. One named twice is kept once.
+          items:
+            $ref: '#/components/schemas/NoticeTarget'
+
+    NoticeTarget:
+      type: object
+      description: |
+        A route (`route_id`), a stop (`stop_id`), or a route at one stop
+        (both). The ids are the schedule's.
+      properties:
+        route_id:
+          type: string
+        stop_id:
+          type: string
+
+    NoticeEffect:
+      type: string
+      description: The GTFS-RT `Alert.Effect` the notice is published with.
+      enum: [NO_SERVICE, REDUCED_SERVICE, SIGNIFICANT_DELAYS, DETOUR, ADDITIONAL_SERVICE, MODIFIED_SERVICE, STOP_MOVED, ACCESSIBILITY_ISSUE, OTHER_EFFECT, NO_EFFECT]
+
+    NoticeCause:
+      type: string
+      description: The GTFS-RT `Alert.Cause` the notice is published with.
+      enum: [UNKNOWN_CAUSE, CONSTRUCTION, MAINTENANCE, ACCIDENT, WEATHER, TECHNICAL_PROBLEM, POLICE_ACTIVITY, MEDICAL_EMERGENCY, DEMONSTRATION, STRIKE, HOLIDAY, OTHER_CAUSE]
+
     AuditLog:
       type: object
       required: [count, has_more, entries]
@@ -3421,7 +3879,9 @@ components:
         `after` hold the object's small fields, never a password, a key or a
         token: a vehicle's `label`, `agency_tag` and `active`; an account's
         `name`, `email`, `role` and `active`; an API key's `name` and `active`;
-        a trip's `status`. An account's `assign_vehicle` and `unassign_vehicle`
+        a trip's `status`; a rider notice's `header`, `effect`, `cause`,
+        `description`, `covers` (what it covers, as one line) and `starts_at`,
+        with `url`, `ends_at` and `ended_at` when it has them. An account's `assign_vehicle` and `unassign_vehicle`
         hold the `vehicle_id`. A session's `sign_in` and `sign_out` hold `via`
         in `after`: `admin` for the admin UI, or `api` for
         `POST /api/v1/auth/login` and `POST /api/v1/auth/logout`, which the
@@ -3467,11 +3927,12 @@ components:
             viewer's entries.
         object_type:
           type: string
-          enum: [vehicle, user, trip, api_key, session]
+          enum: [vehicle, user, trip, api_key, session, notice]
         object_id:
           type: string
           description: |
-            The vehicle's id, or the account's, trip's or API key's number. A
+            The vehicle's id, or the account's, trip's, API key's or rider
+            notice's number. A
             session's is its account's number: for a `sign_in_failed`, the
             account that could not be signed in to.
         action:
@@ -4619,7 +5080,28 @@ components:
 
     ServiceReportRun:
       type: object
-      required: [id, vehicle_id, vehicle_label, user_id, driver_name]
+      description: >-
+        A driver's trip that ran a scheduled trip. The deviations and the
+        stop counts are the run judged on its own vehicle's trail, as its
+        driver's totals count it. A trip run once has the trip's figures.
+        Of a trip more than one driver ran, each is judged at the stops from
+        the first to the last their own vehicle is known to have passed. A
+        driver's runs of one trip, ended and started again, are judged
+        together and the figures are on their first run: on a later run of
+        theirs the deviations are null and the counts 0, as they are on a run
+        of a trip in `frequencies.txt`, which is not judged.
+      required:
+        - id
+        - vehicle_id
+        - vehicle_label
+        - user_id
+        - driver_name
+        - departure_deviation_s
+        - arrival_deviation_s
+        - stops_on_time
+        - stops_early
+        - stops_late
+        - stops_unknown
       properties:
         id:
           type: integer
@@ -4635,6 +5117,26 @@ components:
           description: The driver's user id, as in `GET /api/v1/admin/users`.
         driver_name:
           type: string
+        departure_deviation_s:
+          type: [integer, "null"]
+          description: >-
+            Seconds from schedule at which this run left the trip's first
+            stop, positive when late. Null when it is not known to have left
+            it.
+        arrival_deviation_s:
+          type: [integer, "null"]
+          description: >-
+            Seconds from schedule at which this run reached the trip's last
+            stop, positive when late. Null when it is not known to have
+            reached it.
+        stops_on_time:
+          type: integer
+        stops_early:
+          type: integer
+        stops_late:
+          type: integer
+        stops_unknown:
+          type: integer
 
     ServiceReportDriver:
       type: object
@@ -4662,8 +5164,9 @@ components:
           type: integer
           minimum: 0
           description: |
-            The driver's trips that ran a scheduled trip that day, a run of a
-            trip in frequencies.txt included.
+            The scheduled trips the driver ran that day, each run of a trip
+            in frequencies.txt included. A timetabled trip they ended and
+            started again is one.
         stops_on_time:
           type: integer
           minimum: 0
@@ -4671,8 +5174,8 @@ components:
             Judged stops the driver's own vehicle passed on time. The four
             stop counts are over the driver's runs of timetabled trips: every
             judged stop of a trip the driver ran alone, and of a trip several
-            drivers ran, the stops from the first to the last this driver's
-            vehicle is known to have passed.
+            drivers' vehicles were placed on, those from the first stop to
+            the last this driver's vehicle is known to have passed.
         stops_early:
           type: integer
           minimum: 0
@@ -4814,7 +5317,10 @@ components:
         trips_run:
           type: integer
           minimum: 0
-          description: The driver's trips matched to a scheduled trip, runs of trips in frequencies.txt among them.
+          description: |
+            The scheduled trips the driver ran, each run of a trip in
+            frequencies.txt among them. A timetabled trip they ended and
+            started again is one.
         stops_on_time:
           type: integer
           minimum: 0

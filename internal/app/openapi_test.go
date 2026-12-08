@@ -15,6 +15,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +52,8 @@ var htmlUIRoutes = map[string]struct{}{
 	"GET /admin/trips":                                   {},
 	"GET /admin/trips/{id}":                              {},
 	"GET /admin/reports":                                 {},
+	"GET /admin/reports/drivers":                         {},
+	"GET /admin/reports/drivers/{id}":                    {},
 	"GET /admin/health":                                  {},
 	"GET /admin/rider":                                   {},
 	"POST /admin/trips/{id}/end":                         {},
@@ -58,6 +61,13 @@ var htmlUIRoutes = map[string]struct{}{
 	"POST /admin/api-keys":                               {},
 	"POST /admin/api-keys/{id}/deactivate":               {},
 	"GET /admin/audit":                                   {},
+	"GET /admin/notices":                                 {},
+	"GET /admin/notices/new":                             {},
+	"POST /admin/notices":                                {},
+	"POST /admin/notices/reach":                          {},
+	"GET /admin/notices/{id}/edit":                       {},
+	"POST /admin/notices/{id}":                           {},
+	"POST /admin/notices/{id}/end":                       {},
 	"GET /admin/vehicles":                                {},
 	"GET /admin/vehicles/new":                            {},
 	"POST /admin/vehicles":                               {},
@@ -160,6 +170,9 @@ var schemaStructs = map[string]string{
 	// Feed API keys and the GTFS catalog.
 	"APIKey":             "APIKey",
 	"APIKeyList":         "apiKeyListResponse",
+	"Notice":             "noticeResponse",
+	"NoticeList":         "noticeListResponse",
+	"NoticeTarget":       "NoticeTarget",
 	"CatalogRoutes":      "catalogRoutesResponse",
 	"CatalogRoute":       "catalogRoute",
 	"CatalogRouteTrips":  "catalogRouteTripsResponse",
@@ -202,6 +215,7 @@ var requestSchemaStructs = map[string]string{
 	"EndTripRequest":          "EndTripRequest",
 	"CreateAssignmentRequest": "AssignmentRequest",
 	"CreateAPIKeyRequest":     "CreateAPIKeyRequest",
+	"NoticeRequest":           "NoticeRequest",
 	"RiderRegisterRequest":    "riderRegisterRequest",
 	"StartRideRequest":        "startRideRequest",
 	"PositionsRequest":        "positionsRequest",
@@ -1089,4 +1103,62 @@ func jsonRequestSchema(operation map[string]any) string {
 	}
 	ref, _ := schema["$ref"].(string)
 	return strings.TrimPrefix(ref, "#/components/schemas/")
+}
+
+// TestOpenAPI_NoticeChoicesMatchCode holds the effects and causes the spec
+// lists for a rider notice to the ones notices.Validate accepts, in the order
+// the form offers them.
+func TestOpenAPI_NoticeChoicesMatchCode(t *testing.T) {
+	t.Parallel()
+	mappings := apitest.LoadOpenAPISpec(t).Mappings()
+	for schemaName, choices := range map[string][]notices.Choice{"NoticeEffect": notices.Effects, "NoticeCause": notices.Causes} {
+		schema, ok := mappings["#/components/schemas/"+schemaName]
+		require.Truef(t, ok, "schema %s must exist", schemaName)
+		want := make([]any, len(choices))
+		for i, c := range choices {
+			want[i] = c.Value
+		}
+		assert.Equal(t, want, schema["enum"], schemaName)
+	}
+}
+
+// TestOpenAPI_NoticeRequestTakesAnEmptyCause: the API reads an empty cause as
+// none given (TestHandleCreateNotice_AnEmptyCauseIsNotGiven), so the
+// request's schema takes "" beside the causes, and a client that checks its
+// body against the spec can send it.
+func TestOpenAPI_NoticeRequestTakesAnEmptyCause(t *testing.T) {
+	t.Parallel()
+	schema, ok := apitest.LoadOpenAPISpec(t).Mappings()["#/components/schemas/NoticeRequest"]
+	require.True(t, ok, "schema NoticeRequest must exist")
+	properties, ok := schema["properties"].(map[string]any)
+	require.True(t, ok)
+	cause, ok := properties["cause"].(map[string]any)
+	require.True(t, ok, "NoticeRequest.cause must exist")
+	assert.Equal(t, []any{
+		map[string]any{"$ref": "#/components/schemas/NoticeCause"},
+		map[string]any{"const": ""},
+	}, cause["anyOf"])
+}
+
+// TestOpenAPI_NoticeLimitsMatchCode holds the lengths the spec gives a rider
+// notice's fields to the ones notices.Validate enforces.
+func TestOpenAPI_NoticeLimitsMatchCode(t *testing.T) {
+	t.Parallel()
+	schema, ok := apitest.LoadOpenAPISpec(t).Mappings()["#/components/schemas/NoticeRequest"]
+	require.True(t, ok, "schema NoticeRequest must exist")
+	properties, ok := schema["properties"].(map[string]any)
+	require.True(t, ok)
+	for field, want := range map[string]struct {
+		key   string
+		limit int
+	}{
+		"header":      {"maxLength", notices.MaxHeaderLength},
+		"description": {"maxLength", notices.MaxDescriptionLength},
+		"url":         {"maxLength", notices.MaxURLLength},
+		"targets":     {"maxItems", notices.MaxTargets},
+	} {
+		property, ok := properties[field].(map[string]any)
+		require.Truef(t, ok, "NoticeRequest.%s must exist", field)
+		assert.EqualValuesf(t, want.limit, property[want.key], "NoticeRequest.%s %s", field, want.key)
+	}
 }

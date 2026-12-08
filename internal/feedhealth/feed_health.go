@@ -29,8 +29,8 @@ const (
 	// HealthReports is a driver phone sending positions: POST
 	// /api/v1/locations and POST /api/v1/locations/history.
 	HealthReports HealthEndpoint = iota
-	// HealthFeed is a consumer fetching GET /gtfs-rt/vehicle-positions or GET
-	// /gtfs-rt/trip-updates, in either format.
+	// HealthFeed is a consumer fetching GET /gtfs-rt/vehicle-positions, GET
+	// /gtfs-rt/trip-updates or GET /gtfs-rt/service-alerts, in either format.
 	HealthFeed
 	numHealthEndpoints
 )

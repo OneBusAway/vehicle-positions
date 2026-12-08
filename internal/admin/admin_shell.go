@@ -39,6 +39,7 @@ var adminNav = []navGroup{
 		{Page: "map", Label: "Live map", Href: "/admin/map", Icon: "map"},
 		{Page: "alerts", Label: "Alerts", Href: "/admin/alerts", Icon: "notifications", Alerts: true},
 		{Page: "trips", Label: "Trips", Href: "/admin/trips", Icon: "route"},
+		{Page: "notices", Label: "Rider notices", Href: "/admin/notices", Icon: "campaign"},
 	}},
 	{Title: "Insights", Items: []navItem{
 		{Page: "dashboard", Label: "Overview", Href: "/admin/dashboard", Icon: "space_dashboard"},

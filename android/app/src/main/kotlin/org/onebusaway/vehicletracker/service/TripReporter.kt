@@ -81,7 +81,10 @@ class TripReporter @Inject constructor(
     private val reportInFlight = AtomicBoolean(false)
     @Volatile private var gpsAvailable = true
     private var consecutiveTimestampRejects = 0
-    private var currentSendProblem = TrackingProblem.NONE
+    @Volatile private var currentSendProblem = TrackingProblem.NONE
+
+    /** Whether Android has said the network is gone and no send has had a result since. */
+    @Volatile private var networkLost = false
 
     /**
      * How many of the trip's reports the server took. Kept here rather than read off the tracking state, which the
@@ -91,7 +94,20 @@ class TripReporter @Inject constructor(
 
     fun gpsAvailable(available: Boolean) {
         gpsAvailable = available
-        refreshProblem(sendProblem = currentSendProblem)
+        showProblem()
+    }
+
+    /**
+     * Android says the phone has no network. It is the sooner sign of what the next report would find by failing, so
+     * No Network shows from now until a send has a result, which says how things stand. A send's problem already
+     * shown says more and stays, as No GPS does.
+     *
+     * It is kept here, not written into the status by the service: every fix shows the status again, and a good one
+     * would write over it, up to a report interval before a report fails.
+     */
+    fun networkLost() {
+        networkLost = true
+        showProblem()
     }
 
     /**
@@ -105,14 +121,13 @@ class TripReporter @Inject constructor(
      *
      * The service calls this as the fix arrives, on the callback's thread, and only then launches its [report]. Were
      * the report to clear it, No GPS said between the two would be undone by a fix older than it.
+     *
+     * Every fix says which it is, not only the first after a change, so each coarse one says No GPS again whatever
+     * has been shown since.
      */
     fun fixArrived(fix: LocationFix): Boolean {
-        if (fix.isTooCoarse) {
-            if (gpsAvailable) gpsAvailable(false)
-            return false
-        }
-        if (!gpsAvailable) gpsAvailable(true)
-        return true
+        gpsAvailable(!fix.isTooCoarse)
+        return !fix.isTooCoarse
     }
 
     /**
@@ -297,7 +312,25 @@ class TripReporter @Inject constructor(
 
     private fun refreshProblem(sendProblem: TrackingProblem) {
         currentSendProblem = sendProblem
-        val effective = if (!gpsAvailable) TrackingProblem.NO_GPS else sendProblem
-        tracking.update { it.copy(problem = effective) }
+        networkLost = false
+        showProblem()
+    }
+
+    /**
+     * Shows No GPS, or with a position the last send's problem, or with neither No Network once Android has said the
+     * network is gone. All are read inside the update, which runs again when another thread's update lands first.
+     * Read before it, a send's result could be written over the No GPS a coarse fix set a moment earlier on the
+     * callback's thread, and No GPS could bring back a send's problem that a report had just cleared.
+     */
+    private fun showProblem() {
+        tracking.update {
+            val problem = when {
+                !gpsAvailable -> TrackingProblem.NO_GPS
+                currentSendProblem != TrackingProblem.NONE -> currentSendProblem
+                networkLost -> TrackingProblem.NO_NETWORK
+                else -> TrackingProblem.NONE
+            }
+            it.copy(problem = problem)
+        }
     }
 }

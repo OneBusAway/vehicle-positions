@@ -13,6 +13,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
+	"github.com/OneBusAway/vehicle-positions/internal/notices"
 )
 
 // auditActions are what each row is called on the page, by kind of object
@@ -46,6 +47,11 @@ var auditActions = map[string]map[string]string{
 		audit.AuditSignOut:    "Sign-out by",
 		audit.AuditSignInFail: "Failed sign-in as",
 	},
+	audit.AuditNotice: {
+		audit.AuditCreate: "Published rider notice",
+		audit.AuditUpdate: "Edited rider notice",
+		audit.AuditEnd:    "Ended rider notice",
+	},
 }
 
 // auditFieldLabels are the stored fields the page shows, in the order it
@@ -60,6 +66,15 @@ var auditFieldLabels = []struct{ field, label string }{
 	{"status", "Status"},
 	{"active", "Status"},
 	{"via", "Through"},
+	{"header", "Header"},
+	{"effect", "Effect"},
+	{"covers", "Covers"},
+	{"starts_at", "From"},
+	{"ends_at", "Until"},
+	{"description", "Description"},
+	{"cause", "Cause"},
+	{"url", "Link"},
+	{"ended_at", "Ended"},
 }
 
 // auditDetail is one field of a row: what it was and what it became. From
@@ -133,7 +148,7 @@ func newAuditRow(e audit.AuditEntry, loc *time.Location, now time.Time) auditRow
 		What:      cmp.Or(auditActions[e.ObjectType][e.Action], e.Action),
 		Object:    e.ObjectID,
 		ObjectURL: auditPageURL(audit.AuditFilter{ObjectType: e.ObjectType, ObjectID: e.ObjectID}, 1),
-		Details:   auditDetails(before, after),
+		Details:   auditDetails(before, after, loc),
 		// A row with no name of its own, such as a new password's, names an
 		// account by what it is called now.
 		name: cmp.Or(auditObjectName(e.ObjectType, named), e.AccountName),
@@ -175,7 +190,8 @@ func auditFields(raw json.RawMessage) map[string]any {
 }
 
 // auditObjectName is the name fields give an object of kind: a vehicle's
-// label, or an account's or a key's name. It is "" when they give none.
+// label, an account's or a key's name, or a rider notice's header. It is ""
+// when they give none.
 func auditObjectName(kind string, fields map[string]any) string {
 	var name string
 	switch kind {
@@ -183,18 +199,20 @@ func auditObjectName(kind string, fields map[string]any) string {
 		name, _ = fields["label"].(string)
 	case audit.AuditUser, audit.AuditAPIKey:
 		name, _ = fields["name"].(string)
+	case audit.AuditNotice:
+		name, _ = fields["header"].(string)
 	}
 	return name
 }
 
 // auditDetails lists a row's fields: every field a create or an assignment
 // set, every field a delete or an unassignment removed, and the fields an
-// edit changed.
-func auditDetails(before, after map[string]any) []auditDetail {
+// edit changed. A time among them is shown on the clock loc.
+func auditDetails(before, after map[string]any, loc *time.Location) []auditDetail {
 	details := make([]auditDetail, 0)
 	for _, f := range auditFieldLabels {
-		from, hadBefore := auditValue(f.field, before)
-		to, hasAfter := auditValue(f.field, after)
+		from, hadBefore := auditValue(f.field, before, loc)
+		to, hasAfter := auditValue(f.field, after, loc)
 		switch {
 		case !hadBefore && !hasAfter:
 			continue
@@ -208,7 +226,7 @@ func auditDetails(before, after map[string]any) []auditDetail {
 
 // auditValue is field's value in fields in words, and false when fields
 // does not have it.
-func auditValue(field string, fields map[string]any) (string, bool) {
+func auditValue(field string, fields map[string]any, loc *time.Location) (string, bool) {
 	v, ok := fields[field]
 	if !ok {
 		return "", false
@@ -233,6 +251,14 @@ func auditValue(field string, fields map[string]any) (string, bool) {
 			return "Admin site", true
 		case field == "via" && v == audit.AuditViaAPI:
 			return "API", true
+		case field == "effect":
+			return notices.Label(notices.Effects, v), true
+		case field == "cause":
+			return notices.Label(notices.Causes, v), true
+		case field == "starts_at" || field == "ends_at" || field == "ended_at":
+			if at, err := time.Parse(time.RFC3339, v); err == nil {
+				return at.In(loc).Format("2 Jan 2006 15:04"), true
+			}
 		}
 		return v, true
 	}

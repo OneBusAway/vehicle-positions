@@ -88,7 +88,7 @@ func newSiteHandler(t *testing.T) http.Handler {
 	t.Cleanup(ll.Stop)
 	catalog, index := serverCatalog(t)
 	reports := reporting.NewServiceReporter(&reportertest.Store{}, index, reportertest.Settings)
-	h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now))
+	h, err := newHandler(&admintest.NoopStore{}, tracker, nil, ll, ll, nil, authtest.TestSecret, authtest.TestTTLs, time.Now(), admin.AdminUIConfig{Enabled: true, StalenessThreshold: 5 * time.Minute}, false, "", nil, catalog, nil, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), reports, feedhealth.NewFeedHealth(time.Now), nil)
 	require.NoError(t, err)
 	return h
 }
@@ -337,7 +337,7 @@ func TestStaticAssets_FirstVisitBudgets(t *testing.T) {
 func TestStaticAssets_FileBudgets(t *testing.T) {
 	h := newTestHandler(t, true)
 	budgets := map[string]int{
-		"css/admin.css":                14_700,
+		"css/admin.css":                16_400,
 		"favicon.svg":                  700,
 		"fonts/google-sans-flex.woff2": 35_800,
 		"icons.svg":                    7_000,
@@ -346,6 +346,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"js/line.js":                   1_400,
 		"js/map.js":                    12_500,
 		"js/maps.js":                   4_600,
+		"js/notices.js":                5_200,
 		"js/trip_detail.js":            6_800,
 		"vendor/leaflet/leaflet.css":   3_900,
 		"vendor/leaflet/leaflet.js":    47_000,

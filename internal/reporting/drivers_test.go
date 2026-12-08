@@ -18,8 +18,14 @@ import (
 // driverDayReport is the report of DriverDayRuns' day.
 func driverDayReport(t *testing.T) *reporting.ServiceReport {
 	t.Helper()
+	return driverReportOf(t, reportingtest.DriverDayRuns)
+}
+
+// driverReportOf is the report of ReportDay with runs driven on it.
+func driverReportOf(t *testing.T, runs []reportingtest.DriverRun) *reporting.ServiceReport {
+	t.Helper()
 	ix := reportingtest.TimetableFixtureIndex(t)
-	trips, trails := reportingtest.DriverTrips(t, ix, 1, reportingtest.DriverDayRuns)
+	trips, trails := reportingtest.DriverTrips(t, ix, 1, runs)
 	store := &reportertest.Store{Trips: trips, Trails: trails}
 	r := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
 	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
@@ -69,6 +75,52 @@ func TestServiceReporter_DriversOfADay(t *testing.T) {
 	assert.Equal(t, [4]int{2, 0, 1, 0}, [4]int{b6.StopsOnTime, b6.StopsEarly, b6.StopsLate, b6.StopsUnknown})
 	require.Len(t, b6.Runs, 2)
 	assert.Equal(t, []int64{1, 3}, []int64{b6.Runs[0].UserID, b6.Runs[1].UserID})
+}
+
+// TestServiceReporter_ATripStartedAgainIsOneTripRun: Asha ends 6B past ST2
+// and starts it again, two driver trips of one scheduled trip. She ran one
+// trip, as the route did, and with nobody else on it she has the trip's
+// stops, which the day's totals keep once. Both runs are still listed.
+func TestServiceReporter_ATripStartedAgainIsOneTripRun(t *testing.T) {
+	rep := driverReportOf(t, []reportingtest.DriverRun{
+		{UserID: 1, TripID: "6B", Legs: func(*rider.TripInfo) []reportingtest.ReportLeg {
+			return []reportingtest.ReportLeg{
+				{At: reportingtest.HMS(6, 57, 0), Along: 0}, {At: reportingtest.HMS(7, 0, 0), Along: 0},
+				{At: reportingtest.HMS(7, 1, 40), Along: 500}, {At: reportingtest.HMS(7, 5, 0), Along: 500}, {At: reportingtest.HMS(7, 5, 40), Along: 700},
+			}
+		}},
+		{UserID: 1, TripID: "6B", Legs: func(trip *rider.TripInfo) []reportingtest.ReportLeg {
+			return []reportingtest.ReportLeg{
+				{At: reportingtest.HMS(7, 20, 0), Along: 650}, {At: reportingtest.HMS(7, 21, 10), Along: trip.Shape.Length}, {At: reportingtest.HMS(7, 23, 0), Along: trip.Shape.Length},
+			}
+		}},
+	})
+
+	r6 := reportertest.Route(t, rep, "R6")
+	assert.Equal(t, 1, r6.TripsRun)
+	b6 := reportertest.Trip(t, r6, "6B")
+	require.Len(t, b6.Runs, 2)
+	assert.Equal(t, [4]int{2, 0, 1, 0}, [4]int{b6.StopsOnTime, b6.StopsEarly, b6.StopsLate, b6.StopsUnknown})
+	// The two are judged together and the figures are on her first run.
+	first, again := b6.Runs[0], b6.Runs[1]
+	assert.Equal(t, [4]int{2, 0, 1, 0}, [4]int{first.StopsOnTime, first.StopsEarly, first.StopsLate, first.StopsUnknown})
+	assert.Equal(t, b6.DepartureDeviationS, first.DepartureDeviationS)
+	assert.Equal(t, b6.ArrivalDeviationS, first.ArrivalDeviationS)
+	require.NotNil(t, first.ArrivalDeviationS, "the last stop was reached on the second run")
+	assert.Equal(t, [4]int{}, [4]int{again.StopsOnTime, again.StopsEarly, again.StopsLate, again.StopsUnknown})
+	assert.Nil(t, again.DepartureDeviationS)
+	assert.Nil(t, again.ArrivalDeviationS)
+
+	require.Len(t, rep.Drivers, 1)
+	asha := rep.Drivers[0]
+	assert.Equal(t, 1, asha.TripsRun)
+	assert.Equal(t, [4]int{2, 0, 1, 0}, [4]int{asha.StopsOnTime, asha.StopsEarly, asha.StopsLate, asha.StopsUnknown})
+	assert.Equal(t, [3]int{1, 0, 0}, [3]int{asha.FirstStopsOnTime, asha.FirstStopsEarly, asha.FirstStopsLate})
+	assert.Equal(t, []reporting.DriverRouteReport{{RouteID: "R6", TripsRun: 1, StopsOnTime: 2, StopsLate: 1, FirstStopsOnTime: 1}}, asha.Routes)
+
+	assert.Equal(t, []reporting.DriverDayTotals{{UserID: 1, Routes: []reporting.DriverRouteDayTotals{
+		{RouteID: "R6", Hours: []reporting.DriverHourTotals{{Hour: 7, Trips: 1, Timetabled: 1, OnTime: 2, Late: 1, FirstOnTime: 1}}},
+	}}}, reporting.NewDayTotals(rep, reportertest.Settings).Drivers)
 }
 
 // TestServiceReporter_DriversAddUpToTheRoutes: on a day with no trip run by
@@ -159,7 +211,7 @@ func TestServiceReporter_DriverJSON(t *testing.T) {
 func TestNewDayTotals_Drivers(t *testing.T) {
 	totals := reporting.NewDayTotals(driverDayReport(t), reportertest.Settings)
 
-	assert.Equal(t, 5, totals.Version)
+	assert.Equal(t, 6, totals.Version)
 	assert.Equal(t, []reporting.DriverDayTotals{
 		{UserID: 1, Routes: []reporting.DriverRouteDayTotals{
 			{RouteID: "R1", Hours: []reporting.DriverHourTotals{
@@ -264,4 +316,47 @@ func TestServiceReporter_ADayPastRetentionIsNotWorkedOutAgain(t *testing.T) {
 	days, err := r.StoredDays(context.Background(), gone, gone)
 	require.NoError(t, err)
 	assert.Empty(t, days)
+}
+
+// TestServiceReporter_RunsAreJudgedOnTheirOwn: each run says how its own
+// vehicle did, which for a trip two drivers ran is not what the trip says,
+// and a driver's totals are their runs added up.
+func TestServiceReporter_RunsAreJudgedOnTheirOwn(t *testing.T) {
+	rep := driverDayReport(t)
+
+	b6 := reportertest.Trip(t, reportertest.Route(t, rep, "R6"), "6B")
+	require.Len(t, b6.Runs, 2)
+	asha, chege := b6.Runs[0], b6.Runs[1]
+	assert.Equal(t, [4]int{2, 0, 0, 0}, [4]int{asha.StopsOnTime, asha.StopsEarly, asha.StopsLate, asha.StopsUnknown}, "the two stops she reached")
+	assert.Equal(t, b6.DepartureDeviationS, asha.DepartureDeviationS, "she left the first stop")
+	require.NotNil(t, asha.DepartureDeviationS)
+	assert.Nil(t, asha.ArrivalDeviationS, "and never reached the last")
+	assert.Equal(t, [4]int{0, 0, 1, 0}, [4]int{chege.StopsOnTime, chege.StopsEarly, chege.StopsLate, chege.StopsUnknown}, "only the last stop is his")
+	assert.Nil(t, chege.DepartureDeviationS)
+	assert.Equal(t, b6.ArrivalDeviationS, chege.ArrivalDeviationS)
+	require.NotNil(t, chege.ArrivalDeviationS)
+
+	f7 := reportertest.Trip(t, reportertest.Route(t, rep, "R7"), "7F")
+	require.Len(t, f7.Runs, 1)
+	assert.Equal(t, reporting.TripRun{ID: f7.Runs[0].ID, VehicleID: f7.Runs[0].VehicleID, VehicleLabel: f7.Runs[0].VehicleLabel, UserID: 1, DriverName: "Asha"},
+		f7.Runs[0], "a trip in frequencies.txt is not judged")
+
+	stops, trips := map[int64][4]int{}, map[int64]int{}
+	for _, route := range rep.Routes {
+		for _, trip := range route.Trips {
+			for _, run := range trip.Runs {
+				sum := stops[run.UserID]
+				for i, n := range [4]int{run.StopsOnTime, run.StopsEarly, run.StopsLate, run.StopsUnknown} {
+					sum[i] += n
+				}
+				stops[run.UserID] = sum
+				trips[run.UserID]++
+			}
+		}
+	}
+	require.NotEmpty(t, rep.Drivers)
+	for _, d := range rep.Drivers {
+		assert.Equal(t, [4]int{d.StopsOnTime, d.StopsEarly, d.StopsLate, d.StopsUnknown}, stops[d.UserID], d.DriverName)
+		assert.Equal(t, d.TripsRun, trips[d.UserID], d.DriverName)
+	}
 }

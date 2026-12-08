@@ -88,10 +88,29 @@ func TestAuditDetails(t *testing.T) {
 			name: "a new password has none",
 			want: []auditDetail{},
 		},
+		{
+			name: "a new rider notice, in words and on the page's clock",
+			after: map[string]any{
+				"header": "Stop moved", "effect": "STOP_MOVED", "cause": "UNKNOWN_CAUSE", "description": "Across the road.",
+				"covers": "stop ST1", "starts_at": "2026-12-07T03:00:00Z",
+			},
+			want: []auditDetail{
+				{Label: "Header", To: "Stop moved"}, {Label: "Effect", To: "Stop moved"}, {Label: "Covers", To: "stop ST1"},
+				{Label: "From", To: "7 Dec 2026 06:00"}, {Label: "Description", To: "Across the road."}, {Label: "Cause", To: "Not given"},
+			},
+		},
+		{
+			name:   "a rider notice given an end, then ended by hand",
+			before: map[string]any{"header": "Stop moved", "starts_at": "2026-12-07T03:00:00Z"},
+			after:  map[string]any{"header": "Stop moved", "starts_at": "2026-12-07T03:00:00Z", "ends_at": "2026-12-09T15:00:00Z", "ended_at": "2026-12-08T21:30:00Z"},
+			want:   []auditDetail{{Label: "Until", To: "9 Dec 2026 18:00"}, {Label: "Ended", To: "9 Dec 2026 00:30"}},
+		},
 	}
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	require.NoError(t, err)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, auditDetails(tc.before, tc.after))
+			assert.Equal(t, tc.want, auditDetails(tc.before, tc.after, nairobi))
 		})
 	}
 }
@@ -167,7 +186,7 @@ func TestAuditPage_Filters(t *testing.T) {
 	})
 
 	for query, want := range map[string]string{
-		"type=driver": "type must be vehicle, user, trip, api_key or session",
+		"type=driver": "type must be vehicle, user, trip, api_key, session or notice",
 		"id=v-12":     "id needs a type",
 		"actor=ops":   "actor must be a user id",
 		"actor=0":     "actor must be a user id",

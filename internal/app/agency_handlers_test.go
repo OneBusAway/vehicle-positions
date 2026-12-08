@@ -32,7 +32,7 @@ func TestAgencyRoute_Wiring(t *testing.T) {
 	require.NoError(t, err)
 	policyURL := apitest.TestPolicyURL
 	ask := func(config *api.DriverAppConfig, auth string) *httptest.ResponseRecorder {
-		mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, config, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now))
+		mux := newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, "", nil, nil, config, alerting.NewAlertWatcher(&admintest.NoopStore{}, alertingtest.Settings), nil, feedhealth.NewFeedHealth(time.Now), nil)
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/agency", nil)
 		if auth != "" {
 			req.Header.Set("Authorization", auth)

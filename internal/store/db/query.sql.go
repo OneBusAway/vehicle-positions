@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addRiderNoticeTarget = `-- name: AddRiderNoticeTarget :exec
+INSERT INTO rider_notice_targets (notice_id, position, route_id, stop_id)
+VALUES ($1, $2, $3, $4)
+`
+
+type AddRiderNoticeTargetParams struct {
+	NoticeID int64
+	Position int32
+	RouteID  string
+	StopID   string
+}
+
+func (q *Queries) AddRiderNoticeTarget(ctx context.Context, arg AddRiderNoticeTargetParams) error {
+	_, err := q.db.Exec(ctx, addRiderNoticeTarget,
+		arg.NoticeID,
+		arg.Position,
+		arg.RouteID,
+		arg.StopID,
+	)
+	return err
+}
+
 const applyRideOutcome = `-- name: ApplyRideOutcome :one
 UPDATE riders SET
   score = LEAST(10, GREATEST(-10, score + $2)),
@@ -368,6 +390,49 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 	return err
 }
 
+const createRiderNotice = `-- name: CreateRiderNotice :one
+INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+`
+
+type CreateRiderNoticeParams struct {
+	Effect      string
+	Cause       string
+	Header      string
+	Description string
+	Url         string
+	StartsAt    pgtype.Timestamptz
+	EndsAt      pgtype.Timestamptz
+}
+
+func (q *Queries) CreateRiderNotice(ctx context.Context, arg CreateRiderNoticeParams) (RiderNotice, error) {
+	row := q.db.QueryRow(ctx, createRiderNotice,
+		arg.Effect,
+		arg.Cause,
+		arg.Header,
+		arg.Description,
+		arg.Url,
+		arg.StartsAt,
+		arg.EndsAt,
+	)
+	var i RiderNotice
+	err := row.Scan(
+		&i.ID,
+		&i.Effect,
+		&i.Cause,
+		&i.Header,
+		&i.Description,
+		&i.Url,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (name, email, password_hash, role)
 VALUES ($1, lower($2), $3, $4)
@@ -602,6 +667,15 @@ func (q *Queries) DeleteRidePointsBefore(ctx context.Context, receivedAt pgtype.
 	return result.RowsAffected(), nil
 }
 
+const deleteRiderNoticeTargets = `-- name: DeleteRiderNoticeTargets :exec
+DELETE FROM rider_notice_targets WHERE notice_id = $1
+`
+
+func (q *Queries) DeleteRiderNoticeTargets(ctx context.Context, noticeID int64) error {
+	_, err := q.db.Exec(ctx, deleteRiderNoticeTargets, noticeID)
+	return err
+}
+
 const deleteServiceDayTotalsBefore = `-- name: DeleteServiceDayTotalsBefore :execrows
 DELETE FROM service_day_totals WHERE service_date < $1
 `
@@ -673,6 +747,37 @@ func (q *Queries) EndRide(ctx context.Context, arg EndRideParams) (string, error
 	var rider_id string
 	err := row.Scan(&rider_id)
 	return rider_id, err
+}
+
+const endRiderNotice = `-- name: EndRiderNotice :one
+UPDATE rider_notices
+SET ended_at = $2, updated_at = NOW()
+WHERE id = $1
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+`
+
+type EndRiderNoticeParams struct {
+	ID      int64
+	EndedAt pgtype.Timestamptz
+}
+
+func (q *Queries) EndRiderNotice(ctx context.Context, arg EndRiderNoticeParams) (RiderNotice, error) {
+	row := q.db.QueryRow(ctx, endRiderNotice, arg.ID, arg.EndedAt)
+	var i RiderNotice
+	err := row.Scan(
+		&i.ID,
+		&i.Effect,
+		&i.Cause,
+		&i.Header,
+		&i.Description,
+		&i.Url,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const endTrip = `-- name: EndTrip :one
@@ -1091,6 +1196,59 @@ func (q *Queries) GetRider(ctx context.Context, id string) (Rider, error) {
 		&i.RidesRejected,
 		&i.CreatedAt,
 		&i.LastSeenAt,
+	)
+	return i, err
+}
+
+const getRiderNotice = `-- name: GetRiderNotice :one
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE id = $1
+`
+
+func (q *Queries) GetRiderNotice(ctx context.Context, id int64) (RiderNotice, error) {
+	row := q.db.QueryRow(ctx, getRiderNotice, id)
+	var i RiderNotice
+	err := row.Scan(
+		&i.ID,
+		&i.Effect,
+		&i.Cause,
+		&i.Header,
+		&i.Description,
+		&i.Url,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getRiderNoticeForUpdate = `-- name: GetRiderNoticeForUpdate :one
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE id = $1
+FOR UPDATE
+`
+
+// Locks the notice for the rest of the transaction, so two changes to it
+// cannot cross and each one's audit row has the fields it really replaced.
+func (q *Queries) GetRiderNoticeForUpdate(ctx context.Context, id int64) (RiderNotice, error) {
+	row := q.db.QueryRow(ctx, getRiderNoticeForUpdate, id)
+	var i RiderNotice
+	err := row.Scan(
+		&i.ID,
+		&i.Effect,
+		&i.Cause,
+		&i.Header,
+		&i.Description,
+		&i.Url,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -1842,6 +2000,55 @@ func (q *Queries) ListClearedAlertsOfKind(ctx context.Context, arg ListClearedAl
 	return items, nil
 }
 
+const listEndedRiderNotices = `-- name: ListEndedRiderNotices :many
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE ended_at IS NOT NULL OR ends_at <= $1
+ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListEndedRiderNoticesParams struct {
+	Now       pgtype.Timestamptz
+	RowOffset int32
+	RowLimit  int32
+}
+
+// One page of the notices that have ended, by hand or because their end has
+// passed, the latest to end first. A notice ended by hand ended then, whatever
+// its planned end. The id tiebreaker makes the order total.
+func (q *Queries) ListEndedRiderNotices(ctx context.Context, arg ListEndedRiderNoticesParams) ([]RiderNotice, error) {
+	rows, err := q.db.Query(ctx, listEndedRiderNotices, arg.Now, arg.RowOffset, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RiderNotice
+	for rows.Next() {
+		var i RiderNotice
+		if err := rows.Scan(
+			&i.ID,
+			&i.Effect,
+			&i.Cause,
+			&i.Header,
+			&i.Description,
+			&i.Url,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.EndedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFeedHealthHours = `-- name: ListFeedHealthHours :many
 SELECT hour, reports_accepted, reports_ignored, reports_invalid, reports_unauthorized, reports_rate_limited,
        reports_server_error, feed_served, feed_refused, feed_invalid, feed_server_error, vehicles
@@ -1893,6 +2100,80 @@ func (q *Queries) ListFeedHealthHours(ctx context.Context, arg ListFeedHealthHou
 			&i.FeedServerError,
 			&i.Vehicles,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenRiderNotices = `-- name: ListOpenRiderNotices :many
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+FROM rider_notices
+WHERE ended_at IS NULL AND (ends_at IS NULL OR ends_at > $1)
+ORDER BY starts_at, id
+`
+
+// The notices not ended by hand whose end has not passed: the ones the board
+// is seeded with.
+func (q *Queries) ListOpenRiderNotices(ctx context.Context, now pgtype.Timestamptz) ([]RiderNotice, error) {
+	rows, err := q.db.Query(ctx, listOpenRiderNotices, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RiderNotice
+	for rows.Next() {
+		var i RiderNotice
+		if err := rows.Scan(
+			&i.ID,
+			&i.Effect,
+			&i.Cause,
+			&i.Header,
+			&i.Description,
+			&i.Url,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.EndedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRiderNoticeTargets = `-- name: ListRiderNoticeTargets :many
+SELECT notice_id, route_id, stop_id
+FROM rider_notice_targets
+WHERE notice_id = ANY($1::BIGINT[])
+ORDER BY notice_id, position
+`
+
+type ListRiderNoticeTargetsRow struct {
+	NoticeID int64
+	RouteID  string
+	StopID   string
+}
+
+func (q *Queries) ListRiderNoticeTargets(ctx context.Context, noticeIds []int64) ([]ListRiderNoticeTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listRiderNoticeTargets, noticeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRiderNoticeTargetsRow
+	for rows.Next() {
+		var i ListRiderNoticeTargetsRow
+		if err := rows.Scan(&i.NoticeID, &i.RouteID, &i.StopID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2799,6 +3080,53 @@ func (q *Queries) UpdateRideProgress(ctx context.Context, arg UpdateRideProgress
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateRiderNotice = `-- name: UpdateRiderNotice :one
+UPDATE rider_notices
+SET effect = $2, cause = $3, header = $4, description = $5, url = $6, starts_at = $7, ends_at = $8,
+    updated_at = NOW()
+WHERE id = $1
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+`
+
+type UpdateRiderNoticeParams struct {
+	ID          int64
+	Effect      string
+	Cause       string
+	Header      string
+	Description string
+	Url         string
+	StartsAt    pgtype.Timestamptz
+	EndsAt      pgtype.Timestamptz
+}
+
+func (q *Queries) UpdateRiderNotice(ctx context.Context, arg UpdateRiderNoticeParams) (RiderNotice, error) {
+	row := q.db.QueryRow(ctx, updateRiderNotice,
+		arg.ID,
+		arg.Effect,
+		arg.Cause,
+		arg.Header,
+		arg.Description,
+		arg.Url,
+		arg.StartsAt,
+		arg.EndsAt,
+	)
+	var i RiderNotice
+	err := row.Scan(
+		&i.ID,
+		&i.Effect,
+		&i.Cause,
+		&i.Header,
+		&i.Description,
+		&i.Url,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateUser = `-- name: UpdateUser :one
