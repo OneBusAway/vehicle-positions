@@ -21,7 +21,12 @@ import (
 // schedule API the form's map asks for a route's line.
 func noticesBrowserSite(t *testing.T, st *fakeNoticeStore, open ...notices.Notice) (*httptest.Server, *notices.Board) {
 	t.Helper()
-	ix := ridertest.PlainFixtureIndex(t)
+	return noticesBrowserSiteOver(t, ridertest.PlainFixtureIndex(t), st, open...)
+}
+
+// noticesBrowserSiteOver is noticesBrowserSite over the schedule ix.
+func noticesBrowserSiteOver(t *testing.T, ix *rider.Index, st *fakeNoticeStore, open ...notices.Notice) (*httptest.Server, *notices.Board) {
+	t.Helper()
 	board := notices.NewBoard(open, func() *rider.Index { return ix })
 	st.kept = append(st.kept, open...)
 	ui := newTestAdminUI(t)

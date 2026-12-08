@@ -633,6 +633,16 @@
   @container (width < 487px) { .ss { zoom: 0.58; } }
   @container (width < 404px) { .ss { zoom: 0.5; } }
   @container (width < 348px) { .ss { zoom: 0.42; } }
+  /* On paper, only the chosen sheets, one to a page at the size they are drawn, in the middle of the
+     paper. Chrome keeps a sheet whole and centred as it is, but not every browser does, nor breaks a
+     grid across pages. */
+  @media print {
+    .np-page > :not(.np-grid), .np-none { display: none; }
+    .np-grid, .np-paper { display: block; }
+    .page:has(.np-paper) { padding: 0; }
+    .np-paper .ss { zoom: 1; margin: 0 auto; box-shadow: none; break-inside: avoid; }
+    .np-paper .ss:not([hidden]) ~ .ss:not([hidden]) { break-before: page; }
+  }
 
   /* A run of steps drawn as the Line (the import and the welcome), the import's file box, and a
      password shown once */
