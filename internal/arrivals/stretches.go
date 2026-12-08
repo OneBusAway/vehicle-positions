@@ -107,9 +107,10 @@ func stretchClock(trip *rider.TripInfo, i int) time.Duration {
 // parser fills a blank time in between the timed stops either side of it, and
 // leaves it at 0, before the trip's first departure, when no timed stop
 // follows. So the stops without a time are the last ones of a trip, and a
-// stretch whose second stop has a time has one for its first.
+// stretch whose second stop has a time has one for its first. The first stop
+// always has its times, and may be reached before it is due to leave.
 func timed(trip *rider.TripInfo, i int) bool {
-	return trip.StopTimes[i].Arrival >= trip.StopTimes[0].Departure
+	return i == 0 || trip.StopTimes[i].Arrival >= trip.StopTimes[0].Departure
 }
 
 func worthLearning(took, scheduled time.Duration) bool {
