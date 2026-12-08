@@ -34,6 +34,43 @@ type Reach struct {
 	Capped bool
 }
 
+// Coverage is what a notice's targets cover: the whole network, a route
+// whatever the stop, a stop whatever the route, or a stop for one route. The
+// reach counts with it, and the print page names the routes on a stop's
+// sheet with it, so the two cannot disagree.
+type Coverage struct {
+	network bool
+	routes  map[string]bool
+	stops   map[string]bool
+	pairs   map[Target]bool
+}
+
+// CoverageOf is what targets cover.
+func CoverageOf(targets []Target) Coverage {
+	c := Coverage{routes: map[string]bool{}, stops: map[string]bool{}, pairs: map[Target]bool{}}
+	for _, t := range targets {
+		switch {
+		case t.Network():
+			c.network = true
+		case t.StopID == "":
+			c.routes[t.RouteID] = true
+		case t.RouteID == "":
+			c.stops[t.StopID] = true
+		default:
+			c.pairs[t] = true
+		}
+	}
+	return c
+}
+
+// Route reports whether the route is covered wherever it runs.
+func (c Coverage) Route(routeID string) bool { return c.network || c.routes[routeID] }
+
+// At reports whether the route is covered where it calls at the stop.
+func (c Coverage) At(routeID, stopID string) bool {
+	return c.Route(routeID) || c.stops[stopID] || c.pairs[Target{RouteID: routeID, StopID: stopID}]
+}
+
 // CountReach counts what the draft d reaches in the schedule ix as of now. A
 // target the schedule lacks reaches nothing. It expects a draft that names
 // what it covers, as Validate leaves one.
@@ -54,33 +91,17 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 		return r
 	}
 
-	// What is covered: every route and stop, a route whatever the stop, a
-	// stop whatever the route, or a stop for one route.
-	network := false
-	routes, stops, pairs := map[string]bool{}, map[string]bool{}, map[Target]bool{}
-	for _, t := range d.Targets {
-		switch {
-		case t.Network():
-			network = true
-		case t.StopID == "":
-			routes[t.RouteID] = true
-		case t.RouteID == "":
-			stops[t.StopID] = true
-		default:
-			pairs[t] = true
-		}
-	}
-
+	covered := CoverageOf(d.Targets)
 	toldRoutes, toldStops := map[string]bool{}, map[string]bool{}
 	for _, stop := range ix.Stops() {
 		for _, routeID := range stop.Routes {
-			if network || routes[routeID] || stops[stop.ID] || pairs[Target{RouteID: routeID, StopID: stop.ID}] {
+			if covered.At(routeID, stop.ID) {
 				toldRoutes[routeID], toldStops[stop.ID] = true, true
 			}
 		}
 	}
 	for _, route := range ix.Routes() {
-		if network || routes[route.ID] {
+		if covered.Route(route.ID) {
 			toldRoutes[route.ID] = true
 		}
 	}
@@ -107,12 +128,12 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 		if !ok || len(trip.StopTimes) == 0 {
 			continue
 		}
-		whole := network || routes[trip.RouteID]
-		if !whole && !callsAtCovered(trip, stops, pairs) {
+		whole := covered.Route(trip.RouteID)
+		if !whole && !callsAtCovered(trip, covered) {
 			continue
 		}
 		for i, day := range days {
-			if !ix.ActiveOn(trip, day) || !passesDuring(trip, begins[i], r.From, r.Until, whole, stops, pairs) {
+			if !ix.ActiveOn(trip, day) || !passesDuring(trip, begins[i], r.From, r.Until, whole, covered) {
 				continue
 			}
 			if trip.InFrequencies() {
@@ -126,9 +147,9 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 }
 
 // callsAtCovered reports whether the trip calls at a covered stop.
-func callsAtCovered(trip *rider.TripInfo, stops map[string]bool, pairs map[Target]bool) bool {
+func callsAtCovered(trip *rider.TripInfo, covered Coverage) bool {
 	for _, st := range trip.StopTimes {
-		if stops[st.StopID] || pairs[Target{RouteID: trip.RouteID, StopID: st.StopID}] {
+		if covered.At(trip.RouteID, st.StopID) {
 			return true
 		}
 	}
@@ -138,7 +159,7 @@ func callsAtCovered(trip *rider.TripInfo, stops map[string]bool, pairs map[Targe
 // passesDuring reports whether the trip, run on the service day that begins
 // at begin, passes what is covered between from and until: anywhere on its
 // run when its whole route is covered, and at a covered stop otherwise.
-func passesDuring(trip *rider.TripInfo, begin, from, until time.Time, whole bool, stops map[string]bool, pairs map[Target]bool) bool {
+func passesDuring(trip *rider.TripInfo, begin, from, until time.Time, whole bool, covered Coverage) bool {
 	during := func(at time.Duration) bool {
 		t := begin.Add(at)
 		return !t.Before(from) && t.Before(until)
@@ -148,7 +169,7 @@ func passesDuring(trip *rider.TripInfo, begin, from, until time.Time, whole bool
 		return starts.Before(until) && !ends.Before(from)
 	}
 	for _, st := range trip.StopTimes {
-		if (stops[st.StopID] || pairs[Target{RouteID: trip.RouteID, StopID: st.StopID}]) && during(st.Arrival) {
+		if covered.At(trip.RouteID, st.StopID) && during(st.Arrival) {
 			return true
 		}
 	}
