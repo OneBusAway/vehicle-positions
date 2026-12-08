@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import org.onebusaway.vehicletracker.data.map.MapFileSource
@@ -33,6 +34,38 @@ class FlakyDataStore(private var failures: Int) : DataStore<Preferences> {
         }
         emitAll(stored)
     }
+    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+        transform(stored.value).also { stored.value = it }
+}
+
+/**
+ * Preferences in memory whose reader can be made to fail after it has read: [breakReads] fails the read in progress
+ * and the next ones, as storage that goes away for a while does, and the read after those serves what is stored.
+ */
+class BreakingDataStore : DataStore<Preferences> {
+    private val stored = MutableStateFlow(emptyPreferences())
+    private val breaks = MutableStateFlow(0)
+    private var failures = 0
+    override val data: Flow<Preferences> = flow {
+        if (failures > 0) {
+            failures--
+            throw IOException("the file can't be read right now")
+        }
+        val since = breaks.value
+        emitAll(
+            combine(stored, breaks) { prefs, now ->
+                if (now != since) throw IOException("the file can't be read right now")
+                prefs
+            },
+        )
+    }
+
+    /** Fails the read in progress, and the [times] - 1 after it. */
+    fun breakReads(times: Int = 1) {
+        failures = times - 1
+        breaks.value++
+    }
+
     override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
         transform(stored.value).also { stored.value = it }
 }
