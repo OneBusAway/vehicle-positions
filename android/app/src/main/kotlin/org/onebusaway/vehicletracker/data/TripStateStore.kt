@@ -71,6 +71,14 @@ data class UnconfirmedEnd(
 interface TripStateStore {
     val activeTrip: Flow<ActiveTrip?>
 
+    /**
+     * Reads the active trip directly once without falling back on I/O failures, so startup-critical
+     * callers ([org.onebusaway.vehicletracker.service.RestartTracking],
+     * [org.onebusaway.vehicletracker.service.LocationTrackingService]) can tell "no trip stored"
+     * apart from an unreadable store.
+     */
+    suspend fun readActiveTrip(): ActiveTrip?
+
     /** Oldest first. Each waits for its own driver's next start on its own server ([UnconfirmedEnd.belongsTo]). */
     val unconfirmedEnds: Flow<List<UnconfirmedEnd>>
     val recentRoutes: Flow<List<String>>
@@ -161,36 +169,41 @@ class DataStoreTripStateStore(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val endsSerializer = ListSerializer(UnconfirmedEnd.serializer())
+    private val safeData: Flow<Preferences> = dataStore.data.retryWithEmptyOnIoFailure(TAG, "the trip state")
 
-    override val activeTrip: Flow<ActiveTrip?> = dataStore.data.map { prefs ->
-        val tripDbId = prefs[Keys.TRIP_DB_ID]
-        val vehicleId = prefs[Keys.TRIP_VEHICLE_ID]
-        val routeId = prefs[Keys.TRIP_ROUTE_ID]
-        val startedAt = prefs[Keys.TRIP_STARTED_AT]
-        if (tripDbId != null && vehicleId != null && routeId != null && startedAt != null) {
+    override val activeTrip: Flow<ActiveTrip?> = safeData.map { it.toActiveTrip() }
+
+    override suspend fun readActiveTrip(): ActiveTrip? = dataStore.data.first().toActiveTrip()
+
+    private fun Preferences.toActiveTrip(): ActiveTrip? {
+        val tripDbId = this[Keys.TRIP_DB_ID]
+        val vehicleId = this[Keys.TRIP_VEHICLE_ID]
+        val routeId = this[Keys.TRIP_ROUTE_ID]
+        val startedAt = this[Keys.TRIP_STARTED_AT]
+        return if (tripDbId != null && vehicleId != null && routeId != null && startedAt != null) {
             ActiveTrip(
                 tripDbId = tripDbId,
                 // A trip saved by the build before the split has no gtfs key; recover the id the
                 // driver entered from the legacy key instead of silently dropping it.
-                gtfsTripId = prefs[Keys.TRIP_GTFS_TRIP_ID]
-                    ?: legacyGtfsTripId(prefs[Keys.LEGACY_LOCATION_TRIP_ID], routeId),
+                gtfsTripId = this[Keys.TRIP_GTFS_TRIP_ID]
+                    ?: legacyGtfsTripId(this[Keys.LEGACY_LOCATION_TRIP_ID], routeId),
                 vehicleId = vehicleId,
                 // New saves are already trimmed (TripRepository.start); the old build's were not.
                 routeId = routeId.trim(),
-                startDate = prefs[Keys.TRIP_START_DATE] ?: serviceDate(startedAt, zone),
+                startDate = this[Keys.TRIP_START_DATE] ?: serviceDate(startedAt, zone),
                 startedAtEpochSec = startedAt,
-                driverId = prefs[Keys.TRIP_DRIVER_ID],
-                serverUrl = prefs[Keys.TRIP_SERVER_URL],
-                occupancy = prefs[Keys.TRIP_OCCUPANCY]?.let { name -> OccupancyStatus.entries.firstOrNull { it.name == name } },
+                driverId = this[Keys.TRIP_DRIVER_ID],
+                serverUrl = this[Keys.TRIP_SERVER_URL],
+                occupancy = this[Keys.TRIP_OCCUPANCY]?.let { name -> OccupancyStatus.entries.firstOrNull { it.name == name } },
             )
         } else {
             null
         }
     }
 
-    override val unconfirmedEnds: Flow<List<UnconfirmedEnd>> = dataStore.data.map { it.unconfirmedEnds() }
+    override val unconfirmedEnds: Flow<List<UnconfirmedEnd>> = safeData.map { it.unconfirmedEnds() }
 
-    override val recentRoutes: Flow<List<String>> = dataStore.data.map { prefs ->
+    override val recentRoutes: Flow<List<String>> = safeData.map { prefs ->
         prefs[Keys.RECENT_ROUTES]?.split("|")?.filter { it.isNotEmpty() } ?: emptyList()
     }
 
@@ -236,7 +249,7 @@ class DataStoreTripStateStore(
     }
 
     override suspend fun sentCount(tripDbId: Long): Int {
-        val prefs = dataStore.data.first()
+        val prefs = safeData.first()
         return prefs[Keys.TRIP_SENT_COUNT]?.takeIf { prefs[Keys.TRIP_DB_ID] == tripDbId } ?: 0
     }
 

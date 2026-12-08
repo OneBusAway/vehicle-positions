@@ -27,6 +27,7 @@ internal val Context.vehiclePrefsDataStore: DataStore<Preferences> by appPrefere
 private const val MAX_RECENT_VEHICLES = 5
 
 private const val DELIMITER = "|"
+private const val TAG = "VehiclePrefsStore"
 
 class DataStoreVehiclePrefsStore(private val dataStore: DataStore<Preferences>) : VehiclePrefsStore {
     private object Keys {
@@ -34,11 +35,13 @@ class DataStoreVehiclePrefsStore(private val dataStore: DataStore<Preferences>) 
         val RECENT_VEHICLES = stringPreferencesKey("recent_vehicles")
     }
 
-    override val favorites: Flow<Set<String>> = dataStore.data.map { prefs ->
+    private val safeData: Flow<Preferences> = dataStore.data.retryWithEmptyOnIoFailure(TAG, "the vehicle preferences")
+
+    override val favorites: Flow<Set<String>> = safeData.map { prefs ->
         decode(prefs[Keys.FAVORITE_VEHICLES]).toSet()
     }
 
-    override val recents: Flow<List<String>> = dataStore.data.map { prefs ->
+    override val recents: Flow<List<String>> = safeData.map { prefs ->
         decode(prefs[Keys.RECENT_VEHICLES])
     }
 

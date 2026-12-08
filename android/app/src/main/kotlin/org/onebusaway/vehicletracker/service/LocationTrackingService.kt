@@ -27,7 +27,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -42,6 +41,7 @@ import org.onebusaway.vehicletracker.data.WaitingReports
 import org.onebusaway.vehicletracker.data.loadFor
 import org.onebusaway.vehicletracker.engine.AdherenceTracker
 import org.onebusaway.vehicletracker.ui.routes.routeColorArgb
+import java.io.IOException
 import javax.inject.Inject
 
 private const val TAG = "LocationTrackingService"
@@ -85,11 +85,27 @@ internal fun restartWithoutLocation(sdk: Int, startedAgainByAndroid: Boolean, lo
     sdk in Build.VERSION_CODES.R until Build.VERSION_CODES.UPSIDE_DOWN_CAKE && startedAgainByAndroid && !locationAllowed
 
 /**
+ * Reads the stored active trip once, or asks the driver to open the app on an I/O failure so an
+ * unreadable trip store never silently stops tracking as if no trip were running.
+ */
+internal suspend fun activeTripOrAskDriver(
+    tripStateStore: TripStateStore,
+    resumeNotifier: ResumeNotifier,
+): ActiveTrip? = try {
+    tripStateStore.readActiveTrip()
+} catch (e: IOException) {
+    AppLog.w(TAG, "Could not read the stored trip", e)
+    resumeNotifier.askToResume()
+    null
+}
+
+/**
  * Foreground service that owns the fused-location request and hands each fix to [TripReporter]
  * and [AdherenceTracker]. Framework-glue shell only: the send loop / status machine lives in
- * [TripReporter] (Task 6), the per-fix judgement in [AdherenceTracker] and the answer to a refused
- * foreground start in [startForegroundOrAskDriver] and to a restart without location in
- * [restartWithoutLocation], all covered by JVM tests; nothing else here is separately unit tested.
+ * [TripReporter] (Task 6), the per-fix judgement in [AdherenceTracker], the answer to a refused
+ * foreground start in [startForegroundOrAskDriver], to a restart without location in
+ * [restartWithoutLocation], and to an unreadable trip store in [activeTripOrAskDriver], all
+ * covered by JVM tests; nothing else here is separately unit tested.
  *
  * It asks for a fix every second while the tracking screen is open, so the map and the panel
  * move with the vehicle, and every [REPORT_INTERVAL_MS] otherwise.
@@ -193,7 +209,7 @@ class LocationTrackingService : Service() {
         notification.cancelResume()
 
         if (!initialized) {
-            val trip = runBlocking { tripStateStore.activeTrip.first() }
+            val trip = runBlocking { activeTripOrAskDriver(tripStateStore, ::askToResume) }
             if (trip == null) {
                 stopSelf()
                 return START_NOT_STICKY

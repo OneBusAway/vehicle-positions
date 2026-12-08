@@ -1,12 +1,20 @@
 package org.onebusaway.vehicletracker.data
 
 import android.content.Context
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.retryWhen
+import java.io.IOException
 import kotlin.properties.ReadOnlyProperty
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "AppPreferences"
 
@@ -23,3 +31,28 @@ internal fun startsOverWhenCorrupt(name: String) = ReplaceFileCorruptionHandler 
     AppLog.w(TAG, "Started $name over: it could not be read", e)
     emptyPreferences()
 }
+
+/** Initial and maximum backoffs when reading an unreadable preference file hits an I/O failure. */
+internal val PREFS_RETRY_INITIAL_DELAY = 1.seconds
+internal val PREFS_RETRY_MAX_DELAY = 16.seconds
+
+/**
+ * Reads from [DataStore.data], logging a non-corruption [IOException] once, emitting
+ * [emptyPreferences], and retrying with capped backoff so collectors recover once storage can be
+ * read again. [CorruptionException] (handled by [startsOverWhenCorrupt] when configured) and
+ * non-I/O failures still propagate.
+ */
+internal fun Flow<Preferences>.retryWithEmptyOnIoFailure(
+    tag: String,
+    what: String,
+    initialDelay: Duration = PREFS_RETRY_INITIAL_DELAY,
+    maxDelay: Duration = PREFS_RETRY_MAX_DELAY,
+): Flow<Preferences> =
+    retryWhen { e, attempt ->
+        if (e !is IOException || e is CorruptionException) return@retryWhen false
+        if (attempt == 0L) AppLog.w(tag, "Could not read $what", e)
+        emit(emptyPreferences())
+        val multiplier = 1 shl attempt.coerceAtMost(4L).toInt()
+        delay(minOf(initialDelay * multiplier, maxDelay))
+        true
+    }.distinctUntilChanged()

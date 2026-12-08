@@ -1,19 +1,27 @@
 package org.onebusaway.vehicletracker.data
 
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /**
  * Exercises [DataStoreVehiclePrefsStore] against a real file-backed DataStore. That is why the
@@ -101,5 +109,36 @@ class VehiclePrefsStoreTest {
         val second = newStore(file)
         assertEquals(setOf("bus-1"), second.favorites.first())
         assertEquals(listOf("van-2"), second.recents.first())
+    }
+
+    @Test fun `an IO failure when reading vehicle preferences falls back to empty instead of throwing`() = runTest {
+        val store = DataStoreVehiclePrefsStore(FailingDataStore(IOException("disk error")))
+
+        assertEquals(emptySet<String>(), store.favorites.first())
+        assertEquals(emptyList<String>(), store.recents.first())
+    }
+
+    @Test fun `non-IO and corruption failures are not swallowed when reading vehicle preferences`() = runTest {
+        val broken = DataStoreVehiclePrefsStore(FailingDataStore(IllegalStateException("bug")))
+        assertTrue(runCatching { broken.favorites.first() }.exceptionOrNull() is IllegalStateException)
+
+        val corrupt = DataStoreVehiclePrefsStore(FailingDataStore(CorruptionException("bad pb")))
+        assertTrue(runCatching { corrupt.favorites.first() }.exceptionOrNull() is CorruptionException)
+    }
+
+    @Test fun `after a read failure vehicle preferences recover once storage can be read`() = runTest {
+        val store = DataStoreVehiclePrefsStore(FlakyDataStore(failures = 1))
+        store.toggleFavorite("bus-1")
+        val seen = mutableListOf<Set<String>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.favorites.toList(seen) }
+
+        assertEquals(listOf(emptySet<String>()), seen)
+        advanceTimeBy(PREFS_RETRY_INITIAL_DELAY)
+        runCurrent()
+        assertEquals(listOf(emptySet(), setOf("bus-1")), seen)
+
+        store.toggleFavorite("van-2")
+        runCurrent()
+        assertEquals(listOf(emptySet(), setOf("bus-1"), setOf("bus-1", "van-2")), seen)
     }
 }
