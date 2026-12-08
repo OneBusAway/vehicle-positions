@@ -4,7 +4,6 @@
 package tracking
 
 import (
-	"slices"
 	"sync"
 	"time"
 
@@ -71,7 +70,8 @@ type VehicleState struct {
 	// PredictedArrivals is when the vehicle is expected at each stop of its
 	// trip from StopID on, in stop order, worked out as the report was
 	// accepted (internal/arrivals). nil unless arrival predictions are on
-	// and ScheduleDeviation is known.
+	// and ScheduleDeviation is known. As ActiveVehicles hands them out, none
+	// ahead of the vehicle is before the present (arrivalsAfterQuiet).
 	PredictedArrivals []PredictedArrival
 }
 
@@ -321,7 +321,8 @@ func (t *Tracker) Remove(vehicleID string) {
 func (t *Tracker) ActiveVehicles() []*VehicleState {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	cutoff := t.now().Add(-t.maxAge)
+	now := t.now()
+	cutoff := now.Add(-t.maxAge)
 	var active []*VehicleState
 	for _, v := range t.vehicles {
 		if v.UpdatedAt.After(cutoff) {
@@ -332,7 +333,7 @@ func (t *Tracker) ActiveVehicles() []*VehicleState {
 			copy.ScheduleDeviation = copyOf(v.ScheduleDeviation)
 			copy.ScheduledArrival = copyOf(v.ScheduledArrival)
 			copy.AlongShape = copyOf(v.AlongShape)
-			copy.PredictedArrivals = slices.Clone(v.PredictedArrivals)
+			copy.PredictedArrivals = arrivalsAfterQuiet(v.PredictedArrivals, time.Unix(v.Timestamp, 0), now.Sub(v.UpdatedAt))
 			active = append(active, &copy)
 		}
 	}
