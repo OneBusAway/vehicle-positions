@@ -309,7 +309,7 @@ func TestSegmentTimes(t *testing.T) {
 	ctx := context.Background()
 	fx.ended("T1", fx.dayAgo.Add(-2*time.Hour), fx.dayAgo.Add(-time.Hour))
 
-	none, err := fx.store.SegmentTimes(ctx)
+	none, err := fx.store.SegmentTimes(ctx, time.Time{})
 	require.NoError(t, err)
 	assert.NotNil(t, none)
 	assert.Empty(t, none)
@@ -325,11 +325,33 @@ func TestSegmentTimes(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	got, err := fx.store.SegmentTimes(ctx)
+	got, err := fx.store.SegmentTimes(ctx, time.Time{})
 
 	require.NoError(t, err)
+	require.Len(t, got, 2)
+	changed := got[0].UpdatedAt
+	assert.WithinDuration(t, time.Now(), changed, time.Minute, "stamped by the database as it learned")
 	assert.ElementsMatch(t, []arrivals.SegmentTime{
-		{FromStopID: "ST1", ToStopID: "ST2", DayType: arrivals.Weekday, Hour: 8, Runs: 2, Took: 88500 * time.Millisecond, Scheduled: 300 * time.Second},
-		{FromStopID: "ST2", ToStopID: "ST3", DayType: arrivals.Saturday, Hour: 17, Runs: 1, Took: 250 * time.Second, Scheduled: 300 * time.Second},
-	}, got)
+		{FromStopID: "ST1", ToStopID: "ST2", DayType: arrivals.Weekday, Hour: 8, Runs: 2, Took: 88500 * time.Millisecond, Scheduled: 300 * time.Second, UpdatedAt: changed},
+		{FromStopID: "ST2", ToStopID: "ST3", DayType: arrivals.Saturday, Hour: 17, Runs: 1, Took: 250 * time.Second, Scheduled: 300 * time.Second, UpdatedAt: changed},
+	}, got, "one transaction stamps its rows alike")
+
+	// Only what changed after a time is read: here the row a later trip
+	// adds to.
+	fx.ended("T4", fx.dayAgo.Add(-time.Hour), fx.dayAgo.Add(-30*time.Minute))
+	_, err = fx.store.LearnEndedTrips(ctx, fx.now, 1, func(arrivals.EndedTrip, []model.LocationPoint) []arrivals.Stretch {
+		return []arrivals.Stretch{drive("ST1", "ST2", 8, 91*time.Second, 300*time.Second)}
+	})
+	require.NoError(t, err)
+
+	later, err := fx.store.SegmentTimes(ctx, changed)
+
+	require.NoError(t, err)
+	require.Len(t, later, 1)
+	assert.Equal(t, "ST1", later[0].FromStopID)
+	assert.Equal(t, 3, later[0].Runs)
+	assert.True(t, later[0].UpdatedAt.After(changed))
+	nothing, err := fx.store.SegmentTimes(ctx, later[0].UpdatedAt)
+	require.NoError(t, err)
+	assert.Empty(t, nothing, "only after the time, not at it")
 }

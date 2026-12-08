@@ -2408,31 +2408,25 @@ func (q *Queries) ListRidesOfAnyStatus(ctx context.Context, arg ListRidesOfAnySt
 	return items, nil
 }
 
-const listSegmentTimes = `-- name: ListSegmentTimes :many
-SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s
+const listSegmentTimesSince = `-- name: ListSegmentTimesSince :many
+SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s, updated_at
 FROM segment_times
+WHERE updated_at > $1
 `
 
-type ListSegmentTimesRow struct {
-	FromStopID string
-	ToStopID   string
-	DayType    int16
-	Hour       int16
-	Runs       int32
-	MeanS      float64
-	ScheduledS float64
-}
-
-// Every kept time: the server holds them all in memory to predict from.
-func (q *Queries) ListSegmentTimes(ctx context.Context) ([]ListSegmentTimesRow, error) {
-	rows, err := q.db.Query(ctx, listSegmentTimes)
+// The kept times that changed after since, and when each did: every one for a
+// since before any. The server holds them all in memory to predict from,
+// reads them all at start and after each pass what changed;
+// idx_segment_times_updated_at answers that.
+func (q *Queries) ListSegmentTimesSince(ctx context.Context, since pgtype.Timestamptz) ([]SegmentTime, error) {
+	rows, err := q.db.Query(ctx, listSegmentTimesSince, since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSegmentTimesRow
+	var items []SegmentTime
 	for rows.Next() {
-		var i ListSegmentTimesRow
+		var i SegmentTime
 		if err := rows.Scan(
 			&i.FromStopID,
 			&i.ToStopID,
@@ -2441,6 +2435,7 @@ func (q *Queries) ListSegmentTimes(ctx context.Context) ([]ListSegmentTimesRow, 
 			&i.Runs,
 			&i.MeanS,
 			&i.ScheduledS,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -25,6 +25,9 @@ type SegmentTime struct {
 	Runs       int
 	Took       time.Duration
 	Scheduled  time.Duration
+	// UpdatedAt is when the row last changed, on the database's clock: when
+	// the transaction that changed it began.
+	UpdatedAt time.Time
 }
 
 type stopPair struct{ from, to string }

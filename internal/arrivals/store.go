@@ -47,6 +47,8 @@ type Store interface {
 	// before endedBefore.
 	LearnEndedTrips(ctx context.Context, endedBefore time.Time, limit int,
 		stretches func(trip EndedTrip, trail []model.LocationPoint) []Stretch) (int, error)
-	// SegmentTimes is every kept time, in no order.
-	SegmentTimes(ctx context.Context) ([]SegmentTime, error)
+	// SegmentTimes is every kept time that changed after since, in no order:
+	// all of them for the zero time. A kept time is never removed, so what
+	// changed is all there is to read again.
+	SegmentTimes(ctx context.Context, since time.Time) ([]SegmentTime, error)
 }

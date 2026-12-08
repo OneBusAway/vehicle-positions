@@ -30,7 +30,7 @@ func (s *askedStore) LearnEndedTrips(context.Context, time.Time, int,
 	return 0, nil
 }
 
-func (s *askedStore) SegmentTimes(context.Context) ([]arrivals.SegmentTime, error) {
+func (s *askedStore) SegmentTimes(context.Context, time.Time) ([]arrivals.SegmentTime, error) {
 	s.asked.Add(1)
 	return nil, nil
 }
@@ -99,7 +99,7 @@ func TestStartArrivalLearning_LearnsTheFixtureDay(t *testing.T) {
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	day := reportingtest.ReportDayStart.AddDate(0, 0, 7)
 	leaving, now := reporting.LeftStopAt(t1, 0), day.Add(reportingtest.HMS(8, 0, 0))
-	rows, err := st.SegmentTimes(context.Background())
+	rows, err := st.SegmentTimes(context.Background(), time.Time{})
 	require.NoError(t, err)
 	want := arrivals.Predict(arrivals.NewTable(rows), t1, day, ix.Timezone(), leaving, now, 0)
 	require.Len(t, want, 3)

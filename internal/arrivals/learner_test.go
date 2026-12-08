@@ -58,7 +58,7 @@ func (s *learnStore) LearnEndedTrips(ctx context.Context, endedBefore time.Time,
 	return taken, nil
 }
 
-func (s *learnStore) SegmentTimes(context.Context) ([]arrivals.SegmentTime, error) {
+func (s *learnStore) SegmentTimes(context.Context, time.Time) ([]arrivals.SegmentTime, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads++
@@ -247,7 +247,7 @@ type blockingStore struct {
 	rows    []arrivals.SegmentTime
 }
 
-func (s *blockingStore) SegmentTimes(context.Context) ([]arrivals.SegmentTime, error) {
+func (s *blockingStore) SegmentTimes(context.Context, time.Time) ([]arrivals.SegmentTime, error) {
 	return s.rows, nil
 }
 

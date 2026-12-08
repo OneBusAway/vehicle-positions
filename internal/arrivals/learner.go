@@ -106,7 +106,7 @@ func (l *Learner) run() {
 // reload reads the kept times to predict from. When they cannot be read,
 // predictions go on from the ones read last.
 func (l *Learner) reload() {
-	rows, err := l.store.SegmentTimes(l.ctx)
+	rows, err := l.store.SegmentTimes(l.ctx, time.Time{})
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			slog.Warn("arrivals: read the kept times", "error", err)
