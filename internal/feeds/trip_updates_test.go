@@ -1,11 +1,14 @@
 package feeds
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
+	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
@@ -75,6 +78,92 @@ func TestBuildTripUpdates_Excluded(t *testing.T) {
 			feed := buildTripUpdates([]*tracking.VehicleState{measuredVehicle("kept"), excluded})
 			require.Len(t, feed.GetEntity(), 1)
 			assert.Equal(t, "kept", feed.GetEntity()[0].GetId())
+		})
+	}
+}
+
+// TestTripUpdates_PredictedArrivals: a vehicle with predicted arrivals has a
+// stop_time_update for each, in order, with its own delay and time. The
+// trip's delay is still the one measured.
+func TestTripUpdates_PredictedArrivals(t *testing.T) {
+	v := measuredVehicle("bus-1")
+	st2, st3 := *v.ScheduledArrival, v.ScheduledArrival.Add(5*time.Minute)
+	v.PredictedArrivals = []tracking.PredictedArrival{
+		{StopID: "ST2", StopSequence: 2, Time: st2.Add(2 * time.Minute), Delay: 2 * time.Minute},
+		// The timetable's time for a stop between timepoints may be a
+		// fraction of a second; the delay is rounded as the trip's is.
+		{StopID: "ST3", StopSequence: 3, Time: st3.Add(155 * time.Second), Delay: 154*time.Second + 600*time.Millisecond},
+	}
+
+	feed := buildTripUpdates([]*tracking.VehicleState{v})
+
+	require.Len(t, feed.GetEntity(), 1)
+	tu := feed.GetEntity()[0].GetTripUpdate()
+	assert.Equal(t, int32(120), tu.GetDelay())
+	scheduled := gtfsrt.TripUpdate_StopTimeUpdate_SCHEDULED.Enum()
+	want := []*gtfsrt.TripUpdate_StopTimeUpdate{
+		{StopSequence: proto.Uint32(2), StopId: proto.String("ST2"), ScheduleRelationship: scheduled,
+			Arrival: &gtfsrt.TripUpdate_StopTimeEvent{Delay: proto.Int32(120), Time: proto.Int64(st2.Unix() + 120)}},
+		{StopSequence: proto.Uint32(3), StopId: proto.String("ST3"), ScheduleRelationship: scheduled,
+			Arrival: &gtfsrt.TripUpdate_StopTimeEvent{Delay: proto.Int32(155), Time: proto.Int64(st3.Unix() + 155)}},
+	}
+	require.Len(t, tu.GetStopTimeUpdate(), len(want))
+	for i := range want {
+		assert.True(t, proto.Equal(want[i], tu.GetStopTimeUpdate()[i]), "update %d: %v", i, tu.GetStopTimeUpdate()[i])
+	}
+}
+
+// TestTripUpdates_WithoutPredictionsOneUpdate: with no predicted arrivals,
+// nil or none, a vehicle has the single update it had before there were any:
+// the stop the positions feed names, at its scheduled arrival plus the delay.
+func TestTripUpdates_WithoutPredictionsOneUpdate(t *testing.T) {
+	for _, arrivals := range [][]tracking.PredictedArrival{nil, {}} {
+		v := measuredVehicle("bus-1")
+		v.PredictedArrivals = arrivals
+
+		feed := buildTripUpdates([]*tracking.VehicleState{v})
+
+		require.Len(t, feed.GetEntity(), 1)
+		want := &gtfsrt.TripUpdate_StopTimeUpdate{
+			StopSequence: proto.Uint32(2), StopId: proto.String("ST2"),
+			ScheduleRelationship: gtfsrt.TripUpdate_StopTimeUpdate_SCHEDULED.Enum(),
+			Arrival:              &gtfsrt.TripUpdate_StopTimeEvent{Delay: proto.Int32(120), Time: proto.Int64(v.ScheduledArrival.Unix() + 120)},
+		}
+		updates := feed.GetEntity()[0].GetTripUpdate().GetStopTimeUpdate()
+		require.Len(t, updates, 1)
+		assert.True(t, proto.Equal(want, updates[0]), "%v", updates[0])
+	}
+}
+
+// benchFleet is the load test's 200 vehicles (docs/load-test.md), each with
+// arrivals predicted at stops stops ahead, or none.
+func benchFleet(stops int) []*tracking.VehicleState {
+	fleet := make([]*tracking.VehicleState, 0, 200)
+	for i := range 200 {
+		v := measuredVehicle(fmt.Sprintf("bus-%d", i))
+		for s := range stops {
+			at := v.ScheduledArrival.Add(time.Duration(s)*2*time.Minute + 90*time.Second)
+			v.PredictedArrivals = append(v.PredictedArrivals, tracking.PredictedArrival{StopID: fmt.Sprintf("S%d", s), StopSequence: s + 2, Time: at, Delay: 90 * time.Second})
+		}
+		fleet = append(fleet, v)
+	}
+	return fleet
+}
+
+// The trip updates feed for 200 vehicles, as built for each fetch: with one
+// update each, as with predictions off, and with 30 stops ahead of each.
+func BenchmarkBuildTripUpdates(b *testing.B) {
+	for _, stops := range []int{0, 30} {
+		fleet := benchFleet(stops)
+		b.Run(fmt.Sprintf("stops ahead %d", stops), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				body, err := proto.Marshal(buildTripUpdates(fleet))
+				if err != nil {
+					b.Fatal(err)
+				}
+				b.SetBytes(int64(len(body)))
+			}
 		})
 	}
 }
