@@ -102,7 +102,7 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 		}
 		report.Runs++
 		if !day.Before(scoreFrom) && !run.Trip.InFrequencies() {
-			week := int(day.Sub(first) / (7 * 24 * time.Hour))
+			week := daysBetween(first, day, tz) / 7
 			for len(report.ByWeek) <= week {
 				report.ByWeek = append(report.ByWeek, Scores{})
 			}
@@ -113,6 +113,19 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 		taught = append(taught, stretches...)
 	}
 	return report
+}
+
+// daysBetween is how many days the service day that began at b comes after
+// the one that began at a, on tz's calendar. A service day begins twelve hours
+// before its noon (rider.ServiceDayStart), and its date is that noon's.
+// Counting dates and not hours keeps a day a clock change made 23 or 25 hours
+// long from moving the days after it into another week.
+func daysBetween(a, b time.Time, tz *time.Location) int {
+	date := func(dayStart time.Time) time.Time {
+		noon := dayStart.Add(12 * time.Hour).In(tz)
+		return time.Date(noon.Year(), noon.Month(), noon.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	return int(date(b).Sub(date(a)) / (24 * time.Hour))
 }
 
 // score adds what table predicts from each stop run reached, for every stop
