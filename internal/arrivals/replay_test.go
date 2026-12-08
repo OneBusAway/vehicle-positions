@@ -231,6 +231,13 @@ func TestReplay_RunsBeforeScoreFromOnlyTeach(t *testing.T) {
 // the service day of the 15th began 14 days less an hour after that of the
 // 1st, and the one of 8 November 14 days and an hour after 25 October. Each is
 // still the first day of its week.
+//
+// Only the March dates fail on weeks counted in hours, (day - first) / 168 h:
+// there the 8th began 167 hours after the 1st, in the week before. No dates
+// across a clock going back can fail that way. A day n days after the first
+// begins 24n hours after it, plus the hour the clock went back, which puts it
+// later in its own week but never in the next. The November dates show that
+// counting dates gets that change right too.
 func TestReplay_WeeksAreCountedInDaysAcrossAClockChange(t *testing.T) {
 	_, ob := outAndBack(t)
 	ny, err := time.LoadLocation("America/New_York")
