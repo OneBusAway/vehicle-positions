@@ -17,7 +17,9 @@ import (
 )
 
 // What the print tests ask the page: the stops whose sheets are drawn, a
-// box's size in millimetres, and any sheet whose words do not fit it.
+// box's size in millimetres, and any sheet whose words do not fit it. The
+// page's print is held to note the font's state when it was called, and any
+// layout shift not just after the admin's own input is kept.
 const noticePrintProbe = `
 	window.np = {
 		shown: () => Array.from(document.querySelectorAll(".ss")).filter((e) => e.getClientRects().length > 0),
@@ -26,7 +28,17 @@ const noticePrintProbe = `
 		overflow: () => np.shown().flatMap((e) => [e, e.querySelector(".ss-text")])
 			.filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)
 			.map((e) => e.closest(".ss").dataset.stop + " " + e.className),
-	};`
+		printed: [],
+		shifts: [],
+		// holdFont makes the page wait for its font until np.fontIn() is called.
+		holdFont: () => { let done; const held = new Promise((r) => { done = r; }); Object.defineProperty(document.fonts, "ready", { configurable: true, get: () => held }); np.fontIn = done; },
+		moving: (stop) => document.querySelector('.ss[data-stop="' + stop + '"]').getAnimations().map((a) => a.transitionProperty).sort(),
+	};
+	window.print = () => np.printed.push(true);
+	addEventListener("DOMContentLoaded", () => requestAnimationFrame(() => { np.openedMoving = document.querySelectorAll(".ss:not([hidden])").length > 0 &&
+		Array.from(document.querySelectorAll(".ss")).some((e) => e.getAnimations().length > 0); }));
+	new PerformanceObserver((list) => list.getEntries().forEach((e) => { if (!e.hadRecentInput) np.shifts.push(e.value); }))
+		.observe({ type: "layout-shift", buffered: true });`
 
 // The paper sizes a sheet must fit, in inches as Chrome asks for them and in
 // whole millimetres.
@@ -168,4 +180,226 @@ func TestNoticePrint_InABrowser_EachEffectInOneLine(t *testing.T) {
 			return e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight); })()`, &lines)
 		assert.InDelta(t, 1, lines, 0.1, "%s: %q", c.Value, word)
 	}
+}
+
+// clickOn clicks the middle of what selector finds with the mouse, as a person
+// would, so the page sees real input.
+func clickOn(b *admintest.Browser, selector string) {
+	b.T.Helper()
+	var at struct{ X, Y float64 }
+	b.Eval(`(() => { const e = document.querySelector(`+admintest.JSString(selector)+`); e.scrollIntoView({ block: "center", behavior: "instant" });
+		const r = e.getBoundingClientRect(); return { X: r.x + r.width / 2, Y: r.y + r.height / 2 }; })()`, &at)
+	b.Call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": at.X, "y": at.Y}, nil)
+	for _, kind := range []string{"mousePressed", "mouseReleased"} {
+		b.Call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "left", "clickCount": 1}, nil)
+	}
+}
+
+// pickerState is what the page says is chosen: the sheets to print, the
+// Print button, whether the paper says how to choose, the address, and the
+// stops ticked.
+type pickerState struct {
+	Sheets   []string
+	Print    string
+	Disabled bool
+	Hint     bool
+	Search   string
+	Ticked   []string
+}
+
+func readPicker(b *admintest.Browser) pickerState {
+	b.T.Helper()
+	var st pickerState
+	b.Eval(`({
+		Sheets: Array.from(document.querySelectorAll(".ss:not([hidden])"), (e) => e.dataset.stop),
+		Print: document.querySelector("[data-print]").textContent.trim(),
+		Disabled: document.querySelector("[data-print]").disabled,
+		Hint: !document.querySelector(".np-none").hidden,
+		Search: location.search,
+		Ticked: Array.from(document.querySelectorAll('input[name="stop"]:checked'), (e) => e.value),
+	})`, &st)
+	return st
+}
+
+// TestNoticePrint_InABrowser_ATickShowsItsSheetAtOnce: ticking a stop shows its
+// sheet without a trip to the server, Choose all and None do a whole way of a
+// route, the Print button counts what it will print, and the address keeps
+// the choice, so a reload shows the same sheets.
+func TestNoticePrint_InABrowser_ATickShowsItsSheetAtOnce(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	n := aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R2"})
+	openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "")
+	assert.Equal(t, pickerState{Sheets: []string{"ST2"}, Print: "Print 1 sheet", Ticked: []string{"ST2"}}, readPicker(b), "as the page opens")
+
+	clickOn(b, `input[value="LP2"]`)
+	var drawn bool
+	b.Eval(`document.querySelector('.ss[data-stop="LP2"]').getClientRects().length > 0`, &drawn)
+	assert.True(t, drawn, "the sheet is there as soon as the box is ticked")
+	assert.Equal(t, pickerState{Sheets: []string{"ST2", "LP2"}, Print: "Print 2 sheets", Search: "?pick=1&stop=ST2&stop=LP2", Ticked: []string{"ST2", "LP2"}}, readPicker(b))
+
+	clickOn(b, `[data-choose="all"]`)
+	assert.Equal(t, []string{"ST2", "LP1", "LP2", "LP3"}, readPicker(b).Sheets, "Choose all ticks the way's every stop")
+	clickOn(b, `[data-choose="none"]`)
+	assert.Equal(t, []string{"ST2"}, readPicker(b).Sheets, "None unticks the way's stops and no other")
+
+	clickOn(b, `label:has(input[value="ST2"])`)
+	assert.Equal(t, pickerState{Sheets: []string{}, Print: "Print sheets", Disabled: true, Hint: true, Search: "?pick=1", Ticked: []string{}}, readPicker(b), "nothing chosen")
+
+	clickOn(b, `label:has(input[value="LP3"])`)
+	b.Call("Page.reload", nil, nil)
+	b.Until("the page is back", `document.readyState === "complete" && window.np && location.search === "?pick=1&stop=LP3"`)
+	assert.Equal(t, pickerState{Sheets: []string{"LP3"}, Print: "Print 1 sheet", Search: "?pick=1&stop=LP3", Ticked: []string{"LP3"}}, readPicker(b), "after a reload")
+}
+
+// TestNoticePrint_InABrowser_PrintWaitsForTheFont: the sheets print only once
+// their font is in, or the first copies would come out in a fallback that
+// fits differently.
+func TestNoticePrint_InABrowser_PrintWaitsForTheFont(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	n := aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"})
+	openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "")
+	b.Eval(`np.holdFont()`, nil)
+	clickOn(b, "[data-print]")
+	var printed int
+	b.Eval(`new Promise((done) => setTimeout(() => done(np.printed.length), 300))`, &printed)
+	assert.Zero(t, printed, "not while the font is still coming")
+	b.Eval(`np.fontIn()`, nil)
+	b.Until("the page prints once the font is in", `np.printed.length === 1`)
+}
+
+// TestNoticePrint_InABrowser_NothingMovesUnasked: the page settles where it is
+// first drawn, and a tick moves only what comes after the sheet it shows or
+// hides, which the admin's own input moves. A sheet comes in and goes with
+// the site's motion, and those the page opens with are simply there.
+func TestNoticePrint_InABrowser_NothingMovesUnasked(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	n := aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R2"})
+	openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "")
+	moving := func(stop string) []string {
+		var props []string
+		b.Eval(`np.moving(`+admintest.JSString(stop)+`)`, &props)
+		return props
+	}
+	var openedMoving bool
+	b.Eval(`np.openedMoving`, &openedMoving)
+	assert.False(t, openedMoving, "the sheets the page opens with are simply there")
+
+	clickOn(b, `input[value="LP1"]`)
+	assert.Equal(t, []string{"opacity", "transform"}, moving("LP1"), "a sheet fades and rises in")
+	clickOn(b, `input[value="ST2"]`)
+	assert.Subset(t, moving("ST2"), []string{"opacity", "transform"}, "and fades out")
+	b.Eval(`new Promise((done) => setTimeout(done, 800))`, nil)
+	var shifts []float64
+	b.Eval(`np.shifts`, &shifts)
+	assert.Empty(t, shifts)
+
+	b.Call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": "reduce"}}}, nil)
+	clickOn(b, `input[value="LP2"]`)
+	assert.Empty(t, moving("LP2"), "with reduced motion a sheet is just there")
+}
+
+// TestNoticePrint_InABrowser_TheSheetsFitTheScreen: at any width from a desktop
+// down to a phone 320 px wide, a sheet is drawn as large as fits its column,
+// with nothing to scroll sideways; on a narrow screen the stops come first.
+func TestNoticePrint_InABrowser_TheSheetsFitTheScreen(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	n := aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R2"})
+	n.URL = "https://metro.example.org/alerts/4"
+	for _, width := range []int{1440, 1280, 1100, 900, 700, 600, 480, 390, 360, 320} {
+		b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 900, "deviceScaleFactor": 2, "mobile": width < 768}, nil)
+		openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "")
+		var got struct {
+			Sideways   bool
+			StopsAbove bool
+			Fill       float64
+		}
+		b.Eval(`(() => { const side = document.querySelector(".np-side").getBoundingClientRect(), sheet = np.shown()[0].getBoundingClientRect(),
+			column = document.querySelector(".np-paper").getBoundingClientRect();
+			return { Sideways: document.documentElement.scrollWidth > innerWidth || sheet.left < column.left - 0.5 || sheet.right > column.right + 0.5,
+				StopsAbove: side.bottom <= sheet.top, Fill: Math.min(sheet.width / column.width, 1) }; })()`, &got)
+		assert.False(t, got.Sideways, "%d px wide: the sheet is wider than its column", width)
+		assert.Equal(t, width <= 980, got.StopsAbove, "%d px wide", width)
+		assert.GreaterOrEqual(t, got.Fill, 0.8, "%d px wide: a sheet this small could be larger", width)
+	}
+}
+
+// TestNoticePrint_InABrowser_PaperStaysWhiteInTheDark: in dark mode the page
+// is dark and the sheets are still the white paper they print on.
+func TestNoticePrint_InABrowser_PaperStaysWhiteInTheDark(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	b.Call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": "dark"}}}, nil)
+	n := aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"})
+	openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "")
+	var colours []string
+	b.Eval(`[getComputedStyle(document.body).backgroundColor, getComputedStyle(np.shown()[0]).backgroundColor,
+		getComputedStyle(np.shown()[0].querySelector(".ss-head")).color]`, &colours)
+	require.Len(t, colours, 3)
+	assert.Less(t, luminance(t, colours[0]), 0.1, "the page is dark")
+	assert.Equal(t, "rgb(255, 255, 255)", colours[1], "the paper is white")
+	assert.Less(t, luminance(t, colours[2]), 0.1, "its words are dark")
+}
+
+// luminance is a CSS rgb() colour's relative luminance, 0 for black to 1 for
+// white.
+func luminance(t *testing.T, colour string) float64 {
+	t.Helper()
+	var r, g, bl float64
+	_, err := fmt.Sscanf(colour, "rgb(%g, %g, %g)", &r, &g, &bl)
+	require.NoError(t, err, colour)
+	lin := func(c float64) float64 {
+		c /= 255
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(bl)
+}
+
+// TestNoticePrint_InABrowser_SaysWhenASheetIsTooFull: words that run past a
+// sheet are cut off on paper, so its preview says so over the sheet, moving
+// nothing, once the font they are measured in is there; paper does not say
+// it.
+func TestNoticePrint_InABrowser_SaysWhenASheetIsTooFull(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	n := aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R2"})
+	n.Description = prose(notices.MaxDescriptionLength)
+	openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "")
+	var notes int
+	b.Eval(`document.querySelectorAll(".ss-full").length`, &notes)
+	assert.Zero(t, notes, "the longest description in letters fits")
+
+	// Wide letters with a break after every few: far more lines than the
+	// letters count for.
+	n.Description = strings.Repeat("車両の運行\n", notices.MaxDescriptionLength/6)
+	openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "")
+	b.Until("the shown sheet says it is too full", `document.querySelector('.ss[data-stop="ST2"] .ss-full')`)
+	var inside bool
+	b.Eval(`(() => { const s = document.querySelector('.ss[data-stop="ST2"]').getBoundingClientRect(), f = document.querySelector('.ss[data-stop="ST2"] .ss-full').getBoundingClientRect();
+		return f.top >= s.top && f.bottom <= s.bottom && f.left >= s.left && f.right <= s.right; })()`, &inside)
+	assert.True(t, inside, "the note is over the sheet it is about")
+	var shifts []float64
+	b.Eval(`np.shifts`, &shifts)
+	assert.Empty(t, shifts, "the note moves nothing")
+
+	b.Eval(`np.holdFont()`, nil)
+	clickOn(b, `input[value="LP1"]`)
+	b.Eval(`new Promise((done) => setTimeout(() => done(document.querySelectorAll('.ss[data-stop="LP1"] .ss-full').length), 300))`, &notes)
+	assert.Zero(t, notes, "a sheet is not measured before its font is in")
+	var footBefore, footAfter float64
+	b.Eval(`document.querySelector('.ss[data-stop="LP1"] .ss-foot').getBoundingClientRect().top`, &footBefore)
+	b.Eval(`np.fontIn()`, nil)
+	b.Until("a sheet ticked later says it too", `document.querySelector('.ss[data-stop="LP1"] .ss-full')`)
+	b.Eval(`document.querySelector('.ss[data-stop="LP1"] .ss-foot').getBoundingClientRect().top`, &footAfter)
+	assert.InDelta(t, footBefore, footAfter, 0.5, "the note lies over the sheet: its foot stays where it was")
+
+	clickOn(b, `input[value="LP1"]`)
+	clickOn(b, `input[value="LP1"]`)
+	b.Eval(`new Promise((done) => setTimeout(() => done(document.querySelectorAll('.ss[data-stop="LP1"] .ss-full').length), 300))`, &notes)
+	assert.Equal(t, 1, notes, "shown again, a sheet still says it once")
+
+	b.Call("Emulation.setEmulatedMedia", map[string]any{"media": "print"}, nil)
+	var onPaper bool
+	b.Eval(`Array.from(document.querySelectorAll(".ss-full")).some((e) => e.getClientRects().length > 0)`, &onPaper)
+	assert.False(t, onPaper, "paper does not say it")
 }

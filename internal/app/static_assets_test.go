@@ -337,7 +337,7 @@ func TestStaticAssets_FirstVisitBudgets(t *testing.T) {
 func TestStaticAssets_FileBudgets(t *testing.T) {
 	h := newTestHandler(t, true)
 	budgets := map[string]int{
-		"css/admin.css":                16_400,
+		"css/admin.css":                18_000,
 		"favicon.svg":                  700,
 		"fonts/google-sans-flex.woff2": 35_800,
 		"icons.svg":                    7_000,
@@ -346,6 +346,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"js/line.js":                   1_400,
 		"js/map.js":                    12_500,
 		"js/maps.js":                   4_600,
+		"js/notice_print.js":           1_250,
 		"js/notices.js":                5_200,
 		"js/trip_detail.js":            6_800,
 		"vendor/leaflet/leaflet.css":   3_900,

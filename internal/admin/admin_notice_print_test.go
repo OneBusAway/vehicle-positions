@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -287,6 +288,31 @@ func TestNoticePrintPage(t *testing.T) {
 	assert.Contains(t, picked, `<input type="checkbox" name="stop" value="ST2">`)
 }
 
+// TestNoticePrintPage_PrintCountsTheSheets: the Print button says how many
+// sheets it prints, and with none chosen it cannot be pressed. A way along a
+// route of more than one stop can be chosen whole.
+func TestNoticePrintPage_PrintCountsTheSheets(t *testing.T) {
+	mux := noticePrintSite(t, &fakeNoticeStore{},
+		aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R2"}))
+	printButton := regexp.MustCompile(`<button class="btn btn-primary" type="button" data-print( disabled)?>.*?<span>([^<]*)</span></button>`)
+	for _, c := range []struct {
+		query, label string
+		disabled     bool
+	}{
+		{"", "Print 1 sheet", false},
+		{"?pick=1&stop=LP1&stop=LP2", "Print 2 sheets", false},
+		{"?pick=1", "Print sheets", true},
+	} {
+		body := getAdminPage(t, mux, "/admin/notices/4/print"+c.query)
+		m := printButton.FindStringSubmatch(body)
+		require.NotNil(t, m, c.query)
+		assert.Equal(t, c.label, m[2], c.query)
+		assert.Equal(t, c.disabled, m[1] != "", c.query)
+		assert.Contains(t, body, assetURL(t, "js/notice_print.js"), c.query)
+		assert.Equal(t, 1, strings.Count(body, `data-choose="all"`), "the loop's way; one named stop needs no Choose all")
+	}
+}
+
 func TestNoticePrintPage_AnEndedNotice(t *testing.T) {
 	past := time.Now().Add(-time.Hour)
 	mux := noticePrintSite(t, &fakeNoticeStore{ended: []notices.Notice{
@@ -295,6 +321,8 @@ func TestNoticePrintPage_AnEndedNotice(t *testing.T) {
 	body := getAdminPage(t, mux, "/admin/notices/5/print")
 	assert.Contains(t, body, "This notice has ended, so there is nothing to post.")
 	assert.NotContains(t, body, `name="stop"`)
+	assert.NotContains(t, body, "data-print", "nothing to print")
+	assert.NotContains(t, body, "notice_print.js")
 }
 
 func TestNoticePrintPage_WithNoScheduleLoaded(t *testing.T) {
