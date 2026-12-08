@@ -44,9 +44,11 @@ func ParseRiderStopURL(raw string) (RiderStopURL, error) {
 // For is the address of the page of the stop stopID, with the ID escaped for
 // the part of the address it goes in, or "" when no address reaches it: a
 // browser takes a part of the path that is only "." or "..", escaped as %2E
-// or not, as a step along the path.
+// or not, as a step along the path. The fragment, after #, is never such a
+// step, so dots there are only the ID.
 func (r RiderStopURL) For(stopID string) string {
-	path, query, hasQuery := strings.Cut(string(r), "?")
+	rest, fragment, hasFragment := strings.Cut(string(r), "#")
+	path, query, hasQuery := strings.Cut(rest, "?")
 	parts := strings.Split(path, "/")
 	for i, part := range parts {
 		if !strings.Contains(part, riderStopPlaceholder) {
@@ -57,9 +59,12 @@ func (r RiderStopURL) For(stopID string) string {
 			return ""
 		}
 	}
-	path = strings.Join(parts, "/")
-	if !hasQuery {
-		return path
+	addr := strings.Join(parts, "/")
+	if hasQuery {
+		addr += "?" + strings.ReplaceAll(query, riderStopPlaceholder, url.QueryEscape(stopID))
 	}
-	return path + "?" + strings.ReplaceAll(query, riderStopPlaceholder, url.QueryEscape(stopID))
+	if hasFragment {
+		addr += "#" + strings.ReplaceAll(fragment, riderStopPlaceholder, url.PathEscape(stopID))
+	}
+	return addr
 }
