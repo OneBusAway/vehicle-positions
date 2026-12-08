@@ -227,6 +227,32 @@ func TestReplay_RunsBeforeScoreFromOnlyTeach(t *testing.T) {
 	assert.Equal(t, 20, later.All.Learned.Count())
 }
 
+// New York's clocks went forward on 8 March 2026 and back on 1 November, so
+// the service day of the 15th began 14 days less an hour after that of the
+// 1st, and the one of 8 November 14 days and an hour after 25 October. Each is
+// still the first day of its week.
+func TestReplay_WeeksAreCountedInDaysAcrossAClockChange(t *testing.T) {
+	_, ob := outAndBack(t)
+	ny, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	onTime := []time.Duration{hms(14, 0, 0), hms(14, 5, 0), hms(14, 10, 0), hms(14, 15, 0), hms(14, 20, 0)}
+	dayOf := func(date string) time.Time {
+		start, err := rider.ServiceDayStart(date, ny)
+		require.NoError(t, err)
+		return start
+	}
+	for _, dates := range [][]string{{"20260301", "20260308", "20260315"}, {"20261025", "20261101", "20261108"}} {
+		runs := make([]arrivals.Run, 0, len(dates))
+		for _, date := range dates {
+			runs = append(runs, runOf(ob, dayOf(date), onTime...))
+		}
+
+		got := arrivals.Replay(slices.Values(runs), ny, time.Time{})
+
+		assert.Equal(t, []int{10, 10, 10}, counts(got.ByWeek), dates)
+	}
+}
+
 // A trip in frequencies.txt has no timetable to predict against. Its drives
 // still teach what the road takes.
 func TestReplay_ATripRunByHeadwayTeachesAndIsNotScored(t *testing.T) {
