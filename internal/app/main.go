@@ -482,6 +482,7 @@ func Main() {
 	reports.SetRetention(locationRetention)
 	warmer := reporting.StartReportWarmer(reports, reporting.ReportWarmInterval)
 	defer warmer.Stop()
+	defer startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)()
 	// The alerts judge off route against the same schedule, and bunching from
 	// where the tracker has placed each vehicle on its trip.
 	alerts := alerting.NewAlertWatcher(store, alerting.AlertSettingsFromEnv(riderCfg.Thresholds.MaxShapeDistance))

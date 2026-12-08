@@ -271,7 +271,7 @@ internal/
   app/                    the wiring
   admin/  api/  auth/  retention/
   store/                  with db/, the sqlc code
-  alerting/  reporting/  feeds/  tracking/  feedhealth/  audit/
+  alerting/  reporting/  arrivals/  feeds/  tracking/  feedhealth/  audit/
   rider/  httpx/  model/  config/
 migrations/  web/         embedded in the binary
 ```
@@ -283,9 +283,10 @@ migrations/  web/         embedded in the binary
 | `api` | The JSON API: the driver apps' endpoints, the admin API, the rider API, the driver catalog of the schedule, `/metrics` | `alerting`, `audit`, `auth`, `config`, `feedhealth`, `feeds`, `httpx`, `model`, `reporting`, `rider`, `store`, `tracking` |
 | `auth` | Sign-in, refresh and sign-out, session tokens and their middleware, API keys, rider tokens, rate limiters, failed sign-ins | `audit`, `httpx`, `model`, `store` |
 | `retention` | The pruners of location points, the audit log and tokens | `audit`, `config`, `store` |
-| `store` | PostgreSQL: every query and transaction | `alerting`, `audit`, `feedhealth`, `model`, `reporting`, `rider`, `store/db`, `migrations` |
+| `store` | PostgreSQL: every query and transaction | `alerting`, `arrivals`, `audit`, `feedhealth`, `model`, `reporting`, `rider`, `store/db`, `migrations` |
 | `alerting` | The alert rules and watcher, alert history and the webhook | `config`, `model`, `reporting`, `rider`, `tracking` |
 | `reporting` | Service reports, gaps and headways, each driver's runs beside the other drivers', the reporter and its warmer | `model`, `rider`, `tracking` |
+| `arrivals` | Stop-to-stop travel times learned from ended trips, and their learner | `model`, `reporting`, `rider`, `tracking` |
 | `feeds` | The GTFS-RT VehiclePositions and TripUpdates feeds | `httpx`, `model`, `rider`, `tracking` |
 | `tracking` | Live vehicle state, the trip locator, schedule deviation | `model`, `rider` |
 | `feedhealth` | The feeds' request counters and hourly totals | `httpx` |

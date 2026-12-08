@@ -212,6 +212,21 @@ A report places each fix on its trip's shape the way the feed places a driver
 vehicle, so a fix further from the route than `RIDER_MAX_SHAPE_DISTANCE` plus
 its own accuracy is left out of reports too.
 
+## Arrival predictions
+
+Off by default. When on, the server learns how long vehicles take from each
+stop to the next: every five minutes it reads the trails of the driver trips
+that have ended, five minutes or more ago, and keeps a mean for each pair of
+stops, kind of day (weekday, Saturday, Sunday) and hour. It keeps those means
+and not the points, so [location retention](#location-retention) may delete
+the trails afterwards. The first pass after it is turned on works through
+every ended trip whose trail is still kept. Nothing is published from what is
+learned yet: the Trip Updates feed is the same with it on or off.
+
+| Variable | Default | Status | Purpose |
+|---|---|---|---|
+| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips. When off, no trip is read and nothing is kept. Unparseable: warn and default. |
+
 ## Security and proxying
 
 | Variable | Default | Status | Purpose |
