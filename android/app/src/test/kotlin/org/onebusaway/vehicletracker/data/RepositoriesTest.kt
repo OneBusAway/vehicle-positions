@@ -152,6 +152,45 @@ class RepositoriesTest {
         server.shutdown()
     }
 
+    // Both tidy-ups read the trip off the store's flow, which answers a read that fails as no trip, so one failed
+    // read skipped them (#1003).
+    @Test fun `a trip whose first read fails at sign-in is still tidied`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"${jwtFor("driver-b")}","refresh_token":"r","expires_in":900}"""))
+        server.enqueue(MockResponse().setBody("""{"access_token":"${jwtFor("driver-b")}","refresh_token":"r","expires_in":900}"""))
+        val url = server.url("/").toString()
+
+        // Another driver's trip on this server: how full they said the vehicle is goes.
+        val theirs = ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, "driver-a", url, OccupancyStatus.FULL)
+        val trips = FakeTripStateStore().apply { tripState.value = theirs; readFailures = 1 }
+        val repo = AuthRepository(FakeSessionStore(), trips, ApiFactory { null }, noLogout, FakeOfflineFixQueue(), FakeBacklogUploadScheduler(), clock = { 0L })
+        assertTrue(repo.login(url, "b@example.com", "pw").isSuccess)
+        assertEquals(theirs.copy(occupancy = null), trips.activeTrip.first())
+
+        // A trip open on another server: it goes.
+        trips.tripState.value = theirs.copy(serverUrl = "https://old.example.org/")
+        trips.readFailures = 1
+        assertTrue(repo.login(url, "b@example.com", "pw").isSuccess)
+        assertNull(trips.activeTrip.first())
+        server.shutdown()
+    }
+
+    // A sign-in the server took is not undone for a file on the phone.
+    @Test fun `a trip that cannot be read at sign-in is left, and the sign-in goes through`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}"""))
+        val sessions = FakeSessionStore()
+        val stored = ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, serverUrl = "https://old.example.org/")
+        val trips = FakeTripStateStore().apply { tripState.value = stored; readFailures = Int.MAX_VALUE }
+        val repo = AuthRepository(sessions, trips, ApiFactory { null }, noLogout, FakeOfflineFixQueue(), FakeBacklogUploadScheduler(), clock = { 0L })
+
+        assertTrue(repo.login(server.url("/").toString(), "d@example.com", "pw").isSuccess)
+
+        assertEquals("jwt", sessions.session.first().token)
+        assertEquals(stored, trips.tripState.value)
+        server.shutdown()
+    }
+
     @Test fun `signing in to the trip's own server keeps it`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}"""))
