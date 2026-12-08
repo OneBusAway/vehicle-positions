@@ -101,10 +101,12 @@ func isTestHelper(path string) bool {
 // storeUsers are the packages that may import internal/store: the wiring, the
 // two HTTP surfaces, sign-in and the pruners, and the test helpers they
 // share. The others keep to their own records and declare the small store
-// interface they need, which the store implements.
+// interface they need, which the store implements. cmd/backtest is wiring of
+// its own: a command that opens the store to read ended trips for a replay.
 var storeUsers = []string{
 	"internal/app", "internal/api", "internal/admin", "internal/auth", "internal/retention",
 	"internal/api/apitest", "internal/admin/admintest", "internal/auth/authtest",
+	"cmd/backtest",
 }
 
 // TestPackageLayout checks the module's imports against the rules of #835

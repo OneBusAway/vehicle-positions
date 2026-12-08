@@ -266,7 +266,7 @@ The server is one binary, built from `cmd/server`. Its code is in packages under
 ```text
 cmd/
   server/                 main.go only: calls app.Main
-  simulator/ ridersim/ l10n/
+  simulator/ ridersim/ l10n/ backtest/
 internal/
   app/                    the wiring
   admin/  api/  auth/  retention/
@@ -286,7 +286,7 @@ migrations/  web/         embedded in the binary
 | `store` | PostgreSQL: every query and transaction | `alerting`, `arrivals`, `audit`, `feedhealth`, `model`, `reporting`, `rider`, `store/db`, `migrations` |
 | `alerting` | The alert rules and watcher, alert history and the webhook | `config`, `model`, `reporting`, `rider`, `tracking` |
 | `reporting` | Service reports, gaps and headways, each driver's runs beside the other drivers', the reporter and its warmer | `model`, `rider`, `tracking` |
-| `arrivals` | Stop-to-stop travel times learned from ended trips, and their learner | `model`, `reporting`, `rider`, `tracking` |
+| `arrivals` | Stop-to-stop travel times learned from ended trips and their learner, the arrivals predicted from them, and the replay that scores those | `model`, `reporting`, `rider`, `tracking` |
 | `feeds` | The GTFS-RT VehiclePositions and TripUpdates feeds | `httpx`, `model`, `rider`, `tracking` |
 | `tracking` | Live vehicle state, the trip locator, schedule deviation | `model`, `rider` |
 | `feedhealth` | The feeds' request counters and hourly totals | `httpx` |
@@ -299,7 +299,7 @@ migrations/  web/         embedded in the binary
 The packages keep to five rules, set out in #835:
 
 1. `cmd/server` is one file that calls `app.Main`, and nothing else imports `internal/app`: `app` is the only package that knows every other.
-2. A domain package owns its types and never imports `store`. It declares the small interface it needs, such as `reporting.ServiceReportStore`, and `store` implements it. Only `app`, `api`, `admin`, `auth` and `retention`, and their test helpers, import `store`.
+2. A domain package owns its types and never imports `store`. It declares the small interface it needs, such as `reporting.ServiceReportStore`, and `store` implements it. Only `app`, `api`, `admin`, `auth` and `retention`, and their test helpers, import `store`, and `cmd/backtest`, a command that opens it to read.
 3. Only `store` uses the generated code in `internal/store/db`.
 4. `model` and `config` import nothing from the module.
 5. `admin` may import `api`, never the reverse.
