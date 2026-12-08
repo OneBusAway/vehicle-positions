@@ -880,7 +880,11 @@ SET runs = LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
         + (EXCLUDED.scheduled_s - segment_times.scheduled_s) / LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
     updated_at = now();
 
--- name: ListSegmentTimes :many
--- Every kept time: the server holds them all in memory to predict from.
-SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s
-FROM segment_times;
+-- name: ListSegmentTimesSince :many
+-- The kept times that changed after since, and when each did: every one for a
+-- since before any. The server holds them all in memory to predict from,
+-- reads them all at start and after each pass what changed;
+-- idx_segment_times_updated_at answers that.
+SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s, updated_at
+FROM segment_times
+WHERE updated_at > sqlc.arg(since);

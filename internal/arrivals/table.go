@@ -1,6 +1,7 @@
 package arrivals
 
 import (
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,9 @@ type SegmentTime struct {
 	Runs       int
 	Took       time.Duration
 	Scheduled  time.Duration
+	// UpdatedAt is when the row last changed, on the database's clock: when
+	// the transaction that changed it began.
+	UpdatedAt time.Time
 }
 
 type stopPair struct{ from, to string }
@@ -49,8 +53,9 @@ type usual struct {
 }
 
 // Table is the kept times, to estimate a stretch from. A nil Table has
-// learned nothing.
+// learned nothing. Estimates may be asked of it while Update changes it.
 type Table struct {
+	mu    sync.RWMutex
 	slots map[slot]kept
 	pairs map[stopPair]usual
 }
@@ -62,6 +67,18 @@ func NewTable(rows []SegmentTime) *Table {
 		t.put(slot{stopPair{r.FromStopID, r.ToStopID}, r.DayType, r.Hour}, kept{r.Runs, r.Took.Seconds(), r.Scheduled.Seconds()})
 	}
 	return t
+}
+
+// Update takes in rows that changed since the table was made, in place: at a
+// large agency's million rows, building the table again would take a second
+// and some 700 MB each time, where a pass changes a few thousand rows. A row
+// it already has is taken in again to no effect.
+func (t *Table) Update(rows []SegmentTime) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, r := range rows {
+		t.put(slot{stopPair{r.FromStopID, r.ToStopID}, r.DayType, r.Hour}, kept{r.Runs, r.Took.Seconds(), r.Scheduled.Seconds()})
+	}
 }
 
 // put sets what is kept for s, which keeps the stop pair's usual difference
@@ -88,6 +105,8 @@ func (t *Table) Estimate(from, to string, dayType DayType, hour int, scheduled t
 	if t == nil {
 		return scheduled
 	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
 	pair := stopPair{from, to}
 	u, ok := t.pairs[pair]
 	if !ok {

@@ -31,6 +31,7 @@ type learnStore struct {
 	rows         []arrivals.SegmentTime
 	readFailures int
 	reads        int
+	sinces       []time.Time
 
 	calls   []int // how many trips each call that did not fail took
 	cutoffs []time.Time
@@ -58,22 +59,42 @@ func (s *learnStore) LearnEndedTrips(ctx context.Context, endedBefore time.Time,
 	return taken, nil
 }
 
-func (s *learnStore) SegmentTimes(context.Context) ([]arrivals.SegmentTime, error) {
+func (s *learnStore) SegmentTimes(_ context.Context, since time.Time) ([]arrivals.SegmentTime, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads++
+	s.sinces = append(s.sinces, since)
 	if s.readFailures > 0 {
 		s.readFailures--
 		return nil, errors.New("database is away")
 	}
-	return slices.Clone(s.rows), nil
+	changed := make([]arrivals.SegmentTime, 0, len(s.rows))
+	for _, r := range s.rows {
+		if r.UpdatedAt.After(since) {
+			changed = append(changed, r)
+		}
+	}
+	return changed, nil
 }
 
-// keep replaces the kept times, and fail makes the next n reads of them fail.
+// keep adds kept times, replacing any for the same stop pair, kind of day
+// and hour, and fail makes the next n reads of them fail.
 func (s *learnStore) keep(rows ...arrivals.SegmentTime) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rows = rows
+	for _, r := range rows {
+		s.rows = slices.DeleteFunc(s.rows, func(k arrivals.SegmentTime) bool {
+			return k.FromStopID == r.FromStopID && k.ToStopID == r.ToStopID && k.DayType == r.DayType && k.Hour == r.Hour
+		})
+		s.rows = append(s.rows, r)
+	}
+}
+
+// readSince is when each read asked for the kept times that changed after.
+func (s *learnStore) readSince() []time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.sinces)
 }
 
 func (s *learnStore) fail(n int) {
@@ -247,7 +268,7 @@ type blockingStore struct {
 	rows    []arrivals.SegmentTime
 }
 
-func (s *blockingStore) SegmentTimes(context.Context) ([]arrivals.SegmentTime, error) {
+func (s *blockingStore) SegmentTimes(context.Context, time.Time) ([]arrivals.SegmentTime, error) {
 	return s.rows, nil
 }
 
@@ -294,9 +315,12 @@ func obDelays(t *testing.T, ix *rider.Index, predict tracking.ArrivalPredictor) 
 	return delays
 }
 
+// learnedAt is when slowOB3 was learned, on the database's clock.
+var learnedAt = time.Date(2026, 9, 2, 21, 0, 0, 0, time.UTC)
+
 // slowOB3 is five drives of OB2 to OB3 that took a minute longer than the
 // five the timetable gives: 45 s over with the five at its pace.
-var slowOB3 = arrivals.SegmentTime{FromStopID: "OB2", ToStopID: "OB3", DayType: arrivals.Weekday, Hour: 14, Runs: 5, Took: 6 * time.Minute, Scheduled: 5 * time.Minute}
+var slowOB3 = arrivals.SegmentTime{FromStopID: "OB2", ToStopID: "OB3", DayType: arrivals.Weekday, Hour: 14, Runs: 5, Took: 6 * time.Minute, Scheduled: 5 * time.Minute, UpdatedAt: learnedAt}
 
 // TestLearner_PredictsWithTheKeptTimes: the predictor answers in the stops'
 // own ids and sequence numbers, from the times the learner read at start.
@@ -357,13 +381,58 @@ func TestLearner_KeepsTheTimesItHasWhenTheyCannotBeRead(t *testing.T) {
 	require.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 45, 45, 45}) }, eventually, tick)
 
 	st.fail(1000)
-	st.keep()
+	onTime := slowOB3
+	onTime.Took, onTime.UpdatedAt = onTime.Scheduled, learnedAt.Add(time.Hour)
+	st.keep(onTime)
 	reads := st.timesRead()
 	require.Eventually(t, func() bool { return st.timesRead() >= reads+3 }, eventually, tick)
 	assert.Equal(t, []float64{0, 45, 45, 45}, obDelays(t, ix, predict))
 
 	st.fail(0)
 	assert.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 0, 0, 0}) }, eventually, tick)
+}
+
+// TestLearner_ReadsWhatChangedAfterTheFirstRead: after reading every kept
+// time, a pass reads those that changed since, a little before the latest
+// it has read so that a transaction slow to commit is not missed, and takes
+// them in beside the others.
+func TestLearner_ReadsWhatChangedAfterTheFirstRead(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	st := &learnStore{rows: []arrivals.SegmentTime{slowOB3}}
+	predict := startLearner(t, st, func() *rider.Index { return ix }, tick).Predictor()
+	require.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 45, 45, 45}) }, eventually, tick)
+	// readsFrom is whether n reads have asked for what changed after since.
+	// Each read is taken in before the next is asked, so the table then holds
+	// what all but the last of them read.
+	readsFrom := func(since time.Time, n int) func() bool {
+		return func() bool {
+			return len(slices.DeleteFunc(st.readSince(), func(s time.Time) bool { return !s.Equal(since) })) >= n
+		}
+	}
+	require.Eventually(t, readsFrom(learnedAt.Add(-arrivals.ReadAgain), 1), eventually, tick)
+	assert.Equal(t, time.Time{}, st.readSince()[0], "the first read is of every kept time")
+
+	// A pass ten minutes later learns OB3 to OB4 is as slow. OB2 to OB3,
+	// which did not change since, is not read again.
+	later := learnedAt.Add(10 * time.Minute)
+	slowOB4 := slowOB3
+	slowOB4.FromStopID, slowOB4.ToStopID, slowOB4.UpdatedAt = "OB3", "OB4", later
+	st.keep(slowOB4)
+	require.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 45, 90, 90}) }, eventually, tick)
+	require.Eventually(t, readsFrom(later.Add(-arrivals.ReadAgain), 2), eventually, tick)
+	assert.Equal(t, []float64{0, 45, 90, 90}, obDelays(t, ix, predict), "OB2 to OB3 is kept, though not read again")
+
+	// A transaction that began before that pass's, and so is stamped
+	// before it, commits after it was read.
+	onTime := slowOB3
+	onTime.Took, onTime.UpdatedAt = onTime.Scheduled, later.Add(-time.Minute)
+	st.keep(onTime)
+	require.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 0, 45, 45}) }, eventually, tick)
+	reads := len(st.readSince())
+	assert.Eventually(t, func() bool {
+		since := st.readSince()
+		return len(since) > reads && since[len(since)-1].Equal(later.Add(-arrivals.ReadAgain))
+	}, eventually, tick, "reads go on from the latest change, not the last read")
 }
 
 // TestLearner_PredictsTheTimetableUntilTheTimesAreRead: before the kept times

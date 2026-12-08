@@ -85,9 +85,10 @@ drives gets their mean.
 Arrivals are at least a second apart, since GTFS Realtime wants a trip's stop
 times to rise. None is before now, except at a stop the vehicle is at. Only
 the arrival is predicted. The prediction is made when a report arrives, not
-each time the feed is fetched. It reads the kept times from memory, which the
-server reads again at start and after each learning pass. A second server on
-the same database therefore predicts with what the first one learned.
+each time the feed is fetched. It reads the kept times from memory. The
+server reads them all at start, and after each learning pass reads the rows
+that changed. A second server on the same database therefore predicts with
+what the first one learned.
 
 On an M1, predicting a 60-stop trip takes 13 microseconds and one allocation.
 For the load test's 200 vehicles, each reporting every 10 seconds, that is a

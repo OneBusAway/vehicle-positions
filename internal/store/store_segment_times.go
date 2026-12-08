@@ -16,8 +16,8 @@ import (
 var _ arrivals.Store = (*Store)(nil)
 
 // SegmentTimes implements arrivals.Store.
-func (s *Store) SegmentTimes(ctx context.Context) ([]arrivals.SegmentTime, error) {
-	rows, err := s.queries.ListSegmentTimes(ctx)
+func (s *Store) SegmentTimes(ctx context.Context, since time.Time) ([]arrivals.SegmentTime, error) {
+	rows, err := s.queries.ListSegmentTimesSince(ctx, pgtype.Timestamptz{Time: since, Valid: true})
 	if err != nil {
 		return nil, fmt.Errorf("list segment times: %w", err)
 	}
@@ -31,6 +31,7 @@ func (s *Store) SegmentTimes(ctx context.Context) ([]arrivals.SegmentTime, error
 			Runs:       int(r.Runs),
 			Took:       time.Duration(r.MeanS * float64(time.Second)),
 			Scheduled:  time.Duration(r.ScheduledS * float64(time.Second)),
+			UpdatedAt:  r.UpdatedAt.Time,
 		})
 	}
 	return times, nil
