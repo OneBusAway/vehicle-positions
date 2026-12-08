@@ -592,6 +592,12 @@ func TestNewNoticePrint_WhereTheCodesGo(t *testing.T) {
 	assert.Nil(t, p.Sheets[1].QR.Code, "too long for a code a rider can scan")
 	assert.Equal(t, "wayfinder.example.org", p.Sheets[1].QR.Host)
 	assert.Empty(t, p.Codes)
+
+	sheets := []stopSheet{{StopID: ".."}, {StopID: "ST2"}}
+	drawStopCodes(sheets, RiderStopURL("https://wayfinder.example.org/stops/{stop_id}"))
+	assert.Nil(t, sheets[0].QR.Code, "no address reaches a stop called ..")
+	assert.Empty(t, sheets[0].QR.Host, "so its sheet shows no code and no host")
+	assert.NotNil(t, sheets[1].QR.Code)
 }
 
 // TestNewNoticePrint_EveryStopsOwnCode: 200 stops' codes, drawn side by side,
