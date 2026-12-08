@@ -2,12 +2,15 @@ package admintest
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -249,6 +252,31 @@ func (b *Browser) Open(site *httptest.Server, path, beforeScripts string) {
 	}
 	b.Call("Page.navigate", map[string]any{"url": site.URL + path}, nil)
 	b.Until("the page has loaded", `document.readyState === "complete" && location.pathname === `+JSString(path))
+}
+
+// pdfMediaBox is a page's size in a PDF, in points: /MediaBox [0 0 w h].
+var pdfMediaBox = regexp.MustCompile(`/MediaBox \[0 0 ([0-9.]+) ([0-9.]+)\]`)
+
+// PrintedPages prints the page to PDF as a printer with paper width by height
+// inches would, unless the page asks for a size of its own, and gives each
+// printed page's size in whole millimetres, such as "210x297" for A4.
+func (b *Browser) PrintedPages(width, height float64) []string {
+	b.T.Helper()
+	var out struct {
+		Data string `json:"data"`
+	}
+	b.Call("Page.printToPDF", map[string]any{"paperWidth": width, "paperHeight": height, "preferCSSPageSize": true}, &out)
+	pdf, err := base64.StdEncoding.DecodeString(out.Data)
+	require.NoError(b.T, err)
+	pages := make([]string, 0)
+	for _, m := range pdfMediaBox.FindAllSubmatch(pdf, -1) {
+		w, err := strconv.ParseFloat(string(m[1]), 64)
+		require.NoError(b.T, err)
+		h, err := strconv.ParseFloat(string(m[2]), 64)
+		require.NoError(b.T, err)
+		pages = append(pages, fmt.Sprintf("%.0fx%.0f", w*25.4/72, h*25.4/72))
+	}
+	return pages
 }
 
 // until waits for a condition in the page to hold, asking again every few
