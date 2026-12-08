@@ -78,8 +78,8 @@ func TestTripLocator_PredictingArrivals(t *testing.T) {
 
 // TestTracker_ArrivalsAfterAQuietSpell: what the tracker hands out of a
 // vehicle that has not reported for a while has no arrival ahead of it in the
-// past. The report is at 12:08:30 by the phone's clock; ST2 is the stop it is
-// at, reached at 12:08:00, and three minutes later ST3 and RT2, expected at
+// past. The report is at 12:08:30 by the phone's clock and puts the vehicle at
+// ST2, reached at 12:08:00; three minutes later ST3 and RT2, expected at
 // 12:10:00 and 12:10:01, are expected now, a second apart, each that much
 // later than predicted. RT3 at 12:20:00 is still ahead.
 func TestTracker_ArrivalsAfterAQuietSpell(t *testing.T) {
@@ -103,7 +103,8 @@ func TestTracker_ArrivalsAfterAQuietSpell(t *testing.T) {
 	t.Cleanup(tracker.Stop)
 	tracker.SetClock(func() time.Time { return serverNow })
 	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance).PredictingArrivals(predict))
-	require.True(t, tracker.UpdateAuthorized(trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, at), serverNow))
+	require.True(t, tracker.UpdateAuthorized(trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 500, at), serverNow))
+	require.True(t, tracker.ActiveVehicles()[0].StoppedAt, "at ST2, 500 m along")
 
 	asPredicted := []string{"ST2#2 12:08:00 30s", "ST3#3 12:10:00 1m0s", "RT2#4 12:10:01 2m0s", "RT3#5 12:20:00 3m0s"}
 	assert.Equal(t, asPredicted, arrivalsOn(tracker.ActiveVehicles()[0].PredictedArrivals, ix.Timezone()), "just reported")
@@ -115,6 +116,39 @@ func TestTracker_ArrivalsAfterAQuietSpell(t *testing.T) {
 	// What the tracker holds is still what was predicted.
 	serverNow = serverNow.Add(-3*time.Minute - 200*time.Millisecond)
 	assert.Equal(t, asPredicted, arrivalsOn(tracker.ActiveVehicles()[0].PredictedArrivals, ix.Timezone()))
+}
+
+// TestTracker_ArrivalsAfterAQuietSpellHeadingToAStop: the arrival at the stop
+// a vehicle is heading to can be the report's own second, when the predictor
+// holds it to the present or the time left rounds to nothing. The vehicle has
+// not been seen there, so while it is quiet that arrival moves with the
+// present like any other ahead of it. Only one at a stop the report put the
+// vehicle at stays.
+func TestTracker_ArrivalsAfterAQuietSpellHeadingToAStop(t *testing.T) {
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
+	day := trackingtest.DeviationDayStart(t, ix)
+	at := trackingtest.Clock(day, 12, 8, 30)
+	predicted := []tracking.PredictedArrival{
+		{StopID: "ST3", StopSequence: 3, Time: at, Delay: -90 * time.Second},
+		{StopID: "RT2", StopSequence: 4, Time: trackingtest.Clock(day, 12, 13, 31), Delay: -89 * time.Second},
+	}
+	predict := func(*rider.TripInfo, time.Time, *time.Location, float64, time.Time, time.Duration) []tracking.PredictedArrival {
+		return predicted
+	}
+	serverNow := at
+	tracker := tracking.NewTracker(5 * time.Minute)
+	t.Cleanup(tracker.Stop)
+	tracker.SetClock(func() time.Time { return serverNow })
+	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance).PredictingArrivals(predict))
+	// Half way from ST2 (500 m) to ST3 (1001 m).
+	require.True(t, tracker.UpdateAuthorized(trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, at), serverNow))
+	require.False(t, tracker.ActiveVehicles()[0].StoppedAt)
+
+	serverNow = serverNow.Add(3 * time.Minute)
+
+	assert.Equal(t, []string{"ST3#3 12:11:30 1m30s", "RT2#4 12:13:31 -1m29s"},
+		arrivalsOn(tracker.ActiveVehicles()[0].PredictedArrivals, ix.Timezone()))
 }
 
 // arrivalsOn is each arrival as "stop#sequence clock delay", the clock on tz.

@@ -24,14 +24,17 @@ type PredictedArrival struct {
 // into the past moves to the present, and the ones after it stay a second
 // apart, as the predictor keeps them; each one's delay grows with it. The
 // present is the report's own time plus quiet, so a phone clock that is off
-// moves nothing. An arrival at or before the report is at the stop the vehicle
-// was at, when it got there, and stays.
-func arrivalsAfterQuiet(arrivals []PredictedArrival, reported time.Time, quiet time.Duration) []PredictedArrival {
+// moves nothing. When the report put the vehicle at a stop (stoppedAt), the
+// first arrival is that stop's, when the vehicle got there, and stays. That is
+// told by where the vehicle was and not by the time: the arrival at the next
+// stop can be the report's own second too, when the predictor holds it to the
+// present or the time left rounds to nothing.
+func arrivalsAfterQuiet(arrivals []PredictedArrival, reported time.Time, quiet time.Duration, stoppedAt bool) []PredictedArrival {
 	held := slices.Clone(arrivals)
 	// The times are to the second, so the present is too, rounded up.
 	earliest := reported.Add(quiet + time.Second - 1).Truncate(time.Second)
 	for i := range held {
-		if !held[i].Time.After(reported) {
+		if i == 0 && stoppedAt {
 			continue
 		}
 		if late := earliest.Sub(held[i].Time); late > 0 {
