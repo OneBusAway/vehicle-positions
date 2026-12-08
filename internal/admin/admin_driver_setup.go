@@ -135,24 +135,23 @@ func importSheets(r *http.Request, trustProxy bool, done []importRowView) []setu
 // may write it into the SVG.
 const qrLabel = "QR code of the setup link"
 
-// qrSVG draws content as a QR code: black modules on a white square, with the
-// four-module margin scanners need around the code. The viewBox counts
-// modules, so the code stays sharp at any size on screen or paper. Medium
-// error correction lets a creased or smudged sheet still scan.
-//
-// The SVG is built only from numbers and fixed text, so it is safe to put in
-// the page unescaped.
-func qrSVG(content string) (template.HTML, error) {
+// qrDrawing is a QR code as an SVG path: Path draws its dark modules on a
+// square grid Size modules wide, which counts the four-module margin scanners
+// need around the code. Path is only numbers and SVG path letters.
+type qrDrawing struct {
+	Size int
+	Path string
+}
+
+// drawQR draws content as a QR code. Medium error correction lets a creased
+// or smudged sheet still scan.
+func drawQR(content string) (qrDrawing, error) {
 	q, err := qrcode.New(content, qrcode.Medium)
 	if err != nil {
-		return "", err
+		return qrDrawing{}, err
 	}
 	bitmap := q.Bitmap()
-	size := len(bitmap)
-
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges" role="img" aria-label="%s">`, size, size, qrLabel)
-	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="`, size, size)
 	// One subpath per run of dark modules in a row.
 	for y, row := range bitmap {
 		for x := 0; x < len(row); {
@@ -168,8 +167,22 @@ func qrSVG(content string) (template.HTML, error) {
 			x += run
 		}
 	}
-	b.WriteString(`"/></svg>`)
-	return template.HTML(b.String()), nil
+	return qrDrawing{Size: len(bitmap), Path: b.String()}, nil
+}
+
+// qrSVG draws content as a QR code: black modules on a white square, with the
+// four-module margin scanners need around the code. The viewBox counts
+// modules, so the code stays sharp at any size on screen or paper.
+//
+// The SVG is built only from numbers and fixed text, so it is safe to put in
+// the page unescaped.
+func qrSVG(content string) (template.HTML, error) {
+	d, err := drawQR(content)
+	if err != nil {
+		return "", err
+	}
+	return template.HTML(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges" role="img" aria-label="%s">`+
+		`<rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="%s"/></svg>`, d.Size, d.Size, qrLabel, d.Size, d.Size, d.Path)), nil
 }
 
 // driverSetupPage renders the Driver setup page: this server's address, the

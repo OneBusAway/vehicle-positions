@@ -584,10 +584,55 @@
   .np-general { display: flex; align-items: flex-start; gap: 12px; padding: 4px 8px; }
   .np-general .np-name { font-weight: 500; }
   .np-pick noscript .btn { justify-self: start; }
+  .np-paper { container-type: inline-size; display: grid; gap: 24px; justify-items: center; min-width: 0; }
+  /* The sheets' QR code, drawn once for all of them; each shows it with <use>. */
+  .np-codes { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .np-none { display: grid; justify-items: center; gap: 10px; width: 100%; padding: 64px 24px; border: 2px dashed var(--line-strong); border-radius: 16px; color: var(--ink-3); text-align: center; }
   @media (max-width: 980px) {
     .np-grid { grid-template-columns: minmax(0, 1fr); }
     .np-side { position: static; max-height: none; overflow: visible; }
   }
+
+  /* A stop sheet. It is paper, so it stays white with dark text in dark mode, and it is drawn in
+     millimetres at the size it prints: 184 x 250 mm fits A4 and US Letter with 12 mm margins. On a
+     screen, zoom scales it to the column and lays it out again at that scale, so it wraps where the
+     paper does. The effect word has capitals 16.5 mm tall (the ADA 703.5 minimum is 16 mm); the stop
+     line is a label, as the sheet hangs at the stop it names. Each colour comes with an icon or
+     words, so black and white loses nothing. */
+  .ss { box-sizing: border-box; display: flex; flex-direction: column; gap: 5mm; width: 184mm; height: 250mm; padding: 10mm 11mm 8mm; overflow: hidden; background: #fff; color: #1f1f1f; color-scheme: light; border-radius: 2mm; box-shadow: var(--shadow-2); font-family: var(--font-sans); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .ss[data-tone="stop"] { --ss-tone: #ba1a1a; }
+  .ss[data-tone="warn"] { --ss-tone: #b06000; }
+  .ss[data-tone="info"] { --ss-tone: #3b6939; }
+  .ss p { margin: 0; }
+  .ss-effect { display: flex; align-items: center; gap: 4mm; padding-bottom: 4mm; border-bottom: 2.5mm solid var(--ss-tone); font: 600 23mm/1.08 var(--font-sans); }
+  .ss-effect .icon { width: 16mm; height: 16mm; color: var(--ss-tone); }
+  .ss-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 2mm 3mm; font: 500 7mm/1.3 var(--font-sans); }
+  .ss-name { overflow-wrap: anywhere; }
+  .ss-code { color: #444746; }
+  .ss .route { height: 10mm; min-width: 10mm; padding: 0 3mm; border-radius: 2mm; font: 600 6.5mm/1 var(--font-sans); }
+  .ss .route:not([style]) { background: #1f1f1f; color: #fff; }
+  .ss-main { display: flex; align-items: flex-start; gap: 8mm; }
+  .ss-what { display: grid; flex: 1; gap: 3mm; min-width: 0; }
+  .ss-head { font: 600 12mm/1.15 var(--font-sans); overflow-wrap: anywhere; }
+  .ss-head[data-size="2"] { font-size: 10mm; }
+  .ss-head[data-size="3"] { font-size: 8.5mm; }
+  .ss-when { font: 500 6mm/1.3 var(--font-sans); }
+  .ss-qr { flex: none; width: 64mm; margin: 0; text-align: center; }
+  .ss-qr svg { display: block; width: 64mm; height: 64mm; }
+  .ss-qr figcaption { margin-top: 1.5mm; font: 500 4.2mm/1.3 var(--font-sans); overflow-wrap: anywhere; }
+  .ss-qr b, .ss-more b { display: block; font-weight: 600; }
+  .ss-more { flex: none; max-width: 64mm; font: 500 5mm/1.3 var(--font-sans); overflow-wrap: anywhere; }
+  .ss-text { flex: 1; min-height: 0; overflow: hidden; font: 400 5.6mm/1.4 var(--font-sans); white-space: pre-line; overflow-wrap: anywhere; }
+  .ss-text[data-size="2"] { font-size: 4.6mm; }
+  .ss-text[data-size="3"] { font-size: 3.9mm; }
+  .ss-text[data-size="4"] { font-size: 3.4mm; }
+  .ss-foot { display: flex; flex-wrap: wrap; gap: 1mm 5mm; padding-top: 3mm; border-top: 0.3mm solid #c4c7c5; font: 400 3.6mm/1.3 var(--font-sans); color: #444746; }
+  /* Each step is the largest that still fits: 184 mm is 695.4 px. */
+  @container (width < 696px) { .ss { zoom: 0.85; } }
+  @container (width < 591px) { .ss { zoom: 0.7; } }
+  @container (width < 487px) { .ss { zoom: 0.58; } }
+  @container (width < 404px) { .ss { zoom: 0.5; } }
+  @container (width < 348px) { .ss { zoom: 0.42; } }
 
   /* A run of steps drawn as the Line (the import and the welcome), the import's file box, and a
      password shown once */

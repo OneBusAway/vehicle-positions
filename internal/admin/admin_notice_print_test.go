@@ -171,6 +171,27 @@ func TestNewNoticePrint_WhatTheScheduleLeavesOut(t *testing.T) {
 		printedStops(newNoticePrint(n, nil, edited(""), nil, noticeNow)))
 }
 
+// TestNewNoticeSheet_LongerWordsSetSmaller: the header and the description
+// each take a smaller size a step at a time as they grow, so the longest
+// still fits the sheet.
+func TestNewNoticeSheet_LongerWordsSetSmaller(t *testing.T) {
+	cases := []struct{ header, description, headerSize, textSize int }{
+		{40, 300, 1, 1},
+		{41, 301, 2, 2},
+		{80, 600, 2, 2},
+		{81, 601, 3, 3},
+		{notices.MaxHeaderLength, 900, 3, 3},
+		{notices.MaxHeaderLength, 901, 3, 4},
+		{notices.MaxHeaderLength, notices.MaxDescriptionLength, 3, 4},
+	}
+	for _, c := range cases {
+		n := aNotice(4, "DETOUR", strings.Repeat("a", c.header), noticeAt(7, 6, 0), nil)
+		n.Description = strings.Repeat("b", c.description)
+		sheet := newNoticeSheet(n, nil, noticeNow)
+		assert.Equal(t, []int{c.headerSize, c.textSize}, []int{sheet.HeaderSize, sheet.TextSize}, "%d and %d letters", c.header, c.description)
+	}
+}
+
 // capIndex is the fixture schedule with route R1's T1 calling at count more
 // stops after its own three.
 func capIndex(t *testing.T, count int) *rider.Index {
@@ -217,7 +238,19 @@ func TestNewNoticePrint_ListsAtMost200Stops(t *testing.T) {
 // notices open.
 func noticePrintSite(t *testing.T, st *fakeNoticeStore, open ...notices.Notice) *http.ServeMux {
 	t.Helper()
-	mux, _ := noticesSite(t, st, open...)
+	return noticePrintSiteOver(t, ridertest.PlainFixtureIndex(t), st, open...)
+}
+
+// noticePrintSiteOver is the admin site over the schedule ix with these
+// notices open.
+func noticePrintSiteOver(t *testing.T, ix *rider.Index, st *fakeNoticeStore, open ...notices.Notice) *http.ServeMux {
+	t.Helper()
+	st.kept = append(st.kept, open...)
+	ui := newTestAdminUI(t)
+	ui.noticeStore = st
+	ui.SetNotices(notices.NewBoard(open, func() *rider.Index { return ix }))
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
 	return mux
 }
 
@@ -265,12 +298,8 @@ func TestNoticePrintPage_AnEndedNotice(t *testing.T) {
 }
 
 func TestNoticePrintPage_WithNoScheduleLoaded(t *testing.T) {
-	ui := newTestAdminUI(t)
 	open := aNotice(1, "NO_SERVICE", "Nothing runs today", time.Now().Add(-time.Hour), nil, notices.Target{})
-	ui.noticeStore = &fakeNoticeStore{kept: []notices.Notice{open}}
-	ui.SetNotices(notices.NewBoard([]notices.Notice{open}, func() *rider.Index { return nil }))
-	mux := http.NewServeMux()
-	RegisterAdminUI(mux, ui)
+	mux := noticePrintSiteOver(t, nil, &fakeNoticeStore{}, open)
 
 	body := getAdminPage(t, mux, "/admin/notices/1/print")
 	assert.Contains(t, body, "No schedule is loaded, so this page cannot tell which stops the notice reaches. Its sheet for the whole network can still be printed.")
@@ -302,4 +331,180 @@ func TestNoticePrintPage_OnlyForTheSignedIn(t *testing.T) {
 		assert.Equal(t, http.StatusSeeOther, w.Code, role)
 		assert.Equal(t, admintest.LoginLocation(http.MethodGet, "/admin/notices/4/print"), w.Header().Get("Location"), role)
 	}
+}
+
+// TestSheetEffects_EveryEffectHasOne: every effect a notice can have has a
+// word, a tone and an icon the sprite holds, so no sheet prints a blank.
+func TestSheetEffects_EveryEffectHasOne(t *testing.T) {
+	sprite := string(admintest.EmbeddedStaticFiles(t)["icons.svg"])
+	for _, c := range notices.Effects {
+		e, ok := sheetEffects[c.Value]
+		require.True(t, ok, c.Value)
+		assert.NotEmpty(t, e.Word, c.Value)
+		assert.Contains(t, []string{"stop", "warn", "info"}, e.Tone, c.Value)
+		assert.Contains(t, sprite, `id="`+e.Icon+`"`, c.Value)
+	}
+	assert.Len(t, sheetEffects, len(notices.Effects), "no word for an effect a notice cannot have")
+}
+
+// TestSheetSize: a longer text is set a step smaller, a line break counting
+// as the rest of a line, and a letter of any script counting once.
+func TestSheetSize(t *testing.T) {
+	cases := []struct {
+		text string
+		want int
+	}{
+		{"", 1},
+		{strings.Repeat("a", 24), 1},
+		{strings.Repeat("a", 25), 2},
+		{strings.Repeat("é", 24), 1},
+		{strings.Repeat("a", 40), 2},
+		{strings.Repeat("a", 41), 3},
+		{"a\nb", 3},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, sheetSize(c.text, 24, 40), "%q", c.text)
+	}
+}
+
+// TestSheetPeriod: a sheet says its dates in full on the agency's clock, as
+// it is read for days after it is printed, and says when it can come down.
+func TestSheetPeriod(t *testing.T) {
+	loc := noticeLoc
+	sameDay, later, nextYear := noticeAt(7, 18, 0), noticeAt(9, 18, 30), time.Date(2027, 1, 4, 6, 0, 0, 0, loc)
+	cases := []struct {
+		name           string
+		start          time.Time
+		end            *time.Time
+		period, remove string
+	}{
+		{"until further notice", noticeAt(7, 6, 0), nil, "From Mon 7 Dec 06:00 until further notice", "Take this down when the notice ends"},
+		{"within a day", noticeAt(7, 6, 0), &sameDay, "Mon 7 Dec, 06:00 to 18:00", "Take this down after Mon 7 Dec 18:00"},
+		{"over days", noticeAt(7, 6, 0), &later, "From Mon 7 Dec 06:00 to Wed 9 Dec 18:30", "Take this down after Wed 9 Dec 18:30"},
+		{"into next year", noticeAt(28, 6, 0), &nextYear, "From Mon 28 Dec 06:00 to Mon 4 Jan 2027 06:00", "Take this down after Mon 4 Jan 2027 06:00"},
+		{"on the agency's clock", noticeAt(7, 6, 0).UTC(), nil, "From Mon 7 Dec 06:00 until further notice", "Take this down when the notice ends"},
+	}
+	words := strings.NewReplacer("\u00a0", " ")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.period, words.Replace(sheetPeriod(c.start, c.end, loc, noticeNow)))
+			assert.Equal(t, c.remove, words.Replace(sheetTakeDown(c.end, loc, noticeNow)))
+		})
+	}
+	assert.Equal(t, "From Mon\u00a07\u00a0Dec\u00a006:00 to Mon\u00a04\u00a0Jan\u00a02027\u00a006:00", sheetPeriod(noticeAt(7, 6, 0), &nextYear, loc, noticeNow),
+		"a date never breaks across two lines")
+}
+
+// TestNewSheetQR: a link gets a code only while its modules stay coarse enough
+// to scan from where a rider stands; a longer one gets its host in words.
+func TestNewSheetQR(t *testing.T) {
+	assert.Zero(t, newSheetQR(""), "no link, no code")
+	assert.Zero(t, newSheetQR("://no scheme"), "no code for what is no link")
+
+	link := func(n int) string {
+		head := "https://metro.example.org/a/"
+		return head + strings.Repeat("x", n-len(head))
+	}
+	fits := newSheetQR(link(84))
+	require.NotNil(t, fits.Code, "84 bytes fit a code of 45 modules")
+	assert.Equal(t, 45, fits.Code.Size)
+	assert.Equal(t, link(84), fits.Link)
+	assert.Equal(t, "metro.example.org", fits.Host)
+
+	long := newSheetQR(link(85))
+	assert.Nil(t, long.Code, "a code of 49 modules would be finer than 1.4 mm")
+	assert.Equal(t, "metro.example.org", long.Host)
+}
+
+// sheetIndex is the fixture schedule with an agency of a name to escape that
+// writes in Spanish, and stop ST2 with a code.
+func sheetIndex(t *testing.T) *rider.Index {
+	t.Helper()
+	return ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		switch name {
+		case "agency.txt":
+			return []byte("agency_id,agency_name,agency_url,agency_timezone,agency_lang\nA,Metro <Test>,http://example.com,America/Los_Angeles,es\n")
+		case "stops.txt":
+			lines := strings.Split(string(body), "\n")
+			for i, line := range lines {
+				id, rest, ok := strings.Cut(line, ",")
+				switch {
+				case !ok:
+				case i == 0:
+					lines[i] = id + ",stop_code," + rest
+				case id == "ST2":
+					lines[i] = id + ",1202," + rest
+				default:
+					lines[i] = id + ",," + rest
+				}
+			}
+			return []byte(strings.Join(lines, "\n"))
+		}
+		return body
+	})
+}
+
+// sheetFor is the sheet of the stop in body, or "" when there is none.
+func sheetFor(body, stopID string) string {
+	_, sheet, found := strings.Cut(body, `data-stop="`+stopID+`"`)
+	if !found {
+		return ""
+	}
+	sheet, _, _ = strings.Cut(sheet, "</article>")
+	return sheet
+}
+
+// TestNoticePrintPage_DrawsASheetPerStop: each listed stop has its sheet, shown
+// while it is chosen, with the notice's words as words in the agency's
+// language, the stop's code and the routes the notice covers there, and what
+// whoever takes it down needs to know.
+func TestNoticePrintPage_DrawsASheetPerStop(t *testing.T) {
+	now := time.Now()
+	n := aNotice(4, "DETOUR", "Diverted <b>here</b>", now.Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R2"})
+	n.Description = "Board at <i>the library</i>.\nTrips run as usual."
+	n.URL = "https://metro.example.org/alerts/4"
+	mux := noticePrintSiteOver(t, sheetIndex(t), &fakeNoticeStore{}, n)
+
+	body := getAdminPage(t, mux, "/admin/notices/4/print")
+	assert.Equal(t, 4, strings.Count(body, `<article class="ss"`), "ST2, then the loop's three")
+	st2 := sheetFor(body, "ST2")
+	require.NotEmpty(t, st2)
+	assert.True(t, strings.HasPrefix(st2, ` aria-label="Sheet for Stop ST2">`), "a chosen stop's sheet is shown")
+	assert.Contains(t, st2, "Detour</span>")
+	assert.Contains(t, st2, "Stop code 1202")
+	assert.Contains(t, st2, `lang="es" dir="auto">Diverted &lt;b&gt;here&lt;/b&gt;</p>`)
+	assert.Contains(t, st2, "Board at &lt;i&gt;the library&lt;/i&gt;.\nTrips run as usual.")
+	code, err := drawQR(n.URL)
+	require.NoError(t, err)
+	viewBox := fmt.Sprintf(`viewBox="0 0 %d %d"`, code.Size, code.Size)
+	assert.Contains(t, st2, `<svg `+viewBox+` shape-rendering="crispEdges" role="img" aria-label="QR code of the notice's link"><use href="#np-code"/></svg>`)
+	assert.Contains(t, st2, "<b>metro.example.org</b>")
+	assert.Contains(t, st2, "<span>Metro &lt;Test&gt;</span><span>Notice 4</span><span>Stop ID ST2</span>")
+	assert.Contains(t, st2, "Take this down when the notice ends")
+	assert.Equal(t, 1, strings.Count(st2, `class="route`), "only route 1 calls at ST2")
+
+	assert.Equal(t, 1, strings.Count(body, `<symbol id="np-code" `+viewBox+`>`), "the code is drawn once for every sheet")
+	assert.Contains(t, body, `d="`+code.Path+`"`)
+	assert.Equal(t, 4, strings.Count(body, `<use href="#np-code"/>`))
+
+	lp1 := sheetFor(body, "LP1")
+	assert.Contains(t, lp1, ` hidden>`, "a stop not chosen keeps its sheet hidden")
+	assert.NotContains(t, lp1, "Stop code", "no code, no line for it")
+	assert.Contains(t, body, `<div class="np-none" hidden>`, "a sheet is chosen")
+
+	none := getAdminPage(t, mux, "/admin/notices/4/print?pick=1")
+	assert.Contains(t, none, `<div class="np-none">`, "with nothing chosen the paper says how to choose")
+}
+
+// TestNoticePrintPage_TheGeneralSheet: a notice on the whole network has one
+// sheet that names no stop, even with no schedule loaded.
+func TestNoticePrintPage_TheGeneralSheet(t *testing.T) {
+	n := aNotice(4, "NO_SERVICE", "No service today", time.Now().Add(-time.Hour), nil, notices.Target{})
+	body := getAdminPage(t, noticePrintSiteOver(t, nil, &fakeNoticeStore{}, n), "/admin/notices/4/print")
+	assert.Equal(t, 1, strings.Count(body, `<article class="ss"`))
+	general := sheetFor(body, "")
+	assert.True(t, strings.HasPrefix(general, ` aria-label="Sheet for every stop">`))
+	assert.Contains(t, general, "No service</span>")
+	assert.NotContains(t, general, "Stop ID")
+	assert.NotContains(t, general, "QR code", "no link, no code")
 }
