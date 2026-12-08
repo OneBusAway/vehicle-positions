@@ -112,6 +112,15 @@ the `users` table holds zero admins — it is a no-op on every later boot, and
 changing the values afterwards does not change an account that already exists.
 Once an admin exists, both variables can be removed.
 
+## Printed rider notices
+
+A rider notice's page in the admin site prints a sheet for each stop it reaches,
+with a QR code. The code goes to the notice's own link when it has one.
+
+| Variable | Default | Status | Purpose |
+|---|---|---|---|
+| `RIDER_STOP_URL` | unset | Optional | The stop's page in the agency's rider app, as an `https` URL with `{stop_id}` where the stop's GTFS `stop_id` goes, such as `https://wayfinder.example.org/stops/1_{stop_id}` for OneBusAway Wayfinder, whose stop ids carry the agency's prefix. The code on a stop's sheet goes there when the notice has no link of its own. The ID is escaped for the part of the address it is in. When it is unset, empty or only whitespace, such a sheet has no code. A value that is not an `https` URL with a host and `{stop_id}`, or that carries a username or password (it is printed on paper), **refuses to start**; the check runs before the database is opened. |
+
 ## Dispatcher alerts
 
 The thresholds behind the admin UI's **Alerts** page and

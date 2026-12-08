@@ -1,0 +1,56 @@
+package admin
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestParseRiderStopURL(t *testing.T) {
+	for _, raw := range []string{"", "   "} {
+		got, err := ParseRiderStopURL(raw)
+		require.NoError(t, err, "%q", raw)
+		assert.Empty(t, got, "%q is no rider app", raw)
+	}
+
+	got, err := ParseRiderStopURL("  https://wayfinder.example.org/stops/1_{stop_id}\n")
+	require.NoError(t, err)
+	assert.Equal(t, RiderStopURL("https://wayfinder.example.org/stops/1_{stop_id}"), got)
+
+	got, err = ParseRiderStopURL("https://oba.example.org/where/stop.action?id=1_{stop_id}")
+	require.NoError(t, err)
+	assert.Equal(t, RiderStopURL("https://oba.example.org/where/stop.action?id=1_{stop_id}"), got)
+
+	refused := map[string]string{
+		"http://wayfinder.example.org/stops/{stop_id}":        "must be an https URL with a host",
+		"wayfinder.example.org/stops/{stop_id}":               "must be an https URL with a host",
+		"https:///stops/{stop_id}":                            "must be an https URL with a host",
+		"https://:8443/stops/{stop_id}":                       "must be an https URL with a host",
+		"https://{stop_id}.example.org/":                      "is not a valid URL",
+		"https://wayfinder.example.org/%zz/{stop_id}":         "is not a valid URL",
+		"https://me:secret@wayfinder.example.org/s/{stop_id}": "must not carry a username or password",
+		"https://wayfinder.example.org/stops/":                "must have {stop_id} where the stop's ID goes",
+		"https://wayfinder.example.org/stops/{stopId}":        "must have {stop_id} where the stop's ID goes",
+	}
+	for raw, why := range refused {
+		got, err := ParseRiderStopURL(raw)
+		require.Error(t, err, raw)
+		assert.Contains(t, err.Error(), why, raw)
+		assert.NotContains(t, err.Error(), "secret", "the error never repeats the value")
+		assert.Empty(t, got, raw)
+	}
+}
+
+func TestRiderStopURL_For(t *testing.T) {
+	path := RiderStopURL("https://wayfinder.example.org/stops/1_{stop_id}")
+	assert.Equal(t, "https://wayfinder.example.org/stops/1_75403", path.For("75403"))
+	assert.Equal(t, "https://wayfinder.example.org/stops/1_Bay%204%2FNorth%20%C3%A9", path.For("Bay 4/North é"),
+		"a space, a slash and a letter beyond ASCII stay inside the path's last part")
+
+	query := RiderStopURL("https://oba.example.org/where/stop.action?id=1_{stop_id}&mode=stop")
+	assert.Equal(t, "https://oba.example.org/where/stop.action?id=1_A%26B+c&mode=stop", query.For("A&B c"),
+		"in the query the ID cannot end its own value")
+
+	assert.Empty(t, RiderStopURL("").For("75403"), "no rider app, no address")
+}
