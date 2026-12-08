@@ -1139,8 +1139,10 @@ then lists each trip the driver ran, with how it left the first stop and
 reached the last and how many of its stops were on time, and each opens the
 trip's page. A trip they ended and started again is one row, which says how
 many times it was started, names each vehicle and opens the first of those
-runs. **Trips by this driver** opens **Trips** searched for their name, and
-**All drivers** goes back to the list in the order you left it.
+runs. Runs of a trip from the GTFS frequencies are not folded like that: each
+is a trip run, so each keeps its own row. **Trips by this driver** opens
+**Trips** searched for their name, and **All drivers** goes back to the list
+in the order you left it.
 
 ### The feed itself
 
