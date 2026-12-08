@@ -14,16 +14,13 @@ import (
 // every drive there has ever been.
 const MaxRuns = 50
 
-// A trip's trail reaches its end when it has a fix recorded from
-// TrailEndEarly before the trip's end_time to TrailEndLate after it: within
-// reporting.ReportFixWindow of the end, as close as a fix must be for
-// reporting.PassedAt to place a stop, give or take model.MaxTimestampSkew for
-// a phone clock that is off from the server's, which stamps the end of a trip
-// ended online.
-const (
-	TrailEndEarly = reporting.ReportFixWindow + model.MaxTimestampSkew
-	TrailEndLate  = model.MaxTimestampSkew
-)
+// A trip's trail reaches its end when it holds a fix recorded TrailEndEarly
+// or less before the trip's end_time: within reporting.ReportFixWindow, as
+// close as a fix must be for reporting.PassedAt to place a stop, and
+// model.MaxTimestampSkew more for a phone clock behind the server's, which
+// stamps the end of a trip ended online. A fix stamped after end_time by a
+// clock ahead counts when the trail holds it.
+const TrailEndEarly = reporting.ReportFixWindow + model.MaxTimestampSkew
 
 // EndedTrip is a driver trip that has ended and has not been learned from.
 type EndedTrip struct {

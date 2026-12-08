@@ -175,10 +175,19 @@ WHERE t.status = 'completed' AND t.arrivals_learned_at IS NULL AND t.end_time < 
            FROM location_points lp
            WHERE lp.vehicle_id = t.vehicle_id
              AND lp.driver_id = t.user_id::text
+             AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
              AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint - $3::bigint
-             AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint + $4::bigint))
+             AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM t.end_time))::bigint + 300
+             AND (
+               (lp.received_at >= t.start_time
+                   AND (lp.received_at <= t.end_time
+                       OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+                   AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+               OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+                   AND lp.timestamp <= EXTRACT(EPOCH FROM t.end_time))
+             )))
 ORDER BY t.id
-LIMIT $5
+LIMIT $4
 FOR UPDATE SKIP LOCKED
 `
 
@@ -186,7 +195,6 @@ type ClaimTripsToLearnParams struct {
 	EndedBefore         pgtype.Timestamptz
 	UploadsClosedBefore pgtype.Timestamptz
 	EarlySeconds        int64
-	LateSeconds         int64
 	BatchSize           int32
 }
 
@@ -204,18 +212,19 @@ type ClaimTripsToLearnRow struct {
 // idx_trips_arrivals_unlearned is only used by a query that repeats its
 // condition.
 //
-// A trip is taken once its trail reaches its end, a fix recorded from
-// early_seconds before end_time to late_seconds after it (the arrivals.Store
-// contract says why), or once its end is before uploads_closed_before and no
-// fix of it can still be uploaded. The fix is looked for as ListTrails looks
-// for the trail, by vehicle, driver and time, so
-// idx_location_points_vehicle_driver_timestamp answers it.
+// A trip is taken once its trail reaches its end, a fix in it recorded
+// early_seconds or less before end_time (the arrivals.Store contract says
+// why), or once its end is before uploads_closed_before and no fix of it can
+// still be uploaded. The fix is looked for in ListTrails' window, repeated
+// here, so that it is one the trail then handed over holds: the same
+// driver's fixes on the same vehicle from before the trip started, or from
+// the next trip, do not count. Like ListTrails it reads
+// idx_location_points_vehicle_driver_timestamp.
 func (q *Queries) ClaimTripsToLearn(ctx context.Context, arg ClaimTripsToLearnParams) ([]ClaimTripsToLearnRow, error) {
 	rows, err := q.db.Query(ctx, claimTripsToLearn,
 		arg.EndedBefore,
 		arg.UploadsClosedBefore,
 		arg.EarlySeconds,
-		arg.LateSeconds,
 		arg.BatchSize,
 	)
 	if err != nil {
@@ -2532,7 +2541,8 @@ type ListTrailsRow struct {
 
 // The trails of the trips with these ids, in id order, each in the order
 // driven and capped at 10000 points of its own. The trail of one trip is read
-// with this query too, so the window below is written once.
+// with this query too. ClaimTripsToLearn repeats the window below to tell
+// whether a trail reaches its trip's end: change both together.
 // Trail derivation per spec §4.5: location_points.trip_id is a client string,
 // not trips.id, so trail points are matched by vehicle + driver + time window.
 // A live point is in the window when it was recorded after the trip started

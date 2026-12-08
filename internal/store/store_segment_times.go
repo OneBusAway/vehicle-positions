@@ -48,7 +48,6 @@ func (s *Store) LearnEndedTrips(ctx context.Context, endedBefore time.Time, limi
 			EndedBefore:         pgtype.Timestamptz{Time: endedBefore, Valid: true},
 			UploadsClosedBefore: pgtype.Timestamptz{Time: endedBefore.Add(-model.MaxHistoryAge), Valid: true},
 			EarlySeconds:        int64(arrivals.TrailEndEarly / time.Second),
-			LateSeconds:         int64(arrivals.TrailEndLate / time.Second),
 			BatchSize:           int32(limit),
 		})
 		if err != nil {
