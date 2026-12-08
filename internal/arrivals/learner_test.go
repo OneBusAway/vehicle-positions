@@ -3,6 +3,7 @@ package arrivals_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -15,15 +16,21 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // learnStore is a store of ended trips to learn from. Each call takes up to
 // limit of them, as the real one does; the first failures calls fail instead.
+// It keeps rows as the kept times, which the first readFailures reads of them
+// fail to give.
 type learnStore struct {
-	mu       sync.Mutex
-	waiting  []arrivals.EndedTrip
-	trails   map[int64][]model.LocationPoint
-	failures int
+	mu           sync.Mutex
+	waiting      []arrivals.EndedTrip
+	trails       map[int64][]model.LocationPoint
+	failures     int
+	rows         []arrivals.SegmentTime
+	readFailures int
+	reads        int
 
 	calls   []int // how many trips each call that did not fail took
 	cutoffs []time.Time
@@ -49,6 +56,36 @@ func (s *learnStore) LearnEndedTrips(ctx context.Context, endedBefore time.Time,
 	s.calls = append(s.calls, taken)
 	s.cutoffs = append(s.cutoffs, endedBefore)
 	return taken, nil
+}
+
+func (s *learnStore) SegmentTimes(context.Context) ([]arrivals.SegmentTime, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reads++
+	if s.readFailures > 0 {
+		s.readFailures--
+		return nil, errors.New("database is away")
+	}
+	return slices.Clone(s.rows), nil
+}
+
+// keep replaces the kept times, and fail makes the next n reads of them fail.
+func (s *learnStore) keep(rows ...arrivals.SegmentTime) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rows = rows
+}
+
+func (s *learnStore) fail(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readFailures = n
+}
+
+func (s *learnStore) timesRead() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads
 }
 
 func (s *learnStore) add(trips ...arrivals.EndedTrip) {
@@ -203,8 +240,16 @@ func TestLearner_WaitsForASchedule(t *testing.T) {
 	assert.Eventually(t, func() bool { _, taken := st.stretchesOf(1); return taken }, eventually, tick)
 }
 
-// blockingStore holds each call until its context is cancelled.
-type blockingStore struct{ entered chan struct{} }
+// blockingStore holds each call for trips until its context is cancelled. It
+// keeps rows as the kept times.
+type blockingStore struct {
+	entered chan struct{}
+	rows    []arrivals.SegmentTime
+}
+
+func (s *blockingStore) SegmentTimes(context.Context) ([]arrivals.SegmentTime, error) {
+	return s.rows, nil
+}
 
 func (s *blockingStore) LearnEndedTrips(ctx context.Context, _ time.Time, _ int,
 	_ func(arrivals.EndedTrip, []model.LocationPoint) []arrivals.Stretch) (int, error) {
@@ -233,4 +278,102 @@ func TestLearner_StopCancelsAPassInFlight(t *testing.T) {
 	case <-time.After(eventually):
 		t.Fatal("Stop did not return while a pass was in flight")
 	}
+}
+
+// obDelays is the delay predicted at each stop ahead of a vehicle standing
+// at OB's second stop at 14:05, on time.
+func obDelays(t *testing.T, ix *rider.Index, predict tracking.ArrivalPredictor) []float64 {
+	t.Helper()
+	ob := ridertest.MustTrip(t, ix, "OB")
+	day := reportingtest.ReportDayStart
+	got := predict(ob, day, ix.Timezone(), ob.StopTimes[1].AlongShape, day.Add(reportingtest.HMS(14, 5, 0)), 0)
+	delays := make([]float64, 0, len(got))
+	for _, a := range got {
+		delays = append(delays, a.Delay.Seconds())
+	}
+	return delays
+}
+
+// slowOB3 is five drives of OB2 to OB3 that took a minute longer than the
+// five the timetable gives: 45 s over with the five at its pace.
+var slowOB3 = arrivals.SegmentTime{FromStopID: "OB2", ToStopID: "OB3", DayType: arrivals.Weekday, Hour: 14, Runs: 5, Took: 6 * time.Minute, Scheduled: 5 * time.Minute}
+
+// TestLearner_PredictsWithTheKeptTimes: the predictor answers in the stops'
+// own ids and sequence numbers, from the times the learner read at start.
+func TestLearner_PredictsWithTheKeptTimes(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	ob := ridertest.MustTrip(t, ix, "OB")
+	st := &learnStore{rows: []arrivals.SegmentTime{slowOB3}}
+
+	predict := startLearner(t, st, func() *rider.Index { return ix }, time.Hour).Predictor()
+
+	require.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 45, 45, 45}) }, eventually, tick)
+	day := reportingtest.ReportDayStart
+	got := predict(ob, day, ix.Timezone(), ob.StopTimes[1].AlongShape, day.Add(reportingtest.HMS(14, 5, 0)), 0)
+	assert.Equal(t, []tracking.PredictedArrival{
+		{StopID: "OB2", StopSequence: 2, Time: day.Add(reportingtest.HMS(14, 5, 0)), Delay: 0},
+		{StopID: "OB3", StopSequence: 3, Time: day.Add(reportingtest.HMS(14, 10, 45)), Delay: 45 * time.Second},
+		{StopID: "OB4", StopSequence: 4, Time: day.Add(reportingtest.HMS(14, 15, 45)), Delay: 45 * time.Second},
+		{StopID: "OB5", StopSequence: 5, Time: day.Add(reportingtest.HMS(14, 20, 45)), Delay: 45 * time.Second},
+	}, got)
+
+	// Past the last stop there is nothing ahead.
+	assert.Nil(t, predict(ob, day, ix.Timezone(), ob.Shape.Length+100, day.Add(reportingtest.HMS(14, 25, 0)), 0))
+}
+
+// TestLearner_PredictsWithTheKeptTimesDuringTheFirstPass: a server turned on
+// over a backlog of trips may take a while over its first pass, and predicts
+// with what is already kept while it does.
+func TestLearner_PredictsWithTheKeptTimesDuringTheFirstPass(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	st := &blockingStore{entered: make(chan struct{}, 1), rows: []arrivals.SegmentTime{slowOB3}}
+
+	predict := startLearner(t, st, func() *rider.Index { return ix }, time.Hour).Predictor()
+	<-st.entered
+
+	assert.Equal(t, []float64{0, 45, 45, 45}, obDelays(t, ix, predict))
+}
+
+// TestLearner_ReadsTheKeptTimesAgainAfterEachPass: what a pass, or another
+// server on the same database, learned is predicted with from the next pass.
+func TestLearner_ReadsTheKeptTimesAgainAfterEachPass(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	st := &learnStore{}
+	predict := startLearner(t, st, func() *rider.Index { return ix }, tick).Predictor()
+	require.Eventually(t, func() bool { return st.timesRead() >= 2 }, eventually, tick)
+	assert.Equal(t, []float64{0, 0, 0, 0}, obDelays(t, ix, predict), "nothing kept is the timetable and the delay")
+
+	st.keep(slowOB3)
+
+	assert.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 45, 45, 45}) }, eventually, tick)
+}
+
+// TestLearner_KeepsTheTimesItHasWhenTheyCannotBeRead: a read that fails
+// leaves the times read last, not none, and the next pass reads again.
+func TestLearner_KeepsTheTimesItHasWhenTheyCannotBeRead(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	st := &learnStore{rows: []arrivals.SegmentTime{slowOB3}}
+	predict := startLearner(t, st, func() *rider.Index { return ix }, tick).Predictor()
+	require.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 45, 45, 45}) }, eventually, tick)
+
+	st.fail(1000)
+	st.keep()
+	reads := st.timesRead()
+	require.Eventually(t, func() bool { return st.timesRead() >= reads+3 }, eventually, tick)
+	assert.Equal(t, []float64{0, 45, 45, 45}, obDelays(t, ix, predict))
+
+	st.fail(0)
+	assert.Eventually(t, func() bool { return slices.Equal(obDelays(t, ix, predict), []float64{0, 0, 0, 0}) }, eventually, tick)
+}
+
+// TestLearner_PredictsTheTimetableUntilTheTimesAreRead: before the kept times
+// have been read, the predictions are the timetable plus the delay, not none.
+func TestLearner_PredictsTheTimetableUntilTheTimesAreRead(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	st := &learnStore{rows: []arrivals.SegmentTime{slowOB3}, readFailures: 1000}
+
+	predict := startLearner(t, st, func() *rider.Index { return ix }, tick).Predictor()
+
+	require.Eventually(t, func() bool { return st.timesRead() >= 2 }, eventually, tick)
+	assert.Equal(t, []float64{0, 0, 0, 0}, obDelays(t, ix, predict))
 }

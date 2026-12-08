@@ -852,3 +852,8 @@ SET runs = LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
     scheduled_s = segment_times.scheduled_s
         + (EXCLUDED.scheduled_s - segment_times.scheduled_s) / LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
     updated_at = now();
+
+-- name: ListSegmentTimes :many
+-- Every kept time: the server holds them all in memory to predict from.
+SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s
+FROM segment_times;

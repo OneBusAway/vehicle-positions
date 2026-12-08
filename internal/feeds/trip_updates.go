@@ -23,7 +23,10 @@ func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
 // buildTripUpdates is one TripUpdate per vehicle whose delay was measured
 // (measuredTrip). A OneBusAway server reads a TripUpdate without a delay as
 // exactly on time and predicts every later stop from it, so a vehicle whose
-// delay is not known is left out, not published as on time.
+// delay is not known is left out, not published as on time. A vehicle with
+// predicted arrivals has a stop_time_update for each stop ahead
+// (predictedUpdates); without them it has the one described below, as it had
+// before arrival predictions, byte for byte.
 //
 // Rider-derived trips are not passed in: their positions are already an
 // estimate from riders' reports, and a delay worked out from them would be a
@@ -43,34 +46,63 @@ func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 		// In whole seconds, rounded as the admin live answer rounds it.
 		delay := v.ScheduleDeviation.Round(time.Second)
 		seconds := proto.Int32(int32(delay / time.Second))
+		updates := predictedUpdates(v.PredictedArrivals)
+		if updates == nil {
+			// The validator requires one stop_time_update (E041). It is the
+			// stop the positions feed names, the one the vehicle is at or
+			// heading to, and carries the same delay, since a stop's delay
+			// takes precedence over the trip's. Its time is the stop's
+			// scheduled arrival plus that delay: a delay alone needs a time
+			// in stop_times.txt to be added to, and a stop between
+			// timepoints often has none there (E046). SCHEDULED is the
+			// default, set so the validator does not warn W009.
+			updates = []*gtfsrt.TripUpdate_StopTimeUpdate{{
+				StopSequence: proto.Uint32(uint32(v.StopSequence)),
+				StopId:       proto.String(v.StopID),
+				Arrival: &gtfsrt.TripUpdate_StopTimeEvent{
+					Delay: seconds,
+					Time:  proto.Int64(v.ScheduledArrival.Add(delay).Round(time.Second).Unix()),
+				},
+				ScheduleRelationship: gtfsrt.TripUpdate_StopTimeUpdate_SCHEDULED.Enum(),
+			}}
+		}
 		entities = append(entities, &gtfsrt.FeedEntity{
 			Id: proto.String(v.VehicleID),
 			TripUpdate: &gtfsrt.TripUpdate{
-				Trip:      driverTrip(v),
-				Vehicle:   vehicleDescriptor(v),
-				Timestamp: proto.Uint64(ts),
-				Delay:     seconds,
-				// The validator requires one stop_time_update (E041). It is
-				// the stop the positions feed names, the one the vehicle is at
-				// or heading to, and carries the same delay, since a stop's
-				// delay takes precedence over the trip's. Its time is the
-				// stop's scheduled arrival plus that delay: a delay alone
-				// needs a time in stop_times.txt to be added to, and a stop
-				// between timepoints often has none there (E046). SCHEDULED is
-				// the default, set so the validator does not warn W009.
-				StopTimeUpdate: []*gtfsrt.TripUpdate_StopTimeUpdate{{
-					StopSequence: proto.Uint32(uint32(v.StopSequence)),
-					StopId:       proto.String(v.StopID),
-					Arrival: &gtfsrt.TripUpdate_StopTimeEvent{
-						Delay: seconds,
-						Time:  proto.Int64(v.ScheduledArrival.Add(delay).Round(time.Second).Unix()),
-					},
-					ScheduleRelationship: gtfsrt.TripUpdate_StopTimeUpdate_SCHEDULED.Enum(),
-				}},
+				Trip:           driverTrip(v),
+				Vehicle:        vehicleDescriptor(v),
+				Timestamp:      proto.Uint64(ts),
+				Delay:          seconds,
+				StopTimeUpdate: updates,
 			},
 		})
 	}
 	return clock.message(entities)
+}
+
+// predictedUpdates is a stop_time_update for each stop a vehicle is expected
+// at, from the one it is at or heading to on, and nil for none. Each carries
+// its own delay and the time it comes to, for the reasons the single update
+// carries both, and their times rise from stop to stop (E022): the predictor
+// keeps them at least a second apart. The trip's delay stays the one
+// measured, for a consumer that reads only that.
+func predictedUpdates(arrivals []tracking.PredictedArrival) []*gtfsrt.TripUpdate_StopTimeUpdate {
+	if len(arrivals) == 0 {
+		return nil
+	}
+	updates := make([]*gtfsrt.TripUpdate_StopTimeUpdate, 0, len(arrivals))
+	for _, a := range arrivals {
+		updates = append(updates, &gtfsrt.TripUpdate_StopTimeUpdate{
+			StopSequence: proto.Uint32(uint32(a.StopSequence)),
+			StopId:       proto.String(a.StopID),
+			Arrival: &gtfsrt.TripUpdate_StopTimeEvent{
+				Delay: proto.Int32(int32(a.Delay.Round(time.Second) / time.Second)),
+				Time:  proto.Int64(a.Time.Unix()),
+			},
+			ScheduleRelationship: gtfsrt.TripUpdate_StopTimeUpdate_SCHEDULED.Enum(),
+		})
+	}
+	return updates
 }
 
 // measuredTrip reports whether v's delay against its trip's timetable is

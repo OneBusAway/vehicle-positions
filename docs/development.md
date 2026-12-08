@@ -288,7 +288,9 @@ need JDK 17, Maven and `jq`; no database or Docker.
    notices are in force, and the three feeds are fetched four times, five
    seconds apart. Each feed goes in its own directory, `vehicle-positions/`,
    `trip-updates/` and `service-alerts/`, because the validator compares each
-   snapshot with the one before it; `combined/` holds the positions and the
+   snapshot with the one before it; `trip-updates-predicted/` is the trip
+   updates feed as it is with `ARRIVAL_PREDICTIONS_ENABLED` on, predicted from
+   kept times set in the test, and `combined/` holds the positions and the
    trip updates in one message, the only form on which the validator runs its
    cross-feed rules, such as E047 (a trip paired with a different `vehicle.id`
    in each feed). The notices cover the whole network, a route, a stop and a
@@ -317,7 +319,7 @@ need JDK 17, Maven and `jq`; no database or Docker.
    fetch time from the file name instead of the file's modified time:
 
    ```bash
-   for feed in vehicle-positions trip-updates combined service-alerts; do
+   for feed in vehicle-positions trip-updates trip-updates-predicted combined service-alerts; do
      java -jar /tmp/gtfs-realtime-validator/gtfs-realtime-validator-lib/target/gtfs-realtime-validator-lib-1.0.0-SNAPSHOT-withAllDependencies.jar \
        -gtfs /tmp/feed-snapshots/gtfs.zip -gtfsRealtimePath /tmp/feed-snapshots/$feed -sort name
    done
@@ -337,9 +339,10 @@ both for the vehicle whose driver knows only the route: `W006` because its trip
 has no `trip_id`, and `W009` (`schedule_relationship` not populated) because a
 route alone names no trip to be scheduled against. Every trip the feed does
 name is `SCHEDULED`, or `UNSCHEDULED` when `frequencies.txt` runs it by
-headway. `trip-updates/` and `service-alerts/` have none. `combined/` repeats
-those two and adds `W003` for each vehicle and trip in the positions feed with
-no trip update: the route-only vehicle, the parked one, and the rider-reported
+headway. `trip-updates/`, `trip-updates-predicted/` and `service-alerts/` have
+none. `combined/` repeats those two and adds `W003` for each vehicle and trip
+in the positions feed with no trip update: the route-only vehicle, the parked
+one, and the rider-reported
 trip, which the trip updates feed leaves out by design. Any line starting with `E` is what fails CI.
 
 ## Simulating Vehicle Traffic

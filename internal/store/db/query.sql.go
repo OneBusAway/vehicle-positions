@@ -2384,6 +2384,50 @@ func (q *Queries) ListRidesOfAnyStatus(ctx context.Context, arg ListRidesOfAnySt
 	return items, nil
 }
 
+const listSegmentTimes = `-- name: ListSegmentTimes :many
+SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s
+FROM segment_times
+`
+
+type ListSegmentTimesRow struct {
+	FromStopID string
+	ToStopID   string
+	DayType    int16
+	Hour       int16
+	Runs       int32
+	MeanS      float64
+	ScheduledS float64
+}
+
+// Every kept time: the server holds them all in memory to predict from.
+func (q *Queries) ListSegmentTimes(ctx context.Context) ([]ListSegmentTimesRow, error) {
+	rows, err := q.db.Query(ctx, listSegmentTimes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSegmentTimesRow
+	for rows.Next() {
+		var i ListSegmentTimesRow
+		if err := rows.Scan(
+			&i.FromStopID,
+			&i.ToStopID,
+			&i.DayType,
+			&i.Hour,
+			&i.Runs,
+			&i.MeanS,
+			&i.ScheduledS,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceDayTotals = `-- name: ListServiceDayTotals :many
 SELECT service_date, on_time_early_s, on_time_late_s, totals
 FROM service_day_totals

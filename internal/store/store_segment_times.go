@@ -15,6 +15,27 @@ import (
 
 var _ arrivals.Store = (*Store)(nil)
 
+// SegmentTimes implements arrivals.Store.
+func (s *Store) SegmentTimes(ctx context.Context) ([]arrivals.SegmentTime, error) {
+	rows, err := s.queries.ListSegmentTimes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list segment times: %w", err)
+	}
+	times := make([]arrivals.SegmentTime, 0, len(rows))
+	for _, r := range rows {
+		times = append(times, arrivals.SegmentTime{
+			FromStopID: r.FromStopID,
+			ToStopID:   r.ToStopID,
+			DayType:    arrivals.DayType(r.DayType),
+			Hour:       int(r.Hour),
+			Runs:       int(r.Runs),
+			Took:       time.Duration(r.MeanS * float64(time.Second)),
+			Scheduled:  time.Duration(r.ScheduledS * float64(time.Second)),
+		})
+	}
+	return times, nil
+}
+
 // LearnEndedTrips implements arrivals.Store. The trips it takes stay locked
 // until it returns, and a trip another server holds is passed over, so two
 // servers on one database never learn from the same trip.

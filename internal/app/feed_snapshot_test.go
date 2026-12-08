@@ -20,9 +20,11 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -62,6 +64,13 @@ const (
 // them (a trip paired with a different vehicle.id in each feed), only on a
 // message that carries both.
 //
+// trip-updates-predicted is the trip updates feed as it is with arrival
+// predictions on: bus-101's reports placed again by a locator that predicts
+// from kept times, in which vehicles take longer than TB's timetable gives
+// from ST1 to ST2 and from ST2 to ST3, so each of its stops ahead has a
+// stop_time_update with a learned time of its own (E022 is about their
+// order).
+//
 // The service alerts are the rider notices snapshotNotices puts on the board:
 // one for each thing a notice can cover, among them one that starts tomorrow
 // and one with no end. Another is published after the first round and one is
@@ -100,6 +109,13 @@ func TestWriteFeedSnapshots(t *testing.T) {
 	thresholds.ScheduleEarly, thresholds.ScheduleLate = 24*time.Hour, 24*time.Hour
 	// As main.go wires it, so the driver on a trip carries its stop fields.
 	tracker.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, thresholds.MaxShapeDistance))
+	predicting := tracking.NewTracker(5 * time.Minute)
+	t.Cleanup(predicting.Stop)
+	kept := arrivals.NewTable(snapshotSegmentTimes)
+	predicting.SetTripLocator(tracking.NewTripLocator(func() *rider.Index { return ix }, thresholds.MaxShapeDistance).
+		PredictingArrivals(arrivals.Predictor(func() *arrivals.Table { return kept })))
+	predictingSrv := httptest.NewServer(feeds.HandleGetTripUpdates(predicting))
+	t.Cleanup(predictingSrv.Close)
 	agg := rider.NewAggregator(thresholds, ix.Timezone())
 	trusted := api.TrustedSources{Feed: rider.NewTrustedFeed(nil, nil, defaultTrustedMaxAge), Tracker: tracker}
 	riderSvc := api.NewRiderService(apitest.NewFakeRiderStore(), agg, func() *rider.Index { return ix }, trusted, authtest.TestSecret, defaultRiderJWTTTL, false)
@@ -188,12 +204,14 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		// A driver on a trip who says how full the vehicle is, a driver who
 		// knows only the route, and a vehicle that is not in service and sends
 		// no bearing or speed.
-		postLocation(model.LocationReport{
+		onTripReport := model.LocationReport{
 			VehicleID: "bus-101", TripID: tb.ID, RouteID: tb.RouteID, StartDate: startDate,
 			Latitude: onTrip.Lat, Longitude: onTrip.Lon,
 			Bearing: float64ptr(tb.Shape.BearingAt(along + step)), Speed: float64ptr(feedSnapshotSpeed),
 			Timestamp: now.Unix(), OccupancyStatus: stringptr("FEW_SEATS_AVAILABLE"),
-		})
+		}
+		postLocation(onTripReport)
+		require.True(t, predicting.UpdateAuthorized(&onTripReport, time.Now()))
 		postLocation(model.LocationReport{
 			VehicleID: "bus-102", RouteID: t1.RouteID, StartDate: startDate,
 			Latitude: onRoute.Lat, Longitude: onRoute.Lon,
@@ -217,6 +235,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 
 		positionsBody, positions := fetchSnapshot(t, srv, "/gtfs-rt/vehicle-positions")
 		tripUpdatesBody, tripUpdates := fetchSnapshot(t, srv, "/gtfs-rt/trip-updates")
+		predictedBody, predicted := fetchSnapshot(t, predictingSrv, "/gtfs-rt/trip-updates")
 		serviceAlertsBody, serviceAlerts := fetchSnapshot(t, srv, "/gtfs-rt/service-alerts")
 		fetched := time.Now().UTC()
 		require.Len(t, serviceAlerts.GetEntity(), wantAlerts,
@@ -238,6 +257,12 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		require.Equal(t, "bus-101", tripUpdate.GetVehicle().GetId())
 		require.Equal(t, "ST2", tripUpdate.GetStopTimeUpdate()[0].GetStopId(),
 			"without bus-101 heading to ST2 the validator never sees a stop_time_update at an untimed stop")
+		require.Len(t, predicted.GetEntity(), 1)
+		predictedUpdates := predicted.GetEntity()[0].GetTripUpdate().GetStopTimeUpdate()
+		require.Len(t, predictedUpdates, 2, "bus-101 has ST2 and ST3 ahead of it")
+		require.Equal(t, []string{"ST2", "ST3"}, []string{predictedUpdates[0].GetStopId(), predictedUpdates[1].GetStopId()})
+		require.Greater(t, predictedUpdates[0].GetArrival().GetTime(), tripUpdate.GetStopTimeUpdate()[0].GetArrival().GetTime(),
+			"the learned times must move the prediction, or the validator checks only what the plain feed has")
 
 		// Both feeds give an entity its vehicle's id, and ids must be unique
 		// within a message, so the trip updates go into it under ids of their
@@ -249,7 +274,7 @@ func TestWriteFeedSnapshots(t *testing.T) {
 			combined.Entity = append(combined.Entity, e)
 		}
 		combined.Header.Timestamp = proto.Uint64(max(positions.GetHeader().GetTimestamp(), tripUpdates.GetHeader().GetTimestamp()))
-		for _, feed := range []*gtfsrt.FeedMessage{positions, tripUpdates, combined, serviceAlerts} {
+		for _, feed := range []*gtfsrt.FeedMessage{positions, tripUpdates, predicted, combined, serviceAlerts} {
 			requireUniqueEntityIDs(t, feed)
 		}
 		combinedBody, err := proto.Marshal(combined)
@@ -258,7 +283,8 @@ func TestWriteFeedSnapshots(t *testing.T) {
 		// With -sort name the validator takes the fetch time from the last 20
 		// characters of the name, so the result does not depend on file mtimes.
 		stamp := fetched.Format("2006-01-02T15-04-05Z") + ".pb"
-		for feed, body := range map[string][]byte{"vehicle-positions": positionsBody, "trip-updates": tripUpdatesBody, "combined": combinedBody, "service-alerts": serviceAlertsBody} {
+		for feed, body := range map[string][]byte{"vehicle-positions": positionsBody, "trip-updates": tripUpdatesBody,
+			"trip-updates-predicted": predictedBody, "combined": combinedBody, "service-alerts": serviceAlertsBody} {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, feed, feed+"-"+stamp), body, 0o644))
 		}
 	}
@@ -266,7 +292,17 @@ func TestWriteFeedSnapshots(t *testing.T) {
 
 // feedSnapshotDirs are the directories TestWriteFeedSnapshots writes, one
 // validator run each.
-var feedSnapshotDirs = []string{"vehicle-positions", "trip-updates", "combined", "service-alerts"}
+var feedSnapshotDirs = []string{"vehicle-positions", "trip-updates", "trip-updates-predicted", "combined", "service-alerts"}
+
+// snapshotSegmentTimes are the kept times trip-updates-predicted is predicted
+// from: fifty drives each of ST1 to ST2 a minute and a half over the
+// timetable, and of ST2 to ST3 a minute over, in an hour of another kind of
+// day, so they count at whatever time the test runs through what is usual
+// for the stop pair.
+var snapshotSegmentTimes = []arrivals.SegmentTime{
+	{FromStopID: "ST1", ToStopID: "ST2", DayType: arrivals.Sunday, Hour: 3, Runs: 50, Took: 390 * time.Second, Scheduled: 300 * time.Second},
+	{FromStopID: "ST2", ToStopID: "ST3", DayType: arrivals.Sunday, Hour: 3, Runs: 50, Took: 360 * time.Second, Scheduled: 300 * time.Second},
+}
 
 // snapshotNotices are the rider notices the service alerts snapshots start
 // with, over the fixture schedule: the whole network, a route, a stop and a

@@ -29,6 +29,8 @@ type TripLocator struct {
 	// maxShapeDistance is the rider engine's off-route distance
 	// (RIDER_MAX_SHAPE_DISTANCE), the one the catalog hands the driver apps.
 	maxShapeDistance float64
+	// predict is nil unless arrival predictions are on.
+	predict ArrivalPredictor
 }
 
 // NewTripLocator returns a TripLocator that reads the schedule from index and
@@ -36,6 +38,14 @@ type TripLocator struct {
 // off the route.
 func NewTripLocator(index func() *rider.Index, maxShapeDistance float64) *TripLocator {
 	return &TripLocator{index: index, maxShapeDistance: maxShapeDistance}
+}
+
+// PredictingArrivals is l that also predicts, with p, when each vehicle it
+// places with a known delay is expected at the stops ahead of it.
+func (l *TripLocator) PredictingArrivals(p ArrivalPredictor) *TripLocator {
+	predicting := *l
+	predicting.predict = p
+	return &predicting
 }
 
 // tripPlace is where a report put its vehicle on its trip.
@@ -53,6 +63,9 @@ type tripPlace struct {
 	// scheduledArrival is when the timetable has the trip reach stopID on the
 	// run deviation was measured against; nil whenever deviation is.
 	scheduledArrival *time.Time
+	// arrivals is when the vehicle is expected at each stop from stopID on;
+	// nil unless the locator predicts arrivals and deviation is known.
+	arrivals []PredictedArrival
 }
 
 // locate places a report on its trip, projecting it from hint, where the
@@ -71,8 +84,9 @@ type tripPlace struct {
 //
 // A placed report also says how far from its timetable it put the vehicle
 // (scheduleDeviation), against the run runDayStart finds, and when that run is
-// due at the stop. An unplaced one says nothing: a vehicle off its route is
-// not early or late on it.
+// due at the stop, and, when the locator predicts arrivals, when the vehicle
+// is expected at each stop ahead. An unplaced one says nothing: a vehicle off
+// its route is not early or late on it.
 func (l *TripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace {
 	unplaced := tripPlace{alongShape: hint}
 	ix := l.index()
@@ -108,9 +122,13 @@ func (l *TripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace
 	if dayStart, ok := runDayStart(ix, trip, loc); ok {
 		// scheduleDeviation judges the vehicle by the same stop, so it is
 		// named whenever the deviation is known.
-		if d, ok := scheduleDeviation(trip, dayStart, along, time.Unix(loc.Timestamp, 0)); ok {
+		at := time.Unix(loc.Timestamp, 0)
+		if d, ok := scheduleDeviation(trip, dayStart, along, at); ok {
 			arrival := dayStart.Add(stop.Arrival)
 			place.deviation, place.scheduledArrival = &d, &arrival
+			if l.predict != nil {
+				place.arrivals = l.predict(trip, dayStart, ix.Timezone(), along, at, d)
+			}
 		}
 	}
 	return place

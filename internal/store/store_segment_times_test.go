@@ -233,3 +233,35 @@ func TestLearnEndedTrips_PassesOverATripAnotherServerHolds(t *testing.T) {
 	assert.Equal(t, 1, take())
 	assert.Equal(t, []int64{held}, got, "it is there to learn from once the other lets go")
 }
+
+// TestSegmentTimes: what the store gives to predict from is what was kept,
+// with its seconds as durations.
+func TestSegmentTimes(t *testing.T) {
+	fx := newLearnFixture(t)
+	ctx := context.Background()
+	fx.ended("T1", fx.now.Add(-2*time.Hour), fx.now.Add(-time.Hour))
+
+	none, err := fx.store.SegmentTimes(ctx)
+	require.NoError(t, err)
+	assert.NotNil(t, none)
+	assert.Empty(t, none)
+
+	_, err = fx.store.LearnEndedTrips(ctx, fx.now, 1, func(arrivals.EndedTrip, []model.LocationPoint) []arrivals.Stretch {
+		saturday := drive("ST2", "ST3", 17, 250*time.Second, 300*time.Second)
+		saturday.DayType = arrivals.Saturday
+		return []arrivals.Stretch{
+			drive("ST1", "ST2", 8, 88*time.Second, 300*time.Second),
+			drive("ST1", "ST2", 8, 89*time.Second, 300*time.Second),
+			saturday,
+		}
+	})
+	require.NoError(t, err)
+
+	got, err := fx.store.SegmentTimes(ctx)
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []arrivals.SegmentTime{
+		{FromStopID: "ST1", ToStopID: "ST2", DayType: arrivals.Weekday, Hour: 8, Runs: 2, Took: 88500 * time.Millisecond, Scheduled: 300 * time.Second},
+		{FromStopID: "ST2", ToStopID: "ST3", DayType: arrivals.Saturday, Hour: 17, Runs: 1, Took: 250 * time.Second, Scheduled: 300 * time.Second},
+	}, got)
+}

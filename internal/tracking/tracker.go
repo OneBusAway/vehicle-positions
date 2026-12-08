@@ -4,6 +4,7 @@
 package tracking
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -67,6 +68,11 @@ type VehicleState struct {
 	// placed, in metres: the projection hint for its next report on that trip.
 	// It is nil until the vehicle has been placed on its current trip.
 	AlongShape *float64
+	// PredictedArrivals is when the vehicle is expected at each stop of its
+	// trip from StopID on, in stop order, worked out as the report was
+	// accepted (internal/arrivals). nil unless arrival predictions are on
+	// and ScheduleDeviation is known.
+	PredictedArrivals []PredictedArrival
 }
 
 // Tracker maintains an in-memory map of current vehicle positions.
@@ -293,6 +299,7 @@ func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 		ScheduleDeviation: place.deviation,
 		ScheduledArrival:  place.scheduledArrival,
 		AlongShape:        place.alongShape,
+		PredictedArrivals: place.arrivals,
 		// Not carried over from the vehicle's previous report: a driver app
 		// is to send it with every report while the driver has one set, so a
 		// report without it means the driver has cleared it.
@@ -325,6 +332,7 @@ func (t *Tracker) ActiveVehicles() []*VehicleState {
 			copy.ScheduleDeviation = copyOf(v.ScheduleDeviation)
 			copy.ScheduledArrival = copyOf(v.ScheduledArrival)
 			copy.AlongShape = copyOf(v.AlongShape)
+			copy.PredictedArrivals = slices.Clone(v.PredictedArrivals)
 			active = append(active, &copy)
 		}
 	}

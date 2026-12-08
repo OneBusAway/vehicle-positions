@@ -220,12 +220,19 @@ that have ended, five minutes or more ago, and keeps a mean for each pair of
 stops, kind of day (weekday, Saturday, Sunday) and hour. It keeps those means
 and not the points, so [location retention](#location-retention) may delete
 the trails afterwards. The first pass after it is turned on works through
-every ended trip whose trail is still kept. Nothing is published from what is
-learned yet: the Trip Updates feed is the same with it on or off.
+every ended trip whose trail is still kept.
+
+From those means it predicts, as each report comes in, when the vehicle will
+reach every stop ahead of it, and the Trip Updates feed carries a
+`stop_time_update` for each of those stops instead of the one it carries off.
+With nothing learned yet for a stretch, the prediction for it is the
+timetable plus the delay measured now, which is what a reader of the feed
+works out for itself when this is off. Off, the feed is byte for byte what it
+was before this setting existed.
 
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
-| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips. When off, no trip is read and nothing is kept. Unparseable: warn and default. |
+| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips, and publish a predicted arrival for each stop ahead of each vehicle in the Trip Updates feed. When off, no trip is read, nothing is kept and the feed carries one `stop_time_update` per vehicle. Unparseable: warn and default. |
 
 ## Security and proxying
 
