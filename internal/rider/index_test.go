@@ -487,7 +487,7 @@ func TestBuildIndex_FrequencyBased(t *testing.T) {
 			"T1,06:00:00,22:00:00,600,0\n" +
 			"T2,06:00:00,22:00:00,600,1\n" +
 			"T3,06:00:00,09:00:00,900,\n"})
-	static, err := gtfs.ParseStatic(zipFixtureFiles(t, files), gtfs.ParseStaticOptions{})
+	static, err := parseStatic(zipFixtureFiles(t, files), "fixture")
 	require.NoError(t, err)
 	ix, err := BuildIndex(static, "fixture", fixtureLoadedAt)
 	require.NoError(t, err)
