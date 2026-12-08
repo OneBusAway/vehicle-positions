@@ -43,14 +43,25 @@ func TestParseRiderStopURL(t *testing.T) {
 }
 
 func TestRiderStopURL_For(t *testing.T) {
-	path := RiderStopURL("https://wayfinder.example.org/stops/1_{stop_id}")
-	assert.Equal(t, "https://wayfinder.example.org/stops/1_75403", path.For("75403"))
-	assert.Equal(t, "https://wayfinder.example.org/stops/1_Bay%204%2FNorth%20%C3%A9", path.For("Bay 4/North é"),
-		"a space, a slash and a letter beyond ASCII stay inside the path's last part")
-
+	part := RiderStopURL("https://wayfinder.example.org/stops/{stop_id}")
+	prefixed := RiderStopURL("https://wayfinder.example.org/stops/1_{stop_id}")
 	query := RiderStopURL("https://oba.example.org/where/stop.action?id=1_{stop_id}&mode=stop")
-	assert.Equal(t, "https://oba.example.org/where/stop.action?id=1_A%26B+c&mode=stop", query.For("A&B c"),
-		"in the query the ID cannot end its own value")
-
-	assert.Empty(t, RiderStopURL("").For("75403"), "no rider app, no address")
+	for _, tc := range []struct {
+		name   string
+		stops  RiderStopURL
+		stopID string
+		want   string
+	}{
+		{"an ID", prefixed, "75403", "https://wayfinder.example.org/stops/1_75403"},
+		{"a space, a slash and a letter beyond ASCII stay inside the path's last part", prefixed, "Bay 4/North é", "https://wayfinder.example.org/stops/1_Bay%204%2FNorth%20%C3%A9"},
+		{"in the query the ID cannot end its own value", query, "A&B c", "https://oba.example.org/where/stop.action?id=1_A%26B+c&mode=stop"},
+		{"a part of the path that is only . is a step a browser takes, escaped or not", part, ".", ""},
+		{"and so is ..", part, "..", ""},
+		{"dots with more in their part of the path are a name", prefixed, "..", "https://wayfinder.example.org/stops/1_.."},
+		{"dots in the query are only a value", query, "..", "https://oba.example.org/where/stop.action?id=1_..&mode=stop"},
+		{"dots in the address as written are the app's own", RiderStopURL("https://wayfinder.example.org/./stops/{stop_id}"), "ST2", "https://wayfinder.example.org/./stops/ST2"},
+		{"no rider app, no address", "", "75403", ""},
+	} {
+		assert.Equal(t, tc.want, tc.stops.For(tc.stopID), tc.name)
+	}
 }

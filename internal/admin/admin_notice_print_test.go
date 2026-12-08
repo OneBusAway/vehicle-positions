@@ -146,6 +146,9 @@ func TestNewNoticePrint_WhatHasNoSheet(t *testing.T) {
 	assert.True(t, none.NoSchedule)
 	assert.True(t, none.General, "the general sheet needs no schedule")
 	assert.Empty(t, none.Groups)
+	none = newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, gone[0], gone[1]), gone, nil, nil, "", noticeNow)
+	assert.True(t, none.NoSchedule)
+	assert.Empty(t, none.Gone, "with no schedule every target is gone, which NoSchedule already says")
 }
 
 // TestNewNoticePrint_WhatTheScheduleLeavesOut: a stop with no name is listed
@@ -333,6 +336,15 @@ func TestNoticePrintPage_WithNoScheduleLoaded(t *testing.T) {
 	body := getAdminPage(t, mux, "/admin/notices/1/print")
 	assert.Contains(t, body, "No schedule is loaded, so this page cannot tell which stops the notice reaches. Its sheet for the whole network can still be printed.")
 	assert.Contains(t, body, "Whole network")
+
+	// The board finds every stop and route gone with no schedule: the page
+	// says so once, not again target by target.
+	detour := aNotice(2, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R1"})
+	mux = noticePrintSiteOver(t, nil, &fakeNoticeStore{}, detour)
+	body = getAdminPage(t, mux, "/admin/notices/2/print")
+	assert.Contains(t, body, "No schedule is loaded, so this page cannot tell which stops the notice reaches.")
+	assert.NotContains(t, body, "not in the schedule loaded now")
+	assert.Equal(t, 1, strings.Count(body, `class="banner banner-warn"`))
 }
 
 func TestNoticePrintPage_AskedForWhatIsNoNotice(t *testing.T) {
@@ -580,6 +592,12 @@ func TestNewNoticePrint_WhereTheCodesGo(t *testing.T) {
 	assert.Nil(t, p.Sheets[1].QR.Code, "too long for a code a rider can scan")
 	assert.Equal(t, "wayfinder.example.org", p.Sheets[1].QR.Host)
 	assert.Empty(t, p.Codes)
+
+	sheets := []stopSheet{{StopID: ".."}, {StopID: "ST2"}}
+	drawStopCodes(sheets, RiderStopURL("https://wayfinder.example.org/stops/{stop_id}"))
+	assert.Nil(t, sheets[0].QR.Code, "no address reaches a stop called ..")
+	assert.Empty(t, sheets[0].QR.Host, "so its sheet shows no code and no host")
+	assert.NotNil(t, sheets[1].QR.Code)
 }
 
 // TestNewNoticePrint_EveryStopsOwnCode: 200 stops' codes, drawn side by side,

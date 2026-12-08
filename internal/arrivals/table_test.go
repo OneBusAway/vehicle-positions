@@ -113,7 +113,10 @@ func TestTable_UpdateTakesInTheRowsThatChanged(t *testing.T) {
 }
 
 // TestTable_EstimatesWhileItIsUpdated: predictions ask the table for
-// estimates while a pass takes in what changed.
+// estimates while a pass takes in what changed. Without the race detector
+// this test may well pass with the table's lock taken out, and CI does not
+// run it: after changing how the table locks, run
+// go test -race ./internal/arrivals.
 func TestTable_EstimatesWhileItIsUpdated(t *testing.T) {
 	table := arrivals.NewTable(nil)
 	rows := make([]arrivals.SegmentTime, 0, 24)

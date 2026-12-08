@@ -113,7 +113,7 @@ Rules that apply to the whole table:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `RIDER_STOP_URL` | unset | The stop's page in your rider app, an `https` URL with `{stop_id}` where the stop's GTFS ID goes. For OneBusAway Wayfinder that is `https://<your wayfinder>/stops/<agency id>_{stop_id}`, with the agency ID your OneBusAway server gives the feed. A sheet printed for a stop carries a QR code to that page when its notice has no link of its own. Unset, such a sheet has no code. A value that is not an `https` URL with a host and `{stop_id}` stops the server at startup. |
+| `RIDER_STOP_URL` | unset | The stop's page in your rider app, an `https` URL with `{stop_id}` where the stop's GTFS ID goes. For OneBusAway Wayfinder that is `https://<your wayfinder>/stops/<agency id>_{stop_id}`, with the agency ID your OneBusAway server gives the feed. A sheet printed for a stop carries a QR code to that page when its notice has no link of its own. Unset, such a sheet has no code. A value that is not an `https` URL with a host and `{stop_id}`, or that contains a username or password, stops the server at startup. |
 
 ### Admin UI and proxying
 

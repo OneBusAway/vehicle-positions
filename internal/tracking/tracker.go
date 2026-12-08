@@ -333,7 +333,7 @@ func (t *Tracker) ActiveVehicles() []*VehicleState {
 			copy.ScheduleDeviation = copyOf(v.ScheduleDeviation)
 			copy.ScheduledArrival = copyOf(v.ScheduledArrival)
 			copy.AlongShape = copyOf(v.AlongShape)
-			copy.PredictedArrivals = arrivalsAfterQuiet(v.PredictedArrivals, time.Unix(v.Timestamp, 0), now.Sub(v.UpdatedAt))
+			copy.PredictedArrivals = arrivalsAfterQuiet(v.PredictedArrivals, time.Unix(v.Timestamp, 0), now.Sub(v.UpdatedAt), v.StoppedAt)
 			active = append(active, &copy)
 		}
 	}
