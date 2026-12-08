@@ -487,7 +487,7 @@ func TestBuildIndex_FrequencyBased(t *testing.T) {
 			"T1,06:00:00,22:00:00,600,0\n" +
 			"T2,06:00:00,22:00:00,600,1\n" +
 			"T3,06:00:00,09:00:00,900,\n"})
-	static, err := gtfs.ParseStatic(zipFixtureFiles(t, files), gtfs.ParseStaticOptions{})
+	static, err := parseStatic(zipFixtureFiles(t, files), "fixture")
 	require.NoError(t, err)
 	ix, err := BuildIndex(static, "fixture", fixtureLoadedAt)
 	require.NoError(t, err)
@@ -626,4 +626,27 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 	assert.Empty(t, ix.AgencyIDs())
 	assert.Len(t, ix.Routes(), 2)
 	assert.Empty(t, ix.StopAgencyIDs("ST1"), "an agency with no id cannot be named")
+
+	// The parser gives that agency the id "Test_id". An agency the feed
+	// itself gives that id has it, and is named like any other.
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "agency_id,agency_name,agency_url,agency_timezone\nTest_id,Test,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,agency_id,route_short_name,route_long_name,route_type\nR1,Test_id,1,Straight,3\nR2,,2,Loop,3\n",
+	})
+	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
+	assert.Equal(t, []string{"Test_id"}, ix.StopAgencyIDs("ST1"))
+	assert.Equal(t, []string{"Test_id"}, ix.StopAgencyIDs("LP2"), "a route that leaves the id out is the one agency's")
+
+	// A column that is there and empty is no id either, and the header is
+	// read past a byte order mark, as the parser reads it.
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "\ufeffagency_id,agency_name,agency_url,agency_timezone\n,Test,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,route_short_name,route_long_name,route_type\nR1,1,Straight,3\nR2,2,Loop,3\n",
+	})
+	assert.Empty(t, ix.AgencyIDs())
+	ix = fixtureIndexEditedFiles(t, map[string]string{
+		"agency.txt": "\ufeffagency_id,agency_name,agency_url,agency_timezone\nTest_id,Test,http://example.com,America/Los_Angeles\n",
+		"routes.txt": "route_id,route_short_name,route_long_name,route_type\nR1,1,Straight,3\nR2,2,Loop,3\n",
+	})
+	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
 }
