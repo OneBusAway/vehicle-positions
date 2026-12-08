@@ -16,11 +16,14 @@ import (
 
 // learnFixture is a store with no trips and no kept times, and a driver to
 // end trips as. ended stores a trip that ran from start to end, with a point
-// for each of offsets seconds after it started.
+// for each of offsets seconds after it started. A trip that ended before
+// dayAgo, model.MaxHistoryAge before now, is learned from whatever its trail
+// holds, as no fix of it can still be uploaded.
 type learnFixture struct {
 	store  *store.Store
 	userID int64
 	now    time.Time
+	dayAgo time.Time
 	ended  func(gtfsTripID string, start, end time.Time, offsets ...int) int64
 }
 
@@ -41,7 +44,8 @@ func newLearnFixture(t *testing.T) learnFixture {
 		}
 		return id
 	}
-	return learnFixture{store: st, userID: userID, now: time.Now().Truncate(time.Second), ended: ended}
+	now := time.Now().Truncate(time.Second)
+	return learnFixture{store: st, userID: userID, now: now, dayAgo: now.Add(-model.MaxHistoryAge), ended: ended}
 }
 
 func drive(from, to string, hour int, took, scheduled time.Duration) arrivals.Stretch {
@@ -53,9 +57,9 @@ func drive(from, to string, hour int, took, scheduled time.Duration) arrivals.St
 func TestLearnEndedTrips(t *testing.T) {
 	fx := newLearnFixture(t)
 	ctx := context.Background()
-	first := fx.ended("T1", fx.now.Add(-3*time.Hour), fx.now.Add(-2*time.Hour), 10, 20, 30)
-	second := fx.ended("T4", fx.now.Add(-2*time.Hour), fx.now.Add(-time.Hour), 10)
-	empty := fx.ended("", fx.now.Add(-50*time.Minute), fx.now.Add(-40*time.Minute))
+	first := fx.ended("T1", fx.dayAgo.Add(-3*time.Hour), fx.dayAgo.Add(-2*time.Hour), 10, 20, 30)
+	second := fx.ended("T4", fx.dayAgo.Add(-2*time.Hour), fx.dayAgo.Add(-time.Hour), 10)
+	empty := fx.ended("", fx.dayAgo.Add(-50*time.Minute), fx.dayAgo.Add(-40*time.Minute))
 
 	type handed struct {
 		trip   arrivals.EndedTrip
@@ -107,9 +111,9 @@ func TestLearnEndedTrips_WhichTrips(t *testing.T) {
 	fx := newLearnFixture(t)
 	ctx := context.Background()
 	cutoff := fx.now.Add(-5 * time.Minute)
-	a := fx.ended("A", fx.now.Add(-5*time.Hour), fx.now.Add(-4*time.Hour))
-	b := fx.ended("B", fx.now.Add(-4*time.Hour), fx.now.Add(-3*time.Hour))
-	c := fx.ended("C", fx.now.Add(-3*time.Hour), fx.now.Add(-2*time.Hour))
+	a := fx.ended("A", fx.dayAgo.Add(-5*time.Hour), fx.dayAgo.Add(-4*time.Hour))
+	b := fx.ended("B", fx.dayAgo.Add(-4*time.Hour), fx.dayAgo.Add(-3*time.Hour))
+	c := fx.ended("C", fx.dayAgo.Add(-3*time.Hour), fx.dayAgo.Add(-2*time.Hour))
 	fx.ended("D", fx.now.Add(-time.Hour), cutoff)
 	storetest.InsertReportTrip(t, fx.store, fx.userID, "bus-trip-1", "R1", "E", fx.now.Add(-time.Minute), nil)
 
@@ -133,14 +137,143 @@ func TestLearnEndedTrips_WhichTrips(t *testing.T) {
 	assert.Equal(t, []int64{a, b, c}, storetest.LearnedTrips(t, fx.store))
 }
 
+// TestLearnEndedTrips_WaitsForTheWholeTrail: a trip that ended within the
+// last day is taken once its trail reaches its end, a fix in it recorded
+// arrivals.TrailEndEarly or less before end_time, and is handed that trail.
+// A fix near the end that ListTrails puts in no trail of the trip does not
+// count. One whose trail stops short, most often a trip driven out of
+// coverage whose fixes the phone has yet to upload, waits for them, or for
+// the day after which none can come.
+func TestLearnEndedTrips_WaitsForTheWholeTrail(t *testing.T) {
+	fx := newLearnFixture(t)
+	ctx := context.Background()
+	early, skew := arrivals.TrailEndEarly, model.MaxTimestampSkew
+	// A fix of the driver's on the trip's vehicle, recorded at after the
+	// trip's end and received after it was recorded.
+	type fix struct{ at, received time.Duration }
+	cases := []struct {
+		name   string
+		length time.Duration
+		fixes  []fix
+		taken  bool
+	}{
+		{"a fix at the start of the end's window", time.Hour, []fix{{-early, time.Second}}, true},
+		{"a fix a second before it", time.Hour, []fix{{-early - time.Second, time.Second}}, false},
+		{"a fix from before the end, sent a minute late", time.Hour, []fix{{-10 * time.Second, time.Minute}}, true},
+		{"a fix stamped the second it ended, received after", time.Hour, []fix{{0, time.Second}}, false},
+		{"a fix stamped after the end by a clock ahead, received as it ended", time.Hour, []fix{{skew, -skew}}, true},
+		{"a fix stamped further ahead", time.Hour, []fix{{skew + time.Second, -skew - time.Second}}, false},
+		{"the next trip's live fix", time.Hour, []fix{{time.Minute, time.Second}}, false},
+		{"the next trip's fix, uploaded later", time.Hour, []fix{{time.Minute, time.Hour}}, false},
+		{"the end's fixes, uploaded later", time.Hour, []fix{{-time.Minute, time.Hour}}, true},
+		{"a fix from before a three-minute trip started", 3 * time.Minute, []fix{{-4 * time.Minute, time.Second}}, false},
+		{"one from before it started, uploaded later", 3 * time.Minute, []fix{{-4 * time.Minute, time.Hour}}, false},
+		{"the trip before's fix, stamped after this one started by a clock ahead", 3 * time.Minute, []fix{{-150 * time.Second, -90 * time.Second}}, false},
+		{"no fix", time.Hour, nil, false},
+	}
+	ids := make([]int64, len(cases))
+	var noFixEnd time.Time
+	for i, c := range cases {
+		// An hour and a half apart, so that no fix is near another trip.
+		start := fx.now.Add(-22*time.Hour + time.Duration(i)*90*time.Minute)
+		end := start.Add(c.length)
+		ids[i] = fx.ended(c.name, start, end)
+		for _, f := range c.fixes {
+			at := end.Add(f.at)
+			_, err := fx.store.Pool().Exec(ctx,
+				`INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
+				 VALUES ('bus-trip-1', $1, $2, 47.6, -122.33, $3, $4)`,
+				storetest.IDText(fx.userID), c.name, at.Unix(), at.Add(f.received))
+			require.NoError(t, err)
+		}
+		if c.fixes == nil {
+			noFixEnd = end
+		}
+	}
+	closed := fx.ended("closed", fx.dayAgo.Add(-time.Hour-time.Second), fx.dayAgo.Add(-time.Second))
+	stillOpen := fx.ended("still open", fx.dayAgo.Add(-time.Hour), fx.dayAgo)
+
+	// Fixes at the end of the trip with none that are not of it: the next
+	// driver's of the same vehicle, and the driver's on another vehicle.
+	_, err := fx.store.Pool().Exec(ctx, `INSERT INTO vehicles (id, label) VALUES ('bus-trip-2', 'Bus 2')`)
+	require.NoError(t, err)
+	for _, other := range [][2]string{{"bus-trip-1", storetest.IDText(fx.userID + 1)}, {"bus-trip-2", storetest.IDText(fx.userID)}} {
+		_, err := fx.store.Pool().Exec(ctx,
+			`INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
+			 VALUES ($1, $2, 'X', 47.6, -122.33, $3, $4)`, other[0], other[1], noFixEnd.Unix(), noFixEnd)
+		require.NoError(t, err)
+	}
+
+	trails := map[int64]int{}
+	_, err = fx.store.LearnEndedTrips(ctx, fx.now, 20, func(trip arrivals.EndedTrip, trail []model.LocationPoint) []arrivals.Stretch {
+		trails[trip.ID] = len(trail)
+		return nil
+	})
+	require.NoError(t, err)
+
+	for i, c := range cases {
+		n, taken := trails[ids[i]]
+		if assert.Equal(t, c.taken, taken, c.name) && taken {
+			assert.Equal(t, len(c.fixes), n, "%s: handed the trail that reached its end", c.name)
+		}
+	}
+	assert.Contains(t, trails, closed)
+	assert.NotContains(t, trails, stillOpen)
+}
+
+// TestLearnEndedTrips_ATripEndedOfflineWaitsThroughTheNextOne: a driver ends
+// a trip out of coverage and starts the next on the same vehicle once the
+// phone is back, before it has uploaded the first trip's last stretch. The
+// next trip's fixes are not the first's, so the first waits for its own, and
+// each is handed its own trail.
+func TestLearnEndedTrips_ATripEndedOfflineWaitsThroughTheNextOne(t *testing.T) {
+	fx := newLearnFixture(t)
+	ctx := context.Background()
+	start := fx.now.Add(-3 * time.Hour)
+	firstEnd := start.Add(30 * time.Minute)
+	first := fx.ended("T1", start, firstEnd, 60)
+	nextStart := firstEnd.Add(time.Minute)
+	next := fx.ended("T4", nextStart, nextStart.Add(30*time.Minute), 30, 29*60+30)
+
+	trails := map[int64][]int64{}
+	take := func() []int64 {
+		t.Helper()
+		var got []int64
+		_, err := fx.store.LearnEndedTrips(ctx, fx.now, 10, func(trip arrivals.EndedTrip, trail []model.LocationPoint) []arrivals.Stretch {
+			got = append(got, trip.ID)
+			for _, p := range trail {
+				trails[trip.ID] = append(trails[trip.ID], p.Timestamp)
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		return got
+	}
+
+	assert.Equal(t, []int64{next}, take())
+	assert.Equal(t, []int64{nextStart.Add(30 * time.Second).Unix(), nextStart.Add(29*time.Minute + 30*time.Second).Unix()}, trails[next])
+
+	// Back in coverage, the phone uploads the first trip's last stretch.
+	kept := []time.Time{start.Add(10 * time.Minute), firstEnd.Add(-30 * time.Second)}
+	for _, at := range kept {
+		_, err := fx.store.Pool().Exec(ctx,
+			`INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
+			 VALUES ('bus-trip-1', $1, 'T1', 47.6, -122.33, $2, now())`, storetest.IDText(fx.userID), at.Unix())
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, []int64{first}, take())
+	assert.Equal(t, []int64{start.Add(time.Minute).Unix(), kept[0].Unix(), kept[1].Unix()}, trails[first])
+}
+
 // TestLearnEndedTrips_KeepsTheLastFiftyDrives: up to arrivals.MaxRuns drives a
 // row's means are plain means, and from then on each drive moves them by a
 // fiftieth of how far it is from them.
 func TestLearnEndedTrips_KeepsTheLastFiftyDrives(t *testing.T) {
 	fx := newLearnFixture(t)
 	ctx := context.Background()
-	fx.ended("T1", fx.now.Add(-2*time.Hour), fx.now.Add(-time.Hour))
-	fx.ended("T1", fx.now.Add(-time.Hour), fx.now.Add(-30*time.Minute))
+	fx.ended("T1", fx.dayAgo.Add(-2*time.Hour), fx.dayAgo.Add(-time.Hour))
+	fx.ended("T1", fx.dayAgo.Add(-time.Hour), fx.dayAgo.Add(-30*time.Minute))
 	learn := func(n int, took, scheduled time.Duration) {
 		t.Helper()
 		taken, err := fx.store.LearnEndedTrips(ctx, fx.now, 1, func(arrivals.EndedTrip, []model.LocationPoint) []arrivals.Stretch {
@@ -172,8 +305,8 @@ func TestLearnEndedTrips_KeepsTheLastFiftyDrives(t *testing.T) {
 func TestLearnEndedTrips_AFailureLearnsNothing(t *testing.T) {
 	fx := newLearnFixture(t)
 	ctx := context.Background()
-	first := fx.ended("T1", fx.now.Add(-3*time.Hour), fx.now.Add(-2*time.Hour))
-	second := fx.ended("T4", fx.now.Add(-2*time.Hour), fx.now.Add(-time.Hour))
+	first := fx.ended("T1", fx.dayAgo.Add(-3*time.Hour), fx.dayAgo.Add(-2*time.Hour))
+	second := fx.ended("T4", fx.dayAgo.Add(-2*time.Hour), fx.dayAgo.Add(-time.Hour))
 
 	_, err := fx.store.LearnEndedTrips(ctx, fx.now, 10, func(trip arrivals.EndedTrip, _ []model.LocationPoint) []arrivals.Stretch {
 		if trip.ID == second {
@@ -201,8 +334,8 @@ func TestLearnEndedTrips_AFailureLearnsNothing(t *testing.T) {
 func TestLearnEndedTrips_PassesOverATripAnotherServerHolds(t *testing.T) {
 	fx := newLearnFixture(t)
 	ctx := context.Background()
-	held := fx.ended("T1", fx.now.Add(-3*time.Hour), fx.now.Add(-2*time.Hour))
-	free := fx.ended("T4", fx.now.Add(-2*time.Hour), fx.now.Add(-time.Hour))
+	held := fx.ended("T1", fx.dayAgo.Add(-3*time.Hour), fx.dayAgo.Add(-2*time.Hour))
+	free := fx.ended("T4", fx.dayAgo.Add(-2*time.Hour), fx.dayAgo.Add(-time.Hour))
 
 	other, err := pgx.Connect(ctx, storetest.TestDatabaseURL(t))
 	require.NoError(t, err)
@@ -239,7 +372,7 @@ func TestLearnEndedTrips_PassesOverATripAnotherServerHolds(t *testing.T) {
 func TestSegmentTimes(t *testing.T) {
 	fx := newLearnFixture(t)
 	ctx := context.Background()
-	fx.ended("T1", fx.now.Add(-2*time.Hour), fx.now.Add(-time.Hour))
+	fx.ended("T1", fx.dayAgo.Add(-2*time.Hour), fx.dayAgo.Add(-time.Hour))
 
 	none, err := fx.store.SegmentTimes(ctx)
 	require.NoError(t, err)

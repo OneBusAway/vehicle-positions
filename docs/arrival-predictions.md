@@ -32,7 +32,12 @@ published, and how to measure them on your own trips before you turn them on.
 
 Every 5 minutes the server looks for driver trips that ended at least
 5 minutes ago and have not been learned from. That wait is the longest a live
-report may still arrive late. The server places each trip's trail on the
+report may still arrive late. A trip whose trail stops short of its end waits
+longer. Most often it was driven out of coverage, and the phone uploads the
+fixes it kept once it is back, perhaps after it has sent the trip's end. Such a
+trip is learned from once its trail has a fix from its last 7 minutes.
+Failing that, it is learned from a day and 5 minutes after it ended,
+when the server would refuse any later fix of it. The server places each trip's trail on the
 schedule the way Analytics does. For each pair of stops in a row that the
 vehicle reached, it keeps how long the vehicle took and how long the
 timetable gave it. A stretch runs from reaching one stop to reaching the next,

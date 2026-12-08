@@ -115,6 +115,10 @@ func (r *LocationReport) TooCoarse() bool {
 // server's clock, either way.
 const MaxTimestampSkew = 5 * time.Minute
 
+// MaxHistoryAge is how old a fix uploaded to POST /api/v1/locations/history
+// may be: a phone out of coverage for a whole shift still gets its trail in.
+const MaxHistoryAge = 24 * time.Hour
+
 // Validate checks a realtime report, with its timestamp within
 // MaxTimestampSkew of now.
 func (r *LocationReport) Validate() error {

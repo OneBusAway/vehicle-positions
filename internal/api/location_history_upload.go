@@ -19,9 +19,6 @@ import (
 )
 
 const (
-	// maxHistoryAge is how old an uploaded fix may be: a phone out of
-	// coverage for a whole shift still gets its trail in.
-	maxHistoryAge = 24 * time.Hour
 	// maxHistoryBatch bounds one upload. A phone with more sends several.
 	maxHistoryBatch = 500
 	// HistoryUploadInterval and HistoryUploadBurst bound a driver's uploads,
@@ -127,7 +124,7 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 				Bearing: p.Bearing, Speed: p.Speed, Accuracy: p.Accuracy, Timestamp: p.Timestamp,
 				DriverID: driverID,
 			}
-			if err := loc.ValidateWithin(maxHistoryAge); err != nil {
+			if err := loc.ValidateWithin(model.MaxHistoryAge); err != nil {
 				if firstInvalid == nil {
 					firstInvalid = fmt.Errorf("points[%d]: %w", i, err)
 				}
