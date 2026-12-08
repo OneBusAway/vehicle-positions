@@ -1,11 +1,15 @@
 package admin
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -73,13 +77,19 @@ const (
 )
 
 // sheetQR is a sheet's QR code of the link Link, its host in words, and the
-// code's drawing, which the page draws once for every sheet. A link too long
-// for a code a rider can scan from where they stand has no drawing, and the
-// sheet gives its host alone. All are empty when there is no link.
+// code's drawing, which the page draws once for every sheet that has it. A
+// link too long for a code a rider can scan from where they stand has no
+// drawing, and the sheet gives its host alone. All are empty when there is no
+// link.
 type sheetQR struct {
 	Link string
 	Host string
 	Code *qrDrawing
+	// ID names the drawing on the page. Caption asks the rider to scan it,
+	// and Label says what it opens to a screen reader.
+	ID      string
+	Caption string
+	Label   string
 }
 
 // newSheetQR draws link as a sheet's code, when it makes one coarse enough.
@@ -179,6 +189,7 @@ func newNoticeSheet(n notices.Notice, ix *rider.Index, now time.Time) noticeShee
 		Printed:     "Printed " + sheetDay(now, loc, now),
 		TakeDown:    sheetTakeDown(n.EndsAt, loc, now),
 	}
+	sheet.QR.ID, sheet.QR.Caption, sheet.QR.Label = "np-code", "Scan for the latest", "QR code of the notice's link"
 	if ix != nil {
 		sheet.Lang, sheet.Agency = ix.Language(), ix.AgencyName()
 	}
@@ -195,6 +206,9 @@ type stopSheet struct {
 	Code   string
 	Routes []tripRoute
 	Chosen bool
+	// QR is the sheet's code: the notice's own, or with no link on the
+	// notice, the one of the stop's page in the rider app.
+	QR *sheetQR
 }
 
 // noticePrint is what the print page shows for a notice.
@@ -223,6 +237,8 @@ type noticePrint struct {
 	// when the notice has ended.
 	Notice *noticeSheet
 	Sheets []stopSheet
+	// Codes is each code the sheets show, drawn once on the page.
+	Codes []*sheetQR
 }
 
 // Chosen counts the sheets chosen to print.
@@ -239,8 +255,9 @@ func (p noticePrint) Chosen() int {
 // newNoticePrint is the print page of the notice n as of now: what its sheets
 // say and the stops it reaches in the schedule ix, each with its sheet. gone
 // are the targets the board found ix does not have. chosen is the stops the
-// admin has picked, or nil for the notice's own choice (listStops).
-func newNoticePrint(n notices.Notice, gone []notices.Target, ix *rider.Index, chosen map[string]bool, now time.Time) noticePrint {
+// admin has picked, or nil for the notice's own choice (listStops). stops is
+// where a stop's sheet points when the notice has no link, or "".
+func newNoticePrint(n notices.Notice, gone []notices.Target, ix *rider.Index, chosen map[string]bool, stops RiderStopURL, now time.Time) noticePrint {
 	loc := pageLocation(ix)
 	p := noticePrint{
 		ID:         n.ID,
@@ -252,6 +269,7 @@ func newNoticePrint(n notices.Notice, gone []notices.Target, ix *rider.Index, ch
 		NoSchedule: ix == nil,
 		Groups:     make([]noticePrintGroup, 0),
 		Sheets:     make([]stopSheet, 0),
+		Codes:      make([]*sheetQR, 0),
 	}
 	p.Period = strings.ToUpper(p.Period[:1]) + p.Period[1:]
 	if p.Ended {
@@ -277,14 +295,43 @@ func newNoticePrint(n notices.Notice, gone []notices.Target, ix *rider.Index, ch
 	sheet := newNoticeSheet(n, ix, now)
 	p.Notice = &sheet
 	if p.General {
-		p.Sheets = append(p.Sheets, stopSheet{Notice: p.Notice, Chosen: true})
+		p.Sheets = append(p.Sheets, stopSheet{Notice: p.Notice, Chosen: true, QR: &p.Notice.QR})
 	}
 	for _, g := range p.Groups {
 		for _, s := range g.Stops {
-			p.Sheets = append(p.Sheets, stopSheet{Notice: p.Notice, StopID: s.ID, Name: s.Name, Code: s.Code, Routes: s.Routes, Chosen: s.Chosen})
+			p.Sheets = append(p.Sheets, stopSheet{Notice: p.Notice, StopID: s.ID, Name: s.Name, Code: s.Code, Routes: s.Routes, Chosen: s.Chosen, QR: &p.Notice.QR})
+		}
+	}
+	if n.URL == "" && stops != "" {
+		drawStopCodes(p.Sheets, stops)
+	}
+	for _, s := range p.Sheets {
+		if s.QR.Code != nil && !slices.Contains(p.Codes, s.QR) {
+			p.Codes = append(p.Codes, s.QR)
 		}
 	}
 	return p
+}
+
+// drawStopCodes gives each stop's sheet the code of the stop's page at stops,
+// drawn on every core: a long route has a hundred stops each way, and each
+// code takes about half a millisecond.
+func drawStopCodes(sheets []stopSheet, stops RiderStopURL) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(sheets)) {
+		wg.Go(func() {
+			for i := int(next.Add(1) - 1); i < len(sheets); i = int(next.Add(1) - 1) {
+				if sheets[i].StopID == "" {
+					continue
+				}
+				qr := newSheetQR(stops.For(sheets[i].StopID))
+				qr.ID, qr.Caption, qr.Label = fmt.Sprintf("np-code-%d", i), "Scan for live times", "QR code of this stop's page in the rider app"
+				sheets[i].QR = &qr
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // listStops lists the stops the notice n reaches in the schedule ix: first the
@@ -437,6 +484,6 @@ func (ui *AdminUI) noticePrintPage(w http.ResponseWriter, r *http.Request) {
 	ui.renderAdmin(w, r, http.StatusOK, "notice_print.html", map[string]interface{}{
 		"Title": "Print for stops",
 		"Page":  "notices",
-		"Print": newNoticePrint(*n, gone, ui.notices.Schedule(), noticePrintChoice(r.URL.Query()), now),
+		"Print": newNoticePrint(*n, gone, ui.notices.Schedule(), noticePrintChoice(r.URL.Query()), ui.cfg.RiderStopURL, now),
 	})
 }

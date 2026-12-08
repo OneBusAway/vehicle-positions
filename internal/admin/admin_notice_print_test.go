@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,7 @@ func TestNewNoticePrint_TheStopsEachTargetReaches(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := newNoticePrint(aNotice(4, "DETOUR", "Diverted", start, &end, c.targets...), nil, ix, nil, noticeNow)
+			p := newNoticePrint(aNotice(4, "DETOUR", "Diverted", start, &end, c.targets...), nil, ix, nil, "", noticeNow)
 			assert.Equal(t, c.want, printedStops(p))
 			assert.Equal(t, len(c.targets) == 1 && c.targets[0].Network(), p.General)
 			assert.False(t, p.Ended)
@@ -107,10 +108,10 @@ func TestNewNoticePrint_TheAdminsChoice(t *testing.T) {
 	ix := ridertest.PlainFixtureIndex(t)
 	n := aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{StopID: "ST2"}, notices.Target{RouteID: "R2"})
 
-	p := newNoticePrint(n, nil, ix, noticePrintChoice(url.Values{"pick": {"1"}, "stop": {"LP2", "ST9"}}), noticeNow)
+	p := newNoticePrint(n, nil, ix, noticePrintChoice(url.Values{"pick": {"1"}, "stop": {"LP2", "ST9"}}), "", noticeNow)
 	assert.Equal(t, []string{"# Named in the notice", "Stop ST2 [1]", "# 2 towards Loop", "Stop LP1 [2]", "Stop LP2 [2] chosen", "Stop LP3 [2]"}, printedStops(p))
 
-	p = newNoticePrint(n, nil, ix, noticePrintChoice(url.Values{"pick": {"1"}}), noticeNow)
+	p = newNoticePrint(n, nil, ix, noticePrintChoice(url.Values{"pick": {"1"}}), "", noticeNow)
 	assert.NotContains(t, strings.Join(printedStops(p), "\n"), "chosen", "the form sent with nothing ticked chooses nothing")
 
 	assert.Nil(t, noticePrintChoice(url.Values{"stop": {"LP2"}}), "a stop without the form's pick is not a choice")
@@ -123,25 +124,25 @@ func TestNewNoticePrint_WhatHasNoSheet(t *testing.T) {
 	ix := ridertest.PlainFixtureIndex(t)
 	past := noticeAt(6, 18, 0)
 
-	ended := newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(5, 6, 0), &past, notices.Target{StopID: "ST2"}), nil, ix, nil, noticeNow)
+	ended := newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(5, 6, 0), &past, notices.Target{StopID: "ST2"}), nil, ix, nil, "", noticeNow)
 	assert.True(t, ended.Ended)
 	assert.Empty(t, ended.Groups)
 	byHand := aNotice(4, "DETOUR", "Diverted", noticeAt(5, 6, 0), nil, notices.Target{StopID: "ST2"})
 	byHand.EndedAt = &past
-	assert.True(t, newNoticePrint(byHand, nil, ix, nil, noticeNow).Ended, "ended by an admin")
+	assert.True(t, newNoticePrint(byHand, nil, ix, nil, "", noticeNow).Ended, "ended by an admin")
 
 	gone := []notices.Target{{StopID: "ST9"}, {RouteID: "R7"}}
-	p := newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{StopID: "ST2"}, gone[0], gone[1]), gone, ix, nil, noticeNow)
+	p := newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{StopID: "ST2"}, gone[0], gone[1]), gone, ix, nil, "", noticeNow)
 	assert.Equal(t, []string{"# Named in the notice", "Stop ST2 [1] chosen"}, printedStops(p))
 	assert.Equal(t, "Stop ST9 and route R7 are not in the schedule loaded now, so they have no sheet.", p.Gone)
-	p = newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, gone[0]), gone[:1], ix, nil, noticeNow)
+	p = newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, gone[0]), gone[:1], ix, nil, "", noticeNow)
 	assert.Equal(t, "Stop ST9 is not in the schedule loaded now, so it has no sheet.", p.Gone)
 	assert.Empty(t, p.Groups)
 	moved := notices.Target{RouteID: "R1", StopID: "LP2"}
-	p = newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, moved), []notices.Target{moved}, ix, nil, noticeNow)
+	p = newNoticePrint(aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, moved), []notices.Target{moved}, ix, nil, "", noticeNow)
 	assert.Empty(t, p.Groups, "a stop still there that the route no longer calls at")
 
-	none := newNoticePrint(aNotice(4, "NO_SERVICE", "Nothing runs", noticeAt(7, 6, 0), nil, notices.Target{}), nil, nil, nil, noticeNow)
+	none := newNoticePrint(aNotice(4, "NO_SERVICE", "Nothing runs", noticeAt(7, 6, 0), nil, notices.Target{}), nil, nil, nil, "", noticeNow)
 	assert.True(t, none.NoSchedule)
 	assert.True(t, none.General, "the general sheet needs no schedule")
 	assert.Empty(t, none.Groups)
@@ -167,9 +168,9 @@ func TestNewNoticePrint_WhatTheScheduleLeavesOut(t *testing.T) {
 	}
 	n := aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{RouteID: "R1"})
 	assert.Equal(t, []string{"# 1 towards Depot", "Stop ST1 [1]", "Stop ST2 [1]", "Depot [1]", "# 1 other stops", "Pine St [1]"},
-		printedStops(newNoticePrint(n, nil, edited("Depot"), nil, noticeNow)))
+		printedStops(newNoticePrint(n, nil, edited("Depot"), nil, "", noticeNow)))
 	assert.Equal(t, []string{"# 1 towards Stop ST3", "Stop ST1 [1]", "Stop ST2 [1]", "Stop ST3 [1]", "# 1 other stops", "Pine St [1]"},
-		printedStops(newNoticePrint(n, nil, edited(""), nil, noticeNow)))
+		printedStops(newNoticePrint(n, nil, edited(""), nil, "", noticeNow)))
 }
 
 // TestNewNoticeSheet_LongerWordsSetSmaller: the header and the description
@@ -219,7 +220,7 @@ func capIndex(t *testing.T, count int) *rider.Index {
 func TestNewNoticePrint_ListsAtMost200Stops(t *testing.T) {
 	n := aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{StopID: "LP2"}, notices.Target{RouteID: "R1"})
 
-	p := newNoticePrint(n, nil, capIndex(t, noticePrintMaxStops-4), nil, noticeNow)
+	p := newNoticePrint(n, nil, capIndex(t, noticePrintMaxStops-4), nil, "", noticeNow)
 	stops := 0
 	for _, g := range p.Groups {
 		stops += len(g.Stops)
@@ -227,7 +228,7 @@ func TestNewNoticePrint_ListsAtMost200Stops(t *testing.T) {
 	assert.Equal(t, noticePrintMaxStops, stops, "LP2, ST1 to ST3 and the rest")
 	assert.Zero(t, p.Capped)
 
-	p = newNoticePrint(n, nil, capIndex(t, noticePrintMaxStops), nil, noticeNow)
+	p = newNoticePrint(n, nil, capIndex(t, noticePrintMaxStops), nil, "", noticeNow)
 	listed := printedStops(p)
 	assert.Equal(t, noticePrintMaxStops+2, len(listed), "two headings and 200 stops")
 	assert.Equal(t, "Stop LP2 [2] chosen", listed[1], "the named stop first")
@@ -505,7 +506,7 @@ func TestNoticePrintPage_DrawsASheetPerStop(t *testing.T) {
 	code, err := drawQR(n.URL)
 	require.NoError(t, err)
 	viewBox := fmt.Sprintf(`viewBox="0 0 %d %d"`, code.Size, code.Size)
-	assert.Contains(t, st2, `<svg `+viewBox+` shape-rendering="crispEdges" role="img" aria-label="QR code of the notice's link"><use href="#np-code"/></svg>`)
+	assert.Contains(t, st2, `<svg `+viewBox+` shape-rendering="crispEdges" role="img" aria-label="QR code of the notice&#39;s link"><use href="#np-code"/></svg>`)
 	assert.Contains(t, st2, "<b>metro.example.org</b>")
 	assert.Contains(t, st2, "<span>Metro &lt;Test&gt;</span><span>Notice 4</span><span>Stop ID ST2</span>")
 	assert.Contains(t, st2, "Take this down when the notice ends")
@@ -535,6 +536,97 @@ func TestNoticePrintPage_TheGeneralSheet(t *testing.T) {
 	assert.Contains(t, general, "No service</span>")
 	assert.NotContains(t, general, "Stop ID")
 	assert.NotContains(t, general, "QR code", "no link, no code")
+}
+
+// TestNewNoticePrint_WhereTheCodesGo: the notice's own link goes on every
+// sheet, drawn once; a notice with no link gives each stop's sheet the code of
+// that stop's page in the rider app, and the sheet with no stop none; with no
+// rider app either, no sheet has a code.
+func TestNewNoticePrint_WhereTheCodesGo(t *testing.T) {
+	ix := ridertest.PlainFixtureIndex(t)
+	stops := RiderStopURL("https://wayfinder.example.org/stops/1_{stop_id}")
+	n := aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{}, notices.Target{StopID: "ST2"}, notices.Target{StopID: "LP2"})
+	links := func(p noticePrint) []string {
+		out := make([]string, 0)
+		for _, s := range p.Sheets {
+			out = append(out, s.QR.Link)
+		}
+		return out
+	}
+
+	n.URL = "https://metro.example.org/alerts/4"
+	p := newNoticePrint(n, nil, ix, nil, stops, noticeNow)
+	assert.Equal(t, []string{n.URL, n.URL, n.URL}, links(p), "the general sheet, ST2 and LP2")
+	require.Len(t, p.Codes, 1, "one drawing for every sheet")
+	assert.Equal(t, "np-code", p.Codes[0].ID)
+	assert.Equal(t, "Scan for the latest", p.Codes[0].Caption)
+
+	n.URL = ""
+	p = newNoticePrint(n, nil, ix, nil, stops, noticeNow)
+	assert.Equal(t, []string{"", "https://wayfinder.example.org/stops/1_ST2", "https://wayfinder.example.org/stops/1_LP2"}, links(p))
+	assert.Nil(t, p.Sheets[0].QR.Code, "the sheet for every stop has no stop page")
+	require.Len(t, p.Codes, 2)
+	assert.Equal(t, []string{"np-code-1", "np-code-2"}, []string{p.Codes[0].ID, p.Codes[1].ID})
+	assert.Same(t, p.Sheets[1].QR, p.Codes[0])
+	assert.Equal(t, "Scan for live times", p.Codes[0].Caption)
+	assert.Equal(t, "QR code of this stop's page in the rider app", p.Codes[0].Label)
+
+	p = newNoticePrint(n, nil, ix, nil, "", noticeNow)
+	assert.Equal(t, []string{"", "", ""}, links(p))
+	assert.Empty(t, p.Codes)
+
+	long := RiderStopURL("https://wayfinder.example.org/" + strings.Repeat("x", 60) + "/{stop_id}")
+	p = newNoticePrint(n, nil, ix, nil, long, noticeNow)
+	assert.Nil(t, p.Sheets[1].QR.Code, "too long for a code a rider can scan")
+	assert.Equal(t, "wayfinder.example.org", p.Sheets[1].QR.Host)
+	assert.Empty(t, p.Codes)
+}
+
+// TestNewNoticePrint_EveryStopsOwnCode: 200 stops' codes, drawn side by side,
+// each go to their own stop's page.
+func TestNewNoticePrint_EveryStopsOwnCode(t *testing.T) {
+	stops := RiderStopURL("https://wayfinder.example.org/stops/1_{stop_id}")
+	n := aNotice(4, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{RouteID: "R1"})
+	p := newNoticePrint(n, nil, capIndex(t, 250), nil, stops, noticeNow)
+	require.Len(t, p.Sheets, noticePrintMaxStops)
+	require.Len(t, p.Codes, noticePrintMaxStops)
+	ids := make(map[string]bool)
+	for _, s := range p.Sheets {
+		require.NotNil(t, s.QR.Code, s.StopID)
+		assert.Equal(t, stops.For(s.StopID), s.QR.Link)
+		want, err := drawQR(stops.For(s.StopID))
+		require.NoError(t, err)
+		assert.Equal(t, want, *s.QR.Code, s.StopID)
+		ids[s.QR.ID] = true
+	}
+	assert.Len(t, ids, noticePrintMaxStops, "each code has its own name on the page")
+}
+
+// TestNoticePrintPage_StopPageCodes: with RIDER_STOP_URL set and no link on
+// the notice, each sheet shows the drawing of its own stop's page.
+func TestNoticePrintPage_StopPageCodes(t *testing.T) {
+	stops := RiderStopURL("https://wayfinder.example.org/stops/1_{stop_id}")
+	n := aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}, notices.Target{StopID: "LP2"})
+	ix := ridertest.PlainFixtureIndex(t)
+	ui := newTestAdminUI(t)
+	ui.cfg.RiderStopURL = stops
+	ui.noticeStore = &fakeNoticeStore{kept: []notices.Notice{n}}
+	ui.SetNotices(notices.NewBoard([]notices.Notice{n}, func() *rider.Index { return ix }))
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+	body := getAdminPage(t, mux, "/admin/notices/4/print")
+
+	for _, stop := range []string{"ST2", "LP2"} {
+		sheet := sheetFor(body, stop)
+		use := regexp.MustCompile(`<use href="#(np-code-\d+)"/>`).FindStringSubmatch(sheet)
+		require.Len(t, use, 2, stop)
+		code, err := drawQR(stops.For(stop))
+		require.NoError(t, err)
+		assert.Contains(t, body, `<symbol id="`+use[1]+`" viewBox="0 0 `+strconv.Itoa(code.Size)+` `+strconv.Itoa(code.Size)+`"><rect width="`+strconv.Itoa(code.Size)+`" height="`+strconv.Itoa(code.Size)+`" fill="#fff"/><path fill="#000" d="`+code.Path+`"/></symbol>`, stop)
+		assert.Contains(t, sheet, `aria-label="QR code of this stop&#39;s page in the rider app"`)
+		assert.Contains(t, sheet, `<figcaption>Scan for live times<b>wayfinder.example.org</b></figcaption>`)
+	}
+	assert.Equal(t, 2, strings.Count(body, "<symbol "))
 }
 
 // TestNoticeEditPage_LinksToPrintForStops: a notice that has not ended, live

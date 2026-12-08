@@ -8,7 +8,7 @@
       <p class="ss-head" data-size="{{$n.HeaderSize}}"{{with $n.Lang}} lang="{{.}}"{{end}} dir="auto">{{$n.Header}}</p>
       <p class="ss-when">{{$n.Period}}</p>
     </div>
-    {{with $n.QR}}{{if .Code}}<figure class="ss-qr"><svg viewBox="0 0 {{.Code.Size}} {{.Code.Size}}" shape-rendering="crispEdges" role="img" aria-label="QR code of the notice's link"><use href="#np-code"/></svg><figcaption>Scan for the latest<b>{{.Host}}</b></figcaption></figure>{{else if .Host}}<p class="ss-more">More at <b>{{.Host}}</b></p>{{end}}{{end}}
+    {{with .QR}}{{if .Code}}<figure class="ss-qr"><svg viewBox="0 0 {{.Code.Size}} {{.Code.Size}}" shape-rendering="crispEdges" role="img" aria-label="{{.Label}}"><use href="#{{.ID}}"/></svg><figcaption>{{.Caption}}<b>{{.Host}}</b></figcaption></figure>{{else if .Host}}<p class="ss-more">More at <b>{{.Host}}</b></p>{{end}}{{end}}
   </div>
   <p class="ss-text" data-size="{{$n.TextSize}}"{{with $n.Lang}} lang="{{.}}"{{end}} dir="auto">{{$n.Description}}</p>
   <footer class="ss-foot">{{with $n.Agency}}<span>{{.}}</span>{{end}}<span>Notice {{$n.ID}}</span>{{if .StopID}}<span>Stop ID {{.StopID}}</span>{{end}}<span>{{$n.Printed}}</span><span>{{$n.TakeDown}}</span></footer>
@@ -59,7 +59,7 @@
     {{end}}
   </div>
   <div class="np-paper">
-    {{with .Notice}}{{with .QR.Code}}<svg class="np-codes" aria-hidden="true"><symbol id="np-code" viewBox="0 0 {{.Size}} {{.Size}}"><rect width="{{.Size}}" height="{{.Size}}" fill="#fff"/><path fill="#000" d="{{.Path}}"/></symbol></svg>{{end}}{{end}}
+    {{with .Codes}}<svg class="np-codes" aria-hidden="true">{{range .}}<symbol id="{{.ID}}" viewBox="0 0 {{.Code.Size}} {{.Code.Size}}"><rect width="{{.Code.Size}}" height="{{.Code.Size}}" fill="#fff"/><path fill="#000" d="{{.Code.Path}}"/></symbol>{{end}}</svg>{{end}}
     {{range .Sheets}}{{template "stop-sheet" .}}{{end}}
     {{if .Sheets}}<div class="np-none"{{if .Chosen}} hidden{{end}}>{{template "icon-lg" "print"}}<span>Tick a stop to see its sheet here.</span></div>
     <template id="np-full"><p class="ss-full no-print">{{template "icon" "warning"}}<span>The words run past this sheet, so their end is cut off on paper. Shorten the description to print it in full.</span></p></template>{{end}}
