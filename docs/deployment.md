@@ -13,9 +13,10 @@ binary ingests location reports from the Android driver app, keeps the current
 position of every active vehicle in memory, and publishes a standard GTFS
 Realtime **Vehicle Positions** feed at `GET /gtfs-rt/vehicle-positions`, with
 a **Trip Updates** feed carrying each vehicle's measured delay at
-`GET /gtfs-rt/trip-updates`. The
+`GET /gtfs-rt/trip-updates` and a **Service Alerts** feed carrying the notices
+an admin writes for riders at `GET /gtfs-rt/service-alerts`. The
 same binary serves a browser admin UI at `/admin` (sign-in, dashboard, live
-fleet map, vehicle and user management, trip history) and a JSON API under
+fleet map, vehicle and user management, trip history, rider notices) and a JSON API under
 `/api/v1/`. Database migrations and the admin UI's templates and CSS are
 compiled into the binary, so there is nothing else to install or copy to the
 server.
@@ -125,7 +126,7 @@ hours.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `FEED_AUTH_ENABLED` | `false` | Require an `X-API-Key` header on `GET /gtfs-rt/vehicle-positions` and `GET /gtfs-rt/trip-updates`. Accepts only what `strconv.ParseBool` accepts; anything else (`yes`, `on`, a typo) stops the server at startup instead of defaulting, so a misspelled value can't leave the feed public while you believe it is locked. |
+| `FEED_AUTH_ENABLED` | `false` | Require an `X-API-Key` header on `GET /gtfs-rt/vehicle-positions`, `GET /gtfs-rt/trip-updates` and `GET /gtfs-rt/service-alerts`. Accepts only what `strconv.ParseBool` accepts; anything else (`yes`, `on`, a typo) stops the server at startup instead of defaulting, so a misspelled value can't leave the feed public while you believe it is locked. |
 
 Turning this on is a breaking change for every feed consumer: anything that
 doesn't send a valid key starts getting `401` with `missing API key`,
@@ -1084,8 +1085,42 @@ and a vehicle more than 90 minutes early or late, which is on another run
 than the one it names, most often because the phone sent another day's
 `start_date`. Maglev reads the positions feed alone and needs none of this.
 
+**Rider notices** go out in a third feed, GTFS Realtime Service Alerts:
+
+```
+https://tracker.example.org/gtfs-rt/service-alerts
+```
+
+In Maglev, add it to the same entry of `gtfs-rt-feeds` as
+`service-alerts-url`. Maglev then lists a notice among the `situations` of
+the arrivals at the stops it covers and of the trips of its routes, as
+[demo.md](demo.md#maglev) shows. onebusaway-docker's README names the setting
+for the Java server, `ALERTS_URL`, or `alertsUrl` in a `GTFS_RT_FEEDS` object;
+that pairing was not run here.
+
+The feed has one `Alert` for each notice that has not ended, under the id
+`notice-<number>`, which stays the same when the notice is changed. A notice
+that starts later is in the feed already, with its start, so a consumer can
+show it ahead of time. Each alert carries the notice's `effect` and `cause`,
+its header, description and link as written, tagged with the `agency_lang`
+of `agency.txt` when it gives one, and one `active_period`: the start, and
+the end unless the notice runs until further notice. `informed_entity` says what
+it covers: a `route_id`, a `stop_id`, or both for one route at one stop, and
+the `agency_id` of each agency for the whole network.
+
+A stop for every route is sent with the `agency_id` of the routes that call
+there, because Maglev drops an alert that names only stops when its feed
+entry lists `agency-ids`. If `agency.txt` gives your one agency no
+`agency_id`, the stop goes alone and the network is sent as every route. With
+such a schedule, give the alerts feed an entry of its own in Maglev, without
+`agency-ids`, so that a notice for a stop is kept.
+
+A notice whose routes and stops are all missing from the schedule loaded now
+is held back, since no app could place it, and **Rider notices** says so in
+its row. It goes out again when a schedule that has them is loaded.
+
 If you set `FEED_AUTH_ENABLED=true`, every consumer must send its key in an
-`X-API-Key` header, OneBusAway included, on both feeds; onebusaway-docker sends
+`X-API-Key` header, OneBusAway included, on every feed; onebusaway-docker sends
 it with `FEED_API_KEY=X-API-Key` and `FEED_API_VALUE` set to the key. Configure
 that header on the consumer
 before you turn the flag on; a consumer that cannot send custom request headers

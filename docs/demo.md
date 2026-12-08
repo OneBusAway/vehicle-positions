@@ -45,6 +45,19 @@ road within a few seconds, three on each route. Each reports its position
 every six seconds and the map refreshes every ten. **Trips** lists each
 vehicle's trips, and opening one draws where that trip has been.
 
+**Rider notices.** **Rider notices** in the menu is where an agency tells
+riders about a detour, a stop that has moved or a route that is not running.
+Click **New notice**, choose **Detour** and route 2, write a header and a
+description, tick **Until further notice** and click **Publish notice**. A
+notice needs an end or that box, and the form says so when it has neither. It
+is in `/gtfs-rt/service-alerts`, the GTFS Realtime Service Alerts feed, from
+the next fetch:
+
+```bash
+curl -s 'http://localhost:18080/gtfs-rt/service-alerts?format=json' \
+  | jq '.entity[] | {id, effect: .alert.effect, header: .alert.headerText.translation[0].text}'
+```
+
 **The feed.** `/gtfs-rt/vehicle-positions` is the GTFS Realtime feed, as
 protobuf. Add `?format=json` to read it:
 
@@ -161,7 +174,8 @@ A OneBusAway server needs two things from the demo, and they must go together:
 - the static schedule, `demo/gtfs.zip`, because the feed's trip and route ids
   only mean something next to it;
 - the realtime feed, `http://localhost:18080/gtfs-rt/vehicle-positions`
-  (protobuf, no `?format=json`, no API key), for agency `DEMO`.
+  (protobuf, no `?format=json`, no API key), for agency `DEMO`. The rider
+  notices are a second feed beside it, `/gtfs-rt/service-alerts`.
 
 Leave the demo running and point the server at both.
 
@@ -194,6 +208,7 @@ repository:
       "id": "vehicle-positions-demo",
       "agency-ids": ["DEMO"],
       "vehicle-positions-url": "http://localhost:18080/gtfs-rt/vehicle-positions",
+      "service-alerts-url": "http://localhost:18080/gtfs-rt/service-alerts",
       "refresh-interval": 10
     }
   ],
@@ -221,6 +236,25 @@ the agency id in front of trip ids:
   "location": { "lat": -1.30046, "lon": 36.76901 }
 }
 ```
+
+A notice published on **Rider notices** reaches Maglev with its next fetch
+of the alerts feed. Ask for the arrivals at a stop the notice covers, here
+Jogoo Road 2 on route 2:
+
+```bash
+curl -s 'http://localhost:4000/api/where/arrivals-and-departures-for-stop/DEMO_R2-S5.json?key=test' \
+  | jq '.data.references.situations[] | {id, summary: .summary.value}'
+```
+
+```json
+{
+  "id": "DEMO_notice-1",
+  "summary": "Route 2: diverted between Jogoo Road 1 and Jogoo Road 4"
+}
+```
+
+Each arrival of that route names the notice in its `situationIds`, and so
+does the stop when the notice is for the stop itself.
 
 ### The Java OneBusAway server
 
