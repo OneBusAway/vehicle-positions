@@ -623,11 +623,15 @@
     .sheet-main { grid-template-columns: minmax(0, 1fr); }
     .sheet-qr { max-width: 240px; }
   }
+  /* A page with a driver's setup sheet on it, Driver setup or an import's
+     result, prints the sheet alone on A5. Other pages print as they are, on the
+     printer's paper. */
   @media print {
-    @page { size: A5; margin: 10mm; }
-    .page { padding: 0 !important; max-width: none !important; }
+    @page setup-sheet { size: A5; margin: 10mm; }
+    body:has(.sheet) { page: setup-sheet; }
+    body:has(.sheet) .page { padding: 0 !important; max-width: none !important; }
     .setup-grid { display: block !important; }
-    .page-head { margin-bottom: 0; }
+    body:has(.sheet) .page-head { margin-bottom: 0; }
     /* The ticket fits one A5 page, and prints its own colours whether or not
        the browser is set to print backgrounds. */
     .sheet { box-shadow: none; border: 1px solid #c4c7c5; max-width: none; break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -638,7 +642,7 @@
     .sheet-qr { width: 50mm; }
     .sheet-steps { gap: 10px; font-size: 14px; line-height: 20px; }
     .sheet-fallback { margin-top: 16px; padding-top: 12px; }
-    h2.h1, .lede { display: none; }
+    body:has(.sheet) :is(h2.h1, .lede) { display: none; }
     .sheets { display: block; }
   }
 }
