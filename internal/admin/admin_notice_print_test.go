@@ -536,3 +536,27 @@ func TestNoticePrintPage_TheGeneralSheet(t *testing.T) {
 	assert.NotContains(t, general, "Stop ID")
 	assert.NotContains(t, general, "QR code", "no link, no code")
 }
+
+// TestNoticeEditPage_LinksToPrintForStops: a notice that has not ended, live
+// or still to start, offers its sheets to admins and viewers alike; an ended
+// one has nothing to post.
+func TestNoticeEditPage_LinksToPrintForStops(t *testing.T) {
+	past := time.Now().Add(-time.Hour)
+	ended := aNotice(5, "DETOUR", "Over", past.Add(-48*time.Hour), &past, notices.Target{StopID: "ST2"})
+	mux := noticePrintSite(t, &fakeNoticeStore{ended: []notices.Notice{ended}},
+		aNotice(4, "DETOUR", "Diverted", time.Now().Add(-time.Hour), nil, notices.Target{StopID: "ST2"}),
+		aNotice(6, "DETOUR", "Diverted next week", time.Now().Add(7*24*time.Hour), nil, notices.Target{StopID: "ST2"}))
+	link := func(id string) string { return `<a class="btn btn-outline" href="/admin/notices/` + id + `/print">` }
+
+	for _, role := range []string{model.RoleAdmin, model.RoleViewer} {
+		for _, id := range []string{"4", "6"} {
+			w := admintest.ServeAs(t, mux, role, http.MethodGet, "/admin/notices/"+id+"/edit")
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Contains(t, w.Body.String(), link(id), "%s, notice %s", role, id)
+		}
+		w := admintest.ServeAs(t, mux, role, http.MethodGet, "/admin/notices/5/edit")
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.NotContains(t, w.Body.String(), "/print", role)
+	}
+	assert.NotContains(t, getAdminPage(t, mux, "/admin/notices/new"), "/print", "a notice not yet written")
+}

@@ -17,6 +17,7 @@
     {{if .ID}}
     <div class="page-actions">
       <a class="btn btn-outline" href="/admin/audit?type=notice&amp;id={{.ID}}">{{template "icon" "history"}}History</a>
+      {{if not .Ended}}<a class="btn btn-outline" href="/admin/notices/{{.ID}}/print">{{template "icon" "print"}}Print for stops</a>{{end}}
       {{if not $.Shell.ReadOnly}}
       <a class="btn btn-outline" href="/admin/notices/new?from={{.ID}}">Use again</a>
       {{if not .Ended}}<form method="post" action="/admin/notices/{{.ID}}/end" data-confirm="End this notice now?" data-confirm-text="It leaves the feed with its next fetch, whatever its planned end. An ended notice cannot be changed or started again." data-confirm-ok="End notice"><button class="btn btn-outline" type="submit">End now</button></form>{{end}}
