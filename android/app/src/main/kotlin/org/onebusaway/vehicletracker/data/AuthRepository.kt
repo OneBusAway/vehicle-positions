@@ -11,6 +11,7 @@ import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import org.onebusaway.vehicletracker.service.BacklogUploadScheduler
 import org.onebusaway.vehicletracker.service.scheduleIfQueued
 import retrofit2.HttpException
+import java.io.IOException
 import java.net.UnknownServiceException
 import javax.inject.Inject
 
@@ -57,7 +58,7 @@ class AuthRepository @Inject constructor(
      * next to it. The old server's admin can end it there. Not kept as an end to send, which would go here too.
      */
     private suspend fun dropTripFromAnotherServer(serverUrl: String) {
-        val trip = tripStateStore.activeTrip.first() ?: return
+        val trip = storedTrip() ?: return
         val tripServer = trip.server(sessionStore.session.first().serverUrl) ?: return
         if (sameServer(tripServer, serverUrl)) return
         Log.i(TAG, "Dropped trip ${trip.tripDbId}: it is open on another server than the one signed in to")
@@ -70,9 +71,21 @@ class AuthRepository @Inject constructor(
      * either is unknown: a trip with none sends none, where a stale one would tell riders the wrong thing.
      */
     private suspend fun dropOccupancyForAnotherDriver(driverId: String?) {
-        val trip = tripStateStore.activeTrip.first() ?: return
+        val trip = storedTrip() ?: return
         if (trip.occupancy == null || (driverId != null && driverId == trip.driverId)) return
         tripStateStore.setOccupancy(trip.tripDbId, null)
+    }
+
+    /**
+     * The stored trip, for the two tidy-ups above. Not off [TripStateStore.activeTrip], which answers a read that
+     * failed as no trip, so one failed read skipped both. When the file still can't be read after the retries the
+     * sign-in goes on without them, as it did: a sign-in the server took is not undone for a file on the phone.
+     */
+    private suspend fun storedTrip(): ActiveTrip? = try {
+        tripStateStore.readActiveTripPatiently()
+    } catch (e: IOException) {
+        AppLog.w(TAG, "Could not read the stored trip at sign-in; left as it is", e)
+        null
     }
 
     /** Tells the server this session is over. The caller signs out on this phone whatever comes back. */

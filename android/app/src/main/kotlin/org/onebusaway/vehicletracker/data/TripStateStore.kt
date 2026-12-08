@@ -8,13 +8,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.time.ZoneId
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "TripStateStore"
 
@@ -115,6 +119,34 @@ interface TripStateStore {
     /** Drops the end of [tripDbId] once the server has confirmed it, and only that one. */
     suspend fun clearUnconfirmedEnd(tripDbId: Long)
     suspend fun addRecentRoute(routeId: String)
+}
+
+/** How many times [readActiveTripPatiently] reads again, and how long it waits before the first of those. */
+internal const val TRIP_READ_RETRIES = 3
+internal val TRIP_READ_FIRST_WAIT = 250.milliseconds
+
+/**
+ * [TripStateStore.readActiveTrip], read again when the file can't be read: up to [retries] times, waiting twice as
+ * long before each, under two seconds in all. For a caller that decides once and is not told when a later read
+ * works, as the first screen is chosen and as a sign-in tidies the stored trip: [TripStateStore.activeTrip] would
+ * tell it "no trip" for a failed read. A failure that outlasts the retries is thrown, for the caller to say what it
+ * does without the trip.
+ */
+internal suspend fun TripStateStore.readActiveTripPatiently(
+    retries: Int = TRIP_READ_RETRIES,
+    firstWait: Duration = TRIP_READ_FIRST_WAIT,
+): ActiveTrip? {
+    var wait = firstWait
+    repeat(retries) {
+        try {
+            return readActiveTrip()
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Could not read the stored trip; reading it again in $wait", e)
+            delay(wait)
+            wait *= 2
+        }
+    }
+    return readActiveTrip()
 }
 
 /** Internal, not private, only because [org.onebusaway.vehicletracker.di.AppModule] provides the store. */

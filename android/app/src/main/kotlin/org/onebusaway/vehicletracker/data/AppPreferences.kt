@@ -10,6 +10,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import java.io.IOException
 import kotlin.properties.ReadOnlyProperty
@@ -41,18 +44,32 @@ internal val PREFS_RETRY_MAX_DELAY = 16.seconds
  * [emptyPreferences], and retrying with capped backoff so collectors recover once storage can be
  * read again. [CorruptionException] (handled by [startsOverWhenCorrupt] when configured) and
  * non-I/O failures still propagate.
+ *
+ * The failures are counted since the last read that worked, not for the life of the collector, as `retryWhen`'s own
+ * count is. A screen's collector lives for hours: counted that way, a failure long after one that recovered was not
+ * logged, and waited the longest backoff before its first retry.
+ *
+ * So a file that reads and fails by turns never backs off past [initialDelay], and logs each failure. That is meant:
+ * each is a new failure after a read that worked, and one read a second is no load on the phone.
  */
 internal fun Flow<Preferences>.retryWithEmptyOnIoFailure(
     tag: String,
     what: String,
     initialDelay: Duration = PREFS_RETRY_INITIAL_DELAY,
     maxDelay: Duration = PREFS_RETRY_MAX_DELAY,
-): Flow<Preferences> =
-    retryWhen { e, attempt ->
-        if (e !is IOException || e is CorruptionException) return@retryWhen false
-        if (attempt == 0L) AppLog.w(tag, "Could not read $what", e)
-        emit(emptyPreferences())
-        val multiplier = 1 shl attempt.coerceAtMost(4L).toInt()
-        delay(minOf(initialDelay * multiplier, maxDelay))
-        true
-    }.distinctUntilChanged()
+): Flow<Preferences> = flow {
+    var failures = 0
+    emitAll(
+        this@retryWithEmptyOnIoFailure
+            .onEach { failures = 0 }
+            .retryWhen { e, _ ->
+                if (e !is IOException || e is CorruptionException) return@retryWhen false
+                if (failures == 0) AppLog.w(tag, "Could not read $what", e)
+                emit(emptyPreferences())
+                val multiplier = 1 shl failures.coerceAtMost(4)
+                failures++
+                delay(minOf(initialDelay * multiplier, maxDelay))
+                true
+            },
+    )
+}.distinctUntilChanged()

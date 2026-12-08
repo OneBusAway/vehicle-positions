@@ -31,6 +31,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.time.ZoneId
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -502,6 +503,60 @@ class TripStateStoreTest {
         advanceTimeBy(1.seconds)
         runCurrent()
         assertEquals(listOf(null, trip7), seen)
+    }
+
+    // The backoff was counted for the life of the collector, and a screen's lives for hours: a failure long after one
+    // that had recovered was not logged, and waited longer before its first retry (#1003).
+    @Test fun `a failure after a read that worked is logged again and starts the backoff over`() = runTest {
+        val disk = BreakingDataStore()
+        val store = DataStoreTripStateStore(disk, nairobi)
+        store.saveActiveTrip(trip7)
+        val logged = { AppLog.recent.snapshot().count { it.tag == "TripStateStore" && it.message.startsWith("Could not read the trip state") } }
+        val before = logged()
+        val seen = mutableListOf<ActiveTrip?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.activeTrip.toList(seen) }
+        assertEquals(listOf<ActiveTrip?>(trip7), seen)
+
+        disk.breakReads()
+        runCurrent()
+        assertEquals(listOf(trip7, null), seen)
+        advanceTimeBy(PREFS_RETRY_INITIAL_DELAY)
+        runCurrent()
+        assertEquals(listOf(trip7, null, trip7), seen)
+        assertEquals(before + 1, logged())
+
+        // Hours on, twice in a row: the first retry comes after the first wait again, and the second after twice it.
+        advanceTimeBy(3600.seconds)
+        disk.breakReads(times = 2)
+        runCurrent()
+        assertEquals(listOf(trip7, null, trip7, null), seen)
+        assertEquals("the new failure is logged, once", before + 2, logged())
+        advanceTimeBy(PREFS_RETRY_INITIAL_DELAY * 3 - 1.milliseconds)
+        runCurrent()
+        assertEquals("still waiting out the second retry", listOf(trip7, null, trip7, null), seen)
+        advanceTimeBy(1.milliseconds)
+        runCurrent()
+        assertEquals(listOf(trip7, null, trip7, null, trip7), seen)
+        assertEquals(before + 2, logged())
+    }
+
+    @Test fun `a patient read of the trip reads again past a failure, and gives up after its retries`() = runTest {
+        val flaky = DataStoreTripStateStore(FlakyDataStore(failures = TRIP_READ_RETRIES), nairobi)
+        flaky.saveActiveTrip(trip7)
+        assertEquals(trip7, flaky.readActiveTripPatiently())
+        assertEquals("250 ms, 500 ms and a second", 1_750L, testScheduler.currentTime)
+
+        val fine = DataStoreTripStateStore(newDataStore(), nairobi)
+        assertNull(fine.readActiveTripPatiently())
+        assertEquals("a read that works waits for nothing", 1_750L, testScheduler.currentTime)
+
+        val gone = DataStoreTripStateStore(FlakyDataStore(failures = TRIP_READ_RETRIES + 1), nairobi)
+        assertTrue(runCatching { gone.readActiveTripPatiently() }.exceptionOrNull() is IOException)
+        assertEquals(3_500L, testScheduler.currentTime)
+
+        val broken = DataStoreTripStateStore(FailingDataStore(IllegalStateException("bug")), nairobi)
+        assertTrue("only a file that can't be read is read again", runCatching { broken.readActiveTripPatiently() }.exceptionOrNull() is IllegalStateException)
+        assertEquals(3_500L, testScheduler.currentTime)
     }
 
     @Test fun `readActiveTrip distinguishes empty from an IO failure`() = runTest {

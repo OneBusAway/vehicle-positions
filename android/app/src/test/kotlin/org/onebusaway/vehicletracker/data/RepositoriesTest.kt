@@ -152,6 +152,55 @@ class RepositoriesTest {
         server.shutdown()
     }
 
+    // Both tidy-ups read the trip off the store's flow, which answers a read that fails as no trip, so one failed
+    // read skipped them (#1003). Each makes its own read, the other server's trip first, so each test below fails
+    // the read of the one it is about.
+    @Test fun `a trip from another server whose first read fails at sign-in is still dropped`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"${jwtFor("driver-b")}","refresh_token":"r","expires_in":900}"""))
+        val stored = ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, "driver-a", "https://old.example.org/")
+        val trips = FakeTripStateStore().apply { tripState.value = stored; readFailures = 1 }
+        val repo = AuthRepository(FakeSessionStore(), trips, ApiFactory { null }, noLogout, FakeOfflineFixQueue(), FakeBacklogUploadScheduler(), clock = { 0L })
+
+        assertTrue(repo.login(server.url("/").toString(), "b@example.com", "pw").isSuccess)
+
+        assertNull(trips.tripState.value)
+        server.shutdown()
+    }
+
+    // The trip is on this server, so the first tidy-up reads it and leaves it. Its read fails once, and so does the
+    // read the occupancy's tidy-up then makes: that one is the read this test is about.
+    @Test fun `an occupancy whose read fails at sign-in is still dropped for another driver`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"${jwtFor("driver-b")}","refresh_token":"r","expires_in":900}"""))
+        val url = server.url("/").toString()
+        val theirs = ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, "driver-a", url, OccupancyStatus.FULL)
+        val trips = FakeTripStateStore().apply { tripState.value = theirs; readFailures = 1; readFailuresAfterAGoodRead = 1 }
+        val repo = AuthRepository(FakeSessionStore(), trips, ApiFactory { null }, noLogout, FakeOfflineFixQueue(), FakeBacklogUploadScheduler(), clock = { 0L })
+
+        assertTrue(repo.login(url, "b@example.com", "pw").isSuccess)
+
+        assertEquals(theirs.copy(occupancy = null), trips.tripState.value)
+        assertEquals("each tidy-up read past a failure of its own", 0, trips.readFailures)
+        server.shutdown()
+    }
+
+    // A sign-in the server took is not undone for a file on the phone.
+    @Test fun `a trip that cannot be read at sign-in is left, and the sign-in goes through`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}"""))
+        val sessions = FakeSessionStore()
+        val stored = ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, serverUrl = "https://old.example.org/")
+        val trips = FakeTripStateStore().apply { tripState.value = stored; readFailures = Int.MAX_VALUE }
+        val repo = AuthRepository(sessions, trips, ApiFactory { null }, noLogout, FakeOfflineFixQueue(), FakeBacklogUploadScheduler(), clock = { 0L })
+
+        assertTrue(repo.login(server.url("/").toString(), "d@example.com", "pw").isSuccess)
+
+        assertEquals("jwt", sessions.session.first().token)
+        assertEquals(stored, trips.tripState.value)
+        server.shutdown()
+    }
+
     @Test fun `signing in to the trip's own server keeps it`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}"""))
