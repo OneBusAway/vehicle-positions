@@ -31,7 +31,8 @@ published, and how to measure them on your own trips before you turn them on.
   the setting is off it lists every completed trip, at 22.5 bytes a trip, as
   much as the `trips` table's own key: about 25 MB a year for 200 vehicles
   driving 15 trips a day each. The trail of a 50-minute trip, a fix every
-  10 seconds, takes 95 KB.
+  10 seconds, takes 95 KB, so the index adds about 0.02% to what a trip's
+  trail already takes.
 
 ## How it learns
 
@@ -88,7 +89,9 @@ the arrival is predicted. The prediction is made when a report arrives, not
 each time the feed is fetched. It reads the kept times from memory. The
 server reads them all at start, and after each learning pass reads the rows
 that changed. A second server on the same database therefore predicts with
-what the first one learned.
+what the first one learned. Nothing deletes rows from `segment_times`, so a
+running server does not look for deleted ones: after clearing the table by
+hand, restart the server, or it goes on predicting with the times it read.
 
 On an M1, predicting a 60-stop trip takes 13 microseconds and one allocation.
 For the load test's 200 vehicles, each reporting every 10 seconds, that is a
