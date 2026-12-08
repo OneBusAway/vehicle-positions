@@ -37,6 +37,9 @@ type AdminUIConfig struct {
 	Enabled            bool
 	TrustProxy         bool
 	StalenessThreshold time.Duration
+	// RiderStopURL is where the code on a stop's printed sheet goes when its
+	// notice has no link of its own.
+	RiderStopURL RiderStopURL
 }
 
 // adminStatsStore provides the aggregate counts shown on the admin

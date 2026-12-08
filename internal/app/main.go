@@ -331,6 +331,11 @@ func Main() {
 		slog.Error("refusing to start: invalid privacy policy URL", "error", err)
 		os.Exit(1)
 	}
+	riderStopURL, err := admin.ParseRiderStopURL(os.Getenv("RIDER_STOP_URL"))
+	if err != nil {
+		slog.Error("refusing to start: invalid rider app stop page URL", "error", err)
+		os.Exit(1)
+	}
 	appConfig := &api.DriverAppConfig{MapPMTilesURL: mapPMTilesURL, PrivacyPolicyURL: privacyPolicyURL}
 
 	// Checked before the database is touched too. The webhook is off when
@@ -535,7 +540,7 @@ func Main() {
 	defer healthHours.Stop()
 
 	handler, err := newHandler(serverStore{store, failedSignIns}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
+		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge, RiderStopURL: riderStopURL}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)
