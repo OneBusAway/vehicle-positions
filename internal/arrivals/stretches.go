@@ -68,12 +68,12 @@ func Stretches(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDista
 		if i > 0 && known && ok && timed(trip, i) {
 			took, scheduled := at.Sub(began), stretchClock(trip, i)-stretchClock(trip, i-1)
 			if worthLearning(took, scheduled) {
-				local := began.In(tz)
+				dayType, hour := slotTime(began, tz)
 				stretches = append(stretches, Stretch{
 					FromStopID: trip.StopTimes[i-1].StopID,
 					ToStopID:   trip.StopTimes[i].StopID,
-					DayType:    dayTypeOf(local.Weekday()),
-					Hour:       local.Hour(),
+					DayType:    dayType,
+					Hour:       hour,
 					Took:       took,
 					Scheduled:  scheduled,
 				})
