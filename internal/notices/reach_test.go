@@ -135,3 +135,42 @@ func TestCountReach_OnADayTheClocksChange(t *testing.T) {
 		})
 	}
 }
+
+// TestCoverage: which route at which stop each kind of target covers. A
+// route covers itself at every stop and no other route; a stop covers every
+// route that calls there; a route at a stop covers that route there only.
+func TestCoverage(t *testing.T) {
+	type at struct{ route, stop string }
+	cases := []struct {
+		name    string
+		targets []Target
+		routes  []string
+		at      []at
+	}{
+		{"nothing", nil, nil, nil},
+		{"a route", []Target{{RouteID: "R1"}}, []string{"R1"}, []at{{"R1", "ST1"}, {"R1", "LP1"}}},
+		{"a stop", []Target{{StopID: "ST1"}}, nil, []at{{"R1", "ST1"}, {"R2", "ST1"}}},
+		{"a route at a stop", []Target{{RouteID: "R2", StopID: "LP1"}}, nil, []at{{"R2", "LP1"}}},
+		{"the network", []Target{{}}, []string{"R1", "R2"}, []at{{"R1", "ST1"}, {"R1", "LP1"}, {"R2", "ST1"}, {"R2", "LP1"}}},
+		{"two kinds", []Target{{RouteID: "R1"}, {StopID: "LP1"}}, []string{"R1"}, []at{{"R1", "ST1"}, {"R1", "LP1"}, {"R2", "LP1"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			covered := CoverageOf(c.targets)
+			var routes []string
+			var ats []at
+			for _, route := range []string{"R1", "R2"} {
+				if covered.Route(route) {
+					routes = append(routes, route)
+				}
+				for _, stop := range []string{"ST1", "LP1"} {
+					if covered.At(route, stop) {
+						ats = append(ats, at{route, stop})
+					}
+				}
+			}
+			assert.Equal(t, c.routes, routes, "routes covered wherever they run")
+			assert.Equal(t, c.at, ats, "routes covered at a stop")
+		})
+	}
+}

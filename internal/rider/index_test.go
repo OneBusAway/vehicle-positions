@@ -593,16 +593,66 @@ func TestBuildIndex_StopsNameTheirRoutesInDisplayOrder(t *testing.T) {
 	assert.False(t, ok, "no trip calls at it now")
 }
 
+// TestBuildIndex_StopCodes: a stop keeps the code riders see on its sign, as
+// TestBuildIndex_AgencyNameTrimmed: the agency's name is kept without the
+// spaces a feed leaves around it.
+func TestBuildIndex_AgencyNameTrimmed(t *testing.T) {
+	ix := fixtureIndexEdited(t, "agency.txt", "agency_id,agency_name,agency_url,agency_timezone\n"+
+		"A, Metro Transit ,http://example.com,America/Los_Angeles\n")
+	assert.Equal(t, "Metro Transit", ix.AgencyName())
+}
+
+// the feed writes it, and a stop the feed gives none has none.
+func TestBuildIndex_StopCodes(t *testing.T) {
+	ix := fixtureIndexEdited(t, "stops.txt", "stop_id,stop_code,stop_name,stop_lat,stop_lon\n"+
+		"ST1, 1201 ,Stop ST1,47.600000,-122.330000\nST2,,Stop ST2,47.604500,-122.330000\nST3,1203,Stop ST3,47.609000,-122.330000\n"+
+		"LP1,,Stop LP1,47.600000,-122.330000\nLP2,,Stop LP2,47.604500,-122.323400\nLP3,,Stop LP3,47.600000,-122.323400\n")
+	codes := map[string]string{}
+	for _, stop := range ix.Stops() {
+		codes[stop.ID] = stop.Code
+	}
+	assert.Equal(t, map[string]string{"ST1": "1201", "ST2": "", "ST3": "1203", "LP1": "", "LP2": "", "LP3": ""}, codes)
+	st3, ok := ix.Stop("ST3")
+	require.True(t, ok)
+	assert.Equal(t, "1203", st3.Code)
+
+	for _, stop := range fixtureIndex(t).Stops() {
+		assert.Empty(t, stop.Code, "the fixture's stops.txt has no stop_code")
+	}
+}
+
+// TestIndex_RouteTrips: every trip of a route, whatever day it runs, by its
+// first departure; none for a route the schedule lacks.
+func TestIndex_RouteTrips(t *testing.T) {
+	ix := fixtureIndex(t)
+	ids := func(trips []*TripInfo) []string {
+		out := make([]string, len(trips))
+		for i, trip := range trips {
+			out[i] = trip.ID
+		}
+		return out
+	}
+	assert.Equal(t, []string{"T1", "T2", "T4"}, ids(ix.RouteTrips("R1")), "the weekday and Saturday trips alike")
+	assert.Equal(t, []string{"T3"}, ids(ix.RouteTrips("R2")))
+	assert.Empty(t, ix.RouteTrips("no-such-route"))
+
+	trips := ix.RouteTrips("R1")
+	trips[0] = nil
+	assert.Equal(t, "T1", ix.RouteTrips("R1")[0].ID, "the list is the caller's to change")
+}
+
 func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 	ix := fixtureIndex(t)
 	assert.Equal(t, []string{"A"}, ix.AgencyIDs())
 	assert.Empty(t, ix.Language(), "the fixture gives no agency_lang")
+	assert.Equal(t, "Test", ix.AgencyName())
 
 	ix = fixtureIndexEdited(t, "agency.txt", "agency_id,agency_name,agency_url,agency_timezone,agency_lang\n"+
 		"A,Test,http://example.com,America/Los_Angeles, sw \n"+
 		"B,Other,http://example.com,America/Los_Angeles,en\n")
 	assert.Equal(t, []string{"A", "B"}, ix.AgencyIDs())
 	assert.Equal(t, "sw", ix.Language(), "the first agency's")
+	assert.Equal(t, "Test", ix.AgencyName(), "the first agency's")
 	assert.Equal(t, []string{"A"}, ix.StopAgencyIDs("ST1"), "only the agency whose routes call there")
 
 	// Two agencies share a stop when a route of each calls there.

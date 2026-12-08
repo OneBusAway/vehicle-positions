@@ -1,0 +1,71 @@
+{{/* One sheet (stopSheet), with what all of a notice's sheets say (noticeSheet) as $n. */}}
+{{define "stop-sheet"}}{{$n := .Notice}}
+<article class="ss" data-tone="{{$n.Effect.Tone}}" data-stop="{{.StopID}}" aria-label="{{if .StopID}}Sheet for {{.Name}}{{else}}Sheet for every stop{{end}}"{{if not .Chosen}} hidden{{end}}>
+  <div class="ss-effect">{{template "icon" $n.Effect.Icon}}<span>{{$n.Effect.Word}}</span></div>
+  {{if .StopID}}<div class="ss-stop">{{range .Routes}}{{template "route-badge" .}}{{end}}<span class="ss-name">{{.Name}}</span>{{with .Code}}<span class="ss-code">Stop code {{.}}</span>{{end}}</div>{{end}}
+  <div class="ss-main">
+    <div class="ss-what">
+      <p class="ss-head" data-size="{{$n.HeaderSize}}"{{with $n.Lang}} lang="{{.}}"{{end}} dir="auto">{{$n.Header}}</p>
+      <p class="ss-when">{{$n.Period}}</p>
+    </div>
+    {{with $n.QR}}{{if .Code}}<figure class="ss-qr"><svg viewBox="0 0 {{.Code.Size}} {{.Code.Size}}" shape-rendering="crispEdges" role="img" aria-label="QR code of the notice's link"><use href="#np-code"/></svg><figcaption>Scan for the latest<b>{{.Host}}</b></figcaption></figure>{{else if .Host}}<p class="ss-more">More at <b>{{.Host}}</b></p>{{end}}{{end}}
+  </div>
+  <p class="ss-text" data-size="{{$n.TextSize}}"{{with $n.Lang}} lang="{{.}}"{{end}} dir="auto">{{$n.Description}}</p>
+  <footer class="ss-foot">{{with $n.Agency}}<span>{{.}}</span>{{end}}<span>Notice {{$n.ID}}</span>{{if .StopID}}<span>Stop ID {{.StopID}}</span>{{end}}<span>{{$n.Printed}}</span><span>{{$n.TakeDown}}</span></footer>
+</article>
+{{end}}
+{{define "scripts"}}{{if .Print.Sheets}}<script src="{{asset "js/notice_print.js"}}" defer></script>{{end}}{{end}}
+{{define "content"}}
+{{with .Print}}
+<div class="np-page">
+<div class="page-head">
+  <div class="page-head-main">
+    <a class="back" href="/admin/notices/{{.ID}}/edit">{{template "icon-sm" "arrow_back"}}Rider notice</a>
+    <h2 class="h1">Print for stops</h2>
+    <p class="lede">A sheet for each stop, to tape up where riders wait, for those who do not use an app. Each fits one page of A4 or US Letter.</p>
+  </div>
+  {{if .Sheets}}<div class="page-actions no-print js-only"><button class="btn btn-primary" type="button" data-print{{if not .Chosen}} disabled{{end}}>{{template "icon" "print"}}<span>{{with .Chosen}}Print {{.}} sheet{{if ne . 1}}s{{end}}{{else}}Print sheets{{end}}</span></button></div>{{end}}
+</div>
+{{if .Ended}}
+<div class="banner">{{template "icon" "info"}}<div>This notice has ended, so there is nothing to post. Take down any sheet still up for it.</div></div>
+{{else}}
+{{if .NoSchedule}}<div class="banner banner-warn">{{template "icon" "warning"}}<div>No schedule is loaded, so this page cannot tell which stops the notice reaches.{{if .General}} Its sheet for the whole network can still be printed.{{end}}</div></div>{{end}}
+{{with .Gone}}<div class="banner banner-warn">{{template "icon" "warning"}}<div>{{.}}</div></div>{{end}}
+<div class="np-grid">
+  <div class="np-side no-print">
+    <section class="card np-notice" aria-label="The notice">
+      <span class="pill{{if .Severe}} pill-warn{{end}}">{{.Effect}}</span>
+      <div class="hd">{{.Header}}</div>
+      <div class="when">{{.Period}}</div>
+    </section>
+    {{if or .Groups .General}}
+    <form class="card np-pick" method="get" action="/admin/notices/{{.ID}}/print" data-stop-picker>
+      <input type="hidden" name="pick" value="1">
+      {{if .General}}<div class="np-general">{{template "icon" "campaign"}}<div><div class="np-name">Whole network</div><div class="help">One sheet with no stop on it, the same at every stop. Choose the number of copies when you print.</div></div></div>{{end}}
+      {{range $i, $g := .Groups}}
+      <div class="np-group" role="group" aria-labelledby="np-group-{{$i}}">
+        <div class="np-legend"><span id="np-group-{{$i}}">{{template "route-badge" .Badge}}<span>{{.Title}}</span></span>{{if gt (len .Stops) 1}}<span class="np-choose js-only"><button class="btn btn-plain btn-sm" type="button" data-choose="all">Choose all</button><button class="btn btn-plain btn-sm" type="button" data-choose="none">None</button></span>{{end}}</div>
+        <ul class="np-stops" role="list">
+          {{range .Stops}}<li><label class="np-stop"><input type="checkbox" name="stop" value="{{.ID}}"{{if .Chosen}} checked{{end}}><span class="np-name">{{.Name}}{{with .Code}} <span class="muted">{{.}}</span>{{end}}</span>{{range .Routes}}{{template "route-badge" .}}{{end}}</label></li>
+          {{end}}
+        </ul>
+      </div>
+      {{end}}
+      {{with .Capped}}<p class="help">This lists the first {{.}} stops.</p>{{end}}
+      <noscript><button class="btn btn-tonal" type="submit">Update the sheets</button></noscript>
+    </form>
+    {{else if not .NoSchedule}}
+    <div class="card empty"><span class="step-icon">{{template "icon-lg" "print"}}</span><div class="empty-title">No stop to print for</div><p>None of the stops this notice covers is in the schedule loaded now.</p></div>
+    {{end}}
+  </div>
+  <div class="np-paper">
+    {{with .Notice}}{{with .QR.Code}}<svg class="np-codes" aria-hidden="true"><symbol id="np-code" viewBox="0 0 {{.Size}} {{.Size}}"><rect width="{{.Size}}" height="{{.Size}}" fill="#fff"/><path fill="#000" d="{{.Path}}"/></symbol></svg>{{end}}{{end}}
+    {{range .Sheets}}{{template "stop-sheet" .}}{{end}}
+    {{if .Sheets}}<div class="np-none"{{if .Chosen}} hidden{{end}}>{{template "icon-lg" "print"}}<span>Tick a stop to see its sheet here.</span></div>
+    <template id="np-full"><p class="ss-full no-print">{{template "icon" "warning"}}<span>The words run past this sheet, so their end is cut off on paper. Shorten the description to print it in full.</span></p></template>{{end}}
+  </div>
+</div>
+{{end}}
+</div>
+{{end}}
+{{end}}

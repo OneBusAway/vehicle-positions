@@ -278,6 +278,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("POST /admin/notices", protect(http.HandlerFunc(ui.noticeCreate)))
 	mux.Handle("POST /admin/notices/reach", protect(http.HandlerFunc(ui.noticeReach)))
 	mux.Handle("GET /admin/notices/{id}/edit", protect(http.HandlerFunc(ui.noticeEditPage)))
+	mux.Handle("GET /admin/notices/{id}/print", protect(http.HandlerFunc(ui.noticePrintPage)))
 	mux.Handle("POST /admin/notices/{id}", protect(http.HandlerFunc(ui.noticeUpdate)))
 	mux.Handle("POST /admin/notices/{id}/end", protect(http.HandlerFunc(ui.noticeEnd)))
 	// An address under /admin/ that is no page: signed in, the error page

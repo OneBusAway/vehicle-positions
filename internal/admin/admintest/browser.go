@@ -251,7 +251,7 @@ func (b *Browser) Open(site *httptest.Server, path, beforeScripts string) {
 		b.Call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": beforeScripts}, nil)
 	}
 	b.Call("Page.navigate", map[string]any{"url": site.URL + path}, nil)
-	b.Until("the page has loaded", `document.readyState === "complete" && location.pathname === `+JSString(path))
+	b.Until("the page has loaded", `document.readyState === "complete" && location.pathname + location.search === `+JSString(path))
 }
 
 // pdfMediaBox is a page's size in a PDF, in points: /MediaBox [0 0 w h].

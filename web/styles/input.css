@@ -565,6 +565,92 @@
     .nt-two { grid-template-columns: 1fr; }
   }
 
+  /* Print for stops: the stops to choose beside the sheets. The list keeps its place while the sheets
+     scroll past it; on a phone it comes first and the page scrolls as one. */
+  .np-page > .banner { max-width: 760px; margin-bottom: 16px; }
+  .np-grid { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .np-side { display: grid; gap: 16px; position: sticky; top: 72px; max-height: calc(100dvh - 96px); overflow-y: auto; overscroll-behavior: contain; }
+  .np-notice { display: grid; gap: 6px; justify-items: start; padding: 16px 18px; overflow-wrap: anywhere; }
+  .np-notice .hd { font: 500 16px/22px var(--font-sans); }
+  .np-notice .when { font-size: 13px; line-height: 18px; color: var(--ink-3); }
+  .np-pick { display: grid; gap: 14px; padding: 12px 10px 14px; }
+  .np-group { min-width: 0; }
+  .np-legend { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 0 0 8px; margin-bottom: 4px; font: 500 13px/20px var(--font-sans); color: var(--ink-2); }
+  .np-legend > span:first-child { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+  .np-choose { display: flex; flex: none; }
+  .np-choose .btn { padding: 0 10px; }
+  .np-stops { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .np-stop { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 8px; border-radius: 12px; font-size: 14px; line-height: 20px; cursor: pointer; transition: background-color var(--t-hover) ease-out; }
+  .np-stop:hover { background: var(--surface-2); }
+  .np-stop input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+  .np-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .np-general { display: flex; align-items: flex-start; gap: 12px; padding: 4px 8px; }
+  .np-general .np-name { font-weight: 500; }
+  .np-pick noscript .btn { justify-self: start; }
+  .np-paper { container-type: inline-size; display: grid; gap: 24px; justify-items: center; min-width: 0; }
+  /* The sheets' QR code, drawn once for all of them; each shows it with <use>. */
+  .np-codes { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .np-none { display: grid; justify-items: center; gap: 10px; width: 100%; padding: 64px 24px; border: 2px dashed var(--line-strong); border-radius: 16px; color: var(--ink-3); text-align: center; }
+  @media (max-width: 980px) {
+    .np-grid { grid-template-columns: minmax(0, 1fr); }
+    .np-side { position: static; max-height: none; overflow: visible; }
+  }
+
+  /* A stop sheet. It is paper, so it stays white with dark text in dark mode, and it is drawn in
+     millimetres at the size it prints: 184 x 250 mm fits A4 and US Letter with 12 mm margins. On a
+     screen, zoom scales it to the column and lays it out again at that scale, so it wraps where the
+     paper does. The effect word has capitals 16.5 mm tall (the ADA 703.5 minimum is 16 mm); the stop
+     line is a label, as the sheet hangs at the stop it names. Each colour comes with an icon or
+     words, so black and white loses nothing. */
+  .ss { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 5mm; width: 184mm; height: 250mm; padding: 10mm 11mm 8mm; overflow: hidden; background: #fff; color: #1f1f1f; color-scheme: light; border-radius: 2mm; box-shadow: var(--shadow-2); font-family: var(--font-sans); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .ss[data-tone="stop"] { --ss-tone: #ba1a1a; }
+  .ss[data-tone="warn"] { --ss-tone: #b06000; }
+  .ss[data-tone="info"] { --ss-tone: #3b6939; }
+  .ss p { margin: 0; }
+  .ss-effect { display: flex; align-items: center; gap: 4mm; padding-bottom: 4mm; border-bottom: 2.5mm solid var(--ss-tone); font: 600 23mm/1.08 var(--font-sans); }
+  .ss-effect .icon { width: 16mm; height: 16mm; color: var(--ss-tone); }
+  .ss-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 2mm 3mm; font: 500 7mm/1.3 var(--font-sans); }
+  .ss-name { overflow-wrap: anywhere; }
+  .ss-code { color: #444746; }
+  .ss .route { height: 10mm; min-width: 10mm; padding: 0 3mm; border-radius: 2mm; font: 600 6.5mm/1 var(--font-sans); }
+  .ss .route:not([style]) { background: #1f1f1f; color: #fff; }
+  .ss-main { display: flex; align-items: flex-start; gap: 8mm; }
+  .ss-what { display: grid; flex: 1; gap: 3mm; min-width: 0; }
+  .ss-head { font: 600 12mm/1.15 var(--font-sans); overflow-wrap: anywhere; }
+  .ss-head[data-size="2"] { font-size: 10mm; }
+  .ss-head[data-size="3"] { font-size: 8.5mm; }
+  .ss-when { font: 500 6mm/1.3 var(--font-sans); }
+  .ss-qr { flex: none; width: 64mm; margin: 0; text-align: center; }
+  .ss-qr svg { display: block; width: 64mm; height: 64mm; }
+  .ss-qr figcaption { margin-top: 1.5mm; font: 500 4.2mm/1.3 var(--font-sans); overflow-wrap: anywhere; }
+  .ss-qr b, .ss-more b { display: block; font-weight: 600; }
+  .ss-more { flex: none; max-width: 64mm; font: 500 5mm/1.3 var(--font-sans); overflow-wrap: anywhere; }
+  .ss-text { flex: 1; min-height: 0; overflow: hidden; font: 400 5.6mm/1.4 var(--font-sans); white-space: pre-line; overflow-wrap: anywhere; }
+  .ss-text[data-size="2"] { font-size: 4.6mm; }
+  .ss-text[data-size="3"] { font-size: 3.9mm; }
+  .ss-text[data-size="4"] { font-size: 3.4mm; }
+  .ss-foot { display: flex; flex-wrap: wrap; gap: 1mm 5mm; padding-top: 3mm; border-top: 0.3mm solid #c4c7c5; font: 400 3.6mm/1.3 var(--font-sans); color: #444746; }
+  /* Where a sheet's words run past it, the preview says so over its foot; paper never shows it. */
+  .ss-full { position: absolute; right: 6mm; bottom: 14mm; left: 6mm; display: flex; align-items: center; gap: 3mm; margin: 0; padding: 3mm 4mm; border-radius: 2mm; background: #ffdad6; color: #410002; font: 500 4.5mm/1.35 var(--font-sans); box-shadow: 0 1mm 4mm rgb(0 0 0 / 0.25); }
+  .ss-full .icon { flex: none; width: 6mm; height: 6mm; color: #ba1a1a; }
+  /* Each step is the largest that still fits: 184 mm is 695.4 px. */
+  @container (width < 696px) { .ss { zoom: 0.85; } }
+  @container (width < 592px) { .ss { zoom: 0.7; } }
+  @container (width < 487px) { .ss { zoom: 0.58; } }
+  @container (width < 404px) { .ss { zoom: 0.5; } }
+  @container (width < 348px) { .ss { zoom: 0.42; } }
+  @container (width < 293px) { .ss { zoom: 0.36; } }
+  /* On paper, only the chosen sheets, one to a page at the size they are drawn, in the middle of the
+     paper. Chrome keeps a sheet whole and centred as it is, but not every browser does, nor breaks a
+     grid across pages. */
+  @media print {
+    .np-page > :not(.np-grid), .np-none { display: none; }
+    .np-grid, .np-paper { display: block; }
+    .page:has(.np-paper) { padding: 0; }
+    .np-paper .ss { zoom: 1; margin: 0 auto; box-shadow: none; break-inside: avoid; }
+    .np-paper .ss:not([hidden]) ~ .ss:not([hidden]) { break-before: page; }
+  }
+
   /* A run of steps drawn as the Line (the import and the welcome), the import's file box, and a
      password shown once */
   .steps-line { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; }
@@ -1073,6 +1159,11 @@
     .toast[hidden], .map-list[hidden], .map-detail[hidden] { transition: opacity var(--t-exit) var(--ease-exit), transform var(--t-exit) var(--ease-exit), display var(--t-exit) allow-discrete; }
     .toast[hidden] { opacity: 0; transform: translate(-50%, 8px); }
     .map-list[hidden], .map-detail[hidden] { opacity: 0; transform: translateY(8px); pointer-events: none; }
+    /* A stop's sheet comes in when it is ticked and goes when it is not. The sheets the page opens with are
+       just there: the paper is marked ready for this when the admin first chooses (notice_print.js). */
+    .np-paper[data-ready] .ss { transition: opacity var(--t-enter) var(--ease-enter), transform var(--t-enter) var(--ease-enter); }
+    @starting-style { .np-paper .ss { opacity: 0; transform: translateY(12px); } }
+    .np-paper[data-ready] .ss[hidden] { opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity var(--t-exit) var(--ease-exit), transform var(--t-exit) var(--ease-exit), display var(--t-exit) allow-discrete; }
     /* A dialog, the search and the account menu are drawn over the page, and only a browser with the overlay
        property keeps them there while they leave. Any other closes them at once, as before. */
     @supports (overlay: auto) {
