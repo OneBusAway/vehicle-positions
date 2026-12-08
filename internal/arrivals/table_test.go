@@ -1,6 +1,7 @@
 package arrivals_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -92,4 +93,38 @@ func TestNewTable_ALaterRowForTheSameHourReplacesTheFirst(t *testing.T) {
 	table := arrivals.NewTable([]arrivals.SegmentTime{row(8, 50, 900, 300), row(8, 5, 360, 300)})
 
 	assert.InDelta(t, 345, table.Estimate("ST1", "ST2", arrivals.Weekday, 8, 5*time.Minute).Seconds(), 1e-6)
+}
+
+// TestTable_UpdateTakesInTheRowsThatChanged: a table updated with the rows
+// that changed estimates as one made from the rows as they now are, in the
+// hours that changed, those that did not and those with no drives, and a row
+// taken in again changes nothing.
+func TestTable_UpdateTakesInTheRowsThatChanged(t *testing.T) {
+	table := arrivals.NewTable([]arrivals.SegmentTime{row(8, 50, 900, 300), row(9, 5, 360, 300)})
+	now := arrivals.NewTable([]arrivals.SegmentTime{row(8, 5, 360, 300), row(9, 5, 360, 300), row(10, 2, 240, 300)})
+
+	table.Update([]arrivals.SegmentTime{row(8, 5, 360, 300), row(10, 2, 240, 300)})
+	table.Update([]arrivals.SegmentTime{row(10, 2, 240, 300)})
+
+	for _, hour := range []int{8, 9, 10, 12} {
+		assert.InDelta(t, now.Estimate("ST1", "ST2", arrivals.Weekday, hour, 5*time.Minute).Seconds(),
+			table.Estimate("ST1", "ST2", arrivals.Weekday, hour, 5*time.Minute).Seconds(), 1e-6, "hour %d", hour)
+	}
+}
+
+// TestTable_EstimatesWhileItIsUpdated: predictions ask the table for
+// estimates while a pass takes in what changed.
+func TestTable_EstimatesWhileItIsUpdated(t *testing.T) {
+	table := arrivals.NewTable(nil)
+	rows := make([]arrivals.SegmentTime, 0, 24)
+	var wg sync.WaitGroup
+	for hour := range 24 {
+		rows = append(rows, row(hour, 5, 360, 300))
+		wg.Go(func() { table.Update([]arrivals.SegmentTime{row(hour, 5, 360, 300)}) })
+		wg.Go(func() { table.Estimate("ST1", "ST2", arrivals.Weekday, hour, 5*time.Minute) })
+	}
+	wg.Wait()
+
+	assert.Equal(t, arrivals.NewTable(rows).Estimate("ST1", "ST2", arrivals.Weekday, 8, 5*time.Minute),
+		table.Estimate("ST1", "ST2", arrivals.Weekday, 8, 5*time.Minute))
 }

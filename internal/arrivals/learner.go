@@ -16,6 +16,12 @@ import (
 // LearnInterval is how often the learner looks for ended trips.
 const LearnInterval = 5 * time.Minute
 
+// readAgain is how far before the latest change it has read the learner
+// reads the kept times again. A row is stamped when the transaction that
+// changed it began, so one that took a while to commit is seen after rows
+// stamped later; a learning transaction takes seconds.
+const readAgain = 5 * time.Minute
+
 // learnBatch is how many trips are learned from in one transaction. A server
 // turned on over years of kept trails works through them this many at a time,
 // so no one transaction holds them all.
@@ -29,9 +35,9 @@ const learnBatch = 50
 // an ended trip does not get better.
 //
 // It also holds the kept times to predict from (Predictor). It reads them
-// when it starts, before working through any trips waiting, and again after
-// each pass, so they follow what this server and any other on the same
-// database have learned.
+// when it starts, before working through any trips waiting, and after each
+// pass reads those that changed since, so they follow what this server and
+// any other on the same database have learned.
 type Learner struct {
 	store            Store
 	index            func() *rider.Index
@@ -40,6 +46,9 @@ type Learner struct {
 	// table is nil until the kept times have first been read, and
 	// predictions until then are the timetable plus the delay.
 	table atomic.Pointer[Table]
+	// since is when the kept times the table lacks may have changed after:
+	// readAgain before the latest change read, on the database's clock.
+	since time.Time
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -74,7 +83,9 @@ func (l *Learner) Stop() {
 	l.wg.Wait()
 }
 
-// Predictor predicts with the kept times as last read. It takes no lock.
+// Predictor predicts with the kept times as last read. Each estimate takes
+// the table's read lock, which a pass holds off only while it takes in the
+// rows that changed.
 func (l *Learner) Predictor() tracking.ArrivalPredictor {
 	return Predictor(l.table.Load)
 }
@@ -103,17 +114,26 @@ func (l *Learner) run() {
 	}
 }
 
-// reload reads the kept times to predict from. When they cannot be read,
-// predictions go on from the ones read last.
+// reload reads the kept times to predict from: all of them the first time,
+// then those that changed since. When they cannot be read, predictions go on
+// from the ones read last, and the next pass reads from the same time.
 func (l *Learner) reload() {
-	rows, err := l.store.SegmentTimes(l.ctx, time.Time{})
+	table := l.table.Load()
+	rows, err := l.store.SegmentTimes(l.ctx, l.since)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			slog.Warn("arrivals: read the kept times", "error", err)
 		}
 		return
 	}
-	l.table.Store(NewTable(rows))
+	if table == nil {
+		l.table.Store(NewTable(rows))
+	} else {
+		table.Update(rows)
+	}
+	for _, r := range rows {
+		l.since = laterOf(l.since, r.UpdatedAt.Add(-readAgain))
+	}
 }
 
 // learn learns from every trip that is ready, a batch at a time, and returns

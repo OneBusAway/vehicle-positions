@@ -55,13 +55,23 @@ func BenchmarkPredict(b *testing.B) {
 	}
 }
 
-// The table is built again from the database's rows each time the server
-// takes in what it has learned.
+// The table is built from the database's rows when the server starts.
 func BenchmarkNewTable(b *testing.B) {
 	rows := benchRows(1000)
 	b.ReportAllocs()
 	for b.Loop() {
 		arrivals.NewTable(rows)
+	}
+}
+
+// After each learning pass the server takes in the rows that changed: here a
+// thousand, into a table of 54,000.
+func BenchmarkTableUpdate(b *testing.B) {
+	rows := benchRows(1000)
+	table := arrivals.NewTable(rows)
+	b.ReportAllocs()
+	for b.Loop() {
+		table.Update(rows[:1000])
 	}
 }
 
