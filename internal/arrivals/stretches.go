@@ -56,30 +56,48 @@ type Stretch struct {
 // trip whose shape was drawn through its stops has none: reporting places no
 // run on such a shape either.
 func Stretches(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDistance float64, tz *time.Location) []Stretch {
-	stretches := make([]Stretch, 0, max(len(trip.StopTimes)-1, 0))
+	return stretchesBetween(trip, Reached(trip, points, maxShapeDistance), tz)
+}
+
+// Reached is when points, the trail of one run of trip, show the vehicle
+// reach each of the trip's stops, and for the first stop leave it: where a
+// stretch ends and the next begins. A stop's time is zero when it is not
+// known, as every stop's is on a shape drawn through the stops.
+func Reached(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDistance float64) []time.Time {
+	reached := make([]time.Time, len(trip.StopTimes))
 	if trip.ShapeFromStops {
-		return stretches
+		return reached
 	}
 	fixes := reporting.PlaceFixes(trip, points, maxShapeDistance)
-	var began time.Time
-	known := false
-	for i := range trip.StopTimes {
-		at, ok := reporting.PassedAt(fixes, stretchLine(trip, i))
-		if i > 0 && known && ok && timed(trip, i) {
-			took, scheduled := at.Sub(began), stretchClock(trip, i)-stretchClock(trip, i-1)
-			if worthLearning(took, scheduled) {
-				dayType, hour := slotTime(began, tz)
-				stretches = append(stretches, Stretch{
-					FromStopID: trip.StopTimes[i-1].StopID,
-					ToStopID:   trip.StopTimes[i].StopID,
-					DayType:    dayType,
-					Hour:       hour,
-					Took:       took,
-					Scheduled:  scheduled,
-				})
-			}
+	for i := range reached {
+		// PassedAt's time is zero when it is not known.
+		reached[i], _ = reporting.PassedAt(fixes, stretchLine(trip, i))
+	}
+	return reached
+}
+
+// stretchesBetween is the stretches of trip whose two ends are both in
+// reached and which are worth learning from.
+func stretchesBetween(trip *rider.TripInfo, reached []time.Time, tz *time.Location) []Stretch {
+	stretches := make([]Stretch, 0, max(len(reached)-1, 0))
+	for i := 1; i < len(reached); i++ {
+		began, at := reached[i-1], reached[i]
+		if began.IsZero() || at.IsZero() || !timed(trip, i) {
+			continue
 		}
-		began, known = at, ok
+		took, scheduled := at.Sub(began), stretchClock(trip, i)-stretchClock(trip, i-1)
+		if !worthLearning(took, scheduled) {
+			continue
+		}
+		dayType, hour := slotTime(began, tz)
+		stretches = append(stretches, Stretch{
+			FromStopID: trip.StopTimes[i-1].StopID,
+			ToStopID:   trip.StopTimes[i].StopID,
+			DayType:    dayType,
+			Hour:       hour,
+			Took:       took,
+			Scheduled:  scheduled,
+		})
 	}
 	return stretches
 }

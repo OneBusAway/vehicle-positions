@@ -52,7 +52,7 @@ const (
 // gtfs.zip is internal/rider/testdata/fixture.zip with TB added, timed around
 // now (apitest.NowFixture), which bus-101 drives. The fixture's own trips
 // would have it hours off its timetable at most times of day, and the trip
-// updates feed leaves out a vehicle that far off (maxScheduleDeviation). TB
+// updates feed leaves out a vehicle that far off (MaxScheduleDeviation). TB
 // leaves ST2's times blank, so bus-101's stop_time_update is at a stop with no
 // time in the GTFS feed, the case E046 is about.
 //

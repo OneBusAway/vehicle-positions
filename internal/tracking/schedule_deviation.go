@@ -7,7 +7,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
-// maxScheduleDeviation is the furthest from its timetable, late or early, a
+// MaxScheduleDeviation is the furthest from its timetable, late or early, a
 // driver vehicle is taken to be on the run it is measured against. Further off
 // than that it is on another run: most often the phone sent a start_date from
 // an earlier day, which the trip also runs on, and the deviation comes out in
@@ -15,7 +15,7 @@ import (
 // (RIDER_SCHEDULE_LATE's default, which rider's runningLateGrace follows, and
 // internal/app's passingLateGrace), held on the early side too, where a
 // start_date from a later day lands.
-const maxScheduleDeviation = 90 * time.Minute
+const MaxScheduleDeviation = 90 * time.Minute
 
 // scheduleDeviation is how far from its timetable a driver vehicle was at `at`,
 // when a report placed it along metres into trip's shape, on the service day
@@ -37,7 +37,7 @@ const maxScheduleDeviation = 90 * time.Minute
 // as departing it, so a driver waiting to leave is not counted early;
 // once it is past its last stop, where TripLocator names no stop either; when
 // the stop it is at or heading to has no time, not even one filled in between
-// timed stops; and when it is further than maxScheduleDeviation from the
+// timed stops; and when it is further than MaxScheduleDeviation from the
 // timetable.
 func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, at time.Time) (time.Duration, bool) {
 	if trip.InFrequencies() || trip.ShapeFromStops || len(trip.StopTimes) == 0 {
@@ -56,20 +56,28 @@ func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, 
 	}
 	var deviation time.Duration
 	if stop.AlongShape-along <= StoppedAtDistance {
-		arrival, departure := dayStart.Add(stop.Arrival), dayStart.Add(stop.Departure)
-		switch {
-		case at.Before(arrival):
-			deviation = at.Sub(arrival)
-		case at.After(departure):
-			deviation = at.Sub(departure)
-		}
+		deviation = DeviationAtStop(stop, dayStart, at)
 	} else {
 		deviation = at.Sub(dayStart.Add(rider.ScheduledOffsetAt(trip, along)))
 	}
-	if deviation.Abs() > maxScheduleDeviation {
+	if deviation.Abs() > MaxScheduleDeviation {
 		return 0, false
 	}
 	return deviation, true
+}
+
+// DeviationAtStop is how far from its timetable a vehicle at stop is at `at`,
+// on the service day that starts at dayStart: early before the stop's
+// arrival, late after its departure, and on time between the two.
+func DeviationAtStop(stop rider.StopTimeInfo, dayStart, at time.Time) time.Duration {
+	arrival, departure := dayStart.Add(stop.Arrival), dayStart.Add(stop.Departure)
+	switch {
+	case at.Before(arrival):
+		return at.Sub(arrival)
+	case at.After(departure):
+		return at.Sub(departure)
+	}
+	return 0
 }
 
 // runDayStart is when the service day of the run loc's vehicle is on began:

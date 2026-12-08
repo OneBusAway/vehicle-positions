@@ -47,7 +47,7 @@ func TripUpdatesOf(t *testing.T, tracker *tracking.Tracker) map[string]*gtfsrt.T
 // minutes later, with ST2's times left blank as in ridertest.UntimedFixtureIndex. A
 // vehicle on it is minutes off its timetable whenever a test runs, where the
 // fixture's own trips are hours off at most times of day, further than
-// maxScheduleDeviation. It returns the feed and the start_date of TB's run.
+// MaxScheduleDeviation. It returns the feed and the start_date of TB's run.
 func NowFixture(t *testing.T, now time.Time) ([]byte, string) {
 	t.Helper()
 	ix := ridertest.LoadFixtureIndex(t)
