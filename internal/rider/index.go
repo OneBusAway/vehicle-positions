@@ -92,7 +92,10 @@ type RouteInfo struct {
 
 // StopInfo is one stop that an indexed trip calls at.
 type StopInfo struct {
-	ID   string
+	ID string
+	// Code is the stop's stop_code, the number riders see on its sign, or ""
+	// when the feed gives none.
+	Code string
 	Name string
 	Pos  LatLon
 	// Routes are the ids of the routes with an indexed trip that calls here,
@@ -126,6 +129,7 @@ type Index struct {
 	agencyIDs    []string
 	routeAgency  map[string]string // route id to its agency's agency_id, when the feed gives one
 	language     string
+	agencyName   string
 	services     map[string]serviceCalendar
 	tz           *time.Location
 	stats        IndexStats
@@ -168,7 +172,8 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		services:     make(map[string]serviceCalendar, len(static.Services)),
 		tz:           tz,
 		// feedTimezone has checked there is a first agency.
-		language: strings.TrimSpace(static.Agencies[0].Language),
+		language:   strings.TrimSpace(static.Agencies[0].Language),
+		agencyName: strings.TrimSpace(static.Agencies[0].Name),
 
 		runningLateGrace: DefaultThresholds().ScheduleLate,
 	}
@@ -251,7 +256,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		}
 	}
 	slices.SortStableFunc(ix.routeList, compareRoutes)
-	ix.indexStops()
+	ix.indexStops(stopCodes(static.Stops))
 	for i := range static.Agencies {
 		if id := feedAgencyID(&static.Agencies[i]); id != "" {
 			ix.agencyIDs = append(ix.agencyIDs, id)
@@ -311,15 +316,22 @@ func (ix *Index) TripsOnRoute(routeID, serviceDate string) []*TripInfo {
 	return out
 }
 
-// indexStops gathers the stops of the indexed trips, each with the routes
-// that call at it. A stop no indexed trip calls at is left out, as a route
-// with no indexed trip is: nothing the server publishes can be about it.
-func (ix *Index) indexStops() {
+// RouteTrips returns every indexed trip of the route, whatever its service,
+// ordered by first departure. The slice is the caller's to keep.
+func (ix *Index) RouteTrips(routeID string) []*TripInfo {
+	return slices.Clone(ix.tripsByRoute[routeID])
+}
+
+// indexStops gathers the stops of the indexed trips, each with its code from
+// codes and the routes that call at it. A stop no indexed trip calls at is
+// left out, as a route with no indexed trip is: nothing the server publishes
+// can be about it.
+func (ix *Index) indexStops(codes map[string]string) {
 	call := func(trip *TripInfo) {
 		for _, st := range trip.StopTimes {
 			stop, seen := ix.stops[st.StopID]
 			if !seen {
-				stop = StopInfo{ID: st.StopID, Name: st.StopName, Pos: st.Pos}
+				stop = StopInfo{ID: st.StopID, Code: codes[st.StopID], Name: st.StopName, Pos: st.Pos}
 			}
 			if trip.RouteID != "" && !slices.Contains(stop.Routes, trip.RouteID) {
 				stop.Routes = append(stop.Routes, trip.RouteID)
@@ -348,6 +360,17 @@ func (ix *Index) indexStops() {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
+}
+
+// stopCodes is the stop_code of each stop that has one, by stop id.
+func stopCodes(stops []gtfs.Stop) map[string]string {
+	codes := make(map[string]string)
+	for i := range stops {
+		if code := strings.TrimSpace(stops[i].Code); code != "" {
+			codes[stops[i].Id] = code
+		}
+	}
+	return codes
 }
 
 // Stop returns the stop with the given ID, if an indexed trip calls at it.
@@ -400,6 +423,10 @@ func feedAgencyID(agency *gtfs.Agency) string {
 // Language returns the first agency's agency_lang, a BCP 47 tag, or "" when
 // the feed gives none.
 func (ix *Index) Language() string { return ix.language }
+
+// AgencyName returns the first agency's agency_name, the name riders know it
+// by.
+func (ix *Index) AgencyName() string { return ix.agencyName }
 
 // Timezone returns the agency timezone of the feed.
 func (ix *Index) Timezone() *time.Location { return ix.tz }
