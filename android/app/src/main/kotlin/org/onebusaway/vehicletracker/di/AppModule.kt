@@ -242,6 +242,11 @@ object AppModule {
     fun provideTripGeometryStore(@ApplicationContext context: Context): TripGeometryStore =
         FileTripGeometryStore(File(context.filesDir, "active_trip_geometry.json"))
 
+    /**
+     * Kept in `filesDir` for upgrade continuity; `backup_rules.xml` and `data_extraction_rules.xml`
+     * exclude `offline_fixes.jsonl` and its `.tmp`/`.owner` siblings so offline GPS history stays
+     * on this device.
+     */
     @Provides
     @Singleton
     fun provideOfflineFixQueue(@ApplicationContext context: Context): OfflineFixQueue =
