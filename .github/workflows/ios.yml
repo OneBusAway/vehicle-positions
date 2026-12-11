@@ -8,6 +8,28 @@ on:
     branches: [main]
     paths: ['ios/**', '.github/workflows/ios.yml']
 
+# If a run is slow, check the step times first; it is almost never the tests. What shapes this job, learned here and
+# in onebusaway-ios (#1531, #2267):
+#
+# - A simulator's first boot keeps the three-core runner saturated for minutes, wherever it falls in the job (#1028:
+#   a 10 s `brew install` took 3 minutes beside it, then failed a timeout). It boots in the background once XcodeGen
+#   is installed, and the job's own steps raise their priority (`renice` on the step's shell) so they keep the CPU.
+# - Xcode's compilation cache (the CAS) carries compiles between runs. A cached DerivedData would not: a fresh
+#   checkout gives every source file a new mtime, and the build recompiles them all. The CAS is keyed by content, so
+#   it survives the checkout.
+# - One job, not a separate test runner: macOS runners are capped per organization, and onebusaway-ios's test jobs
+#   holding runners while their builds queued turned whole days of PRs red.
+
+# A new commit on a PR cancels that PR's run in progress, so a superseded run doesn't hold one of the org's capped
+# macOS runners. On main a newer push only replaces a queued run, so each started run reaches its cache save.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Inside the workspace: actions/cache rejects paths containing `..`, and only warns, so the cache never saves.
+  CAS_PATH: ${{ github.workspace }}/CompilationCache
+
 jobs:
   ios:
     runs-on: macos-26
@@ -18,6 +40,16 @@ jobs:
         shell: bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@v4
+      # The simulator's first boot can starve the runner's agent until GitHub loses contact with it ("The hosted runner
+      # lost communication with the server"), so the agent and mDNSResponder, which every network call waits on, go
+      # ahead of the simulator's services. Spotlight would only index build output.
+      - name: Keep the runner responsive
+        run: |
+          # -a: macOS pgrep otherwise skips its own ancestors, which the agent's processes are.
+          pids=$(pgrep -a -f 'Runner\.(Listener|Worker)|provjobd|hosted-compute-agent|mDNSResponder' | tr '\n' ' ' || true)
+          # shellcheck disable=SC2086 # one argument per process id
+          if [ -n "$pids" ]; then sudo renice -n -15 -p $pids; else echo "::warning::runner agent processes not found"; fi
+          sudo mdutil -a -i off
       - name: Select the newest Xcode
         run: |
           # A beta's SDK is not what we ship against; take one only if it is
@@ -25,10 +57,17 @@ jobs:
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1 || true)
           if [ -z "$XCODE" ]; then XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); fi
           sudo xcode-select -s "$XCODE"
-          xcodebuild -version
+          VERSION=$(xcodebuild -version)
+          echo "$VERSION"
+          echo "DERIVED_DATA=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
+          # Keys the compilation cache. Its entries made on one runner image miss on another even with the same Xcode
+          # build, and the month starts the cache over monthly instead of letting it grow.
+          echo "CAS_KEY=cas-ios-$(sed -n 's/^Build version //p' <<<"$VERSION")-${ImageVersion:?runner image version not set}-$(date -u +%Y-%m)" >> "$GITHUB_ENV"
+      # Before the boot starts: beside it, brew's sandbox self-check overran its 10 s timeout and failed the install
+      # (#1028), and a 10 s install took 3 minutes.
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Create a simulator on the newest iOS runtime
+      - name: Create a simulator and start booting it
         run: |
           cat > "$RUNNER_TEMP/pick-runtime.py" <<'PY'
           import json, sys
@@ -60,17 +99,57 @@ jobs:
           fi
           UDID=$(xcrun simctl create ci-iphone "iPhone 17 Pro" "$RUNTIME" 2>/dev/null || xcrun simctl create ci-iphone "iPhone 16 Pro" "$RUNTIME")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
-      - name: Rider SDK tests
-        working-directory: ios/VehiclePositionsKit
-        run: xcodebuild test -scheme VehiclePositionsKit -destination "id=$UDID" | tail -40
-      - name: Driver app tests
+          # In the background: `simctl boot` can block for minutes, and nothing before the tests needs the device.
+          nohup xcrun simctl boot "$UDID" > "$RUNNER_TEMP/simctl-boot.log" 2>&1 &
+      # Restored on every run; saved only from main, so per-PR copies don't evict main's from the repo's 10 GB. Content
+      # addressing makes the prefix fallback safe: a changed input is a miss and compiles. Hits need the same absolute
+      # checkout and DerivedData paths as the build that filled it, which GitHub's runners keep.
+      - name: Restore compilation cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CAS_PATH }}
+          key: ${{ env.CAS_KEY }}-${{ github.run_id }}
+          restore-keys: ${{ env.CAS_KEY }}-
+      # One build covers the app and the rider SDK: the VehicleTracker scheme runs VehiclePositionsKitTests too. A
+      # generic destination keeps the build from waiting on the booting device; ARCHS keeps it from also building
+      # x86_64, which a generic simulator build does by default.
+      - name: Build for testing
         working-directory: ios/VehicleTracker
         run: |
+          sudo renice -n -10 -p $$ >/dev/null
           xcodegen generate
-          xcodebuild test -project VehicleTracker.xcodeproj -scheme VehicleTracker -destination "id=$UDID" | tail -60
+          xcodebuild build-for-testing -project VehicleTracker.xcodeproj -scheme VehicleTracker \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED_DATA" -showBuildTimingSummary \
+            ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$CAS_PATH" | tail -150
+      # Its own step, so the log shows how much of the first boot the steps before it didn't cover.
+      - name: Wait for the simulator to boot
+        run: |
+          sudo renice -n -10 -p $$ >/dev/null
+          xcrun simctl bootstatus "$UDID" -b
+          cat "$RUNNER_TEMP/simctl-boot.log"
+      - name: Driver app and rider SDK tests
+        working-directory: ios/VehicleTracker
+        run: |
+          sudo renice -n -10 -p $$ >/dev/null
+          xcodebuild test-without-building -project VehicleTracker.xcodeproj -scheme VehicleTracker \
+            -destination "id=$UDID" -derivedDataPath "$DERIVED_DATA" -collect-test-diagnostics never \
+            | tee "$RUNNER_TEMP/test.log" | tail -100
+          # Each test bundle's summary, which the tail can cut off.
+          grep -E "Test run with|Executed [0-9]+ tests" "$RUNNER_TEMP/test.log" || true
       # A String(localized:) added or changed without its catalog entry reaches translators late, or with no comment
-      # (#530). The script lists the strings that differ and says how to fix them.
+      # (#530). The script lists the strings that differ and says how to fix them. Its export build uses the
+      # compilation cache too.
       - name: String Catalogs match the code
         working-directory: ios/VehicleTracker
-        run: ./sync-string-catalogs.sh --check
+        run: |
+          sudo renice -n -10 -p $$ >/dev/null
+          ./sync-string-catalogs.sh --check COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$CAS_PATH"
+      # Last, so it holds the catalog export's compiles too. Saved even when a step failed: the CAS holds only what
+      # compiled, so a failure cannot poison it.
+      - name: Save compilation cache
+        if: (success() || failure()) && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CAS_PATH }}
+          key: ${{ env.CAS_KEY }}-${{ github.run_id }}

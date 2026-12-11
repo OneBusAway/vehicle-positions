@@ -7,11 +7,14 @@
 # compares the strings, their comments and their English, not the bytes, so a different Xcode version that writes
 # the same catalog in another layout still passes. Xcode rewrites the catalogs as it extracts the strings, so --check
 # puts back the copies it took first, and leaves the working tree as it found it.
+#
+# Anything after the optional --check goes to xcodebuild as is, such as the build settings that let CI's build use
+# Xcode's compilation cache.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 check=false
-if [ "${1:-}" = "--check" ]; then check=true; fi
+if [ "${1:-}" = "--check" ]; then check=true; shift; fi
 
 work=$(mktemp -d)
 # Set only once every copy is whole: a copy that failed part way must never be put back over a catalog.
@@ -27,7 +30,7 @@ restore=$check
 xcodegen generate --quiet
 # Xcode builds the app to find its strings and rewrites both catalogs in place; the .xcloc it also writes is not used.
 xcodebuild -exportLocalizations -project VehicleTracker.xcodeproj -scheme VehicleTracker \
-  -localizationPath "$work/export" -exportLanguage en -quiet
+  -localizationPath "$work/export" -exportLanguage en -quiet "$@"
 
 python3 - "$check" "$work" Resources/*.xcstrings <<'PY'
 import json, os, sys
