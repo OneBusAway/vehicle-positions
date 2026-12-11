@@ -9,8 +9,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="datastore/session.preferences_pb" />
+        <exclude domain="file" path="offline_fixes.jsonl" />
+        <exclude domain="file" path="offline_fixes.jsonl.tmp" />
+        <exclude domain="file" path="offline_fixes.jsonl.owner" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/session.preferences_pb" />
+        <exclude domain="file" path="offline_fixes.jsonl" />
+        <exclude domain="file" path="offline_fixes.jsonl.tmp" />
+        <exclude domain="file" path="offline_fixes.jsonl.owner" />
     </device-transfer>
 </data-extraction-rules>

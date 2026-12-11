@@ -8,9 +8,16 @@
   device anyway - and a bearer token that authorises location reporting and trip start/end has
   no business travelling through cloud backup in the first place.
 
+  offline_fixes.jsonl (with its .tmp rewrite and .owner files) holds unencrypted queued GPS fixes
+  kept when the phone had no connection; exclude all three so location history stays on this
+  phone rather than leaving in cloud backup or transfer.
+
   trip_state and vehicle_prefs hold no credentials - an in-progress trip and the driver's
   vehicle favourites/recents - so they stay backed up.
 -->
 <full-backup-content>
     <exclude domain="file" path="datastore/session.preferences_pb" />
+    <exclude domain="file" path="offline_fixes.jsonl" />
+    <exclude domain="file" path="offline_fixes.jsonl.tmp" />
+    <exclude domain="file" path="offline_fixes.jsonl.owner" />
 </full-backup-content>

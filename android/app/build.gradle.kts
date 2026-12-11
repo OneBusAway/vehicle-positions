@@ -96,13 +96,15 @@ android {
         resValues = true
     }
     testOptions.unitTests.isReturnDefaultValues = true
-    // MapAssetsTest, WindowColorsTest, StringsXmlTest, TranslationsXmlTest and FontCoverageTest read committed files
-    // from disk, so a change to them has to rerun the tests.
+    // MapAssetsTest, WindowColorsTest, StringsXmlTest, TranslationsXmlTest, FontCoverageTest and BackupRulesTest read
+    // committed files from disk, so a change to them has to rerun the tests.
     testOptions.unitTests.all {
         it.inputs.dir("src/main/assets/map")
         it.inputs.files(
             "src/main/res/values/colors.xml",
             "src/main/res/values-night/colors.xml",
+            "src/main/res/xml/backup_rules.xml",
+            "src/main/res/xml/data_extraction_rules.xml",
         )
         it.inputs.files(fileTree("src/main/res") { include("values*/strings.xml") })
         it.inputs.file("src/main/res/font/google_sans_flex.ttf")
