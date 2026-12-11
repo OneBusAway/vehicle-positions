@@ -148,7 +148,7 @@ jobs:
       # Last, so it holds the catalog export's compiles too. Saved even when a step failed: the CAS holds only what
       # compiled, so a failure cannot poison it.
       - name: Save compilation cache
-        if: success() || failure() # TEMPORARY: lets this PR measure a warm run; revert to main-only before merge
+        if: (success() || failure()) && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v5
         with:
           path: ${{ env.CAS_PATH }}
