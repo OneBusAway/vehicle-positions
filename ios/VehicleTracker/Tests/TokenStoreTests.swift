@@ -106,6 +106,38 @@ import Testing
         #expect(try store.load()?.signInID == nil)
     }
 
+    @Test func keychainUpdatesAccessibilityOnExistingItems() throws {
+        let service = "org.onebusaway.vehicletracker.tests"
+        let account = "token-\(UUID().uuidString)"
+        let store = KeychainTokenStore(service: service, account: account)
+        defer { try? store.clear() }
+        let added = SecItemAdd([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
+            kSecValueData as String: Data(previousBuildJSON.utf8),
+        ] as CFDictionary, nil)
+        try #require(added == errSecSuccess)
+
+        let replacement = StoredToken(token: "jwt2", issuedAt: Date(timeIntervalSince1970: 1_700_000_100),
+                                      refreshToken: "r2", expiresAt: Date(timeIntervalSince1970: 1_700_001_000))
+        try store.save(replacement)
+        #expect(try store.load() == replacement)
+
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ] as CFDictionary, &item)
+        try #require(status == errSecSuccess)
+        let attributes = try #require(item as? [String: Any])
+        #expect(attributes[kSecAttrAccessible as String] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+    }
+
     @Test func aRefreshIsDueAMinuteBeforeExpiry() {
         let day = StoredToken(token: "a1", issuedAt: issued, refreshToken: "r1", expiresAt: issued.addingTimeInterval(24 * 3600))
         #expect(day.refreshDueAt == issued.addingTimeInterval(24 * 3600 - 60))

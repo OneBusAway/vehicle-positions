@@ -104,7 +104,10 @@ nonisolated final class KeychainTokenStore: TokenStoring, Sendable {
 
     func save(_ token: StoredToken) throws {
         let data = try JSONCoding.encoder.encode(token)
-        let updated = SecItemUpdate(itemQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let updated = SecItemUpdate(itemQuery as CFDictionary, [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ] as CFDictionary)
         switch updated {
         case errSecSuccess:
             return

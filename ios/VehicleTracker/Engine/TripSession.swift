@@ -246,6 +246,11 @@ final class TripSession {
             phase = .idle
             adoptStoredTrip()
         } else {
+            // Deleting the app clears UserDefaults while keeping the Keychain;
+            // without a saved server URL, drop any orphaned credentials.
+            if settings.serverURL == nil {
+                try? tokens.clear()
+            }
             phase = .signedOut
         }
     }

@@ -56,6 +56,16 @@ import VehiclePositionsKit
         #expect(session().phase == .signedOut)
     }
 
+    /// Reinstalling after deletion leaves Keychain items without UserDefaults;
+    /// launching with no saved server drops the orphaned token cleanly.
+    @Test func aReinstallWithoutAServerClearsTheOrphanedToken() throws {
+        try tokens.save(StoredToken(token: "old", issuedAt: clock.now.addingTimeInterval(-60),
+                                    refreshToken: "refresh-old", expiresAt: clock.now.addingTimeInterval(900)))
+        let s = session()
+        #expect(s.phase == .signedOut)
+        #expect(try tokens.load() == nil)
+    }
+
     @Test func anExpiredTokenWithNothingToRenewItMeansSignedOut() throws {
         try tokens.save(StoredToken(token: "old", issuedAt: clock.now.addingTimeInterval(-3600),
                                     expiresAt: clock.now.addingTimeInterval(-2700)))
