@@ -37,7 +37,8 @@ nonisolated enum CarGuidance {
     /// `.signedOut` clears stale picker/start alerts automatically; active/paused
     /// phases may be showing an end confirmation or start-refusal alert.
     static func dismissesModal(for phase: TripSession.Phase) -> Bool {
-        phase == .signedOut
+        if case .signedOut = phase { return true }
+        return false
     }
 
     /// Whether a CarPlay picker/start load failure means the driver is no
