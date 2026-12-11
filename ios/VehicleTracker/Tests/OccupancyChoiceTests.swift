@@ -115,6 +115,44 @@ import Testing
         }
     }
 
+    /// A choice saved by a build with plaintext `driverEmail` is not taken up
+    /// and its payload is removed from `UserDefaults`.
+    @Test func aLegacyChoiceWithPlaintextEmailIsDroppedAndCleared() throws {
+        try withDefaults { defaults in
+            let legacy = #"{"driverEmail":"ana@example.org","serverURL":"https://transit.example.org","tripID":"T1","serviceDate":"20260902","occupancy":"FULL"}"#
+            defaults.set(Data(legacy.utf8), forKey: OccupancyChoice.key)
+            let choice = OccupancyChoice(defaults: defaults, settings: .signedIn(defaults))
+            #expect(choice.occupancy(tripID: "T1", serviceDate: "20260902") == nil)
+            #expect(defaults.data(forKey: OccupancyChoice.key) == nil)
+        }
+    }
+
+    /// Neither the driver's email nor the server URL is stored in the clear in
+    /// `UserDefaults`, so signing out leaves no plaintext email behind.
+    @Test func theStoredChoiceKeepsNeitherEmailNorServerInTheClear() throws {
+        try withDefaults { defaults in
+            let settings = AppSettings.signedIn(defaults)
+            let choice = OccupancyChoice(defaults: defaults, settings: settings)
+            choice.choose(.full, tripID: "T1", serviceDate: "20260902")
+
+            let stored = String(decoding: try #require(defaults.data(forKey: OccupancyChoice.key)), as: UTF8.self)
+            #expect(!stored.localizedCaseInsensitiveContains("ana@example.org"))
+            #expect(!stored.localizedCaseInsensitiveContains("transit.example.org"))
+
+            settings.email = ""
+            #expect(choice.occupancy(tripID: "T1", serviceDate: "20260902") == nil)
+        }
+    }
+
+    @Test func settingOccupancyWhileSignedOutStoresNothing() {
+        withDefaults { defaults in
+            let choice = OccupancyChoice(defaults: defaults, settings: AppSettings(defaults: defaults))
+            choice.set(.full, tripID: "T1", serviceDate: "20260902")
+            #expect(choice.occupancy(tripID: "T1", serviceDate: "20260902") == nil)
+            #expect(defaults.data(forKey: OccupancyChoice.key) == nil)
+        }
+    }
+
     /// The trip sheet and the reporter share one choice, which must go by the
     /// app's own sign-in, not a copy of it read at launch.
     @Test func theSharedChoiceGoesByTheAppsSignIn() {

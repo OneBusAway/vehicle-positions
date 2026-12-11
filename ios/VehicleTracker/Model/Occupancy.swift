@@ -33,11 +33,10 @@ final class OccupancyChoice {
     static let shared = OccupancyChoice(settings: AppContainer.shared.settings)
     nonisolated static let key = "occupancy-choice"
 
-    /// One saved by a build before the driver and server were kept has
-    /// neither, so it does not decode and no one takes it up.
+    /// One saved by a build before the hashed owner key was kept (including
+    /// unowned or plaintext-email records) does not decode and no one takes it up.
     private nonisolated struct Stored: Codable, Equatable {
-        var driverEmail: String
-        var serverURL: String
+        var ownerKey: String
         var tripID: String
         var serviceDate: String
         var occupancy: Occupancy
@@ -51,7 +50,19 @@ final class OccupancyChoice {
     init(defaults: UserDefaults = .standard, settings: AppSettings) {
         self.defaults = defaults
         self.settings = settings
-        stored = defaults.data(forKey: Self.key).flatMap { try? JSONCoding.decoder.decode(Stored.self, from: $0) }
+        if let data = defaults.data(forKey: Self.key) {
+            if let decoded = try? JSONCoding.decoder.decode(Stored.self, from: data) {
+                stored = decoded
+            } else {
+                // Remove any legacy payload so plaintext email written by an
+                // earlier build does not linger in UserDefaults.
+                defaults.removeObject(forKey: Self.key)
+            }
+        }
+    }
+
+    private var currentOwnerKey: String? {
+        OfflineFixQueue.Owner(server: settings.serverURLString, email: settings.email)?.key
     }
 
     /// The choice for this trip, if the driver and server signed in made it,
@@ -59,8 +70,7 @@ final class OccupancyChoice {
     /// trailing slash or a written-out port don't make another.
     func occupancy(tripID: String, serviceDate: String) -> Occupancy? {
         guard let stored, stored.tripID == tripID, stored.serviceDate == serviceDate,
-              stored.driverEmail.caseInsensitiveCompare(settings.email) == .orderedSame,
-              isSameServer(stored.serverURL, settings.serverURLString) else { return nil }
+              let ownerKey = currentOwnerKey, stored.ownerKey == ownerKey else { return nil }
         return stored.occupancy
     }
 
@@ -72,9 +82,8 @@ final class OccupancyChoice {
     }
 
     func set(_ occupancy: Occupancy?, tripID: String, serviceDate: String) {
-        stored = occupancy.map {
-            Stored(driverEmail: settings.email, serverURL: settings.serverURLString,
-                   tripID: tripID, serviceDate: serviceDate, occupancy: $0)
+        stored = occupancy.flatMap { value in
+            currentOwnerKey.map { Stored(ownerKey: $0, tripID: tripID, serviceDate: serviceDate, occupancy: value) }
         }
         if let stored, let data = try? JSONCoding.encoder.encode(stored) {
             defaults.set(data, forKey: Self.key)
