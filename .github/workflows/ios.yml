@@ -25,9 +25,16 @@ jobs:
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1 || true)
           if [ -z "$XCODE" ]; then XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); fi
           sudo xcode-select -s "$XCODE"
-          xcodebuild -version
-      - name: Install XcodeGen
-        run: brew install xcodegen
+          VERSION=$(xcodebuild -version)
+          echo "$VERSION"
+          # The DerivedData cache is only good for the Xcode that wrote it.
+          echo "XCODE_BUILD=$(sed -n 's/^Build version //p' <<<"$VERSION")" >> "$GITHUB_ENV"
+          echo "DERIVED_DATA=$RUNNER_TEMP/DerivedData" >> "$GITHUB_ENV"
+      # Done here, in its own step, so a first xcodebuild call that does one-time work shows up as this step's time
+      # instead of hiding inside the build.
+      - name: Xcode first launch
+        run: sudo xcodebuild -runFirstLaunch
+      # Created early so it boots while everything up to the tests runs.
       - name: Create a simulator on the newest iOS runtime
         run: |
           cat > "$RUNNER_TEMP/pick-runtime.py" <<'PY'
@@ -60,15 +67,51 @@ jobs:
           fi
           UDID=$(xcrun simctl create ci-iphone "iPhone 17 Pro" "$RUNTIME" 2>/dev/null || xcrun simctl create ci-iphone "iPhone 16 Pro" "$RUNTIME")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
+          # `simctl boot` returns before a new device finishes its first boot, which takes minutes. The build doesn't
+          # need the device, so the boot carries on while it runs; the tests wait for it.
           xcrun simctl boot "$UDID"
-      - name: Rider SDK tests
-        working-directory: ios/VehiclePositionsKit
-        run: xcodebuild test -scheme VehiclePositionsKit -destination "id=$UDID" | tail -40
-      - name: Driver app tests
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      # Builds start from the last main build's DerivedData. A fresh checkout's new file times still recompile the
+      # sources, but the rest is reused: about a third off a cold build. Only main saves it, so pull requests don't
+      # fill the cache.
+      - name: Restore DerivedData
+        id: derived-data
+        uses: actions/cache/restore@v5
+        with:
+          # Logs holds every run's build logs and .xcresult bundles; cached, they would pile up with each main build.
+          path: |
+            ${{ env.DERIVED_DATA }}
+            !${{ env.DERIVED_DATA }}/Logs
+          key: ios-dd-${{ runner.os }}-${{ env.XCODE_BUILD }}-${{ hashFiles('ios/**') }}
+          restore-keys: ios-dd-${{ runner.os }}-${{ env.XCODE_BUILD }}-
+      # One build covers the app and the rider SDK: the VehicleTracker scheme runs VehiclePositionsKitTests too. A
+      # generic destination keeps the build from waiting on the booting device; ARCHS keeps it from also building
+      # x86_64, which a generic simulator build does by default.
+      - name: Build for testing
         working-directory: ios/VehicleTracker
         run: |
           xcodegen generate
-          xcodebuild test -project VehicleTracker.xcodeproj -scheme VehicleTracker -destination "id=$UDID" | tail -60
+          xcodebuild build-for-testing -project VehicleTracker.xcodeproj -scheme VehicleTracker \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED_DATA" \
+            -showBuildTimingSummary ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO | tail -150
+      # Its own step, so the log shows how much of the first boot the build didn't cover.
+      - name: Wait for the simulator to boot
+        run: xcrun simctl bootstatus "$UDID" -b
+      - name: Driver app and rider SDK tests
+        working-directory: ios/VehicleTracker
+        run: |
+          xcodebuild test-without-building -project VehicleTracker.xcodeproj -scheme VehicleTracker \
+            -destination "id=$UDID" -derivedDataPath "$DERIVED_DATA" -collect-test-diagnostics never | tail -100
+      - name: Save DerivedData
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.derived-data.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          # Must match the restore step's path, or the saved cache is never found.
+          path: |
+            ${{ env.DERIVED_DATA }}
+            !${{ env.DERIVED_DATA }}/Logs
+          key: ${{ steps.derived-data.outputs.cache-primary-key }}
       # A String(localized:) added or changed without its catalog entry reaches translators late, or with no comment
       # (#530). The script lists the strings that differ and says how to fix them.
       - name: String Catalogs match the code

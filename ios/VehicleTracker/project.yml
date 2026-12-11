@@ -118,4 +118,8 @@ schemes:
       config: Debug
     test:
       config: Debug
-      targets: [VehicleTrackerTests]
+      # The rider SDK's tests run here too, so CI builds the package once, with the app, and launches one simulator
+      # test session rather than two.
+      targets:
+        - VehicleTrackerTests
+        - package: VehiclePositionsKit/VehiclePositionsKitTests
