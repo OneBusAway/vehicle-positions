@@ -57,6 +57,10 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     /// The car screen's controls are rebuilt only when what they say changes;
     /// reassigning them on every fix makes CarPlay redraw the bar.
     private var lastActiveChrome: (isPanning: Bool, ending: Bool, guidanceSuspended: Bool)?
+    /// Tracks in-flight modal dismissals or root pops triggered by phase sync so
+    /// repeated `render()` passes while animated transitions run do not fire twice.
+    private var isDismissingModal = false
+    private var isPoppingPickers = false
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "carplay")
 
     private lazy var endBarButton = CPBarButton(title: CarPlayTemplates.end) { [weak self] _ in self?.confirmEnd() }
@@ -137,6 +141,38 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
             renderPaused(active)
         case .active(let active), .ending(let active):
             renderActive(active)
+        }
+        syncPickerNavigation()
+    }
+
+    private var hasPushedPickers: Bool {
+        interface.templates.contains { $0 !== mapTemplate && $0 !== details }
+    }
+
+    private func syncPickerNavigation() {
+        let phase = session.phase
+        let shouldPop = CarGuidance.popsPickers(phase: phase) && hasPushedPickers
+        if CarGuidance.dismissesModal(for: phase), interface.presentedTemplate != nil {
+            guard !isDismissingModal else { return }
+            isDismissingModal = true
+            interface.dismissTemplate(animated: true) { [weak self] done, _ in
+                guard let self else { return }
+                self.isDismissingModal = false
+                guard done, connected else { return }
+                if CarGuidance.popsPickers(phase: self.session.phase) && self.hasPushedPickers {
+                    self.popPickersToRoot()
+                }
+            }
+        } else if shouldPop {
+            popPickersToRoot()
+        }
+    }
+
+    private func popPickersToRoot() {
+        guard hasPushedPickers, !isPoppingPickers else { return }
+        isPoppingPickers = true
+        interface.popToRootTemplate(animated: true) { [weak self] _, _ in
+            self?.isPoppingPickers = false
         }
     }
 
@@ -458,8 +494,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
             } catch {
                 loading = false
                 guard connected else { return }
-                if session.handleIfUnauthorized(error) {
-                    interface.popToRootTemplate(animated: true, completion: nil)
+                if CarGuidance.returnsToRoot(unauthorizedHandled: session.handleIfUnauthorized(error), error: error) {
+                    popPickersToRoot()
                     return
                 }
                 interface.presentTemplate(failed(error), animated: true, completion: nil)
@@ -488,7 +524,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
         load {
             try await self.session.loadVehicles()
         } then: { [weak self] _ in
-            guard let self else { return }
+            guard let self, case .idle = session.phase else { return }
             if session.vehicles.count == 1 {
                 pickRoute(for: session.vehicles[0])
             } else {
@@ -508,7 +544,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
         load {
             try await self.session.routes()
         } then: { [weak self] routes in
-            guard let self else { return }
+            guard let self, case .idle = session.phase else { return }
             let sections = CarPlayTemplates.routeSections(routes, recentIDs: session.settings.recentRouteIDs) { [weak self] route in
                 guard let self, !loading else { return }
                 pickTrip(vehicle: vehicle, route: route)
@@ -523,7 +559,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
         load {
             try await self.session.trips(routeID: route.id)
         } then: { [weak self] page in
-            guard let self else { return }
+            guard let self, case .idle = session.phase else { return }
             let items = CarPlayTemplates.tripItems(page, now: Date()) { [weak self] trip in
                 guard let self, !loading else { return }
                 confirmStart(vehicle: vehicle, route: route, trip: trip, timezone: page.timezone)

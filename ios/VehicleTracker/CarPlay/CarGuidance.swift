@@ -19,4 +19,30 @@ nonisolated enum CarGuidance {
             false
         }
     }
+
+    /// Whether pushed start-flow picker lists should be popped back to the map
+    /// root because the session is no longer idle (for instance, signed out or
+    /// started on the phone). `.starting` stays on the list so a refused start
+    /// can still present its error alert over it.
+    static func popsPickers(phase: TripSession.Phase) -> Bool {
+        switch phase {
+        case .signedOut, .paused, .active, .ending:
+            true
+        case .idle, .starting:
+            false
+        }
+    }
+
+    /// Whether an open modal alert should be dismissed during `render()`. Only
+    /// `.signedOut` clears stale picker/start alerts automatically; active/paused
+    /// phases may be showing an end confirmation or start-refusal alert.
+    static func dismissesModal(for phase: TripSession.Phase) -> Bool {
+        phase == .signedOut
+    }
+
+    /// Whether a CarPlay picker/start load failure means the driver is no
+    /// longer signed in and CarPlay should pop back to the root map.
+    static func returnsToRoot(unauthorizedHandled: Bool, error: any Error) -> Bool {
+        unauthorizedHandled || (error as? TripSessionError) == .notSignedIn
+    }
 }
