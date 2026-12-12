@@ -129,14 +129,13 @@ class FileOfflineFixQueue(
         }
         .filterNotNull()
 
-    override suspend fun add(report: LocationReportDto) = locked { q ->
+    override suspend fun add(report: LocationReportDto): Unit = locked { q ->
         if (q.size >= capacity) {
             val next = ArrayDeque(q)
             next.addLast(report)
             repeat(next.size - capacity) { next.removeFirst() }
             rewrite(next)
-            q.clear()
-            q.addAll(next)
+            replaceQueue(q, next)
         } else {
             file.appendText(json.encodeToString(LocationReportDto.serializer(), report) + "\n")
             q.addLast(report)
@@ -147,18 +146,17 @@ class FileOfflineFixQueue(
 
     // A fix is known by its vehicle and timestamp. The run was the front of the queue when it was read, and fixes
     // have only left from the front or joined at the back since, so what is left of it is still the front.
-    override suspend fun remove(fixes: List<LocationReportDto>) = locked { q ->
+    override suspend fun remove(fixes: List<LocationReportDto>): Unit = locked { q ->
         val next = ArrayDeque(q)
         for (fix in fixes) {
             val first = next.firstOrNull() ?: break
             if (first.vehicleId == fix.vehicleId && first.timestamp == fix.timestamp) next.removeFirst()
         }
         rewrite(next)
-        q.clear()
-        q.addAll(next)
+        replaceQueue(q, next)
     }
 
-    override suspend fun claimFor(account: String) = locked { q ->
+    override suspend fun claimFor(account: String): Unit = locked { q ->
         if (readOwner() == account) return@locked
         if (q.isNotEmpty()) {
             AppLog.w(TAG, "Dropping ${q.size} fixes queued under another account")
@@ -167,6 +165,11 @@ class FileOfflineFixQueue(
         }
         writeOwner(account)
         knownOwner = account
+    }
+
+    private fun replaceQueue(target: ArrayDeque<LocationReportDto>, source: ArrayDeque<LocationReportDto>) {
+        target.clear()
+        target.addAll(source)
     }
 
     // Leaves the fixes unread: only the owner file matters, and this runs before the first screen shows.
