@@ -1,6 +1,7 @@
 package model
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -36,3 +37,35 @@ func TestLocationReport_TimestampSkewBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestLocationReportRejectsNonFiniteNumbers(t *testing.T) {
+	base := func() LocationReport {
+		return LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*LocationReport)
+	}{
+		{name: "latitude NaN", mutate: func(r *LocationReport) { r.Latitude = math.NaN() }},
+		{name: "latitude infinity", mutate: func(r *LocationReport) { r.Latitude = math.Inf(1) }},
+		{name: "longitude NaN", mutate: func(r *LocationReport) { r.Longitude = math.NaN() }},
+		{name: "longitude infinity", mutate: func(r *LocationReport) { r.Longitude = math.Inf(1) }},
+		{name: "bearing NaN", mutate: func(r *LocationReport) { r.Bearing = ptr(math.NaN()) }},
+		{name: "bearing infinity", mutate: func(r *LocationReport) { r.Bearing = ptr(math.Inf(1)) }},
+		{name: "speed NaN", mutate: func(r *LocationReport) { r.Speed = ptr(math.NaN()) }},
+		{name: "speed infinity", mutate: func(r *LocationReport) { r.Speed = ptr(math.Inf(1)) }},
+		{name: "accuracy NaN", mutate: func(r *LocationReport) { r.Accuracy = ptr(math.NaN()) }},
+		{name: "accuracy infinity", mutate: func(r *LocationReport) { r.Accuracy = ptr(math.Inf(1)) }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loc := base()
+			tc.mutate(&loc)
+			assert.Error(t, loc.Validate())
+		})
+	}
+}
+
+func ptr(v float64) *float64 { return &v }
