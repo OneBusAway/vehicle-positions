@@ -72,3 +72,28 @@ func TestStatusRecorder_CapturesStatus(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Status)
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
+
+func TestStatusRecorder_FirstStatusWins(t *testing.T) {
+	t.Run("explicit status", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		rec := &StatusRecorder{ResponseWriter: w, Status: http.StatusOK}
+
+		rec.WriteHeader(http.StatusNotFound)
+		rec.WriteHeader(http.StatusInternalServerError)
+
+		assert.Equal(t, http.StatusNotFound, rec.Status)
+		assert.Equal(t, http.StatusNotFound, w.Code)
+	})
+
+	t.Run("status from write", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		rec := &StatusRecorder{ResponseWriter: w, Status: http.StatusOK}
+
+		_, err := rec.Write([]byte("ok"))
+		require.NoError(t, err)
+		rec.WriteHeader(http.StatusInternalServerError)
+
+		assert.Equal(t, http.StatusOK, rec.Status)
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}

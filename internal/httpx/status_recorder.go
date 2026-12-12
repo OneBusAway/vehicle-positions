@@ -11,12 +11,26 @@ import (
 type StatusRecorder struct {
 	http.ResponseWriter
 	Status int
+	// wroteHeader tracks which status won; net/http ignores later calls.
+	wroteHeader bool
 }
 
-// WriteHeader keeps code and passes it on.
+// WriteHeader keeps the first code and passes it on.
 func (r *StatusRecorder) WriteHeader(code int) {
+	if r.wroteHeader {
+		return
+	}
+	r.wroteHeader = true
 	r.Status = code
 	r.ResponseWriter.WriteHeader(code)
+}
+
+// Write records an implicit 200 before writing the body.
+func (r *StatusRecorder) Write(b []byte) (int, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	return r.ResponseWriter.Write(b)
 }
 
 // Unwrap lets http.ResponseController reach the writer StatusRecorder wraps.
