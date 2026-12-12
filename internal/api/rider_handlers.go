@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"hash/fnv"
@@ -160,6 +162,13 @@ type RiderService struct {
 
 	// rideLocks serialise the starts of one rider (see riderLock).
 	rideLocks [riderLockStripes]sync.Mutex
+
+	// positionLocks serialise position ingestion and ride finalisation for one
+	// ride. A stripe table bounds the lock count, just as rideLocks does.
+	positionLocks [riderLockStripes]sync.Mutex
+
+	pendingMu              sync.Mutex
+	pendingPositionBatches map[string]pendingPositionBatch
 }
 
 // NewRiderService wires the rider API together. It starts both rate limiters,
@@ -167,17 +176,18 @@ type RiderService struct {
 func NewRiderService(store RiderStore, agg *rider.Aggregator, index func() *rider.Index, trusted TrustedLookup,
 	jwtSecret []byte, jwtTTL time.Duration, trustProxy bool) *RiderService {
 	return &RiderService{
-		store:        store,
-		agg:          agg,
-		index:        index,
-		trusted:      trusted,
-		regLimiter:   auth.NewRegistrationRateLimiter(),
-		batchLimiter: auth.NewKeyedRateLimiter(riderBatchInterval, riderBatchBurst, true),
-		rideLimiter:  auth.NewKeyedRateLimiter(riderRideInterval, riderRideBurst, true),
-		jwtSecret:    jwtSecret,
-		jwtTTL:       jwtTTL,
-		trustProxy:   trustProxy,
-		now:          time.Now,
+		store:                  store,
+		agg:                    agg,
+		index:                  index,
+		trusted:                trusted,
+		regLimiter:             auth.NewRegistrationRateLimiter(),
+		batchLimiter:           auth.NewKeyedRateLimiter(riderBatchInterval, riderBatchBurst, true),
+		rideLimiter:            auth.NewKeyedRateLimiter(riderRideInterval, riderRideBurst, true),
+		jwtSecret:              jwtSecret,
+		jwtTTL:                 jwtTTL,
+		trustProxy:             trustProxy,
+		now:                    time.Now,
+		pendingPositionBatches: make(map[string]pendingPositionBatch),
 	}
 }
 
@@ -233,6 +243,63 @@ func (s *RiderService) riderLock(riderID string) *sync.Mutex {
 	h := fnv.New32a()
 	h.Write([]byte(riderID))
 	return &s.rideLocks[h.Sum32()%riderLockStripes]
+}
+
+// positionLock serialises batches and finalisation for one ride. It is
+// separate from riderLock because position reports are keyed by ride id.
+func (s *RiderService) positionLock(rideID string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(rideID))
+	return &s.positionLocks[h.Sum32()%riderLockStripes]
+}
+
+func (s *RiderService) getPendingPositionBatch(rideID string) (pendingPositionBatch, bool) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	b, ok := s.pendingPositionBatches[rideID]
+	return b, ok
+}
+
+func (s *RiderService) setPendingPositionBatch(rideID string, batch pendingPositionBatch) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	s.pendingPositionBatches[rideID] = batch
+}
+
+func (s *RiderService) clearPendingPositionBatch(rideID string) {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	delete(s.pendingPositionBatches, rideID)
+}
+
+// flushPendingPositionBatch commits the last accepted batch before another
+// batch can be applied or the ride can be finalised. The per-ride position
+// lock must be held by the caller.
+func (s *RiderService) flushPendingPositionBatch(ctx context.Context, rideID string) error {
+	b, ok := s.getPendingPositionBatch(rideID)
+	if !ok {
+		return nil
+	}
+
+	err := s.store.RecordRidePoints(ctx, rideID, b.riderID, b.records, b.progress)
+	if err != nil {
+		if errors.Is(err, store.ErrRideNotFound) {
+			s.clearPendingPositionBatch(rideID)
+		}
+		return err
+	}
+
+	s.clearPendingPositionBatch(rideID)
+	return nil
+}
+
+// positionBatchFingerprint identifies a retried request independently of JSON
+// whitespace or object-key ordering. positionUpload contains only JSON-safe
+// scalar fields, so marshaling it cannot fail.
+func positionBatchFingerprint(positions []positionUpload) string {
+	encoded, _ := json.Marshal(positions)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
 }
 
 // riderRegisterRequest is the body of POST /api/v1/rider/register.
@@ -319,6 +386,17 @@ type positionsResponse struct {
 	OffRouteStreak int    `json:"off_route_streak"`
 	Ended          bool   `json:"ended"`
 	EndReason      string `json:"end_reason"`
+}
+
+// pendingPositionBatch is a batch the aggregator accepted but the store did
+// not commit. It is retained until persistence succeeds, so a retry cannot
+// advance the session twice and a newer batch cannot overtake it.
+type pendingPositionBatch struct {
+	riderID     string
+	fingerprint string
+	records     []store.RidePointRecord
+	progress    store.RideProgress
+	response    positionsResponse
 }
 
 type tripStatusResponse struct {
@@ -596,6 +674,32 @@ func (s *RiderService) resolveRide(w http.ResponseWriter, rideID, riderID string
 	return snap, true
 }
 
+// resolvePositionRide also permits an ended session while it still has a
+// pending batch. The retry/finalisation path must be able to persist that batch
+// before the session is removed.
+func (s *RiderService) resolvePositionRide(w http.ResponseWriter, rideID, riderID string) (rider.RideSnapshot, bool) {
+	snap, ok := s.agg.Snapshot(rideID)
+	if !ok && uuid.Validate(rideID) != nil {
+		httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
+		return rider.RideSnapshot{}, false
+	}
+	if !ok {
+		httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+		return rider.RideSnapshot{}, false
+	}
+	if snap.RiderID != riderID {
+		httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
+		return rider.RideSnapshot{}, false
+	}
+	if snap.Ended {
+		if _, pending := s.getPendingPositionBatch(rideID); !pending {
+			httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+			return rider.RideSnapshot{}, false
+		}
+	}
+	return snap, true
+}
+
 // handleEndRide closes a ride at the client's request.
 func (s *RiderService) handleEndRide() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -620,7 +724,7 @@ func (s *RiderService) handleEndRide() http.HandlerFunc {
 			return
 		}
 
-		snap, ok := s.resolveRide(w, r.PathValue("id"), riderID)
+		snap, ok := s.resolvePositionRide(w, r.PathValue("id"), riderID)
 		if !ok {
 			return
 		}
@@ -671,11 +775,15 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 			return
 		}
 
-		snap, ok := s.resolveRide(w, r.PathValue("id"), riderID)
+		rideID := r.PathValue("id")
+		lock := s.positionLock(rideID)
+		lock.Lock()
+		defer lock.Unlock()
+
+		snap, ok := s.resolvePositionRide(w, rideID, riderID)
 		if !ok {
 			return
 		}
-		rideID := snap.ID
 
 		var req positionsRequest
 		if !decodeRiderJSON(w, r, &req) {
@@ -698,6 +806,54 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 			points = append(points, p.point())
 		}
 
+		fingerprint := positionBatchFingerprint(req.Positions)
+		if pending, hasPending := s.getPendingPositionBatch(rideID); hasPending {
+			// The previous batch must be durable before this request can either
+			// be acknowledged as its retry or advance the session with newer data.
+			if err := s.flushPendingPositionBatch(r.Context(), rideID); err != nil {
+				if errors.Is(err, store.ErrRideNotFound) {
+					s.agg.Remove(rideID)
+					httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+				} else {
+					slog.Error("failed to recover pending ride points", "ride_id", rideID, "error", err)
+					httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				}
+				return
+			}
+
+			current, exists := s.agg.Snapshot(rideID)
+			if fingerprint == pending.fingerprint {
+				// This is the same request the server already applied. Return its
+				// original result without applying the points to the session again.
+				if exists && current.Ended {
+					endCtx := context.WithoutCancel(r.Context())
+					if _, err := s.finishRideLocked(endCtx, rideID, current.Summary.EndReason); err != nil && !errors.Is(err, errRideNotActive) {
+						slog.Error("failed to finish recovered rider session", "ride_id", rideID, "error", err)
+						httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+						return
+					}
+				}
+				httpx.WriteJSON(w, http.StatusOK, pending.response)
+				return
+			}
+
+			// The original batch is now stored, but an ended ride cannot accept
+			// a newer batch. File the ended session before returning the conflict.
+			if !exists || current.Ended {
+				if exists {
+					endCtx := context.WithoutCancel(r.Context())
+					if _, err := s.finishRideLocked(endCtx, rideID, current.Summary.EndReason); err != nil && !errors.Is(err, errRideNotActive) {
+						slog.Error("failed to finish recovered rider session", "ride_id", rideID, "error", err)
+						httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+						return
+					}
+				}
+				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+				return
+			}
+			snap = current
+		}
+
 		now := s.now()
 		// A trip the agency's own feed can speak for is judged against it; with
 		// no feed the engine has only the schedule and the shape to go on.
@@ -718,62 +874,7 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 			return
 		}
 
-		// Nothing a blocked rider reports is stored: their points are neither
-		// evidence nor a position, so keeping them would only cost storage. A
-		// batch that produced no points has nothing to say either: the counters
-		// are exactly as the store already has them.
-		var storeErr error
-		if snap.Tier != rider.TierBlocked && len(res.Points) > 0 {
-			progress := progressOf(res.Summary)
-			// The session has already advanced, so this batch cannot be
-			// replayed; the counters are absolute, so the next successful write
-			// heals the record.
-			if storeErr = s.store.RecordRidePoints(r.Context(), rideID, riderID, ridePointRecords(res.Points), progress); storeErr != nil {
-				if errors.Is(storeErr, store.ErrRideNotFound) {
-					slog.Info("ride ended while its batch was in flight", "ride_id", rideID)
-				} else {
-					slog.Error("failed to record ride points", "ride_id", rideID, "error", storeErr)
-				}
-			}
-		}
-
-		// The engine ended the ride itself: it was rejected, or contradicted.
-		// This happens whether or not the batch could be stored — a ride the
-		// engine has finished with must be filed and its reputation effect
-		// applied, or it lingers in the aggregator until the reaper notices.
-		if res.Summary.Ended() {
-			// WithoutCancel: the rejection and its reputation penalty are the
-			// server's decision, not the client's request. A phone that hangs
-			// up as the response is written must not defer the write to the
-			// reaper — which would only end the ride as "idle" 15 minutes on.
-			endCtx := context.WithoutCancel(r.Context())
-			if _, err := s.finishRide(endCtx, rideID, res.Summary.EndReason); err != nil && !errors.Is(err, errRideNotActive) {
-				slog.Error("failed to finish a ride the engine ended", "ride_id", rideID, "error", err)
-			}
-		}
-
-		if storeErr != nil {
-			// The store refused the batch because the ride ended under it —
-			// the same race the aggregator reports as ErrUnknownRide, caught
-			// one layer down — so the client hears the same thing either way.
-			if errors.Is(storeErr, store.ErrRideNotFound) {
-				// The database has the last word: the row is already ended, so
-				// the session must go too. Left registered it would keep
-				// publishing a position for a ride nothing can be added to
-				// until the reaper noticed, minutes later. finishRide is the
-				// one path that retires it, and it answers errRideNotActive
-				// once the store confirms the row has ended.
-				endCtx := context.WithoutCancel(r.Context())
-				if _, err := s.finishRide(endCtx, rideID, rider.EndIdle); err != nil && !errors.Is(err, errRideNotActive) {
-					slog.Error("failed to retire a ride the store had already ended", "ride_id", rideID, "error", err)
-				}
-				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
-				return
-			}
-			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, positionsResponse{
+		response := positionsResponse{
 			State:          res.Summary.State.String(),
 			Published:      res.Published,
 			Corroboration:  res.Corroboration.String(),
@@ -782,7 +883,57 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 			OffRouteStreak: res.OffRouteStreak,
 			Ended:          res.Summary.Ended(),
 			EndReason:      string(res.Summary.EndReason),
-		})
+		}
+
+		// Nothing a blocked rider reports is stored: their points are neither
+		// evidence nor a position, so keeping them would only cost storage. A
+		// batch that produced no points has nothing to say either.
+		if snap.Tier != rider.TierBlocked && len(res.Points) > 0 {
+			records := ridePointRecords(res.Points)
+			progress := progressOf(res.Summary)
+			if err := s.store.RecordRidePoints(r.Context(), rideID, riderID, records, progress); err != nil {
+				if errors.Is(err, store.ErrRideNotFound) {
+					s.agg.Remove(rideID)
+					httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
+					return
+				}
+
+				// Keep the exact applied result. A same-batch retry flushes these
+				// records and returns this response; a newer batch must flush them
+				// before it can touch the aggregator.
+				s.setPendingPositionBatch(rideID, pendingPositionBatch{
+					riderID:     riderID,
+					fingerprint: fingerprint,
+					records:     records,
+					progress:    progress,
+					response:    response,
+				})
+				slog.Error("failed to record rider points; batch retained", "ride_id", rideID, "error", err)
+				if res.Summary.Ended() {
+					// The engine has already ended this ride. Make one recovery attempt
+					// before returning so a transient point-write failure does not
+					// leave the ended ride unfiled. A persistent failure leaves the
+					// batch pending and the ended session available for a later retry.
+					endCtx := context.WithoutCancel(r.Context())
+					if _, finishErr := s.finishRideLocked(endCtx, rideID, res.Summary.EndReason); finishErr != nil && !errors.Is(finishErr, errRideNotActive) {
+						slog.Error("failed to finish a ride after retaining its points batch", "ride_id", rideID, "error", finishErr)
+					}
+				}
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				return
+			}
+		}
+
+		// The engine ended the ride itself: it was rejected, or contradicted.
+		// Finalisation is serialized with position writes by the same ride lock.
+		if res.Summary.Ended() {
+			endCtx := context.WithoutCancel(r.Context())
+			if _, err := s.finishRideLocked(endCtx, rideID, res.Summary.EndReason); err != nil && !errors.Is(err, errRideNotActive) {
+				slog.Error("failed to finish a ride the engine ended", "ride_id", rideID, "error", err)
+			}
+		}
+
+		httpx.WriteJSON(w, http.StatusOK, response)
 	}
 }
 
@@ -984,6 +1135,23 @@ func ridePointRecords(points []rider.AppliedPoint) []store.RidePointRecord {
 // its reputation effect. A session that ended itself (rejected, or reaped)
 // keeps its own end reason; the first end wins.
 func (s *RiderService) finishRide(ctx context.Context, rideID string, reason rider.EndReason) (*store.Rider, error) {
+	lock := s.positionLock(rideID)
+	lock.Lock()
+	defer lock.Unlock()
+	return s.finishRideLocked(ctx, rideID, reason)
+}
+
+// finishRideLocked requires the ride's position lock. Pending accepted points
+// are committed before the session is ended and its outcome is recorded.
+func (s *RiderService) finishRideLocked(ctx context.Context, rideID string, reason rider.EndReason) (*store.Rider, error) {
+	if err := s.flushPendingPositionBatch(ctx, rideID); err != nil {
+		if errors.Is(err, store.ErrRideNotFound) {
+			s.agg.Remove(rideID)
+			return nil, errRideNotActive
+		}
+		return nil, err
+	}
+
 	// Ended under the aggregator's lock before anything is persisted, the way
 	// the reaper ends rides: from this moment a batch for the ride is answered
 	// "ride ended" rather than folded into a session whose outcome has
