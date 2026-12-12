@@ -181,7 +181,7 @@ func AcceptsGzip(r *http.Request) bool {
 				return true
 			}
 			q, err := strconv.ParseFloat(quality, 64)
-			return err == nil && q > 0
+			return err == nil && q > 0 && q <= 1
 		}
 	}
 	return false
