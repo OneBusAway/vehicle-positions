@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -23,6 +25,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.onebusaway.vehicletracker.data.FakeSessionStore
 import org.onebusaway.vehicletracker.data.Session
+import org.onebusaway.vehicletracker.data.SessionStore
 import java.io.File
 import kotlin.coroutines.CoroutineContext
 
@@ -1448,6 +1451,79 @@ class MapRepositoryTest {
         assertNull("not another server's", repository.details())
         sessions.state.value = signedIn.copy(token = null)
         assertNull("nor with nobody signed in", repository.details())
+    }
+
+    @Test fun `delete followed rapidly by getAgain still deletes first when reading the session suspends`() = runTest {
+        setUp()
+        val oldMap = mapHere(checkedAt = clock)
+        val firstRead = CompletableDeferred<Unit>()
+        val gates = ArrayDeque(listOf(firstRead))
+        val delayedSessions = object : SessionStore by sessions {
+            override val session: Flow<Session> = flow {
+                gates.removeFirstOrNull()?.await()
+                emit(sessions.state.value)
+            }
+        }
+        val repository = MapRepository(server, store, fetcher, backgroundScope, delayedSessions, now = { clock })
+        settle()
+        fetcher.steps += fetcher.complete(v1)
+
+        repository.delete()
+        repository.getAgain()
+        runCurrent()
+
+        firstRead.complete(Unit)
+        settle()
+
+        assertFalse("old copy should be deleted first", oldMap.exists())
+        assertEquals(1, fetcher.requests.size)
+        assertEquals(MapFileState.Ready(fetcher.requests.single().target), repository.state.value)
+        assertTrue("getAgain should have cleared the deleted record", store.load().deleted.isEmpty())
+    }
+
+    @Test fun `refresh after delete starts still runs once delete finishes instead of being treated as a nudge`() = runTest {
+        setUp()
+        val io = HeldDispatcher(StandardTestDispatcher(testScheduler))
+        store = MapFileStore(dir, io = io)
+        val map = mapHere(checkedAt = clock)
+        val repository = MapRepository(server, store, fetcher, backgroundScope, sessions, now = { clock })
+        settle()
+        val blocker = File(dir, "map.json.tmp").apply { mkdir() }
+        io.holding = true
+
+        repository.delete()
+        runCurrent()
+        // Delete is now in flight on io for the same signIn; a same-session refresh must wait and run, not be dropped.
+        repository.refresh()
+        runCurrent()
+        io.release()
+        settle()
+        blocker.delete()
+
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+    }
+
+    @Test fun `another driver signing in while a retried copy is checking stops the page saying it tries`() = runTest {
+        setUp()
+        val (repository, map) = readyRepository()
+        fetcher.steps += fetcher.fail(MapFailure.NETWORK)
+        repository.getAgain()
+        settle()
+        assertEquals(MapFileState.Ready(map, againFailed = MapFileState.Failed(MapFailure.NETWORK)), repository.state.value)
+
+        val gate = CompletableDeferred<Unit>()
+        server.gate = gate
+        advanceTimeBy(FIRST_RETRY_MS)
+        runCurrent()
+
+        sessions.state.value = signedIn.copy(email = "e@example.com")
+        repository.refresh()
+        runCurrent()
+        gate.complete(Unit)
+        settle()
+
+        assertEquals(MapFileState.Ready(map), repository.state.value)
+        assertEquals(1, fetcher.requests.size)
     }
 
     /** Hands on what it is given only while not [holding], so a test can catch the store half way through. */

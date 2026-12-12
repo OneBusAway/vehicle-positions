@@ -1,7 +1,9 @@
 package org.onebusaway.vehicletracker.data.map
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -21,7 +23,12 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** [MapFileDownloader] against a local HTTP server, writing to a real directory. */
@@ -212,6 +219,67 @@ class MapFileDownloaderTest {
 
         assertFalse(target.exists())
         assertTrue("expected the bytes so far, had ${part.length()}", part.length() >= 32_768)
+    }
+
+    @Test fun `cancelling mid-stream stops at once instead of waiting for a stalled server or reporting a network failure`() = runTest {
+        val sentChunk = 32_768
+        val started = CompletableDeferred<Unit>()
+        val releaseServer = CountDownLatch(1)
+        var result: FetchResult? = null
+        var cancelled = false
+        val loopback = InetAddress.getByName("127.0.0.1")
+        ServerSocket(0, 1, loopback).use { stalledServer ->
+            val handler = Thread {
+                try {
+                    stalledServer.accept().use { socket ->
+                        val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                        while (!reader.readLine().isNullOrEmpty()) {
+                            // Consume request headers before sending response headers.
+                        }
+                        val out = socket.getOutputStream()
+                        val headers = "HTTP/1.1 200 OK\r\nContent-Length: ${file.size}\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+                        out.write(headers.toByteArray(Charsets.US_ASCII))
+                        out.write(file, 0, sentChunk)
+                        out.flush()
+                        releaseServer.await(15, TimeUnit.SECONDS)
+                    }
+                } catch (_: Exception) {
+                    // Closed once the test ends.
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+            val downloader = downloader()
+            val stalledUrl = "http://127.0.0.1:${stalledServer.localPort}/maps/agency.pmtiles"
+            try {
+                withContext(Dispatchers.Default) {
+                    val job = launch {
+                        try {
+                            result = downloader.fetch(
+                                FetchRequest(stalledUrl, part, target, null, null),
+                                onVersion = {},
+                                onProgress = { bytes, _ -> if (bytes >= sentChunk) started.complete(Unit) },
+                            )
+                        } catch (e: CancellationException) {
+                            cancelled = true
+                            throw e
+                        }
+                    }
+                    withTimeout(5_000) { started.await() }
+                    withTimeout(5_000) { job.cancelAndJoin() }
+                }
+            } finally {
+                releaseServer.countDown()
+                handler.join(5_000)
+            }
+        }
+
+        assertNull("must not turn cancellation into $result", result)
+        assertTrue("expected CancellationException", cancelled)
+        assertFalse(target.exists())
+        assertTrue("expected partial bytes to remain, had ${part.length()}", part.length() >= sentChunk)
     }
 
     @Test fun `stops before writing anything when the phone has too little space`() = runTest {
