@@ -74,7 +74,7 @@ func RequestIsSecure(r *http.Request, trustProxy bool) bool {
 	if r.TLS != nil {
 		return true
 	}
-	return trustProxy && r.Header.Get("X-Forwarded-Proto") == "https"
+	return trustProxy && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
 // TrustProxyHeaders reports whether X-Forwarded-For/-Proto should be trusted
