@@ -28,9 +28,9 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -57,6 +57,11 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable
         run: go test ./...
 
+      - name: Race tests
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable
+        run: go test -race ./...
+
       - name: Build Docker image
         run: docker build -t vehicle-positions:ci .
 
@@ -70,3 +75,19 @@ jobs:
           chmod +x /tmp/tailwindcss
           /tmp/tailwindcss -i web/styles/input.css -o /tmp/admin.css --minify
           diff -q /tmp/admin.css web/static/css/admin.css || { echo "web/static/css/admin.css is stale — run 'make css' and commit"; exit 1; }
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # v1.10.0 is compatible with Go 1.26.12.
+      - name: Check Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

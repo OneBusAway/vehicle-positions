@@ -41,3 +41,9 @@ func TestScheduleStops_OneStop(t *testing.T) {
 	assert.Zero(t, st3.GapAt(at(7, 20)), "every trip ends at ST3, where nobody boards")
 	assert.Empty(t, st3.trips)
 }
+
+func TestScheduleStopsTripWithNoStops(t *testing.T) {
+	assert.NotPanics(t, func() {
+		ScheduleStops(map[StopKey]*StopSchedule{}, []*rider.TripInfo{{}}, [][]StopKey{{}}, time.Now())
+	})
+}

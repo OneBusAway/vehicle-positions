@@ -38,7 +38,7 @@ few seconds of feed continuity.
 | PostgreSQL | 15 or newer. The project's own stack runs `postgres:17-alpine` (`docker-compose.yml`), so 17 is the best-tested choice for a new install. It may run on the same host or a managed service. |
 | GTFS schedule | Your agency's GTFS static zip, at a URL the server can download or as a file on the host. The server will not start without one: drivers pick their route and run from it. Use the same feed OneBusAway uses (section 11). |
 | DNS + TLS | A hostname (`tracker.example.org` throughout this guide) pointing at the host, and a certificate. Section 7 uses Let's Encrypt. |
-| Build tooling | Either Docker (option A) **or** Go 1.25 or newer (option B, `go.mod` declares `go 1.25.0`). Option A can pull the published image, `ghcr.io/onebusaway/vehicle-positions`, instead of building one. |
+| Build tooling | Either Docker (option A) **or** Go 1.26.12 or newer (option B, `go.mod` declares `go 1.26.12`). Option A can pull the published image, `ghcr.io/onebusaway/vehicle-positions`, instead of building one. |
 | Ports | 80 and 443 open to the internet. Port 8080 (the app) and 5432 (PostgreSQL) must **not** be reachable from the internet. |
 
 `shapes.txt` is optional in the feed. A trip with no shape gets one drawn as
@@ -245,7 +245,7 @@ Pin the full `X.Y.Z` in production, not `latest`. A tag that does not move is
 what makes a rollback possible: you can always start the previous version
 again.
 
-The image is multi-stage (`golang:1.25-alpine` builds a static binary,
+The image is multi-stage (`golang:1.26.12-alpine` builds a static binary,
 `alpine:3.21` runs it), exposes port 8080, and has `vehicle-positions` as its
 entrypoint.
 

@@ -34,4 +34,26 @@ import Testing
             #expect(!CarGuidance.starts(phase: phase, navigatingTripID: nil, suspendedTripID: nil), "\(phase)")
         }
     }
+
+    @Test func pickerStacksPopOnlyOnceNoLongerIdleOrStarting() {
+        for phase: TripSession.Phase in [.signedOut, .paused(active), .active(active), .ending(active)] {
+            #expect(CarGuidance.popsPickers(phase: phase), "\(phase)")
+        }
+        for phase: TripSession.Phase in [.idle, .starting] {
+            #expect(!CarGuidance.popsPickers(phase: phase), "\(phase)")
+        }
+    }
+
+    @Test func modalsAreDismissedAutomaticallyOnlyWhenSignedOut() {
+        #expect(CarGuidance.dismissesModal(for: .signedOut))
+        for phase: TripSession.Phase in [.idle, .starting, .paused(active), .active(active), .ending(active)] {
+            #expect(!CarGuidance.dismissesModal(for: phase), "\(phase)")
+        }
+    }
+
+    @Test func loadErrorsReturnToRootOnUnauthorizedOrNotSignedIn() {
+        #expect(CarGuidance.returnsToRoot(unauthorizedHandled: true, error: APIError.transport("x")))
+        #expect(CarGuidance.returnsToRoot(unauthorizedHandled: false, error: TripSessionError.notSignedIn))
+        #expect(!CarGuidance.returnsToRoot(unauthorizedHandled: false, error: APIError.transport("offline")))
+    }
 }

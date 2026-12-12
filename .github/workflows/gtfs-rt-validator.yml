@@ -43,18 +43,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
       - name: Write feed snapshots
         run: go test -run '^TestWriteFeedSnapshots$' -count=1 ./internal/app
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -63,14 +63,14 @@ jobs:
       # cache but not another pull request's.
       - name: Restore the validator jar
         id: validator-jar
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.VALIDATOR_JAR }}
           key: gtfs-rt-validator-${{ env.VALIDATOR_COMMIT }}
 
       - name: Check out the validator
         if: steps.validator-jar.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: MobilityData/gtfs-realtime-validator
           ref: ${{ env.VALIDATOR_COMMIT }}
@@ -136,7 +136,7 @@ jobs:
 
       - name: Upload snapshots and results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gtfs-rt-validator-results
           path: ${{ env.FEED_SNAPSHOT_DIR }}

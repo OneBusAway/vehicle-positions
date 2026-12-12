@@ -2,6 +2,7 @@ package auth
 
 import (
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -111,7 +112,9 @@ func allowInWindow(m map[string]*loginWindowEntry, key string, limit int, now ti
 		e.windowStart = now
 		return true
 	}
-	e.count++
+	if e.count < math.MaxInt {
+		e.count++
+	}
 	return e.count <= limit
 }
 

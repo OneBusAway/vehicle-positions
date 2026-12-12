@@ -74,14 +74,14 @@ There is no service layer, repository pattern, or middleware chain. Handlers cal
 
 | Attribute | Value |
 |-----------|-------|
-| Language | Go 1.24.7 |
+| Language | Go 1.26.12 |
 | HTTP Server | Go stdlib `net/http` with `ServeMux` |
 | Database | PostgreSQL 17, accessed via `github.com/jackc/pgx/v5` and `pgxpool` |
 | Query Layer | sqlc-generated typed query package (`internal/store/db/`) |
 | Migrations | `github.com/golang-migrate/migrate/v4` with embedded SQL migration files |
 | Feed Format | GTFS-Realtime 2.0 protobuf, with optional JSON serialization for debugging |
 | GTFS-Realtime Bindings | `github.com/OneBusAway/go-gtfs/proto` v1.1.1 (the same generated bindings, re-exported by the GTFS library the rider engine already uses; MobilityData's `gtfs-realtime-bindings` registers the same protobuf file names, so linking both panics the protobuf registry at init) |
-| Containerization | Multi-stage Docker build (`golang:1.24-alpine` -> `alpine:3.21`) plus Docker Compose with `postgres:17-alpine` |
+| Containerization | Multi-stage Docker build (`golang:1.26.12-alpine` -> `alpine:3.21`) plus Docker Compose with `postgres:17-alpine` |
 
 ### 3.2 System Actors
 
@@ -525,7 +525,7 @@ A few implementation details matter:
 
 ### 6.6 Deployment & Configuration
 
-The repository includes a two-stage `Dockerfile` configured to build with `CGO_ENABLED=0` in a `golang:1.24-alpine` stage and copy the resulting binary into a final `alpine:3.21` image with `ca-certificates` installed. The final image exposes port `8080` and uses `ENTRYPOINT ["vehicle-positions"]`.
+The repository includes a two-stage `Dockerfile` configured to build with `CGO_ENABLED=0` in a `golang:1.26.12-alpine` stage and copy the resulting binary into a final `alpine:3.21` image with `ca-certificates` installed. The final image exposes port `8080` and uses `ENTRYPOINT ["vehicle-positions"]`.
 
 Docker Compose provides a local development environment:
 

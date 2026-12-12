@@ -383,7 +383,9 @@ func TestTracker_UpdateAuthorized_RemovalWins(t *testing.T) {
 	defer tr.Stop()
 	loc := &model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
 
-	authorizedAt := time.Now()
+	now := time.Now()
+	tr.SetClock(func() time.Time { return now })
+	authorizedAt := now
 	tr.Remove("bus-1") // deactivated mid-report
 	if tr.UpdateAuthorized(loc, authorizedAt) {
 		t.Fatal("a report authorized before the removal was published")
@@ -393,7 +395,8 @@ func TestTracker_UpdateAuthorized_RemovalWins(t *testing.T) {
 	}
 
 	// Reactivated since: a report authorized after the removal is published.
-	if !tr.UpdateAuthorized(loc, time.Now()) {
+	reactivatedAt := now.Add(time.Nanosecond)
+	if !tr.UpdateAuthorized(loc, reactivatedAt) {
 		t.Fatal("a report authorized after the removal was dropped")
 	}
 	if n := len(tr.ActiveVehicles()); n != 1 {

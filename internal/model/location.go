@@ -6,6 +6,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -141,10 +142,10 @@ func (r *LocationReport) ValidateWithin(maxAge time.Duration) error {
 	if r.Latitude == 0 && r.Longitude == 0 {
 		return fmt.Errorf("latitude and longitude cannot both be zero (likely GPS error)")
 	}
-	if r.Latitude < -90 || r.Latitude > 90 {
+	if math.IsNaN(r.Latitude) || math.IsInf(r.Latitude, 0) || r.Latitude < -90 || r.Latitude > 90 {
 		return fmt.Errorf("latitude must be between -90 and 90")
 	}
-	if r.Longitude < -180 || r.Longitude > 180 {
+	if math.IsNaN(r.Longitude) || math.IsInf(r.Longitude, 0) || r.Longitude < -180 || r.Longitude > 180 {
 		return fmt.Errorf("longitude must be between -180 and 180")
 	}
 	if r.Timestamp <= 0 {
@@ -160,11 +161,14 @@ func (r *LocationReport) ValidateWithin(maxAge time.Duration) error {
 		}
 		return fmt.Errorf("timestamp must be within %s of server time", maxAge)
 	}
-	if r.Bearing != nil && (*r.Bearing < 0 || *r.Bearing > 360) {
+	if r.Bearing != nil && (math.IsNaN(*r.Bearing) || math.IsInf(*r.Bearing, 0) || *r.Bearing < 0 || *r.Bearing > 360) {
 		return fmt.Errorf("bearing must be between 0 and 360 (inclusive)")
 	}
-	if r.Speed != nil && *r.Speed < 0 {
+	if r.Speed != nil && (math.IsNaN(*r.Speed) || math.IsInf(*r.Speed, 0) || *r.Speed < 0) {
 		return fmt.Errorf("speed must be non-negative")
+	}
+	if r.Accuracy != nil && (math.IsNaN(*r.Accuracy) || math.IsInf(*r.Accuracy, 0)) {
+		return fmt.Errorf("accuracy must be a finite number")
 	}
 	if err := ValidateTripField("trip_id", r.TripID); err != nil {
 		return err
