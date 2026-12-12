@@ -18,6 +18,9 @@ func TestSetRetryAfter_RoundsUpToWholeSeconds(t *testing.T) {
 		{5 * time.Second, "5"},
 		{1500 * time.Millisecond, "2"},
 		{time.Millisecond, "1"},
+		{0, "0"},
+		{-time.Second, "0"},
+		{-time.Millisecond, "0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.wait.String(), func(t *testing.T) {
