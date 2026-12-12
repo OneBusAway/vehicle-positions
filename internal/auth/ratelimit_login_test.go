@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -130,4 +131,14 @@ func TestLoginRateLimiter_AnIPv6BlockSharesOneBudget(t *testing.T) {
 	assert.True(t, l.Allow("2001:db8:1:2::abc", "fresh@test.com"), "a success from one address refunded the block")
 	assert.False(t, l.Allow("2001:db8:1:2::ff", "another@test.com"), "the block's budget is used up")
 	assert.True(t, l.Allow("2001:db8:1:3::1", "another@test.com"), "the next /64 is another client")
+}
+
+func TestAllowInWindowDoesNotOverflowCount(t *testing.T) {
+	now := time.Now()
+	m := map[string]*loginWindowEntry{"key": {count: math.MaxInt, windowStart: now}}
+
+	assert.False(t, allowInWindow(m, "key", loginIPLimit, now, "test"))
+	assert.Equal(t, math.MaxInt, m["key"].count)
+	assert.False(t, allowInWindow(m, "key", loginIPLimit, now, "test"))
+	assert.Equal(t, math.MaxInt, m["key"].count)
 }
