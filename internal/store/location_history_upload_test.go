@@ -264,3 +264,36 @@ func TestStore_SaveLocationHistory_AfterReassignment(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, saved)
 }
+
+// TestStore_SaveLocationHistory_DuplicateInBatch pins the count an upload
+// carrying the same fix twice reports: the second insert hits ON CONFLICT
+// (vehicle_id, driver_id, timestamp) DO NOTHING, so saved counts what was
+// stored, not what was sent — the property the batched inserts of #1078 must
+// keep.
+func TestStore_SaveLocationHistory_DuplicateInBatch(t *testing.T) {
+	store := storetest.New(t)
+	storetest.ClearTripTestData(t, store)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, store) })
+	ctx := context.Background()
+
+	userID := storetest.SetupTripUser(t, store, "Dup Driver", "dup@test.com", "bus-dup", "Bus Dup")
+	driverID := strconv.FormatInt(userID, 10)
+	fix := &model.LocationReport{
+		VehicleID: "bus-dup",
+		Latitude:  1.5,
+		Longitude: 2.5,
+		Timestamp: time.Now().Unix(),
+		DriverID:  driverID,
+	}
+
+	// The same fix twice in one upload, as a phone that retried mid-queue
+	// could produce.
+	saved, err := store.SaveLocationHistory(ctx, userID, "bus-dup", []*model.LocationReport{fix, fix})
+	require.NoError(t, err)
+	assert.Equal(t, 1, saved, "a fix repeated inside one batch is stored once")
+
+	var rows int
+	require.NoError(t, store.Pool().QueryRow(ctx,
+		`SELECT count(*) FROM location_points WHERE vehicle_id = $1`, "bus-dup").Scan(&rows))
+	assert.Equal(t, 1, rows, "one row for the repeated fix")
+}
