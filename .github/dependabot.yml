@@ -71,12 +71,31 @@ updates:
 
   # Dockerfile base images
   - package-ecosystem: docker
-    directory: /
+    directories:
+      - /
+      - /demo
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
       docker-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "chore"
+      include: scope
+
+  # Android map-style npm dependencies
+  - package-ecosystem: npm
+    directory: /android/map-style
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      map-style-minor-patch:
         patterns:
           - "*"
         update-types:
