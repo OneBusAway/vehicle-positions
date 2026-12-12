@@ -303,3 +303,13 @@ func captureReportLogs(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(func() { slog.SetDefault(original) })
 }
+
+func TestStartReportWarmerNonPositiveIntervalDoesNotPanic(t *testing.T) {
+	reports := reporting.NewServiceReporter(nil, func() *rider.Index { return nil }, reporting.ReportSettings{})
+	for _, every := range []time.Duration{0, -time.Minute} {
+		t.Run(every.String(), func(t *testing.T) {
+			w := reporting.StartReportWarmer(reports, every)
+			w.Stop()
+		})
+	}
+}
