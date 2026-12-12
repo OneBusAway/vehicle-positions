@@ -63,7 +63,7 @@ jobs:
       # cache but not another pull request's.
       - name: Restore the validator jar
         id: validator-jar
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.VALIDATOR_JAR }}
           key: gtfs-rt-validator-${{ env.VALIDATOR_COMMIT }}

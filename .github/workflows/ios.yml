@@ -105,7 +105,7 @@ jobs:
       # addressing makes the prefix fallback safe: a changed input is a miss and compiles. Hits need the same absolute
       # checkout and DerivedData paths as the build that filled it, which GitHub's runners keep.
       - name: Restore compilation cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.CAS_PATH }}
           key: ${{ env.CAS_KEY }}-${{ github.run_id }}
@@ -149,7 +149,7 @@ jobs:
       # compiled, so a failure cannot poison it.
       - name: Save compilation cache
         if: (success() || failure()) && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.CAS_PATH }}
           key: ${{ env.CAS_KEY }}-${{ github.run_id }}
