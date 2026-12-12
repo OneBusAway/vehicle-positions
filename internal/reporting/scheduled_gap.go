@@ -117,6 +117,9 @@ type timeSpan struct {
 func ScheduleStops(schedules map[StopKey]*StopSchedule, trips []*rider.TripInfo, keys [][]StopKey, dayStart time.Time) {
 	departures := make(map[StopKey][]time.Time)
 	for j, trip := range trips {
+		if len(keys[j]) == 0 {
+			continue
+		}
 		rows := trip.Frequencies()
 		for i, key := range keys[j][:len(keys[j])-1] {
 			s, ok := schedules[key]
