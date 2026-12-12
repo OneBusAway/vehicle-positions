@@ -27,6 +27,9 @@ import Foundation
     /// on it, while the request is out. What it throws is the logout's error.
     nonisolated(unsafe) var whileLoggingOut: (() async throws -> Void)?
     nonisolated(unsafe) var postDelay: Duration?
+    /// Awaited inside `postLocation(_:)`, before recording the call, so a test
+    /// can act while a report is out or hold it until it is cancelled.
+    nonisolated(unsafe) var whilePosting: (() async throws -> Void)?
     nonisolated(unsafe) var historyError: (any Error)?
     /// Awaited inside `postLocationHistory(_:)`, before recording the call, so
     /// a test can act while an upload is out. What it throws is the upload's
@@ -96,6 +99,7 @@ import Foundation
     }
     func postLocation(_ report: LocationReport) async throws {
         if let postDelay { try? await Task.sleep(for: postDelay) }
+        try await whilePosting?()
         posted.append(report)
         if let postError { throw postError }
     }

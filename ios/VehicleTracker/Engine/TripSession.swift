@@ -802,6 +802,8 @@ final class TripSession {
     // MARK: Tracking
 
     private func beginTracking(_ active: ActiveTrip, evaluator: AdherenceEvaluator) throws {
+        reporter?.stop()
+        reporter = nil
         guard let api else { throw TripSessionError.notSignedIn }
         self.evaluator = evaluator
         // A fresh trip has no count kept, so it starts at 0.
@@ -864,6 +866,7 @@ final class TripSession {
         lastFixAt = nil
         backgroundHandle?.invalidate()
         backgroundHandle = nil
+        reporter?.stop()
         reporter = nil
         evaluator = nil
         latest = nil

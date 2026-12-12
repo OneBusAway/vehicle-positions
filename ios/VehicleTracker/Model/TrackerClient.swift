@@ -152,14 +152,17 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         if let refresher, refresher.isRefreshDue(stored) {
             token = await refresher.beforeExpiry(observedToken: token, signInID: stored.signInID,
                                                 refresh: { [self] in await refresh($0) })
+            try Task.checkCancellation()
         }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         do {
             return try await perform(request)
         } catch let error as APIError {
             guard case .status(401, _) = error, let refresher else { throw error }
-            switch await refresher.afterUnauthorized(failedToken: token, signInID: stored.signInID,
-                                                    refresh: { [self] in await refresh($0) }) {
+            let outcome = await refresher.afterUnauthorized(failedToken: token, signInID: stored.signInID,
+                                                            refresh: { [self] in await refresh($0) })
+            try Task.checkCancellation()
+            switch outcome {
             case .retry(let renewed):
                 request.setValue("Bearer \(renewed)", forHTTPHeaderField: "Authorization")
                 // A 401 on the retry is the caller's: the token is new, so
@@ -177,8 +180,12 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         let data: Data
         let response: URLResponse
         do {
+            try Task.checkCancellation()
             (data, response) = try await session.data(for: request)
         } catch {
+            if Task.isCancelled || error is CancellationError {
+                throw CancellationError()
+            }
             throw APIError.transport(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else {
