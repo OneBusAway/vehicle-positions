@@ -136,7 +136,7 @@ jobs:
 
       - name: Upload snapshots and results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gtfs-rt-validator-results
           path: ${{ env.FEED_SNAPSHOT_DIR }}
