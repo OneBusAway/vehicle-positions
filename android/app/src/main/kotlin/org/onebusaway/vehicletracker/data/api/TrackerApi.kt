@@ -53,3 +53,8 @@ fun interface TrackerApiProvider {
 
 /** A [TrackerApi] and the server URL it sends to, as the session gave it. */
 data class BoundApi(val serverUrl: String, val api: TrackerApi)
+
+/** A lazy accessor for [BoundApi] tied to the server URL of the active session. */
+fun interface BoundApiProvider {
+    fun get(): BoundApi?
+}

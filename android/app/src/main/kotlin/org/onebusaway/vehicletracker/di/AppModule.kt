@@ -51,6 +51,7 @@ import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.VehiclePrefsStore
 import org.onebusaway.vehicletracker.data.api.ApiFactory
 import org.onebusaway.vehicletracker.data.api.BoundApi
+import org.onebusaway.vehicletracker.data.api.BoundApiProvider
 import org.onebusaway.vehicletracker.data.api.RefreshTokens
 import org.onebusaway.vehicletracker.data.api.TokenRefresher
 import org.onebusaway.vehicletracker.data.api.TrackerApi
@@ -325,6 +326,9 @@ object AppModule {
      */
     @Provides
     fun provideTrackerApiProvider(holder: ApiHolder): TrackerApiProvider = TrackerApiProvider(holder::api)
+
+    @Provides
+    fun provideBoundApiProvider(holder: ApiHolder): BoundApiProvider = BoundApiProvider(holder::boundApi)
 
     /** The agency's map files: in `noBackupFilesDir`, because tens of megabytes would push the app past its backup limit. */
     @Provides

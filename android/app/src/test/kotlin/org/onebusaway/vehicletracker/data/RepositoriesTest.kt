@@ -134,6 +134,24 @@ class RepositoriesTest {
         server.shutdown()
     }
 
+    @Test fun `a queue that can't be claimed at sign-in doesn't fail the sign-in or schedule uploads`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}"""))
+        val queue = object : OfflineFixQueue by FakeOfflineFixQueue() {
+            override suspend fun claimFor(account: String) = throw IOException("No space left on device")
+        }
+        val sessions = FakeSessionStore()
+        val scheduler = FakeBacklogUploadScheduler()
+        val repo = AuthRepository(sessions, FakeTripStateStore(), ApiFactory { null }, noLogout, queue, scheduler, clock = { 0L })
+
+        val result = repo.login(server.url("/").toString(), "a@example.com", "pw")
+
+        assertTrue(result.isSuccess)
+        assertEquals("jwt", sessions.session.first().token)
+        assertEquals(0, scheduler.scheduled + scheduler.scheduledAfresh)
+        server.shutdown()
+    }
+
     @Test fun `signing in to another server drops the trip stored for the old one`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid email or password"}"""))

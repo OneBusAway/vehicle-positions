@@ -7,10 +7,13 @@ import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.OFFLINE_QUEUE_CAPACITY
 import org.onebusaway.vehicletracker.data.OfflineFixQueue
 import org.onebusaway.vehicletracker.data.SessionStore
+import org.onebusaway.vehicletracker.data.api.BoundApi
+import org.onebusaway.vehicletracker.data.api.BoundApiProvider
 import org.onebusaway.vehicletracker.data.api.LocationHistoryDto
 import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
 import org.onebusaway.vehicletracker.data.api.toHistoryPoint
 import org.onebusaway.vehicletracker.data.offlineQueueAccount
+import org.onebusaway.vehicletracker.data.sameServer
 import org.onebusaway.vehicletracker.data.tooOldToUpload
 import retrofit2.HttpException
 import java.io.IOException
@@ -50,11 +53,23 @@ enum class HistoryUpload {
  * queue until it has gone, so two uploads at once would both send it.
  */
 @Singleton
-class HistoryUploader @Inject constructor(
-    private val apiProvider: TrackerApiProvider,
+class HistoryUploader private constructor(
+    private val boundApiProvider: (expectedServerUrl: String) -> BoundApi?,
     private val sessionStore: SessionStore,
     private val offlineQueue: OfflineFixQueue,
 ) {
+    @Inject
+    constructor(
+        boundApiProvider: BoundApiProvider,
+        sessionStore: SessionStore,
+        offlineQueue: OfflineFixQueue,
+    ) : this({ _ -> boundApiProvider.get() }, sessionStore, offlineQueue)
+
+    constructor(
+        apiProvider: TrackerApiProvider,
+        sessionStore: SessionStore,
+        offlineQueue: OfflineFixQueue,
+    ) : this({ expectedServerUrl -> BoundApi(expectedServerUrl, apiProvider.get()) }, sessionStore, offlineQueue)
     private val lock = Mutex()
 
     /** How many [BacklogDrain]s are working through the queue: see [jobRunning]. */
@@ -102,11 +117,11 @@ class HistoryUploader @Inject constructor(
         // The fixes go with whatever token and server the app has now. Sign in saves a new driver's
         // session before it drops the fixes queued under the last one, so the two must match here.
         val session = sessionStore.session.first()
-        val serverUrl = session.serverUrl
-        val email = session.email
-        if (session.token == null || serverUrl == null || email == null ||
-            offlineQueue.owner() != offlineQueueAccount(serverUrl, email)
-        ) {
+        val serverUrl = session.serverUrl ?: return HistoryUpload.NOT_SIGNED_IN
+        val email = session.email ?: return HistoryUpload.NOT_SIGNED_IN
+        val token = session.token ?: return HistoryUpload.NOT_SIGNED_IN
+        val account = offlineQueueAccount(serverUrl, email)
+        if (offlineQueue.owner() != account) {
             return HistoryUpload.NOT_SIGNED_IN
         }
         // The whole queue, as more fixes than a batch holds can be too old, and none of those is sent.
@@ -118,8 +133,15 @@ class HistoryUploader @Inject constructor(
         }
         val vehicleId = queued.firstOrNull()?.vehicleId ?: return HistoryUpload.NOTHING_QUEUED
         val points = queued.take(HISTORY_BATCH).takeWhile { it.vehicleId == vehicleId }
+        // Re-check before talking to the server so an interleaved sign-in or sign-out while reading
+        // the queue never uploads these fixes under another driver or to another server.
+        if (!hasSession(token, account)) return HistoryUpload.NOT_SIGNED_IN
+        val bound = boundApiProvider(serverUrl)
+        if (bound == null || !sameServer(bound.serverUrl, serverUrl)) {
+            return if (hasSession(token, account)) HistoryUpload.KEPT else HistoryUpload.NOT_SIGNED_IN
+        }
         try {
-            apiProvider.get().postLocationHistory(LocationHistoryDto(vehicleId, points.map { it.toHistoryPoint() }))
+            bound.api.postLocationHistory(LocationHistoryDto(vehicleId, points.map { it.toHistoryPoint() }))
         } catch (e: HttpException) {
             if (e.code() !in PERMANENT_HISTORY_REFUSALS) {
                 AppLog.w(TAG, "Keeping queued fixes after HTTP ${e.code()}", e)
@@ -130,7 +152,19 @@ class HistoryUploader @Inject constructor(
             AppLog.w(TAG, "Keeping queued fixes after network failure", e)
             return HistoryUpload.KEPT
         }
+        if (offlineQueue.owner() != account) {
+            return HistoryUpload.BATCH_SENT
+        }
         offlineQueue.remove(points)
         return HistoryUpload.BATCH_SENT
+    }
+
+    private suspend fun hasSession(expectedToken: String, expectedAccount: String): Boolean {
+        val current = sessionStore.session.first()
+        val url = current.serverUrl ?: return false
+        val email = current.email ?: return false
+        return current.token == expectedToken &&
+            offlineQueueAccount(url, email) == expectedAccount &&
+            offlineQueue.owner() == expectedAccount
     }
 }
