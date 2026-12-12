@@ -177,8 +177,12 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         let data: Data
         let response: URLResponse
         do {
+            try Task.checkCancellation()
             (data, response) = try await session.data(for: request)
         } catch {
+            if Task.isCancelled || error is CancellationError {
+                throw CancellationError()
+            }
             throw APIError.transport(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else {

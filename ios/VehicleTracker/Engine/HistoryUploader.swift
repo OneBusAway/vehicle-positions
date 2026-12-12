@@ -139,6 +139,11 @@ final class HistoryUploader {
         OfflineFixQueue.Owner(server: settings.serverURLString, email: settings.email)
     }
 
+    /// The driver and server currently signed in, if any.
+    var currentOwner: OfflineFixQueue.Owner? {
+        owner
+    }
+
     /// Keeps `report`, which could not be sent for want of a connection, for
     /// the driver signed in. One that can't be kept (a full disk, say) is
     /// lost, and the trip goes on.
@@ -147,6 +152,21 @@ final class HistoryUploader {
             log.warning("not keeping a location report for history: no driver and server to keep it for")
             return
         }
+        await keepReport(report, for: owner)
+    }
+
+    /// Keeps `report` only while `expectedOwner` is still the driver and
+    /// server signed in, so a send that failed after sign-out or account
+    /// switch never lands in another driver's queue.
+    func keep(_ report: LocationReport, for expectedOwner: OfflineFixQueue.Owner) async {
+        guard let owner, owner == expectedOwner else {
+            log.notice("not keeping a location report for history: signed-in driver or server changed")
+            return
+        }
+        await keepReport(report, for: owner)
+    }
+
+    private func keepReport(_ report: LocationReport, for owner: OfflineFixQueue.Owner) async {
         do {
             try await queue.add(report, for: owner)
         } catch {
@@ -158,15 +178,19 @@ final class HistoryUploader {
     }
 
     /// Uploads the oldest kept reports of one vehicle through `api`, unless
-    /// an upload is already on its way: nil then.
+    /// an upload is already on its way: nil then. When `expectedOwner` is set,
+    /// refuses unless that same driver and server are still signed in.
     @discardableResult
-    func uploadIfIdle(through api: any TrackerAPI) async -> HistoryUpload? {
+    func uploadIfIdle(through api: any TrackerAPI, expectedOwner: OfflineFixQueue.Owner? = nil) async -> HistoryUpload? {
+        if let expectedOwner, owner != expectedOwner {
+            return .notSignedIn
+        }
         // Checked and set with no await between, so two callers can't both
         // find no upload out.
         guard !isUploading else { return nil }
         isUploading = true
         defer { isUploading = false }
-        return await uploadOneBatch(through: api)
+        return await uploadOneBatch(through: api, expectedOwner: expectedOwner)
     }
 
     /// Counts the reports kept for the driver signed in into `waiting`. A
@@ -342,8 +366,8 @@ final class HistoryUploader {
         }
     }
 
-    private func uploadOneBatch(through api: any TrackerAPI) async -> HistoryUpload {
-        guard let owner else { return .notSignedIn }
+    private func uploadOneBatch(through api: any TrackerAPI, expectedOwner: OfflineFixQueue.Owner? = nil) async -> HistoryUpload {
+        guard let owner, expectedOwner == nil || owner == expectedOwner else { return .notSignedIn }
         do {
             // The whole queue, as more reports than a batch holds can be too
             // old, and none of those is sent.

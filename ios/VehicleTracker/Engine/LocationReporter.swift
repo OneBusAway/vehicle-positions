@@ -53,6 +53,7 @@ final class LocationReporter {
     /// True from the moment a send is handed to its task until that task has
     /// recorded its outcome. Only one report is ever in flight.
     private var isSending = false
+    private var isStopped = false
     private var sendTask: Task<Void, Never>?
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "reporter")
 
@@ -76,6 +77,7 @@ final class LocationReporter {
     @discardableResult
     func report(_ fix: LocationFix, vehicleID: String, gtfsTripID: String,
                 routeID: String = "", startDate: String = "") -> Bool {
+        guard !isStopped else { return false }
         let at = now()
         // Only a clock that has gone forward since the last report says how
         // long ago that was. Set back, as "Phone clock wrong" asks of one
@@ -105,9 +107,10 @@ final class LocationReporter {
             startDate: startDate.isEmpty ? nil : startDate,
             occupancyStatus: occupancy.occupancy(tripID: gtfsTripID, serviceDate: startDate)
         )
+        let owner = history?.currentOwner
         isSending = true
         sendTask = Task { [weak self] in
-            await self?.send(report)
+            await self?.send(report, owner: owner)
         }
         return true
     }
@@ -115,24 +118,33 @@ final class LocationReporter {
     /// The report first, and only once the server has taken it, one batch of
     /// those kept while there was no connection. The batch is not part of the
     /// report: the next fix can go while it is out.
-    private func send(_ report: LocationReport) async {
-        guard await post(report), let history else { return }
-        await history.uploadIfIdle(through: api)
+    private func send(_ report: LocationReport, owner: OfflineFixQueue.Owner?) async {
+        guard !isStopped, !Task.isCancelled else { return }
+        guard await post(report, owner: owner), !isStopped, !Task.isCancelled else { return }
+        if let history, let owner {
+            await history.uploadIfIdle(through: api, expectedOwner: owner)
+        }
     }
 
     /// Returns whether the server took `report`.
-    private func post(_ report: LocationReport) async -> Bool {
+    private func post(_ report: LocationReport, owner: OfflineFixQueue.Owner?) async -> Bool {
         defer {
             isSending = false
-            onChange()
+            if !isStopped {
+                onChange()
+            }
         }
         do {
             try await api.postLocation(report)
+            guard !isStopped, !Task.isCancelled else { return false }
             fixesSent += 1
             consecutiveTimestampRejects = 0
             problem = .none
             return true
+        } catch is CancellationError {
+            return false
         } catch let APIError.status(code, message) where code == 400 && message.contains("timestamp") {
+            guard !isStopped, !Task.isCancelled else { return false }
             // Only a run of consecutive timestamp rejections blames the
             // clock; anything else in between (success or another error)
             // starts the count over.
@@ -141,6 +153,7 @@ final class LocationReporter {
                 problem = .clockSkew
             }
         } catch let APIError.status(code, message) {
+            guard !isStopped, !Task.isCancelled else { return false }
             consecutiveTimestampRejects = 0
             switch code {
             case 401:
@@ -157,19 +170,24 @@ final class LocationReporter {
                 problem = .serverError
                 // Kept before the next report can start, as below, so the
                 // queue keeps the order they were taken in.
-                await history?.keep(report)
+                if let history, let owner {
+                    await history.keep(report, for: owner)
+                }
             default:
                 log.warning("dropping location report after HTTP \(code): \(message, privacy: .public)")
                 problem = .serverError
             }
         } catch {
+            guard !isStopped, !Task.isCancelled else { return false }
             consecutiveTimestampRejects = 0
             log.warning("location report not sent after transport failure: \(String(describing: error), privacy: .public)")
             problem = .noNetwork
             // Too late for the realtime feed by the time it could go, but
             // still where the vehicle was. Kept before the next report can
             // start, so the queue keeps the order they were taken in.
-            await history?.keep(report)
+            if let history, let owner {
+                await history.keep(report, for: owner)
+            }
         }
         return false
     }
@@ -179,6 +197,16 @@ final class LocationReporter {
     /// report.
     func waitForInFlightSend() async {
         await sendTask?.value
+    }
+
+    /// Cancels any send in flight and stops accepting new reports so an
+    /// unfinished request cannot commit state or write to history after the
+    /// trip or session ends.
+    func stop() {
+        guard !isStopped else { return }
+        isStopped = true
+        isSending = false
+        sendTask?.cancel()
     }
 
     /// Clears an auth problem the instant the driver signs in again, rather

@@ -306,6 +306,137 @@ import VehiclePositionsKit
         #expect(try body(0)["occupancy_status"] as? String == "FULL", "the driver who chose it sends it")
         #expect(try body(1)["occupancy_status"] == nil)
     }
+
+    /// Stopping the reporter cancels any in-flight send, ignores its result
+    /// or failure if it unwinds later, and refuses further fixes.
+    @Test func stopCancelsInFlightSendWithoutUpdatingStateOrKeepingHistory() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        let defaultsName = "LocationReporterStopTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: defaultsName)
+        }
+        let settings = AppSettings.signedIn(defaults)
+        let queue = OfflineFixQueue(directory: directory)
+        let ana = try #require(OfflineFixQueue.Owner(server: "https://transit.example.org", email: "ana@example.org"))
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        var changes = 0
+        let r = LocationReporter(api: api, now: { clock.now }, history: history) { changes += 1 }
+
+        let gate = ManualSleep()
+        api.whilePosting = { try await gate.sleep(for: .zero) }
+        api.postError = APIError.transport("offline")
+
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { gate.asked.count == 1 })
+
+        r.stop()
+        clock.advance(5)
+        #expect(!r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"), "stopped reporter refuses further fixes")
+        await r.waitForInFlightSend()
+
+        #expect(r.fixesSent == 0)
+        #expect(r.problem == .none)
+        #expect(changes == 0)
+        #expect(api.historyUploads.isEmpty)
+        #expect(try await queue.oldest(10, for: ana).isEmpty)
+    }
+
+    /// Even if an in-flight POST completes without throwing CancellationError
+    /// after `stop()`, the stopped reporter must neither commit success nor
+    /// flush queued history.
+    @Test func stopIgnoresInFlightSendThatFinishesNormally() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        let defaultsName = "LocationReporterStopFinishTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: defaultsName)
+        }
+        let settings = AppSettings.signedIn(defaults)
+        let queue = OfflineFixQueue(directory: directory)
+        let ana = try #require(OfflineFixQueue.Owner(server: "https://transit.example.org", email: "ana@example.org"))
+        try await queue.add(LocationReport(vehicleID: "bus-1", tripID: "T1", latitude: 47.6, longitude: -122.33,
+                                           bearing: 90, speed: 8, accuracy: 5,
+                                           timestamp: Int64(clock.now.timeIntervalSince1970) - 10), for: ana)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        var changes = 0
+        let r = LocationReporter(api: api, now: { clock.now }, history: history) { changes += 1 }
+
+        var continuation: CheckedContinuation<Void, Never>?
+        api.whilePosting = {
+            await withCheckedContinuation { continuation = $0 }
+        }
+
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { continuation != nil })
+
+        r.stop()
+        continuation?.resume()
+        await r.waitForInFlightSend()
+
+        #expect(r.fixesSent == 0)
+        #expect(r.problem == .none)
+        #expect(changes == 0)
+        #expect(api.historyUploads.isEmpty)
+        #expect(try await queue.oldest(10, for: ana).count == 1)
+    }
+
+    /// If another driver or server becomes active while a report is still in
+    /// flight, its outcome neither writes to the new account's offline queue
+    /// nor uploads the new account's queued fixes through the old API client.
+    @Test func driverSwitchWhileInFlightNeitherKeepsNorUploadsUnderWrongOwner() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        let defaultsName = "LocationReporterOwnerTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: defaultsName)
+        }
+        let settings = AppSettings.signedIn(defaults)
+        let queue = OfflineFixQueue(directory: directory)
+        let ana = try #require(OfflineFixQueue.Owner(server: "https://transit.example.org", email: "ana@example.org"))
+        let ben = try #require(OfflineFixQueue.Owner(server: "https://transit.example.org", email: "ben@example.org"))
+        let bensFix = LocationReport(vehicleID: "bus-2", tripID: "T2", latitude: 47.61, longitude: -122.34,
+                                     bearing: 90, speed: 8, accuracy: 5,
+                                     timestamp: Int64(clock.now.timeIntervalSince1970) - 10)
+        try await queue.add(bensFix, for: ben)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+
+        // 1. Failure after account switch must not write Ana's fix under Ben.
+        let r1 = LocationReporter(api: api, now: { clock.now }, history: history)
+        var c1: CheckedContinuation<Void, Never>?
+        api.whilePosting = { await withCheckedContinuation { c1 = $0 } }
+        api.postError = APIError.transport("offline")
+        #expect(r1.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { c1 != nil })
+
+        settings.email = "ben@example.org"
+        c1?.resume()
+        await r1.waitForInFlightSend()
+        #expect(try await queue.oldest(10, for: ana).isEmpty)
+        #expect(try await queue.oldest(10, for: ben) == [bensFix])
+
+        // 2. Success after account switch must not upload Ben's fixes via Ana's client.
+        settings.email = "ana@example.org"
+        clock.advance(5)
+        let r2 = LocationReporter(api: api, now: { clock.now }, history: history)
+        var c2: CheckedContinuation<Void, Never>?
+        api.whilePosting = { await withCheckedContinuation { c2 = $0 } }
+        api.postError = nil
+        #expect(r2.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { c2 != nil })
+
+        settings.email = "ben@example.org"
+        c2?.resume()
+        await r2.waitForInFlightSend()
+        #expect(api.historyUploads.isEmpty)
+        #expect(try await queue.oldest(10, for: ben) == [bensFix])
+    }
 }
 
 /// What the reporter keeps for location history when a report can't be sent

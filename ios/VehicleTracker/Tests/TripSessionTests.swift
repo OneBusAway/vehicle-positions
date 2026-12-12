@@ -709,6 +709,50 @@ import VehiclePositionsKit
         #expect(api.ends.isEmpty, "ending locally does not call the server")
     }
 
+    /// Ending a trip cancels any in-flight location send so that if another
+    /// driver signs in before that old request unwinds, the stopped reporter
+    /// neither keeps fixes in the new driver's queue nor uploads through the
+    /// old session's API client.
+    @Test func endingATripStopsInFlightLocationSendBeforeAnotherDriverSignsIn() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let settings = AppSettings(defaults: defaults)
+        let queue = OfflineFixQueue(directory: directory)
+        let ana = try #require(OfflineFixQueue.Owner(server: server.absoluteString, email: "a@test.com"))
+        let ben = try #require(OfflineFixQueue.Owner(server: server.absoluteString, email: "b@test.com"))
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        let apiA = FakeTrackerAPI()
+        let apiB = FakeTrackerAPI()
+        var currentAPI = apiA
+        let s = TripSession(settings: settings, tokens: tokens, store: store, locations: locations, access: access,
+                            history: history, makeAPI: { _, _ in currentAPI }, now: { clock.now })
+
+        try await s.signIn(serverURL: server, email: "a@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        var continuation: CheckedContinuation<Void, Never>?
+        apiA.whilePosting = {
+            await withCheckedContinuation { continuation = $0 }
+        }
+        apiA.postError = APIError.transport("offline")
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        #expect(await eventually { continuation != nil })
+
+        s.endLocally()
+        await s.signOut()
+        currentAPI = apiB
+        try await s.signIn(serverURL: server, email: "b@test.com", password: "pw")
+
+        continuation?.resume()
+        #expect(await eventually { apiA.posted.count == 1 })
+        await Task.yield()
+
+        #expect(try await queue.oldest(10, for: ana).isEmpty)
+        #expect(try await queue.oldest(10, for: ben).isEmpty)
+        #expect(apiA.historyUploads.isEmpty)
+    }
+
     /// The server still has the trip open and would refuse the start with
     /// 409, so its end goes first.
     @Test func theNextStartSendsTheRememberedEndFirst() async throws {
