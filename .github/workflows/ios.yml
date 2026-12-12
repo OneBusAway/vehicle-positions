@@ -39,7 +39,7 @@ jobs:
       run:
         shell: bash -eo pipefail {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The simulator's first boot can starve the runner's agent until GitHub loses contact with it ("The hosted runner
       # lost communication with the server"), so the agent and mDNSResponder, which every network call waits on, go
       # ahead of the simulator's services. Spotlight would only index build output.
