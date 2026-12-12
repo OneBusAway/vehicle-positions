@@ -776,34 +776,49 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 		}
 
 		rideID := r.PathValue("id")
-		lock := s.positionLock(rideID)
-		lock.Lock()
-		defer lock.Unlock()
 
-		snap, ok := s.resolvePositionRide(w, rideID, riderID)
-		if !ok {
+		// Initial existence and ownership check.
+		if _, ok := s.resolvePositionRide(w, rideID, riderID); !ok {
 			return
 		}
 
+		// Decode and validate before acquiring the position lock.
 		var req positionsRequest
 		if !decodeRiderJSON(w, r, &req) {
 			return
 		}
+
 		if len(req.Positions) == 0 {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "positions must contain at least one position"})
+			httpx.WriteJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "positions must contain at least one position"})
 			return
 		}
+
 		if len(req.Positions) > riderMaxBatchSize {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "too many positions in one report"})
+			httpx.WriteJSON(w, http.StatusBadRequest,
+				map[string]string{"error": "too many positions in one report"})
 			return
 		}
+
 		points := make([]rider.Point, 0, len(req.Positions))
 		for _, p := range req.Positions {
 			if msg, ok := p.validate(); !ok {
-				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+				httpx.WriteJSON(w, http.StatusBadRequest,
+					map[string]string{"error": msg})
 				return
 			}
 			points = append(points, p.point())
+		}
+
+		// Serialize processing for this ride.
+		lock := s.positionLock(rideID)
+		lock.Lock()
+		defer lock.Unlock()
+
+		// The ride may have ended while the request body was being read.
+		snap, ok := s.resolvePositionRide(w, rideID, riderID)
+		if !ok {
+			return
 		}
 
 		fingerprint := positionBatchFingerprint(req.Positions)
