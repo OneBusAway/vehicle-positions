@@ -10,23 +10,11 @@ permissions:
   contents: read
 
 jobs:
-  ci:
+  quality:
+    name: Go quality
     runs-on: ubuntu-latest
-    # Matches the db service in docker-compose.yml.
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: vehicle_positions
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    timeout-minutes: 15
+
     steps:
       - uses: actions/checkout@v7
 
@@ -52,18 +40,88 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+  test:
+    name: Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: vehicle_positions
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
       - name: Test
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable
         run: go test ./...
+
+  race:
+    name: Go race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: vehicle_positions
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
       - name: Race tests
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable
         run: go test -race ./...
 
+  container-build:
+    name: Docker image build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
       - name: Build Docker image
         run: docker build -t vehicle-positions:ci .
+
+  web-assets:
+    name: Tailwind CSS verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Verify committed Tailwind CSS is current
         if: runner.os == 'Linux'
