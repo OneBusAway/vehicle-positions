@@ -27,6 +27,11 @@ func TestAcceptsGzip(t *testing.T) {
 		{"gzip;Q=0", false},
 		{"gzip;q=none", false},
 		{"gzip;q=1e999", false},
+		{"gzip;q=1.1", false},
+		{"gzip;q=2", false},
+		{"gzip;q=+Inf", false},
+		{"gzip;q=Inf", false},
+		{"gzip;q=NaN", false},
 		{"gzipped", false},
 		{"x-gzip", false},
 	} {
