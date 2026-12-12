@@ -71,6 +71,8 @@ func TestRequestIsSecure(t *testing.T) {
 	req.Header.Set("X-Forwarded-Proto", "https")
 	assert.False(t, RequestIsSecure(req, false), "untrusted header ignored")
 	assert.True(t, RequestIsSecure(req, true))
+	req.Header.Set("X-Forwarded-Proto", " HTTPS ")
+	assert.True(t, RequestIsSecure(req, true), "scheme matching is case-insensitive")
 	reqTLS := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
 	assert.True(t, RequestIsSecure(reqTLS, false), "real TLS always secure")
 }
