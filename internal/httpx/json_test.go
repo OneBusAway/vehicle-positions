@@ -59,6 +59,8 @@ func TestDecodeJSONBody(t *testing.T) {
 	}{
 		{"one object", `{"name":"a","size":1}`, decoded{Name: "a", Size: 1}, 0, ""},
 		{"one object then space", "{\"name\":\"a\"}\n \t", decoded{Name: "a"}, 0, ""},
+		{"JSON null", `null`, decoded{}, http.StatusBadRequest, "invalid JSON: request body must contain a single JSON object"},
+		{"JSON null then space", " null \n\t", decoded{}, http.StatusBadRequest, "invalid JSON: request body must contain a single JSON object"},
 		{"an unknown field", `{"name":"a","color":"red"}`, decoded{}, http.StatusBadRequest, `invalid JSON: json: unknown field "color"`},
 		{"a wrong type", `{"size":"big"}`, decoded{}, http.StatusBadRequest, `invalid JSON: field "size" has invalid type`},
 		{"not JSON", `name=a`, decoded{}, http.StatusBadRequest, "invalid JSON: invalid character 'a' in literal null (expecting 'u')"},

@@ -3,6 +3,7 @@
 package httpx
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,12 +50,14 @@ func RequireJSON(w http.ResponseWriter, r *http.Request) bool {
 // maxBytes, and 400 for anything else.
 func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
-	decoder := json.NewDecoder(r.Body)
+	var firstValue bytes.Buffer
+	decoder := json.NewDecoder(io.TeeReader(r.Body, &firstValue))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
 		writeDecodeError(w, err)
 		return false
 	}
+	firstJSON := bytes.Clone(bytes.TrimSpace(firstValue.Bytes()))
 	if err := decoder.Decode(new(json.RawMessage)); err == nil {
 		WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
 		return false
@@ -62,6 +65,10 @@ func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes in
 		// A body whose object fits but whose trailing bytes pass the cap is
 		// still too large, so it gets 413 here too, not 400.
 		writeDecodeError(w, err)
+		return false
+	}
+	if bytes.Equal(firstJSON, []byte("null")) {
+		WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object"})
 		return false
 	}
 	return true
