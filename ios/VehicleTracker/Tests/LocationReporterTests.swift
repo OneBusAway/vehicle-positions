@@ -437,6 +437,58 @@ import VehiclePositionsKit
         #expect(api.historyUploads.isEmpty)
         #expect(try await queue.oldest(10, for: ben) == [bensFix])
     }
+
+    /// Report A's follow-up history upload can outlive `post` and overlap with
+    /// report B five seconds later; `stop()` cancels both tasks, not only B.
+    @Test func stopCancelsEarlierHistoryUploadAfterLaterSendStarted() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        let defaultsName = "LocationReporterMultiTaskStopTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: defaultsName)
+        }
+        let settings = AppSettings.signedIn(defaults)
+        let queue = OfflineFixQueue(directory: directory)
+        let ana = try #require(OfflineFixQueue.Owner(server: "https://transit.example.org", email: "ana@example.org"))
+        try await queue.add(LocationReport(vehicleID: "bus-1", tripID: "T1", latitude: 47.6, longitude: -122.33,
+                                           bearing: 90, speed: 8, accuracy: 5,
+                                           timestamp: Int64(clock.now.timeIntervalSince1970) - 10), for: ana)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        let r = LocationReporter(api: api, now: { clock.now }, history: history)
+
+        var historyContinuation: CheckedContinuation<Void, Never>?
+        var historyCancelled = false
+        api.whileUploadingHistory = {
+            await withCheckedContinuation { historyContinuation = $0 }
+            historyCancelled = Task.isCancelled
+            try Task.checkCancellation()
+        }
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { historyContinuation != nil })
+
+        clock.advance(5)
+        var postContinuation: CheckedContinuation<Void, Never>?
+        var postCancelled = false
+        api.whilePosting = {
+            await withCheckedContinuation { postContinuation = $0 }
+            postCancelled = Task.isCancelled
+        }
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { postContinuation != nil })
+
+        r.stop()
+        historyContinuation?.resume()
+        postContinuation?.resume()
+        await r.waitForInFlightSend()
+
+        #expect(historyCancelled)
+        #expect(postCancelled)
+        #expect(r.fixesSent == 1)
+        #expect(api.historyUploads.isEmpty)
+        #expect(try await queue.oldest(10, for: ana).count == 1)
+    }
 }
 
 /// What the reporter keeps for location history when a report can't be sent

@@ -225,6 +225,7 @@ import VehiclePositionsKit
         defer { cleanUp() }
         let (history, queue, settings) = try uploader()
         let expected = try #require(history.currentOwner)
+        let ben = try #require(OfflineFixQueue.Owner(server: "https://transit.example.org", email: "ben@example.org"))
         let bensFix = report(15)
         try await queue.add(bensFix, for: ben)
 

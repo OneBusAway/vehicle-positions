@@ -55,6 +55,9 @@ final class LocationReporter {
     private var isSending = false
     private var isStopped = false
     private var sendTask: Task<Void, Never>?
+    /// Every send task still running (including one finishing a history upload
+    /// after `post` cleared `isSending` and a later live report replaced `sendTask`).
+    private var activeTasks: [UUID: Task<Void, Never>] = [:]
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "reporter")
 
     /// `sent` is how many reports of this trip the server already accepted,
@@ -108,10 +111,14 @@ final class LocationReporter {
             occupancyStatus: occupancy.occupancy(tripID: gtfsTripID, serviceDate: startDate)
         )
         let owner = history?.currentOwner
+        let taskID = UUID()
         isSending = true
-        sendTask = Task { [weak self] in
+        let task = Task { [weak self] in
+            defer { self?.activeTasks[taskID] = nil }
             await self?.send(report, owner: owner)
         }
+        activeTasks[taskID] = task
+        sendTask = task
         return true
     }
 
@@ -197,6 +204,9 @@ final class LocationReporter {
     /// report.
     func waitForInFlightSend() async {
         await sendTask?.value
+        for task in Array(activeTasks.values) {
+            await task.value
+        }
     }
 
     /// Cancels any send in flight and stops accepting new reports so an
@@ -206,7 +216,9 @@ final class LocationReporter {
         guard !isStopped else { return }
         isStopped = true
         isSending = false
-        sendTask?.cancel()
+        for task in activeTasks.values {
+            task.cancel()
+        }
     }
 
     /// Clears an auth problem the instant the driver signs in again, rather

@@ -732,8 +732,10 @@ import VehiclePositionsKit
         try await s.start(vehicle: bus, tripID: "T1")
 
         var continuation: CheckedContinuation<Void, Never>?
+        var wasCancelled = false
         apiA.whilePosting = {
             await withCheckedContinuation { continuation = $0 }
+            wasCancelled = Task.isCancelled
         }
         apiA.postError = APIError.transport("offline")
         locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
@@ -748,6 +750,7 @@ import VehiclePositionsKit
         #expect(await eventually { apiA.posted.count == 1 })
         await Task.yield()
 
+        #expect(wasCancelled)
         #expect(try await queue.oldest(10, for: ana).isEmpty)
         #expect(try await queue.oldest(10, for: ben).isEmpty)
         #expect(apiA.historyUploads.isEmpty)
