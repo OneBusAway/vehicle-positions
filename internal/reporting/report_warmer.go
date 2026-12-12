@@ -44,6 +44,9 @@ type ReportWarmer struct {
 
 // StartReportWarmer starts warming reports' days, checking every interval.
 func StartReportWarmer(reports *ServiceReporter, every time.Duration) *ReportWarmer {
+	if every <= 0 {
+		every = ReportWarmInterval
+	}
 	// A background job outlives any request, so it owns its context.
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &ReportWarmer{reports: reports, every: every, ctx: ctx, cancel: cancel, done: make(chan struct{})}
