@@ -842,10 +842,16 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 				// original result without applying the points to the session again.
 				if exists && current.Ended {
 					endCtx := context.WithoutCancel(r.Context())
-					if _, err := s.finishRideLocked(endCtx, rideID, current.Summary.EndReason); err != nil && !errors.Is(err, errRideNotActive) {
-						slog.Error("failed to finish recovered rider session", "ride_id", rideID, "error", err)
-						httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
-						return
+
+					if _, err := s.finishRideLocked(
+						endCtx, rideID, current.Summary.EndReason,
+					); err != nil && !errors.Is(err, errRideNotActive) {
+						slog.Error("failed to finish recovered rider session",
+							"ride_id", rideID,
+							"error", err,
+						)
+						// Position records are already durable.
+						// ReapRides will retry finalization.
 					}
 				}
 				httpx.WriteJSON(w, http.StatusOK, pending.response)

@@ -24,6 +24,10 @@ type FakeRiderStore struct {
 	Rides    map[string]*store.Ride
 	Points   map[string][]store.RidePointRecord
 	FailNext error // returned once by the next mutating call
+
+	RecordRidePointsErr      error
+	RecordRidePointsErrCount int
+	FinishRideErr            error
 }
 
 // NewFakeRiderStore is an empty FakeRiderStore.
@@ -75,6 +79,11 @@ func (f *FakeRiderStore) StartRide(_ context.Context, ride *store.Ride) error {
 func (f *FakeRiderStore) RecordRidePoints(_ context.Context, rideID, riderID string, pts []store.RidePointRecord, p store.RideProgress) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if f.RecordRidePointsErrCount > 0 {
+		f.RecordRidePointsErrCount--
+		return f.RecordRidePointsErr
+	}
 	if err := f.takeErr(); err != nil {
 		return err
 	}
@@ -90,6 +99,12 @@ func (f *FakeRiderStore) RecordRidePoints(_ context.Context, rideID, riderID str
 func (f *FakeRiderStore) FinishRide(_ context.Context, rideID string, o store.RideOutcome) (*store.Rider, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if f.FinishRideErr != nil {
+		err := f.FinishRideErr
+		f.FinishRideErr = nil
+		return nil, err
+	}
 	if err := f.takeErr(); err != nil {
 		return nil, err
 	}
