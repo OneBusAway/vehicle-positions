@@ -82,6 +82,29 @@ func TestRiderStore_StartRideAndRecordPoints(t *testing.T) {
 	assert.True(t, rider.LastSeenAt.After(r.LastSeenAt), "recording points touches the rider")
 }
 
+func TestRiderStore_RecordRidePointsIsIdempotent(t *testing.T) {
+	store := storetest.New(t)
+	r := registerTestRider(t, store)
+	ride := startTestRide(t, store, r.ID)
+	points := []RidePointRecord{
+		{Latitude: 47.6, Longitude: -122.33, Timestamp: 1756800000, Outcome: "matched", Corroboration: "none"},
+		{Latitude: 47.601, Longitude: -122.33, Timestamp: 1756800005, Outcome: "matched", Corroboration: "none"},
+	}
+	progress := RideProgress{State: "verified", PointsTotal: 2, PointsMatched: 2}
+
+	require.NoError(t, store.RecordRidePoints(context.Background(), ride.ID, r.ID, points, progress))
+	// Replaying a committed batch must not duplicate its raw point records.
+	require.NoError(t, store.RecordRidePoints(context.Background(), ride.ID, r.ID, points, progress))
+
+	count, err := store.Queries().CountRidePointsForRide(context.Background(), ride.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, count)
+	got, err := store.Queries().GetRide(context.Background(), ride.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, got.PointsTotal)
+	assert.EqualValues(t, 2, got.PointsMatched)
+}
+
 func TestRiderStore_FinishRide_UpdatesScoreAndTier(t *testing.T) {
 	store := storetest.New(t)
 	r := registerTestRider(t, store)

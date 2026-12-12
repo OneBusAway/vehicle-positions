@@ -499,7 +499,8 @@ ORDER BY start_date;
 INSERT INTO ride_points (ride_id, latitude, longitude, accuracy, speed, bearing, timestamp, outcome, corroboration,
   along_shape, distance_to_shape, schedule_deviation_seconds)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
-WHERE EXISTS (SELECT 1 FROM rides WHERE id = $1 AND status = 'active');
+WHERE EXISTS (SELECT 1 FROM rides WHERE id = $1 AND status = 'active')
+ON CONFLICT (ride_id, timestamp) DO NOTHING;
 
 -- name: CountRidePointsForRide :one
 SELECT COUNT(*) FROM ride_points WHERE ride_id = $1;
