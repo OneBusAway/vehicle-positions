@@ -220,6 +220,23 @@ import VehiclePositionsKit
         #expect(await first.value == .batchSent)
         #expect(api.historyUploads.count == 1)
     }
+
+    @Test func expectedOwnerGuardsKeepAndUploadIfIdleAfterAccountChange() async throws {
+        defer { cleanUp() }
+        let (history, queue, settings) = try uploader()
+        let expected = try #require(history.currentOwner)
+        let ben = try #require(OfflineFixQueue.Owner(server: "https://transit.example.org", email: "ben@example.org"))
+        let bensFix = report(15)
+        try await queue.add(bensFix, for: ben)
+
+        settings.email = "ben@example.org"
+        await history.keep(report(5), for: expected)
+        #expect(try await queue.oldest(10, for: ana).isEmpty)
+        #expect(try await queue.oldest(10, for: ben) == [bensFix])
+
+        #expect(await history.uploadIfIdle(through: api, expectedOwner: expected) == .notSignedIn)
+        #expect(api.historyUploads.isEmpty)
+    }
 }
 
 /// The session hands its uploader to every trip's reporter.

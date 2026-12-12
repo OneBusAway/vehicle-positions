@@ -509,4 +509,19 @@ import Testing
         #expect(requests.map(\.url.path) == ["/api/v1/auth/refresh", "/api/v1/auth/logout"])
         #expect(requests.last?.headers["Authorization"] == "Bearer a2")
     }
+
+    @Test func cancelledTaskThrowsCancellationErrorInsteadOfTransportFailure() async throws {
+        StubURLProtocol.reset { _ in (200, Data(#"[]"#.utf8)) }
+        let task = Task {
+            try await refreshingClient(InMemoryTokenStore(signedIn)).myVehicles()
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("expected CancellationError")
+        } catch is CancellationError {
+            // Cancelled requests unwind as CancellationError rather than an HTTP transport error.
+        }
+        #expect(StubURLProtocol.count == 0)
+    }
 }
