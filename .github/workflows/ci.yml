@@ -57,6 +57,11 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable
         run: go test ./...
 
+      - name: Race tests
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable
+        run: go test -race ./...
+
       - name: Build Docker image
         run: docker build -t vehicle-positions:ci .
 
