@@ -652,28 +652,6 @@ func (s *RiderService) handleStartRide() http.HandlerFunc {
 	}
 }
 
-// resolveRide finds the live ride a client is addressing, and reports whether
-// the caller may go on. It writes the refusal itself: a ride the aggregator no
-// longer holds — or holds only until its outcome is written — has ended, and a
-// ride belonging to someone else is one this rider has no business knowing
-// exists. Both the end and the positions endpoints start here.
-func (s *RiderService) resolveRide(w http.ResponseWriter, rideID, riderID string) (rider.RideSnapshot, bool) {
-	snap, ok := s.agg.Snapshot(rideID)
-	if !ok && uuid.Validate(rideID) != nil {
-		httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
-		return rider.RideSnapshot{}, false
-	}
-	if !ok || snap.Ended {
-		httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
-		return rider.RideSnapshot{}, false
-	}
-	if snap.RiderID != riderID {
-		httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "ride not found"})
-		return rider.RideSnapshot{}, false
-	}
-	return snap, true
-}
-
 // resolvePositionRide also permits an ended session while it still has a
 // pending batch. The retry/finalisation path must be able to persist that batch
 // before the session is removed.
@@ -936,7 +914,16 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 					// leave the ended ride unfiled. A persistent failure leaves the
 					// batch pending and the ended session available for a later retry.
 					endCtx := context.WithoutCancel(r.Context())
-					if _, finishErr := s.finishRideLocked(endCtx, rideID, res.Summary.EndReason); finishErr != nil && !errors.Is(finishErr, errRideNotActive) {
+					_, finishErr := s.finishRideLocked(endCtx, rideID, res.Summary.EndReason)
+					if finishErr == nil {
+						// The recovery flushed the retained records and filed the
+						// ride, so this batch is stored: answer with the result it
+						// applied. A 500 would send the client's retry into
+						// "ride ended", which carries no end_reason (#1099).
+						httpx.WriteJSON(w, http.StatusOK, response)
+						return
+					}
+					if !errors.Is(finishErr, errRideNotActive) {
 						slog.Error("failed to finish a ride after retaining its points batch", "ride_id", rideID, "error", finishErr)
 					}
 				}

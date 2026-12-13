@@ -727,11 +727,13 @@ func TestPositions_StoreFailureStillFilesAnEndedRide(t *testing.T) {
 		pts[i]["longitude"] = -122.3200 // ~750 m east of the shape
 	}
 	// FailNext is consumed by the first mutating call — recording the points —
-	// so filing the ride afterwards succeeds. The rider is told the batch was
-	// not stored; the ride is over either way.
+	// so the recovery attempt files the ride and stores the batch. The rider
+	// is told what was stored and why the ride ended; either way it is over.
 	env.Store.FailNext = assert.AnError
-	_, code := env.upload(t, tok, ride.RideID, pts)
-	assert.Equal(t, http.StatusInternalServerError, code)
+	resp, code := env.upload(t, tok, ride.RideID, pts)
+	assert.Equal(t, http.StatusOK, code, "the recovery stored the batch, so its own result is the answer")
+	assert.True(t, resp.Ended, "the client sees the ride is over")
+	assert.Equal(t, "off_route", resp.EndReason, "and why it ended")
 	assert.Equal(t, "ended", env.Store.Rides[ride.RideID].Status, "the engine ended it, so it is filed")
 	assert.Equal(t, "off_route", env.Store.Rides[ride.RideID].EndReason)
 	assert.Equal(t, -1, env.Store.Riders[riderID].Score)
