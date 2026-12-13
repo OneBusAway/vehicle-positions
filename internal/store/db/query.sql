@@ -370,11 +370,12 @@ WHERE t.id = $1;
 -- OR, and are bigint like timestamp, so that
 -- idx_location_points_vehicle_driver_timestamp reads only the trip's window
 -- and not every point the vehicle and driver ever stored.
-SELECT t.id, p.latitude, p.longitude, p.bearing, p.speed, p.accuracy,
+SELECT t.id AS trip_record_id, p.id AS location_point_id,
+       p.latitude, p.longitude, p.bearing, p.speed, p.accuracy,
        p.timestamp, p.trip_id, p.received_at
 FROM trips t
 CROSS JOIN LATERAL (
-    SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+    SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
            lp.timestamp, lp.trip_id, lp.received_at
     FROM location_points lp
     WHERE lp.vehicle_id = t.vehicle_id
@@ -389,11 +390,11 @@ CROSS JOIN LATERAL (
         OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
             AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
       )
-    ORDER BY lp.timestamp ASC, lp.received_at ASC
+    ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
     LIMIT 10000
 ) p
 WHERE t.id = ANY(sqlc.arg('trip_ids')::bigint[])
-ORDER BY t.id, p.timestamp, p.received_at;
+ORDER BY t.id, p.timestamp, p.received_at, p.id;
 
 -- name: ListTripLocationPage :many
 -- One bounded page of a single trip's eligible location reports. Keep the

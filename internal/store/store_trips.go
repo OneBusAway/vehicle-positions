@@ -500,6 +500,7 @@ func listTrails(ctx context.Context, q *db.Queries, tripIDs []int64) (map[int64]
 	}
 	for _, row := range rows {
 		p := model.LocationPoint{
+			ID:         row.LocationPointID,
 			Latitude:   row.Latitude,
 			Longitude:  row.Longitude,
 			Timestamp:  row.Timestamp,
@@ -509,7 +510,7 @@ func listTrails(ctx context.Context, q *db.Queries, tripIDs []int64) (map[int64]
 		p.Bearing = nullableFloat(row.Bearing)
 		p.Speed = nullableFloat(row.Speed)
 		p.Accuracy = nullableFloat(row.Accuracy)
-		trails[row.ID] = append(trails[row.ID], p)
+		trails[row.TripRecordID] = append(trails[row.TripRecordID], p)
 	}
 	return trails, nil
 }

@@ -2501,11 +2501,12 @@ func (q *Queries) ListServiceDayTotals(ctx context.Context, arg ListServiceDayTo
 }
 
 const listTrails = `-- name: ListTrails :many
-SELECT t.id, p.latitude, p.longitude, p.bearing, p.speed, p.accuracy,
+SELECT t.id AS trip_record_id, p.id AS location_point_id,
+       p.latitude, p.longitude, p.bearing, p.speed, p.accuracy,
        p.timestamp, p.trip_id, p.received_at
 FROM trips t
 CROSS JOIN LATERAL (
-    SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+    SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
            lp.timestamp, lp.trip_id, lp.received_at
     FROM location_points lp
     WHERE lp.vehicle_id = t.vehicle_id
@@ -2520,23 +2521,24 @@ CROSS JOIN LATERAL (
         OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
             AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
       )
-    ORDER BY lp.timestamp ASC, lp.received_at ASC
+    ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
     LIMIT 10000
 ) p
 WHERE t.id = ANY($1::bigint[])
-ORDER BY t.id, p.timestamp, p.received_at
+ORDER BY t.id, p.timestamp, p.received_at, p.id
 `
 
 type ListTrailsRow struct {
-	ID         int64
-	Latitude   float64
-	Longitude  float64
-	Bearing    pgtype.Float8
-	Speed      pgtype.Float8
-	Accuracy   pgtype.Float8
-	Timestamp  int64
-	TripID     string
-	ReceivedAt pgtype.Timestamptz
+	TripRecordID    int64
+	LocationPointID int64
+	Latitude        float64
+	Longitude       float64
+	Bearing         pgtype.Float8
+	Speed           pgtype.Float8
+	Accuracy        pgtype.Float8
+	Timestamp       int64
+	TripID          string
+	ReceivedAt      pgtype.Timestamptz
 }
 
 // The trails of the trips with these ids, in id order, each in the order
@@ -2578,7 +2580,8 @@ func (q *Queries) ListTrails(ctx context.Context, tripIds []int64) ([]ListTrails
 	for rows.Next() {
 		var i ListTrailsRow
 		if err := rows.Scan(
-			&i.ID,
+			&i.TripRecordID,
+			&i.LocationPointID,
 			&i.Latitude,
 			&i.Longitude,
 			&i.Bearing,
