@@ -1,0 +1,101 @@
+name: Performance
+
+on:
+  workflow_dispatch:
+    inputs:
+      vehicle_count:
+        description: Number of vehicles to simulate
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - '50'
+          - '100'
+          - '200'
+      interval:
+        description: Time between reports for each vehicle
+        required: true
+        type: choice
+        default: 10s
+        options:
+          - 5s
+          - 10s
+          - 15s
+          - 30s
+      duration:
+        description: Driving duration for each scenario (provisioning time is additional)
+        required: true
+        type: choice
+        default: 10m
+        options:
+          - 1m
+          - 5m
+          - 10m
+
+permissions:
+  contents: read
+
+# Do not cancel an active benchmark: stopping it halfway loses the useful baseline.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  load-test:
+    name: Load test (${{ matrix.vehicle_count }} vehicles)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    strategy:
+      fail-fast: false
+      # Run scenarios one at a time to avoid competing for the same class of runner.
+      max-parallel: 1
+      matrix:
+        vehicle_count: ${{ fromJSON(inputs.vehicle_count == 'all' && '[50,100,200]' || format('[{0}]', inputs.vehicle_count)) }}
+
+    env:
+      LOAD_DIR: ${{ runner.temp }}/vehicle-positions-performance
+      OUTPUT_DIR: ${{ runner.temp }}/vehicle-positions-performance/results/${{ matrix.vehicle_count }}
+      VEHICLES: ${{ matrix.vehicle_count }}
+      INTERVAL: ${{ inputs.interval }}
+      DURATION: ${{ inputs.duration }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build server and simulator
+        run: |
+          mkdir -p "$LOAD_DIR/bin" "$OUTPUT_DIR"
+          CGO_ENABLED=0 GOOS=linux go build -o "$LOAD_DIR/bin/vehicle-positions" ./cmd/server
+          CGO_ENABLED=0 GOOS=linux go build -o "$LOAD_DIR/bin/simulator" ./cmd/simulator
+
+      - name: Run benchmark and collect metrics
+        run: bash scripts/performance/run.sh
+
+      - name: Add benchmark report to workflow summary
+        if: always()
+        run: |
+          if [ -f "$OUTPUT_DIR/summary.md" ]; then
+            cat "$OUTPUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The benchmark did not produce a summary. Inspect the uploaded logs for the failure." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.vehicle_count }}-vehicles
+          path: ${{ env.OUTPUT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
