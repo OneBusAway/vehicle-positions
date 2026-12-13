@@ -9,7 +9,7 @@ extension RideReporter {
             configuration: configuration,
             transport: URLSessionRideTransport(),
             locationSource: CoreLocationSource(),
-            credentialStore: KeychainCredentialStore()
+            credentialStore: KeychainCredentialStore(serverURL: configuration.serverURL)
         )
     }
 }

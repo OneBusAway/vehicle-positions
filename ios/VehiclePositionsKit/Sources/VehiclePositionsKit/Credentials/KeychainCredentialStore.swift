@@ -1,4 +1,5 @@
 #if os(iOS)
+import CryptoKit
 import Foundation
 import Security
 
@@ -7,12 +8,21 @@ public enum KeychainError: Error, Equatable {
     case status(OSStatus)
 }
 
-/// The shipping ``CredentialStore``: one generic-password item, readable after
-/// the first unlock and never synced off the device, holding the JSON-encoded
-/// ``RiderCredentials``.
+/// The shipping ``CredentialStore``: a generic-password item per account scope,
+/// readable after the first unlock and never synced off the device, holding the
+/// JSON-encoded ``RiderCredentials``.
 public final class KeychainCredentialStore: CredentialStore {
     private let service: String
     private let account: String
+
+    /// Scopes credentials to `serverURL` so a token and `installationID` registered
+    /// with one server cannot be sent to another.
+    public convenience init(
+        serverURL: URL,
+        service: String = "org.onebusaway.vehiclepositionskit"
+    ) {
+        self.init(service: service, account: Self.account(for: serverURL))
+    }
 
     public init(
         service: String = "org.onebusaway.vehiclepositionskit",
@@ -20,6 +30,29 @@ public final class KeychainCredentialStore: CredentialStore {
     ) {
         self.service = service
         self.account = account
+    }
+
+    /// Derives a fixed-length Keychain account identifier scoped to `serverURL`.
+    static func account(for serverURL: URL) -> String {
+        let canonical = canonicalServerKey(serverURL)
+        let digest = SHA256.hash(data: Data(canonical.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "rider-credentials:\(hex)"
+    }
+
+    private static func canonicalServerKey(_ url: URL) -> String {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else {
+            return url.absoluteString
+        }
+        let defaultPort: Int? = switch scheme {
+        case "http": 80
+        case "https": 443
+        default: nil
+        }
+        let port = url.port ?? defaultPort
+        let path = url.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let authority = port.map { "\(host):\($0)" } ?? host
+        return "\(scheme)://\(authority)/\(path)"
     }
 
     public func load() throws -> RiderCredentials? {
