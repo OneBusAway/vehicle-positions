@@ -342,9 +342,11 @@ WHERE t.id = $1;
 
 -- name: ListTrails :many
 -- The trails of the trips with these ids, in id order, each in the order
--- driven and capped at 10000 points of its own. The trail of one trip is read
--- with this query too. ClaimTripsToLearn repeats the window below to tell
--- whether a trail reaches its trip's end: change both together.
+-- driven and capped at 10000 points of its own. This bounded batch query is
+-- used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
+-- paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
+-- window below to tell whether a trail reaches its trip's end: change both
+-- together.
 -- Trail derivation per spec §4.5: location_points.trip_id is a client string,
 -- not trips.id, so trail points are matched by vehicle + driver + time window.
 -- A live point is in the window when it was recorded after the trip started
@@ -392,6 +394,64 @@ CROSS JOIN LATERAL (
 ) p
 WHERE t.id = ANY(sqlc.arg('trip_ids')::bigint[])
 ORDER BY t.id, p.timestamp, p.received_at;
+
+-- name: ListTripLocationPage :many
+-- One bounded page of a single trip's eligible location reports. Keep the
+-- eligibility predicates in sync with ListTrails: a trip's points are derived
+-- by vehicle, driver and the live/backlog time window, not location_points.trip_id.
+SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = sqlc.arg('trip_id')
+  AND ROW(lp.timestamp, lp.received_at, lp.id) >
+      ROW(sqlc.arg('after_timestamp')::bigint,
+          sqlc.arg('after_received_at')::timestamptz,
+          sqlc.arg('after_id')::bigint)
+ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
+LIMIT sqlc.arg('page_limit');
+
+-- name: ListTripLocationUpdates :many
+-- Recent points for an active trip, ordered by database insertion identity.
+-- The browser sends the last successful refresh time minus a 15-minute overlap,
+-- starts each refresh at after_id=0, and deduplicates by point ID. The overlap
+-- catches delayed uploads with old report timestamps and rows from concurrently
+-- committing history batches whose BIGSERIAL IDs may have been allocated before
+-- a later committed row. Keeping the cutoff client-relative also catches up
+-- after a tab has been hidden for longer than the overlap window.
+SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = sqlc.arg('trip_id')
+  AND lp.received_at >= sqlc.arg('received_after')::timestamptz - interval '15 minutes'
+  AND lp.id > sqlc.arg('after_id')
+ORDER BY lp.id ASC
+LIMIT sqlc.arg('page_limit');
 
 -- name: ListActiveTripsByVehicle :many
 -- idx_trips_one_active_per_vehicle allows one active trip per vehicle; the

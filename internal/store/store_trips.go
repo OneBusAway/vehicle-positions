@@ -74,6 +74,30 @@ type TripLocationLister interface {
 	ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error)
 }
 
+// TripLocationCursor is the stable keyset position of the last point returned
+// by a trip-location page. The fields form the query's deterministic
+// (reported timestamp, received timestamp, database ID) ordering.
+type TripLocationCursor struct {
+	Timestamp  int64
+	ReceivedAt time.Time
+	ID         int64
+}
+
+// TripLocationPage is one bounded section of a trip's complete eligible trail.
+type TripLocationPage struct {
+	Points     []model.LocationPoint
+	NextCursor *TripLocationCursor
+	HasMore    bool
+}
+
+// TripLocationPageLister exposes bounded trip-history retrieval to the admin API.
+type TripLocationPageLister interface {
+	ListTripLocationPage(ctx context.Context, tripID int64, after *TripLocationCursor, limit int) (TripLocationPage, error)
+	ListTripLocationUpdates(ctx context.Context, tripID, afterID int64, receivedAfter time.Time, limit int) (TripLocationPage, error)
+}
+
+const tripLocationPageSize = 1000
+
 // ActiveTripsByVehicleLister returns the current active trip for each
 // vehicle that has one, keyed by vehicle ID.
 type ActiveTripsByVehicleLister interface {
@@ -345,11 +369,114 @@ func (s *Store) GetTripSummary(ctx context.Context, id int64) (*model.TripSummar
 // (not trips.id), so the trail is derived by matching vehicle + driver +
 // the trip's start/end time window rather than a direct trip_id join.
 func (s *Store) ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error) {
-	trails, err := s.ListTrails(ctx, []int64{tripID})
-	if err != nil {
-		return nil, err
+	var points []model.LocationPoint
+	var cursor *TripLocationCursor
+	for {
+		page, err := s.ListTripLocationPage(ctx, tripID, cursor, tripLocationPageSize)
+		if err != nil {
+			return nil, err
+		}
+		points = append(points, page.Points...)
+		if !page.HasMore {
+			return points, nil
+		}
+		if page.NextCursor == nil {
+			return nil, errors.New("list trip locations: page reports more rows without a cursor")
+		}
+		cursor = page.NextCursor
 	}
-	return trails[tripID], nil
+}
+
+// ListTripLocationPage returns at most limit eligible points for a single trip.
+// The query fetches one extra row so callers can detect another page without
+// running a separate COUNT query. A nil cursor starts before the first point.
+func (s *Store) ListTripLocationPage(ctx context.Context, tripID int64, after *TripLocationCursor, limit int) (TripLocationPage, error) {
+	if limit < 1 || limit > tripLocationPageSize {
+		return TripLocationPage{}, fmt.Errorf("trip location page size must be between 1 and %d", tripLocationPageSize)
+	}
+
+	cursor := TripLocationCursor{Timestamp: 0, ReceivedAt: time.Unix(0, 0).UTC(), ID: 0}
+	if after != nil {
+		cursor = *after
+	}
+	receivedAt := pgtype.Timestamptz{Time: cursor.ReceivedAt, Valid: true}
+	rows, err := s.queries.ListTripLocationPage(ctx, db.ListTripLocationPageParams{
+		TripID:          tripID,
+		AfterTimestamp:  cursor.Timestamp,
+		AfterReceivedAt: receivedAt,
+		AfterID:         cursor.ID,
+		PageLimit:       int32(limit + 1),
+	})
+	if err != nil {
+		return TripLocationPage{}, fmt.Errorf("list trip location page: %w", err)
+	}
+
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	points := make([]model.LocationPoint, 0, len(rows))
+	for _, row := range rows {
+		point := model.LocationPoint{
+			ID:         row.ID,
+			Latitude:   row.Latitude,
+			Longitude:  row.Longitude,
+			Timestamp:  row.Timestamp,
+			TripID:     row.TripID,
+			ReceivedAt: row.ReceivedAt.Time,
+		}
+		point.Bearing = nullableFloat(row.Bearing)
+		point.Speed = nullableFloat(row.Speed)
+		point.Accuracy = nullableFloat(row.Accuracy)
+		points = append(points, point)
+	}
+
+	page := TripLocationPage{Points: points, HasMore: hasMore}
+	if hasMore && len(points) > 0 {
+		last := points[len(points)-1]
+		page.NextCursor = &TripLocationCursor{
+			Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID,
+		}
+	}
+	return page, nil
+}
+
+// ListTripLocationUpdates returns a bounded page of reports received since
+// receivedAfter, with a 15-minute overlap. Callers start each poll at afterID
+// zero and deduplicate by point ID. The overlap handles late uploads and
+// transactions whose sequence IDs were allocated before another transaction
+// committed.
+func (s *Store) ListTripLocationUpdates(ctx context.Context, tripID, afterID int64, receivedAfter time.Time, limit int) (TripLocationPage, error) {
+	if limit < 1 || limit > tripLocationPageSize {
+		return TripLocationPage{}, fmt.Errorf("trip location page size must be between 1 and %d", tripLocationPageSize)
+	}
+	rows, err := s.queries.ListTripLocationUpdates(ctx, db.ListTripLocationUpdatesParams{
+		TripID: tripID, AfterID: afterID, ReceivedAfter: pgtype.Timestamptz{Time: receivedAfter, Valid: true}, PageLimit: int32(limit + 1),
+	})
+	if err != nil {
+		return TripLocationPage{}, fmt.Errorf("list trip location updates: %w", err)
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	points := make([]model.LocationPoint, 0, len(rows))
+	for _, row := range rows {
+		point := model.LocationPoint{
+			ID: row.ID, Latitude: row.Latitude, Longitude: row.Longitude,
+			Timestamp: row.Timestamp, TripID: row.TripID, ReceivedAt: row.ReceivedAt.Time,
+		}
+		point.Bearing = nullableFloat(row.Bearing)
+		point.Speed = nullableFloat(row.Speed)
+		point.Accuracy = nullableFloat(row.Accuracy)
+		points = append(points, point)
+	}
+	page := TripLocationPage{Points: points, HasMore: hasMore}
+	if len(points) > 0 {
+		last := points[len(points)-1]
+		page.NextCursor = &TripLocationCursor{Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID}
+	}
+	return page, nil
 }
 
 // ListTrails returns the trail of each trip in tripIDs, keyed by trip id,

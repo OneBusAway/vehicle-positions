@@ -2596,6 +2596,161 @@ func (q *Queries) ListTrails(ctx context.Context, tripIds []int64) ([]ListTrails
 	return items, nil
 }
 
+const listTripLocationPage = `-- name: ListTripLocationPage :many
+SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = $1
+  AND ROW(lp.timestamp, lp.received_at, lp.id) > ROW($2::bigint, $3::timestamptz, $4::bigint)
+ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
+LIMIT $5
+`
+
+type ListTripLocationPageParams struct {
+	TripID          int64
+	AfterTimestamp  int64
+	AfterReceivedAt pgtype.Timestamptz
+	AfterID         int64
+	PageLimit       int32
+}
+
+type ListTripLocationPageRow struct {
+	ID         int64
+	Latitude   float64
+	Longitude  float64
+	Bearing    pgtype.Float8
+	Speed      pgtype.Float8
+	Accuracy   pgtype.Float8
+	Timestamp  int64
+	TripID     string
+	ReceivedAt pgtype.Timestamptz
+}
+
+// ListTripLocationPage returns one keyset-paginated page of a trip's eligible
+// location reports in deterministic chronological order.
+func (q *Queries) ListTripLocationPage(ctx context.Context, arg ListTripLocationPageParams) ([]ListTripLocationPageRow, error) {
+	rows, err := q.db.Query(ctx, listTripLocationPage,
+		arg.TripID,
+		arg.AfterTimestamp,
+		arg.AfterReceivedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripLocationPageRow
+	for rows.Next() {
+		var i ListTripLocationPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Bearing,
+			&i.Speed,
+			&i.Accuracy,
+			&i.Timestamp,
+			&i.TripID,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTripLocationUpdates = `-- name: ListTripLocationUpdates :many
+SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = $1
+  AND lp.received_at >= $2::timestamptz - interval '15 minutes'
+  AND lp.id > $3
+ORDER BY lp.id ASC
+LIMIT $4
+`
+
+type ListTripLocationUpdatesParams struct {
+	TripID        int64
+	ReceivedAfter pgtype.Timestamptz
+	AfterID       int64
+	PageLimit     int32
+}
+
+type ListTripLocationUpdatesRow struct {
+	ID         int64
+	Latitude   float64
+	Longitude  float64
+	Bearing    pgtype.Float8
+	Speed      pgtype.Float8
+	Accuracy   pgtype.Float8
+	Timestamp  int64
+	TripID     string
+	ReceivedAt pgtype.Timestamptz
+}
+
+// ListTripLocationUpdates returns points inserted after the supplied point ID.
+func (q *Queries) ListTripLocationUpdates(ctx context.Context, arg ListTripLocationUpdatesParams) ([]ListTripLocationUpdatesRow, error) {
+	rows, err := q.db.Query(ctx, listTripLocationUpdates, arg.TripID, arg.ReceivedAfter, arg.AfterID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripLocationUpdatesRow
+	for rows.Next() {
+		var i ListTripLocationUpdatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Bearing,
+			&i.Speed,
+			&i.Accuracy,
+			&i.Timestamp,
+			&i.TripID,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTripSpans = `-- name: ListTripSpans :many
 SELECT start_time, end_time
 FROM trips
