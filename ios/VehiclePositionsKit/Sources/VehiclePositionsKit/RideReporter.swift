@@ -218,6 +218,14 @@ public actor RideReporter {
         }
         guard active != nil else { return }
 
+        // Reclaim synchronously before suspending so a concurrent upload failure
+        // (which sees `ending == true` and skips restoring) cannot clear `inFlight`
+        // before `performEnd` runs.
+        if reason.disposition != .silent, let inFlight = active?.inFlight, !inFlight.isEmpty {
+            active?.buffer.restore(inFlight, now: clock.now)
+            active?.inFlight = []
+        }
+
         // Run teardown in its own task so cancelling the calling loop does not abort awaiting teardown,
         // and store the task synchronously before suspending so re-entrant `end` / `start` calls wait on it.
         let task = Task { [weak self] in
@@ -246,14 +254,8 @@ public actor RideReporter {
         // what is still buffered before it goes.
         var batches: [[PositionUpload]] = []
         if reason.disposition != .silent {
-            // The upload cancelled just above may have been carrying a batch
-            // the server never saw. It goes first; if the server did see it,
-            // it ignores points it already has, so a duplicate costs nothing.
-            if let inFlight = active?.inFlight, !inFlight.isEmpty {
-                active?.buffer.restore(inFlight, now: clock.now)
-                active?.inFlight = []
-            }
-            // Drained in place, through `active`: see `consume`.
+            // In-flight batch was already reclaimed synchronously in `end(reason:)`;
+            // drain buffered fixes in place, through `active` (see `consume`).
             while (active?.buffer.count ?? 0) > 0, batches.count < Self.endFlushBatchLimit {
                 batches.append((active?.buffer.take(max: maxBatchSize) ?? []).map(Self.upload))
             }
