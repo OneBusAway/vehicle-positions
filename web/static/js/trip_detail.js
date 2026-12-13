@@ -320,10 +320,88 @@
     }
   }
 
-  async function fetchTrail() {
-    const res = await fetch(cfg.trail_url, { headers: { Accept: "application/json" } });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    return res.json();
+  // Each API response is bounded. Assemble the complete trail by following
+  // its opaque keyset cursor; the server keeps trip attribution rules in one
+  // place and the browser never assumes a fixed maximum report count.
+  async function fetchTrail(onPage) {
+    const points = [];
+    let cursor = null;
+    let trip = null;
+    let pages = 0;
+    for (;;) {
+      const url = new URL(cfg.trail_url, window.location.href);
+      url.searchParams.set("limit", "1000");
+      if (cursor) url.searchParams.set("cursor", cursor);
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      if (!trip) trip = data.trip;
+      points.push(...(data.points || []));
+      pages++;
+      if (onPage) onPage(points, pages);
+
+      const pagination = data.pagination || {};
+      if (!pagination.has_more) return { trip, points };
+      if (!pagination.next_cursor) {
+        throw new Error("trip location response has_more without next_cursor");
+      }
+      cursor = pagination.next_cursor;
+      if (pages > 10000) throw new Error("trip location pagination exceeded safety limit");
+    }
+  }
+
+  // Active trips use an insertion-ID cursor rather than downloading the full
+  // trail every ten seconds. A report uploaded late still has a new database
+  // ID even when its device-reported timestamp belongs in the middle of the
+  // existing replay.
+  let lastUpdateReceivedAt = Math.floor(Date.now() / 1000);
+
+  async function fetchTripUpdates() {
+    const added = [];
+    // Restart from zero each poll. The server applies a 15-minute overlap to
+    // this last-successful-refresh watermark, catching late-committing batches
+    // with older allocated IDs, delayed reports and reports received while the
+    // tab was hidden.
+    const receivedAfter = Math.max(0, lastUpdateReceivedAt);
+    let afterID = 0;
+    let trip = null;
+    let pages = 0;
+    for (;;) {
+      const url = new URL(cfg.trail_url, window.location.href);
+      url.searchParams.set("limit", "1000");
+      url.searchParams.set("after_id", String(afterID));
+      url.searchParams.set("received_after", String(receivedAfter));
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      if (!trip) trip = data.trip;
+      added.push(...(data.points || []));
+      pages++;
+      const pagination = data.pagination || {};
+      const previousAfterID = afterID;
+      const nextAfterID = Number(pagination.next_after_id);
+      if (Number.isSafeInteger(nextAfterID) && nextAfterID >= previousAfterID) afterID = nextAfterID;
+      if (!pagination.has_more) {
+        lastUpdateReceivedAt = Math.floor(Date.now() / 1000);
+        return { trip, points: added };
+      }
+      if (!Number.isSafeInteger(nextAfterID) || nextAfterID <= previousAfterID) {
+        throw new Error("trip location updates did not advance after_id");
+      }
+      afterID = nextAfterID;
+      if (pages > 10000) throw new Error("trip location update pagination exceeded safety limit");
+    }
+  }
+
+  function mergeTripUpdates(incoming) {
+    if (!incoming.length) return points;
+    const byID = new Map(points.map(point => [point.id, point]));
+    incoming.forEach(point => byID.set(point.id, point));
+    return [...byID.values()].sort((a, b) =>
+      a.reported_at - b.reported_at ||
+      Date.parse(a.received_at) - Date.parse(b.received_at) ||
+      a.id - b.id
+    );
   }
 
   // refreshSections replaces the parts of the page the server works out from
@@ -378,13 +456,12 @@
     if (refreshing) return;
     refreshing = true;
     try {
-      const data = await fetchTrail();
+      const data = await fetchTripUpdates();
       const fresh = data.points || [];
-      const last = points[points.length - 1];
-      const newest = fresh[fresh.length - 1];
-      const changed = fresh.length !== points.length || (newest && last && newest.reported_at !== last.reported_at);
+      const merged = mergeTripUpdates(fresh);
+      const changed = merged.length !== points.length;
       const ended = data.trip && data.trip.status !== "active";
-      if (changed) setPoints(fresh);
+      if (changed) setPoints(merged);
       if (changed || ended) sectionsStale = true;
       if (sectionsStale) sectionsStale = !(await refreshSections());
       // The page keeps polling until it shows the trip as ended.
@@ -410,14 +487,24 @@
 
   async function load() {
     try {
-      const data = await fetchTrail();
+      const data = await fetchTrail((partial, pageNumber) => {
+        // Put the first bounded page on screen immediately; later pages are
+        // appended in memory and the complete trail is rendered at the end.
+        if (pageNumber === 1) {
+          setPoints(partial.slice());
+          if (!fitted) fitView();
+        }
+      });
       setPoints(data.points || []);
-      if (!fitted) fitView();
+      // The first page makes the replay usable quickly; fit again after all
+      // pages arrive so the initial view includes the complete trip.
+      if (data.points && data.points.length) fitView();
+      else if (!fitted) fitView();
     } catch (e) {
       console.error("trail load failed", e);
     }
-    // An active trip's page fetches the trail again every 10 seconds while
-    // it is in view, as the live map does.
+    // An active trip checks for newly inserted reports every 10 seconds while
+    // it is in view. Only new rows are transferred after the initial history.
     if (cfg.active) {
       timer = setInterval(() => {
         if (!document.hidden) refresh();
