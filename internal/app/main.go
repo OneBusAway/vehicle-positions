@@ -170,7 +170,8 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	})
 	mux.HandleFunc("GET /ready", api.HandleReadiness(store))
 	if metricsToken != "" {
-		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health)))
+		poolStats, _ := store.(api.DatabasePoolStatsProvider)
+		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health, poolStats)))
 	}
 
 	// The driver app's own routes. A viewer may read the admin but not drive,

@@ -29,6 +29,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // metricsMux is the real mux with /metrics on and what it reads: the counts,
@@ -42,7 +43,24 @@ func metricsMux(t *testing.T, health *feedhealth.FeedHealth, catalog *api.GTFSCa
 // /metrics off.
 func metricsMuxWithToken(t *testing.T, token string, health *feedhealth.FeedHealth, catalog *api.GTFSCatalog, alerts *alerting.AlertWatcher) *http.ServeMux {
 	t.Helper()
-	return newMux(&admintest.NoopStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health, nil)
+	return newMux(&metricsTestStore{}, nil, nil, authtest.TestSecret, authtest.TestTTLs, time.Time{}, nil, nil, false, false, token, nil, catalog, nil, alerts, nil, health, nil)
+}
+
+type metricsTestStore struct{ admintest.NoopStore }
+
+func (*metricsTestStore) PoolStats() store.PoolStats {
+	return store.PoolStats{
+		AcquiredConns:           2,
+		IdleConns:               1,
+		TotalConns:              3,
+		MaxConns:                4,
+		AcquireCount:            10,
+		CanceledAcquireCount:    2,
+		EmptyAcquireCount:       3,
+		NewConnsCount:           6,
+		MaxLifetimeDestroyCount: 7,
+		MaxIdleDestroyCount:     8,
+	}
 }
 
 // quietAlerts is an alert watcher with no trips, for tests that only need
@@ -306,17 +324,24 @@ func TestMetrics_Output(t *testing.T) {
 	m := scrape(t, metricsMux(t, health, catalog, alerts))
 
 	wantTypes := map[string]string{
-		"vehicle_positions_reports_total":                 "counter",
-		"vehicle_positions_reports_last_hour":             "gauge",
-		"vehicle_positions_feed_fetches_total":            "counter",
-		"vehicle_positions_feed_fetches_last_hour":        "gauge",
-		"vehicle_positions_vehicles_reporting":            "gauge",
-		"vehicle_positions_gtfs_loaded_timestamp_seconds": "gauge",
-		"vehicle_positions_gtfs_routes":                   "gauge",
-		"vehicle_positions_gtfs_trips":                    "gauge",
-		"vehicle_positions_alerts":                        "gauge",
-		"vehicle_positions_alerts_listed":                 "gauge",
-		"vehicle_positions_build_info":                    "gauge",
+		"vehicle_positions_reports_total":                       "counter",
+		"vehicle_positions_reports_last_hour":                   "gauge",
+		"vehicle_positions_feed_fetches_total":                  "counter",
+		"vehicle_positions_feed_fetches_last_hour":              "gauge",
+		"vehicle_positions_vehicles_reporting":                  "gauge",
+		"vehicle_positions_db_pool_connections":                 "gauge",
+		"vehicle_positions_db_pool_max_connections":             "gauge",
+		"vehicle_positions_db_pool_acquires_total":              "counter",
+		"vehicle_positions_db_pool_canceled_acquires_total":     "counter",
+		"vehicle_positions_db_pool_empty_acquires_total":        "counter",
+		"vehicle_positions_db_pool_connections_created_total":   "counter",
+		"vehicle_positions_db_pool_connections_destroyed_total": "counter",
+		"vehicle_positions_gtfs_loaded_timestamp_seconds":       "gauge",
+		"vehicle_positions_gtfs_routes":                         "gauge",
+		"vehicle_positions_gtfs_trips":                          "gauge",
+		"vehicle_positions_alerts":                              "gauge",
+		"vehicle_positions_alerts_listed":                       "gauge",
+		"vehicle_positions_build_info":                          "gauge",
 	}
 	assert.Equal(t, wantTypes, m.types)
 
@@ -342,16 +367,27 @@ func TestMetrics_Output(t *testing.T) {
 		`vehicle_positions_feed_fetches_last_hour{outcome="invalid"}`:      "0",
 		`vehicle_positions_feed_fetches_last_hour{outcome="server_error"}`: "0",
 		// The last full minute, as the Health page's tile counts it: bus-3.
-		`vehicle_positions_vehicles_reporting`:            "1",
-		`vehicle_positions_gtfs_loaded_timestamp_seconds`: strconv.FormatInt(loadedAt.Unix(), 10),
-		`vehicle_positions_gtfs_routes`:                   strconv.Itoa(ix.Stats().Routes),
-		`vehicle_positions_gtfs_trips`:                    strconv.Itoa(ix.Stats().Trips),
-		`vehicle_positions_alerts{kind="bunched"}`:        "0",
-		`vehicle_positions_alerts{kind="not_moving"}`:     "1",
-		`vehicle_positions_alerts{kind="not_started"}`:    "0",
-		`vehicle_positions_alerts{kind="off_route"}`:      "0",
-		`vehicle_positions_alerts{kind="quiet"}`:          "2",
-		`vehicle_positions_alerts_listed`:                 "1",
+		`vehicle_positions_vehicles_reporting`:                                         "1",
+		`vehicle_positions_db_pool_connections{state="acquired"}`:                      "2",
+		`vehicle_positions_db_pool_connections{state="idle"}`:                          "1",
+		`vehicle_positions_db_pool_connections{state="total"}`:                         "3",
+		`vehicle_positions_db_pool_connections{state="constructing"}`:                  "0",
+		`vehicle_positions_db_pool_max_connections`:                                    "4",
+		`vehicle_positions_db_pool_acquires_total`:                                     "10",
+		`vehicle_positions_db_pool_canceled_acquires_total`:                            "2",
+		`vehicle_positions_db_pool_empty_acquires_total`:                               "3",
+		`vehicle_positions_db_pool_connections_created_total`:                          "6",
+		`vehicle_positions_db_pool_connections_destroyed_total{reason="max_lifetime"}`: "7",
+		`vehicle_positions_db_pool_connections_destroyed_total{reason="idle"}`:         "8",
+		`vehicle_positions_gtfs_loaded_timestamp_seconds`:                              strconv.FormatInt(loadedAt.Unix(), 10),
+		`vehicle_positions_gtfs_routes`:                                                strconv.Itoa(ix.Stats().Routes),
+		`vehicle_positions_gtfs_trips`:                                                 strconv.Itoa(ix.Stats().Trips),
+		`vehicle_positions_alerts{kind="bunched"}`:                                     "0",
+		`vehicle_positions_alerts{kind="not_moving"}`:                                  "1",
+		`vehicle_positions_alerts{kind="not_started"}`:                                 "0",
+		`vehicle_positions_alerts{kind="off_route"}`:                                   "0",
+		`vehicle_positions_alerts{kind="quiet"}`:                                       "2",
+		`vehicle_positions_alerts_listed`:                                              "1",
 	}
 	require.Positive(t, ix.Stats().Routes)
 	require.Positive(t, ix.Stats().Trips)
@@ -372,6 +408,7 @@ func TestMetrics_Output(t *testing.T) {
 	assert.Len(t, m.samples, len(wantSamples)+1, "no series beyond the ones listed")
 
 	assert.Contains(t, m.body, "# HELP vehicle_positions_reports_total Position reports from driver phones since the server started, by outcome.\n# TYPE vehicle_positions_reports_total counter\n")
+	assert.Contains(t, m.body, "# HELP vehicle_positions_db_pool_connections Current PostgreSQL connection counts by state. Total includes acquired, idle and constructing connections.\n# TYPE vehicle_positions_db_pool_connections gauge\n")
 }
 
 // TestMetrics_NoSchedule leaves the schedule's series out, rather than

@@ -21,6 +21,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // metricsTokenMinLength is the shortest METRICS_TOKEN accepted, the same floor
@@ -140,6 +141,12 @@ func requireMetricsTokenWith(token string, trustProxy bool, refusals *metricsRef
 	}
 }
 
+// DatabasePoolStatsProvider supplies a snapshot of PostgreSQL connection-pool
+// statistics without exposing the pool itself to the API package.
+type DatabasePoolStatsProvider interface {
+	PoolStats() store.PoolStats
+}
+
 // HandleMetrics serves the counts the Health page shows, the schedule the
 // Overview names and the open alerts, in the Prometheus text format. It is
 // written by hand: the format is a few lines of text, and the counts already
@@ -150,7 +157,7 @@ func requireMetricsTokenWith(token string, trustProxy bool, refusals *metricsRef
 // commit. The GTFS source URL is left out, since an agency's feed URL can
 // carry its API key. Working out the alerts reads the active and recent trips,
 // the same two queries the Alerts page makes each time it reloads.
-func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth) http.HandlerFunc {
+func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth, poolStats DatabasePoolStatsProvider) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var out bytes.Buffer
 		snap := health.Snapshot()
@@ -184,6 +191,38 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 		writeMetric(&out, "vehicle_positions_vehicles_reporting", "gauge",
 			"Vehicles with a live report accepted in the last full minute, the Health page's Vehicles reporting tile.",
 			metricSample{value: uint64(feedhealth.NewHealthSummary(snap).Vehicles)})
+
+		if poolStats != nil {
+			stats := poolStats.PoolStats()
+
+			writeMetric(&out, "vehicle_positions_db_pool_connections", "gauge",
+				"Current PostgreSQL connection counts by state. Total includes acquired, idle and constructing connections.",
+				metricSample{labels: metricLabel("state", "acquired"), value: uint64(stats.AcquiredConns)},
+				metricSample{labels: metricLabel("state", "idle"), value: uint64(stats.IdleConns)},
+				metricSample{labels: metricLabel("state", "total"), value: uint64(stats.TotalConns)},
+				metricSample{labels: metricLabel("state", "constructing"), value: uint64(stats.ConstructingConns)})
+			writeMetric(&out, "vehicle_positions_db_pool_max_connections", "gauge",
+				"Maximum configured PostgreSQL connection-pool capacity.",
+				metricSample{value: uint64(stats.MaxConns)})
+
+			writeMetric(&out, "vehicle_positions_db_pool_acquires_total", "counter",
+				"Successful PostgreSQL connection acquisitions since the server started.",
+				metricSample{value: uint64(stats.AcquireCount)})
+			writeMetric(&out, "vehicle_positions_db_pool_canceled_acquires_total", "counter",
+				"PostgreSQL connection acquisition attempts canceled by their context since the server started.",
+				metricSample{value: uint64(stats.CanceledAcquireCount)})
+			writeMetric(&out, "vehicle_positions_db_pool_empty_acquires_total", "counter",
+				"Successful connection acquisitions that waited because the pool was empty, since the server started.",
+				metricSample{value: uint64(stats.EmptyAcquireCount)})
+
+			writeMetric(&out, "vehicle_positions_db_pool_connections_created_total", "counter",
+				"PostgreSQL connection construction attempts initiated by the pool, including failed attempts, since the server started.",
+				metricSample{value: uint64(stats.NewConnsCount)})
+			writeMetric(&out, "vehicle_positions_db_pool_connections_destroyed_total", "counter",
+				"PostgreSQL connections destroyed by the pool since the server started, by reason.",
+				metricSample{labels: metricLabel("reason", "max_lifetime"), value: uint64(stats.MaxLifetimeDestroyCount)},
+				metricSample{labels: metricLabel("reason", "idle"), value: uint64(stats.MaxIdleDestroyCount)})
+		}
 
 		if ix := scheduleOf(catalog); ix != nil {
 			stats := ix.Stats()
