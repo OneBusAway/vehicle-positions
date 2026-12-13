@@ -7,11 +7,12 @@ on:
 
 permissions:
   actions: read
+  pull-requests: read
   issues: write
 
 jobs:
   publish:
-    if: github.event.workflow_run.event == 'pull_request'
+    if: ${{ github.event.workflow_run.event == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -29,10 +30,41 @@ jobs:
               run_id: runId,
             });
 
-            const pr = run.pull_requests?.[0];
+            if (run.event !== "workflow_dispatch") {
+              core.notice("Performance was not manually dispatched. Skipping.");
+              return;
+            }
+
+            const headRepo = run.head_repository;
+            const headSha = run.head_sha;
+            const headBranch = run.head_branch;
+
+            if (!headRepo?.owner?.login || !headSha || !headBranch) {
+              core.notice("Missing source repository, branch, or commit SHA.");
+              return;
+            }
+
+            const pulls = await github.paginate(
+              github.rest.pulls.list,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                state: "open",
+                head: `${headRepo.owner.login}:${headBranch}`,
+                per_page: 100,
+              }
+            );
+
+            const pr = pulls.find(
+              item =>
+                item.head.sha === headSha &&
+                item.head.repo?.full_name === headRepo.full_name
+            );
 
             if (!pr) {
-              core.notice("No associated pull request. Skipping PR report.");
+              core.notice(
+                `No open PR found for ${headRepo.full_name}:${headBranch} at ${headSha}.`
+              );
               return;
             }
 

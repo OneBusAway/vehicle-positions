@@ -1,9 +1,6 @@
 name: Performance
 
-on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    
+on:    
   workflow_dispatch:
     inputs:
       vehicle_count:
