@@ -8,6 +8,9 @@ on:
     branches: [main]
     paths: ['ios/**', '.github/workflows/ios.yml']
 
+permissions:
+  contents: read
+
 # If a run is slow, check the step times first; it is almost never the tests. What shapes this job, learned here and
 # in onebusaway-ios (#1531, #2267):
 #
@@ -40,6 +43,8 @@ jobs:
         shell: bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # The simulator's first boot can starve the runner's agent until GitHub loses contact with it ("The hosted runner
       # lost communication with the server"), so the agent and mDNSResponder, which every network call waits on, go
       # ahead of the simulator's services. Spotlight would only index build output.
