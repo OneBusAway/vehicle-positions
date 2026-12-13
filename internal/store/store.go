@@ -234,16 +234,6 @@ func (s *Store) SaveLocation(ctx context.Context, loc *model.LocationReport) err
 	return nil
 }
 
-// insertLocationPointSQL is one queued row of the batch SaveLocationHistory
-// sends: the statement sqlc generates for InsertLocationPoint
-// (store/db/query.sql), spelled out here because that generated const is
-// package-private in db. Keeping the statement identical keeps ON CONFLICT
-// (vehicle_id, driver_id, timestamp) DO NOTHING deduplicating retried uploads
-// exactly as before (#1078).
-const insertLocationPointSQL = `INSERT INTO location_points (vehicle_id, trip_id, route_id, start_date, latitude, longitude, bearing, speed, accuracy, timestamp, driver_id, occupancy_status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-ON CONFLICT (vehicle_id, driver_id, timestamp) DO NOTHING`
-
 // SaveLocationHistory stores a batch of fixes a phone recorded offline, in one
 // transaction, once it has checked the driver is assigned to the vehicle, or
 // else leaving out those taken outside the trips the driver ran on it, and
@@ -271,17 +261,19 @@ func (s *Store) SaveLocationHistory(ctx context.Context, userID int64, vehicleID
 		return 0, fmt.Errorf("check assignment: %w", err)
 	}
 	// One round trip for the whole batch (#1078): every insert is queued on
-	// a pgx.Batch and sent together, instead of one network round trip per
-	// fix while the transaction holds a pool connection. The results are
-	// drained one Exec at a time so saved still counts only the rows ON
-	// CONFLICT DO NOTHING actually inserted — the generated :batchexec drain
-	// discards each statement's CommandTag and cannot do that — and the batch
-	// is fully drained and closed before Commit.
+	// a pgx.Batch as db.InsertLocationPointSQL — the statement sqlc
+	// generates from internal/store/db/query.sql (#1086) — and sent
+	// together, instead of one network round trip per fix while the
+	// transaction holds a pool connection. The results are drained one Exec
+	// at a time so saved still counts only the rows ON CONFLICT DO NOTHING
+	// actually inserted — the generated :batchexec drain discards each
+	// statement's CommandTag and cannot do that — and the batch is fully
+	// drained and closed before Commit.
 	saved := 0
 	if len(points) > 0 {
 		batch := &pgx.Batch{}
 		for _, loc := range points {
-			batch.Queue(insertLocationPointSQL,
+			batch.Queue(db.InsertLocationPointSQL,
 				vehicleID, loc.TripID, loc.RouteID, loc.StartDate, loc.Latitude, loc.Longitude,
 				optionalFloat(loc.Bearing), optionalFloat(loc.Speed), optionalFloat(loc.Accuracy),
 				loc.Timestamp, loc.DriverID, optionalText(loc.OccupancyStatus),

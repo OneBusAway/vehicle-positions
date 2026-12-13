@@ -297,3 +297,41 @@ func TestStore_SaveLocationHistory_DuplicateInBatch(t *testing.T) {
 		`SELECT count(*) FROM location_points WHERE vehicle_id = $1`, "bus-dup").Scan(&rows))
 	assert.Equal(t, 1, rows, "one row for the repeated fix")
 }
+
+// TestStore_SaveLocationHistory_SameKeyAsRealtime pins the dedup contract
+// across the two write paths (#1086): the realtime report and the history
+// batch run the same statement — the batch through db.InsertLocationPointSQL,
+// exported from sqlc's generated const — so a fix stored by one path and
+// sent again through the other stays one row, in both orders.
+func TestStore_SaveLocationHistory_SameKeyAsRealtime(t *testing.T) {
+	store := storetest.New(t)
+	storetest.ClearTripTestData(t, store)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, store) })
+	ctx := context.Background()
+
+	userID := storetest.SetupTripUser(t, store, "Sync Driver", "sync@test.com", "bus-sync", "Bus Sync")
+	driverID := strconv.FormatInt(userID, 10)
+	now := time.Now()
+	fix := func(at time.Time) *model.LocationReport {
+		return &model.LocationReport{VehicleID: "bus-sync", DriverID: driverID, Latitude: 1, Longitude: 2, Timestamp: at.Unix()}
+	}
+
+	// A live report stores the fix; the phone's backlog then carries the same
+	// key up through the batch path and must add nothing.
+	require.NoError(t, store.SaveLocation(ctx, fix(now)))
+	saved, err := store.SaveLocationHistory(ctx, userID, "bus-sync", []*model.LocationReport{fix(now)})
+	require.NoError(t, err)
+	assert.Equal(t, 0, saved, "the batch defers to the row the realtime path stored")
+
+	// The other direction: the batch stores a fix the live path then reports.
+	later := now.Add(time.Minute)
+	saved, err = store.SaveLocationHistory(ctx, userID, "bus-sync", []*model.LocationReport{fix(later)})
+	require.NoError(t, err)
+	assert.Equal(t, 1, saved)
+	require.NoError(t, store.SaveLocation(ctx, fix(later)))
+
+	var rows int
+	require.NoError(t, store.Pool().QueryRow(ctx,
+		`SELECT count(*) FROM location_points WHERE vehicle_id = $1`, "bus-sync").Scan(&rows))
+	assert.Equal(t, 2, rows, "one row per fix, whichever path stored it first")
+}
