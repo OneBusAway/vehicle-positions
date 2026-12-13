@@ -214,3 +214,36 @@ func TestPositions_RetainedBatchIsPersistedUntilFlushed(t *testing.T) {
 	assert.Len(t, env.Store.Points[ride.RideID], 5)
 	assert.Empty(t, env.Store.Pending, "the flush clears the durable copy too")
 }
+
+func TestPositions_FailedPendingDeleteKeepsBatchBlocking(t *testing.T) {
+	env := newRiderTestEnv(t)
+	_, token := env.Register(t)
+	ride := env.startRide(t, token, map[string]any{"trip_id": "T1"})
+	batch := env.WalkPoints(0, 5)
+
+	// The point write fails: the batch is retained.
+	env.Store.FailNext = assert.AnError
+	_, code := env.upload(t, token, ride.RideID, batch)
+	require.Equal(t, http.StatusInternalServerError, code)
+	require.Contains(t, env.Store.Pending, ride.RideID)
+
+	// The flush stores the points, but deleting the durable copy keeps failing.
+	env.Store.ClearPendingErr = assert.AnError
+	_, code = env.upload(t, token, ride.RideID, batch)
+	require.Equal(t, http.StatusInternalServerError, code, "an undeletable durable copy fails the flush")
+	assert.Len(t, env.Store.Points[ride.RideID], 5, "the points themselves are stored")
+	assert.Contains(t, env.Store.Pending, ride.RideID, "the batch stays pending while its row exists")
+
+	// A newer batch must not advance the ride past the incomplete cleanup.
+	newer := env.WalkPoints(50, 5)
+	_, code = env.upload(t, token, ride.RideID, newer)
+	require.Equal(t, http.StatusInternalServerError, code)
+	assert.Len(t, env.Store.Points[ride.RideID], 5, "the newer batch is blocked behind the pending one")
+
+	// Once the delete succeeds, the same-batch retry answers normally.
+	env.Store.ClearPendingErr = nil
+	resp, code := env.upload(t, token, ride.RideID, batch)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, 5, resp.Accepted)
+	assert.NotContains(t, env.Store.Pending, ride.RideID)
+}

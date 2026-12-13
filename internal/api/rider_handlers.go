@@ -49,6 +49,10 @@ const (
 	// rider id. One start per rider at a time is what matters; the count only
 	// bounds how often two riders share one.
 	riderLockStripes = 64
+	// pendingBatchPersistTimeout bounds the detached durable write of a
+	// retained position batch: it runs while holding the ride's position
+	// lock, so it must not hang forever.
+	pendingBatchPersistTimeout = 5 * time.Second
 )
 
 // errRideNotActive is returned by finishRide when the ride is no longer one
@@ -320,7 +324,9 @@ func (s *RiderService) retainPendingPositionBatch(ctx context.Context, rideID st
 
 	records, _ := json.Marshal(batch.records)
 	progress, _ := json.Marshal(batch.progress)
-	if err := s.store.SavePendingRideBatch(context.WithoutCancel(ctx), store.PendingRideBatch{
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pendingBatchPersistTimeout)
+	defer cancel()
+	if err := s.store.SavePendingRideBatch(persistCtx, store.PendingRideBatch{
 		RideID:   rideID,
 		RiderID:  batch.riderID,
 		Records:  records,
@@ -330,15 +336,22 @@ func (s *RiderService) retainPendingPositionBatch(ctx context.Context, rideID st
 	}
 }
 
-// dropPendingPositionBatch clears the batch from memory and, best effort,
-// from the store. A failed delete costs only a duplicate insert attempt at the
-// next startup: ride points are unique per ride and timestamp, so recovering
-// a batch that was already flushed stores nothing new.
-func (s *RiderService) dropPendingPositionBatch(ctx context.Context, rideID string) {
-	s.clearPendingPositionBatch(rideID)
-	if err := s.store.ClearPendingRideBatch(context.WithoutCancel(ctx), rideID); err != nil {
+// dropPendingPositionBatch deletes the batch's durable copy first and only
+// then forgets it in memory, returning the store's error. While the row
+// exists the batch stays pending, so no newer batch can advance the ride's
+// progress past this incomplete cleanup: a stale row replayed after a
+// restart must never replace newer progress with its own. The delete runs
+// detached from the request, under the ride's position lock, so it carries
+// the same deadline as the save (#1121 review).
+func (s *RiderService) dropPendingPositionBatch(ctx context.Context, rideID string) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pendingBatchPersistTimeout)
+	defer cancel()
+	if err := s.store.ClearPendingRideBatch(persistCtx, rideID); err != nil {
 		slog.Error("failed to delete persisted position batch", "ride_id", rideID, "error", err)
+		return err
 	}
+	s.clearPendingPositionBatch(rideID)
+	return nil
 }
 
 // flushPendingPositionBatch commits the last accepted batch before another
@@ -353,13 +366,18 @@ func (s *RiderService) flushPendingPositionBatch(ctx context.Context, rideID str
 	err := s.store.RecordRidePoints(ctx, rideID, b.riderID, b.records, b.progress)
 	if err != nil {
 		if errors.Is(err, store.ErrRideNotFound) {
-			s.dropPendingPositionBatch(ctx, rideID)
+			// The ride is gone: keep no copy in memory (the next startup
+			// drops the row), whatever the delete does.
+			_ = s.dropPendingPositionBatch(ctx, rideID)
+			s.clearPendingPositionBatch(rideID)
 		}
 		return err
 	}
 
-	s.dropPendingPositionBatch(ctx, rideID)
-	return nil
+	// The points are stored, but until the durable copy is gone the batch
+	// stays pending: failing here keeps newer batches out until a later
+	// flush retries the delete (the points themselves dedup).
+	return s.dropPendingPositionBatch(ctx, rideID)
 }
 
 // positionBatchFingerprint identifies a retried request independently of JSON
