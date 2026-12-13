@@ -37,23 +37,13 @@ class AuthRepository @Inject constructor(
         } else {
             dropTripFromAnotherServer(serverUrl)
             dropOccupancyForAnotherDriver(jwtSubject(resp.accessToken))
+            offlineQueue.claimFor(offlineQueueAccount(serverUrl, email))
             sessionStore.saveLogin(serverUrl, email, resp.issuedAt(clock()))
-            val claimed = try {
-                offlineQueue.claimFor(offlineQueueAccount(serverUrl, email))
-                true
-            } catch (e: IOException) {
-                // A sign-in the server accepted is kept even if the queue's owner file cannot be updated right now:
-                // HistoryUploader still checks offlineQueue.owner() before sending anything, so old fixes stay gated.
-                AppLog.w(TAG, "Could not claim queued fixes at sign-in; leaving uploads disabled until claimed", e)
-                false
-            }
-            if (claimed) {
-                // The fixes left in the queue now are this driver's. A backlog job that ran while nobody was signed in to
-                // them gave up and won't run again until another fix is queued, which may be the next trip's. One that the
-                // server refused while the session was over may be hours into its wait, and none can be getting through:
-                // until now no session was good.
-                backlogScheduler.scheduleIfQueued(offlineQueue, afresh = true)
-            }
+            // The fixes left in the queue now are this driver's. A backlog job that ran while nobody was signed in to
+            // them gave up and won't run again until another fix is queued, which may be the next trip's. One that the
+            // server refused while the session was over may be hours into its wait, and none can be getting through:
+            // until now no session was good.
+            backlogScheduler.scheduleIfQueued(offlineQueue, afresh = true)
             Result.success(Unit)
         }
     } catch (e: CancellationException) {

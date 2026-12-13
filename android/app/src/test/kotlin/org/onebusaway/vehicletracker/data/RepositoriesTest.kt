@@ -134,20 +134,26 @@ class RepositoriesTest {
         server.shutdown()
     }
 
-    @Test fun `a queue that can't be claimed at sign-in doesn't fail the sign-in or schedule uploads`() = runTest {
+    @Test fun `a queue that can't be claimed at sign-in fails the sign-in and keeps the old owner intact`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}"""))
-        val queue = object : OfflineFixQueue by FakeOfflineFixQueue() {
+        server.enqueue(MockResponse().setBody("""{"access_token":"jwt-b","refresh_token":"r-b","expires_in":900}"""))
+        val url = server.url("/").toString()
+        val inner = FakeOfflineFixQueue().apply {
+            claimFor(offlineQueueAccount(url, "a@example.com"))
+            add(queuedFix("bus-1", timestamp = 100L))
+        }
+        val queue = object : OfflineFixQueue by inner {
             override suspend fun claimFor(account: String) = throw IOException("No space left on device")
         }
         val sessions = FakeSessionStore()
         val scheduler = FakeBacklogUploadScheduler()
         val repo = AuthRepository(sessions, FakeTripStateStore(), ApiFactory { null }, noLogout, queue, scheduler, clock = { 0L })
 
-        val result = repo.login(server.url("/").toString(), "a@example.com", "pw")
+        val result = repo.login(url, "b@example.com", "pw")
 
-        assertTrue(result.isSuccess)
-        assertEquals("jwt", sessions.session.first().token)
+        assertTrue(result.isFailure)
+        assertNull("failed sign-in must not leave B signed in over A's un-claimed queue", sessions.session.first().token)
+        assertEquals(offlineQueueAccount(url, "a@example.com"), inner.owner())
         assertEquals(0, scheduler.scheduled + scheduler.scheduledAfresh)
         server.shutdown()
     }

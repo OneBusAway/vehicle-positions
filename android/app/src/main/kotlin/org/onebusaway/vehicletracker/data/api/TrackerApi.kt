@@ -57,4 +57,10 @@ data class BoundApi(val serverUrl: String, val api: TrackerApi)
 /** A lazy accessor for [BoundApi] tied to the server URL of the active session. */
 fun interface BoundApiProvider {
     fun get(): BoundApi?
+
+    /**
+     * Returns a [BoundApi] whose token lookups and refreshes reject sessions outside
+     * [expectedAccount] (see `offlineQueueAccount`).
+     */
+    fun forAccount(expectedAccount: String): BoundApi? = get()
 }

@@ -231,4 +231,16 @@ class FileOfflineFixQueueTest {
         assertEquals(driverA, reopened.owner())
         assertEquals(listOf(1L), reopened.oldest(10).map { it.timestamp })
     }
+
+    @Test fun `claimIfUnowned leaves an unreadable owner file untouched without throwing`() = runTest {
+        val file = tmp.newFile("offline.jsonl")
+        val unreadableOwner = File("${file.path}.owner").apply {
+            mkdirs()
+            File(this, "keep").writeText("x")
+        }
+
+        FileOfflineFixQueue(file).claimIfUnowned(driverB)
+
+        assertTrue("unreadable owner target must remain untouched", unreadableOwner.isDirectory)
+    }
 }

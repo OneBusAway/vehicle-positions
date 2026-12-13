@@ -175,8 +175,8 @@ class FileOfflineFixQueue(
     // Leaves the fixes unread: only the owner file matters, and this runs before the first screen shows.
     override suspend fun claimIfUnowned(account: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (readOwner() != null) return@withLock
             try {
+                if (readOwner() != null) return@withLock
                 writeOwner(account)
                 // Once the fixes have been read; before then, reading them reads the owner too.
                 queue?.let { q ->
@@ -185,7 +185,7 @@ class FileOfflineFixQueue(
                 }
             } catch (e: IOException) {
                 // The next sign-in then drops the fixes, as it would have without this claim.
-                AppLog.w(TAG, "Could not record who owns the queued fixes", e)
+                AppLog.w(TAG, "Could not record or read who owns the queued fixes", e)
             }
         }
     }

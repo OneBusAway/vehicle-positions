@@ -54,7 +54,7 @@ enum class HistoryUpload {
  */
 @Singleton
 class HistoryUploader private constructor(
-    private val boundApiProvider: (expectedServerUrl: String) -> BoundApi?,
+    private val boundApiProvider: (expectedServerUrl: String, expectedAccount: String) -> BoundApi?,
     private val sessionStore: SessionStore,
     private val offlineQueue: OfflineFixQueue,
 ) {
@@ -63,13 +63,13 @@ class HistoryUploader private constructor(
         boundApiProvider: BoundApiProvider,
         sessionStore: SessionStore,
         offlineQueue: OfflineFixQueue,
-    ) : this({ _ -> boundApiProvider.get() }, sessionStore, offlineQueue)
+    ) : this({ _, expectedAccount -> boundApiProvider.forAccount(expectedAccount) }, sessionStore, offlineQueue)
 
     constructor(
         apiProvider: TrackerApiProvider,
         sessionStore: SessionStore,
         offlineQueue: OfflineFixQueue,
-    ) : this({ expectedServerUrl -> BoundApi(expectedServerUrl, apiProvider.get()) }, sessionStore, offlineQueue)
+    ) : this({ expectedServerUrl, _ -> BoundApi(expectedServerUrl, apiProvider.get()) }, sessionStore, offlineQueue)
     private val lock = Mutex()
 
     /** How many [BacklogDrain]s are working through the queue: see [jobRunning]. */
@@ -114,12 +114,12 @@ class HistoryUploader private constructor(
      * @throws IOException when the queue's file can't be read or updated.
      */
     private suspend fun uploadOneBatch(nowEpochSec: Long): HistoryUpload {
-        // The fixes go with whatever token and server the app has now. Sign in saves a new driver's
-        // session before it drops the fixes queued under the last one, so the two must match here.
+        // The fixes go with whatever session and server the app has now. Sign in claims the queue for the
+        // incoming driver before saving their session, so checking both here ensures both agree.
         val session = sessionStore.session.first()
         val serverUrl = session.serverUrl ?: return HistoryUpload.NOT_SIGNED_IN
         val email = session.email ?: return HistoryUpload.NOT_SIGNED_IN
-        val token = session.token ?: return HistoryUpload.NOT_SIGNED_IN
+        if (session.token == null) return HistoryUpload.NOT_SIGNED_IN
         val account = offlineQueueAccount(serverUrl, email)
         if (offlineQueue.owner() != account) {
             return HistoryUpload.NOT_SIGNED_IN
@@ -135,10 +135,10 @@ class HistoryUploader private constructor(
         val points = queued.take(HISTORY_BATCH).takeWhile { it.vehicleId == vehicleId }
         // Re-check before talking to the server so an interleaved sign-in or sign-out while reading
         // the queue never uploads these fixes under another driver or to another server.
-        if (!hasSession(token, account)) return HistoryUpload.NOT_SIGNED_IN
-        val bound = boundApiProvider(serverUrl)
+        if (!hasSession(account)) return HistoryUpload.NOT_SIGNED_IN
+        val bound = boundApiProvider(serverUrl, account)
         if (bound == null || !sameServer(bound.serverUrl, serverUrl)) {
-            return if (hasSession(token, account)) HistoryUpload.KEPT else HistoryUpload.NOT_SIGNED_IN
+            return if (hasSession(account)) HistoryUpload.KEPT else HistoryUpload.NOT_SIGNED_IN
         }
         try {
             bound.api.postLocationHistory(LocationHistoryDto(vehicleId, points.map { it.toHistoryPoint() }))
@@ -150,7 +150,7 @@ class HistoryUploader private constructor(
             AppLog.w(TAG, "Dropping ${points.size} queued fixes after HTTP ${e.code()}", e)
         } catch (e: IOException) {
             AppLog.w(TAG, "Keeping queued fixes after network failure", e)
-            return HistoryUpload.KEPT
+            return if (hasSession(account)) HistoryUpload.KEPT else HistoryUpload.NOT_SIGNED_IN
         }
         if (offlineQueue.owner() != account) {
             return HistoryUpload.BATCH_SENT
@@ -159,11 +159,11 @@ class HistoryUploader private constructor(
         return HistoryUpload.BATCH_SENT
     }
 
-    private suspend fun hasSession(expectedToken: String, expectedAccount: String): Boolean {
+    private suspend fun hasSession(expectedAccount: String): Boolean {
         val current = sessionStore.session.first()
         val url = current.serverUrl ?: return false
         val email = current.email ?: return false
-        return current.token == expectedToken &&
+        return current.token != null &&
             offlineQueueAccount(url, email) == expectedAccount &&
             offlineQueue.owner() == expectedAccount
     }
