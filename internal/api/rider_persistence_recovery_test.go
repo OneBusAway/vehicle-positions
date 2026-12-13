@@ -148,7 +148,6 @@ func TestPositions_RecoveryReturnsAcceptedResponseWhenFinishRideFails(t *testing
 	assert.False(t, ok, "successfully filed session should be removed")
 }
 
-
 func TestPositions_RecoveryAnswersStoredBatchWhenFilingFails(t *testing.T) {
 	env := newRiderTestEnv(t)
 	riderID, token := env.Register(t)
