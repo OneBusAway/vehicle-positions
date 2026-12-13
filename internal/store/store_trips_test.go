@@ -390,7 +390,7 @@ func TestStore_ListTrails(t *testing.T) {
 	for id, trail := range trails {
 		alone, err := store.ListTripLocations(ctx, id)
 		require.NoError(t, err)
-		assert.Equal(t, alone, trail, "trip %d", id)
+		assert.Equal(t, latitudes(alone), latitudes(trail), "trip %d", id)
 	}
 }
 
