@@ -59,4 +59,26 @@ import Testing
         let d = GeoDistance.meters(from: Coordinate(latitude: 47.6000, longitude: -122.33), to: dest)
         #expect(abs(d - 1001) < 5)
     }
+
+    @Test func accuracyLimitedFixIsIgnoredForOriginArrivalAndStationaryReset() {
+        var e = EndConditionEvaluator(configuration: config, destination: dest)
+        let t0 = Date(timeIntervalSince1970: 0)
+
+        // Coarse fix near start and near destination must not arm firstFix or trigger arrival.
+        let coarseStart = LocationSample(
+            fix: LocationFix(latitude: 47.6000, longitude: -122.33, horizontalAccuracy: 2_500, speed: 0, course: 0, timestamp: t0),
+            isStationary: true,
+            diagnostic: .accuracyLimited
+        )
+        let coarseAtDest = LocationSample(
+            fix: LocationFix(latitude: 47.6090, longitude: -122.33, horizontalAccuracy: 2_500, speed: 5, course: 0, timestamp: t0.addingTimeInterval(300)),
+            isStationary: false,
+            diagnostic: .accuracyLimited
+        )
+        #expect(e.evaluate(coarseStart, now: t0) == nil)
+        #expect(e.firstFix == nil)
+        #expect(e.evaluate(coarseAtDest, now: t0.addingTimeInterval(300)) == nil)
+        #expect(e.evaluate(sample(lat: 47.6090, stationary: true, at: 601), now: t0.addingTimeInterval(601)) == .stationary,
+                "coarse moving fix must not reset stationary timer")
+    }
 }
