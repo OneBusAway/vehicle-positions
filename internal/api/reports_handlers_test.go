@@ -262,7 +262,6 @@ func TestHandleDriverReport_Errors(t *testing.T) {
 
 	t.Run("a database error", func(t *testing.T) {
 		store.Err = errors.New("database down")
-		t.Cleanup(func() { store.Err = nil })
 		rec := getDriverReport(t, r, "?date=2026-09-02")
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.NotContains(t, rec.Body.String(), "database down")
