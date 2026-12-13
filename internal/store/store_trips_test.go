@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -192,6 +193,131 @@ func TestListTripLocationsWindow(t *testing.T) {
 	require.Len(t, pts, 1)
 	assert.InDelta(t, 1.0, pts[0].Latitude, 0.0001)
 	assert.InDelta(t, 2.0, pts[0].Longitude, 0.0001)
+}
+
+func TestListTripLocationsBeyond10000(t *testing.T) {
+	store := storetest.New(t)
+	userID := storetest.SetupTripTestData(t, store)
+	ctx := context.Background()
+
+	trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "gtfs-5")
+	require.NoError(t, err)
+
+	// Build a completed trip in the recent past, then insert enough eligible
+	// points to cross the old ListTrails 10,000-row ceiling.
+	start := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
+	end := start.Add(3 * time.Hour)
+	_, err = store.Pool().Exec(ctx,
+		`UPDATE trips SET start_time = $1, end_time = $2, status = 'completed' WHERE id = $3`,
+		start, end, trip.ID,
+	)
+	require.NoError(t, err)
+	_, err = store.Pool().Exec(ctx, `
+		INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
+		SELECT 'bus-trip-1', $1, 'gtfs-5', -1.0 + i / 100000.0, 2.0,
+		       $2::bigint + i,
+		       to_timestamp(($2::bigint + i)::double precision) + interval '1 second'
+		FROM generate_series(0, 10004) AS i
+	`, strconv.FormatInt(userID, 10), start.Unix())
+	require.NoError(t, err)
+
+	// The public trip-detail store method must assemble every bounded page.
+	points, err := store.ListTripLocations(ctx, trip.ID)
+	require.NoError(t, err)
+	require.Len(t, points, 10005)
+	assert.Equal(t, start.Unix(), points[0].Timestamp)
+	assert.Equal(t, start.Unix()+10004, points[len(points)-1].Timestamp)
+	assert.NotZero(t, points[0].ID)
+	assert.NotEqual(t, points[0].ID, points[len(points)-1].ID)
+}
+
+func TestListTripLocationUpdatesFindsBackfilledReport(t *testing.T) {
+	store := storetest.New(t)
+	userID := storetest.SetupTripTestData(t, store)
+	ctx := context.Background()
+	trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "gtfs-5")
+	require.NoError(t, err)
+
+	start := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	_, err = store.Pool().Exec(ctx,
+		`UPDATE trips SET start_time = $1, end_time = NULL, status = 'active' WHERE id = $2`,
+		start, trip.ID,
+	)
+	require.NoError(t, err)
+
+	driverID := strconv.FormatInt(userID, 10)
+	firstTimestamp := start.Unix() + 120
+	_, err = store.Pool().Exec(ctx, `
+		INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
+		VALUES ('bus-trip-1', $1, 'gtfs-5', 1, 2, $2, NOW())
+	`, driverID, firstTimestamp)
+	require.NoError(t, err)
+	initial, err := store.ListTripLocationUpdates(ctx, trip.ID, 0, time.Now().UTC().Add(-time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, initial.Points, 1)
+	afterID := initial.Points[0].ID
+
+	// This report is uploaded later but was recorded before the first one.
+	backfillTimestamp := firstTimestamp - 30
+	_, err = store.Pool().Exec(ctx, `
+		INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
+		VALUES ('bus-trip-1', $1, 'gtfs-5', 1.1, 2.1, $2, NOW())
+	`, driverID, backfillTimestamp)
+	require.NoError(t, err)
+
+	updates, err := store.ListTripLocationUpdates(ctx, trip.ID, afterID, time.Now().UTC().Add(-time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, updates.Points, 1)
+	assert.Greater(t, updates.Points[0].ID, afterID)
+	assert.Less(t, updates.Points[0].Timestamp, initial.Points[0].Timestamp)
+}
+
+func TestListTripLocationPage_Boundaries(t *testing.T) {
+	store := storetest.New(t)
+	userID := storetest.SetupTripTestData(t, store)
+	ctx := context.Background()
+	trip, err := store.StartTrip(ctx, userID, "bus-trip-1", "route-5", "gtfs-5")
+	require.NoError(t, err)
+
+	start := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
+	end := start.Add(3 * time.Hour)
+	_, err = store.Pool().Exec(ctx,
+		`UPDATE trips SET start_time = $1, end_time = $2, status = 'completed' WHERE id = $3`,
+		start, end, trip.ID,
+	)
+	require.NoError(t, err)
+	_, err = store.Pool().Exec(ctx, `
+		INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp, received_at)
+		SELECT 'bus-trip-1', $1, 'gtfs-5', 1.0, 2.0,
+		       $2::bigint + i,
+		       to_timestamp(($2::bigint + i)::double precision) + interval '1 second'
+		FROM generate_series(0, 2004) AS i
+	`, strconv.FormatInt(userID, 10), start.Unix())
+	require.NoError(t, err)
+
+	var cursor *TripLocationCursor
+	var ids []int64
+	for pageNumber := 0; ; pageNumber++ {
+		page, pageErr := store.ListTripLocationPage(ctx, trip.ID, cursor, 1000)
+		require.NoError(t, pageErr)
+		if pageNumber < 2 {
+			assert.Len(t, page.Points, 1000)
+			assert.True(t, page.HasMore)
+		} else {
+			assert.Len(t, page.Points, 5)
+			assert.False(t, page.HasMore)
+		}
+		for _, point := range page.Points {
+			ids = append(ids, point.ID)
+		}
+		if !page.HasMore {
+			break
+		}
+		require.NotNil(t, page.NextCursor)
+		cursor = page.NextCursor
+	}
+	assert.Len(t, ids, 2005)
+	assert.Len(t, slices.Compact(slices.Clone(ids)), 2005, "pagination must not repeat a point")
 }
 
 // TestStore_ListTrails reads the trails of four trips at once: two back to

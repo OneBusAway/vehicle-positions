@@ -16,6 +16,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 // growingTrail is one running trip whose reports the test adds while its
@@ -39,14 +40,64 @@ func (g *growingTrail) ListTripLocations(_ context.Context, _ int64) ([]model.Lo
 	return append([]model.LocationPoint(nil), g.points...), nil
 }
 
+func (g *growingTrail) ListTripLocationPage(_ context.Context, _ int64, after *store.TripLocationCursor, limit int) (store.TripLocationPage, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	start := 0
+	if after != nil {
+		for i, point := range g.points {
+			if point.ID == after.ID && point.Timestamp == after.Timestamp && point.ReceivedAt.Equal(after.ReceivedAt) {
+				start = i + 1
+				break
+			}
+		}
+	}
+	end := min(start+limit, len(g.points))
+	points := append([]model.LocationPoint(nil), g.points[start:end]...)
+	page := store.TripLocationPage{Points: points, HasMore: end < len(g.points)}
+	if page.HasMore && len(points) > 0 {
+		last := points[len(points)-1]
+		page.NextCursor = &store.TripLocationCursor{Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID}
+	}
+	return page, nil
+}
+
+func (g *growingTrail) ListTripLocationUpdates(_ context.Context, _ int64, afterID int64, _ time.Time, limit int) (store.TripLocationPage, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	updates := make([]model.LocationPoint, 0)
+	for _, point := range g.points {
+		if point.ID > afterID {
+			updates = append(updates, point)
+		}
+	}
+	end := min(limit+1, len(updates))
+	hasMore := end > limit
+	if hasMore {
+		end = limit
+	}
+	points := append([]model.LocationPoint(nil), updates[:end]...)
+	page := store.TripLocationPage{Points: points, HasMore: hasMore}
+	if len(points) > 0 {
+		last := points[len(points)-1]
+		page.NextCursor = &store.TripLocationCursor{Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID}
+	}
+	return page, nil
+}
+
 // report adds n reports a few seconds apart, going north-east from the last.
 func (g *growingTrail) report(n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	nextTimestamp := time.Now().Unix() - int64(n*5) - 60
+	if len(g.points) > 0 && nextTimestamp <= g.points[len(g.points)-1].Timestamp {
+		nextTimestamp = g.points[len(g.points)-1].Timestamp + 5
+	}
 	for range n {
 		i := len(g.points)
-		g.points = append(g.points, model.LocationPoint{Latitude: -1.2921 + float64(i)*0.0008, Longitude: 36.8219 + float64(i)*0.0006,
-			Timestamp: time.Now().Unix() - 60 + int64(i)*5, ReceivedAt: time.Now()})
+		g.points = append(g.points, model.LocationPoint{ID: int64(i + 1), Latitude: -1.2921 + float64(i)*0.00008, Longitude: 36.8219 + float64(i)*0.00006,
+			Timestamp: nextTimestamp, ReceivedAt: time.Now()})
+		nextTimestamp += 5
 	}
 }
 
@@ -106,6 +157,30 @@ func TestTripPage_TheMapGoesToTheFirstReports(t *testing.T) {
 	refresh(6)
 	b.Eval(`maps[0].getZoom()`, &zoom)
 	assert.Equal(t, 18.0, zoom, "a later report does not take the view back out")
+}
+
+// TestTripPageLoadsMoreThan10000Reports verifies that the browser follows
+// the API cursor until the complete trip is available to the replay controls.
+func TestTripPageLoadsMoreThan10000Reports(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	end := time.Now()
+	trail := &growingTrail{trip: model.TripSummary{ID: 1, VehicleID: "v-1", VehicleLabel: "KCA 001", DriverName: "Asha", RouteID: "46",
+		StartTime: end.Add(-15 * time.Hour), EndTime: &end, Status: "completed"}}
+	trail.report(10005)
+	ui := newTestAdminUI(t)
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	defer site.Close()
+
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	b.Until("the replay has loaded every report", `document.getElementById("trip-slider").max === "10004"`)
+	var meta string
+	b.Eval(`document.getElementById("trip-meta").textContent`, &meta)
+	assert.Contains(t, meta, "report 10005 of 10005")
 }
 
 // trailJS is the trail's reports as [lat, lon] pairs, for the page.
