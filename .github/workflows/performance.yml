@@ -58,8 +58,8 @@ jobs:
         vehicle_count: ${{ fromJSON(inputs.vehicle_count == 'all' && '[50,100,200]' || format('[{0}]', inputs.vehicle_count || '50')) }}
 
     env:
-      LOAD_DIR: ${{ runner.temp }}/vehicle-positions-performance
-      OUTPUT_DIR: ${{ runner.temp }}/vehicle-positions-performance/results/${{ matrix.vehicle_count }}
+      LOAD_DIR: ${{ github.workspace }}/vehicle-positions-performance
+      OUTPUT_DIR: ${{ github.workspace }}/vehicle-positions-performance/results/${{ matrix.vehicle_count }}
       VEHICLES: ${{ matrix.vehicle_count }}
       INTERVAL: ${{ inputs.interval || '10s' }}
       DURATION: ${{ inputs.duration || '1m' }}
