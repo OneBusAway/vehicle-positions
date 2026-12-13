@@ -1,7 +1,10 @@
 package org.onebusaway.vehicletracker.service
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -16,13 +19,23 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.onebusaway.vehicletracker.data.FakeOfflineFixQueue
+import org.onebusaway.vehicletracker.data.FakeSessionStore
 import org.onebusaway.vehicletracker.data.FileOfflineFixQueue
+import org.onebusaway.vehicletracker.data.IssuedTokens
 import org.onebusaway.vehicletracker.data.MAX_HISTORY_AGE_SEC
 import org.onebusaway.vehicletracker.data.OccupancyStatus
+import org.onebusaway.vehicletracker.data.OfflineFixQueue
+import org.onebusaway.vehicletracker.data.issuedAt
+import org.onebusaway.vehicletracker.data.offlineQueueAccount
 import org.onebusaway.vehicletracker.data.reportsWaiting
 import org.onebusaway.vehicletracker.data.api.ApiFactory
+import org.onebusaway.vehicletracker.data.api.BoundApi
+import org.onebusaway.vehicletracker.data.api.BoundApiProvider
 import org.onebusaway.vehicletracker.data.api.LocationHistoryDto
+import org.onebusaway.vehicletracker.data.api.LocationReportDto
+import org.onebusaway.vehicletracker.data.api.LoginResponse
 import org.onebusaway.vehicletracker.data.api.TrackerApi
+import org.onebusaway.vehicletracker.di.ApiHolder
 
 class HistoryUploaderTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -147,6 +160,170 @@ class HistoryUploaderTest {
         assertEquals("only the fix at the limit", listOf(now - MAX_HISTORY_AGE_SEC), sent)
         assertEquals("the count said as many", points.size, counted)
         assertEquals("the older one dropped, not kept", 0, queue.queued.size)
+        server.shutdown()
+    }
+
+    @Test fun `an account switch while reading the queue aborts the upload before sending`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val inner = FileOfflineFixQueue(tmp.newFile()).apply {
+            claimFor(signedInAccount)
+            add(queuedFix("van-1", timestamp = 1001L))
+        }
+        val readGate = CompletableDeferred<Unit>()
+        val readingStarted = CompletableDeferred<Unit>()
+        val queue = object : OfflineFixQueue by inner {
+            override suspend fun oldest(max: Int): List<LocationReportDto> {
+                val items = inner.oldest(max)
+                readingStarted.complete(Unit)
+                readGate.await()
+                return items
+            }
+        }
+        val sessions = FakeSessionStore().apply { state.value = signedInDriver }
+        val uploader = HistoryUploader(BoundApiProvider { BoundApi(signedInDriver.serverUrl!!, api) }, sessions, queue)
+
+        val upload = async { uploader.upload(nowEpochSec = 1020L) }
+        readingStarted.await()
+        sessions.saveLogin(
+            "https://other.example.org/",
+            "ben@example.org",
+            LoginResponse(accessToken = "jwt-b", refreshToken = "r-b", expiresIn = 900).issuedAt(1010L),
+        )
+        readGate.complete(Unit)
+
+        assertEquals(HistoryUpload.NOT_SIGNED_IN, upload.await())
+        assertEquals(emptyList<String>(), api.uploads)
+        assertEquals(listOf(1001L), inner.oldest(10).map { it.timestamp })
+    }
+
+    @Test fun `a bound API pointing at another server than the session refuses to upload`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val queue = FileOfflineFixQueue(tmp.newFile()).apply {
+            claimFor(signedInAccount)
+            add(queuedFix("van-1", timestamp = 1001L))
+        }
+        val sessions = FakeSessionStore().apply { state.value = signedInDriver }
+        val mismatched = HistoryUploader(BoundApiProvider { BoundApi("https://other.example.org/", api) }, sessions, queue)
+
+        assertEquals(HistoryUpload.KEPT, mismatched.upload(nowEpochSec = 1020L))
+        assertEquals(emptyList<String>(), api.uploads)
+        assertEquals(listOf(1001L), queue.oldest(10).map { it.timestamp })
+    }
+
+    @Test fun `a queue claimed by another account during an in-flight upload is not emptied afterwards`() = runTest {
+        val api = SlowHistoryApi()
+        val uploadStarted = CompletableDeferred<Unit>()
+        val watched = object : TrackerApi by api {
+            override suspend fun postLocationHistory(body: LocationHistoryDto) {
+                uploadStarted.complete(Unit)
+                api.postLocationHistory(body)
+            }
+        }
+        val queue = FileOfflineFixQueue(tmp.newFile()).apply {
+            claimFor(signedInAccount)
+            add(queuedFix("van-1", timestamp = 1001L))
+        }
+        val sessions = FakeSessionStore().apply { state.value = signedInDriver }
+        val uploader = HistoryUploader(BoundApiProvider { BoundApi(signedInDriver.serverUrl!!, watched) }, sessions, queue)
+
+        val upload = async { uploader.upload(nowEpochSec = 1020L) }
+        uploadStarted.await()
+        val benAccount = offlineQueueAccount("https://other.example.org/", "ben@example.org")
+        sessions.saveLogin(
+            "https://other.example.org/",
+            "ben@example.org",
+            LoginResponse(accessToken = "jwt-b", refreshToken = "r-b", expiresIn = 900).issuedAt(1010L),
+        )
+        queue.claimFor(benAccount)
+        queue.add(queuedFix("van-1", timestamp = 1001L))
+        api.finishUploads.complete(Unit)
+
+        assertEquals(HistoryUpload.BATCH_SENT, upload.await())
+        assertEquals(listOf(1001L), queue.oldest(10).map { it.timestamp })
+    }
+
+    @Test fun `a same-server account switch after session check aborts HTTP credentials without sending`() = runTest {
+        val server = MockWebServer().apply { start() }
+        val serverUrl = server.url("/").toString()
+        val aliceAccount = offlineQueueAccount(serverUrl, "alice@example.org")
+        val queue = FileOfflineFixQueue(tmp.newFile()).apply {
+            claimFor(aliceAccount)
+            add(queuedFix("van-1", timestamp = 1001L))
+        }
+        val sessions = FakeSessionStore().apply {
+            runBlocking {
+                saveLogin(
+                    serverUrl,
+                    "alice@example.org",
+                    LoginResponse(accessToken = "jwt-a", refreshToken = "r-a", expiresIn = 900).issuedAt(1000L),
+                )
+            }
+        }
+        val holder = ApiHolder(sessions, CoroutineScope(Job().apply { cancel() }), clock = { 1010L })
+        holder.api() // Seed cached session with Alice on this server before the race.
+        val switchingProvider = object : BoundApiProvider {
+            override fun get(): BoundApi? = holder.boundApi()
+            override fun forAccount(expectedAccount: String): BoundApi? {
+                val bound = holder.boundApiForAccount(expectedAccount)
+                // Simulate Ben signing in on the same server after hasSession passed and before AuthInterceptor runs.
+                runBlocking {
+                    sessions.saveLogin(
+                        serverUrl,
+                        "ben@example.org",
+                        LoginResponse(accessToken = "jwt-b", refreshToken = "r-b", expiresIn = 900).issuedAt(1015L),
+                    )
+                }
+                return bound
+            }
+        }
+        val uploader = HistoryUploader(switchingProvider, sessions, queue)
+
+        val result = uploader.upload(nowEpochSec = 1020L)
+
+        assertEquals(HistoryUpload.NOT_SIGNED_IN, result)
+        assertEquals("Alice's fixes must never be sent with Ben's bearer token", 0, server.requestCount)
+        assertEquals(listOf(1001L), queue.oldest(10).map { it.timestamp })
+        server.shutdown()
+    }
+
+    @Test fun `a same-account token refresh while reading the queue still uploads cleanly`() = runTest {
+        val server = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":1,"invalid":0}"""))
+        val serverUrl = server.url("/").toString()
+        val account = offlineQueueAccount(serverUrl, "alice@example.org")
+        val inner = FileOfflineFixQueue(tmp.newFile()).apply {
+            claimFor(account)
+            add(queuedFix("van-1", timestamp = 1001L))
+        }
+        val sessions = FakeSessionStore().apply {
+            runBlocking {
+                saveLogin(
+                    serverUrl,
+                    "alice@example.org",
+                    LoginResponse(accessToken = "jwt-1", refreshToken = "r-1", expiresIn = 900).issuedAt(1000L),
+                )
+            }
+        }
+        val rotatingQueue = object : OfflineFixQueue by inner {
+            override suspend fun oldest(max: Int): List<LocationReportDto> {
+                val items = inner.oldest(max)
+                sessions.saveRefreshed(IssuedTokens("jwt-2", "r-2", 1900L, 1010L), spentRefreshToken = "r-1")
+                return items
+            }
+        }
+        val holder = ApiHolder(sessions, CoroutineScope(Job().apply { cancel() }), clock = { 1015L })
+        val boundProvider = object : BoundApiProvider {
+            override fun get(): BoundApi? = holder.boundApi()
+            override fun forAccount(expectedAccount: String): BoundApi? = holder.boundApiForAccount(expectedAccount)
+        }
+        val uploader = HistoryUploader(boundProvider, sessions, rotatingQueue)
+
+        val result = uploader.upload(nowEpochSec = 1020L)
+
+        assertEquals(HistoryUpload.BATCH_SENT, result)
+        assertEquals(1, server.requestCount)
+        assertEquals("Bearer jwt-2", server.takeRequest().getHeader("Authorization"))
+        assertEquals(emptyList<Long>(), inner.oldest(10).map { it.timestamp })
         server.shutdown()
     }
 }

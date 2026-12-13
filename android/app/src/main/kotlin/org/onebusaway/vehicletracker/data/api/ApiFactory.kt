@@ -8,6 +8,7 @@ import okhttp3.Request
 import okhttp3.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The paths that hand out tokens. They go without one: see [TokenAuthenticator]. */
@@ -23,12 +24,19 @@ class AuthInterceptor(
     private val refresher: TokenRefresher? = null,
     private val tokenProvider: () -> String?,
     private val serverUrl: String? = null,
+    private val expectedAccount: String? = null,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (request.isTokenExchange()) return chain.proceed(request)
-        val cached = tokenProvider() ?: return chain.proceed(request)
-        val token = refresher?.beforeExpiry(cached, serverUrl) ?: cached
+        val cached = tokenProvider()
+        if (cached == null) {
+            if (expectedAccount != null) {
+                throw IOException("Session changed before request could be authorized")
+            }
+            return chain.proceed(request)
+        }
+        val token = refresher?.beforeExpiry(cached, serverUrl, expectedAccount) ?: cached
         return chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
     }
 }
@@ -40,12 +48,12 @@ class AuthInterceptor(
  */
 class ApiFactory private constructor(
     private val refresher: TokenRefresher?,
-    private val tokenProviderForServer: (String) -> () -> String?,
+    private val tokenProviderForServerAndAccount: (String, String?) -> () -> String?,
 ) {
     constructor(
         refresher: TokenRefresher? = null,
         tokenProvider: () -> String?,
-    ) : this(refresher, { _ -> tokenProvider })
+    ) : this(refresher, { _, _ -> tokenProvider })
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
@@ -59,13 +67,17 @@ class ApiFactory private constructor(
         .followRedirects(false)
         .build()
 
-    fun create(baseUrl: String): TrackerApi = retrofit(baseUrl, clientFor(baseUrl)).create(TrackerApi::class.java)
+    fun create(baseUrl: String): TrackerApi = retrofit(baseUrl, clientFor(baseUrl, null)).create(TrackerApi::class.java)
+
+    /** Builds a [TrackerApi] whose token lookup, early refresh, and 401 retry reject sessions outside [expectedAccount]. */
+    fun createForAccount(baseUrl: String, expectedAccount: String): TrackerApi =
+        retrofit(baseUrl, clientFor(baseUrl, expectedAccount)).create(TrackerApi::class.java)
 
     fun createRefreshApi(baseUrl: String): RefreshApi = retrofit(baseUrl, baseClient).create(RefreshApi::class.java)
 
-    private fun clientFor(baseUrl: String): OkHttpClient = baseClient.newBuilder()
-        .addInterceptor(AuthInterceptor(refresher, tokenProviderForServer(baseUrl), baseUrl))
-        .apply { if (refresher != null) authenticator(TokenAuthenticator(refresher, baseUrl)) }
+    private fun clientFor(baseUrl: String, expectedAccount: String?): OkHttpClient = baseClient.newBuilder()
+        .addInterceptor(AuthInterceptor(refresher, tokenProviderForServerAndAccount(baseUrl, expectedAccount), baseUrl, expectedAccount))
+        .apply { if (refresher != null) authenticator(TokenAuthenticator(refresher, baseUrl, expectedAccount)) }
         .build()
 
     private fun retrofit(baseUrl: String, client: OkHttpClient): Retrofit {
@@ -82,6 +94,15 @@ class ApiFactory private constructor(
         fun forServers(
             refresher: TokenRefresher? = null,
             tokenProvider: (serverUrl: String) -> String?,
-        ): ApiFactory = ApiFactory(refresher) { url -> { tokenProvider(url) } }
+        ): ApiFactory = ApiFactory(refresher) { url, _ -> { tokenProvider(url) } }
+
+        /**
+         * Builds an [ApiFactory] whose bearer-token lookup is bound to [serverUrl] and, when
+         * non-null, [expectedAccount].
+         */
+        fun forServerAccounts(
+            refresher: TokenRefresher? = null,
+            tokenProvider: (serverUrl: String, expectedAccount: String?) -> String?,
+        ): ApiFactory = ApiFactory(refresher) { url, account -> { tokenProvider(url, account) } }
     }
 }

@@ -13,6 +13,7 @@ import org.onebusaway.vehicletracker.data.Session
 import org.onebusaway.vehicletracker.data.SessionStore
 import org.onebusaway.vehicletracker.data.issuedAt
 import org.onebusaway.vehicletracker.data.jwtSubject
+import org.onebusaway.vehicletracker.data.offlineQueueAccount
 import org.onebusaway.vehicletracker.data.sameServer
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -78,10 +79,25 @@ class TokenRefresher(
      * made before another driver or server signed in also goes out with [currentToken]: the stored
      * token is the next session's, so it is neither sent in its place nor refreshed here.
      */
-    fun beforeExpiry(currentToken: String, requestServerUrl: String? = null): String {
-        if (!isDue(cachedRefreshDueAt())) return currentToken
+    private fun isExpectedAccount(stored: Session, expectedAccount: String?): Boolean {
+        if (expectedAccount == null) return true
+        val url = stored.serverUrl ?: return false
+        val email = stored.email ?: return false
+        return stored.token != null && offlineQueueAccount(url, email) == expectedAccount
+    }
+
+    @Throws(IOException::class)
+    fun beforeExpiry(
+        currentToken: String,
+        requestServerUrl: String? = null,
+        expectedAccount: String? = null,
+    ): String {
+        if (expectedAccount == null && !isDue(cachedRefreshDueAt())) return currentToken
         synchronized(lock) {
             val stored = storedSession()
+            if (!isExpectedAccount(stored, expectedAccount)) {
+                throw IOException("Session changed before request could be refreshed")
+            }
             val current = stored.token ?: return currentToken
             if (requestServerUrl != null && !sameServer(stored.serverUrl, requestServerUrl)) return currentToken
             if (!isSameDriver(current, currentToken)) return currentToken
@@ -124,9 +140,14 @@ class TokenRefresher(
      *   tokens are kept, so the next request tries again.
      */
     @Throws(IOException::class)
-    fun afterUnauthorized(failedToken: String, requestServerUrl: String? = null): String? {
+    fun afterUnauthorized(
+        failedToken: String,
+        requestServerUrl: String? = null,
+        expectedAccount: String? = null,
+    ): String? {
         synchronized(lock) {
             val stored = storedSession()
+            if (!isExpectedAccount(stored, expectedAccount)) return null
             val current = stored.token ?: return null
             if (requestServerUrl != null && !sameServer(stored.serverUrl, requestServerUrl)) return null
             if (!isSameDriver(current, failedToken)) return null
@@ -240,11 +261,12 @@ interface RefreshTokens {
 class TokenAuthenticator(
     private val refresher: TokenRefresher,
     private val serverUrl: String? = null,
+    private val expectedAccount: String? = null,
 ) : Authenticator {
     override fun authenticate(route: Route?, response: Response): Request? {
         val sent = response.request.header("Authorization")?.removePrefix("Bearer ") ?: return null
         if (response.priorResponse?.code == 401) return null
-        val token = refresher.afterUnauthorized(sent, serverUrl) ?: return null
+        val token = refresher.afterUnauthorized(sent, serverUrl, expectedAccount) ?: return null
         // The request goes again without passing AuthInterceptor, so the header is set here.
         return response.request.newBuilder().header("Authorization", "Bearer $token").build()
     }

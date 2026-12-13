@@ -37,8 +37,8 @@ class AuthRepository @Inject constructor(
         } else {
             dropTripFromAnotherServer(serverUrl)
             dropOccupancyForAnotherDriver(jwtSubject(resp.accessToken))
-            sessionStore.saveLogin(serverUrl, email, resp.issuedAt(clock()))
             offlineQueue.claimFor(offlineQueueAccount(serverUrl, email))
+            sessionStore.saveLogin(serverUrl, email, resp.issuedAt(clock()))
             // The fixes left in the queue now are this driver's. A backlog job that ran while nobody was signed in to
             // them gave up and won't run again until another fix is queued, which may be the next trip's. One that the
             // server refused while the session was over may be hours into its wait, and none can be getting through:

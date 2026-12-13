@@ -1,8 +1,10 @@
 package org.onebusaway.vehicletracker.data
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Rule
@@ -10,6 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.onebusaway.vehicletracker.data.api.LocationReportDto
 import java.io.File
+import java.io.IOException
 
 class FileOfflineFixQueueTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -175,5 +178,69 @@ class FileOfflineFixQueueTest {
         } finally {
             owner.setWritable(true)
         }
+    }
+
+    @Test fun `add over capacity and remove keep memory in sync with disk when rewrite fails`() = runTest {
+        val file = tmp.newFile("offline.jsonl")
+        val queue = FileOfflineFixQueue(file, capacity = 2)
+        queue.add(report(1))
+        queue.add(report(2))
+
+        val blockingTemp = File("${file.path}.tmp").apply { mkdirs(); File(this, "keep").writeText("x") }
+        try {
+            assertTrue(runCatching { queue.add(report(3)) }.exceptionOrNull() is IOException)
+            assertEquals(listOf(1L, 2L), queue.oldest(10).map { it.timestamp })
+            assertEquals(listOf(1L, 2L), queue.contents.first().timestamps)
+
+            assertTrue(runCatching { queue.remove(listOf(report(1))) }.exceptionOrNull() is IOException)
+            assertEquals(listOf(1L, 2L), queue.oldest(10).map { it.timestamp })
+            assertEquals(listOf(1L, 2L), queue.contents.first().timestamps)
+        } finally {
+            blockingTemp.deleteRecursively()
+        }
+        assertEquals(listOf(1L, 2L), FileOfflineFixQueue(file).oldest(10).map { it.timestamp })
+    }
+
+    @Test fun `claimFor keeps the old fixes in memory when dropping them on disk fails`() = runTest {
+        val file = tmp.newFile("offline.jsonl")
+        val queue = FileOfflineFixQueue(file)
+        queue.claimFor(driverA)
+        queue.add(report(1))
+
+        val blockingTemp = File("${file.path}.tmp").apply { mkdirs(); File(this, "keep").writeText("x") }
+        try {
+            assertTrue(runCatching { queue.claimFor(driverB) }.exceptionOrNull() is IOException)
+            assertEquals(listOf(1L), queue.oldest(10).map { it.timestamp })
+            assertEquals(driverA, queue.contents.first().owner)
+        } finally {
+            blockingTemp.deleteRecursively()
+        }
+        assertEquals(listOf(1L), FileOfflineFixQueue(file).oldest(10).map { it.timestamp })
+    }
+
+    @Test fun `a zero-byte owner file reads as unowned and can be claimed`() = runTest {
+        val file = tmp.newFile("offline.jsonl")
+        FileOfflineFixQueue(file).add(report(1))
+        val owner = File("${file.path}.owner").apply { writeText("") }
+
+        val reopened = FileOfflineFixQueue(file)
+        assertNull(reopened.owner())
+        assertEquals("zero-byte owner must not be rewritten as the hash of empty text", "", owner.readText())
+
+        reopened.claimIfUnowned(driverA)
+        assertEquals(driverA, reopened.owner())
+        assertEquals(listOf(1L), reopened.oldest(10).map { it.timestamp })
+    }
+
+    @Test fun `claimIfUnowned leaves an unreadable owner file untouched without throwing`() = runTest {
+        val file = tmp.newFile("offline.jsonl")
+        val unreadableOwner = File("${file.path}.owner").apply {
+            mkdirs()
+            File(this, "keep").writeText("x")
+        }
+
+        FileOfflineFixQueue(file).claimIfUnowned(driverB)
+
+        assertTrue("unreadable owner target must remain untouched", unreadableOwner.isDirectory)
     }
 }

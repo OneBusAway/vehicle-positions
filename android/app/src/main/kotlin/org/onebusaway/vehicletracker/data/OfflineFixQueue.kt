@@ -107,6 +107,7 @@ class FileOfflineFixQueue(
     private val json = Json { ignoreUnknownKeys = true }
     private val temp = File("${file.path}.tmp")
     private val ownerFile = File("${file.path}.owner")
+    private val ownerTemp = File("${file.path}.owner.tmp")
     private val mutex = Mutex()
     private var queue: ArrayDeque<LocationReportDto>? = null
 
@@ -128,13 +129,16 @@ class FileOfflineFixQueue(
         }
         .filterNotNull()
 
-    override suspend fun add(report: LocationReportDto) = locked { q ->
-        q.addLast(report)
-        if (q.size > capacity) {
-            repeat(q.size - capacity) { q.removeFirst() }
-            rewrite(q)
+    override suspend fun add(report: LocationReportDto): Unit = locked { q ->
+        if (q.size >= capacity) {
+            val next = ArrayDeque(q)
+            next.addLast(report)
+            repeat(next.size - capacity) { next.removeFirst() }
+            rewrite(next)
+            replaceQueue(q, next)
         } else {
             file.appendText(json.encodeToString(LocationReportDto.serializer(), report) + "\n")
+            q.addLast(report)
         }
     }
 
@@ -142,31 +146,38 @@ class FileOfflineFixQueue(
 
     // A fix is known by its vehicle and timestamp. The run was the front of the queue when it was read, and fixes
     // have only left from the front or joined at the back since, so what is left of it is still the front.
-    override suspend fun remove(fixes: List<LocationReportDto>) = locked { q ->
+    override suspend fun remove(fixes: List<LocationReportDto>): Unit = locked { q ->
+        val next = ArrayDeque(q)
         for (fix in fixes) {
-            val first = q.firstOrNull() ?: break
-            if (first.vehicleId == fix.vehicleId && first.timestamp == fix.timestamp) q.removeFirst()
+            val first = next.firstOrNull() ?: break
+            if (first.vehicleId == fix.vehicleId && first.timestamp == fix.timestamp) next.removeFirst()
         }
-        rewrite(q)
+        rewrite(next)
+        replaceQueue(q, next)
     }
 
-    override suspend fun claimFor(account: String) = locked { q ->
+    override suspend fun claimFor(account: String): Unit = locked { q ->
         if (readOwner() == account) return@locked
         if (q.isNotEmpty()) {
             AppLog.w(TAG, "Dropping ${q.size} fixes queued under another account")
+            rewrite(ArrayDeque())
             q.clear()
-            rewrite(q)
         }
-        ownerFile.writeText(account)
+        writeOwner(account)
         knownOwner = account
+    }
+
+    private fun replaceQueue(target: ArrayDeque<LocationReportDto>, source: ArrayDeque<LocationReportDto>) {
+        target.clear()
+        target.addAll(source)
     }
 
     // Leaves the fixes unread: only the owner file matters, and this runs before the first screen shows.
     override suspend fun claimIfUnowned(account: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (ownerFile.exists()) return@withLock
             try {
-                ownerFile.writeText(account)
+                if (readOwner() != null) return@withLock
+                writeOwner(account)
                 // Once the fixes have been read; before then, reading them reads the owner too.
                 queue?.let { q ->
                     knownOwner = account
@@ -174,7 +185,7 @@ class FileOfflineFixQueue(
                 }
             } catch (e: IOException) {
                 // The next sign-in then drops the fixes, as it would have without this claim.
-                AppLog.w(TAG, "Could not record who owns the queued fixes", e)
+                AppLog.w(TAG, "Could not record or read who owns the queued fixes", e)
             }
         }
     }
@@ -217,11 +228,11 @@ class FileOfflineFixQueue(
      * launch, which reads the queue, and the queue stays its driver's.
      */
     private fun readOwner(): String? {
-        val stored = ownerFile.takeIf { it.exists() }?.readText() ?: return null
+        val stored = ownerFile.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() } ?: return null
         if (SHA256_HEX.matches(stored)) return stored
         val hashed = sha256Hex(stored)
         try {
-            ownerFile.writeText(hashed)
+            writeOwner(hashed)
         } catch (e: IOException) {
             // Hashed here all the same, so the queue is still the driver's; the next read tries again.
             AppLog.w(TAG, "Could not hash who owns the queued fixes", e)
@@ -229,12 +240,20 @@ class FileOfflineFixQueue(
         return hashed
     }
 
-    private fun rewrite(q: ArrayDeque<LocationReportDto>) {
-        FileOutputStream(temp).use { out ->
-            q.forEach { out.write((json.encodeToString(LocationReportDto.serializer(), it) + "\n").toByteArray()) }
+    private fun writeOwner(account: String) = writeAtomically(ownerTemp, ownerFile) { out ->
+        out.write(account.toByteArray())
+    }
+
+    private fun rewrite(q: ArrayDeque<LocationReportDto>) = writeAtomically(temp, file) { out ->
+        q.forEach { out.write((json.encodeToString(LocationReportDto.serializer(), it) + "\n").toByteArray()) }
+    }
+
+    private fun writeAtomically(staging: File, target: File, write: (FileOutputStream) -> Unit) {
+        FileOutputStream(staging).use { out ->
+            write(out)
             out.fd.sync()
         }
-        Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
     private companion object {

@@ -51,6 +51,7 @@ import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.VehiclePrefsStore
 import org.onebusaway.vehicletracker.data.api.ApiFactory
 import org.onebusaway.vehicletracker.data.api.BoundApi
+import org.onebusaway.vehicletracker.data.api.BoundApiProvider
 import org.onebusaway.vehicletracker.data.api.RefreshTokens
 import org.onebusaway.vehicletracker.data.api.TokenRefresher
 import org.onebusaway.vehicletracker.data.api.TrackerApi
@@ -66,6 +67,7 @@ import org.onebusaway.vehicletracker.data.map.MapRepository
 import org.onebusaway.vehicletracker.data.map.MapServer
 import org.onebusaway.vehicletracker.data.map.OfflineMapSource
 import org.onebusaway.vehicletracker.data.map.TrackerMapServer
+import org.onebusaway.vehicletracker.data.offlineQueueAccount
 import org.onebusaway.vehicletracker.data.presetServerOf
 import org.onebusaway.vehicletracker.data.sameServer
 import org.onebusaway.vehicletracker.data.sessionDataStore
@@ -132,6 +134,9 @@ class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, c
     private val cacheLock = Any()
     private val apiLock = Any()
     private var cachedApi: BoundApi? = null
+    private var cachedAccountApi: AccountBoundApi? = null
+
+    private data class AccountBoundApi(val serverUrl: String, val account: String, val api: TrackerApi)
 
     // The refresher calls the server through apiFactory, which is built just below and long before
     // any request can need a refresh.
@@ -139,7 +144,7 @@ class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, c
         apiFactory.createRefreshApi(url)
     }
 
-    val apiFactory: ApiFactory = ApiFactory.forServers(refresher, ::tokenFor)
+    val apiFactory: ApiFactory = ApiFactory.forServerAccounts(refresher, ::tokenFor)
 
     /** For a request that names the refresh token in its body, as the password change does. */
     val refreshTokens: RefreshTokens get() = refresher
@@ -156,11 +161,19 @@ class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, c
     }
 
     /**
-     * Reads [requestServerUrl]'s token from [cached] when it still targets [requestServerUrl], or
-     * from [sessionStore] only when the stored session still targets [requestServerUrl] — a sign-in
-     * on another server must never hand its token to an in-flight call on the previous server.
+     * Reads [requestServerUrl]'s token. When [expectedAccount] is set, always verifies against
+     * [sessionStore] (never a lagging [cached] copy) so a same-server account switch never hands
+     * the new driver's token to a prior account's captured upload.
      */
-    private fun tokenFor(requestServerUrl: String): String? {
+    private fun tokenFor(requestServerUrl: String, expectedAccount: String? = null): String? {
+        if (expectedAccount != null) {
+            val stored = readSession() ?: return null
+            if (!sameServer(stored.serverUrl, requestServerUrl)) return null
+            val url = stored.serverUrl ?: return null
+            val email = stored.email ?: return null
+            if (offlineQueueAccount(url, email) != expectedAccount) return null
+            return stored.token
+        }
         val current = cached
         if (current != null && sameServer(current.serverUrl, requestServerUrl) && current.token != null) {
             return current.token
@@ -213,10 +226,32 @@ class ApiHolder(private val sessionStore: SessionStore, scope: CoroutineScope, c
         return BoundApi(url, apiFor(url))
     }
 
+    /**
+     * [boundApi] whose HTTP client rejects any token lookup or refresh once [sessionStore] leaves
+     * [expectedAccount], even when the next driver signs in on the same server.
+     */
+    fun boundApiForAccount(expectedAccount: String): BoundApi? {
+        val stored = readSession() ?: return null
+        val url = stored.serverUrl ?: return null
+        val email = stored.email ?: return null
+        if (stored.token == null || offlineQueueAccount(url, email) != expectedAccount) return null
+        return BoundApi(url, apiForAccount(url, expectedAccount))
+    }
+
     private fun apiFor(url: String): TrackerApi = synchronized(apiLock) {
         val existing = cachedApi
         if (existing != null && existing.serverUrl == url) return existing.api
         return apiFactory.create(url).also { cachedApi = BoundApi(url, it) }
+    }
+
+    private fun apiForAccount(url: String, expectedAccount: String): TrackerApi = synchronized(apiLock) {
+        val existing = cachedAccountApi
+        if (existing != null && existing.serverUrl == url && existing.account == expectedAccount) {
+            return existing.api
+        }
+        return apiFactory.createForAccount(url, expectedAccount).also {
+            cachedAccountApi = AccountBoundApi(url, expectedAccount, it)
+        }
     }
 }
 
@@ -325,6 +360,12 @@ object AppModule {
      */
     @Provides
     fun provideTrackerApiProvider(holder: ApiHolder): TrackerApiProvider = TrackerApiProvider(holder::api)
+
+    @Provides
+    fun provideBoundApiProvider(holder: ApiHolder): BoundApiProvider = object : BoundApiProvider {
+        override fun get(): BoundApi? = holder.boundApi()
+        override fun forAccount(expectedAccount: String): BoundApi? = holder.boundApiForAccount(expectedAccount)
+    }
 
     /** The agency's map files: in `noBackupFilesDir`, because tens of megabytes would push the app past its backup limit. */
     @Provides
