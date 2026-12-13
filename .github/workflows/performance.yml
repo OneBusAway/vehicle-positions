@@ -126,13 +126,33 @@ jobs:
         run: |
           python3 scripts/performance/combine.py performance-results
 
-      - name: Add combined report to workflow summary
+      - name: Publish combined report
         if: always()
+        shell: bash
         run: |
-          if [ -f performance-results/combined-summary.md ]; then
-            cat performance-results/combined-summary.md >> "$GITHUB_STEP_SUMMARY"
+          REPORT="performance-results/combined-summary.md"
+
+          if [[ -s "$REPORT" ]]; then
+            {
+              echo "## Combined performance report"
+              echo ""
+              echo "[Open workflow run and download the combined artifact](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+              echo ""
+              cat "$REPORT"
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            echo "========== COMBINED PERFORMANCE REPORT =========="
+            cat "$REPORT"
+            echo "=================================================="
           else
-            echo "Combined report could not be generated." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "## Combined performance report"
+              echo ""
+              echo "The combined report could not be generated."
+              echo "Check the benchmark jobs and their uploaded artifacts."
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            echo "Combined report is unavailable."
           fi
 
       - name: Upload combined results

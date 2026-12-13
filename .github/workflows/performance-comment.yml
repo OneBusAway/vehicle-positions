@@ -1,0 +1,214 @@
+name: Publish performance results
+
+on:
+  workflow_run:
+    workflows: ["Performance"]
+    types: [completed]
+
+permissions:
+  actions: read
+  issues: write
+
+jobs:
+  publish:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Find benchmark artifact and pull request
+        id: source
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const runId = context.payload.workflow_run.id;
+
+            const { data: run } = await github.rest.actions.getWorkflowRun({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: runId,
+            });
+
+            const pr = run.pull_requests?.[0];
+
+            if (!pr) {
+              core.notice("No associated pull request. Skipping PR report.");
+              return;
+            }
+
+            const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: runId,
+              per_page: 100,
+            });
+
+            const expectedName =
+              `performance-combined-${runId}-${run.run_attempt}`;
+
+            const artifact = data.artifacts.find(
+              item => item.name === expectedName && !item.expired
+            );
+
+            if (!artifact) {
+              core.warning(`Combined artifact not found: ${expectedName}`);
+              return;
+            }
+
+            core.setOutput("artifact_id", String(artifact.id));
+            core.setOutput("pr_number", String(pr.number));
+            core.setOutput("run_url", run.html_url);
+            core.setOutput("run_number", String(run.run_number));
+            core.setOutput("conclusion", run.conclusion);
+
+      - name: Download combined benchmark results
+        if: steps.source.outputs.artifact_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.source.outputs.artifact_id }}
+          path: performance-results
+          repository: ${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish benchmark table
+        if: steps.source.outputs.artifact_id != ''
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ steps.source.outputs.pr_number }}
+          RUN_URL: ${{ steps.source.outputs.run_url }}
+          RUN_NUMBER: ${{ steps.source.outputs.run_number }}
+          RUN_CONCLUSION: ${{ steps.source.outputs.conclusion }}
+        with:
+          script: |
+            const fs = require("fs");
+
+            const file = "performance-results/combined-summary.json";
+
+            if (!fs.existsSync(file)) {
+              core.warning("Combined summary JSON was not found.");
+              return;
+            }
+
+            const report = JSON.parse(
+              fs.readFileSync(file, "utf8")
+            );
+
+            const scenarios = [...(report.scenarios || [])].sort(
+              (a, b) =>
+                (a.scenario?.vehicles ?? 0) -
+                (b.scenario?.vehicles ?? 0)
+            );
+
+            if (scenarios.length === 0) {
+              core.warning("No benchmark scenarios were available.");
+              return;
+            }
+
+            const fmt = (value, digits = 2) => {
+              if (value === null || value === undefined ||
+                  !Number.isFinite(Number(value))) {
+                return "—";
+              }
+
+              return Number(value).toFixed(digits);
+            };
+
+            const count = value => {
+              if (value === null || value === undefined ||
+                  !Number.isFinite(Number(value))) {
+                return "—";
+              }
+
+              return Math.trunc(Number(value)).toLocaleString("en-US");
+            };
+
+            const plain = value =>
+              String(value ?? "—").replace(/[|\r\n]/g, " ");
+
+            const rows = scenarios.map(item => {
+              const scenario = item.scenario || {};
+              const http = item.http || {};
+              const latency = http.latency_ms || {};
+              const resources = item.resources || {};
+              const server = resources.server || {};
+              const postgres = resources.postgres || {};
+              const feed = item.gtfs_rt_feed || {};
+              const database = item.database || {};
+
+              return [
+                plain(scenario.vehicles),
+                plain(scenario.report_interval),
+                plain(scenario.driving_duration),
+                `${count(http.successful_reports)} / ${count(http.failed_reports)}`,
+                `${fmt(latency.p50)} / ${fmt(latency.p95)} / ${fmt(latency.p99)}`,
+                `${fmt(server.cpu_percent_average, 1)} / ${fmt(server.cpu_percent_peak, 1)}`,
+                fmt(postgres.cpu_percent_average, 1),
+                fmt(feed.latency_seconds_p95, 3),
+                fmt(database.database_growth_mib_per_hour, 2),
+              ];
+            });
+
+            const marker = "<!-- performance-benchmark-results -->";
+
+            const header = [
+              "| Vehicles | Interval | Duration | Successful / failed | HTTP p50 / p95 / p99 (ms) | Server CPU avg / peak (%) | PostgreSQL CPU avg (%) | Feed p95 (s) | DB growth (MiB/h) |",
+              "|---:|---|---|---:|---:|---:|---:|---:|---:|",
+            ];
+
+            const table = rows.map(
+              row => `| ${row.join(" | ")} |`
+            );
+
+            const body = [
+              marker,
+              "## Performance benchmark results",
+              "",
+              `[View workflow run #${process.env.RUN_NUMBER}](${process.env.RUN_URL}) · Status: **${process.env.RUN_CONCLUSION}**`,
+              "",
+              ...header,
+              ...table,
+              "",
+              "> Each row represents an independently provisioned application server and PostgreSQL instance. These scenarios do not represent one server handling the combined vehicle count.",
+              "",
+              "The complete JSON, CSV, Markdown report and raw benchmark results are available in the workflow artifacts.",
+            ].join("\n");
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issue_number = Number(process.env.PR_NUMBER);
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner,
+                repo,
+                issue_number,
+                per_page: 100,
+              }
+            );
+
+            const previous = comments.find(
+              comment =>
+                comment.user?.login === "github-actions[bot]" &&
+                comment.body?.includes(marker)
+            );
+
+            if (previous) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: previous.id,
+                body,
+              });
+
+              core.notice("Updated the existing performance report comment.");
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+
+              core.notice("Published the performance report to the pull request.");
+            }
