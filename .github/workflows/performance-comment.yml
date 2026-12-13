@@ -98,6 +98,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ steps.source.outputs.artifact_id }}
+          run-id: ${{ github.event.workflow_run.id }}
           path: performance-results
           repository: ${{ github.repository }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
