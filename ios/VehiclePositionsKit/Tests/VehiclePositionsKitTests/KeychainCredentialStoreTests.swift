@@ -26,6 +26,39 @@ struct KeychainCredentialStoreTests {
         #expect(try store.load() == nil)
         try store.clear() // idempotent
     }
+
+    @Test func separateServerURLsIsolateCredentials() throws {
+        let service = "org.onebusaway.vehiclepositionskit.tests.\(UUID().uuidString)"
+        let storeA = KeychainCredentialStore(serverURL: URL(string: "https://a.example.org")!, service: service)
+        let storeB = KeychainCredentialStore(serverURL: URL(string: "https://b.example.org")!, service: service)
+        defer {
+            try? storeA.clear()
+            try? storeB.clear()
+        }
+
+        let credsA = RiderCredentials(installationID: "inst-a", riderID: "ra", token: "tok-a")
+        try storeA.save(credsA)
+        #expect(try storeA.load() == credsA)
+        #expect(try storeB.load() == nil)
+    }
+}
+
+@Suite struct KeychainCredentialAccountTests {
+    @Test func isolatesDistinctServersAndNormalizesEquivalentURLs() {
+        let canonical = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org")!)
+        let upperTrailingDefaultPort = KeychainCredentialStore.account(for: URL(string: "https://VP.EXAMPLE.ORG:443/")!)
+        #expect(canonical == upperTrailingDefaultPort)
+
+        let otherHost = KeychainCredentialStore.account(for: URL(string: "https://staging.example.org")!)
+        let otherScheme = KeychainCredentialStore.account(for: URL(string: "http://vp.example.org")!)
+        let otherPort = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org:8443")!)
+        let pathA = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency-a")!)
+        let pathATrailing = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency-a/")!)
+        let pathB = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency-b")!)
+
+        #expect(pathA == pathATrailing)
+        #expect(Set([canonical, otherHost, otherScheme, otherPort, pathA, pathB]).count == 6)
+    }
 }
 
 /// Asks the keychain one harmless question to find out whether this process may
