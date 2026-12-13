@@ -28,22 +28,21 @@ Transit agencies and GTFS-Realtime consumers require a reliable, low-latency sou
 
 ### 1.2 Scope
 
-This document describes the system as it exists today. The service is intentionally minimal: it accepts location reports, stores them in PostgreSQL, maintains an in-memory state of current positions, and exposes a GTFS-Realtime feed endpoint plus simple status and liveness endpoints. Nothing beyond this is implemented.
+This document describes the current server architecture: authenticated driver location ingestion, PostgreSQL-backed operational data, in-memory vehicle tracking, GTFS-Realtime feeds, a browser-based admin application, and supporting services for schedule-aware tracking, rider-reported positions, reporting, alerts, and operational monitoring. Optional capabilities, such as rider mode and feed API-key authentication, are enabled through configuration.
 
 ### 1.3 High-Level Requirements
 
-The service must fulfil the following capabilities:
+The server provides the following capabilities:
 
-- Accept real-time vehicle location reports from driver applications over HTTP POST.
-- Validate each report (required fields, coordinate bounds, positive timestamp, null-island rejection).
-- Persist every valid report to PostgreSQL within a transactional write.
-- Maintain an in-memory tracker of the latest position for each active vehicle.
-- Serve a GTFS-Realtime 2.0 compliant `FeedMessage` (protobuf or JSON) to consumers.
-- Exclude stale vehicles (older than `STALENESS_THRESHOLD`) from the live feed.
-- Expose an admin status endpoint reporting active vehicle counts, total tracked vehicles, last update time, and uptime.
-- Expose a `/health` liveness probe.
-- Seed the in-memory tracker from the database on startup using recently received points.
-- Shut down gracefully on `SIGINT` / `SIGTERM` with a 10-second drain window.
+- Authenticate drivers and accept validated vehicle location reports, including report history uploads.
+- Persist operational data in PostgreSQL, including vehicles, users, assignments, trips, location history, API keys, and rider-mode records.
+- Maintain an in-memory tracker of current driver vehicle positions and generate GTFS-Realtime VehiclePositions and TripUpdates feeds; also expose service alerts.
+- Load and refresh a GTFS static schedule for the driver trip catalog and schedule-aware processing, with a cached-feed fallback.
+- Provide driver trip and vehicle APIs, account login/refresh/logout flows, and an optional rider registration and reporting API.
+- Provide a browser-based admin UI and protected admin APIs for managing users, vehicles, assignments, trips, API keys, alerts, reports, notices, and audit history.
+- Exclude stale vehicle positions from feeds and restore recent driver vehicle state from PostgreSQL at startup.
+- Expose liveness (`/health`), readiness (`/ready`), admin health information, and optional token-protected Prometheus metrics (`/metrics`).
+- Run configured retention and background processing tasks, and shut down gracefully on `SIGINT` / `SIGTERM`.
 
 ---
 
@@ -51,13 +50,17 @@ The service must fulfil the following capabilities:
 
 ### 2.1 Architectural Style
 
-The service follows a single-binary, layered architecture with no external web framework dependencies beyond the Go standard library. All components run in one process. The design separates concerns across three thin layers:
+The service is a single Go server binary with a layered, package-oriented architecture. `internal/app` composes the application: it reads configuration, initializes shared runtimes, registers routes and middleware, and manages startup and shutdown. The standard library `net/http` `ServeMux` is used for routing; authentication, authorization, rate limiting, request accounting, and other cross-cutting behavior are applied through handler wrappers.
 
-- **HTTP Handlers** (`internal/api/handlers.go`) — parse requests, validate input, coordinate store and tracker, and serialize responses.
-- **Store** (`internal/store/store.go`) — wraps PostgreSQL via `pgxpool`; runs embedded migrations and sqlc-generated queries inside transactions.
-- **Tracker** (`internal/tracking/tracker.go`) — an in-memory map protected by `sync.RWMutex`, cleaned up on a background ticker.
+The main responsibilities are separated across packages:
 
-There is no service layer, repository pattern, or middleware chain. Handlers call the store and tracker directly.
+- **Application wiring** (`internal/app/`) — configuration, dependency construction, route registration, background runtimes, and lifecycle management.
+- **HTTP and admin surfaces** (`internal/api/`, `internal/admin/`, `internal/httpx/`) — driver, rider, and admin APIs; the embedded browser-based admin UI; shared HTTP helpers and request logging.
+- **Authentication and authorization** (`internal/auth/`) — login and refresh-token flows, JWT validation, role checks, feed API keys, and rate limiters.
+- **Persistence** (`internal/store/`) — PostgreSQL access through `pgxpool`, embedded migrations, and sqlc-generated queries.
+- **Domain and runtime packages** (`internal/tracking/`, `internal/rider/`, `internal/feeds/`, `internal/reporting/`, `internal/alerting/`, and others) — vehicle state, schedule-aware processing, feed generation, reports, alerts, and health accounting.
+
+The package boundaries and permitted imports are enforced by `TestPackageLayout` (see §4.3).
 
 ### 2.2 Key Architectural Principles
 
@@ -87,46 +90,136 @@ There is no service layer, repository pattern, or middleware chain. Handlers cal
 
 | Actor | Interaction |
 |-------|-------------|
-| Driver Application | Sends periodic `POST /api/v1/locations` requests containing JSON vehicle location reports. |
-| GTFS-RT Consumer | Polls `GET /gtfs-rt/vehicle-positions` to retrieve the current vehicle positions feed as protobuf or JSON, and `GET /gtfs-rt/trip-updates` for each vehicle's measured delay (§6.3). |
-| Operator / Monitor | Queries `GET /api/v1/admin/status` to inspect uptime, active vehicle count, total tracked vehicles, and last update time. |
-| Infra / Orchestrator | Polls `GET /health` as a liveness check for container platforms, load balancers, or process supervisors. |
+| Driver Application | Authenticates through `/api/v1/auth/*`, uses the GTFS route/trip catalog, obtains its assigned vehicles, starts and ends trips, and submits live or historical location reports. |
+| Rider Application | Optionally registers and reports trip and position data through `/api/v1/rider/*` when rider mode is enabled (§8). |
+| GTFS-RT Consumer | Polls the VehiclePositions, TripUpdates, and ServiceAlerts feeds. When feed authentication is enabled, it supplies an API key. |
+| Operator / Administrator | Uses the browser-based admin UI at `/admin` and its protected APIs to manage users, vehicles, assignments, trips, API keys, alerts, reports, notices, and audit records. |
+| Infrastructure / Monitor | Uses `/health` and `/ready` for process liveness and database readiness, and may scrape `/metrics` when Prometheus metrics are explicitly enabled. |
 
 ### 3.3 Database Schema
 
-The core schema consists of two tables. Each `location_points` row references a `vehicles` row through `vehicle_id`, giving a one-to-many relationship from vehicles to recorded points. The schema enforces a non-empty vehicle id, latitude and longitude bounds, and a positive epoch `timestamp`. It also defines defaults for `label`, `trip_id`, `created_at`, `updated_at`, and `received_at`, and adds indexes on `location_points.vehicle_id` and `location_points.timestamp` (see `migrations/000001_init_schema.up.sql`).
+The schema has grown beyond the original `vehicles` and `location_points` tables. The main operational relationships include users and their vehicle assignments, driver trips, location history, API credentials, refresh/revocation records, the cached GTFS schedule, and rider-mode records. Supporting tables also back alerts, audit history, feed-health history, notices, imports, service-day summaries, and learned segment times.
+
+The following diagram shows the principal identity, driver, schedule-cache, and rider-mode relationships; it is not an exhaustive diagram of every supporting table. The schema is defined by the ordered SQL migrations in `migrations/`.
 
 ```mermaid
 erDiagram
+  users {
+    BIGSERIAL id PK
+    TEXT name
+    TEXT email UK
+    TEXT password_hash
+    TEXT role
+    TIMESTAMPTZ created_at
+    TIMESTAMPTZ updated_at
+  }
   vehicles {
     TEXT id PK
     TEXT label
+    TEXT agency_tag
+    BOOLEAN active
     TIMESTAMPTZ created_at
     TIMESTAMPTZ updated_at
+  }
+  user_vehicles {
+    BIGINT user_id FK
+    TEXT vehicle_id FK
+  }
+  trips {
+    BIGSERIAL id PK
+    BIGINT user_id FK
+    TEXT vehicle_id FK
+    TEXT route_id
+    TEXT gtfs_trip_id
+    TIMESTAMPTZ start_time
+    TIMESTAMPTZ end_time
+    TEXT status
   }
   location_points {
     BIGSERIAL id PK
     TEXT vehicle_id FK
+    TEXT driver_id
     TEXT trip_id
+    TEXT route_id
+    TEXT start_date
     FLOAT8 latitude
     FLOAT8 longitude
     FLOAT8 bearing
     FLOAT8 speed
     FLOAT8 accuracy
     BIGINT timestamp
+    TEXT occupancy_status
     TIMESTAMPTZ received_at
   }
+  api_keys {
+    BIGSERIAL id PK
+    TEXT name
+    TEXT key_hash UK
+    BOOLEAN active
+    TIMESTAMPTZ last_used_at
+  }
+  refresh_tokens {
+    BIGSERIAL id PK
+    TEXT token_hash UK
+    BIGINT user_id FK
+    TIMESTAMPTZ expires_at
+    TIMESTAMPTZ used_at
+  }
+  revoked_tokens {
+    TEXT jti PK
+    BIGINT user_id FK
+    TIMESTAMPTZ expires_at
+  }
+  gtfs_feed_cache {
+    SMALLINT id PK
+    TEXT source
+    BYTEA body
+    BYTEA sha256
+    TIMESTAMPTZ fetched_at
+  }
+  riders {
+    TEXT id PK
+    TEXT installation_id UK
+    TEXT tier
+  }
+  rides {
+    TEXT id PK
+    TEXT rider_id FK
+    TEXT trip_id
+    TEXT start_date
+    TEXT status
+  }
+  ride_points {
+    BIGSERIAL id PK
+    TEXT ride_id FK
+    FLOAT8 latitude
+    FLOAT8 longitude
+    BIGINT timestamp
+    TEXT outcome
+  }
+  users ||--o{ user_vehicles : assigned
+  vehicles ||--o{ user_vehicles : assigned
+  users ||--o{ trips : operates
+  vehicles ||--o{ trips : serves
   vehicles ||--o{ location_points : records
+  users ||--o{ refresh_tokens : owns
+  users ||--o{ revoked_tokens : revokes
+  riders ||--o{ rides : reports
+  rides ||--o{ ride_points : records
 ```
 
-The ER diagram shows the structural relationship only. Nullability, defaults, and `CHECK` constraints are enforced in the SQL schema rather than encoded directly in the diagram.
+`vehicles` also carries `agency_tag` and `active` (migration `000005`).
+`location_points` includes `driver_id` (migration `000003`), `route_id` and
+`start_date` (migration `000016`), and `occupancy_status` (migration `000021`)
+in addition to the original location fields. `api_keys` are stored as hashes;
+raw API keys are not persisted. Refresh tokens are likewise stored as hashes,
+and revoked access-token identifiers are recorded separately.
 
-Rider mode (§8) adds three more tables in `migrations/000012_riders.up.sql`.
-The migration always runs, so the tables exist whether or not
-`RIDER_MODE_ENABLED` is set; they simply stay empty when it is not. A `rides`
-row belongs to one `riders` row and owns the `ride_points` behind it, both with
-`ON DELETE CASCADE`, so forgetting a rider forgets everything reported under
-that installation.
+Rider mode (§8) adds `riders`, `rides`, and `ride_points` in
+`migrations/000012_riders.up.sql`. The migration always runs, so the tables
+exist whether or not `RIDER_MODE_ENABLED` is set; they simply stay empty when
+it is not. A `rides` row belongs to one `riders` row and owns the `ride_points`
+behind it, both with `ON DELETE CASCADE`.
 
 ```mermaid
 erDiagram
@@ -207,40 +300,40 @@ device's ride history; deleting a rider's data means deleting those rows directl
 
 ```mermaid
 graph TD
-  DA[Driver Application] -->|POST /api/v1/locations| H[HTTP Handlers]
-  GC[GTFS-RT Consumer] -->|GET /gtfs-rt/vehicle-positions| H
-  OM[Operator / Monitor] -->|GET /api/v1/admin/status| H
-  IO[Infra / Orchestrator] -->|GET /health| H
+  DA[Driver Application] -->|Auth, trips, locations| API[HTTP API]
+  RA[Rider Application] -->|Optional rider API| API
+  GC[GTFS-RT Consumer] -->|Positions, TripUpdates, ServiceAlerts| API
+  OP[Operator] -->|Browser| UI[Admin Web UI]
+  UI -->|Admin APIs| API
+  MON[Infrastructure / Prometheus] -->|Health, readiness, metrics| API
 
-  H -->|SaveLocation tx| S[(PostgreSQL Store)]
-  H -->|tracker.Update| T[In-Memory Tracker]
-
-  H -->|tracker.ActiveVehicles| T
-  T -->|active vehicles| H
-  H -->|build and serialize feed| GC
-
-  H -->|tracker.Status| T
-  T -->|status snapshot| H
-  H -->|admin status JSON| OM
-
-  H -->|health JSON| IO
-
-  S -.->|GetRecentLocations on startup| T
+  API -->|Persist and query| DB[(PostgreSQL)]
+  API -->|Update and read| T[In-Memory Tracker]
+  GTFS[GTFS Static Feed] -->|Load and refresh| IDX[GTFS Schedule Index]
+  DB -.->|Cached GTFS fallback| IDX
+  IDX --> API
+  API -->|Driver and rider entities| GC
+  DB -.->|Recent-location seed at startup| T
+  T --> API
+  RIDER[Rider Verification Runtime] <--> DB
+  RIDER -->|Publishable estimates| API
+  ALERTS[Alerts / Reporting / Feed Health] <--> DB
+  ALERTS --> API
 ```
 
-> **Note:** The Tracker is seeded from the database on startup to preserve active vehicle state across server restarts. If seeding fails, startup continues and a warning is logged.
+> **Note:** The diagram is a high-level view of the current server. Rider reporting is optional; feed API-key authentication and Prometheus metrics are configuration-controlled. The Tracker is seeded from recent database locations on startup; if seeding fails, startup continues and a warning is logged.
 
 ### 4.2 Core System Components
 
 Each component below says which package it is in. §4.3 is the whole layout: what each package holds, what it may import, the rules that keep it so and where the tests are.
 
-#### 4.2.1 `internal/app/main.go` — Entry Point & Wiring
+#### 4.2.1 `internal/app/` — Entry Point & Application Wiring
 
-Reads configuration from environment variables (`PORT`, `DATABASE_URL`, `STALENESS_THRESHOLD`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `IDLE_TIMEOUT`). Initialises the Store, runs migrations, creates the Tracker, seeds the tracker from the database using `GetRecentLocations` with `time.Now().Add(-maxAge)`, reinserts each seeded row through `tracker.Update()`, registers HTTP routes on stdlib's `ServeMux`, and starts the server. Handles graceful shutdown via `signal.NotifyContext` for `SIGINT` and `SIGTERM`, then calls `srv.Shutdown()` with a 10-second timeout.
+`cmd/server` delegates to `app.Main`. The `internal/app` package reads configuration, opens PostgreSQL and runs migrations, loads the GTFS static schedule (using the cached copy when the upstream feed is unavailable), initializes the tracker and optional rider runtime, and constructs the reporting, alerting, health, and retention components. It registers the HTTP routes and their authentication, authorization, API-key, rate-limit, and request-accounting wrappers on the standard-library `ServeMux`. It also owns background runtime lifecycles and graceful shutdown on `SIGINT` / `SIGTERM`.
 
-#### 4.2.2 `internal/api/handlers.go` — HTTP Handlers
+#### 4.2.2 `internal/api/`, `internal/admin/`, and `internal/httpx/` — HTTP Surfaces
 
-Contains the handler factories `HandlePostLocation` and `HandleAdminStatus`, in the `api` package (`internal/api/handlers.go`). The feed endpoint's `HandleGetFeed`, with the `buildFeed()` it calls, is in the `feeds` package (`internal/feeds/feed.go`). The `/health` liveness endpoint is registered inline in `main.go`. Handlers are plain functions that close over their dependencies (`store`, `tracker`, `startTime`) — no global HTTP state.
+`internal/api/` contains the JSON APIs for driver authentication, location ingestion and history, trips, vehicles, the GTFS catalog, admin operations, rider mode, and Prometheus metrics. GTFS-Realtime feed handlers live in `internal/feeds/`. `internal/admin/` serves the browser-based admin application and its static assets, embedded into the server binary. `internal/httpx/` provides shared HTTP behavior such as JSON decoding and responses, paging, client-address handling, compression, and request logging. Route registration and middleware composition are centralized in `internal/app/`.
 
 #### 4.2.3 `internal/store/` — PostgreSQL Persistence
 
@@ -256,7 +349,7 @@ A `map[string]*VehicleState` guarded by `sync.RWMutex`. A background goroutine t
 
 #### 4.2.5 `internal/store/db/` — sqlc-Generated Layer
 
-The directory contains two source files and three generated files. `query.sql` defines the named SQL queries (`CreateVehicleIfMissing`, `InsertLocationPoint`, `GetRecentLocations`), and `sqlc.yml` configures code generation (engine: PostgreSQL, sql package: `pgx/v5`, output package: `db`). Running `sqlc generate` from this directory regenerates the three output files: `db.go` (DBTX interface + `Queries` type), `models.go` (`LocationPoint` and `Vehicle` structs), and `query.sql.go` (typed Go wrappers for each query). The generated files are marked `DO NOT EDIT` — modify `query.sql` or `sqlc.yml` instead and regenerate.
+The directory contains the SQL query definitions and sqlc configuration, alongside generated Go code for the database interface, models, batch support, and typed query methods. `sqlc.yml` configures PostgreSQL and the `pgx/v5` output package. Run `sqlc generate` from this directory after changing `query.sql` or `sqlc.yml`; do not edit generated files by hand.
 
 
 ### 4.3 Package Layout
@@ -398,11 +491,19 @@ sequenceDiagram
 
 | Method | Path | Response | Purpose |
 |--------|------|----------|---------|
-| `POST` | `/api/v1/locations` | `201` / `4xx` / `5xx` JSON | Ingest a vehicle location report. |
-| `GET` | `/gtfs-rt/vehicle-positions` | `200` protobuf or JSON | Return GTFS-RT feed of active vehicles. |
-| `GET` | `/gtfs-rt/trip-updates` | `200` protobuf or JSON | Return GTFS-RT trip updates: the measured delay of each active vehicle whose delay is known. |
+| `POST` | `/api/v1/auth/login`, `/api/v1/auth/refresh` | `200` JSON / `4xx` JSON | Authenticate a user and rotate or refresh access credentials. |
+| `POST` | `/api/v1/locations` | `201` / `4xx` / `5xx` JSON | Ingest an authenticated driver's live vehicle location report. |
+| `POST` | `/api/v1/locations/history` | `200` JSON / `4xx` JSON | Upload a driver's historical location batch. |
+| `GET` | `/api/v1/gtfs/routes`, `/api/v1/gtfs/routes/{route_id}/trips`, `/api/v1/gtfs/trips/{trip_id}` | `200` JSON | Serve the configured GTFS schedule catalog to authenticated drivers. |
+| `GET` | `/gtfs-rt/vehicle-positions` | `200` protobuf or JSON | Return the merged driver and (when enabled) rider VehiclePositions feed. |
+| `GET` | `/gtfs-rt/trip-updates` | `200` protobuf or JSON | Return GTFS-RT trip updates for driver vehicles whose measured delay is known. |
+| `GET` | `/gtfs-rt/service-alerts` | `200` protobuf or JSON | Return the configured service-alert feed. |
 | `GET` | `/api/v1/admin/status` | `200` JSON | Return server uptime, active vehicle count, total tracked vehicle count, and last update time. |
-| `GET` | `/health` | `200` JSON | Liveness probe returning `{"status":"ok"}`. |
+| `GET` | `/api/v1/admin/health` | `200` JSON | Return feed-health counters and recent reporting totals for the admin UI. |
+| varies | `/api/v1/rider/*` | JSON | Optional rider registration, ride lifecycle, position batches, and trip status (§8). |
+| `GET` | `/health`, `/ready` | `200` / `503` JSON | Liveness and database-readiness probes. |
+| `GET` | `/metrics` | Prometheus text / `401` JSON | Optional Prometheus metrics endpoint, enabled only with a valid metrics token. |
+| `GET` | `/admin/*` | HTML / static assets | Browser-based admin application (when the admin UI is enabled). |
 
 Authentication is per endpoint, not global:
 
@@ -519,9 +620,9 @@ The admin status endpoint uses the same tracker state and returns:
 
 A few implementation details matter:
 
-- `vehicles.label` exists in the schema but is not populated by current application code; inserts rely on the column default `''`.
+- Vehicle labels and metadata are managed through the admin API; a vehicle label is included in the feed when it is non-empty.
 - Recent-location seeding is based on database `received_at`, not the client-supplied `timestamp`.
-- `bearing`, `speed`, and `accuracy` are always written as non-NULL values because `LocationReport` uses plain `float64` fields.
+- Optional report fields such as `bearing`, `speed`, `accuracy`, and `occupancy_status` preserve whether the driver supplied a value; omitted fields remain absent rather than being forced to zero.
 
 ### 6.6 Deployment & Configuration
 
@@ -532,18 +633,23 @@ Docker Compose provides a local development environment:
 - **`db` service:** `postgres:17-alpine`, healthcheck via `pg_isready -U postgres`, data persisted in a named volume.
 - **`server` service:** builds from the repository root, maps `8080:8080`, sets `PORT`, `DATABASE_URL`, and `STALENESS_THRESHOLD`, and waits for the database healthcheck before starting.
 
-**Environment variables:**
+**Core environment variables:**
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `8080` | HTTP listen port. |
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable` | PostgreSQL connection string. |
-| `STALENESS_THRESHOLD` | `5m` | Max age for a vehicle to be considered active. |
+| `STALENESS_THRESHOLD` | `5m` | Max age for a driver vehicle to be considered active. |
 | `READ_TIMEOUT` | `15s` | HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `15s` | HTTP server write timeout. |
 | `IDLE_TIMEOUT` | `60s` | HTTP server idle connection timeout. |
+| `GTFS_STATIC_URL` | required | URL of the GTFS static feed used by the driver catalog and schedule-aware processing. |
+| `FEED_AUTH_ENABLED` | `false` | Require API keys for GTFS-Realtime feed endpoints. |
+| `METRICS_ENABLED` | `false` | Register the Prometheus metrics endpoint when enabled with a valid token. |
+| `METRICS_TOKEN` | unset | Bearer token required by `/metrics` when metrics are enabled. |
+| `RIDER_MODE_ENABLED` | `false` | Enable rider registration, verification, and rider-derived feed entities. |
 
-All duration environment variables are parsed with `time.ParseDuration`; invalid values are logged and the built-in defaults are used.
+This is a summary of the principal server settings, not an exhaustive configuration reference. Rider-mode thresholds, trusted-feed polling, retention, proxy handling, admin bootstrap, and other settings are documented in `docs/configuration.md`. Duration environment variables are parsed with `time.ParseDuration`; invalid values are logged and the relevant built-in defaults are used.
 
 `Makefile` provides convenience targets for local development and maintenance:
 
@@ -554,41 +660,19 @@ All duration environment variables are parsed with `time.ParseDuration`; invalid
 
 ### 6.7 Testing Strategy
 
-Where the tests are, and how they share fixtures and the test database, is in §4.3. These tests cover the components this document describes:
+Tests are organized alongside the packages they exercise. The suite includes package-level unit tests for validation, authentication, tracking, feed generation, rider verification, reporting, alerting, and related domain behavior. `internal/app` tests exercise route registration, middleware composition, and end-to-end request flows; `internal/admin` includes browser-oriented tests for the admin UI.
 
-#### `internal/api/handlers_test.go` — Handler Unit Tests
-
-All handler tests use `httptest.NewRequest` / `httptest.NewRecorder`; no real database or port is needed. An `apitest.MockStore` implements the `LocationSaver` interface so `SaveLocation` errors can be injected. Tests cover:
-
-- `buildFeed()` correctness (empty feed, multi-vehicle feed, conditional `TripDescriptor`), in `internal/feeds/feed_test.go`.
-- `GET /gtfs-rt/vehicle-positions`: protobuf and JSON serialization, empty feed behavior, stale vehicle exclusion.
-- `POST /api/v1/locations`: all validation error paths, happy path, DB failure isolation, `Content-Type` enforcement, `application/json; charset=utf-8` acceptance, unknown field rejection, malformed JSON rejection, and trailing data handling.
-- `GET /api/v1/admin/status`: empty and populated tracker behavior, uptime calculation, and zero-count JSON fields.
-
-#### `internal/tracking/tracker_test.go` — Tracker Unit Tests
-
-Tests cover: `Update` and overwrite semantics, multi-vehicle tracking, staleness filtering, concurrent read/write safety (100-goroutine stress), concurrent cleanup interaction, constructor panics for non-positive `maxAge`, background cleanup, `Stop` idempotency, and `Status` aggregation.
-
-#### `internal/store/store_test.go` — PostgreSQL Integration Tests
-
-Skipped automatically when `DATABASE_URL` is not set; they reach the database through `internal/store/storetest` (§4.3). Tests require a live PostgreSQL instance and cover: store creation and migration, `SaveLocation` happy path with verification, a second report neither adding nor rewriting the vehicle row, `GetRecentLocations()` with `DISTINCT ON` and cutoff filtering, DB constraint violations with rollback verification, numeric field round-trips, and migration idempotency.
-
-At the time this document was written, `go test ./...` passes locally without a database by skipping the PostgreSQL integration tests when `DATABASE_URL` is unset.
-
+PostgreSQL integration tests use the shared helpers in `internal/store/storetest`. They require `DATABASE_URL`; locally they skip when it is unset, while CI configures a PostgreSQL service for the database-backed test suite. Run the repository's primary test suite with `go test ./...`.
 ---
 
 ## 7. Extending the System
 
 | Area | Possible Enhancement |
 |------|---------------------|
-| Input Model | Change `bearing`, `speed`, `accuracy` to `*float64` on `LocationReport` to distinguish "not provided" from zero. |
-| Authentication | Add API key or JWT validation for the `POST /api/v1/locations` endpoint. |
-| Feed Consumers | Serve incremental GTFS-RT feed (`DIFFERENTIAL` incrementality) to reduce consumer bandwidth. |
-| Admin API | Add CRUD endpoints to manage vehicles (label, metadata). |
-| Observability | Expose Prometheus metrics (request count, latency, active vehicles, DB query duration). |
-| Rate Limiting | Per-vehicle or per-IP rate limiting on the ingestion endpoint. |
-| CI/CD | Expand the existing GitHub Actions workflow (currently `go vet ./...` and `go test ./...` on every push and pull request to `main`) to add PostgreSQL-backed integration tests and Docker image publishing. |
-| Router | Adopt a third-party router (e.g. Chi) if middleware or path-parameter needs grow. |
+| Input Model | Consider further refinements to optional location metadata and validation as client requirements evolve. |
+| Feed Consumers | Serve incremental GTFS-RT feeds (`DIFFERENTIAL` incrementality) if consumer needs and GTFS-RT semantics justify the added state management. |
+| Observability | Add distributed tracing and deeper request/handler and database-operation latency instrumentation. The existing opt-in, bearer-token-protected `/metrics` endpoint already exposes operational counters and gauges; see `docs/deployment.md`. |
+| Operations | Expand dashboards and alerting around the metrics already exposed, and document deployment-specific scrape and retention practices. |
 
 ---
 
