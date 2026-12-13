@@ -1,9 +1,13 @@
 package org.onebusaway.vehicletracker.data.map
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -23,6 +27,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -106,6 +111,7 @@ class MapFileDownloader(
             when (val first = attempt(request, resume, onVersion, onProgress)) {
                 // The host would not serve the rest of the part: start over, once.
                 Attempt.RangeRefused -> {
+                    currentCoroutineContext().ensureActive()
                     request.part.delete()
                     (attempt(request, null, onVersion, onProgress) as? Attempt.Done)?.result
                         ?: FetchResult.Failed(MapFailure.NETWORK)
@@ -115,8 +121,11 @@ class MapFileDownloader(
         } catch (e: UnknownServiceException) {
             // OkHttp's refusal, before it connects, to send plain http the network security policy
             // blocks. Nothing else throws it for this client on Android 8 and up.
+            currentCoroutineContext().ensureActive()
             FetchResult.Failed(MapFailure.CLEARTEXT_BLOCKED)
         } catch (e: IOException) {
+            // Cancellation also closes the HTTP call and surfaces as IOException from blocking I/O.
+            currentCoroutineContext().ensureActive()
             // The part keeps what arrived, for the next try to carry on from.
             FetchResult.Failed(MapFailure.NETWORK)
         }
@@ -147,66 +156,94 @@ class MapFileDownloader(
                 ?: request.knownVersion?.lastModified?.let { http.header("If-Modified-Since", it) }
         }
 
-        client.newCall(http.build()).await().use { response ->
-            val version = FileVersion(response.header("ETag"), response.header("Last-Modified"))
-            val start: Long
-            val total: Long
-            when (response.code) {
-                HTTP_NOT_MODIFIED -> return Attempt.Done(FetchResult.Unchanged)
-                HTTP_RANGE_NOT_SATISFIABLE ->
-                    return if (resume != null) Attempt.RangeRefused else Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
-                HTTP_OK -> {
-                    // A host that ignores If-None-Match still names the version it sends.
-                    if (resume == null && version.sameAs(request.knownVersion)) return Attempt.Done(FetchResult.Unchanged)
-                    start = 0
-                    total = response.body?.contentLength() ?: -1
+        val finished = AtomicBoolean(false)
+        return coroutineScope {
+            val call = client.newCall(http.build())
+            // Cancel the underlying OkHttp call immediately if cancelled while streaming the body.
+            val watcher = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (!finished.get()) call.cancel()
                 }
-                HTTP_PARTIAL_CONTENT -> {
-                    val range = contentRange(response.header("Content-Range"))
-                    if (resume == null || range == null || range.first != offset) {
-                        request.part.delete()
-                        return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
-                    }
-                    start = offset
-                    total = range.second
+            }
+            try {
+                call.await().use { response ->
+                    readResponse(request, resume, offset, response, onVersion, onProgress)
                 }
-                else -> return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
+            } finally {
+                finished.set(true)
+                watcher.cancel()
             }
-            val source = response.body?.source() ?: return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
-
-            val directory = requireNotNull(request.part.absoluteFile.parentFile)
-            directory.mkdirs()
-            val needed = (if (total > 0) total - start else 0L) + SPACE_TO_SPARE
-            // The space it needs, not the file's size: with only the file's, the driver could free that much and still be short.
-            if (freeSpace(directory) < needed) return Attempt.Done(FetchResult.Failed(MapFailure.NO_SPACE, version, needed.takeIf { total > 0 }))
-
-            // The first bytes say whether this is a map file at all, so a wrong URL costs a few
-            // bytes rather than the whole download.
-            if (start == 0L && !source.startsWith(MAGIC)) return Attempt.Done(FetchResult.Failed(MapFailure.INVALID_FILE, version))
-
-            onVersion(version)
-            var written = start
-            FileOutputStream(request.part, start > 0).use { out ->
-                val buffer = ByteArray(BUFFER_BYTES)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val read = source.read(buffer)
-                    if (read == -1) break
-                    out.write(buffer, 0, read)
-                    written += read
-                    onProgress(written, total)
-                }
-                out.fd.sync()
-            }
-
-            if (total > 0 && written != total) return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
-            if (!headerMatchesLength(request.part)) {
-                request.part.delete()
-                return Attempt.Done(FetchResult.Failed(MapFailure.INVALID_FILE, version))
-            }
-            Files.move(request.part.toPath(), request.target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            return Attempt.Done(FetchResult.Complete(version, written))
         }
+    }
+
+    private suspend fun readResponse(
+        request: FetchRequest,
+        resume: FileVersion?,
+        offset: Long,
+        response: Response,
+        onVersion: suspend (FileVersion) -> Unit,
+        onProgress: (Long, Long) -> Unit,
+    ): Attempt {
+        val version = FileVersion(response.header("ETag"), response.header("Last-Modified"))
+        val start: Long
+        val total: Long
+        when (response.code) {
+            HTTP_NOT_MODIFIED -> return Attempt.Done(FetchResult.Unchanged)
+            HTTP_RANGE_NOT_SATISFIABLE ->
+                return if (resume != null) Attempt.RangeRefused else Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
+            HTTP_OK -> {
+                // A host that ignores If-None-Match still names the version it sends.
+                if (resume == null && version.sameAs(request.knownVersion)) return Attempt.Done(FetchResult.Unchanged)
+                start = 0
+                total = response.body?.contentLength() ?: -1
+            }
+            HTTP_PARTIAL_CONTENT -> {
+                val range = contentRange(response.header("Content-Range"))
+                if (resume == null || range == null || range.first != offset) {
+                    request.part.delete()
+                    return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
+                }
+                start = offset
+                total = range.second
+            }
+            else -> return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
+        }
+        val source = response.body?.source() ?: return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
+
+        val directory = requireNotNull(request.part.absoluteFile.parentFile)
+        directory.mkdirs()
+        val needed = (if (total > 0) total - start else 0L) + SPACE_TO_SPARE
+        // The space it needs, not the file's size: with only the file's, the driver could free that much and still be short.
+        if (freeSpace(directory) < needed) return Attempt.Done(FetchResult.Failed(MapFailure.NO_SPACE, version, needed.takeIf { total > 0 }))
+
+        // The first bytes say whether this is a map file at all, so a wrong URL costs a few
+        // bytes rather than the whole download.
+        if (start == 0L && !source.startsWith(MAGIC)) return Attempt.Done(FetchResult.Failed(MapFailure.INVALID_FILE, version))
+
+        onVersion(version)
+        var written = start
+        FileOutputStream(request.part, start > 0).use { out ->
+            val buffer = ByteArray(BUFFER_BYTES)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val read = source.read(buffer)
+                if (read == -1) break
+                out.write(buffer, 0, read)
+                written += read
+                onProgress(written, total)
+            }
+            out.fd.sync()
+        }
+
+        if (total > 0 && written != total) return Attempt.Done(FetchResult.Failed(MapFailure.NETWORK, version))
+        if (!headerMatchesLength(request.part)) {
+            request.part.delete()
+            return Attempt.Done(FetchResult.Failed(MapFailure.INVALID_FILE, version))
+        }
+        Files.move(request.part.toPath(), request.target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        return Attempt.Done(FetchResult.Complete(version, written))
     }
 
     companion object {

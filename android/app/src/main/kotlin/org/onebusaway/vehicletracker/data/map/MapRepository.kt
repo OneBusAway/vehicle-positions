@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -71,8 +72,10 @@ class MapRepository @Inject constructor(
 
     private val started: Job = scope.launch { orLogged("Reading the map record", otherwise = {}) { start() } }
     private val lock = Any()
+    private var dispatchTail: Job? = null
     private var running: Job? = null
     private var runningFor: SignIn? = null
+    private var runningCanNudge = false
 
     /** Completed to cut short the wait before the running refresh's next retry. */
     private var waiting: CompletableDeferred<Unit>? = null
@@ -88,7 +91,7 @@ class MapRepository @Inject constructor(
      * stops first, so no download can bring it back. The file goes at once if no map is open, and otherwise when the app
      * next starts. One that can't be saved leaves the map here, saying so, for the driver to try again.
      */
-    override fun delete() = runNext { signIn ->
+    override fun delete() = runNext(canBeNudged = false) { signIn ->
         // Started, it is done: a refresh for the next sign-in waits for it.
         withContext(NonCancellable) {
             signIn?.let { orLogged("Deleting the map", otherwise = { deleteFailed() }) { deleteFor(it.server) } }
@@ -99,7 +102,7 @@ class MapRepository @Inject constructor(
      * Downloads the server's map again, as a new file, and switches to it as an update does. One the driver deleted comes
      * back. Until it is here, a broken connection is tried again as for the first copy.
      */
-    override fun getAgain() = runNext { signIn ->
+    override fun getAgain() = runNext(canBeNudged = true) { signIn ->
         signIn ?: return@runNext
         val cleared = withContext(NonCancellable) {
             orLogged("Reading the map record", otherwise = { false }) {
@@ -121,24 +124,35 @@ class MapRepository @Inject constructor(
      * Runs [work] for the driver signed in, once what is under way has stopped. With [nudges], one for the same sign-in
      * already under way is left to go on, and one waiting to retry asks at once instead.
      */
-    private fun runNext(nudges: Boolean = false, work: suspend (SignIn?) -> Unit) {
-        scope.launch {
-            val signIn = orLogged("Reading the session", otherwise = { null }) { signIn() }
-            synchronized(lock) {
-                if (nudges && running?.isActive == true && runningFor == signIn) {
-                    waiting?.complete(Unit)
-                    return@launch
+    private fun runNext(
+        nudges: Boolean = false,
+        canBeNudged: Boolean = nudges,
+        work: suspend (SignIn?) -> Unit,
+    ) {
+        val dispatch = synchronized(lock) {
+            val previousDispatch = dispatchTail
+            // Serialize session reads and job replacement in call order so delete/getAgain never invert.
+            scope.launch(start = CoroutineStart.LAZY) {
+                previousDispatch?.join()
+                val signIn = orLogged("Reading the session", otherwise = { null }) { signIn() }
+                synchronized(lock) {
+                    if (nudges && runningCanNudge && running?.isActive == true && runningFor == signIn) {
+                        waiting?.complete(Unit)
+                        return@launch
+                    }
+                    val previous = running
+                    runningFor = signIn
+                    runningCanNudge = canBeNudged
+                    running = scope.launch {
+                        // Even stopped itself, it waits, so what comes after it never runs beside a delete still saving.
+                        withContext(NonCancellable) { previous?.cancelAndJoin() }
+                        started.join()
+                        work(signIn)
+                    }
                 }
-                val previous = running
-                runningFor = signIn
-                running = scope.launch {
-                    // Even stopped itself, it waits, so what comes after it never runs beside a delete still saving.
-                    withContext(NonCancellable) { previous?.cancelAndJoin() }
-                    started.join()
-                    work(signIn)
-                }
-            }
+            }.also { dispatchTail = it }
         }
+        dispatch.start()
     }
 
     private suspend fun deleteFor(server: String) {
@@ -188,10 +202,12 @@ class MapRepository @Inject constructor(
         var wait = FIRST_RETRY_MS
         var lastFailed = false
         while (true) {
-            val outcome = orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) { check(signIn.server, asked, lastFailed) }
-            if (outcome == Outcome.DONE) return
-            lastFailed = outcome == Outcome.RETRY
             val nudged = try {
+                val outcome = orLogged("The map check", otherwise = { failed(MapFailure.UNEXPECTED, retry = false, asked = asked) }) {
+                    check(signIn.server, asked, lastFailed)
+                }
+                if (outcome == Outcome.DONE) return
+                lastFailed = outcome == Outcome.RETRY
                 waitToRetry(wait)
             } catch (e: CancellationException) {
                 // Stopped, as by a refresh for another driver: nothing tries again for this copy now.
