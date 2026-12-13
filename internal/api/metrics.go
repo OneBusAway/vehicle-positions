@@ -216,7 +216,7 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 				metricSample{value: uint64(stats.EmptyAcquireCount)})
 
 			writeMetric(&out, "vehicle_positions_db_pool_connections_created_total", "counter",
-				"New PostgreSQL connections opened by the pool since the server started.",
+				"PostgreSQL connection construction attempts initiated by the pool, including failed attempts, since the server started.",
 				metricSample{value: uint64(stats.NewConnsCount)})
 			writeMetric(&out, "vehicle_positions_db_pool_connections_destroyed_total", "counter",
 				"PostgreSQL connections destroyed by the pool since the server started, by reason.",

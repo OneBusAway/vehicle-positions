@@ -876,7 +876,7 @@ scrape_configs:
 | `vehicle_positions_build_info{goversion,revision}` | Always 1. The published image is built without git, so its `revision` is `unknown`. |
 | `vehicle_positions_db_pool_connections{state}`, `vehicle_positions_db_pool_max_connections` | Current acquired, idle, total and constructing connections, and the configured maximum. |
 | `vehicle_positions_db_pool_acquires_total`, `_canceled_acquires_total`, `_empty_acquires_total` | Successful acquisitions, acquisitions canceled by their context, and successful acquisitions that waited because the pool was empty. |
-| `vehicle_positions_db_pool_connections_created_total`, `..._connections_destroyed_total{reason}` | New connections opened and connections destroyed by the pool, with destruction reason `max_lifetime` or `idle`. |
+| `vehicle_positions_db_pool_connections_created_total`, `..._connections_destroyed_total{reason}` | Connection construction attempts initiated by the pool (including failed attempts), and connections destroyed by the pool, with destruction reason `max_lifetime` or `idle`. |
 
 The counts are kept in memory, so a restart starts them again from zero;
 Prometheus's `rate()` and `increase()` handle that. For example, alert on
