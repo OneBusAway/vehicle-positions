@@ -333,7 +333,7 @@ Each component below says which package it is in. §4.3 is the whole layout: wha
 
 #### 4.2.2 `internal/api/`, `internal/admin/`, and `internal/httpx/` — HTTP Surfaces
 
-`internal/api/` contains the JSON APIs for driver authentication, location ingestion and history, trips, vehicles, the GTFS catalog, admin operations, rider mode, and Prometheus metrics. GTFS-Realtime feed handlers live in `internal/feeds/`. `internal/admin/` serves the browser-based admin application and its static assets, embedded into the server binary. `internal/httpx/` provides shared HTTP behavior such as JSON decoding and responses, paging, client-address handling, compression, and request logging. Route registration and middleware composition are centralized in `internal/app/`.
+`internal/api/` contains the JSON APIs for location ingestion and history, trips, vehicles, the GTFS catalog, admin operations, rider mode, and Prometheus metrics. Driver authentication handlers and middleware live in `internal/auth/`. GTFS-Realtime feed handlers live in `internal/feeds/`. `internal/admin/` serves the browser-based admin application and its static assets, embedded into the server binary. `internal/httpx/` provides shared HTTP behavior such as JSON decoding and responses, paging, client-address handling, compression, and request logging. Route registration and middleware composition are centralized in `internal/app/`.
 
 #### 4.2.3 `internal/store/` — PostgreSQL Persistence
 
@@ -493,7 +493,7 @@ sequenceDiagram
 |--------|------|----------|---------|
 | `POST` | `/api/v1/auth/login`, `/api/v1/auth/refresh` | `200` JSON / `4xx` JSON | Authenticate a user and rotate or refresh access credentials. |
 | `POST` | `/api/v1/locations` | `201` / `4xx` / `5xx` JSON | Ingest an authenticated driver's live vehicle location report. |
-| `POST` | `/api/v1/locations/history` | `200` JSON / `4xx` JSON | Upload a driver's historical location batch. |
+| `POST` | `/api/v1/locations/history` | `201` JSON / `4xx` JSON | Upload a driver's historical location batch. |
 | `GET` | `/api/v1/gtfs/routes`, `/api/v1/gtfs/routes/{route_id}/trips`, `/api/v1/gtfs/trips/{trip_id}` | `200` JSON | Serve the configured GTFS schedule catalog to authenticated drivers. |
 | `GET` | `/gtfs-rt/vehicle-positions` | `200` protobuf or JSON | Return the merged driver and (when enabled) rider VehiclePositions feed. |
 | `GET` | `/gtfs-rt/trip-updates` | `200` protobuf or JSON | Return GTFS-RT trip updates for driver vehicles whose measured delay is known. |
@@ -501,8 +501,9 @@ sequenceDiagram
 | `GET` | `/api/v1/admin/status` | `200` JSON | Return server uptime, active vehicle count, total tracked vehicle count, and last update time. |
 | `GET` | `/api/v1/admin/health` | `200` JSON | Return feed-health counters and recent reporting totals for the admin UI. |
 | varies | `/api/v1/rider/*` | JSON | Optional rider registration, ride lifecycle, position batches, and trip status (§8). |
-| `GET` | `/health`, `/ready` | `200` / `503` JSON | Liveness and database-readiness probes. |
-| `GET` | `/metrics` | Prometheus text / `401` JSON | Optional Prometheus metrics endpoint, enabled only with a valid metrics token. |
+| `GET` | `/health` | `200` JSON | Liveness probe; returns 200 while the process is running. |
+| `GET` | `/ready` | `200` / `503` JSON | Database-readiness probe; returns 503 when readiness checks fail. |
+| `GET` | `/metrics` | Prometheus text / `401` JSON | Available only when `METRICS_ENABLED=true`; requires a valid `METRICS_TOKEN`. |
 | `GET` | `/admin/*` | HTML / static assets | Browser-based admin application (when the admin UI is enabled). |
 
 Authentication is per endpoint, not global:
@@ -639,13 +640,14 @@ Docker Compose provides a local development environment:
 |----------|---------|-------------|
 | `PORT` | `8080` | HTTP listen port. |
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable` | PostgreSQL connection string. |
+| `JWT_SECRET` | required (at least 32 bytes) | Secret used to sign and verify JWTs. |
 | `STALENESS_THRESHOLD` | `5m` | Max age for a driver vehicle to be considered active. |
 | `READ_TIMEOUT` | `15s` | HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `15s` | HTTP server write timeout. |
 | `IDLE_TIMEOUT` | `60s` | HTTP server idle connection timeout. |
 | `GTFS_STATIC_URL` | required | URL of the GTFS static feed used by the driver catalog and schedule-aware processing. |
 | `FEED_AUTH_ENABLED` | `false` | Require API keys for GTFS-Realtime feed endpoints. |
-| `METRICS_ENABLED` | `false` | Register the Prometheus metrics endpoint when enabled with a valid token. |
+| `METRICS_ENABLED` | `false` | Register `/metrics` when true; requests also require a valid `METRICS_TOKEN`. |
 | `METRICS_TOKEN` | unset | Bearer token required by `/metrics` when metrics are enabled. |
 | `RIDER_MODE_ENABLED` | `false` | Enable rider registration, verification, and rider-derived feed entities. |
 
