@@ -389,64 +389,33 @@ func simVehicleID(runID string, i int) string {
 func provisionDrivers(ctx context.Context, client *http.Client, baseURL string, admin *session, runID string, n int) ([]*session, error) {
 	sessions := make([]*session, 0, n)
 	for i := 0; i < n; i++ {
-		log.Printf("vehicle %d/%d: generating credentials", i+1, n)
-
 		vehicleID := simVehicleID(runID, i)
-		email := fmt.Sprintf(
-			"sim-driver-%03d-%s@simulator.invalid",
-			i+1,
-			runID,
-		)
-
+		email := fmt.Sprintf("sim-driver-%03d-%s@simulator.invalid", i+1, runID)
 		password, err := randomSecret()
 		if err != nil {
 			return nil, err
 		}
-
-		log.Printf("vehicle %d/%d: obtaining admin token", i+1, n)
-
 		adminToken, err := admin.accessToken(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("the admin's session: %w", err)
 		}
-
-		log.Printf("vehicle %d/%d: creating vehicle", i+1, n)
-
-		if err := postJSON(
-			ctx, client, baseURL+"/api/v1/admin/vehicles", adminToken,
-			map[string]string{
-				"id":    vehicleID,
-				"label": fmt.Sprintf("Simulated Vehicle %03d", i+1),
-			}, nil,
-		); err != nil {
+		if err := postJSON(ctx, client, baseURL+"/api/v1/admin/vehicles", adminToken,
+			map[string]string{"id": vehicleID, "label": fmt.Sprintf("Simulated Vehicle %03d", i+1)}, nil); err != nil {
 			return nil, fmt.Errorf("creating vehicle %s: %w", vehicleID, err)
 		}
-
-		log.Printf("vehicle %d/%d: creating driver user", i+1, n)
-
 		userID, err := createDriver(ctx, client, baseURL, adminToken, email, password, i+1)
 		if err != nil {
 			return nil, err
 		}
-
-		log.Printf("vehicle %d/%d: assigning driver", i+1, n)
-
-		if err := postJSON(
-			ctx, client, baseURL+"/api/v1/admin/assignments", adminToken,
-			map[string]any{"user_id": userID, "vehicle_id": vehicleID}, nil,
-		); err != nil {
+		if err := postJSON(ctx, client, baseURL+"/api/v1/admin/assignments", adminToken,
+			map[string]any{"user_id": userID, "vehicle_id": vehicleID}, nil); err != nil {
 			return nil, fmt.Errorf("assigning driver %d to %s: %w", i+1, vehicleID, err)
 		}
-
-		log.Printf("vehicle %d/%d: logging driver in", i+1, n)
-
 		tokens, err := loginWithRetry(ctx, client, baseURL, email, password)
 		if err != nil {
 			return nil, fmt.Errorf("driver %d: %w", i+1, err)
 		}
-
 		sessions = append(sessions, newSession(vehicleID, baseURL, client, tokens, wallClock))
-
 		if i < n-1 && !sleepCtx(ctx, provisionStagger) {
 			return nil, ctx.Err()
 		}
