@@ -534,4 +534,93 @@ import Testing
         await env.reporter.end()
         #expect(await events.waitForEnd() == .userRequested, "and it was never superseded")
     }
+
+    private func beginHeldEnd(_ env: Env) async throws -> (events: EventCollector, endTask: Task<Void, Never>) {
+        let stream = try await env.reporter.start(TripDescriptor(tripID: "T1"))
+        let events = EventCollector(stream)
+        #expect(await events.wait { $0.contains(.started(rideID: "ride1")) })
+
+        env.transport.hold("POST end", .waitForRelease)
+        let endTask = Task { await env.reporter.end(reason: .userRequested) }
+        #expect(await env.transport.waitForRequest(matching: "POST end"))
+        #expect(await env.clock.waitForSleepers(atLeast: 1))
+        return (events, endTask)
+    }
+
+    @Test func startWaitsForInFlightEndToFinish() async throws {
+        let env = Env()
+        env.transport.script("POST register", FakeRideTransport.ok(201, json: Env.registerJSON))
+        env.transport.script(
+            "POST rides",
+            FakeRideTransport.ok(201, json: Env.startJSON),
+            FakeRideTransport.ok(201, json: Env.startJSON.replacingOccurrences(of: "ride1", with: "ride2"))
+        )
+        env.transport.script("POST end", FakeRideTransport.ok(json: Env.endJSON))
+
+        let (e1, firstEnd) = try await beginHeldEnd(env)
+
+        let secondStart = Task { try await env.reporter.start(TripDescriptor(tripID: "T2")) }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(env.transport.requests(matching: "POST end").count == 1, "end request must be held in flight")
+        #expect(env.transport.requests(matching: "POST rides").count == 1, "new ride must wait for active teardown")
+        #expect(env.location.handles.count == 1, "new background handle must not overlap the closing one")
+        #expect(env.location.handles[0].invalidated == false)
+
+        env.transport.release("POST end")
+        await firstEnd.value
+        let s2 = try await secondStart.value
+        let e2 = EventCollector(s2)
+
+        #expect(await e1.waitForEnd() == .userRequested)
+        #expect(await e2.wait { $0.contains(.started(rideID: "ride2")) })
+        #expect(env.location.handles.count == 2)
+        #expect(env.location.handles[0].invalidated)
+        #expect(env.transport.requests(matching: "POST rides").count == 2, "new ride starts once teardown finishes")
+
+        await env.reporter.end()
+    }
+
+    @Test func concurrentEndWaitsForInFlightEndToComplete() async throws {
+        actor CompletionFlag {
+            private(set) var completed = false
+            func mark() { completed = true }
+        }
+
+        let env = Env(); env.scriptHappyPath()
+        let (events, firstEnd) = try await beginHeldEnd(env)
+
+        let flag = CompletionFlag()
+        let secondEnd = Task {
+            await env.reporter.end(reason: .maxDuration)
+            await flag.mark()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await flag.completed == false, "concurrent end must await the active teardown")
+        #expect(await env.reporter.isActive)
+        #expect(env.transport.requests(matching: "POST end").count == 1)
+
+        env.transport.release("POST end")
+        await firstEnd.value
+        await secondEnd.value
+        #expect(await flag.completed)
+        #expect(await env.reporter.isActive == false)
+        #expect(env.location.lastHandleInvalidated)
+        #expect(await events.waitForEnd() == .userRequested)
+    }
+
+    @Test func cancelledStartWhileWaitingForInFlightEndDoesNotStartNewRide() async throws {
+        let env = Env(); env.scriptHappyPath()
+        let (e1, firstEnd) = try await beginHeldEnd(env)
+
+        let cancelledStart = Task { try await env.reporter.start(TripDescriptor(tripID: "T2")) }
+        try await Task.sleep(for: .milliseconds(30))
+        cancelledStart.cancel()
+        env.transport.release("POST end")
+
+        await #expect(throws: CancellationError.self) { _ = try await cancelledStart.value }
+        await firstEnd.value
+        #expect(await e1.waitForEnd() == .userRequested)
+        #expect(await env.reporter.isActive == false)
+        #expect(env.transport.requests(matching: "POST rides").count == 1)
+    }
 }
