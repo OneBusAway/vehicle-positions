@@ -2540,9 +2540,11 @@ type ListTrailsRow struct {
 }
 
 // The trails of the trips with these ids, in id order, each in the order
-// driven and capped at 10000 points of its own. The trail of one trip is read
-// with this query too. ClaimTripsToLearn repeats the window below to tell
-// whether a trail reaches its trip's end: change both together.
+// driven and capped at 10000 points of its own. This bounded batch query is
+// used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
+// paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
+// window below to tell whether a trail reaches its trip's end: change both
+// together.
 // Trail derivation per spec §4.5: location_points.trip_id is a client string,
 // not trips.id, so trail points are matched by vehicle + driver + time window.
 // A live point is in the window when it was recorded after the trip started
@@ -2614,7 +2616,10 @@ JOIN location_points lp
        AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
  )
 WHERE t.id = $1
-  AND ROW(lp.timestamp, lp.received_at, lp.id) > ROW($2::bigint, $3::timestamptz, $4::bigint)
+  AND ROW(lp.timestamp, lp.received_at, lp.id) >
+      ROW($2::bigint,
+          $3::timestamptz,
+          $4::bigint)
 ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
 LIMIT $5
 `
@@ -2639,8 +2644,9 @@ type ListTripLocationPageRow struct {
 	ReceivedAt pgtype.Timestamptz
 }
 
-// ListTripLocationPage returns one keyset-paginated page of a trip's eligible
-// location reports in deterministic chronological order.
+// One bounded page of a single trip's eligible location reports. Keep the
+// eligibility predicates in sync with ListTrails: a trip's points are derived
+// by vehicle, driver and the live/backlog time window, not location_points.trip_id.
 func (q *Queries) ListTripLocationPage(ctx context.Context, arg ListTripLocationPageParams) ([]ListTripLocationPageRow, error) {
 	rows, err := q.db.Query(ctx, listTripLocationPage,
 		arg.TripID,
@@ -2720,9 +2726,20 @@ type ListTripLocationUpdatesRow struct {
 	ReceivedAt pgtype.Timestamptz
 }
 
-// ListTripLocationUpdates returns points inserted after the supplied point ID.
+// Recent points for an active trip, ordered by database insertion identity.
+// The browser sends the last successful refresh time minus a 15-minute overlap,
+// starts each refresh at after_id=0, and deduplicates by point ID. The overlap
+// catches delayed uploads with old report timestamps and rows from concurrently
+// committing history batches whose BIGSERIAL IDs may have been allocated before
+// a later committed row. Keeping the cutoff client-relative also catches up
+// after a tab has been hidden for longer than the overlap window.
 func (q *Queries) ListTripLocationUpdates(ctx context.Context, arg ListTripLocationUpdatesParams) ([]ListTripLocationUpdatesRow, error) {
-	rows, err := q.db.Query(ctx, listTripLocationUpdates, arg.TripID, arg.ReceivedAfter, arg.AfterID, arg.PageLimit)
+	rows, err := q.db.Query(ctx, listTripLocationUpdates,
+		arg.TripID,
+		arg.ReceivedAfter,
+		arg.AfterID,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
