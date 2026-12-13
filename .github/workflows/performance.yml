@@ -1,6 +1,9 @@
 name: Performance
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    
   workflow_dispatch:
     inputs:
       vehicle_count:
@@ -52,14 +55,14 @@ jobs:
       # Run scenarios one at a time to avoid competing for the same class of runner.
       max-parallel: 1
       matrix:
-        vehicle_count: ${{ fromJSON(inputs.vehicle_count == 'all' && '[50,100,200]' || format('[{0}]', inputs.vehicle_count)) }}
+        vehicle_count: ${{ fromJSON(inputs.vehicle_count == 'all' && '[50,100,200]' || format('[{0}]', inputs.vehicle_count || '50')) }}
 
     env:
       LOAD_DIR: ${{ runner.temp }}/vehicle-positions-performance
       OUTPUT_DIR: ${{ runner.temp }}/vehicle-positions-performance/results/${{ matrix.vehicle_count }}
       VEHICLES: ${{ matrix.vehicle_count }}
-      INTERVAL: ${{ inputs.interval }}
-      DURATION: ${{ inputs.duration }}
+      INTERVAL: ${{ inputs.interval || '10s' }}
+      DURATION: ${{ inputs.duration || '1m' }}
 
     steps:
       - name: Check out repository
