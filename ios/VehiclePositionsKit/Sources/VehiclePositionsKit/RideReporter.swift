@@ -39,8 +39,9 @@ public actor RideReporter {
         /// down until a periodic flush succeeds, so a backlog drains at the
         /// pace the server set instead of tripping its limit on every sample.
         var throttled = false
-        /// Set for the duration of teardown so re-entrant `end` calls return.
-        var ending = false
+        /// Set for the duration of teardown so concurrent `end` and `start` calls await completion.
+        var endTask: Task<Void, Never>?
+        var ending: Bool { endTask != nil }
     }
 
     private var active: ActiveRide?
@@ -129,9 +130,11 @@ public actor RideReporter {
         // nothing at all.
         try Task.checkCancellation()
 
-        // Superseding now suspends — it flushes what the old ride buffered — so
-        // this must stay behind the serialisation above to remain re-entrant.
+        // Superseding waits for any ride teardown already in flight too, so the
+        // old ride's final flush, end call, and background handle finish cleanly
+        // before the next ride starts.
         if active != nil { await end(reason: .superseded) }
+        try Task.checkCancellation()
 
         let (stream, continuation) = AsyncStream<RideEvent>.makeStream()
         // The ride the server created, if it got that far. Installing it can
@@ -207,17 +210,30 @@ public actor RideReporter {
         }
     }
 
-    /// Ends the running ride. Idempotent, and safe to call from either loop.
+    /// Ends the running ride, or waits for an in-flight teardown to finish. Safe to call from either loop.
     public func end(reason: RideEndReason = .userRequested) async {
-        guard active?.ending == false,
-              let rideID = active?.rideID, let token = active?.token,
+        if let existing = active?.endTask {
+            await existing.value
+            return
+        }
+        guard active != nil else { return }
+
+        // Run teardown in its own task so cancelling the calling loop does not abort awaiting teardown,
+        // and store the task synchronously before suspending so re-entrant `end` / `start` calls wait on it.
+        let task = Task { [weak self] in
+            await self?.performEnd(reason: reason)
+        }
+        active?.endTask = task
+        await task.value
+    }
+
+    private func performEnd(reason: RideEndReason) async {
+        guard let rideID = active?.rideID, let token = active?.token,
               let maxBatchSize = active?.maxBatchSize,
               // The stream and the background handle are this ride's, and the
-              // teardown below suspends: a `start` may install another ride
-              // meanwhile, and these two must still be the old one's.
+              // teardown below suspends: capture them now so they belong to this ride.
               let continuation = active?.continuation, let handle = active?.handle
         else { return }
-        active?.ending = true
 
         locationTask?.cancel()
         uploadTask?.cancel()
