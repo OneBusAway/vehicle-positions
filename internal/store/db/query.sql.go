@@ -280,6 +280,16 @@ func (q *Queries) ClearAlertsLeftOpen(ctx context.Context, arg ClearAlertsLeftOp
 	return result.RowsAffected(), nil
 }
 
+const clearPendingRideBatch = `-- name: ClearPendingRideBatch :exec
+DELETE FROM pending_position_batches WHERE ride_id = $1
+`
+
+// Dropped once the batch is stored, or once the ride it belonged to is gone.
+func (q *Queries) ClearPendingRideBatch(ctx context.Context, rideID string) error {
+	_, err := q.db.Exec(ctx, clearPendingRideBatch, rideID)
+	return err
+}
+
 const countActiveAPIKeys = `-- name: CountActiveAPIKeys :one
 SELECT COUNT(*) FROM api_keys WHERE active = true
 `
@@ -2283,6 +2293,38 @@ func (q *Queries) ListOpenRiderNotices(ctx context.Context, now pgtype.Timestamp
 	return items, nil
 }
 
+const listPendingRideBatches = `-- name: ListPendingRideBatches :many
+SELECT ride_id, rider_id, records, progress, retained_at
+FROM pending_position_batches
+ORDER BY retained_at, ride_id
+`
+
+func (q *Queries) ListPendingRideBatches(ctx context.Context) ([]PendingPositionBatch, error) {
+	rows, err := q.db.Query(ctx, listPendingRideBatches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PendingPositionBatch
+	for rows.Next() {
+		var i PendingPositionBatch
+		if err := rows.Scan(
+			&i.RideID,
+			&i.RiderID,
+			&i.Records,
+			&i.Progress,
+			&i.RetainedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRiderNoticeTargets = `-- name: ListRiderNoticeTargets :many
 SELECT notice_id, route_id, stop_id
 FROM rider_notice_targets
@@ -3036,6 +3078,37 @@ func (q *Queries) SaveFeedHealthHour(ctx context.Context, arg SaveFeedHealthHour
 		arg.FeedInvalid,
 		arg.FeedServerError,
 		arg.Vehicles,
+	)
+	return err
+}
+
+const savePendingRideBatch = `-- name: SavePendingRideBatch :exec
+INSERT INTO pending_position_batches (ride_id, rider_id, records, progress)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (ride_id) DO UPDATE
+SET rider_id = EXCLUDED.rider_id,
+    records = EXCLUDED.records,
+    progress = EXCLUDED.progress,
+    retained_at = NOW()
+`
+
+type SavePendingRideBatchParams struct {
+	RideID   string
+	RiderID  string
+	Records  []byte
+	Progress []byte
+}
+
+// A batch retained after a failed point write is kept here as well as in
+// memory, so a restart before the flush does not lose the rider's points
+// (#1108). The upsert replaces a retention of the same ride with its latest
+// payload; retained_at moves so recovery flushes the oldest ride first.
+func (q *Queries) SavePendingRideBatch(ctx context.Context, arg SavePendingRideBatchParams) error {
+	_, err := q.db.Exec(ctx, savePendingRideBatch,
+		arg.RideID,
+		arg.RiderID,
+		arg.Records,
+		arg.Progress,
 	)
 	return err
 }

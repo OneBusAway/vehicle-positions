@@ -791,3 +791,36 @@ func (e *riderTestEnv) tripStatus(t *testing.T, token, tripID string) tripStatus
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&st))
 	return st
 }
+
+func TestPositionLocks_ArePerRide(t *testing.T) {
+	env := newRiderTestEnv(t)
+	svc := env.svc
+
+	// One ride's lock held must not stop another ride from getting its own.
+	held := svc.positionLock("ride-a")
+	held.Lock()
+
+	done := make(chan struct{})
+	go func() {
+		other := svc.positionLock("ride-b")
+		other.Lock()
+		other.Unlock()
+		svc.releasePositionLock("ride-b")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("an unrelated ride waited on another ride's lock")
+	}
+	held.Unlock()
+	svc.releasePositionLock("ride-a")
+
+	// Released locks leave nothing behind: the table holds only rides in flight.
+	svc.positionMu.Lock()
+	_, a := svc.positionLocks["ride-a"]
+	_, b := svc.positionLocks["ride-b"]
+	svc.positionMu.Unlock()
+	assert.False(t, a, "ride-a's entry is removed when its holder releases")
+	assert.False(t, b, "ride-b's entry is removed when its holder releases")
+}

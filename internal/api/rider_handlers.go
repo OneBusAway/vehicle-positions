@@ -69,6 +69,7 @@ type RiderStore interface {
 	store.RideLister
 	store.RiderStatsReader
 	store.RidePointPruner
+	store.PendingRideBatcher
 }
 
 // TrustedLookup is the agency's own view of where a trip is, as far as the
@@ -163,9 +164,13 @@ type RiderService struct {
 	// rideLocks serialise the starts of one rider (see riderLock).
 	rideLocks [riderLockStripes]sync.Mutex
 
-	// positionLocks serialise position ingestion and ride finalisation for one
-	// ride. A stripe table bounds the lock count, just as rideLocks does.
-	positionLocks [riderLockStripes]sync.Mutex
+	// positionLocks serialise position ingestion and ride finalisation for
+	// one ride, keyed by ride id: a slow database write on one ride must not
+	// hold up unrelated rides that a shared stripe would have queued it
+	// behind. Entries are reference-counted and removed when the last holder
+	// releases (positionLock/releasePositionLock).
+	positionMu    sync.Mutex
+	positionLocks map[string]*ridePositionLock
 
 	pendingMu              sync.Mutex
 	pendingPositionBatches map[string]pendingPositionBatch
@@ -188,6 +193,7 @@ func NewRiderService(store RiderStore, agg *rider.Aggregator, index func() *ride
 		trustProxy:             trustProxy,
 		now:                    time.Now,
 		pendingPositionBatches: make(map[string]pendingPositionBatch),
+		positionLocks:          make(map[string]*ridePositionLock),
 	}
 }
 
@@ -245,12 +251,44 @@ func (s *RiderService) riderLock(riderID string) *sync.Mutex {
 	return &s.rideLocks[h.Sum32()%riderLockStripes]
 }
 
-// positionLock serialises batches and finalisation for one ride. It is
-// separate from riderLock because position reports are keyed by ride id.
+// ridePositionLock is one ride's lock and the number of holders and waiters
+// that still need it.
+type ridePositionLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// positionLock hands out the lock for one ride. It is separate from riderLock
+// because position reports are keyed by ride id, and keyed rather than striped
+// so a slow database write on one ride holds only that ride's lock. Every call
+// must be paired with releasePositionLock once the caller is done with the
+// mutex.
 func (s *RiderService) positionLock(rideID string) *sync.Mutex {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(rideID))
-	return &s.positionLocks[h.Sum32()%riderLockStripes]
+	s.positionMu.Lock()
+	defer s.positionMu.Unlock()
+	l, ok := s.positionLocks[rideID]
+	if !ok {
+		l = &ridePositionLock{}
+		s.positionLocks[rideID] = l
+	}
+	l.refs++
+	return &l.mu
+}
+
+// releasePositionLock drops the reference positionLock took, deleting the
+// entry once no holder or waiter remains, so the table holds only the rides
+// actually in flight.
+func (s *RiderService) releasePositionLock(rideID string) {
+	s.positionMu.Lock()
+	defer s.positionMu.Unlock()
+	l, ok := s.positionLocks[rideID]
+	if !ok {
+		return
+	}
+	l.refs--
+	if l.refs == 0 {
+		delete(s.positionLocks, rideID)
+	}
 }
 
 func (s *RiderService) getPendingPositionBatch(rideID string) (pendingPositionBatch, bool) {
@@ -272,6 +310,37 @@ func (s *RiderService) clearPendingPositionBatch(rideID string) {
 	delete(s.pendingPositionBatches, rideID)
 }
 
+// retainPendingPositionBatch keeps the batch in memory and, best effort, in
+// the store, so a restart before the flush does not lose the rider's points
+// (#1108). The durable copy outlives the request. A failure to persist leaves
+// the in-memory copy — the behaviour before this existed — and is logged
+// rather than failed: the request is already answering for a failed write.
+func (s *RiderService) retainPendingPositionBatch(ctx context.Context, rideID string, batch pendingPositionBatch) {
+	s.setPendingPositionBatch(rideID, batch)
+
+	records, _ := json.Marshal(batch.records)
+	progress, _ := json.Marshal(batch.progress)
+	if err := s.store.SavePendingRideBatch(context.WithoutCancel(ctx), store.PendingRideBatch{
+		RideID:   rideID,
+		RiderID:  batch.riderID,
+		Records:  records,
+		Progress: progress,
+	}); err != nil {
+		slog.Error("failed to persist retained position batch", "ride_id", rideID, "error", err)
+	}
+}
+
+// dropPendingPositionBatch clears the batch from memory and, best effort,
+// from the store. A failed delete costs only a duplicate insert attempt at the
+// next startup: ride points are unique per ride and timestamp, so recovering
+// a batch that was already flushed stores nothing new.
+func (s *RiderService) dropPendingPositionBatch(ctx context.Context, rideID string) {
+	s.clearPendingPositionBatch(rideID)
+	if err := s.store.ClearPendingRideBatch(context.WithoutCancel(ctx), rideID); err != nil {
+		slog.Error("failed to delete persisted position batch", "ride_id", rideID, "error", err)
+	}
+}
+
 // flushPendingPositionBatch commits the last accepted batch before another
 // batch can be applied or the ride can be finalised. The per-ride position
 // lock must be held by the caller.
@@ -284,12 +353,12 @@ func (s *RiderService) flushPendingPositionBatch(ctx context.Context, rideID str
 	err := s.store.RecordRidePoints(ctx, rideID, b.riderID, b.records, b.progress)
 	if err != nil {
 		if errors.Is(err, store.ErrRideNotFound) {
-			s.clearPendingPositionBatch(rideID)
+			s.dropPendingPositionBatch(ctx, rideID)
 		}
 		return err
 	}
 
-	s.clearPendingPositionBatch(rideID)
+	s.dropPendingPositionBatch(ctx, rideID)
 	return nil
 }
 
@@ -791,7 +860,10 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 		// Serialize processing for this ride.
 		lock := s.positionLock(rideID)
 		lock.Lock()
-		defer lock.Unlock()
+		defer func() {
+			lock.Unlock()
+			s.releasePositionLock(rideID)
+		}()
 
 		// The ride may have ended while the request body was being read.
 		snap, ok := s.resolvePositionRide(w, rideID, riderID)
@@ -900,7 +972,7 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 				// Keep the exact applied result. A same-batch retry flushes these
 				// records and returns this response; a newer batch must flush them
 				// before it can touch the aggregator.
-				s.setPendingPositionBatch(rideID, pendingPositionBatch{
+				s.retainPendingPositionBatch(r.Context(), rideID, pendingPositionBatch{
 					riderID:     riderID,
 					fingerprint: fingerprint,
 					records:     records,
@@ -914,17 +986,21 @@ func (s *RiderService) handlePositions() http.HandlerFunc {
 					// leave the ended ride unfiled. A persistent failure leaves the
 					// batch pending and the ended session available for a later retry.
 					endCtx := context.WithoutCancel(r.Context())
-					_, finishErr := s.finishRideLocked(endCtx, rideID, res.Summary.EndReason)
-					if finishErr == nil {
-						// The recovery flushed the retained records and filed the
-						// ride, so this batch is stored: answer with the result it
-						// applied. A 500 would send the client's retry into
-						// "ride ended", which carries no end_reason (#1099).
+					if flushErr := s.flushPendingPositionBatch(endCtx, rideID); flushErr != nil {
+						if errors.Is(flushErr, store.ErrRideNotFound) {
+							s.agg.Remove(rideID)
+						}
+						slog.Error("failed to recover pending ride points", "ride_id", rideID, "error", flushErr)
+					} else {
+						// The retained records are stored, which is what the rider
+						// asked for; filing the ride is the server's own work and
+						// the reaper retries it. Answering 500 here would send the
+						// retry into "ride ended" with no end_reason (#1108).
+						if _, finishErr := s.finishRideLocked(endCtx, rideID, res.Summary.EndReason); finishErr != nil && !errors.Is(finishErr, errRideNotActive) {
+							slog.Error("failed to finish a ride after retaining its points batch", "ride_id", rideID, "error", finishErr)
+						}
 						httpx.WriteJSON(w, http.StatusOK, response)
 						return
-					}
-					if !errors.Is(finishErr, errRideNotActive) {
-						slog.Error("failed to finish a ride after retaining its points batch", "ride_id", rideID, "error", finishErr)
 					}
 				}
 				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -1145,7 +1221,10 @@ func ridePointRecords(points []rider.AppliedPoint) []store.RidePointRecord {
 func (s *RiderService) finishRide(ctx context.Context, rideID string, reason rider.EndReason) (*store.Rider, error) {
 	lock := s.positionLock(rideID)
 	lock.Lock()
-	defer lock.Unlock()
+	defer func() {
+		lock.Unlock()
+		s.releasePositionLock(rideID)
+	}()
 	return s.finishRideLocked(ctx, rideID, reason)
 }
 

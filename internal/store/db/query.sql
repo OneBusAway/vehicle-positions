@@ -889,3 +889,25 @@ SET runs = LEAST(segment_times.runs + 1, sqlc.arg(max_runs)::int),
 SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s, updated_at
 FROM segment_times
 WHERE updated_at > sqlc.arg(since);
+
+-- name: SavePendingRideBatch :exec
+-- A batch retained after a failed point write is kept here as well as in
+-- memory, so a restart before the flush does not lose the rider's points
+-- (#1108). The upsert replaces a retention of the same ride with its latest
+-- payload; retained_at moves so recovery flushes the oldest ride first.
+INSERT INTO pending_position_batches (ride_id, rider_id, records, progress)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (ride_id) DO UPDATE
+SET rider_id = EXCLUDED.rider_id,
+    records = EXCLUDED.records,
+    progress = EXCLUDED.progress,
+    retained_at = NOW();
+
+-- name: ClearPendingRideBatch :exec
+-- Dropped once the batch is stored, or once the ride it belonged to is gone.
+DELETE FROM pending_position_batches WHERE ride_id = $1;
+
+-- name: ListPendingRideBatches :many
+SELECT ride_id, rider_id, records, progress, retained_at
+FROM pending_position_batches
+ORDER BY retained_at, ride_id;

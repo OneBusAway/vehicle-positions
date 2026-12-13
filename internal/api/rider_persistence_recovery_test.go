@@ -147,3 +147,71 @@ func TestPositions_RecoveryReturnsAcceptedResponseWhenFinishRideFails(t *testing
 	_, ok = env.svc.agg.Snapshot(ride.RideID)
 	assert.False(t, ok, "successfully filed session should be removed")
 }
+
+
+func TestPositions_RecoveryAnswersStoredBatchWhenFilingFails(t *testing.T) {
+	env := newRiderTestEnv(t)
+	riderID, token := env.Register(t)
+	ride := env.startRide(t, token, map[string]any{"trip_id": "T1"})
+
+	// This batch ends the ride through off-route rejection.
+	batch := env.WalkPoints(0, 6)
+	for i := range batch {
+		batch[i]["longitude"] = -122.3200
+	}
+
+	// The original point write fails; the recovery's flush succeeds.
+	env.Store.RecordRidePointsErr = assert.AnError
+	env.Store.RecordRidePointsErrCount = 1
+
+	// Filing the ride fails independently, once.
+	env.Store.FinishRideErr = assert.AnError
+
+	resp, code := env.upload(t, token, ride.RideID, batch)
+	require.Equal(t, http.StatusOK, code, "the flush stored the batch, so the rider is told it was stored")
+	assert.True(t, resp.Ended, "the client sees the ride is over")
+	assert.Equal(t, "off_route", resp.EndReason, "and why it ended")
+
+	// The points were stored by the recovery's flush...
+	assert.Len(t, env.Store.Points[ride.RideID], 5)
+	assert.Equal(t, 5, env.Store.Rides[ride.RideID].PointsTotal)
+	assert.Empty(t, env.Store.Pending, "the retained batch is gone from memory and the store")
+
+	// ...but filing failed, so the ride row is untouched and the ended
+	// session waits for the reaper.
+	assert.Equal(t, "active", env.Store.Rides[ride.RideID].Status)
+	snap, ok := env.svc.agg.Snapshot(ride.RideID)
+	require.True(t, ok)
+	assert.True(t, snap.Ended)
+
+	// The next reap files the ride.
+	env.svc.ReapRides(context.Background(), env.Now)
+	assert.Equal(t, "ended", env.Store.Rides[ride.RideID].Status)
+	assert.Equal(t, "off_route", env.Store.Rides[ride.RideID].EndReason)
+	assert.Equal(t, -1, env.Store.Riders[riderID].Score)
+}
+
+func TestPositions_RetainedBatchIsPersistedUntilFlushed(t *testing.T) {
+	env := newRiderTestEnv(t)
+	_, token := env.Register(t)
+	ride := env.startRide(t, token, map[string]any{"trip_id": "T1"})
+	batch := env.WalkPoints(0, 5)
+
+	// The point write fails: the batch is retained, in memory and in the store.
+	env.Store.FailNext = assert.AnError
+	_, code := env.upload(t, token, ride.RideID, batch)
+	require.Equal(t, http.StatusInternalServerError, code)
+
+	stored, ok := env.Store.Pending[ride.RideID]
+	require.True(t, ok, "the retention wrote a durable copy")
+	assert.Equal(t, ride.RideID, stored.RideID)
+	assert.NotEmpty(t, stored.Records)
+	assert.NotEmpty(t, stored.Progress)
+
+	// The exact retry flushes it: both copies are gone and the points landed.
+	resp, code := env.upload(t, token, ride.RideID, batch)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, 5, resp.Accepted)
+	assert.Len(t, env.Store.Points[ride.RideID], 5)
+	assert.Empty(t, env.Store.Pending, "the flush clears the durable copy too")
+}

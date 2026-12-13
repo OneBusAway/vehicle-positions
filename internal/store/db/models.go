@@ -87,6 +87,14 @@ type LocationPoint struct {
 	OccupancyStatus pgtype.Text
 }
 
+type PendingPositionBatch struct {
+	RideID     string
+	RiderID    string
+	Records    []byte
+	Progress   []byte
+	RetainedAt pgtype.Timestamptz
+}
+
 type RefreshToken struct {
 	ID        int64
 	TokenHash string
