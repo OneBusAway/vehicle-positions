@@ -17,7 +17,7 @@ public actor RideReporter {
     /// every mutation is written back deliberately, never across an `await`.
     private struct ActiveRide {
         let rideID: String
-        let token: String
+        var token: String
         let startedAt: Date
         let reportInterval: Duration
         let maxBatchSize: Int
@@ -56,6 +56,8 @@ public actor RideReporter {
     private var uploadTask: Task<Void, Never>?
     /// The most recent `start`, so the next one can queue behind it.
     private var startTask: Task<AsyncStream<RideEvent>, any Error>?
+    /// Single-flights concurrent device registrations across `start` and `tripStatus`.
+    private var registerTask: Task<RegisterResponse, any Error>?
 
     public init(
         configuration: RideReporterConfiguration,
@@ -375,7 +377,7 @@ public actor RideReporter {
         do {
             return (token, try await body(token))
         } catch RideError.notAuthorized {
-            clearStoredToken()
+            clearStoredToken(ifMatching: token)
             token = try await authorizedToken(into: continuation)
             return (token, try await body(token))
         }
@@ -397,12 +399,35 @@ public actor RideReporter {
         return fresh
     }
 
-    /// Registers and saves the result against the same installation id — the
-    /// device's identity survives every token it is issued — returning the token.
+    /// Registers (coalescing concurrent attempts so `tripStatus` and `start` do not
+    /// race) and saves the result against the same installation id, returning the token.
     private func register(
         installationID: String,
         into continuation: AsyncStream<RideEvent>.Continuation?
     ) async throws -> String {
+        let task: Task<RegisterResponse, any Error>
+        let ownsTask: Bool
+        if let existing = registerTask {
+            task = existing
+            ownsTask = false
+        } else {
+            let newTask = Task { [weak self] () -> RegisterResponse in
+                guard let self else { throw CancellationError() }
+                return try await self.performRegister(installationID: installationID)
+            }
+            registerTask = newTask
+            task = newTask
+            ownsTask = true
+        }
+        defer {
+            if ownsTask, registerTask == task { registerTask = nil }
+        }
+        let response = try await task.value
+        continuation?.yield(.registered(riderID: response.riderID))
+        return response.token
+    }
+
+    private func performRegister(installationID: String) async throws -> RegisterResponse {
         let response = try await client.register(
             installationID: installationID,
             appID: configuration.appID,
@@ -411,14 +436,17 @@ public actor RideReporter {
         try credentialStore.save(
             RiderCredentials(installationID: installationID, riderID: response.riderID, token: response.token)
         )
-        continuation?.yield(.registered(riderID: response.riderID))
-        return response.token
+        // Keep an active ride in sync if `tripStatus` re-registered a new token concurrently.
+        active?.token = response.token
+        return response
     }
 
-    /// Forgets the token but not the installation id, so the next `start`
-    /// re-registers as the same device.
-    private func clearStoredToken() {
-        guard var credentials = try? credentialStore.load() else { return }
+    /// Forgets the token only when it still matches `rejectedToken`, so a late
+    /// 401 does not wipe a newer token registered in the meantime.
+    private func clearStoredToken(ifMatching rejectedToken: String) {
+        guard var credentials = try? credentialStore.load(),
+              credentials.token == rejectedToken
+        else { return }
         credentials.token = nil
         try? credentialStore.save(credentials)
     }
@@ -565,7 +593,11 @@ public actor RideReporter {
             // The server has no such ride any more; a new one must be started.
             await endIfCurrent(rideID: rideID, reason: .serverRestart)
         } catch RideError.notAuthorized {
-            clearStoredToken()
+            if active?.rideID == rideID, let currentToken = active?.token, currentToken != token {
+                restore(batch, rideID: rideID)
+                return
+            }
+            clearStoredToken(ifMatching: token)
             await endIfCurrent(rideID: rideID, reason: .serverRestart)
         } catch RideError.server(let status, _) where status == 429 {
             throttle(batch, rideID: rideID)

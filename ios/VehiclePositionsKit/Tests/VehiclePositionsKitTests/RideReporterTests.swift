@@ -623,4 +623,64 @@ import Testing
         #expect(await env.reporter.isActive == false)
         #expect(env.transport.requests(matching: "POST rides").count == 1)
     }
+
+    @Test func concurrentTripStatusAndStartCoalesceRegistration() async throws {
+        let env = Env()
+        env.transport.script("POST register", FakeRideTransport.ok(201, json: Env.registerJSON))
+        env.transport.script("GET status", FakeRideTransport.ok(json: #"{"trip_id":"T1","start_date":"20260902","trusted":false,"rider_reported":true,"riders":1}"#))
+        env.transport.script("POST rides", FakeRideTransport.ok(201, json: Env.startJSON))
+        env.transport.script("POST end", FakeRideTransport.ok(json: Env.endJSON))
+        env.transport.hold("POST register", .waitForRelease)
+
+        let statusTask = Task { try await env.reporter.tripStatus(tripID: "T1", startDate: nil) }
+        #expect(await env.transport.waitForRequest(matching: "POST register"))
+        let startTask = Task { try await env.reporter.start(TripDescriptor(tripID: "T1")) }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(env.transport.requests(matching: "POST register").count == 1, "start shares the in-flight registration")
+
+        env.transport.release("POST register")
+        let status = try await statusTask.value
+        let stream = try await startTask.value
+        let events = EventCollector(stream)
+
+        #expect(status.riderReported)
+        #expect(env.transport.requests(matching: "POST register").count == 1)
+        #expect(await events.wait { $0.contains(.registered(riderID: "r1")) && $0.contains(.started(rideID: "ride1")) })
+        await env.reporter.end()
+    }
+
+    @Test func tripStatus401ReRegistrationSyncsActiveRideAndLateUpload401DoesNotEndRide() async throws {
+        let env = Env()
+        try env.credentials.save(RiderCredentials(installationID: "inst", riderID: "r1", token: "tok1"))
+        env.transport.script("POST rides", FakeRideTransport.ok(201, json: Env.startJSON))
+        env.transport.script("POST positions", FakeRideTransport.error(401, message: "expired"), FakeRideTransport.ok(json: Env.positionsJSON()))
+        env.transport.script("GET status", FakeRideTransport.error(401, message: "expired"), FakeRideTransport.ok(json: #"{"trip_id":"T1","start_date":"20260902","trusted":false,"rider_reported":true,"riders":1}"#))
+        env.transport.script("POST register", FakeRideTransport.ok(200, json: Env.registerJSON.replacingOccurrences(of: "\"tok\"", with: "\"tok2\"")))
+        env.transport.script("POST end", FakeRideTransport.ok(json: Env.endJSON))
+
+        let stream = try await env.reporter.start(TripDescriptor(tripID: "T1"))
+        let events = EventCollector(stream)
+        #expect(await events.wait { $0.contains(.started(rideID: "ride1")) })
+
+        env.transport.hold("POST positions", .waitForRelease)
+        env.emitFixes(3)
+        #expect(await env.transport.waitForRequest(matching: "POST positions"))
+
+        let status = try await env.reporter.tripStatus(tripID: "T1", startDate: nil)
+        #expect(status.riderReported)
+        #expect(try env.credentials.load()?.token == "tok2")
+
+        env.transport.release("POST positions")
+        #expect(await env.waitForBuffered(3), "batch is restored for retry rather than ending the ride")
+        #expect(await env.clock.waitForSleepers(atLeast: 1))
+        env.clock.advance(by: .seconds(5))
+        #expect(await events.wait { $0.contains { if case .progress = $0 { return true }; return false } })
+        #expect(await env.reporter.isActive, "late 401 from old token restores batch rather than killing the ride")
+        #expect(try env.credentials.load()?.token == "tok2", "late 401 does not clear the newer token")
+        let positionTokens = env.transport.requests(matching: "POST positions").map(\.bearerToken)
+        #expect(positionTokens.last == "tok2")
+
+        await env.reporter.end()
+        #expect(await events.waitForEnd() == .userRequested)
+    }
 }
