@@ -45,6 +45,13 @@ func (f *FakeTripLister) ListTrips(_ context.Context, filter model.TripFilter) (
 	return f.Trips, nil
 }
 
+func (f *FakeTripTrailStore) ListTripLocations(
+	_ context.Context,
+	_ int64,
+) ([]model.LocationPoint, error) {
+	return f.Points, f.PointsErr
+}
+
 // FakeTripTrailStore is a TripTrailStore test double.
 type FakeTripTrailStore struct {
 	Trip          *model.TripSummary

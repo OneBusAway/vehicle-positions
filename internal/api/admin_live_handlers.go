@@ -133,8 +133,23 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 // summary and location trail, for the admin trip detail/map view.
 type TripTrailStore interface {
 	GetTripSummary(ctx context.Context, id int64) (*model.TripSummary, error)
-	ListTripLocationPage(ctx context.Context, tripID int64, after *store.TripLocationCursor, limit int) (store.TripLocationPage, error)
-	ListTripLocationUpdates(ctx context.Context, tripID, afterID int64, receivedAfter time.Time, limit int) (store.TripLocationPage, error)
+
+	// Used by the server-rendered admin trip detail page.
+	ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error)
+
+	ListTripLocationPage(
+		ctx context.Context,
+		tripID int64,
+		after *store.TripLocationCursor,
+		limit int,
+	) (store.TripLocationPage, error)
+
+	ListTripLocationUpdates(
+		ctx context.Context,
+		tripID, afterID int64,
+		receivedAfter time.Time,
+		limit int,
+	) (store.TripLocationPage, error)
 }
 
 type tripListResponse struct {

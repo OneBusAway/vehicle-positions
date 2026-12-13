@@ -31,7 +31,7 @@ func TestTripPageRefreshKeepsWhatIsInUse(t *testing.T) {
 
 	script, err := fs.ReadFile(web.Files, "static/js/trip_detail.js")
 	require.NoError(t, err)
-	src := string(script)
+	src := strings.ReplaceAll(string(script), "\r\n", "\n")
 	start := strings.Index(src, "async function refreshSections() {")
 	require.GreaterOrEqual(t, start, 0)
 	refresh := src[start:]

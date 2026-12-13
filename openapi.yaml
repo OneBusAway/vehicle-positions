@@ -1983,6 +1983,39 @@ paths:
 
         A non-numeric `id` returns `404` rather than `400` — the handler
         treats an unparseable id as a trip that does not exist.
+      parameters:
+        - in: query
+          name: limit
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 1000
+          description: Maximum number of reports in this response.
+        - in: query
+          name: cursor
+          required: false
+          schema:
+            type: string
+          description: Opaque cursor for normal history pagination.
+        - in: query
+          name: after_id
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Enables incremental-update mode.
+        - in: query
+          name: received_after
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Received-at watermark in Unix seconds, used with after_id.
+
       responses:
         '200':
           description: |
@@ -5665,9 +5698,29 @@ components:
           minimum: 0
           description: 5xx.
 
+    TripTrailPagination:
+      type: object
+      required: [limit, has_more]
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        has_more:
+          type: boolean
+          description: Whether another page is available.
+        next_cursor:
+          type: string
+          description: Opaque cursor for the next normal history page.
+        next_after_id:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Last returned report ID in incremental-update mode.
+
     TripTrail:
       type: object
-      required: [trip, points]
+      required: [trip, points, pagination]
       properties:
         trip:
           $ref: '#/components/schemas/TripSummary'
@@ -5675,14 +5728,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TripTrailPoint'
+        pagination:
+          $ref: '#/components/schemas/TripTrailPagination'
 
     TripTrailPoint:
       type: object
       description: |
-        `bearing`, `speed`, and `accuracy` are required and nullable for the
-        same reason as elsewhere: the Go fields are pointers without
-        `omitempty`, so an absent reading is `null` rather than missing.
+        `bearing`, `speed`, and `accuracy` are required and nullable.
+        `id` is the stable database identity of this location report.
       required:
+        - id
         - latitude
         - longitude
         - bearing
@@ -5691,6 +5746,11 @@ components:
         - reported_at
         - received_at
       properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Stable database ID of the location report.
         latitude:
           type: number
           format: double

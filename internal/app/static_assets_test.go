@@ -348,7 +348,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"js/maps.js":                   4_600,
 		"js/notice_print.js":           1_250,
 		"js/notices.js":                5_200,
-		"js/trip_detail.js":            6_800,
+		"js/trip_detail.js":            8_100,
 		"vendor/leaflet/leaflet.css":   3_900,
 		"vendor/leaflet/leaflet.js":    47_000,
 
