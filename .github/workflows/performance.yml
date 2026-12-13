@@ -102,3 +102,44 @@ jobs:
           path: ${{ env.OUTPUT_DIR }}
           if-no-files-found: warn
           retention-days: 30
+
+  combine-results:
+    name: Combine benchmark results
+    if: always()
+    needs: load-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download benchmark artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: performance-${{ github.run_id }}-${{ github.run_attempt }}-*-vehicles
+          path: performance-results
+
+      - name: Generate combined report
+        run: |
+          python3 scripts/performance/combine.py performance-results
+
+      - name: Add combined report to workflow summary
+        if: always()
+        run: |
+          if [ -f performance-results/combined-summary.md ]; then
+            cat performance-results/combined-summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Combined report could not be generated." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload combined results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-combined-${{ github.run_id }}-${{ github.run_attempt }}
+          path: performance-results/
+          if-no-files-found: warn
+          retention-days: 30
