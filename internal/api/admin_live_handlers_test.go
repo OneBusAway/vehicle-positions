@@ -457,6 +457,7 @@ func TestHandleTripLocations_HappyPath(t *testing.T) {
 			Limit      int    `json:"limit"`
 			HasMore    bool   `json:"has_more"`
 			NextCursor string `json:"next_cursor"`
+			ServerTime int64  `json:"server_time"`
 		} `json:"pagination"`
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
@@ -465,6 +466,8 @@ func TestHandleTripLocations_HappyPath(t *testing.T) {
 	assert.Equal(t, defaultTripTrailPageSize, resp.Pagination.Limit)
 	assert.False(t, resp.Pagination.HasMore)
 	assert.Empty(t, resp.Pagination.NextCursor)
+	assert.Positive(t, resp.Pagination.ServerTime)
+	assert.WithinDuration(t, time.Now(), time.Unix(resp.Pagination.ServerTime, 0), 5*time.Second)
 	require.Len(t, resp.Points, 1)
 	p := resp.Points[0]
 	assert.Equal(t, -1.29, p.Latitude)
@@ -506,6 +509,7 @@ func TestHandleTripLocations_PaginatesPoints(t *testing.T) {
 	assert.Equal(t, int64(1), firstResp.Points[0].ID)
 	assert.Equal(t, int64(2), firstResp.Points[1].ID)
 	assert.True(t, firstResp.Pagination.HasMore)
+	assert.Positive(t, firstResp.Pagination.ServerTime)
 	require.NotEmpty(t, firstResp.Pagination.NextCursor)
 
 	secondReq := httptest.NewRequest(http.MethodGet,
@@ -519,6 +523,7 @@ func TestHandleTripLocations_PaginatesPoints(t *testing.T) {
 	require.Len(t, secondResp.Points, 1)
 	assert.Equal(t, int64(3), secondResp.Points[0].ID)
 	assert.False(t, secondResp.Pagination.HasMore)
+	assert.Positive(t, secondResp.Pagination.ServerTime)
 	assert.Empty(t, secondResp.Pagination.NextCursor)
 }
 
@@ -542,6 +547,7 @@ func TestHandleTripLocations_UpdatesFindBackfilledReports(t *testing.T) {
 	assert.Equal(t, int64(11), resp.Pagination.NextAfterID)
 	assert.Equal(t, int64(10), fake.AfterID)
 	assert.Equal(t, time.Unix(1752566400, 0).UTC(), fake.ReceivedAfter)
+	assert.Positive(t, resp.Pagination.ServerTime)
 }
 
 func TestHandleTripLocations_RejectsInvalidPagination(t *testing.T) {

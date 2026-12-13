@@ -45,3 +45,13 @@ func TestTripPageRefreshKeepsWhatIsInUse(t *testing.T) {
 	assert.True(t, find >= 0 && find < replace, "the focused control's counterpart is found before the swap")
 	assert.Greater(t, strings.Index(refresh, "refocus.focus({ preventScroll: true });"), replace, "and focused after it")
 }
+
+func TestTripPageUsesServerIssuedPollingWatermark(t *testing.T) {
+	script, err := fs.ReadFile(web.Files, "static/js/trip_detail.js")
+	require.NoError(t, err)
+	src := strings.ReplaceAll(string(script), "\r\n", "\n")
+
+	assert.Contains(t, src, "pagination.server_time")
+	assert.Contains(t, src, "data.serverTime")
+	assert.NotContains(t, src, "Date.now()", "polling must not depend on the browser clock")
+}

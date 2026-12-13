@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -22,9 +23,10 @@ import (
 // growingTrail is one running trip whose reports the test adds while its
 // page is open.
 type growingTrail struct {
-	mu     sync.Mutex
-	trip   model.TripSummary
-	points []model.LocationPoint
+	mu                          sync.Mutex
+	trip                        model.TripSummary
+	points                      []model.LocationPoint
+	failNextContinuationRequest bool
 }
 
 func (g *growingTrail) GetTripSummary(_ context.Context, _ int64) (*model.TripSummary, error) {
@@ -37,24 +39,47 @@ func (g *growingTrail) GetTripSummary(_ context.Context, _ int64) (*model.TripSu
 func (g *growingTrail) ListTripLocations(_ context.Context, _ int64) ([]model.LocationPoint, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return append([]model.LocationPoint(nil), g.points...), nil
+	return append([]model.LocationPoint(nil), g.eligiblePointsLocked()...), nil
+}
+
+func (g *growingTrail) eligiblePointsLocked() []model.LocationPoint {
+	points := make([]model.LocationPoint, 0, len(g.points))
+	for _, point := range g.points {
+		if g.trip.EndTime != nil && point.Timestamp > g.trip.EndTime.Unix() {
+			continue
+		}
+		points = append(points, point)
+	}
+	return points
+}
+
+func (g *growingTrail) endAt(end time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.trip.EndTime = &end
+	g.trip.Status = "completed"
 }
 
 func (g *growingTrail) ListTripLocationPage(_ context.Context, _ int64, after *store.TripLocationCursor, limit int) (store.TripLocationPage, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if after != nil && g.failNextContinuationRequest {
+		g.failNextContinuationRequest = false
+		return store.TripLocationPage{}, errors.New("temporary continuation-page failure")
+	}
+	eligible := g.eligiblePointsLocked()
 	start := 0
 	if after != nil {
-		for i, point := range g.points {
+		for i, point := range eligible {
 			if point.ID == after.ID && point.Timestamp == after.Timestamp && point.ReceivedAt.Equal(after.ReceivedAt) {
 				start = i + 1
 				break
 			}
 		}
 	}
-	end := min(start+limit, len(g.points))
-	points := append([]model.LocationPoint(nil), g.points[start:end]...)
-	page := store.TripLocationPage{Points: points, HasMore: end < len(g.points)}
+	end := min(start+limit, len(eligible))
+	points := append([]model.LocationPoint(nil), eligible[start:end]...)
+	page := store.TripLocationPage{Points: points, HasMore: end < len(eligible)}
 	if page.HasMore && len(points) > 0 {
 		last := points[len(points)-1]
 		page.NextCursor = &store.TripLocationCursor{Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID}
@@ -66,7 +91,7 @@ func (g *growingTrail) ListTripLocationUpdates(_ context.Context, _ int64, after
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	updates := make([]model.LocationPoint, 0)
-	for _, point := range g.points {
+	for _, point := range g.eligiblePointsLocked() {
 		if point.ID > afterID {
 			updates = append(updates, point)
 		}
@@ -181,6 +206,61 @@ func TestTripPageLoadsMoreThan10000Reports(t *testing.T) {
 	var meta string
 	b.Eval(`document.getElementById("trip-meta").textContent`, &meta)
 	assert.Contains(t, meta, "report 10005 of 10005")
+}
+
+func TestTripPageRetriesIncompleteInitialHistory(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	end := time.Now()
+	trail := &growingTrail{trip: model.TripSummary{ID: 1, VehicleID: "v-1", VehicleLabel: "KCA 001", DriverName: "Asha", RouteID: "46",
+		StartTime: end.Add(-15 * time.Hour), EndTime: &end, Status: "completed"}}
+	trail.report(1005)
+	trail.mu.Lock()
+	trail.failNextContinuationRequest = true
+	trail.mu.Unlock()
+	ui := newTestAdminUI(t)
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	defer site.Close()
+
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	b.Until("the first page is rendered", `document.getElementById("trip-slider").max === "999"`)
+	b.Until("the retry loads the complete history", `(() => {
+		document.dispatchEvent(new Event("visibilitychange"));
+		return document.getElementById("trip-slider").max === "1004";
+	})()`)
+}
+
+func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	now := time.Now()
+	keepTimestamp := now.Unix() - 120
+	removeTimestamp := now.Unix() - 60
+	trail := &growingTrail{trip: model.TripSummary{ID: 1, VehicleID: "v-1", VehicleLabel: "KCA 001", DriverName: "Asha", RouteID: "46",
+		StartTime: now.Add(-10 * time.Minute), Status: "active"}, points: []model.LocationPoint{
+		{ID: 1, Latitude: -1.2921, Longitude: 36.8219, Timestamp: keepTimestamp, ReceivedAt: now},
+		{ID: 2, Latitude: -1.2919, Longitude: 36.8221, Timestamp: removeTimestamp, ReceivedAt: now},
+	}}
+	ui := newTestAdminUI(t)
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	defer site.Close()
+
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	b.Until("both reports are initially present", `document.getElementById("trip-slider").max === "1"`)
+	trail.endAt(time.Unix(keepTimestamp+30, 0))
+	b.Until("the ended trip is reconciled with its final eligible history", `(() => {
+		document.dispatchEvent(new Event("visibilitychange"));
+		return document.getElementById("trip-slider").max === "0" &&
+			document.getElementById("trip-meta").textContent.includes("report 1 of 1");
+	})()`)
 }
 
 // trailJS is the trail's reports as [lat, lon] pairs, for the page.

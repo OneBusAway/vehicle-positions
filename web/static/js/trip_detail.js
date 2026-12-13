@@ -312,6 +312,7 @@
     const points = [];
     let cursor = null;
     let trip = null;
+    let serverTime = 0;
     let pages = 0;
     for (;;) {
       const url = new URL(cfg.trail_url, window.location.href);
@@ -321,12 +322,17 @@
       const res = await fetch(url, { headers: { Accept: "application/json" } });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
-      if (!trip) trip = data.trip;
+      if (data.trip) trip = data.trip;
       points.push(...(data.points || []));
       pages++;
       if (onPage) onPage(points, pages);
       const pagination = data.pagination || {};
-      if (!pagination.has_more) return { trip, points };
+      const pageServerTime = Number(pagination.server_time);
+      if (!Number.isSafeInteger(pageServerTime) || pageServerTime <= 0) {
+        throw new Error("trip location response has an invalid server watermark");
+      }
+      serverTime = Math.max(serverTime, pageServerTime);
+      if (!pagination.has_more) return { trip, points, serverTime };
       const next = pagination[nextKey];
       if (cursorKey === "after_id"
         ? !Number.isSafeInteger(Number(next)) || Number(next) <= Number(cursor || params.after_id)
@@ -342,7 +348,9 @@
     return fetchPages({}, "cursor", "next_cursor", onPage);
   }
 
-  let lastUpdateReceivedAt = Math.floor(Date.now() / 1000);
+  let lastUpdateReceivedAt = 0;
+  let historyLoaded = false;
+  let finalHistoryReconciled = false;
 
   async function fetchTripUpdates() {
     const data = await fetchPages(
@@ -350,7 +358,7 @@
       "after_id",
       "next_after_id"
     );
-    lastUpdateReceivedAt = Math.floor(Date.now() / 1000);
+    lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
     return data;
   }
 
@@ -410,16 +418,37 @@
     if (refreshing) return;
     refreshing = true;
     try {
-      const data = await fetchTripUpdates();
-      const fresh = data.points || [];
-      const merged = mergeTripUpdates(fresh);
-      const changed = merged.length !== points.length;
+      let data;
+      if (!historyLoaded) {
+        data = await fetchTrail();
+        historyLoaded = true;
+        lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
+        finalHistoryReconciled = !!(data.trip && data.trip.status !== "active");
+        setPoints(data.points || []);
+        if (points.length) fitView();
+        sectionsStale = true;
+      } else {
+        data = await fetchTripUpdates();
+        const ended = data.trip && data.trip.status !== "active";
+        if (ended && !finalHistoryReconciled) {
+          data = await fetchTrail();
+          setPoints(data.points || []);
+          lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
+          finalHistoryReconciled = true;
+          sectionsStale = true;
+        } else if (!ended) {
+          const merged = mergeTripUpdates(data.points || []);
+          if (merged.length !== points.length) {
+            setPoints(merged);
+            sectionsStale = true;
+          }
+        }
+      }
       const ended = data.trip && data.trip.status !== "active";
-      if (changed) setPoints(merged);
-      if (changed || ended) sectionsStale = true;
+      if (ended) sectionsStale = true;
       if (sectionsStale) sectionsStale = !(await refreshSections());
       // The page keeps polling until it shows the trip as ended.
-      if (ended && !sectionsStale) {
+      if (ended && finalHistoryReconciled && !sectionsStale) {
         cfg.active = false;
         clearInterval(timer);
         document.getElementById("trip-live-note")?.remove();
@@ -449,6 +478,9 @@
           if (!fitted) fitView();
         }
       });
+      historyLoaded = true;
+      lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
+      finalHistoryReconciled = !!(data.trip && data.trip.status !== "active");
       setPoints(data.points || []);
       // The first page makes the replay usable quickly; fit again after all
       // pages arrive so the initial view includes the complete trip.
@@ -457,14 +489,14 @@
     } catch (e) {
       console.error("trail load failed", e);
     }
-    // An active trip checks for newly inserted reports every 10 seconds while
-    // it is in view. Only new rows are transferred after the initial history.
-    if (cfg.active) {
+    // Poll active trips, and retry an incomplete initial history even when
+    // the trip has already ended.
+    if (cfg.active || !historyLoaded) {
       timer = setInterval(() => {
-        if (!document.hidden) refresh();
+        if (!document.hidden && (cfg.active || !historyLoaded || sectionsStale)) refresh();
       }, 10000);
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && cfg.active) refresh();
+        if (!document.hidden && (cfg.active || !historyLoaded || sectionsStale)) refresh();
       });
     }
   }

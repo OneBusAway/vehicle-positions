@@ -176,6 +176,7 @@ type tripTrailPagination struct {
 	HasMore     bool   `json:"has_more"`
 	NextCursor  string `json:"next_cursor,omitempty"`
 	NextAfterID int64  `json:"next_after_id,omitempty"`
+	ServerTime  int64  `json:"server_time"`
 }
 
 type tripTrailResponse struct {
@@ -468,7 +469,11 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 			})
 		}
 
-		pagination := tripTrailPagination{Limit: limit, HasMore: page.HasMore}
+		// Return the server's clock with every page. The browser uses this as
+		// its received-at watermark rather than trusting its own local clock.
+		pagination := tripTrailPagination{
+			Limit: limit, HasMore: page.HasMore, ServerTime: time.Now().UTC().Unix(),
+		}
 		if updateMode {
 			pagination.NextAfterID = afterID
 			if len(page.Points) > 0 {

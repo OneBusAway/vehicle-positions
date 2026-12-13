@@ -5700,7 +5700,7 @@ components:
 
     TripTrailPagination:
       type: object
-      required: [limit, has_more]
+      required: [limit, has_more, server_time]
       properties:
         limit:
           type: integer
@@ -5717,6 +5717,11 @@ components:
           format: int64
           minimum: 0
           description: Last returned report ID in incremental-update mode.
+        server_time:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Server timestamp in Unix seconds, suitable for the received-after watermark.
 
     TripTrail:
       type: object
