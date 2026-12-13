@@ -561,6 +561,7 @@ import Testing
 
         let secondStart = Task { try await env.reporter.start(TripDescriptor(tripID: "T2")) }
         try await Task.sleep(for: .milliseconds(30))
+        #expect(env.transport.requests(matching: "POST end").count == 1, "end request must be held in flight")
         #expect(env.transport.requests(matching: "POST rides").count == 1, "new ride must wait for active teardown")
         #expect(env.location.handles.count == 1, "new background handle must not overlap the closing one")
         #expect(env.location.handles[0].invalidated == false)
@@ -574,12 +575,7 @@ import Testing
         #expect(await e2.wait { $0.contains(.started(rideID: "ride2")) })
         #expect(env.location.handles.count == 2)
         #expect(env.location.handles[0].invalidated)
-
-        let calls = env.transport.recorded.map { $0.request.method + " " + $0.request.path }
-        let endIdx = try #require(calls.firstIndex(of: "POST api/v1/rider/rides/ride1/end"))
-        let starts = calls.indices.filter { calls[$0] == "POST api/v1/rider/rides" }
-        #expect(starts.count == 2)
-        #expect(endIdx < starts[1], "old ride teardown finishes before next startRide")
+        #expect(env.transport.requests(matching: "POST rides").count == 2, "new ride starts once teardown finishes")
 
         await env.reporter.end()
     }

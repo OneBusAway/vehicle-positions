@@ -221,7 +221,8 @@ public actor RideReporter {
         // Run teardown in its own task so cancelling the calling loop does not abort awaiting teardown,
         // and store the task synchronously before suspending so re-entrant `end` / `start` calls wait on it.
         let task = Task { [weak self] in
-            await self?.performEnd(reason: reason)
+            guard let self else { return }
+            await self.performEnd(reason: reason)
         }
         active?.endTask = task
         await task.value
