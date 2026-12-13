@@ -31,14 +31,13 @@ struct EndConditionEvaluator: Sendable {
             if now.timeIntervalSince(since) >= configuration.stationaryTimeout.timeInterval {
                 return .stationary
             }
-        } else if sample.fix != nil {
-            // Only a real fix is evidence of movement. A diagnostic-only sample
-            // says nothing about whether the device moved, so it must not hand
-            // a parked bus another full stationary timeout.
+        } else if sample.usableFix != nil {
+            // Only a precise fix is evidence of movement. A fixless or coarse
+            // diagnostic sample must not hand a parked bus another timeout.
             stationarySince = nil
         }
 
-        guard let fix = sample.fix else { return nil }
+        guard let fix = sample.usableFix else { return nil }
         let position = fix.coordinate
         let origin = firstFix ?? position
         firstFix = origin

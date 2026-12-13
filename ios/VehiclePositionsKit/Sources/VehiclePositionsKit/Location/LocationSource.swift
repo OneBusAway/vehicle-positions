@@ -53,6 +53,12 @@ public struct LocationSample: Sendable, Equatable {
         self.isStationary = isStationary
         self.diagnostic = diagnostic
     }
+
+    /// Approximate fixes delivered under `.accuracyLimited` are obfuscated to
+    /// kilometres and must neither upload nor drive arrival/stationary decisions.
+    var usableFix: LocationFix? {
+        diagnostic == .accuracyLimited ? nil : fix
+    }
 }
 
 /// A claim on background execution, released by ``invalidate()``.
