@@ -194,8 +194,22 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	detail := newTripDetail(*trip, page.Points, ui.reports.Index(), ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
+	ix := ui.reports.Index()
+	detail := newTripDetail(*trip, page.Points, ix, ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
 	detail.TrailTruncated = page.HasMore
+	if page.HasMore {
+		counts, err := ui.tripTrails.ListTripLocationTimestampCounts(r.Context(), id)
+		if err != nil {
+			slog.Error("trip page: list trip location timestamp counts", "trip_id", id, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		loc := time.UTC
+		if ix != nil {
+			loc = ix.Timezone()
+		}
+		detail.CSV = tripCSVPartsFromCounts(trip.VehicleID, counts, loc)
+	}
 	detail.expect(ui.predictedArrivals(*trip))
 	ui.renderAdmin(w, r, http.StatusOK, "trip_detail.html", map[string]interface{}{
 		"Title":   "Trip " + strconv.FormatInt(id, 10),
@@ -579,23 +593,29 @@ func tripGaps(points []model.LocationPoint, after time.Duration, loc *time.Locat
 // alone holds more than one download, after it, and that download is short
 // of the second's oldest reports. The export pages by nothing finer.
 func tripCSVParts(vehicleID string, points []model.LocationPoint, loc *time.Location) []tripCSVPart {
-	parts := make([]tripCSVPart, 0)
-	for start := 0; start < len(points); {
-		end := min(start+api.MaxHistoryLimit, len(points))
-		cut := end
-		for cut > start && cut < len(points) && points[cut].Timestamp == points[cut-1].Timestamp {
-			cut--
-		}
-		if cut > start {
-			end = cut
+	counts := make([]store.TripTimestampCount, 0)
+	for _, p := range points {
+		if n := len(counts); n > 0 && counts[n-1].Timestamp == p.Timestamp {
+			counts[n-1].Count++
 		} else {
-			for end < len(points) && points[end].Timestamp == points[end-1].Timestamp {
-				end++
-			}
+			counts = append(counts, store.TripTimestampCount{Timestamp: p.Timestamp, Count: 1})
 		}
-		from, to := points[start].Timestamp, points[end-1].Timestamp
-		if end < len(points) {
-			to = points[end].Timestamp - 1
+	}
+	return tripCSVPartsFromCounts(vehicleID, counts, loc)
+}
+
+func tripCSVPartsFromCounts(vehicleID string, counts []store.TripTimestampCount, loc *time.Location) []tripCSVPart {
+	parts := make([]tripCSVPart, 0)
+	for start := 0; start < len(counts); {
+		total := counts[start].Count
+		end := start + 1
+		for end < len(counts) && total+counts[end].Count <= api.MaxHistoryLimit {
+			total += counts[end].Count
+			end++
+		}
+		from, to := counts[start].Timestamp, counts[end-1].Timestamp
+		if end < len(counts) {
+			to = counts[end].Timestamp - 1
 		}
 		q := url.Values{
 			"format": {"csv"},
@@ -605,7 +625,7 @@ func tripCSVParts(vehicleID string, points []model.LocationPoint, loc *time.Loca
 		}
 		parts = append(parts, tripCSVPart{
 			URL:   "/api/v1/admin/vehicles/" + url.PathEscape(vehicleID) + "/locations?" + q.Encode(),
-			Label: reportClock(points[start], loc) + " to " + reportClock(points[end-1], loc),
+			Label: reportClock(model.LocationPoint{Timestamp: from}, loc) + " to " + reportClock(model.LocationPoint{Timestamp: counts[end-1].Timestamp}, loc),
 		})
 		start = end
 	}

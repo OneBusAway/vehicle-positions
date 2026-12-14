@@ -424,6 +424,30 @@ WHERE t.id = sqlc.arg('trip_id')
 ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
 LIMIT sqlc.arg('page_limit');
 
+-- name: ListTripLocationTimestampCounts :many
+-- Counts eligible location reports per timestamp second for a single trip,
+-- ordered chronologically, so long trips can be partitioned into bounded CSV
+-- windows without loading every full location row into memory. Keep the
+-- eligibility predicates in sync with ListTrails and ListTripLocationPage.
+SELECT lp.timestamp, COUNT(*)::bigint AS report_count
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = sqlc.arg('trip_id')
+GROUP BY lp.timestamp
+ORDER BY lp.timestamp ASC;
+
 -- name: ListTripLocationUpdates :many
 -- Recent points for an active trip, ordered by database insertion identity.
 -- The browser sends the last successful refresh time minus a 15-minute overlap,

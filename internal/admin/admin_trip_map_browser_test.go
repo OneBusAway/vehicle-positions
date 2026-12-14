@@ -87,6 +87,21 @@ func (g *growingTrail) ListTripLocationPage(_ context.Context, _ int64, after *s
 	return page, nil
 }
 
+func (g *growingTrail) ListTripLocationTimestampCounts(_ context.Context, _ int64) ([]store.TripTimestampCount, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	eligible := g.eligiblePointsLocked()
+	counts := make([]store.TripTimestampCount, 0)
+	for _, p := range eligible {
+		if n := len(counts); n > 0 && counts[n-1].Timestamp == p.Timestamp {
+			counts[n-1].Count++
+		} else {
+			counts = append(counts, store.TripTimestampCount{Timestamp: p.Timestamp, Count: 1})
+		}
+	}
+	return counts, nil
+}
+
 func (g *growingTrail) ListTripLocationUpdates(_ context.Context, _ int64, afterID int64, _ time.Time, limit int) (store.TripLocationPage, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
