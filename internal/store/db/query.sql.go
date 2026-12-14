@@ -791,15 +791,9 @@ func (q *Queries) DeleteUser(ctx context.Context, id int64) (int64, error) {
 }
 
 const endAllActiveRides = `-- name: EndAllActiveRides :execrows
-UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW()
-WHERE status = 'active'
-  AND NOT EXISTS (SELECT 1 FROM pending_position_batches p WHERE p.ride_id = rides.id)
+UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW() WHERE status = 'active'
 `
 
-// A ride whose retained position batch has not been flushed is not closed:
-// ending it would guarantee those points are dropped unrecovered on the next
-// start. The boot sweep runs right after recovery, so a row still present
-// here means the flush failed (#1125).
 func (q *Queries) EndAllActiveRides(ctx context.Context, endReason string) (int64, error) {
 	result, err := q.db.Exec(ctx, endAllActiveRides, endReason)
 	if err != nil {
@@ -3493,6 +3487,40 @@ WHERE id = $1
 func (q *Queries) UpdateAPIKeyLastUsed(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, updateAPIKeyLastUsed, id)
 	return err
+}
+
+const updateRecoveredRideProgress = `-- name: UpdateRecoveredRideProgress :execrows
+UPDATE rides SET state = $2, corroborated = $3, points_total = $4, points_matched = $5,
+  points_corroborated = $6, points_contradicted = $7, updated_at = NOW()
+WHERE id = $1
+`
+
+type UpdateRecoveredRideProgressParams struct {
+	ID                 string
+	State              string
+	Corroborated       bool
+	PointsTotal        int32
+	PointsMatched      int32
+	PointsCorroborated int32
+	PointsContradicted int32
+}
+
+// Used by startup recovery when writing retained points for a ride that may
+// have already been closed by EndAllActiveRides on a previous start (#1125).
+func (q *Queries) UpdateRecoveredRideProgress(ctx context.Context, arg UpdateRecoveredRideProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateRecoveredRideProgress,
+		arg.ID,
+		arg.State,
+		arg.Corroborated,
+		arg.PointsTotal,
+		arg.PointsMatched,
+		arg.PointsCorroborated,
+		arg.PointsContradicted,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateRideProgress = `-- name: UpdateRideProgress :execrows

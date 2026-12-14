@@ -520,6 +520,13 @@ UPDATE rides SET state = $2, corroborated = $3, points_total = $4, points_matche
   points_corroborated = $6, points_contradicted = $7, updated_at = NOW()
 WHERE id = $1 AND status = 'active';
 
+-- Used by startup recovery when writing retained points for a ride that may
+-- have already been closed by EndAllActiveRides on a previous start (#1125).
+-- name: UpdateRecoveredRideProgress :execrows
+UPDATE rides SET state = $2, corroborated = $3, points_total = $4, points_matched = $5,
+  points_corroborated = $6, points_contradicted = $7, updated_at = NOW()
+WHERE id = $1;
+
 -- Returning the rider is what makes ending a ride one round trip: no row came
 -- back means the ride was not active, and the id is the one whose reputation
 -- the outcome is applied to.
@@ -529,14 +536,8 @@ UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $2, state = $3
 WHERE id = $1 AND status = 'active'
 RETURNING rider_id;
 
--- A ride whose retained position batch has not been flushed is not closed:
--- ending it would guarantee those points are dropped unrecovered on the next
--- start. The boot sweep runs right after recovery, so a row still present
--- here means the flush failed (#1125).
 -- name: EndAllActiveRides :execrows
-UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW()
-WHERE status = 'active'
-  AND NOT EXISTS (SELECT 1 FROM pending_position_batches p WHERE p.ride_id = rides.id);
+UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW() WHERE status = 'active';
 
 -- started_at alone is not a total order, so two rides sharing one can swap
 -- between pages and be listed twice or not at all; id breaks the tie.
@@ -567,6 +568,16 @@ INSERT INTO ride_points (ride_id, latitude, longitude, accuracy, speed, bearing,
   along_shape, distance_to_shape, schedule_deviation_seconds)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 WHERE EXISTS (SELECT 1 FROM rides WHERE id = $1 AND status = 'active')
+ON CONFLICT (ride_id, timestamp) DO NOTHING;
+
+-- Retained batches recovered after a restart may belong to a ride that
+-- EndAllActiveRides has already closed. Inserting points for an existing ride
+-- (active or ended) ensures those points are not lost when recovery retries (#1125).
+-- name: InsertRecoveredRidePoint :batchexec
+INSERT INTO ride_points (ride_id, latitude, longitude, accuracy, speed, bearing, timestamp, outcome, corroboration,
+  along_shape, distance_to_shape, schedule_deviation_seconds)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+WHERE EXISTS (SELECT 1 FROM rides WHERE id = $1)
 ON CONFLICT (ride_id, timestamp) DO NOTHING;
 
 -- name: CountRidePointsForRide :one

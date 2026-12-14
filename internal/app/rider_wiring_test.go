@@ -153,7 +153,7 @@ func TestMain_GTFSFixtureExists(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestNewRiderRuntime_KeepsRidesWithUnflushedBatches(t *testing.T) {
+func TestNewRiderRuntime_UnflushedBatchDoesNotBlockRiderStartingNewRide(t *testing.T) {
 	st := apitest.NewFakeRiderStore()
 	r, _, _ := st.RegisterRider(context.Background(), "inst-held", "ios", "x", "1")
 	require.NoError(t, st.StartRide(context.Background(), &store.Ride{ID: "held", RiderID: r.ID, TripID: "T1", StartDate: "20260902"}))
@@ -175,6 +175,10 @@ func TestNewRiderRuntime_KeepsRidesWithUnflushedBatches(t *testing.T) {
 	require.NoError(t, err)
 	defer rt.Stop()
 
-	assert.Equal(t, "active", st.Rides["held"].Status,
-		"a ride whose retained batch was not flushed stays open for the next boot (#1125)")
+	assert.Equal(t, "ended", st.Rides["held"].Status,
+		"no ride survives a restart even if it has an unflushed batch (#1125)")
+
+	// The rider can start a new ride after boot without being blocked by the old ride.
+	newRide := &store.Ride{ID: "new-ride", RiderID: r.ID, TripID: "T2", StartDate: "20260902"}
+	assert.NoError(t, st.StartRide(context.Background(), newRide))
 }
