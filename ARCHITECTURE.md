@@ -364,7 +364,7 @@ internal/
   app/                    the wiring
   admin/  api/  auth/  retention/
   store/                  with db/, the sqlc code
-  alerting/  reporting/  arrivals/  feeds/  tracking/  feedhealth/  audit/
+  alerting/  reporting/  arrivals/  feeds/  notices/  tracking/  feedhealth/  audit/
   rider/  httpx/  model/  config/
 migrations/  web/         embedded in the binary
 ```
@@ -372,15 +372,16 @@ migrations/  web/         embedded in the binary
 | Package | Holds | Imports from the module |
 |---|---|---|
 | `app` | Configuration, routes, background jobs, start-up and shutdown | Every package |
-| `admin` | The admin website: its pages and sign-in session, charts, import, map file | `api`, `alerting`, `audit`, `auth`, `config`, `feedhealth`, `httpx`, `model`, `reporting`, `rider`, `store`, `tracking`, `web` |
-| `api` | The JSON API: the driver apps' endpoints, the admin API, the rider API, the driver catalog of the schedule, `/metrics` | `alerting`, `audit`, `auth`, `config`, `feedhealth`, `feeds`, `httpx`, `model`, `reporting`, `rider`, `store`, `tracking` |
+| `admin` | The admin website: its pages and sign-in session, charts, import, map file | `api`, `alerting`, `audit`, `auth`, `config`, `feedhealth`, `httpx`, `model`, `notices`, `reporting`, `rider`, `store`, `tracking`, `web` |
+| `api` | The JSON API: the driver apps' endpoints, the admin API, the rider API, the driver catalog of the schedule, `/metrics` | `alerting`, `audit`, `auth`, `config`, `feedhealth`, `feeds`, `httpx`, `model`, `notices`, `reporting`, `rider`, `store`, `tracking` |
 | `auth` | Sign-in, refresh and sign-out, session tokens and their middleware, API keys, rider tokens, rate limiters, failed sign-ins | `audit`, `httpx`, `model`, `store` |
 | `retention` | The pruners of location points, the audit log and tokens | `audit`, `config`, `store` |
-| `store` | PostgreSQL: every query and transaction | `alerting`, `arrivals`, `audit`, `feedhealth`, `model`, `reporting`, `rider`, `store/db`, `migrations` |
+| `store` | PostgreSQL: every query and transaction | `alerting`, `arrivals`, `audit`, `feedhealth`, `model`, `notices`, `reporting`, `rider`, `store/db`, `migrations` |
 | `alerting` | The alert rules and watcher, alert history and the webhook | `config`, `model`, `reporting`, `rider`, `tracking` |
 | `reporting` | Service reports, gaps and headways, each driver's runs beside the other drivers', the reporter and its warmer | `model`, `rider`, `tracking` |
 | `arrivals` | Stop-to-stop travel times learned from ended trips and their learner, the arrivals predicted from them, and the replay that scores those | `model`, `reporting`, `rider`, `tracking` |
-| `feeds` | The GTFS-RT VehiclePositions and TripUpdates feeds | `httpx`, `model`, `rider`, `tracking` |
+| `feeds` | The GTFS-RT VehiclePositions, TripUpdates and ServiceAlerts feeds | `httpx`, `model`, `notices`, `rider`, `tracking` |
+| `notices` | Rider notices: their validation, the in-memory board the ServiceAlerts feed is served from, and what each notice reaches in the schedule | `model`, `rider` |
 | `tracking` | Live vehicle state, the trip locator, schedule deviation | `model`, `rider` |
 | `feedhealth` | The feeds' request counters and hourly totals | `httpx` |
 | `audit` | The audit log's vocabulary and the acting user | `httpx`, `model` |
@@ -492,6 +493,8 @@ sequenceDiagram
 | Method | Path | Response | Purpose |
 |--------|------|----------|---------|
 | `POST` | `/api/v1/auth/login`, `/api/v1/auth/refresh` | `200` JSON / `4xx` JSON | Authenticate a user and rotate or refresh access credentials. |
+| `POST` | `/api/v1/auth/logout` | `204` / `4xx` / `5xx` JSON | Sign out: revoke the presented access token and delete all of the user's refresh tokens. |
+| `POST` | `/api/v1/auth/password` | `204` / `4xx` / `5xx` JSON | Change the caller's own password, given the current one, and end every other sign-in. |
 | `POST` | `/api/v1/locations` | `201` / `4xx` / `5xx` JSON | Ingest an authenticated driver's live vehicle location report. |
 | `POST` | `/api/v1/locations/history` | `201` JSON / `4xx` JSON | Upload a driver's historical location batch. |
 | `GET` | `/api/v1/gtfs/routes`, `/api/v1/gtfs/routes/{route_id}/trips`, `/api/v1/gtfs/trips/{trip_id}` | `200` JSON | Serve the configured GTFS schedule catalog to authenticated drivers. |
@@ -510,8 +513,12 @@ Authentication is per endpoint, not global:
 
 | Surface | Requirement |
 |---------|-------------|
-| `/health`, `/ready`, `GET /gtfs-rt/vehicle-positions`, `GET /gtfs-rt/trip-updates` | None, unless `FEED_AUTH_ENABLED` puts both feeds behind an `X-API-Key`. |
-| `POST /api/v1/auth/login` | None, but rate limited per client. |
+| `/health`, `/ready` | None. |
+| `GET /gtfs-rt/vehicle-positions`, `GET /gtfs-rt/trip-updates`, `GET /gtfs-rt/service-alerts` | None, unless `FEED_AUTH_ENABLED` puts all three feeds behind an `X-API-Key`. |
+| `POST /api/v1/auth/login` | None, but rate limited per client address and per email. |
+| `POST /api/v1/auth/refresh` | No JWT; the refresh token in the body is the credential. Rate limited per client address, on a budget separate from login's. |
+| `POST /api/v1/auth/logout` | A JWT of any staff role, viewers included (`authMiddleware`). |
+| `POST /api/v1/auth/password` | A driver's or an admin's JWT, never a viewer's (`driverMiddleware`). Also needs the current password and the caller's refresh token; wrong guesses use up the login rate limit. |
 | `GET /metrics` | The `METRICS_TOKEN` bearer token. Registered only when `METRICS_ENABLED` is `true`. |
 | `POST /api/v1/locations`, `/api/v1/trips/*`, `GET /api/v1/vehicles`, `GET /api/v1/map` | A driver's or an admin's JWT, never a viewer's (`driverMiddleware`, `auth.RequireDriverAPI`). |
 | `/api/v1/admin/*` — including `/api/v1/admin/rider/status` | A JWT whose user is an admin, or a viewer for `GET` and `HEAD` (`authMiddleware` + `adminMiddleware`, whose rule `model.AdminGateAllows` the admin UI's `requireAdminPage` shares). |
