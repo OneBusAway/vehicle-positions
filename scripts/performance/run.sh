@@ -597,7 +597,7 @@ monitor_docker_stats() {
             "$cpu" \
             "$memory" \
             "$mem_percent" >> "$STATS_FILE"
-        done
+        done || true
 
     sleep 2
   done
