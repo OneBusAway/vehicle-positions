@@ -74,6 +74,13 @@ extension TripSession {
     /// nothing left to log out of. A viewer's session, which `loadVehicles()`
     /// has ended already, needs no failure shown either: the vehicle screen
     /// says why.
+    ///
+    /// Ending a trip goes through here too, from `TripSheet`, `ResumeView` and
+    /// `CarPlayController`. A paused trip's session ends as above, its trip
+    /// kept in the store for the next sign-in. An active trip is left running,
+    /// as `endSessionLocally()` does nothing then: `TripSession.end()` has
+    /// already marked reporting `.authExpired`, and `TripSheet` asks the
+    /// driver to sign in again.
     @discardableResult
     func handleIfUnauthorized(_ error: any Error) -> Bool {
         switch error {

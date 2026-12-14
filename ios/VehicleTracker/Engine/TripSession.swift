@@ -717,6 +717,13 @@ final class TripSession {
     /// something else (namely `endLocally()`) already moved the phase on while
     /// the request was in flight, that change is left alone rather than
     /// resurrected.
+    ///
+    /// A 401 is thrown like any other failure, after the phase is put back.
+    /// Ending an active trip, it also marks reporting `.authExpired` through
+    /// `LocationReporter.markAuthExpired()`, so the driver is asked to sign in
+    /// again while tracking goes on. A paused trip has no reporter to mark:
+    /// the caller's `handleIfUnauthorized` signs the phone out, keeping the
+    /// paused trip in the store for the next sign-in.
     func end() async throws {
         let before: Phase
         switch phase {
