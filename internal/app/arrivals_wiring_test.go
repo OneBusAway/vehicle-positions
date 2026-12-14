@@ -86,7 +86,18 @@ func TestStartArrivalLearning_LearnsTheFixtureDay(t *testing.T) {
 	require.Eventually(t, func() bool { return len(storetest.LearnedTrips(t, st)) == len(trips) }, 10*time.Second, 20*time.Millisecond,
 		"every ended trip is done with, the ones with nothing to learn from too")
 	kept := storetest.SegmentTimes(t, st)
-	assert.Contains(t, kept, storetest.SegmentTime{From: "ST1", To: "ST2", DayType: 0, Hour: 8, Runs: 2, MeanS: 88, ScheduledS: 300})
+	assert.Contains(t, kept, storetest.SegmentTime{
+		From:               "ST1",
+		To:                 "ST2",
+		DayType:            0,
+		Hour:               8,
+		Runs:               2,
+		MeanS:              88,
+		ScheduledS:         300,
+		VarianceRuns:       2,
+		ResidualMeanS:      -212,
+		ResidualVarianceS2: 0,
+	})
 	for _, row := range kept {
 		assert.NotEqual(t, "GONE", row.From, "a trip the schedule no longer has teaches nothing")
 	}
