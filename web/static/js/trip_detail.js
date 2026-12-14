@@ -286,9 +286,78 @@
 
   // setPoints shows a new trail, keeping the marker on the newest report if
   // it was there, as it is when the page opens.
+  function buildCSVParts(pts) {
+    const limit = Number(cfg.csv_limit) || 1000;
+    if (!cfg.csv_url || !pts.length) return [];
+    const parts = [];
+    for (let start = 0; start < pts.length;) {
+      let end = Math.min(start + limit, pts.length);
+      let cut = end;
+      while (cut > start && cut < pts.length && pts[cut].reported_at === pts[cut - 1].reported_at) {
+        cut--;
+      }
+      if (cut > start) {
+        end = cut;
+      } else {
+        while (end < pts.length && pts[end].reported_at === pts[end - 1].reported_at) {
+          end++;
+        }
+      }
+      const from = pts[start].reported_at;
+      let to = pts[end - 1].reported_at;
+      if (end < pts.length) {
+        to = pts[end].reported_at - 1;
+      }
+      const url = new URL(cfg.csv_url, window.location.href);
+      url.searchParams.set("format", "csv");
+      url.searchParams.set("from", String(from));
+      url.searchParams.set("to", String(to));
+      url.searchParams.set("limit", String(limit));
+      parts.push({
+        url: url.pathname + url.search,
+        label: clock.format(new Date(pts[start].reported_at * 1000)) + " to " + clock.format(new Date(pts[end - 1].reported_at * 1000)),
+      });
+      start = end;
+    }
+    return parts;
+  }
+
+  function renderCSVParts() {
+    const header = byId("trip-header");
+    if (!header || !points.length) return;
+    const parts = buildCSVParts(points);
+    if (!parts.length) return;
+    const single = header.querySelector('.page-actions a[href*="format=csv"]');
+    const existing = byId("trip-csv-parts");
+    if (parts.length === 1) {
+      if (single) single.setAttribute("href", parts[0].url);
+      if (existing) existing.remove();
+      return;
+    }
+    if (single) single.remove();
+    const p = existing || document.createElement("p");
+    p.className = "help";
+    p.id = "trip-csv-parts";
+    p.style.flexBasis = "100%";
+    p.style.margin = "0";
+    p.textContent = "Download CSV in " + parts.length + " parts: ";
+    parts.forEach((part, i) => {
+      if (i > 0) p.appendChild(document.createTextNode(", "));
+      const a = document.createElement("a");
+      a.setAttribute("href", part.url);
+      a.textContent = part.label;
+      p.appendChild(a);
+    });
+    if (!existing) {
+      const note = byId("trip-truncation-note");
+      header.insertBefore(p, note || null);
+    }
+  }
+
   function setPoints(fresh) {
     const following = !points.length || index >= points.length - 1;
     points = fresh;
+    renderCSVParts();
     drawTrail();
     const empty = points.length === 0;
     byId("trip-empty").hidden = !empty;
@@ -394,6 +463,7 @@
     });
     // The keyboard stays on the control it was on, not dropped to the page.
     if (refocus) refocus.focus({ preventScroll: true });
+    renderCSVParts();
     if (points.length) drawTimeline();
     return true;
   }

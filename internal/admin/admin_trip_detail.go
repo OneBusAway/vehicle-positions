@@ -154,6 +154,8 @@ type tripCSVPart struct {
 // comes from TrailURL, so an active trip's page can fetch it again.
 type tripMap struct {
 	TrailURL   string        `json:"trail_url"`
+	CSVURL     string        `json:"csv_url"`
+	CSVLimit   int           `json:"csv_limit"`
 	Color      string        `json:"color"`
 	GapSeconds float64       `json:"gap_seconds"`
 	Timezone   string        `json:"timezone"`
@@ -233,6 +235,8 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 		CSV:          tripCSVParts(trip.VehicleID, points, loc),
 		Map: tripMap{
 			TrailURL:   "/api/v1/admin/trips/" + strconv.FormatInt(trip.ID, 10) + "/locations",
+			CSVURL:     "/api/v1/admin/vehicles/" + url.PathEscape(trip.VehicleID) + "/locations",
+			CSVLimit:   api.MaxHistoryLimit,
 			Color:      defaultTrailColor,
 			GapSeconds: gapAfter.Seconds(),
 			Timezone:   loc.String(),

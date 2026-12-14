@@ -680,7 +680,10 @@ func TestTripDetailPage_PaginatesLongTrail(t *testing.T) {
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	assert.False(t, fake.listAllCalled, "server-rendered trip page must load only the first page, not the whole trail")
 	assert.Contains(t, body, fmt.Sprintf("<dt>Reports</dt><dd>%d+", api.MaxHistoryLimit))
-	assert.Contains(t, body, fmt.Sprintf("Server-rendered summaries and CSV cover the first %d reports; the map replay loads the full trail.", api.MaxHistoryLimit))
+	assert.Contains(t, body, fmt.Sprintf("Server-rendered summaries cover the first %d reports; the map replay loads the full trail.", api.MaxHistoryLimit))
+	assert.NotContains(t, body, "and CSV cover the first")
+	assert.Contains(t, body, fmt.Sprintf(`"csv_url":"/api/v1/admin/vehicles/%s/locations"`, trip.VehicleID))
+	assert.Contains(t, body, fmt.Sprintf(`"csv_limit":%d`, api.MaxHistoryLimit))
 	assert.Contains(t, body, fmt.Sprintf("Only the first %d reports were loaded for this page; later stops may not be reflected here.", api.MaxHistoryLimit))
 	assert.Contains(t, body, fmt.Sprintf("Showing gaps from the first %d reports only.", api.MaxHistoryLimit))
 }
@@ -697,7 +700,7 @@ func TestTripDetailPage_UntruncatedTrailHasNoNotice(t *testing.T) {
 
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	assert.False(t, fake.listAllCalled)
-	assert.NotContains(t, body, "Server-rendered summaries and CSV cover the first")
+	assert.NotContains(t, body, "Server-rendered summaries cover the first")
 	assert.NotContains(t, body, "Only the first")
 	assert.NotContains(t, body, "Showing gaps from the first")
 }
