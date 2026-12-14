@@ -16,7 +16,11 @@ if (defaultServerUrl.isNotEmpty() && !defaultServerUrl.startsWith("https://")) {
 
 android {
     namespace = "org.onebusaway.vehicletracker"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "org.onebusaway.vehicletracker"
