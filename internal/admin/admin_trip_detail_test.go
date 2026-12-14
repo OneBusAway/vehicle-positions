@@ -682,10 +682,42 @@ func TestTripDetailPage_PaginatesLongTrail(t *testing.T) {
 	assert.Contains(t, body, fmt.Sprintf("<dt>Reports</dt><dd>%d+", api.MaxHistoryLimit))
 	assert.Contains(t, body, fmt.Sprintf("Server-rendered summaries cover the first %d reports; the map replay loads the full trail.", api.MaxHistoryLimit))
 	assert.NotContains(t, body, "and CSV cover the first")
-	assert.Contains(t, body, fmt.Sprintf(`"csv_url":"/api/v1/admin/vehicles/%s/locations"`, trip.VehicleID))
-	assert.Contains(t, body, fmt.Sprintf(`"csv_limit":%d`, api.MaxHistoryLimit))
+	assert.Contains(t, body, "Download CSV in 2 parts:")
+	assert.Contains(t, body, fmt.Sprintf("from=%d", points[0].Timestamp))
+	assert.Contains(t, body, fmt.Sprintf("from=%d", points[api.MaxHistoryLimit].Timestamp))
 	assert.Contains(t, body, fmt.Sprintf("Only the first %d reports were loaded for this page; later stops may not be reflected here.", api.MaxHistoryLimit))
 	assert.Contains(t, body, fmt.Sprintf("Showing gaps from the first %d reports only.", api.MaxHistoryLimit))
+}
+
+func TestTripCSVPartsFromCounts_SameSecondAndOverflow(t *testing.T) {
+	t.Run("keeps same-second reports together", func(t *testing.T) {
+		counts := make([]store.TripTimestampCount, 0, api.MaxHistoryLimit)
+		for i := range api.MaxHistoryLimit - 1 {
+			counts = append(counts, store.TripTimestampCount{Timestamp: int64(1000 + i), Count: 1})
+		}
+		counts = append(counts, store.TripTimestampCount{Timestamp: int64(1000 + api.MaxHistoryLimit - 1), Count: 3})
+
+		parts := tripCSVPartsFromCounts("bus-1", counts, time.UTC)
+		require.Len(t, parts, 2)
+		assert.Contains(t, parts[0].URL, "from=1000")
+		assert.Contains(t, parts[0].URL, fmt.Sprintf("to=%d", 1000+api.MaxHistoryLimit-2))
+		assert.Contains(t, parts[1].URL, fmt.Sprintf("from=%d", 1000+api.MaxHistoryLimit-1))
+		assert.Contains(t, parts[1].URL, fmt.Sprintf("to=%d", 1000+api.MaxHistoryLimit-1))
+	})
+
+	t.Run("keeps single second exceeding limit in one part", func(t *testing.T) {
+		counts := []store.TripTimestampCount{
+			{Timestamp: 2000, Count: api.MaxHistoryLimit + 200},
+			{Timestamp: 2001, Count: 5},
+		}
+
+		parts := tripCSVPartsFromCounts("bus-1", counts, time.UTC)
+		require.Len(t, parts, 2)
+		assert.Contains(t, parts[0].URL, "from=2000")
+		assert.Contains(t, parts[0].URL, "to=2000")
+		assert.Contains(t, parts[1].URL, "from=2001")
+		assert.Contains(t, parts[1].URL, "to=2001")
+	})
 }
 
 func TestTripDetailPage_UntruncatedTrailHasNoNotice(t *testing.T) {

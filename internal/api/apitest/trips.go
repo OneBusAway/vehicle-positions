@@ -89,6 +89,25 @@ func (f *FakeTripTrailStore) ListTripLocationPage(_ context.Context, _ int64, af
 	return page, nil
 }
 
+func (f *FakeTripTrailStore) ListTripLocationTimestampCounts(_ context.Context, _ int64) ([]store.TripTimestampCount, error) {
+	if f.PointsErr != nil {
+		return nil, f.PointsErr
+	}
+	return countByTimestamp(f.Points), nil
+}
+
+func countByTimestamp(points []model.LocationPoint) []store.TripTimestampCount {
+	counts := make([]store.TripTimestampCount, 0)
+	for _, p := range points {
+		if n := len(counts); n > 0 && counts[n-1].Timestamp == p.Timestamp {
+			counts[n-1].Count++
+		} else {
+			counts = append(counts, store.TripTimestampCount{Timestamp: p.Timestamp, Count: 1})
+		}
+	}
+	return counts
+}
+
 func (f *FakeTripTrailStore) ListTripLocationUpdates(_ context.Context, _ int64, afterID int64, receivedAfter time.Time, limit int) (store.TripLocationPage, error) {
 	f.AfterID = afterID
 	f.ReceivedAfter = receivedAfter

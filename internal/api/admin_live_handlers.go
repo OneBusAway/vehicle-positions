@@ -144,6 +144,11 @@ type TripTrailStore interface {
 		limit int,
 	) (store.TripLocationPage, error)
 
+	ListTripLocationTimestampCounts(
+		ctx context.Context,
+		tripID int64,
+	) ([]store.TripTimestampCount, error)
+
 	ListTripLocationUpdates(
 		ctx context.Context,
 		tripID, afterID int64,

@@ -90,9 +90,17 @@ type TripLocationPage struct {
 	HasMore    bool
 }
 
+// TripTimestampCount is the number of eligible trip reports recorded in one
+// second, used to partition long trips into bounded CSV download windows.
+type TripTimestampCount struct {
+	Timestamp int64
+	Count     int
+}
+
 // TripLocationPageLister exposes bounded trip-history retrieval to the admin API.
 type TripLocationPageLister interface {
 	ListTripLocationPage(ctx context.Context, tripID int64, after *TripLocationCursor, limit int) (TripLocationPage, error)
+	ListTripLocationTimestampCounts(ctx context.Context, tripID int64) ([]TripTimestampCount, error)
 	ListTripLocationUpdates(ctx context.Context, tripID, afterID int64, receivedAfter time.Time, limit int) (TripLocationPage, error)
 }
 
@@ -439,6 +447,24 @@ func (s *Store) ListTripLocationPage(ctx context.Context, tripID int64, after *T
 		}
 	}
 	return page, nil
+}
+
+// ListTripLocationTimestampCounts returns the chronological per-second report
+// counts for a single trip so callers can partition CSV downloads without
+// loading every full location row.
+func (s *Store) ListTripLocationTimestampCounts(ctx context.Context, tripID int64) ([]TripTimestampCount, error) {
+	rows, err := s.queries.ListTripLocationTimestampCounts(ctx, tripID)
+	if err != nil {
+		return nil, fmt.Errorf("list trip location timestamp counts: %w", err)
+	}
+	counts := make([]TripTimestampCount, len(rows))
+	for i, row := range rows {
+		counts[i] = TripTimestampCount{
+			Timestamp: row.Timestamp,
+			Count:     int(row.ReportCount),
+		}
+	}
+	return counts, nil
 }
 
 // ListTripLocationUpdates returns a bounded page of reports received since
