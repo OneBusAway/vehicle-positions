@@ -7,4 +7,3 @@ WHERE ride_id NOT IN (SELECT id FROM rides);
 ALTER TABLE pending_position_batches
     ADD CONSTRAINT pending_position_batches_ride_id_fkey
     FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE;
-    

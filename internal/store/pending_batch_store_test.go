@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -63,12 +62,18 @@ func TestStore_RecoverPendingRideBatches(t *testing.T) {
 	ride := startTestRide(t, store, r.ID)
 
 	require.NoError(t, store.SavePendingRideBatch(ctx, pendingBatchFor(t, ride.ID, r.ID)))
-	// A ride that no longer exists keeps no points: its row is dropped.
-	require.NoError(t, store.SavePendingRideBatch(ctx, pendingBatchFor(t, uuid.NewString(), r.ID)))
+	// A ride that ended after its batch was retained keeps no points: its
+	// row is dropped. A deleted ride's row would never be listed — the
+	// foreign key (migration 000040) cascades it away with the ride.
+	goneRider := registerTestRider(t, store)
+	gone := startTestRide(t, store, goneRider.ID)
+	require.NoError(t, store.SavePendingRideBatch(ctx, pendingBatchFor(t, gone.ID, goneRider.ID)))
+	_, err := store.FinishRide(ctx, gone.ID, RideOutcome{EndReason: "arrived", Progress: RideProgress{State: "verified"}})
+	require.NoError(t, err)
 
 	recovered, err := store.RecoverPendingRideBatches(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 1, recovered, "only the batch whose ride still exists is stored")
+	assert.Equal(t, 1, recovered, "only the batch whose ride is still active is stored")
 
 	// The points were stored through the normal path: the ride's progress
 	// carries them.
@@ -124,6 +129,14 @@ func TestStore_EndAllActiveRides_KeepsRidesWithRetainedBatches(t *testing.T) {
 func TestStore_RecoverPendingRideBatches_DropsUndecodableRow(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()
+	// RecoverPendingRideBatches scans the whole table and storetest.New
+	// shares one database across tests in this package: clear any row a
+	// previous test left behind so this test only covers the row it makes.
+	if leftovers, err := store.ListPendingRideBatches(ctx); err == nil {
+		for _, b := range leftovers {
+			require.NoError(t, store.ClearPendingRideBatch(ctx, b.RideID))
+		}
+	}
 	r := registerTestRider(t, store)
 	ride := startTestRide(t, store, r.ID)
 
