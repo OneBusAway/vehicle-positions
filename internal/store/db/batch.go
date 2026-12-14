@@ -17,6 +17,82 @@ var (
 	ErrBatchAlreadyClosed = errors.New("batch already closed")
 )
 
+const insertRecoveredRidePoint = `-- name: InsertRecoveredRidePoint :batchexec
+INSERT INTO ride_points (ride_id, latitude, longitude, accuracy, speed, bearing, timestamp, outcome, corroboration,
+  along_shape, distance_to_shape, schedule_deviation_seconds)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+WHERE EXISTS (SELECT 1 FROM rides WHERE id = $1)
+ON CONFLICT (ride_id, timestamp) DO NOTHING
+`
+
+type InsertRecoveredRidePointBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type InsertRecoveredRidePointParams struct {
+	RideID                   string
+	Latitude                 float64
+	Longitude                float64
+	Accuracy                 pgtype.Float8
+	Speed                    pgtype.Float8
+	Bearing                  pgtype.Float8
+	Timestamp                int64
+	Outcome                  string
+	Corroboration            string
+	AlongShape               pgtype.Float8
+	DistanceToShape          pgtype.Float8
+	ScheduleDeviationSeconds pgtype.Int4
+}
+
+// Retained batches recovered after a restart may belong to a ride that
+// EndAllActiveRides has already closed. Inserting points for an existing ride
+// (active or ended) ensures those points are not lost when recovery retries (#1125).
+func (q *Queries) InsertRecoveredRidePoint(ctx context.Context, arg []InsertRecoveredRidePointParams) *InsertRecoveredRidePointBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.RideID,
+			a.Latitude,
+			a.Longitude,
+			a.Accuracy,
+			a.Speed,
+			a.Bearing,
+			a.Timestamp,
+			a.Outcome,
+			a.Corroboration,
+			a.AlongShape,
+			a.DistanceToShape,
+			a.ScheduleDeviationSeconds,
+		}
+		batch.Queue(insertRecoveredRidePoint, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &InsertRecoveredRidePointBatchResults{br, len(arg), false}
+}
+
+func (b *InsertRecoveredRidePointBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *InsertRecoveredRidePointBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const insertRidePoint = `-- name: InsertRidePoint :batchexec
 INSERT INTO ride_points (ride_id, latitude, longitude, accuracy, speed, bearing, timestamp, outcome, corroboration,
   along_shape, distance_to_shape, schedule_deviation_seconds)

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // PendingRideBatch is a batch the API layer accepted but could not store,
@@ -92,19 +94,29 @@ func (s *Store) RecoverPendingRideBatches(ctx context.Context) (int, error) {
 		var records []RidePointRecord
 		if err := json.Unmarshal(b.Records, &records); err != nil {
 			errs = append(errs, fmt.Errorf("decode records of retained batch %s: %w", b.RideID, err))
+			// Unreadable rows would log the same error on every boot; the
+			// caller logs this one, so drop the row (#1125).
+			if cerr := s.ClearPendingRideBatch(ctx, b.RideID); cerr != nil {
+				errs = append(errs, cerr)
+			}
 			continue
 		}
 		var progress RideProgress
 		if err := json.Unmarshal(b.Progress, &progress); err != nil {
 			errs = append(errs, fmt.Errorf("decode progress of retained batch %s: %w", b.RideID, err))
+			if cerr := s.ClearPendingRideBatch(ctx, b.RideID); cerr != nil {
+				errs = append(errs, cerr)
+			}
 			continue
 		}
-		err := s.RecordRidePoints(ctx, b.RideID, b.RiderID, records, progress)
+		err := s.RecordRecoveredRidePoints(ctx, b.RideID, b.RiderID, records, progress)
 		switch {
 		case err == nil:
 			recovered++
 		case errors.Is(err, ErrRideNotFound):
-			// The ride is gone; drop the row, count nothing.
+			// The ride is gone; its points have nothing left to join.
+			// Say so — otherwise the loss is silent (#1125).
+			slog.Warn("rider: dropping retained position batch for a ride that is no longer active", "ride_id", b.RideID)
 		default:
 			errs = append(errs, fmt.Errorf("flush retained batch %s: %w", b.RideID, err))
 			continue
@@ -114,4 +126,76 @@ func (s *Store) RecoverPendingRideBatches(ctx context.Context) (int, error) {
 		}
 	}
 	return recovered, errors.Join(errs...)
+}
+
+// RecordRecoveredRidePoints stores retained points for a ride during startup
+// recovery. Unlike RecordRidePoints, it writes points even if the ride was
+// already closed by EndAllActiveRides on a previous start, so points are not
+// lost if recovery fails on one boot and retries on the next (#1125).
+func (s *Store) RecordRecoveredRidePoints(ctx context.Context, rideID, riderID string, points []RidePointRecord, progress RideProgress) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer rollbackTx(tx)
+
+	qtx := s.queries.WithTx(tx)
+
+	if len(points) > 0 {
+		params := make([]db.InsertRecoveredRidePointParams, 0, len(points))
+		for _, p := range points {
+			params = append(params, db.InsertRecoveredRidePointParams{
+				RideID:                   rideID,
+				Latitude:                 p.Latitude,
+				Longitude:                p.Longitude,
+				Accuracy:                 optionalFloat(p.Accuracy),
+				Speed:                    optionalFloat(p.Speed),
+				Bearing:                  optionalFloat(p.Bearing),
+				Timestamp:                p.Timestamp,
+				Outcome:                  p.Outcome,
+				Corroboration:            p.Corroboration,
+				AlongShape:               pgtype.Float8{Float64: p.AlongShape, Valid: true},
+				DistanceToShape:          pgtype.Float8{Float64: p.DistanceToShape, Valid: true},
+				ScheduleDeviationSeconds: optionalInt4(p.ScheduleDeviationSeconds),
+			})
+		}
+		results := qtx.InsertRecoveredRidePoint(ctx, params)
+		var insertErr error
+		results.Exec(func(_ int, err error) {
+			if err != nil && insertErr == nil {
+				insertErr = err
+			}
+		})
+		if err := results.Close(); err != nil && insertErr == nil {
+			insertErr = err
+		}
+		if insertErr != nil {
+			return fmt.Errorf("insert recovered ride points: %w", insertErr)
+		}
+	}
+
+	updated, err := qtx.UpdateRecoveredRideProgress(ctx, db.UpdateRecoveredRideProgressParams{
+		ID:                 rideID,
+		State:              progress.State,
+		Corroborated:       progress.Corroborated,
+		PointsTotal:        int32(progress.PointsTotal),
+		PointsMatched:      int32(progress.PointsMatched),
+		PointsCorroborated: int32(progress.PointsCorroborated),
+		PointsContradicted: int32(progress.PointsContradicted),
+	})
+	if err != nil {
+		return fmt.Errorf("update recovered ride progress: %w", err)
+	}
+	if updated == 0 {
+		return ErrRideNotFound
+	}
+
+	if err := qtx.TouchRider(ctx, riderID); err != nil {
+		return fmt.Errorf("touch rider: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
 }

@@ -3539,6 +3539,40 @@ func (q *Queries) UpdateAPIKeyLastUsed(ctx context.Context, id int64) error {
 	return err
 }
 
+const updateRecoveredRideProgress = `-- name: UpdateRecoveredRideProgress :execrows
+UPDATE rides SET state = $2, corroborated = $3, points_total = $4, points_matched = $5,
+  points_corroborated = $6, points_contradicted = $7, updated_at = NOW()
+WHERE id = $1
+`
+
+type UpdateRecoveredRideProgressParams struct {
+	ID                 string
+	State              string
+	Corroborated       bool
+	PointsTotal        int32
+	PointsMatched      int32
+	PointsCorroborated int32
+	PointsContradicted int32
+}
+
+// Used by startup recovery when writing retained points for a ride that may
+// have already been closed by EndAllActiveRides on a previous start (#1125).
+func (q *Queries) UpdateRecoveredRideProgress(ctx context.Context, arg UpdateRecoveredRideProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateRecoveredRideProgress,
+		arg.ID,
+		arg.State,
+		arg.Corroborated,
+		arg.PointsTotal,
+		arg.PointsMatched,
+		arg.PointsCorroborated,
+		arg.PointsContradicted,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateRideProgress = `-- name: UpdateRideProgress :execrows
 UPDATE rides SET state = $2, corroborated = $3, points_total = $4, points_matched = $5,
   points_corroborated = $6, points_contradicted = $7, updated_at = NOW()

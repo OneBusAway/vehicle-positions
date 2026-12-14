@@ -15,6 +15,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,6 +187,40 @@ func TestStartRide(t *testing.T) {
 
 	w := env.Do(t, "POST", "/api/v1/rider/rides", "", map[string]any{"trip_id": "T1"})
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestStartRide_AfterRestartWithRetainedBatch(t *testing.T) {
+	env := newRiderTestEnv(t)
+	riderID, tok := env.Register(t)
+
+	// Rider had a ride in the previous process:
+	first := env.startRide(t, tok, map[string]any{
+		"trip_id":    "T1",
+		"start_date": "20260902",
+	})
+	require.NotEmpty(t, first.RideID)
+
+	// A batch was retained in the store for this ride:
+	require.NoError(t, env.Store.SavePendingRideBatch(context.Background(), store.PendingRideBatch{
+		RideID: first.RideID, RiderID: riderID, Records: []byte("[]"), Progress: []byte("{}"),
+	}))
+
+	// Process restarts: EndAllActiveRides ends active rides and a new service starts with a fresh aggregator:
+	_, err := env.Store.EndAllActiveRides(context.Background(), "server_restart")
+	require.NoError(t, err)
+
+	agg := rider.NewAggregator(rider.DefaultThresholds(), env.Index.Timezone())
+	env.svc = NewRiderService(env.Store, agg, func() *rider.Index { return env.Index }, env.Trusted, authtest.TestSecret, time.Hour, false)
+	env.svc.regLimiter = permissiveRegistrationLimiter{}
+	env.svc.batchLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
+	env.svc.rideLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
+
+	// Rider can start a new ride after reboot without being blocked (#1125):
+	w := env.Do(t, "POST", "/api/v1/rider/rides", tok, map[string]any{
+		"trip_id":    "T1",
+		"start_date": "20260902",
+	})
+	assert.Equal(t, http.StatusCreated, w.Code, "start ride succeeds after reboot: %s", w.Body.String())
 }
 
 // TestRiderIDLengthIsCharacters: a rider's ids are held to 100 characters,
