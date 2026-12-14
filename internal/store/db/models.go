@@ -29,6 +29,20 @@ type ApiKey struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type ArrivalForecast struct {
+	TripID             int64
+	StopID             string
+	StopSequence       int32
+	HorizonBucket      int16
+	ForecastedAt       pgtype.Timestamptz
+	PredictedArrivalAt pgtype.Timestamptz
+	HorizonSeconds     int32
+	OutcomeStatus      string
+	ActualArrivalAt    pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	OutcomeCheckedAt   pgtype.Timestamptz
+}
+
 type AuditLog struct {
 	ID         int64
 	At         pgtype.Timestamptz

@@ -43,9 +43,11 @@ type LocationReport struct {
 	// decoded from JSON. Empty when the admin has not given the vehicle one.
 	VehicleLabel string `json:"-"`
 	// TripStartedAt is when the driver's active trip started, set server-side
-	// by AuthorizeLocation; never decoded from JSON. Zero for the startup
-	// seed.
+	// by AuthorizeLocation; never decoded from JSON. Zero for the startup seed.
 	TripStartedAt time.Time `json:"-"`
+	// ActiveTripID is the internal trips.id for the authorized active trip.
+	// It is server-side only; the GTFS trip_id is not unique across service days.
+	ActiveTripID int64 `json:"-"`
 	// ReceivedAt is when the server received the report, set by
 	// GetRecentLocations for the startup seed; never decoded from JSON. Zero
 	// for a live report, which is received now.

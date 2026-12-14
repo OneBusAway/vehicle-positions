@@ -1153,7 +1153,8 @@ SELECT
     (t.id IS NOT NULL)::boolean AS has_active_trip,
     COALESCE(t.route_id, '')::text AS trip_route_id,
     COALESCE(t.gtfs_trip_id, '')::text AS trip_gtfs_trip_id,
-    t.start_time AS trip_start_time
+    t.start_time AS trip_start_time,
+    COALESCE(t.id, 0)::bigint AS active_trip_id
 FROM vehicles v
 LEFT JOIN trips t
     ON t.vehicle_id = v.id AND t.user_id = $1 AND t.status = 'active'
@@ -1173,6 +1174,7 @@ type GetLocationAuthorizationRow struct {
 	TripRouteID    string
 	TripGtfsTripID string
 	TripStartTime  pgtype.Timestamptz
+	ActiveTripID   int64
 }
 
 // One round trip answers every question the location ingest asks before it
@@ -1191,6 +1193,7 @@ func (q *Queries) GetLocationAuthorization(ctx context.Context, arg GetLocationA
 		&i.TripRouteID,
 		&i.TripGtfsTripID,
 		&i.TripStartTime,
+		&i.ActiveTripID,
 	)
 	return i, err
 }

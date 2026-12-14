@@ -217,7 +217,8 @@ SELECT
     (t.id IS NOT NULL)::boolean AS has_active_trip,
     COALESCE(t.route_id, '')::text AS trip_route_id,
     COALESCE(t.gtfs_trip_id, '')::text AS trip_gtfs_trip_id,
-    t.start_time AS trip_start_time
+    t.start_time AS trip_start_time,
+    COALESCE(t.id, 0)::bigint AS active_trip_id
 FROM vehicles v
 LEFT JOIN trips t
     ON t.vehicle_id = v.id AND t.user_id = sqlc.arg(user_id) AND t.status = 'active'
