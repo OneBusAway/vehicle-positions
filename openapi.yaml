@@ -369,15 +369,20 @@ paths:
   /api/v1/auth/logout:
     post:
       tags: [auth]
-      summary: Revoke the caller's token
+      summary: Revoke the caller's token and delete all of the user's refresh tokens
       description: |
         Adds the caller's own `jti` to the revocation list, so the token stops
         being accepted before it would otherwise expire. A caller can only
         revoke the token it presents. A staff token without a `jti` is
         rejected with `401` before it gets here.
+
+        Logout also deletes all of the user's refresh tokens. Refresh tokens
+        are not per-device, so logging out on one device ends every sign-in
+        of the user on every device: none of them can refresh, and each must
+        log in again once its access token expires.
       responses:
         '204':
-          description: Token revoked.
+          description: Token revoked and all of the user's refresh tokens deleted.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
