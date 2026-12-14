@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
@@ -92,11 +93,19 @@ func (s *Store) RecoverPendingRideBatches(ctx context.Context) (int, error) {
 		var records []RidePointRecord
 		if err := json.Unmarshal(b.Records, &records); err != nil {
 			errs = append(errs, fmt.Errorf("decode records of retained batch %s: %w", b.RideID, err))
+			// Unreadable rows would log the same error on every boot; the
+			// caller logs this one, so drop the row (#1125).
+			if cerr := s.ClearPendingRideBatch(ctx, b.RideID); cerr != nil {
+				errs = append(errs, cerr)
+			}
 			continue
 		}
 		var progress RideProgress
 		if err := json.Unmarshal(b.Progress, &progress); err != nil {
 			errs = append(errs, fmt.Errorf("decode progress of retained batch %s: %w", b.RideID, err))
+			if cerr := s.ClearPendingRideBatch(ctx, b.RideID); cerr != nil {
+				errs = append(errs, cerr)
+			}
 			continue
 		}
 		err := s.RecordRidePoints(ctx, b.RideID, b.RiderID, records, progress)
@@ -104,7 +113,9 @@ func (s *Store) RecoverPendingRideBatches(ctx context.Context) (int, error) {
 		case err == nil:
 			recovered++
 		case errors.Is(err, ErrRideNotFound):
-			// The ride is gone; drop the row, count nothing.
+			// The ride is gone or already ended; its points have nothing
+			// left to join. Say so — otherwise the loss is silent (#1125).
+			slog.Warn("rider: dropping retained position batch for a ride that is no longer active", "ride_id", b.RideID)
 		default:
 			errs = append(errs, fmt.Errorf("flush retained batch %s: %w", b.RideID, err))
 			continue

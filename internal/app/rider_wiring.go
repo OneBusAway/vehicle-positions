@@ -137,7 +137,7 @@ func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.I
 	if recoverErr != nil {
 		// The rows that failed stay for the next start: recovery is
 		// best-effort and must not keep the server from booting.
-		slog.Error("rider: some retained position batches could not be flushed", "error", recoverErr)
+		slog.Error("rider: some retained position batches could not be flushed; their rides stay active for the next boot", "error", recoverErr)
 	}
 
 	ended, err := store.EndAllActiveRides(ctx, "server_restart")

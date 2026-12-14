@@ -152,3 +152,29 @@ func TestMain_GTFSFixtureExists(t *testing.T) {
 	_, err := os.Stat("../rider/testdata/fixture.zip")
 	require.NoError(t, err)
 }
+
+func TestNewRiderRuntime_KeepsRidesWithUnflushedBatches(t *testing.T) {
+	st := apitest.NewFakeRiderStore()
+	r, _, _ := st.RegisterRider(context.Background(), "inst-held", "ios", "x", "1")
+	require.NoError(t, st.StartRide(context.Background(), &store.Ride{ID: "held", RiderID: r.ID, TripID: "T1", StartDate: "20260902"}))
+	// The previous process retained a batch it could not flush: the row is
+	// still in the store when this one boots.
+	require.NoError(t, st.SavePendingRideBatch(context.Background(), store.PendingRideBatch{
+		RideID: "held", RiderID: r.ID, Records: []byte("[]"), Progress: []byte("{}"),
+	}))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gt, err := newGTFSRuntime(ctx, "../rider/testdata/fixture.zip", time.Hour, defaultScheduleLate, nil)
+	require.NoError(t, err)
+	defer gt.Stop()
+
+	cfg := riderConfig{Enabled: true, GTFSRefresh: time.Hour, TrustedPoll: time.Hour,
+		TrustedMaxAge: 5 * time.Minute, JWTTTL: time.Hour, PointRetention: time.Hour, Thresholds: rider.DefaultThresholds()}
+	rt, err := newRiderRuntime(ctx, cfg, gt.Index, st, authtest.TestSecret, false, nil)
+	require.NoError(t, err)
+	defer rt.Stop()
+
+	assert.Equal(t, "active", st.Rides["held"].Status,
+		"a ride whose retained batch was not flushed stays open for the next boot (#1125)")
+}

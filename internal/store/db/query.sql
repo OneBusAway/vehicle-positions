@@ -529,8 +529,14 @@ UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $2, state = $3
 WHERE id = $1 AND status = 'active'
 RETURNING rider_id;
 
+-- A ride whose retained position batch has not been flushed is not closed:
+-- ending it would guarantee those points are dropped unrecovered on the next
+-- start. The boot sweep runs right after recovery, so a row still present
+-- here means the flush failed (#1125).
 -- name: EndAllActiveRides :execrows
-UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW() WHERE status = 'active';
+UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW()
+WHERE status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM pending_position_batches p WHERE p.ride_id = rides.id);
 
 -- started_at alone is not a total order, so two rides sharing one can swap
 -- between pages and be listed twice or not at all; id breaks the tie.

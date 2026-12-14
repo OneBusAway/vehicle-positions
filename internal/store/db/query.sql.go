@@ -791,9 +791,15 @@ func (q *Queries) DeleteUser(ctx context.Context, id int64) (int64, error) {
 }
 
 const endAllActiveRides = `-- name: EndAllActiveRides :execrows
-UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW() WHERE status = 'active'
+UPDATE rides SET status = 'ended', ended_at = NOW(), end_reason = $1, updated_at = NOW()
+WHERE status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM pending_position_batches p WHERE p.ride_id = rides.id)
 `
 
+// A ride whose retained position batch has not been flushed is not closed:
+// ending it would guarantee those points are dropped unrecovered on the next
+// start. The boot sweep runs right after recovery, so a row still present
+// here means the flush failed (#1125).
 func (q *Queries) EndAllActiveRides(ctx context.Context, endReason string) (int64, error) {
 	result, err := q.db.Exec(ctx, endAllActiveRides, endReason)
 	if err != nil {

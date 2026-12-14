@@ -92,3 +92,51 @@ func TestStore_RecoverPendingRideBatches(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, recovered)
 }
+
+func TestStore_EndAllActiveRides_KeepsRidesWithRetainedBatches(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	// Two riders: idx_rides_one_active_per_rider gives each one active ride.
+	r := registerTestRider(t, store)
+	r2 := registerTestRider(t, store)
+	held := startTestRide(t, store, r.ID)
+	open := startTestRide(t, store, r2.ID)
+	require.NoError(t, store.SavePendingRideBatch(ctx, pendingBatchFor(t, held.ID, r.ID)))
+
+	_, err := store.EndAllActiveRides(ctx, "server_restart")
+	require.NoError(t, err)
+	gh, err := store.Queries().GetRide(ctx, held.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "active", gh.Status, "the ride whose batch is unflushed stays open (#1125)")
+	go2, err := store.Queries().GetRide(ctx, open.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ended", go2.Status, "a ride with no retained batch is closed as before")
+
+	// Once the batch is flushed, the next sweep closes it.
+	require.NoError(t, store.ClearPendingRideBatch(ctx, held.ID))
+	_, err = store.EndAllActiveRides(ctx, "server_restart")
+	require.NoError(t, err)
+	gh, err = store.Queries().GetRide(ctx, held.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ended", gh.Status)
+}
+
+func TestStore_RecoverPendingRideBatches_DropsUndecodableRow(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	r := registerTestRider(t, store)
+	ride := startTestRide(t, store, r.ID)
+
+	batch := pendingBatchFor(t, ride.ID, r.ID)
+	batch.Records = []byte("{not json")
+	require.NoError(t, store.SavePendingRideBatch(ctx, batch))
+
+	recovered, err := store.RecoverPendingRideBatches(ctx)
+	require.Error(t, err, "the decode failure is reported")
+	assert.Contains(t, err.Error(), "decode records")
+	assert.Equal(t, 0, recovered)
+
+	batches, err := store.ListPendingRideBatches(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, batches, "the unreadable row is dropped, not re-logged forever (#1125)")
+}

@@ -150,6 +150,11 @@ func (f *FakeRiderStore) EndAllActiveRides(_ context.Context, reason string) (in
 	var n int64
 	for _, r := range f.Rides {
 		if r.Status == "active" {
+			if _, held := f.Pending[r.ID]; held {
+				// Matches EndAllActiveRides: a ride with an unflushed
+				// retained batch stays open, or its points are lost (#1125).
+				continue
+			}
 			r.Status, r.EndReason = "ended", reason
 			n++
 		}
