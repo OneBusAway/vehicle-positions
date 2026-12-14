@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """Combine independent vehicle-positions benchmark summaries."""
 

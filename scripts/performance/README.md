@@ -24,4 +24,6 @@ Use `VEHICLES=100` or `VEHICLES=200` for the other documented load levels. The s
 
 Each run starts a fresh PostgreSQL database and server. The application server and PostgreSQL containers are each limited to one CPU and 1 GiB of memory; the simulator runs separately as the workload generator. The script removes its containers, anonymous database volume, and network on exit. It keeps raw logs and measurements alongside `summary.json`, `summary.csv`, and `summary.md` in `OUTPUT_DIR`.
 
-The workflow runs scenarios sequentially to avoid having benchmark jobs compete for runner resources. GitHub-hosted runner results are useful for comparing runs under similar conditions, but they are not a substitute for repeating the test on the target agency VM.
+The workflow runs selected vehicle-count scenarios as independent matrix jobs, with up to three running in parallel (`max-parallel: 3`). Each job runs on its own GitHub-hosted runner. Selecting a single vehicle count runs only that scenario.
+
+GitHub-hosted runner results are useful for comparing runs under similar conditions, but they are not a substitute for repeating the test on the target agency VM.
