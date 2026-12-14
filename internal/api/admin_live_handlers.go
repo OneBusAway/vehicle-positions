@@ -3,6 +3,8 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -131,7 +133,23 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 // summary and location trail, for the admin trip detail/map view.
 type TripTrailStore interface {
 	GetTripSummary(ctx context.Context, id int64) (*model.TripSummary, error)
+
+	// Used by the server-rendered admin trip detail page.
 	ListTripLocations(ctx context.Context, tripID int64) ([]model.LocationPoint, error)
+
+	ListTripLocationPage(
+		ctx context.Context,
+		tripID int64,
+		after *store.TripLocationCursor,
+		limit int,
+	) (store.TripLocationPage, error)
+
+	ListTripLocationUpdates(
+		ctx context.Context,
+		tripID, afterID int64,
+		receivedAfter time.Time,
+		limit int,
+	) (store.TripLocationPage, error)
 }
 
 type tripListResponse struct {
@@ -143,6 +161,7 @@ type tripListResponse struct {
 // tripTrailPoint is the JSON representation of a single point in a trip's
 // location trail. Field names are consumed directly by the admin map JS.
 type tripTrailPoint struct {
+	ID         int64    `json:"id"`
 	Latitude   float64  `json:"latitude"`
 	Longitude  float64  `json:"longitude"`
 	Bearing    *float64 `json:"bearing"`
@@ -152,9 +171,59 @@ type tripTrailPoint struct {
 	ReceivedAt string   `json:"received_at"` // RFC3339 UTC
 }
 
+type tripTrailPagination struct {
+	Limit       int    `json:"limit"`
+	HasMore     bool   `json:"has_more"`
+	NextCursor  string `json:"next_cursor,omitempty"`
+	NextAfterID int64  `json:"next_after_id,omitempty"`
+	ServerTime  int64  `json:"server_time"`
+}
+
 type tripTrailResponse struct {
-	Trip   model.TripSummary `json:"trip"`
-	Points []tripTrailPoint  `json:"points"`
+	Trip       model.TripSummary   `json:"trip"`
+	Points     []tripTrailPoint    `json:"points"`
+	Pagination tripTrailPagination `json:"pagination"`
+}
+
+const (
+	defaultTripTrailPageSize = 1000
+	maxTripTrailPageSize     = 1000
+)
+
+type tripTrailCursorPayload struct {
+	Timestamp  int64     `json:"timestamp"`
+	ReceivedAt time.Time `json:"received_at"`
+	ID         int64     `json:"id"`
+}
+
+func encodeTripTrailCursor(cursor *store.TripLocationCursor) (string, error) {
+	body, err := json.Marshal(tripTrailCursorPayload{
+		Timestamp: cursor.Timestamp, ReceivedAt: cursor.ReceivedAt.UTC(), ID: cursor.ID,
+	})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(body), nil
+}
+
+func decodeTripTrailCursor(encoded string) (*store.TripLocationCursor, error) {
+	if len(encoded) == 0 || len(encoded) > 512 {
+		return nil, errors.New("cursor must be between 1 and 512 characters")
+	}
+	body, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errors.New("invalid cursor encoding")
+	}
+	var payload tripTrailCursorPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, errors.New("invalid cursor payload")
+	}
+	if payload.Timestamp <= 0 || payload.ID <= 0 || payload.ReceivedAt.IsZero() {
+		return nil, errors.New("invalid cursor values")
+	}
+	return &store.TripLocationCursor{
+		Timestamp: payload.Timestamp, ReceivedAt: payload.ReceivedAt, ID: payload.ID,
+	}, nil
 }
 
 // HandleListTrips returns trip summaries for the admin trips list, filtered
@@ -318,6 +387,47 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 			return
 		}
 
+		limit := defaultTripTrailPageSize
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			parsed, parseErr := strconv.Atoi(raw)
+			if parseErr != nil || parsed < 1 || parsed > maxTripTrailPageSize {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be between 1 and 1000"})
+				return
+			}
+			limit = parsed
+		}
+
+		query := r.URL.Query()
+		var cursor *store.TripLocationCursor
+		updateMode := query.Has("after_id")
+		afterID := int64(0)
+		receivedAfter := time.Now().UTC()
+		if updateMode {
+			if query.Get("cursor") != "" {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "cursor and after_id cannot be used together"})
+				return
+			}
+			afterID, err = strconv.ParseInt(query.Get("after_id"), 10, 64)
+			if err != nil || afterID < 0 {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "after_id must be a non-negative integer"})
+				return
+			}
+			if raw := query.Get("received_after"); raw != "" {
+				seconds, parseErr := strconv.ParseInt(raw, 10, 64)
+				if parseErr != nil || seconds < 0 {
+					httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "received_after must be a non-negative Unix timestamp"})
+					return
+				}
+				receivedAfter = time.Unix(seconds, 0).UTC()
+			}
+		} else if raw := query.Get("cursor"); raw != "" {
+			cursor, err = decodeTripTrailCursor(raw)
+			if err != nil {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+
 		trip, err := st.GetTripSummary(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, store.ErrTripNotFound) {
@@ -329,35 +439,60 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 			return
 		}
 		if trip == nil {
-			// Defensive: a well-behaved store returns ErrTripNotFound rather
-			// than (nil, nil), but guard against it to avoid a nil dereference.
 			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
 			return
 		}
 
-		points, err := st.ListTripLocations(r.Context(), id)
+		var page store.TripLocationPage
+		if updateMode {
+			page, err = st.ListTripLocationUpdates(r.Context(), id, afterID, receivedAfter, limit)
+		} else {
+			page, err = st.ListTripLocationPage(r.Context(), id, cursor, limit)
+		}
 		if err != nil {
-			slog.Error("failed to list trip locations", "trip_id", id, "error", err)
+			slog.Error("failed to list trip location page", "trip_id", id, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
-		entries := make([]tripTrailPoint, 0, len(points))
-		for _, p := range points {
+		entries := make([]tripTrailPoint, 0, len(page.Points))
+		for _, p := range page.Points {
 			entries = append(entries, tripTrailPoint{
+				ID:         p.ID,
 				Latitude:   p.Latitude,
 				Longitude:  p.Longitude,
 				Bearing:    p.Bearing,
 				Speed:      p.Speed,
 				Accuracy:   p.Accuracy,
 				ReportedAt: p.Timestamp,
-				ReceivedAt: p.ReceivedAt.UTC().Format(time.RFC3339),
+				ReceivedAt: p.ReceivedAt.UTC().Format(time.RFC3339Nano),
 			})
 		}
 
+		// Return the server's clock with every page. The browser uses this as
+		// its received-at watermark rather than trusting its own local clock.
+		pagination := tripTrailPagination{
+			Limit: limit, HasMore: page.HasMore, ServerTime: time.Now().UTC().Unix(),
+		}
+		if updateMode {
+			pagination.NextAfterID = afterID
+			if len(page.Points) > 0 {
+				pagination.NextAfterID = page.Points[len(page.Points)-1].ID
+			}
+		} else if page.HasMore {
+			if page.NextCursor == nil {
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "incomplete pagination state"})
+				return
+			}
+			pagination.NextCursor, err = encodeTripTrailCursor(page.NextCursor)
+			if err != nil {
+				slog.Error("failed to encode trip location cursor", "trip_id", id, "error", err)
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				return
+			}
+		}
 		httpx.WriteJSON(w, http.StatusOK, tripTrailResponse{
-			Trip:   *trip,
-			Points: entries,
+			Trip: *trip, Points: entries, Pagination: pagination,
 		})
 	}
 }

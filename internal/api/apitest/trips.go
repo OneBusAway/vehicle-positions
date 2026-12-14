@@ -45,20 +45,74 @@ func (f *FakeTripLister) ListTrips(_ context.Context, filter model.TripFilter) (
 	return f.Trips, nil
 }
 
+func (f *FakeTripTrailStore) ListTripLocations(
+	_ context.Context,
+	_ int64,
+) ([]model.LocationPoint, error) {
+	return f.Points, f.PointsErr
+}
+
 // FakeTripTrailStore is a TripTrailStore test double.
 type FakeTripTrailStore struct {
-	Trip      *model.TripSummary
-	TripErr   error
-	Points    []model.LocationPoint
-	PointsErr error
+	Trip          *model.TripSummary
+	TripErr       error
+	Points        []model.LocationPoint
+	PointsErr     error
+	AfterID       int64
+	ReceivedAfter time.Time
 }
 
 func (f *FakeTripTrailStore) GetTripSummary(_ context.Context, _ int64) (*model.TripSummary, error) {
 	return f.Trip, f.TripErr
 }
 
-func (f *FakeTripTrailStore) ListTripLocations(_ context.Context, _ int64) ([]model.LocationPoint, error) {
-	return f.Points, f.PointsErr
+func (f *FakeTripTrailStore) ListTripLocationPage(_ context.Context, _ int64, after *store.TripLocationCursor, limit int) (store.TripLocationPage, error) {
+	if f.PointsErr != nil {
+		return store.TripLocationPage{}, f.PointsErr
+	}
+	start := 0
+	if after != nil {
+		for i, point := range f.Points {
+			if point.ID == after.ID && point.Timestamp == after.Timestamp && point.ReceivedAt.Equal(after.ReceivedAt) {
+				start = i + 1
+				break
+			}
+		}
+	}
+	end := min(start+limit, len(f.Points))
+	points := append([]model.LocationPoint(nil), f.Points[start:end]...)
+	page := store.TripLocationPage{Points: points, HasMore: end < len(f.Points)}
+	if page.HasMore && len(points) > 0 {
+		last := points[len(points)-1]
+		page.NextCursor = &store.TripLocationCursor{Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID}
+	}
+	return page, nil
+}
+
+func (f *FakeTripTrailStore) ListTripLocationUpdates(_ context.Context, _ int64, afterID int64, receivedAfter time.Time, limit int) (store.TripLocationPage, error) {
+	f.AfterID = afterID
+	f.ReceivedAfter = receivedAfter
+	if f.PointsErr != nil {
+		return store.TripLocationPage{}, f.PointsErr
+	}
+	updates := make([]model.LocationPoint, 0)
+	for _, point := range f.Points {
+		if point.ID > afterID {
+			updates = append(updates, point)
+		}
+	}
+	end := min(limit+1, len(updates))
+	hasMore := end > limit
+	if hasMore {
+		end = limit
+	}
+	points := append([]model.LocationPoint(nil), updates[:end]...)
+	page := store.TripLocationPage{Points: points, HasMore: hasMore}
+	if len(points) > 0 {
+		last := points[len(points)-1]
+		page.NextCursor = &store.TripLocationCursor{Timestamp: last.Timestamp, ReceivedAt: last.ReceivedAt, ID: last.ID}
+	}
+	return page, nil
 }
 
 // FakeTripByIDEnder returns a scripted result and records how it was called.

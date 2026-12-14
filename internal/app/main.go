@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
 	// Every GTFS feed names its agency's timezone, and the runtime image
 	// ships no zoneinfo, so the database is compiled in.
 	_ "time/tzdata"
@@ -65,6 +66,7 @@ type appStore interface {
 	model.TripLister
 	store.TripSummaryGetter
 	store.TripLocationLister
+	store.TripLocationPageLister
 	store.ActiveTripsByVehicleLister
 	api.HealthChecker
 	store.LocationHistoryLister

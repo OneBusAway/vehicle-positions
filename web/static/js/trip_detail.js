@@ -1,8 +1,5 @@
-// The trip page's replay: the trail over the route on a map, and a timeline
-// drawn as the Line, with stops as ticks, gaps hatched and speed above it. The
-// page itself is drawn by the server; this script fetches the trail from the
-// trip locations API and replays it. The range input under the line keeps the
-// timeline usable from the keyboard and by a screen reader.
+// Trip replay: map trail and timeline, with stop ticks, gaps and speed.
+// The server renders the page; this script fetches and replays its locations.
 (function () {
   const el = document.getElementById("trip-map");
   const dataEl = document.getElementById("trip-data");
@@ -15,9 +12,7 @@
   // The route's colour is the feed's; it reaches a style only as six hex digits.
   const color = /^#[0-9a-fA-F]{6}$/.test(cfg.color) ? cfg.color : "#3B6939";
 
-  // The map and its tiles are set up in maps.js, which the live map shares.
-  // The canvas renderer draws a trail of thousands of reports as a few
-  // shapes instead of thousands of SVG nodes.
+  // Share map setup with the live map; canvas keeps large trails efficient.
   const map = VT.newMap(el, { preferCanvas: true });
   byId("trip-in").addEventListener("click", () => map.zoomIn());
   byId("trip-out").addEventListener("click", () => map.zoomOut());
@@ -91,10 +86,7 @@
     return Math.min(100, Math.max(0, ((seconds - first) / span) * 100));
   }
 
-  // drawTrail draws the trail in the route's colour over a dark casing that
-  // keeps a pale colour visible, with a dashed line across each gap. Leaflet
-  // simplifies each line for the zoom level it is drawn at, so the slider,
-  // which works from the reports themselves, still reaches every one.
+  // Draw the route-coloured trail with a dark casing and dashed gaps.
   function drawTrail() {
     trailLayer.clearLayers();
     let run = [];
@@ -115,10 +107,7 @@
     flush();
   }
 
-  // drawTimeline draws what the line carries besides the vehicle: a tick for
-  // each stop the server says the vehicle passed (the rows of the Stops
-  // table), a hatched stretch for each gap, and the speed above. The speed
-  // line stops at a gap and starts again after it: nothing is known between.
+  // Draw stop ticks, report gaps and speed on the time-based replay line.
   function drawTimeline() {
     ticks.textContent = "";
     document.querySelectorAll("#trip-stops tr[data-passed]").forEach(row => {
@@ -128,7 +117,7 @@
       tick.title = row.dataset.stop;
       ticks.appendChild(tick);
     });
-    // A reduce rather than spreading the speeds into Math.max, which runs out of stack on a trail of over about 100,000 reports.
+    // Avoid spreading a large trail into Math.max (stack overflow).
     const fastest = points.reduce((most, p) => Math.max(most, p.speed || 0), 10);
     let path = "";
     let area = "";
@@ -213,9 +202,7 @@
     }
   }
 
-  // frame moves the playback time on by speed times the time since the last
-  // frame, and the marker to where the vehicle was then: between the two
-  // reports either side, except across a gap, where nothing says where it was.
+  // Advance playback and interpolate between reports, but never across a gap.
   function frame(now) {
     if (!playing) return;
     playClock += ((now - lastFrame) / 1000) * speed;
@@ -320,17 +307,73 @@
     }
   }
 
-  async function fetchTrail() {
-    const res = await fetch(cfg.trail_url, { headers: { Accept: "application/json" } });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    return res.json();
+  // Fetch bounded pages; cursorKey selects the request and response cursor fields.
+  async function fetchPages(params, cursorKey, nextKey, onPage) {
+    const points = [];
+    let cursor = null;
+    let trip = null;
+    let serverTime = null;
+    let pages = 0;
+    for (;;) {
+      const url = new URL(cfg.trail_url, window.location.href);
+      url.searchParams.set("limit", "1000");
+      Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, String(value)));
+      if (cursor !== null) url.searchParams.set(cursorKey, cursor);
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      if (data.trip) trip = data.trip;
+      points.push(...(data.points || []));
+      pages++;
+      if (onPage) onPage(points, pages);
+      const pagination = data.pagination || {};
+      const pageServerTime = Number(pagination.server_time);
+      if (!Number.isSafeInteger(pageServerTime) || pageServerTime <= 0) {
+        throw new Error("trip location response has an invalid server watermark");
+      }
+      if (serverTime === null) serverTime = pageServerTime;
+      if (!pagination.has_more) return { trip, points, serverTime };
+      const next = pagination[nextKey];
+      if (cursorKey === "after_id"
+        ? !Number.isSafeInteger(Number(next)) || Number(next) <= Number(cursor || params.after_id)
+        : !next) {
+        throw new Error("trip location pagination cursor did not advance");
+      }
+      cursor = String(next);
+      if (pages > 10000) throw new Error("trip location pagination exceeded safety limit");
+    }
   }
 
-  // refreshSections replaces the parts of the page the server works out from
-  // the trail (the header, the facts, the stops and the gaps) with a fresh
-  // copy of the page, so the stop times and gaps are worked out in one place.
-  // It returns whether it did, so a failed attempt is made again on the next
-  // refresh.
+  function fetchTrail(onPage) {
+    return fetchPages({}, "cursor", "next_cursor", onPage);
+  }
+
+  let lastUpdateReceivedAt = 0;
+  let historyLoaded = false;
+  let finalHistoryReconciled = false;
+
+  async function fetchTripUpdates() {
+    const data = await fetchPages(
+      { after_id: 0, received_after: Math.max(0, lastUpdateReceivedAt) },
+      "after_id",
+      "next_after_id"
+    );
+    lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
+    return data;
+  }
+
+  function mergeTripUpdates(incoming) {
+    if (!incoming.length) return points;
+    const byID = new Map(points.map(point => [point.id, point]));
+    incoming.forEach(point => byID.set(point.id, point));
+    return [...byID.values()].sort((a, b) =>
+      a.reported_at - b.reported_at ||
+      Date.parse(a.received_at) - Date.parse(b.received_at) ||
+      a.id - b.id
+    );
+  }
+
+  // Refresh server-rendered trip sections without losing the active focus.
   async function refreshSections() {
     const res = await fetch(location.href, { headers: { Accept: "text/html" } });
     if (!res.ok) return false;
@@ -355,10 +398,7 @@
     return true;
   }
 
-  // twin is el's counterpart in a fresh copy of its section: the control of
-  // the same kind, words, gap and form, in the same place among those. A
-  // link's address is left out because it moves on: the CSV's time range
-  // grows while the trip runs.
+  // Find the corresponding control in a refreshed section to restore focus.
   function twin(el, old, fresh) {
     const key = e => [e.tagName, e.dataset.gap, e.form && e.form.getAttribute("action"), e.textContent.trim()].join("\n");
     const want = key(el);
@@ -378,17 +418,37 @@
     if (refreshing) return;
     refreshing = true;
     try {
-      const data = await fetchTrail();
-      const fresh = data.points || [];
-      const last = points[points.length - 1];
-      const newest = fresh[fresh.length - 1];
-      const changed = fresh.length !== points.length || (newest && last && newest.reported_at !== last.reported_at);
+      let data;
+      if (!historyLoaded) {
+        data = await fetchTrail();
+        historyLoaded = true;
+        lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
+        finalHistoryReconciled = !!(data.trip && data.trip.status !== "active");
+        setPoints(data.points || []);
+        if (points.length) fitView();
+        sectionsStale = true;
+      } else {
+        data = await fetchTripUpdates();
+        const ended = data.trip && data.trip.status !== "active";
+        if (ended && !finalHistoryReconciled) {
+          data = await fetchTrail();
+          setPoints(data.points || []);
+          lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
+          finalHistoryReconciled = true;
+          sectionsStale = true;
+        } else if (!ended) {
+          const merged = mergeTripUpdates(data.points || []);
+          if (merged.length !== points.length) {
+            setPoints(merged);
+            sectionsStale = true;
+          }
+        }
+      }
       const ended = data.trip && data.trip.status !== "active";
-      if (changed) setPoints(fresh);
-      if (changed || ended) sectionsStale = true;
+      if (ended) sectionsStale = true;
       if (sectionsStale) sectionsStale = !(await refreshSections());
       // The page keeps polling until it shows the trip as ended.
-      if (ended && !sectionsStale) {
+      if (ended && finalHistoryReconciled && !sectionsStale) {
         cfg.active = false;
         clearInterval(timer);
         document.getElementById("trip-live-note")?.remove();
@@ -410,20 +470,33 @@
 
   async function load() {
     try {
-      const data = await fetchTrail();
+      const data = await fetchTrail((partial, pageNumber) => {
+        // Put the first bounded page on screen immediately; later pages are
+        // appended in memory and the complete trail is rendered at the end.
+        if (pageNumber === 1) {
+          setPoints(partial.slice());
+          if (!fitted) fitView();
+        }
+      });
+      historyLoaded = true;
+      lastUpdateReceivedAt = Math.max(lastUpdateReceivedAt, data.serverTime);
+      finalHistoryReconciled = !!(data.trip && data.trip.status !== "active");
       setPoints(data.points || []);
-      if (!fitted) fitView();
+      // The first page makes the replay usable quickly; fit again after all
+      // pages arrive so the initial view includes the complete trip.
+      if (data.points && data.points.length) fitView();
+      else if (!fitted) fitView();
     } catch (e) {
       console.error("trail load failed", e);
     }
-    // An active trip's page fetches the trail again every 10 seconds while
-    // it is in view, as the live map does.
-    if (cfg.active) {
+    // Poll active trips, and retry an incomplete initial history even when
+    // the trip has already ended.
+    if (cfg.active || !historyLoaded) {
       timer = setInterval(() => {
-        if (!document.hidden) refresh();
+        if (!document.hidden && (cfg.active || !historyLoaded || sectionsStale)) refresh();
       }, 10000);
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && cfg.active) refresh();
+        if (!document.hidden && (cfg.active || !historyLoaded || sectionsStale)) refresh();
       });
     }
   }

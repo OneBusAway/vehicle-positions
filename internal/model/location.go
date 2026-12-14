@@ -220,6 +220,9 @@ type LocationStore interface {
 
 // LocationPoint represents a single persisted location point for history queries.
 type LocationPoint struct {
+	// ID is the stable database identity of this report. It is zero for points
+	// constructed in memory rather than read from the database.
+	ID         int64
 	Latitude   float64
 	Longitude  float64
 	Bearing    *float64

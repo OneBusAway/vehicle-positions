@@ -31,7 +31,7 @@ func TestTripPageRefreshKeepsWhatIsInUse(t *testing.T) {
 
 	script, err := fs.ReadFile(web.Files, "static/js/trip_detail.js")
 	require.NoError(t, err)
-	src := string(script)
+	src := strings.ReplaceAll(string(script), "\r\n", "\n")
 	start := strings.Index(src, "async function refreshSections() {")
 	require.GreaterOrEqual(t, start, 0)
 	refresh := src[start:]
@@ -44,4 +44,17 @@ func TestTripPageRefreshKeepsWhatIsInUse(t *testing.T) {
 	find := strings.Index(refresh, "refocus = twin(focused, old, fresh);")
 	assert.True(t, find >= 0 && find < replace, "the focused control's counterpart is found before the swap")
 	assert.Greater(t, strings.Index(refresh, "refocus.focus({ preventScroll: true });"), replace, "and focused after it")
+}
+
+func TestTripPageUsesServerIssuedPollingWatermark(t *testing.T) {
+	script, err := fs.ReadFile(web.Files, "static/js/trip_detail.js")
+	require.NoError(t, err)
+	src := strings.ReplaceAll(string(script), "\r\n", "\n")
+
+	assert.Contains(t, src, "pagination.server_time")
+	assert.Contains(t, src, "data.serverTime")
+	assert.Contains(t, src, "let serverTime = null;")
+	assert.Contains(t, src, "if (serverTime === null)")
+	assert.NotContains(t, src, "serverTime = Math.max(serverTime, pageServerTime);")
+	assert.NotContains(t, src, "Date.now()", "polling must not depend on the browser clock")
 }

@@ -444,6 +444,7 @@ func TestHandleTripLocations_HappyPath(t *testing.T) {
 	var resp struct {
 		Trip   model.TripSummary `json:"trip"`
 		Points []struct {
+			ID         int64    `json:"id"`
 			Latitude   float64  `json:"latitude"`
 			Longitude  float64  `json:"longitude"`
 			Bearing    *float64 `json:"bearing"`
@@ -452,10 +453,21 @@ func TestHandleTripLocations_HappyPath(t *testing.T) {
 			ReportedAt int64    `json:"reported_at"`
 			ReceivedAt string   `json:"received_at"`
 		} `json:"points"`
+		Pagination struct {
+			Limit      int    `json:"limit"`
+			HasMore    bool   `json:"has_more"`
+			NextCursor string `json:"next_cursor"`
+			ServerTime int64  `json:"server_time"`
+		} `json:"pagination"`
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.Equal(t, int64(5), resp.Trip.ID)
 	assert.Equal(t, "bus-1", resp.Trip.VehicleID)
+	assert.Equal(t, defaultTripTrailPageSize, resp.Pagination.Limit)
+	assert.False(t, resp.Pagination.HasMore)
+	assert.Empty(t, resp.Pagination.NextCursor)
+	assert.Positive(t, resp.Pagination.ServerTime)
+	assert.WithinDuration(t, time.Now(), time.Unix(resp.Pagination.ServerTime, 0), 5*time.Second)
 	require.Len(t, resp.Points, 1)
 	p := resp.Points[0]
 	assert.Equal(t, -1.29, p.Latitude)
@@ -471,6 +483,93 @@ func TestHandleTripLocations_HappyPath(t *testing.T) {
 	require.NoError(t, err, "received_at must be RFC3339")
 	assert.Equal(t, time.UTC, parsed.Location())
 	assert.Equal(t, int64(1752566405), parsed.Unix())
+}
+
+// TestHandleTripLocations_PaginatesPoints verifies that the trip locations
+// endpoint returns a bounded first page and an opaque cursor for the next page.
+func TestHandleTripLocations_PaginatesPoints(t *testing.T) {
+	trip := &model.TripSummary{ID: 5, VehicleID: "bus-1", Status: "completed"}
+	points := make([]model.LocationPoint, 3)
+	for i := range points {
+		points[i] = model.LocationPoint{
+			ID: int64(i + 1), Latitude: float64(i), Longitude: float64(i),
+			Timestamp: int64(1752566400 + i), ReceivedAt: time.Unix(1752566405+int64(i), 0).UTC(),
+		}
+	}
+	fake := &apitest.FakeTripTrailStore{Trip: trip, Points: points}
+
+	firstReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/5/locations?limit=2", nil)
+	firstReq.SetPathValue("id", "5")
+	first := httptest.NewRecorder()
+	HandleTripLocations(fake).ServeHTTP(first, firstReq)
+	require.Equal(t, http.StatusOK, first.Code)
+	var firstResp tripTrailResponse
+	require.NoError(t, json.NewDecoder(first.Body).Decode(&firstResp))
+	require.Len(t, firstResp.Points, 2)
+	assert.Equal(t, int64(1), firstResp.Points[0].ID)
+	assert.Equal(t, int64(2), firstResp.Points[1].ID)
+	assert.True(t, firstResp.Pagination.HasMore)
+	assert.Positive(t, firstResp.Pagination.ServerTime)
+	require.NotEmpty(t, firstResp.Pagination.NextCursor)
+
+	secondReq := httptest.NewRequest(http.MethodGet,
+		"/api/v1/admin/trips/5/locations?limit=2&cursor="+firstResp.Pagination.NextCursor, nil)
+	secondReq.SetPathValue("id", "5")
+	second := httptest.NewRecorder()
+	HandleTripLocations(fake).ServeHTTP(second, secondReq)
+	require.Equal(t, http.StatusOK, second.Code)
+	var secondResp tripTrailResponse
+	require.NoError(t, json.NewDecoder(second.Body).Decode(&secondResp))
+	require.Len(t, secondResp.Points, 1)
+	assert.Equal(t, int64(3), secondResp.Points[0].ID)
+	assert.False(t, secondResp.Pagination.HasMore)
+	assert.Positive(t, secondResp.Pagination.ServerTime)
+	assert.Empty(t, secondResp.Pagination.NextCursor)
+}
+
+func TestHandleTripLocations_UpdatesFindBackfilledReports(t *testing.T) {
+	trip := &model.TripSummary{ID: 5, VehicleID: "bus-1", Status: "active"}
+	fake := &apitest.FakeTripTrailStore{Trip: trip, Points: []model.LocationPoint{
+		{ID: 10, Timestamp: 1752566500, ReceivedAt: time.Unix(1752566505, 0).UTC()},
+		// This point was recorded earlier, but inserted after point 10.
+		{ID: 11, Timestamp: 1752566450, ReceivedAt: time.Unix(1752566510, 0).UTC()},
+	}}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/5/locations?after_id=10&received_after=1752566400&limit=10", nil)
+	req.SetPathValue("id", "5")
+	w := httptest.NewRecorder()
+	HandleTripLocations(fake).ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp tripTrailResponse
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	require.Len(t, resp.Points, 1)
+	assert.Equal(t, int64(11), resp.Points[0].ID)
+	assert.Equal(t, int64(1752566450), resp.Points[0].ReportedAt, "older reported_at must still be returned")
+	assert.Equal(t, int64(11), resp.Pagination.NextAfterID)
+	assert.Equal(t, int64(10), fake.AfterID)
+	assert.Equal(t, time.Unix(1752566400, 0).UTC(), fake.ReceivedAfter)
+	assert.Positive(t, resp.Pagination.ServerTime)
+}
+
+func TestHandleTripLocations_RejectsInvalidPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{name: "zero limit", query: "?limit=0"},
+		{name: "too large", query: "?limit=1001"},
+		{name: "not a number", query: "?limit=many"},
+		{name: "invalid cursor", query: "?cursor=not-valid!"},
+		{name: "negative update cursor", query: "?after_id=-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &apitest.FakeTripTrailStore{Trip: &model.TripSummary{ID: 5}}
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/5/locations"+tc.query, nil)
+			req.SetPathValue("id", "5")
+			w := httptest.NewRecorder()
+			HandleTripLocations(fake).ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+		})
+	}
 }
 
 // TestHandleTripLocations_StoreError verifies a GetTripSummary error other

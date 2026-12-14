@@ -328,3 +328,21 @@ func (n *NoopStore) CountRidersByTier(_ context.Context) (map[string]int, error)
 func (n *NoopStore) DeleteRidePointsBefore(_ context.Context, _ time.Time) (int64, error) {
 	return 0, nil
 }
+
+func (n *NoopStore) ListTripLocationPage(
+	_ context.Context,
+	_ int64,
+	_ *store.TripLocationCursor,
+	_ int,
+) (store.TripLocationPage, error) {
+	return store.TripLocationPage{}, nil
+}
+
+func (n *NoopStore) ListTripLocationUpdates(
+	_ context.Context,
+	_, _ int64,
+	_ time.Time,
+	_ int,
+) (store.TripLocationPage, error) {
+	return store.TripLocationPage{}, nil
+}

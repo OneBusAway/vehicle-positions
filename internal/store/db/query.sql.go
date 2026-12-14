@@ -2543,11 +2543,12 @@ func (q *Queries) ListServiceDayTotals(ctx context.Context, arg ListServiceDayTo
 }
 
 const listTrails = `-- name: ListTrails :many
-SELECT t.id, p.latitude, p.longitude, p.bearing, p.speed, p.accuracy,
+SELECT t.id AS trip_record_id, p.id AS location_point_id,
+       p.latitude, p.longitude, p.bearing, p.speed, p.accuracy,
        p.timestamp, p.trip_id, p.received_at
 FROM trips t
 CROSS JOIN LATERAL (
-    SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+    SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
            lp.timestamp, lp.trip_id, lp.received_at
     FROM location_points lp
     WHERE lp.vehicle_id = t.vehicle_id
@@ -2562,29 +2563,32 @@ CROSS JOIN LATERAL (
         OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
             AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
       )
-    ORDER BY lp.timestamp ASC, lp.received_at ASC
+    ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
     LIMIT 10000
 ) p
 WHERE t.id = ANY($1::bigint[])
-ORDER BY t.id, p.timestamp, p.received_at
+ORDER BY t.id, p.timestamp, p.received_at, p.id
 `
 
 type ListTrailsRow struct {
-	ID         int64
-	Latitude   float64
-	Longitude  float64
-	Bearing    pgtype.Float8
-	Speed      pgtype.Float8
-	Accuracy   pgtype.Float8
-	Timestamp  int64
-	TripID     string
-	ReceivedAt pgtype.Timestamptz
+	TripRecordID    int64
+	LocationPointID int64
+	Latitude        float64
+	Longitude       float64
+	Bearing         pgtype.Float8
+	Speed           pgtype.Float8
+	Accuracy        pgtype.Float8
+	Timestamp       int64
+	TripID          string
+	ReceivedAt      pgtype.Timestamptz
 }
 
 // The trails of the trips with these ids, in id order, each in the order
-// driven and capped at 10000 points of its own. The trail of one trip is read
-// with this query too. ClaimTripsToLearn repeats the window below to tell
-// whether a trail reaches its trip's end: change both together.
+// driven and capped at 10000 points of its own. This bounded batch query is
+// used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
+// paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
+// window below to tell whether a trail reaches its trip's end: change both
+// together.
 // Trail derivation per spec §4.5: location_points.trip_id is a client string,
 // not trips.id, so trail points are matched by vehicle + driver + time window.
 // A live point is in the window when it was recorded after the trip started
@@ -2617,6 +2621,177 @@ func (q *Queries) ListTrails(ctx context.Context, tripIds []int64) ([]ListTrails
 	var items []ListTrailsRow
 	for rows.Next() {
 		var i ListTrailsRow
+		if err := rows.Scan(
+			&i.TripRecordID,
+			&i.LocationPointID,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Bearing,
+			&i.Speed,
+			&i.Accuracy,
+			&i.Timestamp,
+			&i.TripID,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTripLocationPage = `-- name: ListTripLocationPage :many
+SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = $1
+  AND ROW(lp.timestamp, lp.received_at, lp.id) >
+      ROW($2::bigint,
+          $3::timestamptz,
+          $4::bigint)
+ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
+LIMIT $5
+`
+
+type ListTripLocationPageParams struct {
+	TripID          int64
+	AfterTimestamp  int64
+	AfterReceivedAt pgtype.Timestamptz
+	AfterID         int64
+	PageLimit       int32
+}
+
+type ListTripLocationPageRow struct {
+	ID         int64
+	Latitude   float64
+	Longitude  float64
+	Bearing    pgtype.Float8
+	Speed      pgtype.Float8
+	Accuracy   pgtype.Float8
+	Timestamp  int64
+	TripID     string
+	ReceivedAt pgtype.Timestamptz
+}
+
+// One bounded page of a single trip's eligible location reports. Keep the
+// eligibility predicates in sync with ListTrails: a trip's points are derived
+// by vehicle, driver and the live/backlog time window, not location_points.trip_id.
+func (q *Queries) ListTripLocationPage(ctx context.Context, arg ListTripLocationPageParams) ([]ListTripLocationPageRow, error) {
+	rows, err := q.db.Query(ctx, listTripLocationPage,
+		arg.TripID,
+		arg.AfterTimestamp,
+		arg.AfterReceivedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripLocationPageRow
+	for rows.Next() {
+		var i ListTripLocationPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Latitude,
+			&i.Longitude,
+			&i.Bearing,
+			&i.Speed,
+			&i.Accuracy,
+			&i.Timestamp,
+			&i.TripID,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTripLocationUpdates = `-- name: ListTripLocationUpdates :many
+SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = $1
+  AND lp.received_at >= $2::timestamptz - interval '15 minutes'
+  AND lp.id > $3
+ORDER BY lp.id ASC
+LIMIT $4
+`
+
+type ListTripLocationUpdatesParams struct {
+	TripID        int64
+	ReceivedAfter pgtype.Timestamptz
+	AfterID       int64
+	PageLimit     int32
+}
+
+type ListTripLocationUpdatesRow struct {
+	ID         int64
+	Latitude   float64
+	Longitude  float64
+	Bearing    pgtype.Float8
+	Speed      pgtype.Float8
+	Accuracy   pgtype.Float8
+	Timestamp  int64
+	TripID     string
+	ReceivedAt pgtype.Timestamptz
+}
+
+// Recent points for an active trip, ordered by database insertion identity.
+// The browser sends the last successful refresh time minus a 15-minute overlap,
+// starts each refresh at after_id=0, and deduplicates by point ID. The overlap
+// catches delayed uploads with old report timestamps and rows from concurrently
+// committing history batches whose BIGSERIAL IDs may have been allocated before
+// a later committed row. Keeping the cutoff client-relative also catches up
+// after a tab has been hidden for longer than the overlap window.
+func (q *Queries) ListTripLocationUpdates(ctx context.Context, arg ListTripLocationUpdatesParams) ([]ListTripLocationUpdatesRow, error) {
+	rows, err := q.db.Query(ctx, listTripLocationUpdates,
+		arg.TripID,
+		arg.ReceivedAfter,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripLocationUpdatesRow
+	for rows.Next() {
+		var i ListTripLocationUpdatesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Latitude,
