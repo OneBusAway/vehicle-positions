@@ -1991,9 +1991,12 @@ paths:
         when their ID is greater than `after_id` and their `received_at` is
         at least `received_after` minus the 15-minute overlap. Follow
         `pagination.next_after_id` while `pagination.has_more` is true.
-        `pagination.server_time` is the server's Unix timestamp and can be
-        used as the next `received_after` watermark. If `received_after` is
-        omitted, the server's current time is used.
+        `pagination.server_time` is the server's Unix timestamp. For a
+        multi-page history or incremental-update traversal, retain the
+        value from the first page and use that same value as `received_after`
+        on the next incremental poll. Do not advance the watermark using
+        `server_time` from a later page. If `received_after` is omitted,
+        the server's current time is used.
 
         `cursor` and `after_id` cannot be used together. `limit` applies to
         each page and defaults to 1,000.
@@ -5741,7 +5744,11 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: Server timestamp in Unix seconds, suitable for the received-after watermark.
+          description: |
+            Server timestamp in Unix seconds. For a multi-page traversal,
+            clients must retain the first page's value as the `received_after`
+            watermark for the next incremental poll. Do not replace it with
+            the value returned by a later page.
 
     TripTrail:
       type: object
