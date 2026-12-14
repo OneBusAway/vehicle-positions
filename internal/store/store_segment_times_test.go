@@ -91,10 +91,54 @@ func TestLearnEndedTrips(t *testing.T) {
 		{arrivals.EndedTrip{ID: empty}, 0},
 	}, got, "the oldest first, each with its own trail")
 	assert.Equal(t, []storetest.SegmentTime{
-		{From: "ST1", To: "ST2", DayType: 0, Hour: 8, Runs: 2, MeanS: 90, ScheduledS: 270},
-		{From: "ST1", To: "ST2", DayType: 0, Hour: 9, Runs: 1, MeanS: 90, ScheduledS: 300},
-		{From: "ST1", To: "ST2", DayType: 2, Hour: 8, Runs: 1, MeanS: 70, ScheduledS: 300},
-		{From: "ST2", To: "ST3", DayType: 0, Hour: 8, Runs: 1, MeanS: 330, ScheduledS: 300},
+		{
+			From:               "ST1",
+			To:                 "ST2",
+			DayType:            0,
+			Hour:               8,
+			Runs:               2,
+			MeanS:              90,
+			ScheduledS:         270,
+			VarianceRuns:       2,
+			ResidualMeanS:      -180,
+			ResidualVarianceS2: 1600,
+		},
+		{
+			From:               "ST1",
+			To:                 "ST2",
+			DayType:            0,
+			Hour:               9,
+			Runs:               1,
+			MeanS:              90,
+			ScheduledS:         300,
+			VarianceRuns:       1,
+			ResidualMeanS:      -210,
+			ResidualVarianceS2: 0,
+		},
+		{
+			From:               "ST1",
+			To:                 "ST2",
+			DayType:            2,
+			Hour:               8,
+			Runs:               1,
+			MeanS:              70,
+			ScheduledS:         300,
+			VarianceRuns:       1,
+			ResidualMeanS:      -230,
+			ResidualVarianceS2: 0,
+		},
+		{
+			From:               "ST2",
+			To:                 "ST3",
+			DayType:            0,
+			Hour:               8,
+			Runs:               1,
+			MeanS:              330,
+			ScheduledS:         300,
+			VarianceRuns:       1,
+			ResidualMeanS:      30,
+			ResidualVarianceS2: 0,
+		},
 	}, storetest.SegmentTimes(t, fx.store))
 	assert.Equal(t, []int64{first, second, empty}, storetest.LearnedTrips(t, fx.store))
 
@@ -288,8 +332,18 @@ func TestLearnEndedTrips_KeepsTheLastFiftyDrives(t *testing.T) {
 	}
 
 	learn(arrivals.MaxRuns, 100*time.Second, 300*time.Second)
-	assert.Equal(t, []storetest.SegmentTime{{From: "ST1", To: "ST2", Hour: 8, Runs: 50, MeanS: 100, ScheduledS: 300}},
-		storetest.SegmentTimes(t, fx.store))
+
+	assert.Equal(t, []storetest.SegmentTime{{
+		From:               "ST1",
+		To:                 "ST2",
+		Hour:               8,
+		Runs:               50,
+		MeanS:              100,
+		ScheduledS:         300,
+		VarianceRuns:       50,
+		ResidualMeanS:      -200,
+		ResidualVarianceS2: 0,
+	}}, storetest.SegmentTimes(t, fx.store))
 
 	learn(10, 200*time.Second, 360*time.Second)
 	rows := storetest.SegmentTimes(t, fx.store)
@@ -298,6 +352,22 @@ func TestLearnEndedTrips_KeepsTheLastFiftyDrives(t *testing.T) {
 	// Ten steps of a fiftieth each: 200 - 100 x (49/50)^10.
 	assert.InDelta(t, 118.293, rows[0].MeanS, 0.001)
 	assert.InDelta(t, 310.976, rows[0].ScheduledS, 0.001)
+
+	// The residual starts at -200 seconds. Ten observations of -160 seconds
+	// then move the variance accumulator by one fiftieth each time.
+	wantMean, wantVariance := -200.0, 0.0
+	alpha := 1.0 / float64(arrivals.MaxRuns)
+
+	for range 10 {
+		delta := -160 - wantMean
+		wantMean += alpha * delta
+		wantVariance = (1 - alpha) * (wantVariance + alpha*delta*delta)
+	}
+
+	assert.Equal(t, arrivals.MaxRuns, rows[0].VarianceRuns)
+	assert.InDelta(t, wantMean, rows[0].ResidualMeanS, 1e-6)
+	assert.InDelta(t, wantVariance, rows[0].ResidualVarianceS2, 1e-6)
+	assert.Greater(t, rows[0].ResidualVarianceS2, 0.0)
 }
 
 // TestLearnEndedTrips_AFailureLearnsNothing: when a drive cannot be kept,
@@ -397,8 +467,32 @@ func TestSegmentTimes(t *testing.T) {
 	changed := got[0].UpdatedAt
 	assert.WithinDuration(t, time.Now(), changed, time.Minute, "stamped by the database as it learned")
 	assert.ElementsMatch(t, []arrivals.SegmentTime{
-		{FromStopID: "ST1", ToStopID: "ST2", DayType: arrivals.Weekday, Hour: 8, Runs: 2, Took: 88500 * time.Millisecond, Scheduled: 300 * time.Second, UpdatedAt: changed},
-		{FromStopID: "ST2", ToStopID: "ST3", DayType: arrivals.Saturday, Hour: 17, Runs: 1, Took: 250 * time.Second, Scheduled: 300 * time.Second, UpdatedAt: changed},
+		{
+			FromStopID:       "ST1",
+			ToStopID:         "ST2",
+			DayType:          arrivals.Weekday,
+			Hour:             8,
+			Runs:             2,
+			Took:             88500 * time.Millisecond,
+			Scheduled:        300 * time.Second,
+			VarianceRuns:     2,
+			ResidualMean:     -211500 * time.Millisecond,
+			ResidualVariance: 0.25,
+			UpdatedAt:        changed,
+		},
+		{
+			FromStopID:       "ST2",
+			ToStopID:         "ST3",
+			DayType:          arrivals.Saturday,
+			Hour:             17,
+			Runs:             1,
+			Took:             250 * time.Second,
+			Scheduled:        300 * time.Second,
+			VarianceRuns:     1,
+			ResidualMean:     -50 * time.Second,
+			ResidualVariance: 0,
+			UpdatedAt:        changed,
+		},
 	}, got, "one transaction stamps its rows alike")
 
 	// Only what changed after a time is read: here the row a later trip
@@ -413,10 +507,96 @@ func TestSegmentTimes(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, later, 1)
+
 	assert.Equal(t, "ST1", later[0].FromStopID)
 	assert.Equal(t, 3, later[0].Runs)
 	assert.True(t, later[0].UpdatedAt.After(changed))
+
+	// The third observation updates the residual variance.
+	assert.Equal(t, 3, later[0].VarianceRuns)
+	assert.InDelta(t, -210.6666666667, later[0].ResidualMean.Seconds(), 1e-6)
+	assert.InDelta(t, 1.5555555556, later[0].ResidualVariance, 1e-6)
+
 	nothing, err := fx.store.SegmentTimes(ctx, later[0].UpdatedAt)
 	require.NoError(t, err)
 	assert.Empty(t, nothing, "only after the time, not at it")
+}
+
+func TestLearnEndedTrips_InitializesVarianceForLegacyRow(t *testing.T) {
+	fx := newLearnFixture(t)
+	ctx := context.Background()
+
+	fx.ended(
+		"T1",
+		fx.dayAgo.Add(-3*time.Hour),
+		fx.dayAgo.Add(-2*time.Hour),
+	)
+
+	// Simulate a row created before the variance migration. Existing model
+	// columns have values, while all new variance columns remain NULL.
+	_, err := fx.store.Pool().Exec(ctx, `
+        INSERT INTO segment_times (
+            from_stop_id,
+            to_stop_id,
+            day_type,
+            hour,
+            runs,
+            mean_s,
+            scheduled_s
+        )
+        VALUES ('ST1', 'ST2', 0, 8, 10, 100, 90)
+    `)
+	require.NoError(t, err)
+
+	var varianceIsNull, residualMeanIsNull, residualVarianceIsNull bool
+	err = fx.store.Pool().QueryRow(ctx, `
+        SELECT
+            variance_runs IS NULL,
+            residual_mean_s IS NULL,
+            residual_variance_s2 IS NULL
+        FROM segment_times
+        WHERE from_stop_id = 'ST1' AND to_stop_id = 'ST2'
+          AND day_type = 0 AND hour = 8
+    `).Scan(
+		&varianceIsNull,
+		&residualMeanIsNull,
+		&residualVarianceIsNull,
+	)
+	require.NoError(t, err)
+
+	assert.True(t, varianceIsNull)
+	assert.True(t, residualMeanIsNull)
+	assert.True(t, residualVarianceIsNull)
+
+	taken, err := fx.store.LearnEndedTrips(
+		ctx,
+		fx.now,
+		1,
+		func(arrivals.EndedTrip, []model.LocationPoint) []arrivals.Stretch {
+			return []arrivals.Stretch{
+				drive(
+					"ST1",
+					"ST2",
+					8,
+					120*time.Second,
+					90*time.Second,
+				),
+			}
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(t, 1, taken)
+
+	rows := storetest.SegmentTimes(t, fx.store)
+	require.Len(t, rows, 1)
+
+	// The first post-migration observation initializes variance history.
+	assert.Equal(t, 1, rows[0].VarianceRuns)
+	assert.InDelta(t, 30, rows[0].ResidualMeanS, 1e-9)
+	assert.Zero(t, rows[0].ResidualVarianceS2)
+
+	// The old mean fields still use their existing adaptive update.
+	assert.Equal(t, 11, rows[0].Runs)
+	assert.InDelta(t, 100+(120-100.0)/11, rows[0].MeanS, 1e-9)
+	assert.InDelta(t, 90+(90-90.0)/11, rows[0].ScheduledS, 1e-9)
 }

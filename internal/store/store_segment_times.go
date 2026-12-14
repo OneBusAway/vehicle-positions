@@ -23,15 +23,35 @@ func (s *Store) SegmentTimes(ctx context.Context, since time.Time) ([]arrivals.S
 	}
 	times := make([]arrivals.SegmentTime, 0, len(rows))
 	for _, r := range rows {
+		varianceRuns := 0
+		if r.VarianceRuns.Valid {
+			varianceRuns = int(r.VarianceRuns.Int32)
+		}
+
+		var residualMean time.Duration
+		if r.ResidualMeanS.Valid {
+			residualMean = time.Duration(
+				r.ResidualMeanS.Float64 * float64(time.Second),
+			)
+		}
+
+		var residualVariance float64
+		if r.ResidualVarianceS2.Valid {
+			residualVariance = r.ResidualVarianceS2.Float64
+		}
+
 		times = append(times, arrivals.SegmentTime{
-			FromStopID: r.FromStopID,
-			ToStopID:   r.ToStopID,
-			DayType:    arrivals.DayType(r.DayType),
-			Hour:       int(r.Hour),
-			Runs:       int(r.Runs),
-			Took:       time.Duration(r.MeanS * float64(time.Second)),
-			Scheduled:  time.Duration(r.ScheduledS * float64(time.Second)),
-			UpdatedAt:  r.UpdatedAt.Time,
+			FromStopID:       r.FromStopID,
+			ToStopID:         r.ToStopID,
+			DayType:          arrivals.DayType(r.DayType),
+			Hour:             int(r.Hour),
+			Runs:             int(r.Runs),
+			Took:             time.Duration(r.MeanS * float64(time.Second)),
+			Scheduled:        time.Duration(r.ScheduledS * float64(time.Second)),
+			VarianceRuns:     varianceRuns,
+			ResidualMean:     residualMean,
+			ResidualVariance: residualVariance,
+			UpdatedAt:        r.UpdatedAt.Time,
 		})
 	}
 	return times, nil

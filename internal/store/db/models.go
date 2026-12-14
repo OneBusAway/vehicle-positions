@@ -188,14 +188,17 @@ type RiderNoticeTarget struct {
 }
 
 type SegmentTime struct {
-	FromStopID string
-	ToStopID   string
-	DayType    int16
-	Hour       int16
-	Runs       int32
-	MeanS      float64
-	ScheduledS float64
-	UpdatedAt  pgtype.Timestamptz
+	FromStopID         string
+	ToStopID           string
+	DayType            int16
+	Hour               int16
+	Runs               int32
+	MeanS              float64
+	ScheduledS         float64
+	UpdatedAt          pgtype.Timestamptz
+	VarianceRuns       pgtype.Int4
+	ResidualMeanS      pgtype.Float8
+	ResidualVarianceS2 pgtype.Float8
 }
 
 type ServiceDayTotal struct {

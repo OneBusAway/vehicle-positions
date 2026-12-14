@@ -26,8 +26,21 @@ type SegmentTime struct {
 	Runs       int
 	Took       time.Duration
 	Scheduled  time.Duration
-	// UpdatedAt is when the row last changed, on the database's clock: when
-	// the transaction that changed it began.
+
+	// VarianceRuns is the number of observations used for residual variance.
+	// Zero means the variance is unknown, as with rows predating its learning.
+	VarianceRuns int
+
+	// ResidualMean is the learned mean of Took - Scheduled, in seconds.
+	// It is distinct from the older mean_s and scheduled_s accumulators.
+	ResidualMean time.Duration
+
+	// ResidualVariance is the adaptive variance estimate of Took - Scheduled,
+	// in seconds squared.
+	ResidualVariance float64
+
+	// UpdatedAt is when the row last changed, on the database's clock:
+	// when the transaction that changed it began.
 	UpdatedAt time.Time
 }
 
@@ -43,6 +56,21 @@ type slot struct {
 type kept struct {
 	runs            int
 	took, scheduled float64
+
+	varianceRuns     int
+	residualMean     float64
+	residualVariance float64
+}
+
+func keptFromSegmentTime(r SegmentTime) kept {
+	return kept{
+		runs:             r.Runs,
+		took:             r.Took.Seconds(),
+		scheduled:        r.Scheduled.Seconds(),
+		varianceRuns:     r.VarianceRuns,
+		residualMean:     r.ResidualMean.Seconds(),
+		residualVariance: r.ResidualVariance,
+	}
 }
 
 // usual is a stop pair's drives over every day and hour: how many, and how
@@ -62,9 +90,15 @@ type Table struct {
 
 // NewTable is a Table of rows.
 func NewTable(rows []SegmentTime) *Table {
-	t := &Table{slots: make(map[slot]kept, len(rows)), pairs: make(map[stopPair]usual)}
+	t := &Table{
+		slots: make(map[slot]kept, len(rows)),
+		pairs: make(map[stopPair]usual),
+	}
 	for _, r := range rows {
-		t.put(slot{stopPair{r.FromStopID, r.ToStopID}, r.DayType, r.Hour}, kept{r.Runs, r.Took.Seconds(), r.Scheduled.Seconds()})
+		t.put(
+			slot{stopPair{r.FromStopID, r.ToStopID}, r.DayType, r.Hour},
+			keptFromSegmentTime(r),
+		)
 	}
 	return t
 }
@@ -76,8 +110,12 @@ func NewTable(rows []SegmentTime) *Table {
 func (t *Table) Update(rows []SegmentTime) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
 	for _, r := range rows {
-		t.put(slot{stopPair{r.FromStopID, r.ToStopID}, r.DayType, r.Hour}, kept{r.Runs, r.Took.Seconds(), r.Scheduled.Seconds()})
+		t.put(
+			slot{stopPair{r.FromStopID, r.ToStopID}, r.DayType, r.Hour},
+			keptFromSegmentTime(r),
+		)
 	}
 }
 
@@ -124,4 +162,49 @@ func (t *Table) Estimate(from, to string, dayType DayType, hour int, scheduled t
 func slotTime(at time.Time, tz *time.Location) (DayType, int) {
 	local := at.In(tz)
 	return dayTypeOf(local.Weekday()), local.Hour()
+}
+
+// observeResidual adds one schedule residual to the variance accumulator.
+// The observation count is capped at MaxRuns, after which the accumulator
+// continues adapting with a fixed weight of 1/MaxRuns.
+func (k *kept) observeResidual(residual float64) {
+	n := min(k.varianceRuns+1, MaxRuns)
+	alpha := 1 / float64(n)
+
+	delta := residual - k.residualMean
+
+	k.residualMean += alpha * delta
+	k.residualVariance = (1 - alpha) *
+		(k.residualVariance + alpha*delta*delta)
+
+	k.varianceRuns = n
+}
+
+// ResidualVariance returns the learned schedule-residual variance in seconds
+// squared and the number of observations used to learn it.
+//
+// A zero count means the variance is unknown, not that the segment is
+// perfectly predictable.
+func (t *Table) ResidualVariance(
+	from, to string,
+	dayType DayType,
+	hour int,
+) (float64, int) {
+	if t == nil {
+		return 0, 0
+	}
+
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	k, ok := t.slots[slot{
+		stopPair{from, to},
+		dayType,
+		hour,
+	}]
+	if !ok {
+		return 0, 0
+	}
+
+	return k.residualVariance, k.varianceRuns
 }

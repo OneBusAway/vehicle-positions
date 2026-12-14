@@ -909,15 +909,85 @@ func (q *Queries) EndTripByID(ctx context.Context, id int64) (int64, error) {
 }
 
 const foldSegmentTime = `-- name: FoldSegmentTime :exec
-INSERT INTO segment_times (from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s)
-VALUES ($1, $2, $3, $4, 1,
-        $5, $6)
+INSERT INTO segment_times (
+    from_stop_id,
+    to_stop_id,
+    day_type,
+    hour,
+    runs,
+    mean_s,
+    scheduled_s,
+    variance_runs,
+    residual_mean_s,
+    residual_variance_s2
+)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    1,
+    $5,
+    $6,
+    1,
+    $5 - $6,
+    0
+)
 ON CONFLICT (from_stop_id, to_stop_id, day_type, hour) DO UPDATE
-SET runs = LEAST(segment_times.runs + 1, $7::int),
+SET
+    runs = LEAST(segment_times.runs + 1, $7::int),
+
     mean_s = segment_times.mean_s
-        + (EXCLUDED.mean_s - segment_times.mean_s) / LEAST(segment_times.runs + 1, $7::int),
+        + (EXCLUDED.mean_s - segment_times.mean_s)
+        / LEAST(segment_times.runs + 1, $7::int),
+
     scheduled_s = segment_times.scheduled_s
-        + (EXCLUDED.scheduled_s - segment_times.scheduled_s) / LEAST(segment_times.runs + 1, $7::int),
+        + (EXCLUDED.scheduled_s - segment_times.scheduled_s)
+        / LEAST(segment_times.runs + 1, $7::int),
+
+    variance_runs = CASE
+        WHEN segment_times.variance_runs IS NULL THEN 1
+        ELSE LEAST(
+            segment_times.variance_runs + 1,
+            $7::int
+        )
+    END,
+
+    residual_mean_s = CASE
+        WHEN segment_times.variance_runs IS NULL
+            THEN EXCLUDED.residual_mean_s
+        ELSE segment_times.residual_mean_s
+            + (
+                EXCLUDED.residual_mean_s - segment_times.residual_mean_s
+            ) / LEAST(
+                segment_times.variance_runs + 1,
+                $7::int
+            )
+    END,
+
+    residual_variance_s2 = CASE
+        WHEN segment_times.variance_runs IS NULL THEN 0
+        ELSE
+            (
+                1.0 - 1.0 / LEAST(
+                    segment_times.variance_runs + 1,
+                    $7::int
+                )::DOUBLE PRECISION
+            ) * (
+                segment_times.residual_variance_s2
+                + (
+                    1.0 / LEAST(
+                        segment_times.variance_runs + 1,
+                        $7::int
+                    )::DOUBLE PRECISION
+                ) * POWER(
+                    EXCLUDED.residual_mean_s
+                    - segment_times.residual_mean_s,
+                    2
+                )
+            )
+    END,
+
     updated_at = now()
 `
 
@@ -931,9 +1001,9 @@ type FoldSegmentTimeParams struct {
 	MaxRuns    int32
 }
 
-// Adds one drive to its row. A row's means are those of its last max_runs
-// drives, more or less: once runs is at the cap a drive moves each by one part
-// in the cap.
+// Adds one drive to its row. Existing mean fields keep their current
+// adaptive behaviour. Residual variance starts with the first observation
+// for a legacy row, whose historical variance is unknown.
 func (q *Queries) FoldSegmentTime(ctx context.Context, arg FoldSegmentTimeParams) error {
 	_, err := q.db.Exec(ctx, foldSegmentTime,
 		arg.FromStopID,
@@ -2460,24 +2530,46 @@ func (q *Queries) ListRidesOfAnyStatus(ctx context.Context, arg ListRidesOfAnySt
 }
 
 const listSegmentTimesSince = `-- name: ListSegmentTimesSince :many
-SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s, updated_at
+SELECT
+    from_stop_id,
+    to_stop_id,
+    day_type,
+    hour,
+    runs,
+    mean_s,
+    scheduled_s,
+    variance_runs,
+    residual_mean_s,
+    residual_variance_s2,
+    updated_at
 FROM segment_times
 WHERE updated_at > $1
 `
 
-// The kept times that changed after since, and when each did: every one for a
-// since before any. The server holds them all in memory to predict from,
-// reads them all at start and after each pass what changed;
-// idx_segment_times_updated_at answers that.
-func (q *Queries) ListSegmentTimesSince(ctx context.Context, since pgtype.Timestamptz) ([]SegmentTime, error) {
+type ListSegmentTimesSinceRow struct {
+	FromStopID         string
+	ToStopID           string
+	DayType            int16
+	Hour               int16
+	Runs               int32
+	MeanS              float64
+	ScheduledS         float64
+	VarianceRuns       pgtype.Int4
+	ResidualMeanS      pgtype.Float8
+	ResidualVarianceS2 pgtype.Float8
+	UpdatedAt          pgtype.Timestamptz
+}
+
+// The kept times that changed after since, and when each did.
+func (q *Queries) ListSegmentTimesSince(ctx context.Context, since pgtype.Timestamptz) ([]ListSegmentTimesSinceRow, error) {
 	rows, err := q.db.Query(ctx, listSegmentTimesSince, since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []SegmentTime
+	var items []ListSegmentTimesSinceRow
 	for rows.Next() {
-		var i SegmentTime
+		var i ListSegmentTimesSinceRow
 		if err := rows.Scan(
 			&i.FromStopID,
 			&i.ToStopID,
@@ -2486,6 +2578,9 @@ func (q *Queries) ListSegmentTimesSince(ctx context.Context, since pgtype.Timest
 			&i.Runs,
 			&i.MeanS,
 			&i.ScheduledS,
+			&i.VarianceRuns,
+			&i.ResidualMeanS,
+			&i.ResidualVarianceS2,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err

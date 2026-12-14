@@ -131,3 +131,77 @@ func TestTable_EstimatesWhileItIsUpdated(t *testing.T) {
 	assert.Equal(t, arrivals.NewTable(rows).Estimate("ST1", "ST2", arrivals.Weekday, 8, 5*time.Minute),
 		table.Estimate("ST1", "ST2", arrivals.Weekday, 8, 5*time.Minute))
 }
+
+func TestTable_ResidualVariance(t *testing.T) {
+	r := row(8, 50, 360, 300)
+	r.VarianceRuns = 4
+	r.ResidualMean = seconds(60)
+	r.ResidualVariance = 900
+
+	table := arrivals.NewTable([]arrivals.SegmentTime{r})
+
+	variance, runs := table.ResidualVariance(
+		"ST1",
+		"ST2",
+		arrivals.Weekday,
+		8,
+	)
+
+	assert.Equal(t, 4, runs)
+	assert.InDelta(t, 900, variance, 1e-9)
+}
+
+func TestTable_ResidualVariance_UnknownForLegacyRows(t *testing.T) {
+	// This row represents a database row created before variance learning.
+	table := arrivals.NewTable([]arrivals.SegmentTime{
+		row(8, 50, 360, 300),
+	})
+
+	variance, runs := table.ResidualVariance(
+		"ST1",
+		"ST2",
+		arrivals.Weekday,
+		8,
+	)
+
+	assert.Zero(t, variance)
+	assert.Zero(t, runs)
+}
+
+func TestTable_UpdateReplacesVarianceStatistics(t *testing.T) {
+	initial := row(8, 5, 360, 300)
+	initial.VarianceRuns = 2
+	initial.ResidualMean = seconds(30)
+	initial.ResidualVariance = 100
+
+	updated := row(8, 6, 370, 300)
+	updated.VarianceRuns = 3
+	updated.ResidualMean = seconds(40)
+	updated.ResidualVariance = 400
+
+	table := arrivals.NewTable([]arrivals.SegmentTime{initial})
+	table.Update([]arrivals.SegmentTime{updated})
+
+	variance, runs := table.ResidualVariance(
+		"ST1",
+		"ST2",
+		arrivals.Weekday,
+		8,
+	)
+
+	assert.Equal(t, 3, runs)
+	assert.InDelta(t, 400, variance, 1e-9)
+
+	// Reading the same database row again must not add another observation.
+	table.Update([]arrivals.SegmentTime{updated})
+
+	variance, runs = table.ResidualVariance(
+		"ST1",
+		"ST2",
+		arrivals.Weekday,
+		8,
+	)
+
+	assert.Equal(t, 3, runs)
+	assert.InDelta(t, 400, variance, 1e-9)
+}

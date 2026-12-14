@@ -169,9 +169,13 @@ func (r *Report) score(table *Table, run Run, tz *time.Location, week *Scores) {
 func (t *Table) learn(st Stretch) {
 	s := slot{stopPair{st.FromStopID, st.ToStopID}, st.DayType, st.Hour}
 	k := t.slots[s]
+
 	k.runs = min(k.runs+1, MaxRuns)
 	k.took += (st.Took.Seconds() - k.took) / float64(k.runs)
 	k.scheduled += (st.Scheduled.Seconds() - k.scheduled) / float64(k.runs)
+
+	k.observeResidual(st.Took.Seconds() - st.Scheduled.Seconds())
+
 	t.put(s, k)
 }
 

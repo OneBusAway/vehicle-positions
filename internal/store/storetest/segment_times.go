@@ -23,19 +23,26 @@ func ClearSegmentTimes(t *testing.T, store *store.Store) {
 
 // SegmentTime is a row of segment_times.
 type SegmentTime struct {
-	From, To      string
-	DayType, Hour int
-	Runs          int
-	MeanS         float64
-	ScheduledS    float64
+	From, To           string
+	DayType, Hour      int
+	Runs               int
+	MeanS, ScheduledS  float64
+	VarianceRuns       int
+	ResidualMeanS      float64
+	ResidualVarianceS2 float64
 }
 
 // SegmentTimes is every row of segment_times, in key order.
 func SegmentTimes(t *testing.T, store *store.Store) []SegmentTime {
 	t.Helper()
 	rows, err := store.Pool().Query(context.Background(),
-		`SELECT from_stop_id, to_stop_id, day_type, hour, runs, mean_s, scheduled_s
-		 FROM segment_times ORDER BY from_stop_id, to_stop_id, day_type, hour`)
+		`SELECT from_stop_id, to_stop_id, day_type, hour, runs,
+            mean_s, scheduled_s,
+            COALESCE(variance_runs, 0),
+            COALESCE(residual_mean_s, 0),
+            COALESCE(residual_variance_s2, 0)
+		FROM segment_times
+		ORDER BY from_stop_id, to_stop_id, day_type, hour`)
 	require.NoError(t, err)
 	times, err := pgx.CollectRows(rows, pgx.RowToStructByPos[SegmentTime])
 	require.NoError(t, err)
