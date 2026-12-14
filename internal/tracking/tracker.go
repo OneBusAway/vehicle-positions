@@ -188,6 +188,35 @@ func (t *Tracker) UpdateAuthorized(loc *model.LocationReport, authorizedAt time.
 	return true
 }
 
+// UpdateAuthorizedWithSnapshot is UpdateAuthorized with the state produced by
+// this report. applied is false for an out-of-order report; removed is true
+// only when a concurrent Remove won. The snapshot owns its prediction slice
+// and pointer fields, so callers may use it after the tracker lock is released.
+func (t *Tracker) UpdateAuthorizedWithSnapshot(loc *model.LocationReport, authorizedAt time.Time) (snapshot VehicleState, applied, removed bool) {
+	place := t.place(loc)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if at, ok := t.removedAt[loc.VehicleID]; ok && !at.Before(authorizedAt) {
+		return VehicleState{}, false, true
+	}
+	if previous, ok := t.vehicles[loc.VehicleID]; ok && loc.Timestamp < previous.Timestamp {
+		return VehicleState{}, false, false
+	}
+
+	t.update(loc, place)
+	current := t.vehicles[loc.VehicleID]
+	snapshot = *current
+	snapshot.Bearing = copyOf(current.Bearing)
+	snapshot.Speed = copyOf(current.Speed)
+	snapshot.Accuracy = copyOf(current.Accuracy)
+	snapshot.ScheduleDeviation = copyOf(current.ScheduleDeviation)
+	snapshot.ScheduledArrival = copyOf(current.ScheduledArrival)
+	snapshot.AlongShape = copyOf(current.AlongShape)
+	snapshot.PredictedArrivals = append([]PredictedArrival(nil), current.PredictedArrivals...)
+	return snapshot, true, false
+}
+
 // place is where loc puts its vehicle on its trip. Only the hint is read under
 // the lock: the projection is a pass over every segment of the shape, and the
 // feed reads the tracker on every request.
