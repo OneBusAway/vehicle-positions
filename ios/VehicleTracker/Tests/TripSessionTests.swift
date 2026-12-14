@@ -692,6 +692,23 @@ import VehiclePositionsKit
         #expect(!locations.handles[0].invalidated)
     }
 
+    /// A 401 when ending an active trip restores `.active` with `.authExpired`
+    /// so the driver sees the expired-session prompt while tracking goes on.
+    @Test func a401EndingAnActiveTripMarksAuthExpiredAndKeepsTripActive() async throws {
+        api.endError = APIError.status(401, message: "invalid token")
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        await #expect(throws: APIError.status(401, message: "invalid token")) { try await s.end() }
+        if case .active = s.phase {} else { Issue.record("a 401 end keeps the trip active") }
+        #expect(s.reporting == .authExpired)
+        #expect(s.handleIfUnauthorized(APIError.status(401, message: "invalid token")))
+        if case .active = s.phase {} else { Issue.record("handling the 401 keeps the active trip running for reauthentication") }
+        #expect(try store.load() != nil)
+        #expect(!locations.handles[0].invalidated)
+    }
+
     /// The pending end belongs to the driver who started the trip, not to
     /// whoever is signed in when it is ended locally: only the starter's next
     /// start may send it.
@@ -1351,6 +1368,22 @@ import VehiclePositionsKit
         #expect(s.handleIfUnauthorized(APIError.status(401, message: "invalid token")))
         #expect(try tokens.load() == nil)
         #expect(s.phase == .signedOut)
+        await Task.yield()
+        #expect(api.logouts == 0)
+    }
+
+    /// A 401 when ending a paused trip signs the phone out without a logout,
+    /// while preserving the paused trip on disk for when the driver signs back in.
+    @Test func a401WhenPausedEndsTheSessionKeepingPausedTrip() async throws {
+        api.endError = APIError.status(401, message: "invalid token")
+        let (s, active) = try pausedSession()
+
+        await #expect(throws: APIError.status(401, message: "invalid token")) { try await s.end() }
+        #expect(s.phase == .paused(active))
+        #expect(s.handleIfUnauthorized(APIError.status(401, message: "invalid token")))
+        #expect(s.phase == .signedOut)
+        #expect(try tokens.load() == nil)
+        #expect(try store.load() == active)
         await Task.yield()
         #expect(api.logouts == 0)
     }

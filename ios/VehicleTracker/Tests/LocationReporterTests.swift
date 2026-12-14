@@ -489,6 +489,25 @@ import VehiclePositionsKit
         #expect(api.historyUploads.isEmpty)
         #expect(try await queue.oldest(10, for: ana).count == 1)
     }
+
+    @Test func markAuthExpiredSetsProblemAndNotifiesUnlessStopped() {
+        var changes = 0
+        let r = LocationReporter(api: api, now: { clock.now }) { changes += 1 }
+        r.markAuthExpired()
+        #expect(r.problem == .authExpired)
+        #expect(changes == 1)
+
+        r.markAuthExpired()
+        #expect(changes == 1)
+
+        r.clearAuthProblem()
+        #expect(r.problem == .none)
+
+        r.stop()
+        r.markAuthExpired()
+        #expect(r.problem == .none)
+        #expect(changes == 1)
+    }
 }
 
 /// What the reporter keeps for location history when a report can't be sent

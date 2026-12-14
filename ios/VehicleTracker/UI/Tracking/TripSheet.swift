@@ -96,6 +96,12 @@ struct TripSheet: View {
             do {
                 try await DriverTips.shared.end(session)
             } catch {
+                if session.handleIfUnauthorized(error) {
+                    if case .active = session.phase {
+                        showingSignInAgain = true
+                    }
+                    return
+                }
                 log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
                 endNotConfirmed = true
             }

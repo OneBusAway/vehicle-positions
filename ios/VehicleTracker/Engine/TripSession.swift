@@ -741,6 +741,9 @@ final class TripSession {
         } catch {
             if phase == .ending(active) {
                 phase = before
+                if case APIError.status(401, _) = error {
+                    reporter?.markAuthExpired()
+                }
             }
             throw error
         }
