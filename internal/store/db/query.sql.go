@@ -3128,6 +3128,32 @@ func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const saveArrivalForecasts = `-- name: SaveArrivalForecasts :exec
+INSERT INTO arrival_forecasts (
+    trip_id, stop_id, stop_sequence, horizon_bucket,
+    forecasted_at, predicted_arrival_at, horizon_seconds
+)
+SELECT f.trip_id, f.stop_id, f.stop_sequence, f.horizon_bucket,
+       f.forecasted_at, f.predicted_arrival_at, f.horizon_seconds
+FROM jsonb_to_recordset($1::jsonb) AS f(
+    trip_id bigint,
+    stop_id text,
+    stop_sequence integer,
+    horizon_bucket smallint,
+    forecasted_at timestamptz,
+    predicted_arrival_at timestamptz,
+    horizon_seconds integer
+)
+ON CONFLICT (trip_id, stop_sequence, horizon_bucket) DO NOTHING
+`
+
+// The first forecast in a trip/stop/horizon bucket wins. Repeated location
+// reports therefore do not grow the table without bound.
+func (q *Queries) SaveArrivalForecasts(ctx context.Context, forecasts []byte) error {
+	_, err := q.db.Exec(ctx, saveArrivalForecasts, forecasts)
+	return err
+}
+
 const saveFeedHealthHour = `-- name: SaveFeedHealthHour :exec
 INSERT INTO feed_health_hours (hour, reports_accepted, reports_ignored, reports_invalid, reports_unauthorized,
     reports_rate_limited, reports_server_error, feed_served, feed_refused, feed_invalid,

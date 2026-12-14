@@ -1,3 +1,23 @@
+-- name: SaveArrivalForecasts :exec
+-- The first forecast in a trip/stop/horizon bucket wins. Repeated location
+-- reports therefore do not grow the table without bound.
+INSERT INTO arrival_forecasts (
+    trip_id, stop_id, stop_sequence, horizon_bucket,
+    forecasted_at, predicted_arrival_at, horizon_seconds
+)
+SELECT f.trip_id, f.stop_id, f.stop_sequence, f.horizon_bucket,
+       f.forecasted_at, f.predicted_arrival_at, f.horizon_seconds
+FROM jsonb_to_recordset(sqlc.arg(forecasts)::jsonb) AS f(
+    trip_id bigint,
+    stop_id text,
+    stop_sequence integer,
+    horizon_bucket smallint,
+    forecasted_at timestamptz,
+    predicted_arrival_at timestamptz,
+    horizon_seconds integer
+)
+ON CONFLICT (trip_id, stop_sequence, horizon_bucket) DO NOTHING;
+
 -- name: CreateVehicleIfMissing :exec
 -- Creates the row of a vehicle reporting for the first time. A vehicle that
 -- has one is only read: NOT EXISTS sees the committed row, so no insert is

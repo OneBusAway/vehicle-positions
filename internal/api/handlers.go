@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -94,8 +95,21 @@ func HandlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *a
 			return
 		}
 
-		if !tracker.UpdateAuthorized(&loc, authorizedAt) {
+		snapshot, applied, removed := tracker.UpdateAuthorizedWithSnapshot(&loc, authorizedAt)
+		if removed {
 			slog.Info("vehicle removed while its report was processed; not publishing it", "vehicle_id", loc.VehicleID)
+		}
+		if applied {
+			if saver, ok := st.(arrivals.ForecastSaver); ok {
+				samples := arrivals.BuildForecastSamples(loc.ActiveTripID, time.Unix(loc.Timestamp, 0), snapshot.PredictedArrivals)
+				if len(samples) > 0 {
+					if err := saver.SaveArrivalForecasts(r.Context(), samples); err != nil {
+						// The position was already accepted. Do not reject it because
+						// the optional calibration sample could not be retained.
+						slog.Warn("failed to persist arrival forecast samples", "vehicle_id", loc.VehicleID, "error", err)
+					}
+				}
+			}
 		}
 
 		httpx.WriteJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
