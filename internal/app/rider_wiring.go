@@ -128,6 +128,18 @@ func newRiderRuntime(ctx context.Context, cfg riderConfig, index func() *rider.I
 	// get "ride ended" on their next batch and start again. Give the rides
 	// table an owner column before running a second instance if that is not
 	// acceptable.
+	// Retained batches first: RecordRidePoints only writes to a ride that is
+	// still active, so the sweep below must not have ended them yet (#1108).
+	recovered, recoverErr := store.RecoverPendingRideBatches(ctx)
+	if recovered > 0 {
+		slog.Info("rider: flushed position batches retained by the previous process", "count", recovered)
+	}
+	if recoverErr != nil {
+		// The rows that failed stay for the next start: recovery is
+		// best-effort and must not keep the server from booting.
+		slog.Error("rider: some retained position batches could not be flushed", "error", recoverErr)
+	}
+
 	ended, err := store.EndAllActiveRides(ctx, "server_restart")
 	if err != nil {
 		return nil, err

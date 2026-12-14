@@ -18,12 +18,14 @@ import (
 
 // FakeRiderStore is an in-memory api.RiderStore for handler tests.
 type FakeRiderStore struct {
-	mu       sync.Mutex
-	Riders   map[string]*store.Rider // by id
-	byInst   map[string]string       // installation → id
-	Rides    map[string]*store.Ride
-	Points   map[string][]store.RidePointRecord
-	FailNext error // returned once by the next mutating call
+	mu              sync.Mutex
+	Riders          map[string]*store.Rider // by id
+	byInst          map[string]string       // installation → id
+	Rides           map[string]*store.Ride
+	Points          map[string][]store.RidePointRecord
+	Pending         map[string]store.PendingRideBatch // retained batches, by ride id
+	FailNext        error                             // returned once by the next mutating call
+	ClearPendingErr error                             // returned by every pending-row delete until cleared
 
 	RecordRidePointsErr      error
 	RecordRidePointsErrCount int
@@ -32,7 +34,7 @@ type FakeRiderStore struct {
 
 // NewFakeRiderStore is an empty FakeRiderStore.
 func NewFakeRiderStore() *FakeRiderStore {
-	return &FakeRiderStore{Riders: map[string]*store.Rider{}, byInst: map[string]string{}, Rides: map[string]*store.Ride{}, Points: map[string][]store.RidePointRecord{}}
+	return &FakeRiderStore{Riders: map[string]*store.Rider{}, byInst: map[string]string{}, Rides: map[string]*store.Ride{}, Points: map[string][]store.RidePointRecord{}, Pending: map[string]store.PendingRideBatch{}}
 }
 
 func (f *FakeRiderStore) takeErr() error { e := f.FailNext; f.FailNext = nil; return e }
@@ -91,7 +93,20 @@ func (f *FakeRiderStore) RecordRidePoints(_ context.Context, rideID, riderID str
 	if !ok {
 		return store.ErrRideNotFound
 	}
-	f.Points[rideID] = append(f.Points[rideID], pts...)
+	// The real store inserts ride points ON CONFLICT (ride_id, timestamp)
+	// DO NOTHING (migration 000038), so re-flushing an already-stored
+	// pending batch stores nothing new. Mirror that here.
+	seen := make(map[int64]bool, len(f.Points[rideID]))
+	for _, p := range f.Points[rideID] {
+		seen[p.Timestamp] = true
+	}
+	for _, p := range pts {
+		if seen[p.Timestamp] {
+			continue
+		}
+		seen[p.Timestamp] = true
+		f.Points[rideID] = append(f.Points[rideID], p)
+	}
 	r.State, r.Corroborated, r.PointsTotal, r.PointsMatched, r.PointsCorroborated, r.PointsContradicted = p.State, p.Corroborated, p.PointsTotal, p.PointsMatched, p.PointsCorroborated, p.PointsContradicted
 	return nil
 }
@@ -172,6 +187,29 @@ func (f *FakeRiderStore) CountRidersByTier(_ context.Context) (map[string]int, e
 }
 
 func (f *FakeRiderStore) DeleteRidePointsBefore(_ context.Context, _ time.Time) (int64, error) {
+	return 0, nil
+}
+
+func (f *FakeRiderStore) SavePendingRideBatch(_ context.Context, batch store.PendingRideBatch) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Pending[batch.RideID] = batch
+	return nil
+}
+
+func (f *FakeRiderStore) ClearPendingRideBatch(_ context.Context, rideID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ClearPendingErr != nil {
+		return f.ClearPendingErr
+	}
+	delete(f.Pending, rideID)
+	return nil
+}
+
+// RecoverPendingRideBatches has nothing to recover: the fake's batches never
+// outlive the process that made them.
+func (f *FakeRiderStore) RecoverPendingRideBatches(_ context.Context) (int, error) {
 	return 0, nil
 }
 
