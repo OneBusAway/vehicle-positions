@@ -76,6 +76,25 @@ func Reached(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDistanc
 	return reached
 }
 
+// learningFromTrail derives segment samples and actual stop arrivals from the
+// same Reached result, so both datasets use identical map matching.
+func learningFromTrail(trip *rider.TripInfo, points []model.LocationPoint, maxShapeDistance float64, tz *time.Location) TripLearning {
+	reached := Reached(trip, points, maxShapeDistance)
+	result := TripLearning{
+		Stretches: stretchesBetween(trip, reached, tz),
+	}
+	for i := 1; i < len(reached); i++ {
+		if reached[i].IsZero() || !timed(trip, i) {
+			continue
+		}
+		result.StopArrivals = append(result.StopArrivals, StopArrival{
+			StopSequence: int32(trip.StopTimes[i].Sequence),
+			At:           reached[i],
+		})
+	}
+	return result
+}
+
 // stretchesBetween is the stretches of trip whose two ends are both in
 // reached and which are worth learning from.
 func stretchesBetween(trip *rider.TripInfo, reached []time.Time, tz *time.Location) []Stretch {

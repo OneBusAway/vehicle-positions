@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -14,6 +15,7 @@ import (
 )
 
 var _ arrivals.Store = (*Store)(nil)
+var _ arrivals.OutcomeStore = (*Store)(nil)
 
 // SegmentTimes implements arrivals.Store.
 func (s *Store) SegmentTimes(ctx context.Context, since time.Time) ([]arrivals.SegmentTime, error) {
@@ -62,6 +64,20 @@ func (s *Store) SegmentTimes(ctx context.Context, since time.Time) ([]arrivals.S
 // servers on one database never learn from the same trip.
 func (s *Store) LearnEndedTrips(ctx context.Context, endedBefore time.Time, limit int,
 	stretches func(trip arrivals.EndedTrip, trail []model.LocationPoint) []arrivals.Stretch) (int, error) {
+	return s.learnEndedTrips(ctx, endedBefore, limit, func(trip arrivals.EndedTrip, trail []model.LocationPoint) arrivals.TripLearning {
+		return arrivals.TripLearning{Stretches: stretches(trip, trail)}
+	}, false)
+}
+
+// LearnEndedTripsWithOutcomes resolves forecast samples in the same transaction
+// as segment learning and the trips' arrivals_learned_at marker.
+func (s *Store) LearnEndedTripsWithOutcomes(ctx context.Context, endedBefore time.Time, limit int,
+	learning func(trip arrivals.EndedTrip, trail []model.LocationPoint) arrivals.TripLearning) (int, error) {
+	return s.learnEndedTrips(ctx, endedBefore, limit, learning, true)
+}
+
+func (s *Store) learnEndedTrips(ctx context.Context, endedBefore time.Time, limit int,
+	learning func(trip arrivals.EndedTrip, trail []model.LocationPoint) arrivals.TripLearning, resolveOutcomes bool) (int, error) {
 	taken := 0
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		trips, err := q.ClaimTripsToLearn(ctx, db.ClaimTripsToLearnParams{
@@ -86,7 +102,30 @@ func (s *Store) LearnEndedTrips(ctx context.Context, endedBefore time.Time, limi
 		}
 		var learned []arrivals.Stretch
 		for _, trip := range trips {
-			learned = append(learned, stretches(arrivals.EndedTrip{ID: trip.ID, GTFSTripID: trip.GtfsTripID}, trails[trip.ID])...)
+			result := learning(arrivals.EndedTrip{ID: trip.ID, GTFSTripID: trip.GtfsTripID}, trails[trip.ID])
+			learned = append(learned, result.Stretches...)
+			if resolveOutcomes {
+				stopArrivals := result.StopArrivals
+				if stopArrivals == nil {
+					stopArrivals = []arrivals.StopArrival{}
+				}
+
+				actuals, err := json.Marshal(stopArrivals)
+				if err != nil {
+					return fmt.Errorf("marshal actual stop arrivals for trip %d: %w", trip.ID, err)
+				}
+
+				if err := q.MarkArrivalForecastsObserved(ctx, db.MarkArrivalForecastsObservedParams{
+					TripID:  trip.ID,
+					Actuals: actuals,
+				}); err != nil {
+					return fmt.Errorf("mark observed arrival forecasts for trip %d: %w", trip.ID, err)
+				}
+
+				if err := q.MarkPendingArrivalForecastsUnobserved(ctx, trip.ID); err != nil {
+					return fmt.Errorf("mark unobserved arrival forecasts for trip %d: %w", trip.ID, err)
+				}
+			}
 		}
 		// Rows are written in key order, so two servers adding to the same
 		// rows lock them in the same order and neither waits on the other

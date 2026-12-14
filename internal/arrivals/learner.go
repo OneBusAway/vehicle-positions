@@ -144,16 +144,25 @@ func (l *Learner) learn() (int, error) {
 	if ix == nil {
 		return 0, nil
 	}
-	stretches := func(ended EndedTrip, trail []model.LocationPoint) []Stretch {
+	learning := func(ended EndedTrip, trail []model.LocationPoint) TripLearning {
 		trip, ok := ix.Trip(ended.GTFSTripID)
 		if !ok {
-			return nil
+			return TripLearning{}
 		}
-		return Stretches(trip, trail, l.maxShapeDistance, ix.Timezone())
+		return learningFromTrail(trip, trail, l.maxShapeDistance, ix.Timezone())
+	}
+	learnOnce := func() (int, error) {
+		if st, ok := l.store.(OutcomeStore); ok {
+			return st.LearnEndedTripsWithOutcomes(l.ctx, time.Now().Add(-model.MaxTimestampSkew), learnBatch, learning)
+		}
+		return l.store.LearnEndedTrips(l.ctx, time.Now().Add(-model.MaxTimestampSkew), learnBatch,
+			func(ended EndedTrip, trail []model.LocationPoint) []Stretch {
+				return learning(ended, trail).Stretches
+			})
 	}
 	trips := 0
 	for {
-		taken, err := l.store.LearnEndedTrips(l.ctx, time.Now().Add(-model.MaxTimestampSkew), learnBatch, stretches)
+		taken, err := learnOnce()
 		trips += taken
 		if err != nil || taken < learnBatch {
 			return trips, err

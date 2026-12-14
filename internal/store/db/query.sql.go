@@ -3025,6 +3025,46 @@ func (q *Queries) LockUserForKeyShare(ctx context.Context, id int64) (int64, err
 	return id_2, err
 }
 
+const markArrivalForecastsObserved = `-- name: MarkArrivalForecastsObserved :exec
+UPDATE arrival_forecasts AS f
+SET outcome_status = 'observed',
+    actual_arrival_at = a.actual_arrival_at,
+    outcome_checked_at = now()
+FROM jsonb_to_recordset($2::jsonb) AS a(
+    stop_sequence integer,
+    actual_arrival_at timestamptz
+)
+WHERE f.trip_id = $1
+  AND f.stop_sequence = a.stop_sequence
+  AND f.outcome_status = 'pending'
+`
+
+type MarkArrivalForecastsObservedParams struct {
+	TripID  int64
+	Actuals []byte
+}
+
+// Resolve forecasts for stops reached in the completed trip.
+func (q *Queries) MarkArrivalForecastsObserved(ctx context.Context, arg MarkArrivalForecastsObservedParams) error {
+	_, err := q.db.Exec(ctx, markArrivalForecastsObserved, arg.TripID, arg.Actuals)
+	return err
+}
+
+const markPendingArrivalForecastsUnobserved = `-- name: MarkPendingArrivalForecastsUnobserved :exec
+UPDATE arrival_forecasts
+SET outcome_status = 'unobserved',
+    outcome_checked_at = now()
+WHERE trip_id = $1
+  AND outcome_status = 'pending'
+`
+
+// Run after MarkArrivalForecastsObserved in the same transaction.
+// Remaining pending rows are stops not established by the completed trail.
+func (q *Queries) MarkPendingArrivalForecastsUnobserved(ctx context.Context, tripID int64) error {
+	_, err := q.db.Exec(ctx, markPendingArrivalForecastsUnobserved, tripID)
+	return err
+}
+
 const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :execrows
 UPDATE refresh_tokens
 SET used_at = NOW()

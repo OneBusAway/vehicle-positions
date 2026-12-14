@@ -1010,3 +1010,26 @@ DELETE FROM pending_position_batches WHERE ride_id = $1;
 SELECT ride_id, rider_id, records, progress, retained_at
 FROM pending_position_batches
 ORDER BY retained_at, ride_id;
+
+-- name: MarkArrivalForecastsObserved :exec
+-- Resolve forecasts for stops reached in the completed trip.
+UPDATE arrival_forecasts AS f
+SET outcome_status = 'observed',
+    actual_arrival_at = a.actual_arrival_at,
+    outcome_checked_at = now()
+FROM jsonb_to_recordset(sqlc.arg(actuals)::jsonb) AS a(
+    stop_sequence integer,
+    actual_arrival_at timestamptz
+)
+WHERE f.trip_id = sqlc.arg(trip_id)
+  AND f.stop_sequence = a.stop_sequence
+  AND f.outcome_status = 'pending';
+
+-- name: MarkPendingArrivalForecastsUnobserved :exec
+-- Run after MarkArrivalForecastsObserved in the same transaction.
+-- Remaining pending rows are stops not established by the completed trail.
+UPDATE arrival_forecasts
+SET outcome_status = 'unobserved',
+    outcome_checked_at = now()
+WHERE trip_id = sqlc.arg(trip_id)
+  AND outcome_status = 'pending';

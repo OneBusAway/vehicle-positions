@@ -28,6 +28,28 @@ type EndedTrip struct {
 	GTFSTripID string
 }
 
+// StopArrival is an observed arrival derived from a completed trip's location
+// trail. The first stop is intentionally absent: Reached records departure
+// from the first stop, not its arrival.
+type StopArrival struct {
+	StopSequence int32     `json:"stop_sequence"`
+	At           time.Time `json:"actual_arrival_at"`
+}
+
+// TripLearning contains all durable observations derived from one ended trip.
+type TripLearning struct {
+	Stretches    []Stretch
+	StopArrivals []StopArrival
+}
+
+// OutcomeStore is implemented by stores that can resolve forecast outcomes
+// in the same transaction that learns an ended trip. It is optional to keep
+// lightweight Store implementations and existing tests compatible.
+type OutcomeStore interface {
+	LearnEndedTripsWithOutcomes(ctx context.Context, endedBefore time.Time, limit int,
+		learn func(trip EndedTrip, trail []model.LocationPoint) TripLearning) (int, error)
+}
+
 // Store is the store behaviour learning needs.
 type Store interface {
 	// LearnEndedTrips takes up to limit trips that ended before endedBefore
