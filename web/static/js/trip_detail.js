@@ -312,7 +312,7 @@
     const points = [];
     let cursor = null;
     let trip = null;
-    let serverTime = 0;
+    let serverTime = null;
     let pages = 0;
     for (;;) {
       const url = new URL(cfg.trail_url, window.location.href);
@@ -331,7 +331,7 @@
       if (!Number.isSafeInteger(pageServerTime) || pageServerTime <= 0) {
         throw new Error("trip location response has an invalid server watermark");
       }
-      serverTime = Math.max(serverTime, pageServerTime);
+      if (serverTime === null) serverTime = pageServerTime;
       if (!pagination.has_more) return { trip, points, serverTime };
       const next = pagination[nextKey];
       if (cursorKey === "after_id"

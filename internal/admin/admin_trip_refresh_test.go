@@ -53,5 +53,8 @@ func TestTripPageUsesServerIssuedPollingWatermark(t *testing.T) {
 
 	assert.Contains(t, src, "pagination.server_time")
 	assert.Contains(t, src, "data.serverTime")
+	assert.Contains(t, src, "let serverTime = null;")
+	assert.Contains(t, src, "if (serverTime === null)")
+	assert.NotContains(t, src, "serverTime = Math.max(serverTime, pageServerTime);")
 	assert.NotContains(t, src, "Date.now()", "polling must not depend on the browser clock")
 }
