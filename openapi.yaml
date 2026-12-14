@@ -1978,8 +1978,25 @@ paths:
       tags: [admin]
       summary: Get a trip with its recorded trail
       description: |
-        Returns the trip summary together with every location fix recorded
-        against it, oldest first. Requires the `admin` or `viewer` role.
+        Returns the trip summary together with one bounded page of eligible
+        location fixes. Requires the `admin` or `viewer` role.
+
+        In normal history mode (when `after_id` is omitted), reports are
+        ordered oldest first by reported timestamp, received timestamp, and
+        report ID. Follow `pagination.next_cursor` while
+        `pagination.has_more` is true to retrieve the remaining history.
+
+        In incremental-update mode, supply `after_id` and optionally
+        `received_after`. Reports are ordered by report ID and are returned
+        when their ID is greater than `after_id` and their `received_at` is
+        at least `received_after` minus the 15-minute overlap. Follow
+        `pagination.next_after_id` while `pagination.has_more` is true.
+        `pagination.server_time` is the server's Unix timestamp and can be
+        used as the next `received_after` watermark. If `received_after` is
+        omitted, the server's current time is used.
+
+        `cursor` and `after_id` cannot be used together. `limit` applies to
+        each page and defaults to 1,000.
 
         A non-numeric `id` returns `404` rather than `400` — the handler
         treats an unparseable id as a trip that does not exist.
@@ -2019,12 +2036,15 @@ paths:
       responses:
         '200':
           description: |
-            Trip and its trail. `points` is an empty array for a trip with no
-            recorded fixes; the `trip` object is still returned.
+            One bounded page of the trip's reports. `points` is empty when
+            no reports match this page, including when the trip has no recorded
+            fixes; the `trip` summary is still returned.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TripTrail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
