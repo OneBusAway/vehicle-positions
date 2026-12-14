@@ -41,6 +41,31 @@ struct KeychainCredentialStoreTests {
         #expect(try storeA.load() == credsA)
         #expect(try storeB.load() == nil)
     }
+
+    @Test func scopedLoadDeletesLegacyItemWithoutAdoptingIt() throws {
+        let service = "org.onebusaway.vehiclepositionskit.tests.\(UUID().uuidString)"
+        let legacy = KeychainCredentialStore(service: service, account: KeychainCredentialStore.legacyAccount)
+        let scoped = KeychainCredentialStore(serverURL: URL(string: "https://a.example.org")!, service: service)
+        defer {
+            try? legacy.clear()
+            try? scoped.clear()
+        }
+
+        try legacy.save(RiderCredentials(installationID: "old", riderID: "r0", token: "tok-old"))
+        #expect(try scoped.load() == nil)
+        #expect(try legacy.load() == nil)
+    }
+
+    @Test func scopedClearDeletesLegacyItem() throws {
+        let service = "org.onebusaway.vehiclepositionskit.tests.\(UUID().uuidString)"
+        let legacy = KeychainCredentialStore(service: service, account: KeychainCredentialStore.legacyAccount)
+        let scoped = KeychainCredentialStore(serverURL: URL(string: "https://a.example.org")!, service: service)
+        defer { try? legacy.clear() }
+
+        try legacy.save(RiderCredentials(installationID: "old", token: "tok-old"))
+        try scoped.clear()
+        #expect(try legacy.load() == nil)
+    }
 }
 
 @Suite struct KeychainCredentialAccountTests {
@@ -58,6 +83,13 @@ struct KeychainCredentialStoreTests {
 
         #expect(pathA == pathATrailing)
         #expect(Set([canonical, otherHost, otherScheme, otherPort, pathA, pathB]).count == 6)
+    }
+
+    @Test func keepsEncodedSlashDistinctFromPathSeparator() {
+        let encoded = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency%2Fa")!)
+        let separated = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency/a")!)
+
+        #expect(encoded != separated)
     }
 }
 

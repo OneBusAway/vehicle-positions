@@ -12,24 +12,38 @@ public enum KeychainError: Error, Equatable {
 /// readable after the first unlock and never synced off the device, holding the
 /// JSON-encoded ``RiderCredentials``.
 public final class KeychainCredentialStore: CredentialStore {
+    /// The unscoped account written before credentials were keyed by server.
+    /// Nothing records which server issued that item, so it is never read or
+    /// adopted, only deleted.
+    static let legacyAccount = "rider-credentials"
+
     private let service: String
     private let account: String
+    private let removesLegacyItem: Bool
 
     /// Scopes credentials to `serverURL` so a token and `installationID` registered
     /// with one server cannot be sent to another.
-    public convenience init(
+    ///
+    /// A store made this way also deletes the legacy unscoped item, on `load()`
+    /// and on `clear()`, so its bearer token is not left behind in the Keychain.
+    public init(
         serverURL: URL,
         service: String = "org.onebusaway.vehiclepositionskit"
     ) {
-        self.init(service: service, account: Self.account(for: serverURL))
+        self.service = service
+        self.account = Self.account(for: serverURL)
+        self.removesLegacyItem = true
     }
 
+    /// A store for exactly the item named by `service` and `account`. It never
+    /// touches any other item.
     public init(
         service: String = "org.onebusaway.vehiclepositionskit",
-        account: String = "rider-credentials"
+        account: String
     ) {
         self.service = service
         self.account = account
+        self.removesLegacyItem = false
     }
 
     /// Derives a fixed-length Keychain account identifier scoped to `serverURL`.
@@ -37,7 +51,7 @@ public final class KeychainCredentialStore: CredentialStore {
         let canonical = canonicalServerKey(serverURL)
         let digest = SHA256.hash(data: Data(canonical.utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return "rider-credentials:\(hex)"
+        return "\(legacyAccount):\(hex)"
     }
 
     private static func canonicalServerKey(_ url: URL) -> String {
@@ -50,12 +64,18 @@ public final class KeychainCredentialStore: CredentialStore {
         default: nil
         }
         let port = url.port ?? defaultPort
-        let path = url.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        // Encoded, as the transport sends it: `agency%2Fa` and `agency/a` are
+        // different endpoints and must not share credentials.
+        let path = url.path(percentEncoded: true).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let authority = port.map { "\(host):\($0)" } ?? host
         return "\(scheme)://\(authority)/\(path)"
     }
 
     public func load() throws -> RiderCredentials? {
+        // Best effort: a failed cleanup must not stop a ride, and the next
+        // load tries again.
+        if removesLegacyItem { try? delete(account: Self.legacyAccount) }
+
         var query = itemQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -105,7 +125,12 @@ public final class KeychainCredentialStore: CredentialStore {
     }
 
     public func clear() throws {
-        let status = SecItemDelete(itemQuery as CFDictionary)
+        try delete(account: account)
+        if removesLegacyItem { try delete(account: Self.legacyAccount) }
+    }
+
+    private func delete(account: String) throws {
+        let status = SecItemDelete(query(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainError.status(status)
         }
@@ -113,6 +138,10 @@ public final class KeychainCredentialStore: CredentialStore {
 
     /// Identifies the one item this store owns; every call starts from it.
     private var itemQuery: [String: Any] {
+        query(account: account)
+    }
+
+    private func query(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
