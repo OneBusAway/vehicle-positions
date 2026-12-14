@@ -139,6 +139,9 @@ Decided by the server, or local to the SDK: `offRoute`, `contradicted`,
   exact location.
 - Reporting runs only for the duration of a ride the rider started, and the
   stored credentials are the only thing that outlives it.
+- Credentials are kept **per server URL**. An item left by an earlier build under
+  the old unscoped account is deleted, not migrated, so an upgraded device
+  registers once as a new rider.
 
 ## Testing
 
