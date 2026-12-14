@@ -228,4 +228,12 @@ final class LocationReporter {
             problem = .none
         }
     }
+
+    /// Marks the session's auth as expired when a non-report call (such as
+    /// ending the trip) receives a 401 while active tracking continues.
+    func markAuthExpired() {
+        guard !isStopped, problem != .authExpired else { return }
+        problem = .authExpired
+        onChange()
+    }
 }

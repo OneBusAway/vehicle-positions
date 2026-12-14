@@ -107,6 +107,7 @@ struct ResumeView: View {
             do {
                 try await DriverTips.shared.end(session)
             } catch {
+                guard !session.handleIfUnauthorized(error) else { return }
                 log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
                 animated { endNotConfirmed = true }
                 // Read out when it appears, as Android's banner is.

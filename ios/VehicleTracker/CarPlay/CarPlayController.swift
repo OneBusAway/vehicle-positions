@@ -627,6 +627,9 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
             do {
                 try await DriverTips.shared.end(session)
             } catch {
+                if session.handleIfUnauthorized(error), case .signedOut = session.phase {
+                    return
+                }
                 log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
                 guard connected else { return }
                 let alert = CarPlayTemplates.notEndedAlert(onTryAgain: { [weak self] in
