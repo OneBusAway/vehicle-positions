@@ -21,6 +21,7 @@
     {{if and .Active (not $.Shell.ReadOnly)}}<form method="post" action="/admin/trips/{{.ID}}/end" data-confirm="End this trip?" data-confirm-text="Do this only when the driver's phone cannot end it. The driver can then start a new trip." data-confirm-ok="End trip"><button class="btn btn-outline" type="submit">End trip</button></form>{{end}}
   </div>
   {{if gt (len .CSV) 1}}<p class="help" style="flex-basis:100%;margin:0">Download CSV in {{len .CSV}} parts: {{range $i, $part := .CSV}}{{if $i}}, {{end}}<a href="{{.URL}}">{{.Label}}</a>{{end}}</p>{{end}}
+  {{if .TrailTruncated}}<p class="help" style="flex-basis:100%;margin:0">Server-rendered summaries and CSV cover the first {{.Reports}} reports; the map replay loads the full trail.</p>{{end}}
 </div>
 <dl class="card kv strip" id="trip-facts">
   <div><dt>Driver</dt><dd>{{if .DriverURL}}<a class="row-link" href="{{.DriverURL}}">{{.DriverName}}</a>{{else}}{{.DriverName}}{{end}}</dd></div>
@@ -31,7 +32,7 @@
   {{if .EndClock}}<div><dt>Ended</dt><dd>{{.EndClock}} <span class="muted" style="font-weight:400">{{.EndDay}}</span></dd></div>{{end}}
   <div><dt>Duration</dt><dd>{{.Duration}}</dd></div>
   {{with .StopsOnTime}}<div><dt>Stops on time</dt><dd>{{.}}</dd></div>{{end}}
-  <div><dt>Reports</dt><dd>{{.Reports}}{{if .FirstReport}} <span class="muted" style="font-weight:400">from {{.FirstReport}} to {{.LastReport}}</span>{{end}}</dd></div>
+  <div><dt>Reports</dt><dd>{{.Reports}}{{if .TrailTruncated}}+{{end}}{{if .FirstReport}} <span class="muted" style="font-weight:400">from {{.FirstReport}} to {{.LastReport}}</span>{{end}}</dd></div>
 </dl>
 <div style="display:grid;gap:16px">
   <section class="card js-only" style="overflow:hidden" id="trip-replay" aria-label="Replay">
@@ -63,6 +64,7 @@
       <div class="card-head"><h3 id="trip-stops-h">Stops</h3>{{with .StopsSummary}}<span class="sub">{{.}}</span>{{end}}</div>
       {{if .Timetable}}<p class="card-note">Scheduled {{.Summary.Scheduled}}.{{if not .Active}} First stop {{template "deviation" .Summary.Departure}}, last stop {{template "deviation" .Summary.Arrival}}.{{end}}{{if .Expected}} Expected times are predicted from how long vehicles have taken between these stops before.{{end}}</p>{{end}}
       {{with .Note}}<p class="card-note">{{.}}</p>{{end}}
+      {{if .TrailTruncated}}<p class="card-note">Only the first {{.Reports}} reports were loaded for this page; later stops may not be reflected here.</p>{{end}}
       {{if .Stops}}
       <div class="table-wrap">
         <table class="table table-dense">
@@ -87,6 +89,7 @@
     {{end}}
     <section class="card" id="trip-gaps" aria-labelledby="trip-gaps-h">
       <div class="card-head"><h3 id="trip-gaps-h">Gaps in reports</h3></div>
+      {{if .TrailTruncated}}<p class="card-note">Showing gaps from the first {{.Reports}} reports only.</p>{{end}}
       {{if .Gaps}}
       <div class="table-wrap">
         <table class="table table-dense">

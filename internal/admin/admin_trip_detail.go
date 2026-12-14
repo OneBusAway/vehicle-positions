@@ -47,14 +47,17 @@ type tripDetail struct {
 	StartClock string
 	StartDay   string
 	// EndClock and EndDay are empty while the trip is running.
-	EndClock    string
-	EndDay      string
-	Status      string
-	Active      bool
-	Duration    string
-	Reports     int
-	FirstReport string
-	LastReport  string
+	EndClock string
+	EndDay   string
+	Status   string
+	Active   bool
+	Duration string
+	Reports  int
+	// TrailTruncated is true when the trip has more than one page of location
+	// reports and the server-rendered summaries reflect only the first page.
+	TrailTruncated bool
+	FirstReport    string
+	LastReport     string
 	// Timezone is the clock every time on the page is on: the agency's when
 	// the schedule is loaded, else UTC.
 	Timezone string
@@ -184,14 +187,15 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	points, err := ui.tripTrails.ListTripLocations(r.Context(), id)
+	page, err := ui.tripTrails.ListTripLocationPage(r.Context(), id, nil, api.MaxHistoryLimit)
 	if err != nil {
 		slog.Error("trip page: list trip locations", "trip_id", id, "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	detail := newTripDetail(*trip, points, ui.reports.Index(), ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
+	detail := newTripDetail(*trip, page.Points, ui.reports.Index(), ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
+	detail.TrailTruncated = page.HasMore
 	detail.expect(ui.predictedArrivals(*trip))
 	ui.renderAdmin(w, r, http.StatusOK, "trip_detail.html", map[string]interface{}{
 		"Title":   "Trip " + strconv.FormatInt(id, 10),

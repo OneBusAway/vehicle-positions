@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -641,4 +642,62 @@ func TestTripsPage_LinksTheTripPage(t *testing.T) {
 	assert.Contains(t, body, `<a class="row-link" href="/admin/trips/42"><span class="hide-phone">Trip 42</span><span class="only-phone">Bus One</span></a>`)
 	assert.Contains(t, body, `<a class="icon-btn" href="/admin/trips/42" aria-label="Open trip 42">`)
 	assert.NotContains(t, body, "/admin/map?trip_id=", "a trip opens on its own page, not on the live map")
+}
+
+type pagedOnlyTrailStore struct {
+	*apitest.FakeTripTrailStore
+	listAllCalled bool
+}
+
+func (p *pagedOnlyTrailStore) ListTripLocations(_ context.Context, _ int64) ([]model.LocationPoint, error) {
+	p.listAllCalled = true
+	return nil, errors.New("ListTripLocations should not be called by tripDetailPage")
+}
+
+func TestTripDetailPage_PaginatesLongTrail(t *testing.T) {
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, _ := fixtureTrip(t, ix, 1)
+
+	total := api.MaxHistoryLimit + 5
+	points := make([]model.LocationPoint, total)
+	base := reportingtest.ReportDayStart.Add(8 * time.Hour)
+	for i := range points {
+		ts := base.Add(time.Duration(i) * time.Second)
+		points[i] = model.LocationPoint{
+			ID:         int64(i + 1),
+			Latitude:   47.6,
+			Longitude:  -122.3,
+			Timestamp:  ts.Unix(),
+			ReceivedAt: ts,
+		}
+	}
+
+	fake := &pagedOnlyTrailStore{
+		FakeTripTrailStore: &apitest.FakeTripTrailStore{Trip: &trip, Points: points},
+	}
+	mux := newTripDetailMux(t, fake, r)
+
+	body := getAdminPage(t, mux, "/admin/trips/1")
+	assert.False(t, fake.listAllCalled, "server-rendered trip page must load only the first page, not the whole trail")
+	assert.Contains(t, body, fmt.Sprintf("<dt>Reports</dt><dd>%d+", api.MaxHistoryLimit))
+	assert.Contains(t, body, fmt.Sprintf("Server-rendered summaries and CSV cover the first %d reports; the map replay loads the full trail.", api.MaxHistoryLimit))
+	assert.Contains(t, body, fmt.Sprintf("Only the first %d reports were loaded for this page; later stops may not be reflected here.", api.MaxHistoryLimit))
+	assert.Contains(t, body, fmt.Sprintf("Showing gaps from the first %d reports only.", api.MaxHistoryLimit))
+}
+
+func TestTripDetailPage_UntruncatedTrailHasNoNotice(t *testing.T) {
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, points := fixtureTrip(t, ix, 1)
+	require.LessOrEqual(t, len(points), api.MaxHistoryLimit)
+
+	fake := &pagedOnlyTrailStore{
+		FakeTripTrailStore: &apitest.FakeTripTrailStore{Trip: &trip, Points: points},
+	}
+	mux := newTripDetailMux(t, fake, r)
+
+	body := getAdminPage(t, mux, "/admin/trips/1")
+	assert.False(t, fake.listAllCalled)
+	assert.NotContains(t, body, "Server-rendered summaries and CSV cover the first")
+	assert.NotContains(t, body, "Only the first")
+	assert.NotContains(t, body, "Showing gaps from the first")
 }
