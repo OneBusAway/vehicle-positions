@@ -2995,6 +2995,37 @@ func (q *Queries) ListVehiclesByUser(ctx context.Context, userID int64) ([]UserV
 	return items, nil
 }
 
+const lockTripsForArrivalForecasts = `-- name: LockTripsForArrivalForecasts :many
+SELECT id
+FROM trips
+WHERE id = ANY($1::bigint[])
+  AND arrivals_learned_at IS NULL
+ORDER BY id
+FOR UPDATE
+`
+
+// Lock trips in stable order, matching the order used by trip learning.
+// The locks remain held until the caller's transaction commits.
+func (q *Queries) LockTripsForArrivalForecasts(ctx context.Context, tripIds []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockTripsForArrivalForecasts, tripIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockUser = `-- name: LockUser :one
 SELECT id FROM users WHERE id = $1 FOR UPDATE
 `
@@ -3185,11 +3216,24 @@ FROM jsonb_to_recordset($1::jsonb) AS f(
     predicted_arrival_at timestamptz,
     horizon_seconds integer
 )
-ON CONFLICT (trip_id, stop_sequence, horizon_bucket) DO NOTHING
+WHERE EXISTS (
+    SELECT 1
+    FROM trips t
+    WHERE t.id = f.trip_id
+      AND t.arrivals_learned_at IS NULL
+)
+ON CONFLICT (trip_id, stop_sequence, horizon_bucket) DO UPDATE
+SET
+    stop_id = EXCLUDED.stop_id,
+    forecasted_at = EXCLUDED.forecasted_at,
+    predicted_arrival_at = EXCLUDED.predicted_arrival_at,
+    horizon_seconds = EXCLUDED.horizon_seconds
+WHERE arrival_forecasts.outcome_status = 'pending'
+  AND EXCLUDED.forecasted_at < arrival_forecasts.forecasted_at
 `
 
-// The first forecast in a trip/stop/horizon bucket wins. Repeated location
-// reports therefore do not grow the table without bound.
+// Keep the earliest forecast for each trip, stop and horizon bucket.
+// Do not insert forecasts after the trip has been learned.
 func (q *Queries) SaveArrivalForecasts(ctx context.Context, forecasts []byte) error {
 	_, err := q.db.Exec(ctx, saveArrivalForecasts, forecasts)
 	return err

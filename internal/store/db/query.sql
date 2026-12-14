@@ -1,6 +1,16 @@
+-- name: LockTripsForArrivalForecasts :many
+-- Lock trips in stable order, matching the order used by trip learning.
+-- The locks remain held until the caller's transaction commits.
+SELECT id
+FROM trips
+WHERE id = ANY(sqlc.arg(trip_ids)::bigint[])
+  AND arrivals_learned_at IS NULL
+ORDER BY id
+FOR UPDATE;
+
 -- name: SaveArrivalForecasts :exec
--- The first forecast in a trip/stop/horizon bucket wins. Repeated location
--- reports therefore do not grow the table without bound.
+-- Keep the earliest forecast for each trip, stop and horizon bucket.
+-- Do not insert forecasts after the trip has been learned.
 INSERT INTO arrival_forecasts (
     trip_id, stop_id, stop_sequence, horizon_bucket,
     forecasted_at, predicted_arrival_at, horizon_seconds
@@ -16,7 +26,20 @@ FROM jsonb_to_recordset(sqlc.arg(forecasts)::jsonb) AS f(
     predicted_arrival_at timestamptz,
     horizon_seconds integer
 )
-ON CONFLICT (trip_id, stop_sequence, horizon_bucket) DO NOTHING;
+WHERE EXISTS (
+    SELECT 1
+    FROM trips t
+    WHERE t.id = f.trip_id
+      AND t.arrivals_learned_at IS NULL
+)
+ON CONFLICT (trip_id, stop_sequence, horizon_bucket) DO UPDATE
+SET
+    stop_id = EXCLUDED.stop_id,
+    forecasted_at = EXCLUDED.forecasted_at,
+    predicted_arrival_at = EXCLUDED.predicted_arrival_at,
+    horizon_seconds = EXCLUDED.horizon_seconds
+WHERE arrival_forecasts.outcome_status = 'pending'
+  AND EXCLUDED.forecasted_at < arrival_forecasts.forecasted_at;
 
 -- name: CreateVehicleIfMissing :exec
 -- Creates the row of a vehicle reporting for the first time. A vehicle that

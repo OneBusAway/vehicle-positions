@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 )
 
@@ -17,6 +18,13 @@ import (
 type alertFeed struct {
 	model.LocationStore
 	alerts *alerting.AlertWatcher
+}
+
+// alertFeedWithForecasts preserves forecast persistence through the
+// location-report wrapper used by the production HTTP route.
+type alertFeedWithForecasts struct {
+	alertFeed
+	arrivals.ForecastSaver
 }
 
 func (f alertFeed) SaveLocation(ctx context.Context, loc *model.LocationReport) error {

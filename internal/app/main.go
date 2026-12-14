@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
 	// Every GTFS feed names its agency's timezone, and the runtime image
 	// ships no zoneinfo, so the database is compiled in.
 	_ "time/tzdata"
@@ -18,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/admin"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
@@ -177,7 +179,26 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	// The driver app's own routes. A viewer may read the admin but not drive,
 	// so these refuse one; everything else a viewer signs in for is behind
 	// adminMiddleware, which lets it read and refuses its writes.
-	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(api.HandlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
+	locationStore := model.LocationStore(
+		alertFeed{LocationStore: store, alerts: alerts},
+	)
+
+	if saver, ok := store.(arrivals.ForecastSaver); ok {
+		locationStore = alertFeedWithForecasts{
+			alertFeed: alertFeed{
+				LocationStore: store,
+				alerts:        alerts,
+			},
+			ForecastSaver: saver,
+		}
+	}
+
+	mux.Handle(
+		"POST /api/v1/locations",
+		countReports(reportMiddleware(
+			api.HandlePostLocation(locationStore, tracker, rateLimiter),
+		)),
+	)
 	// Built here rather than passed in like the others: it lives as long as the mux, and nothing
 	// else needs to reach it.
 	historyLimiter := auth.NewKeyedRateLimiter(api.HistoryUploadInterval, api.HistoryUploadBurst, false)
