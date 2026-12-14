@@ -930,7 +930,8 @@ VALUES (
     $5,
     $6,
     1,
-    $5 - $6,
+    $5::DOUBLE PRECISION
+    - $6::DOUBLE PRECISION,
     0
 )
 ON CONFLICT (from_stop_id, to_stop_id, day_type, hour) DO UPDATE

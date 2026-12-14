@@ -912,7 +912,8 @@ VALUES (
     sqlc.arg(took_s),
     sqlc.arg(scheduled_s),
     1,
-    sqlc.arg(took_s) - sqlc.arg(scheduled_s),
+    sqlc.arg(took_s)::DOUBLE PRECISION
+    - sqlc.arg(scheduled_s)::DOUBLE PRECISION,
     0
 )
 ON CONFLICT (from_stop_id, to_stop_id, day_type, hour) DO UPDATE
