@@ -178,7 +178,6 @@ type AlertSource interface {
 }
 
 // OpenAlertRecord is an alert that is currently open in alert_history.
-// OpenAlertRecord is an alert that is currently open in alert_history.
 type OpenAlertRecord struct {
 	ID         int64
 	Kind       string
@@ -187,6 +186,7 @@ type OpenAlertRecord struct {
 	GtfsTripID string
 	RouteID    string
 	RaisedAt   time.Time
+	HasOutbox  bool
 }
 
 // WebhookOutboxEntry is a durable alert webhook delivery record.
@@ -211,7 +211,7 @@ type AlertWebhookStore interface {
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
 	MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time) error
-	FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, maxAttempts int, lastErr string) error
+	FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, attempts int, maxAttempts int, lastErr string) error
 	PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
@@ -368,6 +368,9 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
+		if !r.HasOutbox {
+			continue
+		}
 		key := keyFromOpenRow(r.Kind, r.TripID, r.GtfsTripID)
 		a := AlertEntry{
 			Kind:  r.Kind,
@@ -383,6 +386,13 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 			a.NextTrip = &AlertNextTrip{
 				GtfsTripID: r.GtfsTripID,
 				RouteID:    r.RouteID,
+			}
+			if h.schedule != nil {
+				if ix := h.schedule(); ix != nil {
+					if tr, ok := ix.Trip(r.GtfsTripID); ok {
+						a.NextTrip.BlockID = tr.BlockID
+					}
+				}
 			}
 		}
 		h.open[key] = a
@@ -554,7 +564,18 @@ func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
 // may have ended.
 func alertText(event string, a AlertEntry, vehicle, route, at string, settings AlertSettings) string {
 	if a.Kind == AlertNotStarted {
-		next := fmt.Sprintf("route %s, block %s, due at %s", route, a.NextTrip.BlockID, at)
+		var blockPart string
+		if a.NextTrip != nil && a.NextTrip.BlockID != "" {
+			blockPart = fmt.Sprintf(", block %s", a.NextTrip.BlockID)
+		}
+		var next string
+		if route != "" {
+			next = fmt.Sprintf("route %s%s, due at %s", route, blockPart, at)
+		} else if a.NextTrip != nil && a.NextTrip.BlockID != "" {
+			next = fmt.Sprintf("block %s, due at %s", a.NextTrip.BlockID, at)
+		} else {
+			next = fmt.Sprintf("due at %s", at)
+		}
 		if event == alertCleared {
 			return fmt.Sprintf("Cleared: %s, next trip not started: %s.", vehicle, next)
 		}
@@ -653,6 +674,9 @@ func (h *alertWebhook) sendQueued() {
 	for {
 		ev, ok := h.next()
 		if !ok {
+			if h.store != nil && h.claimPending() {
+				continue
+			}
 			select {
 			case <-h.wake:
 				continue
@@ -667,6 +691,36 @@ func (h *alertWebhook) sendQueued() {
 		}
 		h.settle(ev, err)
 	}
+}
+
+func (h *alertWebhook) claimPending() bool {
+	if h.store == nil {
+		return false
+	}
+	claimCtx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
+	defer cancel()
+	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, time.Now(), 10)
+	if err != nil || len(entries) == 0 {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, entry := range entries {
+		var p alertWebhookPayload
+		if err := json.Unmarshal(entry.Payload, &p); err != nil {
+			continue
+		}
+		if p.ID == "" {
+			p.ID = entry.EventID
+		}
+		key := alertKey{kind: p.Kind, tripID: p.TripID, nextTrip: p.GtfsTripID}
+		h.queue = append(h.queue, alertWebhookEvent{
+			key:      key,
+			payload:  p,
+			outboxID: entry.ID,
+		})
+	}
+	return len(h.queue) > 0
 }
 
 func (h *alertWebhook) next() (alertWebhookEvent, bool) {
@@ -707,8 +761,8 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
 		if err == nil {
 			_ = h.store.MarkAlertWebhookDelivered(storeCtx, ev.outboxID, time.Now())
 		} else {
-			nextAttempt := time.Now().Add(time.Minute)
-			_ = h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, nextAttempt, len(h.timing.Backoff)+1, err.Error())
+			attempts := len(h.timing.Backoff) + 1
+			_ = h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), attempts, attempts, err.Error())
 		}
 	}
 }

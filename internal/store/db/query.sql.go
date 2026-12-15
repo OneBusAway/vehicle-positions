@@ -166,21 +166,27 @@ func (q *Queries) CheckUserVehicleAssignmentForShare(ctx context.Context, arg Ch
 }
 
 const claimPendingAlertWebhooks = `-- name: ClaimPendingAlertWebhooks :many
-SELECT id, event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, last_error, created_at, delivered_at
-FROM alert_webhook_outbox
-WHERE status = 'pending' AND next_attempt_at <= $1
-ORDER BY id
-LIMIT $2
-FOR UPDATE SKIP LOCKED
+UPDATE alert_webhook_outbox
+SET next_attempt_at = $1
+WHERE id IN (
+    SELECT pending.id
+    FROM alert_webhook_outbox pending
+    WHERE pending.status = 'pending' AND pending.next_attempt_at <= $2
+    ORDER BY pending.id
+    LIMIT $3
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, last_error, created_at, delivered_at
 `
 
 type ClaimPendingAlertWebhooksParams struct {
-	Now        pgtype.Timestamptz
-	LimitCount int32
+	ClaimedUntil pgtype.Timestamptz
+	Now          pgtype.Timestamptz
+	LimitCount   int32
 }
 
 func (q *Queries) ClaimPendingAlertWebhooks(ctx context.Context, arg ClaimPendingAlertWebhooksParams) ([]AlertWebhookOutbox, error) {
-	rows, err := q.db.Query(ctx, claimPendingAlertWebhooks, arg.Now, arg.LimitCount)
+	rows, err := q.db.Query(ctx, claimPendingAlertWebhooks, arg.ClaimedUntil, arg.Now, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}
@@ -996,14 +1002,15 @@ func (q *Queries) EnqueueAlertWebhook(ctx context.Context, arg EnqueueAlertWebho
 
 const failAlertWebhookAttempt = `-- name: FailAlertWebhookAttempt :exec
 UPDATE alert_webhook_outbox
-SET attempts = attempts + 1,
-    next_attempt_at = $1,
-    status = CASE WHEN attempts + 1 >= $2 THEN 'failed' ELSE 'pending' END,
-    last_error = $3
-WHERE id = $4
+SET attempts = $1,
+    next_attempt_at = $2,
+    status = CASE WHEN $1::int >= $3::int THEN 'failed' ELSE 'pending' END,
+    last_error = $4
+WHERE id = $5
 `
 
 type FailAlertWebhookAttemptParams struct {
+	Attempts      int32
 	NextAttemptAt pgtype.Timestamptz
 	MaxAttempts   int32
 	LastError     string
@@ -1012,6 +1019,7 @@ type FailAlertWebhookAttemptParams struct {
 
 func (q *Queries) FailAlertWebhookAttempt(ctx context.Context, arg FailAlertWebhookAttemptParams) error {
 	_, err := q.db.Exec(ctx, failAlertWebhookAttempt,
+		arg.Attempts,
 		arg.NextAttemptAt,
 		arg.MaxAttempts,
 		arg.LastError,
@@ -2365,10 +2373,18 @@ func (q *Queries) ListFeedHealthHours(ctx context.Context, arg ListFeedHealthHou
 }
 
 const listOpenAlertHistory = `-- name: ListOpenAlertHistory :many
-SELECT id, kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at
-FROM alert_history
-WHERE cleared_at IS NULL
-ORDER BY id
+SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, ah.raised_at,
+       EXISTS (
+           SELECT 1 FROM alert_webhook_outbox awo
+           WHERE awo.event_type = 'raised'
+             AND (awo.alert_history_id = ah.id
+                  OR (awo.payload->>'kind' = ah.kind
+                      AND (awo.payload->>'trip_id')::bigint = ah.trip_id
+                      AND awo.payload->>'gtfs_trip_id' = ah.gtfs_trip_id))
+       )::boolean AS has_outbox
+FROM alert_history ah
+WHERE ah.cleared_at IS NULL
+ORDER BY ah.id
 `
 
 type ListOpenAlertHistoryRow struct {
@@ -2379,6 +2395,7 @@ type ListOpenAlertHistoryRow struct {
 	GtfsTripID string
 	RouteID    string
 	RaisedAt   pgtype.Timestamptz
+	HasOutbox  bool
 }
 
 func (q *Queries) ListOpenAlertHistory(ctx context.Context) ([]ListOpenAlertHistoryRow, error) {
@@ -2398,6 +2415,7 @@ func (q *Queries) ListOpenAlertHistory(ctx context.Context) ([]ListOpenAlertHist
 			&i.GtfsTripID,
 			&i.RouteID,
 			&i.RaisedAt,
+			&i.HasOutbox,
 		); err != nil {
 			return nil, err
 		}

@@ -26,6 +26,7 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 	require.Len(t, openAlerts, 1)
 	assert.Equal(t, alertID, openAlerts[0].ID)
 	assert.Equal(t, alerting.AlertQuiet, openAlerts[0].Kind)
+	assert.False(t, openAlerts[0].HasOutbox)
 
 	entry := alerting.WebhookOutboxEntry{
 		EventID:        "evt-001",
@@ -39,6 +40,11 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 	outboxID, err := store.EnqueueAlertWebhook(ctx, entry)
 	require.NoError(t, err)
 	assert.Positive(t, outboxID)
+
+	openAlertsAfter, err := store.ListOpenAlertHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, openAlertsAfter, 1)
+	assert.True(t, openAlertsAfter[0].HasOutbox)
 
 	// Deduplication on event_id conflict:
 	dupID, err := store.EnqueueAlertWebhook(ctx, entry)
@@ -55,7 +61,7 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 
 	// Fail attempt and backoff
 	retryAt := historyTime.Add(5 * time.Minute)
-	err = store.FailAlertWebhookAttempt(ctx, outboxID, retryAt, 3, "connection refused")
+	err = store.FailAlertWebhookAttempt(ctx, outboxID, retryAt, 1, 3, "connection refused")
 	require.NoError(t, err)
 
 	// Should not be claimable before retryAt

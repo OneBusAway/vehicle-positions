@@ -28,6 +28,7 @@ func (s *Store) ListOpenAlertHistory(ctx context.Context) ([]alerting.OpenAlertR
 			GtfsTripID: r.GtfsTripID,
 			RouteID:    r.RouteID,
 			RaisedAt:   r.RaisedAt.Time,
+			HasOutbox:  r.HasOutbox,
 		})
 	}
 	return out, nil
@@ -59,9 +60,11 @@ func (s *Store) EnqueueAlertWebhook(ctx context.Context, entry alerting.WebhookO
 
 // ClaimPendingAlertWebhooks claims up to limit pending outbox items ready to send.
 func (s *Store) ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]alerting.WebhookOutboxEntry, error) {
+	claimedUntil := now.Add(5 * time.Minute)
 	rows, err := s.queries.ClaimPendingAlertWebhooks(ctx, db.ClaimPendingAlertWebhooksParams{
-		Now:        pgtype.Timestamptz{Time: now, Valid: true},
-		LimitCount: int32(limit),
+		ClaimedUntil: pgtype.Timestamptz{Time: claimedUntil, Valid: true},
+		Now:          pgtype.Timestamptz{Time: now, Valid: true},
+		LimitCount:   int32(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("claim pending alert webhooks: %w", err)
@@ -108,9 +111,10 @@ func (s *Store) MarkAlertWebhookDelivered(ctx context.Context, id int64, at time
 }
 
 // FailAlertWebhookAttempt logs a failed delivery attempt and schedules retry or marks failed.
-func (s *Store) FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, maxAttempts int, lastErr string) error {
+func (s *Store) FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, attempts int, maxAttempts int, lastErr string) error {
 	err := s.queries.FailAlertWebhookAttempt(ctx, db.FailAlertWebhookAttemptParams{
 		ID:            id,
+		Attempts:      int32(attempts),
 		NextAttemptAt: pgtype.Timestamptz{Time: nextAttempt, Valid: true},
 		MaxAttempts:   int32(maxAttempts),
 		LastError:     lastErr,

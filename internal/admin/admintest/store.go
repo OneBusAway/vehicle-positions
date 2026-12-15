@@ -370,7 +370,7 @@ func (n *NoopStore) MarkAlertWebhookDelivered(_ context.Context, _ int64, _ time
 	return nil
 }
 
-func (n *NoopStore) FailAlertWebhookAttempt(_ context.Context, _ int64, _ time.Time, _ int, _ string) error {
+func (n *NoopStore) FailAlertWebhookAttempt(_ context.Context, _ int64, _ time.Time, _ int, _ int, _ string) error {
 	return nil
 }
 

@@ -1015,10 +1015,18 @@ FROM pending_position_batches
 ORDER BY retained_at, ride_id;
 
 -- name: ListOpenAlertHistory :many
-SELECT id, kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at
-FROM alert_history
-WHERE cleared_at IS NULL
-ORDER BY id;
+SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, ah.raised_at,
+       EXISTS (
+           SELECT 1 FROM alert_webhook_outbox awo
+           WHERE awo.event_type = 'raised'
+             AND (awo.alert_history_id = ah.id
+                  OR (awo.payload->>'kind' = ah.kind
+                      AND (awo.payload->>'trip_id')::bigint = ah.trip_id
+                      AND awo.payload->>'gtfs_trip_id' = ah.gtfs_trip_id))
+       )::boolean AS has_outbox
+FROM alert_history ah
+WHERE ah.cleared_at IS NULL
+ORDER BY ah.id;
 
 -- name: EnqueueAlertWebhook :one
 INSERT INTO alert_webhook_outbox (
@@ -1037,12 +1045,17 @@ ON CONFLICT (event_id) DO NOTHING
 RETURNING id;
 
 -- name: ClaimPendingAlertWebhooks :many
-SELECT id, event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, last_error, created_at, delivered_at
-FROM alert_webhook_outbox
-WHERE status = 'pending' AND next_attempt_at <= sqlc.arg(now)
-ORDER BY id
-LIMIT sqlc.arg(limit_count)
-FOR UPDATE SKIP LOCKED;
+UPDATE alert_webhook_outbox
+SET next_attempt_at = sqlc.arg(claimed_until)
+WHERE id IN (
+    SELECT pending.id
+    FROM alert_webhook_outbox pending
+    WHERE pending.status = 'pending' AND pending.next_attempt_at <= sqlc.arg(now)
+    ORDER BY pending.id
+    LIMIT sqlc.arg(limit_count)
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, last_error, created_at, delivered_at;
 
 -- name: MarkAlertWebhookDelivered :exec
 UPDATE alert_webhook_outbox
@@ -1053,9 +1066,9 @@ WHERE id = sqlc.arg(id);
 
 -- name: FailAlertWebhookAttempt :exec
 UPDATE alert_webhook_outbox
-SET attempts = attempts + 1,
+SET attempts = sqlc.arg(attempts),
     next_attempt_at = sqlc.arg(next_attempt_at),
-    status = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts) THEN 'failed' ELSE 'pending' END,
+    status = CASE WHEN sqlc.arg(attempts)::int >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
     last_error = sqlc.arg(last_error)
 WHERE id = sqlc.arg(id);
 
