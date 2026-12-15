@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -856,6 +857,60 @@ func (s *fakeWebhookStore) FailAlertWebhookAttempt(_ context.Context, id int64, 
 	return nil
 }
 
+func (s *fakeWebhookStore) ReleaseClaimedAlertWebhooks(_ context.Context, ids []int64, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		delete(s.claimedIDs, id)
+	}
+	return nil
+}
+
+func (s *fakeWebhookStore) HasPendingRaisedAlertWebhook(_ context.Context, kind string, tripID int64, gtfsTripID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delivered := make(map[int64]bool)
+	for _, id := range s.deliveredIDs {
+		delivered[id] = true
+	}
+	failed := make(map[int64]bool)
+	for _, id := range s.failedIDs {
+		failed[id] = true
+	}
+	for _, e := range s.enqueued {
+		if e.EventType == "raised" && !delivered[e.ID] && !failed[e.ID] {
+			var p map[string]any
+			if err := json.Unmarshal(e.Payload, &p); err == nil {
+				tripIDF, _ := p["trip_id"].(float64)
+				if p["kind"] == kind && int64(tripIDF) == tripID && p["gtfs_trip_id"] == gtfsTripID {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+func (s *fakeWebhookStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delivered := make(map[int64]bool)
+	for _, id := range s.deliveredIDs {
+		delivered[id] = true
+	}
+	failed := make(map[int64]bool)
+	for _, id := range s.failedIDs {
+		failed[id] = true
+	}
+	count := 0
+	for _, e := range s.enqueued {
+		if !delivered[e.ID] && !failed[e.ID] {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (s *fakeWebhookStore) PruneDeliveredAlertWebhooks(_ context.Context, _ time.Time) (int64, error) {
 	return 0, nil
 }
@@ -971,22 +1026,22 @@ func TestAlertWebhook_RestartDeliversPendingOutboxPostWithSameID(t *testing.T) {
 		return len(store.enqueued) == 1
 	}, 2*time.Second, 10*time.Millisecond)
 
-	// Stop webhook 1 first so it is completely shut down
+	// Stop webhook 1 first: this calls ReleaseClaimedAlertWebhooks and releases the claimed row!
 	h1.Stop()
 
 	store.mu.Lock()
 	originalEventID := store.enqueued[0].EventID
-	store.claimedIDs = make(map[int64]bool)
 	store.openAlerts = []alerting.OpenAlertRecord{
 		{
-			ID:         101,
-			Kind:       alerting.AlertQuiet,
-			VehicleID:  "bus-7",
-			TripID:     7,
-			GtfsTripID: "T1",
-			RouteID:    "R1",
-			RaisedAt:   alertingtest.AlertT0,
-			HasOutbox:  true,
+			ID:           101,
+			Kind:         alerting.AlertQuiet,
+			VehicleID:    "bus-7",
+			VehicleLabel: "Bus 7",
+			TripID:       7,
+			GtfsTripID:   "T1",
+			RouteID:      "R1",
+			RaisedAt:     alertingtest.AlertT0,
+			HasOutbox:    true,
 		},
 	}
 	store.mu.Unlock()
@@ -1009,6 +1064,30 @@ func TestAlertWebhook_RestartDeliversPendingOutboxPostWithSameID(t *testing.T) {
 	h2.Check(alertingtest.AlertT0.Add(time.Minute))
 	time.Sleep(50 * time.Millisecond)
 	assert.Equal(t, 1, receiver.Count(), "active alert must not be re-emitted")
+}
+
+func TestAlertWebhook_ClearedWaitsForPendingRaised(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	store := &fakeWebhookStore{}
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	timing := idleWebhookTiming()
+
+	h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, timing, store)
+	t.Cleanup(h.Stop)
+
+	// Enqueue raised and cleared in outbox
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0.Add(time.Minute))
+
+	receiver.WaitFor(t, 2)
+	payloads := receiver.Payloads(t)
+	require.Len(t, payloads, 2)
+	assert.Equal(t, "raised", payloads[0]["event"], "raised must be received before cleared")
+	assert.Equal(t, "cleared", payloads[1]["event"])
 }
 
 func TestAlertWebhook_StartupReconciliation_ClearsAfterSettle(t *testing.T) {

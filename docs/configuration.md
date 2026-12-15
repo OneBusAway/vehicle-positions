@@ -200,12 +200,12 @@ few minutes old so a captured post cannot be replayed.
 Each attempt times out after 5 seconds. One that cannot connect, times out, or
 is answered `5xx` or `429` is tried again after 1, 2 and 4 seconds; any other
 answer is final, and a redirect is not followed. Posts go out one at a time, in
-order, without holding up the alerts or any request: up to 100 wait in a queue,
-and when it is full the oldest is dropped with a `WARN`. A post that still fails
+order, without holding up the alerts or any request. Deliveries are
+persisted in the PostgreSQL `alert_webhook_outbox` table and claimed by the
+sender. A post that still fails after all retries is marked `failed` and
 logs one `ERROR` per alert, naming the alert, the host and the status code or
 why there was no answer; never the rest of the URL or what the receiver sent
-back. A bad setting is refused by name, without its value. Deliveries are
-persisted in the PostgreSQL `alert_webhook_outbox` table. When the server
+back. A bad setting is refused by name, without its value. When the server
 shuts down, queued posts are drained gracefully before the database pool closes.
 On restart, active alerts are reconciled against open rows in `alert_history`
 over the settle window so the server does not storm receivers by re-posting

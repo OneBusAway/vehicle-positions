@@ -2,6 +2,7 @@ package admintest
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
@@ -15,7 +16,11 @@ import (
 // For driver-token tests, auth.RequireAdmin short-circuits before any store
 // method is called. For admin-token tests, handlers do reach the store; stubs
 // return zero values, which is safe for wiring-only assertions.
-type NoopStore struct{}
+type NoopStore struct {
+	outboxMu sync.Mutex
+	outbox   []alerting.WebhookOutboxEntry
+	outboxID int64
+}
 
 func (n *NoopStore) GetUserByEmail(_ context.Context, _ string) (*model.User, error) {
 	return nil, store.ErrUserNotFound
@@ -358,19 +363,50 @@ func (n *NoopStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAler
 	return nil, nil
 }
 
-func (n *NoopStore) EnqueueAlertWebhook(_ context.Context, _ alerting.WebhookOutboxEntry) (int64, error) {
-	return 0, nil
+func (n *NoopStore) EnqueueAlertWebhook(_ context.Context, e alerting.WebhookOutboxEntry) (int64, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	n.outboxID++
+	e.ID = n.outboxID
+	n.outbox = append(n.outbox, e)
+	return e.ID, nil
 }
 
-func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, _ int) ([]alerting.WebhookOutboxEntry, error) {
-	return nil, nil
+func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, limit int) ([]alerting.WebhookOutboxEntry, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	var res []alerting.WebhookOutboxEntry
+	var remaining []alerting.WebhookOutboxEntry
+	for _, e := range n.outbox {
+		if len(res) < limit {
+			res = append(res, e)
+		} else {
+			remaining = append(remaining, e)
+		}
+	}
+	n.outbox = remaining
+	return res, nil
+}
+
+func (n *NoopStore) ReleaseClaimedAlertWebhooks(_ context.Context, _ []int64, _ time.Time) error {
+	return nil
+}
+
+func (n *NoopStore) HasPendingRaisedAlertWebhook(_ context.Context, _ string, _ int64, _ string) (bool, error) {
+	return false, nil
+}
+
+func (n *NoopStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	return len(n.outbox), nil
 }
 
 func (n *NoopStore) MarkAlertWebhookDelivered(_ context.Context, _ int64, _ time.Time) error {
 	return nil
 }
 
-func (n *NoopStore) FailAlertWebhookAttempt(_ context.Context, _ int64, _ time.Time, _ int, _ int, _ string) error {
+func (n *NoopStore) FailAlertWebhookAttempt(_ context.Context, _ int64, _ time.Time, _, _ int, _ string) error {
 	return nil
 }
 

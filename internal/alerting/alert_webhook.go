@@ -179,14 +179,15 @@ type AlertSource interface {
 
 // OpenAlertRecord is an alert that is currently open in alert_history.
 type OpenAlertRecord struct {
-	ID         int64
-	Kind       string
-	VehicleID  string
-	TripID     int64
-	GtfsTripID string
-	RouteID    string
-	RaisedAt   time.Time
-	HasOutbox  bool
+	ID           int64
+	Kind         string
+	VehicleID    string
+	VehicleLabel string
+	TripID       int64
+	GtfsTripID   string
+	RouteID      string
+	RaisedAt     time.Time
+	HasOutbox    bool
 }
 
 // WebhookOutboxEntry is a durable alert webhook delivery record.
@@ -210,6 +211,9 @@ type AlertWebhookStore interface {
 	ListOpenAlertHistory(ctx context.Context) ([]OpenAlertRecord, error)
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
+	ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error
+	HasPendingRaisedAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string) (bool, error)
+	CountPendingAlertWebhooks(ctx context.Context) (int, error)
 	MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time) error
 	FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, attempts int, maxAttempts int, lastErr string) error
 	PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error)
@@ -305,6 +309,9 @@ type alertWebhook struct {
 	// wake tells the sending goroutine a post has been queued.
 	wake chan struct{}
 
+	// claimedIDs holds IDs of outbox entries currently claimed and in flight.
+	claimedIDs map[int64]struct{}
+
 	checkDone chan struct{}
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -339,14 +346,15 @@ func newAlertWebhookWithStore(cfg AlertWebhookConfig, source AlertSource, settin
 			// sent.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		started:   time.Now(),
-		open:      make(map[alertKey]AlertEntry),
-		fromStart: make(map[alertKey]AlertEntry),
-		failed:    make(map[alertKey]struct{}),
-		wake:      make(chan struct{}, 1),
-		checkDone: make(chan struct{}),
-		ctx:       ctx,
-		cancel:    cancel,
+		started:    time.Now(),
+		open:       make(map[alertKey]AlertEntry),
+		fromStart:  make(map[alertKey]AlertEntry),
+		failed:     make(map[alertKey]struct{}),
+		wake:       make(chan struct{}, 1),
+		claimedIDs: make(map[int64]struct{}),
+		checkDone:  make(chan struct{}),
+		ctx:        ctx,
+		cancel:     cancel,
 	}
 	if store != nil {
 		h.initFromStore(ctx)
@@ -376,10 +384,11 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 			Kind:  r.Kind,
 			Since: r.RaisedAt,
 			Trip: model.TripSummary{
-				ID:         r.TripID,
-				VehicleID:  r.VehicleID,
-				GtfsTripID: r.GtfsTripID,
-				RouteID:    r.RouteID,
+				ID:           r.TripID,
+				VehicleID:    r.VehicleID,
+				VehicleLabel: r.VehicleLabel,
+				GtfsTripID:   r.GtfsTripID,
+				RouteID:      r.RouteID,
 			},
 		}
 		if r.Kind == AlertNotStarted {
@@ -443,6 +452,27 @@ func (h *alertWebhook) Stop() {
 		h.cancel()
 	})
 	h.wg.Wait()
+	h.releaseClaimed()
+}
+
+func (h *alertWebhook) releaseClaimed() {
+	h.mu.Lock()
+	if len(h.claimedIDs) == 0 || h.store == nil {
+		h.mu.Unlock()
+		return
+	}
+	ids := make([]int64, 0, len(h.claimedIDs))
+	for id := range h.claimedIDs {
+		ids = append(ids, id)
+	}
+	h.claimedIDs = make(map[int64]struct{})
+	h.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := h.store.ReleaseClaimedAlertWebhooks(ctx, ids, time.Now()); err != nil {
+		slog.Error("alert webhook: release claimed outbox on stop", "error", err)
+	}
 }
 
 func (h *alertWebhook) checkEvery() {
@@ -524,8 +554,9 @@ func alertEventID(key alertKey, since time.Time, event string) string {
 // event is the post for a, raised or cleared.
 func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
 	key := keyOf(a)
+	since := a.Since.UTC().Truncate(time.Microsecond)
 	p := alertWebhookPayload{
-		ID:           alertEventID(key, a.Since, event),
+		ID:           alertEventID(key, since, event),
 		Event:        event,
 		Kind:         a.Kind,
 		VehicleID:    a.Trip.VehicleID,
@@ -533,7 +564,7 @@ func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
 		RouteID:      a.Trip.RouteID,
 		GtfsTripID:   a.Trip.GtfsTripID,
 		TripID:       a.Trip.ID,
-		Since:        a.Since.UTC(),
+		Since:        since,
 	}
 	if a.NextTrip != nil {
 		p.RouteID, p.GtfsTripID = a.NextTrip.RouteID, a.NextTrip.GtfsTripID
@@ -638,14 +669,17 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 				NextAttemptAt: time.Now(),
 				CreatedAt:     time.Now(),
 			})
-			if err == nil && id > 0 {
+			if err == nil {
+				if id == 0 {
+					return
+				}
 				ev.outboxID = id
 				select {
 				case h.wake <- struct{}{}:
 				default:
 				}
 				return
-			} else if h.ctx.Err() == nil && err != nil {
+			} else if h.ctx.Err() == nil {
 				slog.Error("alert webhook: enqueue outbox", "error", err, "id", ev.payload.ID)
 			}
 		}
@@ -698,6 +732,25 @@ func (h *alertWebhook) sendQueued() {
 				return
 			}
 		}
+		if ev.payload.Event == alertCleared && h.store != nil {
+			checkCtx, checkCancel := context.WithTimeout(h.ctx, 2*time.Second)
+			hasPending, err := h.store.HasPendingRaisedAlertWebhook(checkCtx, ev.payload.Kind, ev.payload.TripID, ev.payload.GtfsTripID)
+			checkCancel()
+			if err != nil {
+				slog.Error("alert webhook: check pending raised", "error", err)
+			} else if hasPending {
+				h.mu.Lock()
+				h.queue = append(h.queue, ev)
+				h.mu.Unlock()
+				select {
+				case <-time.After(100 * time.Millisecond):
+				case <-h.ctx.Done():
+					return
+				}
+				continue
+			}
+		}
+
 		err := h.deliver(ev.payload)
 		// A post cut short by Stop did not fail.
 		if h.ctx.Err() != nil {
@@ -708,33 +761,35 @@ func (h *alertWebhook) sendQueued() {
 }
 
 func (h *alertWebhook) claimPending() bool {
-	if h.store == nil {
+	if h.store == nil || h.ctx.Err() != nil {
 		return false
 	}
 	claimCtx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 	defer cancel()
 	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, time.Now(), 10)
-	if err != nil || len(entries) == 0 {
+	if err != nil {
+		if h.ctx.Err() == nil {
+			slog.Error("alert webhook: claim pending outbox", "error", err)
+		}
+		return false
+	}
+	if len(entries) == 0 {
 		return false
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, entry := range entries {
+		h.claimedIDs[entry.ID] = struct{}{}
 		var p alertWebhookPayload
 		if err := json.Unmarshal(entry.Payload, &p); err != nil {
 			continue
 		}
-		if p.ID == "" {
-			p.ID = entry.EventID
-		}
-		key := keyFromOpenRow(p.Kind, p.TripID, p.GtfsTripID)
 		h.queue = append(h.queue, alertWebhookEvent{
-			key:      key,
-			payload:  p,
 			outboxID: entry.ID,
+			payload:  p,
 		})
 	}
-	return len(h.queue) > 0
+	return true
 }
 
 func (h *alertWebhook) next() (alertWebhookEvent, bool) {
@@ -770,13 +825,21 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
 	}
 
 	if h.store != nil && ev.outboxID != 0 {
+		h.mu.Lock()
+		delete(h.claimedIDs, ev.outboxID)
+		h.mu.Unlock()
+
 		storeCtx, storeCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer storeCancel()
 		if err == nil {
-			_ = h.store.MarkAlertWebhookDelivered(storeCtx, ev.outboxID, time.Now())
+			if storeErr := h.store.MarkAlertWebhookDelivered(storeCtx, ev.outboxID, time.Now()); storeErr != nil {
+				slog.Error("alert webhook: mark delivered", "id", ev.outboxID, "error", storeErr)
+			}
 		} else {
 			attempts := len(h.timing.Backoff) + 1
-			_ = h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), attempts, attempts, err.Error())
+			if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), attempts, attempts, err.Error()); storeErr != nil {
+				slog.Error("alert webhook: mark failed attempt", "id", ev.outboxID, "error", storeErr)
+			}
 		}
 	}
 }
@@ -934,8 +997,20 @@ type AlertWebhookStatus struct {
 
 func (h *alertWebhook) status() AlertWebhookStatus {
 	h.mu.Lock()
+	waiting := len(h.queue)
+	h.mu.Unlock()
+
+	if h.store != nil {
+		countCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		if count, err := h.store.CountPendingAlertWebhooks(countCtx); err == nil {
+			waiting += count
+		}
+		cancel()
+	}
+
+	h.mu.Lock()
 	defer h.mu.Unlock()
-	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: len(h.queue), Sending: h.sending, Last: h.last}
+	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: waiting, Sending: h.sending, Last: h.last}
 }
 
 // signAlertWebhook is the hex HMAC-SHA256, keyed with secret, of the

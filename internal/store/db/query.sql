@@ -1016,16 +1016,22 @@ ORDER BY retained_at, ride_id;
 
 -- name: ListOpenAlertHistory :many
 SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, ah.raised_at,
-       EXISTS (
-           SELECT 1 FROM alert_webhook_outbox awo
-           WHERE awo.event_type = 'raised'
-             AND (awo.alert_history_id = ah.id
-                  OR (awo.payload->>'kind' = ah.kind
-                      AND (awo.payload->>'trip_id')::bigint = ah.trip_id
-                      AND awo.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-                      AND (awo.payload->>'since')::timestamptz = ah.raised_at))
-       )::boolean AS has_outbox
+       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label,
+       (awo.id IS NOT NULL)::boolean AS has_outbox
 FROM alert_history ah
+LEFT JOIN vehicles v ON v.id = ah.vehicle_id
+LEFT JOIN LATERAL (
+    SELECT id, payload
+    FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND (alert_history_id = ah.id
+           OR (payload->>'kind' = ah.kind
+               AND (payload->>'trip_id')::bigint = ah.trip_id
+               AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)))
+    ORDER BY id DESC
+    LIMIT 1
+) awo ON true
 WHERE ah.cleared_at IS NULL
 ORDER BY ah.id;
 
@@ -1077,3 +1083,22 @@ WHERE id = sqlc.arg(id);
 DELETE FROM alert_webhook_outbox
 WHERE status IN ('delivered', 'failed') AND created_at < sqlc.arg(cutoff);
 
+-- name: ReleaseClaimedAlertWebhooks :exec
+UPDATE alert_webhook_outbox
+SET next_attempt_at = sqlc.arg(now)
+WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
+
+-- name: HasPendingRaisedAlertWebhook :one
+SELECT EXISTS (
+    SELECT 1 FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND status = 'pending'
+      AND payload->>'kind' = sqlc.arg(kind)::text
+      AND (payload->>'trip_id')::bigint = sqlc.arg(trip_id)::bigint
+      AND payload->>'gtfs_trip_id' = sqlc.arg(gtfs_trip_id)::text
+)::boolean;
+
+-- name: CountPendingAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE status = 'pending';

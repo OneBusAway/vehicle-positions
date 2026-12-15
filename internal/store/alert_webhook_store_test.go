@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -85,4 +86,111 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 	pruned, err := store.PruneDeliveredAlertWebhooks(ctx, deliveredAt.Add(time.Hour))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), pruned)
+}
+
+func TestStore_AlertWebhookOutbox_RestartReconciliation_MatchesNanosecondsAndVehicleLabel(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	// RaisedAt with nanoseconds (.123456789)
+	raisedAt := historyTime.Add(123456789 * time.Nanosecond)
+	alertID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, raisedAt, trip, raisedAt.Add(4*time.Minute)))
+	require.NoError(t, err)
+
+	// Production does NOT set AlertHistoryID (it is nil)
+	// Payload since is truncated to microsecond as Go does:
+	payload := fmt.Sprintf(`{"event":"raised","id":"evt-nano","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s","since":"%s","vehicle_label":"Bus 1"}`,
+		trip.ID, trip.GtfsTripID, raisedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano))
+
+	entry := alerting.WebhookOutboxEntry{
+		EventID:       "evt-nano",
+		EventType:     "raised",
+		Payload:       []byte(payload),
+		NextAttemptAt: historyTime,
+		CreatedAt:     historyTime,
+	}
+
+	outboxID, err := store.EnqueueAlertWebhook(ctx, entry)
+	require.NoError(t, err)
+	assert.Positive(t, outboxID)
+
+	openAlerts, err := store.ListOpenAlertHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, openAlerts, 1)
+	assert.Equal(t, alertID, openAlerts[0].ID)
+	assert.True(t, openAlerts[0].HasOutbox, "must match outbox record even without alert_history_id and with nanoseconds in raised_at")
+	assert.Equal(t, "Bus 1", openAlerts[0].VehicleLabel, "must restore vehicle label from vehicle table or outbox")
+}
+
+func TestStore_AlertWebhookOutbox_ReleaseClaimedOnStopAndNoClearedBeforeRaised(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	raisedEntry := alerting.WebhookOutboxEntry{
+		EventID:       "evt-raised",
+		EventType:     "raised",
+		Payload:       []byte(fmt.Sprintf(`{"event":"raised","id":"evt-raised","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s"}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt: historyTime,
+		CreatedAt:     historyTime,
+	}
+	clearedEntry := alerting.WebhookOutboxEntry{
+		EventID:       "evt-cleared",
+		EventType:     "cleared",
+		Payload:       []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-cleared","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s"}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt: historyTime.Add(time.Minute),
+		CreatedAt:     historyTime.Add(time.Minute),
+	}
+
+	raisedID, err := store.EnqueueAlertWebhook(ctx, raisedEntry)
+	require.NoError(t, err)
+	clearedID, err := store.EnqueueAlertWebhook(ctx, clearedEntry)
+	require.NoError(t, err)
+
+	// Claim raised entry (sets next_attempt_at into future)
+	claimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 1)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+	assert.Equal(t, raisedID, claimed[0].ID)
+
+	// Check if raised is pending:
+	hasPending, err := store.HasPendingRaisedAlertWebhook(ctx, "quiet", trip.ID, trip.GtfsTripID)
+	require.NoError(t, err)
+	assert.True(t, hasPending, "raised event is pending delivery")
+
+	// On stop: release claimed rows
+	err = store.ReleaseClaimedAlertWebhooks(ctx, []int64{raisedID}, historyTime)
+	require.NoError(t, err)
+
+	// It can be claimed again immediately on restart:
+	reclaimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 1)
+	require.NoError(t, err)
+	require.Len(t, reclaimed, 1)
+	assert.Equal(t, raisedID, reclaimed[0].ID)
+
+	// Mark raised delivered:
+	err = store.MarkAlertWebhookDelivered(ctx, raisedID, historyTime)
+	require.NoError(t, err)
+
+	// Now raised is delivered, so hasPending is false and cleared can be sent:
+	hasPending, err = store.HasPendingRaisedAlertWebhook(ctx, "quiet", trip.ID, trip.GtfsTripID)
+	require.NoError(t, err)
+	assert.False(t, hasPending, "raised event is delivered, cleared is unblocked")
+
+	// Count pending outbox rows (cleared is still pending):
+	count, err := store.CountPendingAlertWebhooks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+
+	err = store.MarkAlertWebhookDelivered(ctx, clearedID, historyTime.Add(2*time.Minute))
+	require.NoError(t, err)
 }

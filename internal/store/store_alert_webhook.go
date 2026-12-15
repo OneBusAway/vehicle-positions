@@ -23,14 +23,15 @@ func (s *Store) ListOpenAlertHistory(ctx context.Context) ([]alerting.OpenAlertR
 	out := make([]alerting.OpenAlertRecord, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, alerting.OpenAlertRecord{
-			ID:         r.ID,
-			Kind:       r.Kind,
-			VehicleID:  r.VehicleID,
-			TripID:     r.TripID,
-			GtfsTripID: r.GtfsTripID,
-			RouteID:    r.RouteID,
-			RaisedAt:   r.RaisedAt.Time,
-			HasOutbox:  r.HasOutbox,
+			ID:           r.ID,
+			Kind:         r.Kind,
+			VehicleID:    r.VehicleID,
+			VehicleLabel: r.VehicleLabel,
+			TripID:       r.TripID,
+			GtfsTripID:   r.GtfsTripID,
+			RouteID:      r.RouteID,
+			RaisedAt:     r.RaisedAt.Time,
+			HasOutbox:    r.HasOutbox,
 		})
 	}
 	return out, nil
@@ -137,4 +138,41 @@ func (s *Store) PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Tim
 		return 0, fmt.Errorf("prune delivered alert webhooks: %w", err)
 	}
 	return n, nil
+}
+
+// ReleaseClaimedAlertWebhooks resets next_attempt_at to now for pending claimed rows on shutdown.
+func (s *Store) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	err := s.queries.ReleaseClaimedAlertWebhooks(ctx, db.ReleaseClaimedAlertWebhooksParams{
+		Now: pgtype.Timestamptz{Time: now, Valid: true},
+		Ids: ids,
+	})
+	if err != nil {
+		return fmt.Errorf("release claimed alert webhooks: %w", err)
+	}
+	return nil
+}
+
+// HasPendingRaisedAlertWebhook returns true if a raised event for the alert is pending delivery.
+func (s *Store) HasPendingRaisedAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string) (bool, error) {
+	exists, err := s.queries.HasPendingRaisedAlertWebhook(ctx, db.HasPendingRaisedAlertWebhookParams{
+		Kind:       kind,
+		TripID:     tripID,
+		GtfsTripID: gtfsTripID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("check pending raised alert webhook: %w", err)
+	}
+	return exists, nil
+}
+
+// CountPendingAlertWebhooks returns the number of pending outbox items.
+func (s *Store) CountPendingAlertWebhooks(ctx context.Context) (int, error) {
+	n, err := s.queries.CountPendingAlertWebhooks(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count pending alert webhooks: %w", err)
+	}
+	return int(n), nil
 }

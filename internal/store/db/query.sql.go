@@ -386,6 +386,19 @@ func (q *Queries) CountActiveVehicles(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countPendingAlertWebhooks = `-- name: CountPendingAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE status = 'pending'
+`
+
+func (q *Queries) CountPendingAlertWebhooks(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countPendingAlertWebhooks)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countRidePointsForRide = `-- name: CountRidePointsForRide :one
 SELECT COUNT(*) FROM ride_points WHERE ride_id = $1
 `
@@ -1762,6 +1775,30 @@ func (q *Queries) GetVehicleForUpdate(ctx context.Context, id string) (GetVehicl
 	return i, err
 }
 
+const hasPendingRaisedAlertWebhook = `-- name: HasPendingRaisedAlertWebhook :one
+SELECT EXISTS (
+    SELECT 1 FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND status = 'pending'
+      AND payload->>'kind' = $1::text
+      AND (payload->>'trip_id')::bigint = $2::bigint
+      AND payload->>'gtfs_trip_id' = $3::text
+)::boolean
+`
+
+type HasPendingRaisedAlertWebhookParams struct {
+	Kind       string
+	TripID     int64
+	GtfsTripID string
+}
+
+func (q *Queries) HasPendingRaisedAlertWebhook(ctx context.Context, arg HasPendingRaisedAlertWebhookParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPendingRaisedAlertWebhook, arg.Kind, arg.TripID, arg.GtfsTripID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
 INSERT INTO audit_log (actor_id, actor_email, actor_ip, object_type, object_id, action, before, after)
 VALUES ($1,
@@ -2374,29 +2411,36 @@ func (q *Queries) ListFeedHealthHours(ctx context.Context, arg ListFeedHealthHou
 
 const listOpenAlertHistory = `-- name: ListOpenAlertHistory :many
 SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, ah.raised_at,
-       EXISTS (
-           SELECT 1 FROM alert_webhook_outbox awo
-           WHERE awo.event_type = 'raised'
-             AND (awo.alert_history_id = ah.id
-                  OR (awo.payload->>'kind' = ah.kind
-                      AND (awo.payload->>'trip_id')::bigint = ah.trip_id
-                      AND awo.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-                      AND (awo.payload->>'since')::timestamptz = ah.raised_at))
-       )::boolean AS has_outbox
+       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label,
+       (awo.id IS NOT NULL)::boolean AS has_outbox
 FROM alert_history ah
+LEFT JOIN vehicles v ON v.id = ah.vehicle_id
+LEFT JOIN LATERAL (
+    SELECT id, payload
+    FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND (alert_history_id = ah.id
+           OR (payload->>'kind' = ah.kind
+               AND (payload->>'trip_id')::bigint = ah.trip_id
+               AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)))
+    ORDER BY id DESC
+    LIMIT 1
+) awo ON true
 WHERE ah.cleared_at IS NULL
 ORDER BY ah.id
 `
 
 type ListOpenAlertHistoryRow struct {
-	ID         int64
-	Kind       string
-	VehicleID  string
-	TripID     int64
-	GtfsTripID string
-	RouteID    string
-	RaisedAt   pgtype.Timestamptz
-	HasOutbox  bool
+	ID           int64
+	Kind         string
+	VehicleID    string
+	TripID       int64
+	GtfsTripID   string
+	RouteID      string
+	RaisedAt     pgtype.Timestamptz
+	VehicleLabel string
+	HasOutbox    bool
 }
 
 func (q *Queries) ListOpenAlertHistory(ctx context.Context) ([]ListOpenAlertHistoryRow, error) {
@@ -2416,6 +2460,7 @@ func (q *Queries) ListOpenAlertHistory(ctx context.Context) ([]ListOpenAlertHist
 			&i.GtfsTripID,
 			&i.RouteID,
 			&i.RaisedAt,
+			&i.VehicleLabel,
 			&i.HasOutbox,
 		); err != nil {
 			return nil, err
@@ -3438,6 +3483,22 @@ func (q *Queries) RecordImportConfirmation(ctx context.Context, arg RecordImport
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const releaseClaimedAlertWebhooks = `-- name: ReleaseClaimedAlertWebhooks :exec
+UPDATE alert_webhook_outbox
+SET next_attempt_at = $1
+WHERE id = ANY($2::BIGINT[]) AND status = 'pending'
+`
+
+type ReleaseClaimedAlertWebhooksParams struct {
+	Now pgtype.Timestamptz
+	Ids []int64
+}
+
+func (q *Queries) ReleaseClaimedAlertWebhooks(ctx context.Context, arg ReleaseClaimedAlertWebhooksParams) error {
+	_, err := q.db.Exec(ctx, releaseClaimedAlertWebhooks, arg.Now, arg.Ids)
+	return err
 }
 
 const revokeToken = `-- name: RevokeToken :execrows
