@@ -83,7 +83,11 @@ Rules that apply to the whole table:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8080` | TCP port the HTTP server listens on. It binds every interface; there is no loopback-only mode, so keep the port off the internet with a firewall or a Docker port binding (sections 4, 5 and 7). |
-| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable` | PostgreSQL connection string. The default is a development convenience — always set it explicitly in production. |
+| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/vehicle_positions?sslmode=disable` | PostgreSQL connection string. The default is a development convenience — always set it explicitly in production. See [section 6.7](#67-connection-pool-sizing) for pool sizing guidance. |
+| `DB_POOL_MAX_CONNS` | `max(4, CPU count)` | Maximum PostgreSQL connection pool size. By default pgxpool uses the greater of 4 or CPU cores. |
+| `DB_POOL_MIN_CONNS` | `0` | Minimum PostgreSQL connection pool size. |
+| `DB_POOL_ACQUIRE_TIMEOUT` | `0s` | Maximum wait to acquire a connection from the pool before failing fast; `0s` waits on the request context. |
+| `DB_STATEMENT_TIMEOUT` | `0s` | PostgreSQL `statement_timeout` applied to every pooled connection; `0s` leaves the server default. |
 | `JWT_SECRET` | — (required) | HMAC-SHA256 key that signs every driver, admin and rider token. The server logs an error and exits 1 if it is unset or shorter than 32 bytes. Generate with `openssl rand -hex 32`. |
 | `STALENESS_THRESHOLD` | `5m` | How long a vehicle stays in the feed after its last report, and the window used to reseed the tracker at startup. Must be positive — a value of `0s` crashes the server at startup. |
 | `READ_TIMEOUT` | `15s` | HTTP server read timeout. |
@@ -698,6 +702,16 @@ sudo -u postgres psql -d vehicle_positions \
 
 On Docker Compose, replace `sudo -u postgres psql -d vehicle_positions` with
 `docker compose exec db psql -U vehicle_positions -d vehicle_positions`.
+
+### 6.7 Connection pool sizing
+
+The server uses a `pgxpool` connection pool shared across location report ingest, API requests, and Analytics day reads. By default, `pgxpool` sizes the pool to `max(4, CPU count)`, which yields 4 connections on the recommended 1 vCPU host. The Analytics page bounds concurrent day reads to two connections so at least two connections remain available for location ingest and real-time operations.
+
+For larger fleets, higher concurrency, or multi-CPU hosts:
+- **Pool sizing (`DB_POOL_MAX_CONNS`, `DB_POOL_MIN_CONNS`)**: Bigger fleets with high ingest rates can raise `DB_POOL_MAX_CONNS` to provide headroom for simultaneous driver reports, web requests, and background jobs.
+- **Connection acquire timeout (`DB_POOL_ACQUIRE_TIMEOUT`)**: Under connection pool exhaustion, incoming requests wait for an available connection. Setting `DB_POOL_ACQUIRE_TIMEOUT` (e.g. `1s` or `2s`) causes blocked acquires to fail fast, preventing request queuing and backpressure buildup.
+- **Statement timeout (`DB_STATEMENT_TIMEOUT`)**: Bounds individual query runtimes across pooled connections (e.g. `15s`), ensuring a slow or lock-waiting query does not hold a connection indefinitely. Migrations open a separate connection and are unaffected.
+- **Monitoring**: Pool pressure and acquisition activity can be monitored in Prometheus via the `vehicle_positions_db_pool_*` series (see [section 9](#9-monitoring)).
 
 ## 7. Reverse proxy and TLS
 

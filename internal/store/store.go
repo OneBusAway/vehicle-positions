@@ -49,8 +49,8 @@ func (s *Store) now() time.Time {
 }
 
 // NewStore connects to PostgreSQL.
-func NewStore(ctx context.Context, databaseURL string) (*Store, error) {
-	config, err := parseDatabaseURL(databaseURL)
+func NewStore(ctx context.Context, databaseURL string, opts ...PoolOptions) (*Store, error) {
+	config, err := parseDatabaseURL(databaseURL, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
@@ -85,7 +85,7 @@ var errDatabaseURL = errors.New("DATABASE_URL is not a valid URL; special charac
 // never show a password, as the server logs them. The key=value form is refused
 // because Migrate takes only a URL, and names whatever is before its first
 // colon, such as the start of a password, as a driver it does not know.
-func parseDatabaseURL(databaseURL string) (*pgxpool.Config, error) {
+func parseDatabaseURL(databaseURL string, opts ...PoolOptions) (*pgxpool.Config, error) {
 	if !strings.HasPrefix(databaseURL, "postgres://") && !strings.HasPrefix(databaseURL, "postgresql://") {
 		return nil, errors.New("DATABASE_URL must start with postgres:// or postgresql://")
 	}
@@ -110,7 +110,13 @@ func parseDatabaseURL(databaseURL string) (*pgxpool.Config, error) {
 		u.RawQuery, u.Fragment = "", ""
 		parseErr.ConnString = u.String()
 	}
-	return config, err
+	if err != nil {
+		return nil, err
+	}
+	if len(opts) > 0 {
+		applyPoolOptions(config, opts[0])
+	}
+	return config, nil
 }
 
 // Migrate runs the database schema migrations.
