@@ -91,6 +91,21 @@ struct KeychainCredentialStoreTests {
 
         #expect(encoded != separated)
     }
+
+    @Test func isolatesExtraSlashesThatTransportPreserves() {
+        let root = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org")!)
+        let rootTrailing = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/")!)
+        let rootDouble = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org//")!)
+        #expect(root == rootTrailing)
+        #expect(root != rootDouble)
+
+        let path = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency-a")!)
+        let pathTrailing = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency-a/")!)
+        let pathDoubleTrailing = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org/agency-a//")!)
+        let pathDoubleLeading = KeychainCredentialStore.account(for: URL(string: "https://vp.example.org//agency-a")!)
+        #expect(path == pathTrailing)
+        #expect(Set([path, pathDoubleTrailing, pathDoubleLeading]).count == 3)
+    }
 }
 
 /// Asks the keychain one harmless question to find out whether this process may
