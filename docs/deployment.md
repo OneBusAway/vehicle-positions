@@ -441,7 +441,9 @@ Restart=on-failure
 RestartSec=5s
 KillSignal=SIGTERM
 # The server drains in-flight requests for up to 10s on SIGTERM.
-TimeoutStopSec=30s
+# Analytics reporter background work drains for up to 35s afterward.
+# Allow additional time for process cleanup.
+TimeoutStopSec=60s
 
 NoNewPrivileges=yes
 ProtectSystem=strict
