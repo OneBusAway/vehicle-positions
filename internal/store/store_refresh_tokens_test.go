@@ -37,10 +37,10 @@ func TestStore_CreateAndGetRefreshToken(t *testing.T) {
 func TestStore_GetRefreshToken_Unknown(t *testing.T) {
 	store := storetest.New(t)
 
-	token, err := NewRefreshTokenValue()
+	token, err := NewOpaqueToken()
 	require.NoError(t, err)
 
-	stored, err := store.GetRefreshToken(context.Background(), HashRefreshToken(token))
+	stored, err := store.GetRefreshToken(context.Background(), HashOpaqueToken(token))
 	assert.ErrorIs(t, err, ErrRefreshTokenNotFound,
 		"an unknown token must be distinguishable from a database failure")
 	assert.Nil(t, stored)
@@ -55,9 +55,9 @@ func TestStore_RotateRefreshToken(t *testing.T) {
 	old, err := store.GetRefreshToken(ctx, oldHash)
 	require.NoError(t, err)
 
-	newToken, err := NewRefreshTokenValue()
+	newToken, err := NewOpaqueToken()
 	require.NoError(t, err)
-	newHash := HashRefreshToken(newToken)
+	newHash := HashOpaqueToken(newToken)
 	newExpiry := time.Now().Add(time.Hour)
 
 	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, newHash, userID, newExpiry)
@@ -87,19 +87,19 @@ func TestStore_RotateRefreshToken_AlreadyUsed(t *testing.T) {
 	old, err := store.GetRefreshToken(ctx, oldHash)
 	require.NoError(t, err)
 
-	first, err := NewRefreshTokenValue()
+	first, err := NewOpaqueToken()
 	require.NoError(t, err)
-	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, HashRefreshToken(first), userID, time.Now().Add(time.Hour))
+	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, HashOpaqueToken(first), userID, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	require.True(t, rotated)
 
-	second, err := NewRefreshTokenValue()
+	second, err := NewOpaqueToken()
 	require.NoError(t, err)
-	_, rotated, err = store.RotateRefreshToken(ctx, old.ID, HashRefreshToken(second), userID, time.Now().Add(time.Hour))
+	_, rotated, err = store.RotateRefreshToken(ctx, old.ID, HashOpaqueToken(second), userID, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	assert.False(t, rotated, "a consumed token must not rotate twice")
 
-	assert.Equal(t, 0, storetest.CountRefreshRows(t, store, HashRefreshToken(second)),
+	assert.Equal(t, 0, storetest.CountRefreshRows(t, store, HashOpaqueToken(second)),
 		"the losing rotation must not leave a token behind")
 }
 
@@ -142,13 +142,13 @@ func TestStore_RotateRefreshToken_DeletedUser(t *testing.T) {
 	_, err = store.Pool().Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
 	require.NoError(t, err)
 
-	newToken, err := NewRefreshTokenValue()
+	newToken, err := NewOpaqueToken()
 	require.NoError(t, err)
-	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, HashRefreshToken(newToken), userID, time.Now().Add(time.Hour))
+	_, rotated, err := store.RotateRefreshToken(ctx, old.ID, HashOpaqueToken(newToken), userID, time.Now().Add(time.Hour))
 
 	require.NoError(t, err)
 	assert.False(t, rotated)
-	assert.Equal(t, 0, storetest.CountRefreshRows(t, store, HashRefreshToken(newToken)))
+	assert.Equal(t, 0, storetest.CountRefreshRows(t, store, HashOpaqueToken(newToken)))
 }
 
 func TestStore_CreateRefreshToken_DuplicateHashRejected(t *testing.T) {
@@ -175,9 +175,9 @@ func TestStore_CreateRefreshToken_UnknownUser(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()
 
-	token, err := NewRefreshTokenValue()
+	token, err := NewOpaqueToken()
 	require.NoError(t, err)
-	hash := HashRefreshToken(token)
+	hash := HashOpaqueToken(token)
 
 	// -1 can never be a users.id (the column is a positive-only sequence).
 	_, err = store.CreateRefreshToken(ctx, hash, &model.User{ID: -1}, time.Now().Add(time.Hour))
@@ -267,13 +267,13 @@ func TestStore_RotateRefreshToken_ConcurrentRotationsIssueOneToken(t *testing.T)
 	results := make(chan bool, attempts)
 	errs := make(chan error, attempts)
 	for range attempts {
-		token, err := NewRefreshTokenValue()
+		token, err := NewOpaqueToken()
 		require.NoError(t, err)
 		go func(hash string) {
 			_, rotated, err := store.RotateRefreshToken(ctx, old.ID, hash, userID, time.Now().Add(time.Hour))
 			errs <- err
 			results <- rotated
-		}(HashRefreshToken(token))
+		}(HashOpaqueToken(token))
 	}
 
 	winners := 0
@@ -312,9 +312,9 @@ func revokeDuringRotation(t *testing.T, store *Store, userID int64, revoke func(
 	_, oldHash := storetest.NewStoredRefreshToken(t, store, userID, time.Now().Add(time.Hour))
 	old, err := store.GetRefreshToken(ctx, oldHash)
 	require.NoError(t, err)
-	newToken, err := NewRefreshTokenValue()
+	newToken, err := NewOpaqueToken()
 	require.NoError(t, err)
-	newHash := HashRefreshToken(newToken)
+	newHash := HashOpaqueToken(newToken)
 
 	blocker, err := store.Pool().Begin(ctx)
 	require.NoError(t, err)

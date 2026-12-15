@@ -400,9 +400,9 @@ const deactivatedFeedKey = "deactivated-feed-key"
 
 func (s *apiKeyStubStore) GetAPIKeyByHash(_ context.Context, keyHash string) (*model.APIKey, error) {
 	switch keyHash {
-	case store.HashAPIKey(s.rawKey):
+	case store.HashOpaqueToken(s.rawKey):
 		return &model.APIKey{ID: 1, Name: "feed consumer", KeyHash: keyHash, Active: true}, nil
-	case store.HashAPIKey(deactivatedFeedKey):
+	case store.HashOpaqueToken(deactivatedFeedKey):
 		return &model.APIKey{ID: 2, Name: "old consumer", KeyHash: keyHash, Active: false}, nil
 	}
 	return nil, store.ErrAPIKeyNotFound

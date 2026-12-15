@@ -13,7 +13,7 @@ import (
 // UniqueJTI is a token id no other test has.
 func UniqueJTI(t *testing.T) string {
 	t.Helper()
-	value, err := store.NewRefreshTokenValue()
+	value, err := store.NewOpaqueToken()
 	require.NoError(t, err)
 	return value
 }
@@ -54,9 +54,9 @@ func CountRefreshRows(t *testing.T, store *store.Store, tokenHash string) int {
 // alongside its hash.
 func NewStoredRefreshToken(t *testing.T, st *store.Store, userID int64, expiresAt time.Time) (string, string) {
 	t.Helper()
-	token, err := store.NewRefreshTokenValue()
+	token, err := store.NewOpaqueToken()
 	require.NoError(t, err)
-	hash := store.HashRefreshToken(token)
+	hash := store.HashOpaqueToken(token)
 	_, err = st.CreateRefreshToken(context.Background(), hash, CheckedUser(t, st, userID), expiresAt)
 	require.NoError(t, err)
 	return token, hash

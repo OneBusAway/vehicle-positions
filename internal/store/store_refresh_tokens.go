@@ -17,18 +17,8 @@ import (
 
 // A refresh token is the same kind of value as a feed API key: 32 random
 // bytes from crypto/rand, presented as a bearer secret and looked up by
-// digest. Both therefore share one implementation (store_api_keys.go) rather
-// than two that must never diverge — see HashAPIKey there for why SHA-256
-// and not bcrypt. These wrappers exist only so the refresh-token call sites
-// read in their own vocabulary.
-//
-// TODO: give the shared pair neutral names (hashOpaqueToken / newOpaqueToken)
-// and drop these wrappers. That rename touches the merged API-key code, so it
-// belongs in its own PR rather than this one.
-func HashRefreshToken(token string) string { return HashAPIKey(token) }
-
-// NewRefreshTokenValue returns a new refresh token, made as an API key is.
-func NewRefreshTokenValue() (string, error) { return GenerateAPIKey() }
+// digest. Both therefore use HashOpaqueToken and NewOpaqueToken in
+// store_api_keys.go rather than two implementations that must never diverge.
 
 // ErrRefreshTokenNotFound is returned when no row matches the presented
 // token's hash. It is distinct from a database failure so the refresh handler

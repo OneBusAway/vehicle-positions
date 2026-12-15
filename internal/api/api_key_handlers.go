@@ -46,12 +46,12 @@ type createAPIKeyResponse struct {
 // and logged the same way whichever one an admin uses. The raw key is returned
 // for the caller to show once: it is not stored, and it is not logged here.
 func IssueAPIKey(ctx context.Context, st store.APIKeyManager, name string) (*model.APIKey, string, error) {
-	rawKey, err := store.GenerateAPIKey()
+	rawKey, err := store.NewOpaqueToken()
 	if err != nil {
 		return nil, "", err
 	}
 
-	key, err := st.CreateAPIKey(ctx, name, store.HashAPIKey(rawKey))
+	key, err := st.CreateAPIKey(ctx, name, store.HashOpaqueToken(rawKey))
 	if err != nil {
 		return nil, "", err
 	}

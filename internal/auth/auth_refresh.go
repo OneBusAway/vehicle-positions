@@ -27,11 +27,11 @@ const invalidRefreshTokenMessage = "invalid or expired refresh token"
 // hash, returning the plaintext — the only moment the server holds a value it
 // could not reconstruct — and when the sign-in counts as done.
 func issueRefreshToken(ctx context.Context, creator store.RefreshTokenCreator, user *model.User, ttl time.Duration) (token string, signedInAt time.Time, err error) {
-	token, err = store.NewRefreshTokenValue()
+	token, err = store.NewOpaqueToken()
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	signedInAt, err = creator.CreateRefreshToken(ctx, store.HashRefreshToken(token), user, time.Now().Add(ttl))
+	signedInAt, err = creator.CreateRefreshToken(ctx, store.HashOpaqueToken(token), user, time.Now().Add(ttl))
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -104,7 +104,7 @@ func HandleRefreshToken(st RefreshStore, secret []byte, ttls TokenTTLs, limiter 
 			return
 		}
 
-		stored, err := st.GetRefreshToken(r.Context(), store.HashRefreshToken(req.RefreshToken))
+		stored, err := st.GetRefreshToken(r.Context(), store.HashOpaqueToken(req.RefreshToken))
 		if err != nil {
 			if errors.Is(err, store.ErrRefreshTokenNotFound) {
 				slog.Warn("refresh: unknown token presented", "ip", ip)
@@ -166,14 +166,14 @@ func HandleRefreshToken(st RefreshStore, secret []byte, ttls TokenTTLs, limiter 
 			return
 		}
 
-		newRefresh, err := store.NewRefreshTokenValue()
+		newRefresh, err := store.NewOpaqueToken()
 		if err != nil {
 			slog.Error("refresh: token generation failed", "sub", stored.UserID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
 
-		rotatedAt, rotated, err := st.RotateRefreshToken(r.Context(), stored.ID, store.HashRefreshToken(newRefresh),
+		rotatedAt, rotated, err := st.RotateRefreshToken(r.Context(), stored.ID, store.HashOpaqueToken(newRefresh),
 			stored.UserID, time.Now().Add(ttls.Refresh))
 		if err != nil {
 			slog.Error("refresh: rotation failed", "sub", stored.UserID, "error", err)

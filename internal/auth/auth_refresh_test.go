@@ -23,9 +23,9 @@ import (
 // client would hold.
 func storeRefreshToken(t *testing.T, f *authtest.FakeRefreshTokens, userID int64, expiresAt time.Time) string {
 	t.Helper()
-	token, err := store.NewRefreshTokenValue()
+	token, err := store.NewOpaqueToken()
 	require.NoError(t, err)
-	_, err = f.CreateRefreshToken(context.Background(), store.HashRefreshToken(token), &model.User{ID: userID}, expiresAt)
+	_, err = f.CreateRefreshToken(context.Background(), store.HashOpaqueToken(token), &model.User{ID: userID}, expiresAt)
 	require.NoError(t, err)
 	return token
 }
@@ -96,12 +96,12 @@ func TestHandleRefresh_RotatesToken(t *testing.T) {
 	require.NotEmpty(t, resp.RefreshToken)
 	assert.NotEqual(t, token, resp.RefreshToken, "rotation must hand back a different token")
 
-	old, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(token))
+	old, err := f.GetRefreshToken(context.Background(), store.HashOpaqueToken(token))
 	require.NoError(t, err)
 	require.NotNil(t, old.UsedAt, "the presented token must be marked used")
 	assert.WithinDuration(t, time.Now(), *old.UsedAt, time.Minute)
 
-	fresh, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(resp.RefreshToken))
+	fresh, err := f.GetRefreshToken(context.Background(), store.HashOpaqueToken(resp.RefreshToken))
 	require.NoError(t, err)
 	assert.Nil(t, fresh.UsedAt, "the replacement must be unused")
 	assert.Equal(t, int64(42), fresh.UserID)
@@ -189,7 +189,7 @@ func TestHandleRefresh_SuccessDoesNotRevoke(t *testing.T) {
 // so there is nobody to revoke.
 func TestHandleRefresh_UnknownTokenDoesNotRevoke(t *testing.T) {
 	f, token := refreshStoreWithUser(t)
-	unknown, err := store.NewRefreshTokenValue()
+	unknown, err := store.NewOpaqueToken()
 	require.NoError(t, err)
 	handler := auth.HandleRefreshToken(f, authtest.TestSecret, authtest.TestTTLs, nil, false)
 
@@ -215,7 +215,7 @@ func TestHandleRefresh_RejectsExpiredToken(t *testing.T) {
 func TestHandleRefresh_RejectsUnknownToken(t *testing.T) {
 	f, _ := refreshStoreWithUser(t)
 
-	unknown, err := store.NewRefreshTokenValue()
+	unknown, err := store.NewOpaqueToken()
 	require.NoError(t, err)
 
 	w := authtest.PostRefresh(auth.HandleRefreshToken(f, authtest.TestSecret, authtest.TestTTLs, nil, false), unknown)
@@ -241,7 +241,7 @@ func TestHandleRefresh_RejectionsAreIndistinguishable(t *testing.T) {
 	expired := storeRefreshToken(t, expiredStore, 42, time.Now().Add(-time.Second))
 
 	unknownStore, _ := refreshStoreWithUser(t)
-	unknown, err := store.NewRefreshTokenValue()
+	unknown, err := store.NewOpaqueToken()
 	require.NoError(t, err)
 
 	deactivatedStore := authtest.NewFakeRefreshTokens()
@@ -279,7 +279,7 @@ func TestHandleRefresh_RejectsDeactivatedUser(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.Equal(t, auth.InvalidRefreshTokenMessage, errorBody(t, w))
 
-	stored, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(token))
+	stored, err := f.GetRefreshToken(context.Background(), store.HashOpaqueToken(token))
 	require.NoError(t, err)
 	assert.Nil(t, stored.UsedAt, "a rejected refresh must not consume the token")
 }
@@ -297,7 +297,7 @@ func TestHandleRefresh_UserLookupError(t *testing.T) {
 	assert.Equal(t, "internal server error", errorBody(t, w))
 
 	f.UserErr = nil
-	stored, err := f.GetRefreshToken(context.Background(), store.HashRefreshToken(token))
+	stored, err := f.GetRefreshToken(context.Background(), store.HashOpaqueToken(token))
 	require.NoError(t, err)
 	assert.Nil(t, stored.UsedAt, "a transient failure must leave the token usable")
 }

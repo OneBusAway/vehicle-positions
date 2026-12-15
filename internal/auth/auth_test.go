@@ -112,7 +112,7 @@ func TestHandleLogin_ReturnsRefreshToken(t *testing.T) {
 	require.NotEmpty(t, resp.RefreshToken)
 	assert.Equal(t, 1, refreshTokens.CreateCalls, "login must store exactly one refresh token")
 
-	stored, err := refreshTokens.GetRefreshToken(context.Background(), store.HashRefreshToken(resp.RefreshToken))
+	stored, err := refreshTokens.GetRefreshToken(context.Background(), store.HashOpaqueToken(resp.RefreshToken))
 	require.NoError(t, err, "the stored row must be findable by the hash of the returned token")
 	assert.Equal(t, int64(1), stored.UserID)
 	assert.Nil(t, stored.UsedAt)
@@ -837,10 +837,10 @@ func TestHandleLogout_DeletesRefreshTokens(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, []int64{5}, refreshTokens.DeletedUsers, "only the caller's tokens may be deleted")
 
-	_, err = refreshTokens.GetRefreshToken(context.Background(), store.HashRefreshToken(revoked))
+	_, err = refreshTokens.GetRefreshToken(context.Background(), store.HashOpaqueToken(revoked))
 	assert.ErrorIs(t, err, store.ErrRefreshTokenNotFound, "the caller's refresh token must be gone")
 
-	_, err = refreshTokens.GetRefreshToken(context.Background(), store.HashRefreshToken(kept))
+	_, err = refreshTokens.GetRefreshToken(context.Background(), store.HashOpaqueToken(kept))
 	assert.NoError(t, err, "another user's refresh token must survive")
 }
 

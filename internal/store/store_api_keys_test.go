@@ -17,7 +17,7 @@ func TestStore_CreateAndGetAPIKeyByHash(t *testing.T) {
 	ctx := context.Background()
 	storetest.ClearAPIKeys(t, store)
 
-	hash := HashAPIKey("round-trip-key")
+	hash := HashOpaqueToken("round-trip-key")
 	created, err := store.CreateAPIKey(ctx, "transit-app", hash)
 	require.NoError(t, err)
 	require.NotNil(t, created)
@@ -45,7 +45,7 @@ func TestStore_GetAPIKeyByHash_NotFound(t *testing.T) {
 	store := storetest.New(t)
 	storetest.ClearAPIKeys(t, store)
 
-	key, err := store.GetAPIKeyByHash(context.Background(), HashAPIKey("no-such-key"))
+	key, err := store.GetAPIKeyByHash(context.Background(), HashOpaqueToken("no-such-key"))
 
 	assert.Nil(t, key)
 	assert.True(t, errors.Is(err, ErrAPIKeyNotFound), "an unknown hash must be distinguishable from a DB failure, got %v", err)
@@ -56,7 +56,7 @@ func TestStore_UpdateAPIKeyLastUsed(t *testing.T) {
 	ctx := context.Background()
 	storetest.ClearAPIKeys(t, store)
 
-	hash := HashAPIKey("last-used-key")
+	hash := HashOpaqueToken("last-used-key")
 	created, err := store.CreateAPIKey(ctx, "feed consumer", hash)
 	require.NoError(t, err)
 	require.Nil(t, created.LastUsedAt)
@@ -74,7 +74,7 @@ func TestStore_DeactivateAPIKey(t *testing.T) {
 	ctx := context.Background()
 	storetest.ClearAPIKeys(t, store)
 
-	hash := HashAPIKey("revoke-me")
+	hash := HashOpaqueToken("revoke-me")
 	created, err := store.CreateAPIKey(ctx, "leaving consumer", hash)
 	require.NoError(t, err)
 
@@ -99,9 +99,9 @@ func TestStore_CountActiveAPIKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "no keys, none active")
 
-	kept, err := store.CreateAPIKey(ctx, "kept", HashAPIKey("kept-key"))
+	kept, err := store.CreateAPIKey(ctx, "kept", HashOpaqueToken("kept-key"))
 	require.NoError(t, err)
-	revoked, err := store.CreateAPIKey(ctx, "revoked", HashAPIKey("revoked-key"))
+	revoked, err := store.CreateAPIKey(ctx, "revoked", HashOpaqueToken("revoked-key"))
 	require.NoError(t, err)
 	require.NoError(t, store.DeactivateAPIKey(ctx, revoked.ID))
 
@@ -132,7 +132,7 @@ func TestStore_ListAPIKeysPage(t *testing.T) {
 	_, err := store.Pool().Exec(ctx, `
 		INSERT INTO api_keys (name, key_hash)
 		VALUES ('first', $1), ('second', $2), ('third', $3)`,
-		HashAPIKey("first-key"), HashAPIKey("second-key"), HashAPIKey("third-key"))
+		HashOpaqueToken("first-key"), HashOpaqueToken("second-key"), HashOpaqueToken("third-key"))
 	require.NoError(t, err)
 
 	names := func(limit, offset int) []string {
@@ -157,7 +157,7 @@ func TestStore_CreateAPIKey_DuplicateHash(t *testing.T) {
 	ctx := context.Background()
 	storetest.ClearAPIKeys(t, store)
 
-	hash := HashAPIKey("duplicate-key")
+	hash := HashOpaqueToken("duplicate-key")
 	_, err := store.CreateAPIKey(ctx, "original", hash)
 	require.NoError(t, err)
 

@@ -226,7 +226,7 @@ func TestAPIKeyCreate_ShowsKeyOnce(t *testing.T) {
 
 	require.Len(t, st.Keys, 1)
 	assert.Equal(t, "OneBusAway", st.Keys[0].Name)
-	assert.Equal(t, store.HashAPIKey(rawKey), st.Keys[0].KeyHash, "the key on the page must be the one whose hash was stored")
+	assert.Equal(t, store.HashOpaqueToken(rawKey), st.Keys[0].KeyHash, "the key on the page must be the one whose hash was stored")
 	assert.NotContains(t, body, st.Keys[0].KeyHash)
 
 	assert.Contains(t, body, `<h2 class="h1">1 key is active</h2>`, "the headline counts the key just made")
