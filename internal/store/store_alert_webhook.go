@@ -1,0 +1,131 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/store/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+// ListOpenAlertHistory returns the alerts currently open in alert_history.
+func (s *Store) ListOpenAlertHistory(ctx context.Context) ([]alerting.OpenAlertRecord, error) {
+	rows, err := s.queries.ListOpenAlertHistory(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list open alert history: %w", err)
+	}
+	out := make([]alerting.OpenAlertRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, alerting.OpenAlertRecord{
+			ID:         r.ID,
+			Kind:       r.Kind,
+			VehicleID:  r.VehicleID,
+			TripID:     r.TripID,
+			GtfsTripID: r.GtfsTripID,
+			RouteID:    r.RouteID,
+			RaisedAt:   r.RaisedAt.Time,
+		})
+	}
+	return out, nil
+}
+
+// EnqueueAlertWebhook saves an outgoing webhook event to the outbox.
+// Duplicate event IDs are ignored.
+func (s *Store) EnqueueAlertWebhook(ctx context.Context, entry alerting.WebhookOutboxEntry) (int64, error) {
+	var alertHistID pgtype.Int8
+	if entry.AlertHistoryID != nil {
+		alertHistID = pgtype.Int8{Int64: *entry.AlertHistoryID, Valid: true}
+	}
+	id, err := s.queries.EnqueueAlertWebhook(ctx, db.EnqueueAlertWebhookParams{
+		EventID:        entry.EventID,
+		AlertHistoryID: alertHistID,
+		EventType:      entry.EventType,
+		Payload:        entry.Payload,
+		NextAttemptAt:  pgtype.Timestamptz{Time: entry.NextAttemptAt, Valid: true},
+		CreatedAt:      pgtype.Timestamptz{Time: entry.CreatedAt, Valid: true},
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("enqueue alert webhook: %w", err)
+	}
+	return id, nil
+}
+
+// ClaimPendingAlertWebhooks claims up to limit pending outbox items ready to send.
+func (s *Store) ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]alerting.WebhookOutboxEntry, error) {
+	rows, err := s.queries.ClaimPendingAlertWebhooks(ctx, db.ClaimPendingAlertWebhooksParams{
+		Now:        pgtype.Timestamptz{Time: now, Valid: true},
+		LimitCount: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("claim pending alert webhooks: %w", err)
+	}
+	out := make([]alerting.WebhookOutboxEntry, 0, len(rows))
+	for _, r := range rows {
+		var histID *int64
+		if r.AlertHistoryID.Valid {
+			v := r.AlertHistoryID.Int64
+			histID = &v
+		}
+		var delAt *time.Time
+		if r.DeliveredAt.Valid {
+			t := r.DeliveredAt.Time
+			delAt = &t
+		}
+		out = append(out, alerting.WebhookOutboxEntry{
+			ID:             r.ID,
+			EventID:        r.EventID,
+			AlertHistoryID: histID,
+			EventType:      r.EventType,
+			Payload:        r.Payload,
+			Status:         r.Status,
+			Attempts:       int(r.Attempts),
+			NextAttemptAt:  r.NextAttemptAt.Time,
+			LastError:      r.LastError,
+			CreatedAt:      r.CreatedAt.Time,
+			DeliveredAt:    delAt,
+		})
+	}
+	return out, nil
+}
+
+// MarkAlertWebhookDelivered records successful delivery.
+func (s *Store) MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time) error {
+	err := s.queries.MarkAlertWebhookDelivered(ctx, db.MarkAlertWebhookDeliveredParams{
+		ID:          id,
+		DeliveredAt: pgtype.Timestamptz{Time: at, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("mark alert webhook delivered: %w", err)
+	}
+	return nil
+}
+
+// FailAlertWebhookAttempt logs a failed delivery attempt and schedules retry or marks failed.
+func (s *Store) FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, maxAttempts int, lastErr string) error {
+	err := s.queries.FailAlertWebhookAttempt(ctx, db.FailAlertWebhookAttemptParams{
+		ID:            id,
+		NextAttemptAt: pgtype.Timestamptz{Time: nextAttempt, Valid: true},
+		MaxAttempts:   int32(maxAttempts),
+		LastError:     lastErr,
+	})
+	if err != nil {
+		return fmt.Errorf("fail alert webhook attempt: %w", err)
+	}
+	return nil
+}
+
+// PruneDeliveredAlertWebhooks cleans up delivered/failed outbox rows older than cutoff.
+func (s *Store) PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error) {
+	n, err := s.queries.PruneDeliveredAlertWebhooks(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
+	if err != nil {
+		return 0, fmt.Errorf("prune delivered alert webhooks: %w", err)
+	}
+	return n, nil
+}

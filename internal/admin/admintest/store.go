@@ -353,3 +353,27 @@ func (n *NoopStore) ListTripLocationUpdates(
 ) (store.TripLocationPage, error) {
 	return store.TripLocationPage{}, nil
 }
+
+func (n *NoopStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
+	return nil, nil
+}
+
+func (n *NoopStore) EnqueueAlertWebhook(_ context.Context, _ alerting.WebhookOutboxEntry) (int64, error) {
+	return 0, nil
+}
+
+func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, _ int) ([]alerting.WebhookOutboxEntry, error) {
+	return nil, nil
+}
+
+func (n *NoopStore) MarkAlertWebhookDelivered(_ context.Context, _ int64, _ time.Time) error {
+	return nil
+}
+
+func (n *NoopStore) FailAlertWebhookAttempt(_ context.Context, _ int64, _ time.Time, _ int, _ string) error {
+	return nil
+}
+
+func (n *NoopStore) PruneDeliveredAlertWebhooks(_ context.Context, _ time.Time) (int64, error) {
+	return 0, nil
+}

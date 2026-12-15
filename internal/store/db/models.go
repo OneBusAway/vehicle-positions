@@ -19,6 +19,20 @@ type AlertHistory struct {
 	ClearedAt  pgtype.Timestamptz
 }
 
+type AlertWebhookOutbox struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	DeliveredAt    pgtype.Timestamptz
+}
+
 type ApiKey struct {
 	ID         int64
 	Name       string

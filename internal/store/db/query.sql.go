@@ -165,6 +165,52 @@ func (q *Queries) CheckUserVehicleAssignmentForShare(ctx context.Context, arg Ch
 	return i, err
 }
 
+const claimPendingAlertWebhooks = `-- name: ClaimPendingAlertWebhooks :many
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, last_error, created_at, delivered_at
+FROM alert_webhook_outbox
+WHERE status = 'pending' AND next_attempt_at <= $1
+ORDER BY id
+LIMIT $2
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimPendingAlertWebhooksParams struct {
+	Now        pgtype.Timestamptz
+	LimitCount int32
+}
+
+func (q *Queries) ClaimPendingAlertWebhooks(ctx context.Context, arg ClaimPendingAlertWebhooksParams) ([]AlertWebhookOutbox, error) {
+	rows, err := q.db.Query(ctx, claimPendingAlertWebhooks, arg.Now, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AlertWebhookOutbox
+	for rows.Next() {
+		var i AlertWebhookOutbox
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.AlertHistoryID,
+			&i.EventType,
+			&i.Payload,
+			&i.Status,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimTripsToLearn = `-- name: ClaimTripsToLearn :many
 SELECT t.id, t.gtfs_trip_id
 FROM trips t
@@ -906,6 +952,72 @@ func (q *Queries) EndTripByID(ctx context.Context, id int64) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const enqueueAlertWebhook = `-- name: EnqueueAlertWebhook :one
+INSERT INTO alert_webhook_outbox (
+    event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, created_at
+) VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    'pending',
+    0,
+    $5,
+    $6
+)
+ON CONFLICT (event_id) DO NOTHING
+RETURNING id
+`
+
+type EnqueueAlertWebhookParams struct {
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	NextAttemptAt  pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) EnqueueAlertWebhook(ctx context.Context, arg EnqueueAlertWebhookParams) (int64, error) {
+	row := q.db.QueryRow(ctx, enqueueAlertWebhook,
+		arg.EventID,
+		arg.AlertHistoryID,
+		arg.EventType,
+		arg.Payload,
+		arg.NextAttemptAt,
+		arg.CreatedAt,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const failAlertWebhookAttempt = `-- name: FailAlertWebhookAttempt :exec
+UPDATE alert_webhook_outbox
+SET attempts = attempts + 1,
+    next_attempt_at = $1,
+    status = CASE WHEN attempts + 1 >= $2 THEN 'failed' ELSE 'pending' END,
+    last_error = $3
+WHERE id = $4
+`
+
+type FailAlertWebhookAttemptParams struct {
+	NextAttemptAt pgtype.Timestamptz
+	MaxAttempts   int32
+	LastError     string
+	ID            int64
+}
+
+func (q *Queries) FailAlertWebhookAttempt(ctx context.Context, arg FailAlertWebhookAttemptParams) error {
+	_, err := q.db.Exec(ctx, failAlertWebhookAttempt,
+		arg.NextAttemptAt,
+		arg.MaxAttempts,
+		arg.LastError,
+		arg.ID,
+	)
+	return err
 }
 
 const foldSegmentTime = `-- name: FoldSegmentTime :exec
@@ -2252,6 +2364,51 @@ func (q *Queries) ListFeedHealthHours(ctx context.Context, arg ListFeedHealthHou
 	return items, nil
 }
 
+const listOpenAlertHistory = `-- name: ListOpenAlertHistory :many
+SELECT id, kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at
+FROM alert_history
+WHERE cleared_at IS NULL
+ORDER BY id
+`
+
+type ListOpenAlertHistoryRow struct {
+	ID         int64
+	Kind       string
+	VehicleID  string
+	TripID     int64
+	GtfsTripID string
+	RouteID    string
+	RaisedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ListOpenAlertHistory(ctx context.Context) ([]ListOpenAlertHistoryRow, error) {
+	rows, err := q.db.Query(ctx, listOpenAlertHistory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpenAlertHistoryRow
+	for rows.Next() {
+		var i ListOpenAlertHistoryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.VehicleID,
+			&i.TripID,
+			&i.GtfsTripID,
+			&i.RouteID,
+			&i.RaisedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenRiderNotices = `-- name: ListOpenRiderNotices :many
 SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
 FROM rider_notices
@@ -3152,6 +3309,24 @@ func (q *Queries) LockUserForKeyShare(ctx context.Context, id int64) (int64, err
 	return id_2, err
 }
 
+const markAlertWebhookDelivered = `-- name: MarkAlertWebhookDelivered :exec
+UPDATE alert_webhook_outbox
+SET status = 'delivered',
+    delivered_at = $1,
+    attempts = attempts + 1
+WHERE id = $2
+`
+
+type MarkAlertWebhookDeliveredParams struct {
+	DeliveredAt pgtype.Timestamptz
+	ID          int64
+}
+
+func (q *Queries) MarkAlertWebhookDelivered(ctx context.Context, arg MarkAlertWebhookDeliveredParams) error {
+	_, err := q.db.Exec(ctx, markAlertWebhookDelivered, arg.DeliveredAt, arg.ID)
+	return err
+}
+
 const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :execrows
 UPDATE refresh_tokens
 SET used_at = NOW()
@@ -3176,6 +3351,19 @@ UPDATE trips SET arrivals_learned_at = now() WHERE id = ANY($1::bigint[])
 func (q *Queries) MarkTripsLearned(ctx context.Context, ids []int64) error {
 	_, err := q.db.Exec(ctx, markTripsLearned, ids)
 	return err
+}
+
+const pruneDeliveredAlertWebhooks = `-- name: PruneDeliveredAlertWebhooks :execrows
+DELETE FROM alert_webhook_outbox
+WHERE status IN ('delivered', 'failed') AND created_at < $1
+`
+
+func (q *Queries) PruneDeliveredAlertWebhooks(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneDeliveredAlertWebhooks, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const raiseAlert = `-- name: RaiseAlert :one
