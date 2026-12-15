@@ -15,7 +15,7 @@ import (
 // PendingRideBatch is a batch the API layer accepted but could not store,
 // kept durable so a restart before the flush does not lose the rider's
 // points. Records and Progress are the JSON the API layer marshalled: the
-// store never reads inside them, it only hands them back to RecordRidePoints.
+// store only decodes them during recovery, for RecordRecoveredRidePoints.
 type PendingRideBatch struct {
 	RideID     string
 	RiderID    string
@@ -78,11 +78,13 @@ func (s *Store) ListPendingRideBatches(ctx context.Context) ([]PendingRideBatch,
 
 // RecoverPendingRideBatches stores every batch a previous process retained
 // and returns how many it stored. It runs at startup, before the sweep that
-// ends the rides those batches belong to: RecordRidePoints only writes to a
-// ride that is still active. A batch whose ride is gone has its row dropped —
-// its points have nothing left to join; a batch that still fails to store
-// keeps its row for the next start. Failures are returned for the caller to
-// log; they do not stop the remaining batches from being attempted.
+// ends active rides, so that they get their points before they are ended. It
+// also writes to rides that have already ended, such as one whose recovery
+// failed on an earlier start. A batch whose ride no longer exists has its row
+// dropped, since its points have nothing left to join; a batch that still
+// fails to store keeps its row for the next start. Failures are returned for
+// the caller to log; they do not stop the remaining batches from being
+// attempted.
 func (s *Store) RecoverPendingRideBatches(ctx context.Context) (int, error) {
 	batches, err := s.ListPendingRideBatches(ctx)
 	if err != nil {
@@ -116,7 +118,7 @@ func (s *Store) RecoverPendingRideBatches(ctx context.Context) (int, error) {
 		case errors.Is(err, ErrRideNotFound):
 			// The ride is gone; its points have nothing left to join.
 			// Say so — otherwise the loss is silent (#1125).
-			slog.Warn("rider: dropping retained position batch for a ride that is no longer active", "ride_id", b.RideID)
+			slog.Warn("rider: dropping retained position batch for a ride that no longer exists", "ride_id", b.RideID)
 		default:
 			errs = append(errs, fmt.Errorf("flush retained batch %s: %w", b.RideID, err))
 			continue

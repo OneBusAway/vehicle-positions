@@ -47,8 +47,16 @@ func newRiderTestEnv(t *testing.T) *riderTestEnv {
 func newRiderTestEnvOn(t *testing.T, ix *rider.Index) *riderTestEnv {
 	t.Helper()
 	env := &riderTestEnv{RiderEnv: apitest.NewRiderEnv(ix)}
-	agg := rider.NewAggregator(rider.DefaultThresholds(), ix.Timezone())
-	env.svc = NewRiderService(env.Store, agg, func() *rider.Index { return ix }, env.Trusted, authtest.TestSecret, time.Hour, false)
+	env.serve(t)
+	return env
+}
+
+// serve puts a new RiderService, with an empty aggregator, on a new mux over
+// the env's store. Calling it again stands in for a process restart.
+func (env *riderTestEnv) serve(t *testing.T) {
+	t.Helper()
+	agg := rider.NewAggregator(rider.DefaultThresholds(), env.Index.Timezone())
+	env.svc = NewRiderService(env.Store, agg, func() *rider.Index { return env.Index }, env.Trusted, authtest.TestSecret, time.Hour, false)
 	env.svc.SetClock(func() time.Time { return env.Now })
 	// Permissive limiters by default so unrelated tests never trip them; the
 	// rate-limit tests install strict ones explicitly.
@@ -59,8 +67,8 @@ func newRiderTestEnvOn(t *testing.T, ix *rider.Index) *riderTestEnv {
 	env.svc.rideLimiter.Stop()
 	env.svc.rideLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
 	t.Cleanup(env.svc.Stop)
+	env.Mux = http.NewServeMux()
 	RegisterRiderRoutes(env.Mux, env.svc, authtest.NewFakeRevocations())
-	return env
 }
 
 func (e *riderTestEnv) startRide(t *testing.T, token string, body map[string]any) startRideResponse {
@@ -209,11 +217,8 @@ func TestStartRide_AfterRestartWithRetainedBatch(t *testing.T) {
 	_, err := env.Store.EndAllActiveRides(context.Background(), "server_restart")
 	require.NoError(t, err)
 
-	agg := rider.NewAggregator(rider.DefaultThresholds(), env.Index.Timezone())
-	env.svc = NewRiderService(env.Store, agg, func() *rider.Index { return env.Index }, env.Trusted, authtest.TestSecret, time.Hour, false)
-	env.svc.regLimiter = permissiveRegistrationLimiter{}
-	env.svc.batchLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
-	env.svc.rideLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
+	env.serve(t)
+	require.Zero(t, env.svc.agg.ActiveCount(), "the new process has no sessions")
 
 	// Rider can start a new ride after reboot without being blocked (#1125):
 	w := env.Do(t, "POST", "/api/v1/rider/rides", tok, map[string]any{
@@ -221,6 +226,7 @@ func TestStartRide_AfterRestartWithRetainedBatch(t *testing.T) {
 		"start_date": "20260902",
 	})
 	assert.Equal(t, http.StatusCreated, w.Code, "start ride succeeds after reboot: %s", w.Body.String())
+	assert.Equal(t, 1, env.svc.agg.ActiveCount(), "the new service handled the request")
 }
 
 // TestRiderIDLengthIsCharacters: a rider's ids are held to 100 characters,
