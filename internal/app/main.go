@@ -365,7 +365,8 @@ func Main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	store, err := store.NewStore(ctx, databaseURL)
+	poolOpts := poolOptionsFromEnv()
+	store, err := store.NewStore(ctx, databaseURL, poolOpts)
 	if err != nil {
 		slog.Error("failed to initialize store", "error", err)
 		os.Exit(1)
