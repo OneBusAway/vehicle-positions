@@ -118,7 +118,7 @@ func TestStore_ChangeOwnPassword_OrdersRefreshes(t *testing.T) {
 // newRefreshHash is a refresh token that is not stored, and its hash.
 func newRefreshHash(t *testing.T) (string, string) {
 	t.Helper()
-	token, err := NewRefreshTokenValue()
+	token, err := NewOpaqueToken()
 	require.NoError(t, err)
-	return token, HashRefreshToken(token)
+	return token, HashOpaqueToken(token)
 }

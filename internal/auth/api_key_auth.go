@@ -119,7 +119,7 @@ func requireAPIKeyWith(st store.APIKeyStore, trustProxy bool, validated *validat
 				return
 			}
 
-			hash := store.HashAPIKey(rawKey)
+			hash := store.HashOpaqueToken(rawKey)
 			lookupCtx, cancel := context.WithTimeout(r.Context(), apiKeyLookupTimeout)
 			apiKey, err := st.GetAPIKeyByHash(lookupCtx, hash)
 			cancel()

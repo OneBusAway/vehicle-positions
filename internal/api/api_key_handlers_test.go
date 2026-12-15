@@ -159,7 +159,7 @@ func TestHandleCreateAPIKey_ReturnsRawKeyOnce(t *testing.T) {
 	assert.Nil(t, resp.LastUsedAt, "a new key has never been used")
 
 	require.Len(t, st.Keys, 1)
-	assert.Equal(t, store.HashAPIKey(resp.Key), st.Keys[0].KeyHash, "only the hash is stored")
+	assert.Equal(t, store.HashOpaqueToken(resp.Key), st.Keys[0].KeyHash, "only the hash is stored")
 	assert.NotContains(t, st.Keys[0].KeyHash, resp.Key)
 }
 

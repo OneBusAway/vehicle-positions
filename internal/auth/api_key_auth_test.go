@@ -45,7 +45,7 @@ func (f *fakeAPIKeyStore) UpdateAPIKeyLastUsed(_ context.Context, id int64) erro
 
 // storeWithKey returns a fake holding one key with the given raw value.
 func storeWithKey(rawKey string, active bool) *fakeAPIKeyStore {
-	return &fakeAPIKeyStore{key: &model.APIKey{ID: 7, Name: "consumer", KeyHash: store.HashAPIKey(rawKey), Active: active}}
+	return &fakeAPIKeyStore{key: &model.APIKey{ID: 7, Name: "consumer", KeyHash: store.HashOpaqueToken(rawKey), Active: active}}
 }
 
 // serveFeedAuth runs a request through RequireAPIKey and reports whether the
@@ -200,7 +200,7 @@ func TestRequireAPIKey_StampsLastUsedOncePerMinute(t *testing.T) {
 	require.True(t, serve("key-a"))
 	assert.Equal(t, 2, st.lastUsedCalls, "a request a minute after the last write writes again")
 
-	st.key = &model.APIKey{ID: 8, Name: "other-consumer", KeyHash: store.HashAPIKey("key-b"), Active: true}
+	st.key = &model.APIKey{ID: 8, Name: "other-consumer", KeyHash: store.HashOpaqueToken("key-b"), Active: true}
 	require.True(t, serve("key-b"))
 	assert.Equal(t, 3, st.lastUsedCalls, "another key is not held back by key-a's minute")
 	assert.Equal(t, int64(8), st.lastUsedID)
@@ -275,7 +275,7 @@ func TestRequireAPIKey_RawKeyNeverLogged(t *testing.T) {
 	logged := buf.String()
 	require.NotEmpty(t, logged, "the denial must be logged")
 	assert.NotContains(t, logged, rawKey, "the raw key must never reach the logs")
-	assert.NotContains(t, logged, store.HashAPIKey(rawKey), "the key hash must not reach the logs either")
+	assert.NotContains(t, logged, store.HashOpaqueToken(rawKey), "the key hash must not reach the logs either")
 }
 
 // TestRequireAPIKey_LogsForwardedClientIP checks that denial logs name the

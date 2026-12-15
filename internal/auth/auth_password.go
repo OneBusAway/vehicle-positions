@@ -94,7 +94,7 @@ func HandleChangePassword(st store.OwnPasswordChanger, limiter *LoginRateLimiter
 		}
 		err = st.ChangeOwnPassword(r.Context(), store.PasswordChange{
 			UserID: userID, CheckedHash: hash, NewPassword: req.NewPassword,
-			KeepTokenHash: store.HashRefreshToken(req.RefreshToken),
+			KeepTokenHash: store.HashOpaqueToken(req.RefreshToken),
 		})
 		switch {
 		case errors.Is(err, store.ErrPasswordChangedMeanwhile):

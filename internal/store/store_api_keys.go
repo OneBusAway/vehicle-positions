@@ -156,22 +156,23 @@ func toAPIKey(row db.ApiKey) model.APIKey {
 	return key
 }
 
-// HashAPIKey returns the hex-encoded SHA-256 of a raw key. Keys are
-// high-entropy values from crypto/rand, not user-chosen passwords: bcrypt's
-// work factor exists to slow brute force against low-entropy secrets and
-// would only add latency to the feed, the hottest endpoint in the system.
-// Because lookup is by hash there is no secret-dependent comparison, so the
-// timing side-channel that auth.HandleLogin guards against does not arise here.
-func HashAPIKey(raw string) string {
+// HashOpaqueToken returns the hex-encoded SHA-256 of a raw bearer token
+// (API key or refresh token). Tokens are high-entropy values from crypto/rand,
+// not user-chosen passwords: bcrypt's work factor exists to slow brute force
+// against low-entropy secrets and would only add latency to the feed, the
+// hottest endpoint in the system. Because lookup is by hash there is no
+// secret-dependent comparison, so the timing side-channel that
+// auth.HandleLogin guards against does not arise here.
+func HashOpaqueToken(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
 
-// GenerateAPIKey returns a new 256-bit random key, hex-encoded.
-func GenerateAPIKey() (string, error) {
+// NewOpaqueToken returns a new 256-bit random bearer token, hex-encoded.
+func NewOpaqueToken() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("generate api key: %w", err)
+		return "", fmt.Errorf("generate opaque token: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
 }

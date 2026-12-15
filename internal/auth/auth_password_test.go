@@ -68,7 +68,7 @@ func TestHandleChangePassword(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 	assert.Empty(t, w.Body.String())
 	require.Len(t, st.changes, 1)
-	assert.Equal(t, store.PasswordChange{UserID: 42, CheckedHash: st.hash, NewPassword: "new password", KeepTokenHash: store.HashRefreshToken("r1")}, st.changes[0])
+	assert.Equal(t, store.PasswordChange{UserID: 42, CheckedHash: st.hash, NewPassword: "new password", KeepTokenHash: store.HashOpaqueToken("r1")}, st.changes[0])
 	assert.Equal(t, audit.AuditActor{UserID: 42, Email: "ana@test.com", IP: "203.0.113.9"}, st.actors[0])
 }
 

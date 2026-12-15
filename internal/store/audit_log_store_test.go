@@ -287,7 +287,7 @@ var auditedWrites = []auditedWrite{
 	{
 		name: "create an API key",
 		act: func(ctx context.Context, s *Store, _ storetest.AuditFixture) error {
-			_, err := s.CreateAPIKey(ctx, "aud-new-key", HashAPIKey("aud-new-key-raw"))
+			_, err := s.CreateAPIKey(ctx, "aud-new-key", HashOpaqueToken("aud-new-key-raw"))
 			return err
 		},
 		want: func(t *testing.T, s *Store, _ storetest.AuditFixture) wantAuditRow {
