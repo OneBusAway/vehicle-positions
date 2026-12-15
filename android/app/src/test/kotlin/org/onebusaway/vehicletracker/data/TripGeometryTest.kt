@@ -1,9 +1,9 @@
 package org.onebusaway.vehicletracker.data
 
 import kotlinx.coroutines.test.runTest
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.SocketPolicy
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,10 +40,10 @@ class TripGeometryTest {
         catalog = CatalogRepository(TrackerApiProvider { ApiFactory { "jwt" }.create(server.url("/").toString()) })
     }
 
-    @After fun tearDown() = server.shutdown()
+    @After fun tearDown() = server.close()
 
     @Test fun `decodes the catalog payload`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson()))
+        server.enqueue(MockResponse.Builder().body(tripJson()).build())
 
         val trip = catalog.trip("T1").getOrThrow()
 
@@ -64,11 +64,11 @@ class TripGeometryTest {
         assertEquals("North", trip.headsign)
         assertFalse(trip.shapeFromStops)
         assertFalse(trip.fromFrequencies)
-        assertEquals("/api/v1/gtfs/trips/T1", server.takeRequest().path)
+        assertEquals("/api/v1/gtfs/trips/T1", server.takeRequest().target)
     }
 
     @Test fun `a shape drawn through the stops is read as one`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson(fromStops = true)))
+        server.enqueue(MockResponse.Builder().body(tripJson(fromStops = true)).build())
 
         assertTrue(catalog.trip("T1").getOrThrow().shapeFromStops)
     }
@@ -76,13 +76,13 @@ class TripGeometryTest {
     @Test fun `a server that predates shapes drawn through the stops still decodes`() = runTest {
         val payload = tripJson()
         require(""","from_stops":false""" in payload) { "the fixture no longer writes the mark where this test strips it" }
-        server.enqueue(MockResponse().setBody(payload.replace(""","from_stops":false""", "")))
+        server.enqueue(MockResponse.Builder().body(payload.replace(""","from_stops":false""", "")).build())
 
         assertFalse(catalog.trip("T1").getOrThrow().shapeFromStops)
     }
 
     @Test fun `a trip frequencies txt runs is read as one`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson(fromFrequencies = true)))
+        server.enqueue(MockResponse.Builder().body(tripJson(fromFrequencies = true)).build())
 
         assertTrue(catalog.trip("T1").getOrThrow().fromFrequencies)
     }
@@ -90,13 +90,13 @@ class TripGeometryTest {
     @Test fun `a server that predates trips marked as run from frequencies still decodes`() = runTest {
         val payload = tripJson()
         require(""""from_frequencies":false,""" in payload) { "the fixture no longer writes the mark where this test strips it" }
-        server.enqueue(MockResponse().setBody(payload.replace(""""from_frequencies":false,""", "")))
+        server.enqueue(MockResponse.Builder().body(payload.replace(""""from_frequencies":false,""", "")).build())
 
         assertFalse(catalog.trip("T1").getOrThrow().fromFrequencies)
     }
 
     @Test fun `a null direction id still decodes`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson(directionId = "null")))
+        server.enqueue(MockResponse.Builder().body(tripJson(directionId = "null")).build())
 
         assertEquals("T1", catalog.trip("T1").getOrThrow().tripId)
     }
@@ -106,7 +106,7 @@ class TripGeometryTest {
      * not shift every later coordinate.
      */
     @Test fun `malformed shape pairs are dropped`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson(points = "[[1,2],[3],[4,5,6],[7,8]]")))
+        server.enqueue(MockResponse.Builder().body(tripJson(points = "[[1,2],[3],[4,5,6],[7,8]]")).build())
 
         val trip = catalog.trip("T1").getOrThrow()
 
@@ -123,7 +123,7 @@ class TripGeometryTest {
         // 150 m east of the line, halfway along it.
         val offTheLine = fix(47.6045, -122.3280, at(8, 5))
         suspend fun judgedOn(payload: String): Adherence {
-            server.enqueue(MockResponse().setBody(payload))
+            server.enqueue(MockResponse.Builder().body(payload).build())
             return requireNotNull(AdherenceEvaluator.of(catalog.trip("T1").getOrThrow())).evaluate(offTheLine, previous = null)
         }
 
@@ -139,7 +139,7 @@ class TripGeometryTest {
     @Test fun `offset and Z timestamps both parse to the same instant`() = runTest {
         // Go writes the agency's offset unless the zone is UTC, when it writes Z instead.
         val stops = TripFixtures.T1_STOPS_JSON.replaceFirst("2026-09-02T08:00:00-07:00", "2026-09-02T15:00:00Z")
-        server.enqueue(MockResponse().setBody(tripJson(stops = stops)))
+        server.enqueue(MockResponse.Builder().body(tripJson(stops = stops)).build())
 
         val trip = catalog.trip("T1").getOrThrow()
 
@@ -148,7 +148,7 @@ class TripGeometryTest {
     }
 
     @Test fun `a fetched run round-trips through the file store unchanged`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson()))
+        server.enqueue(MockResponse.Builder().body(tripJson()).build())
         val fetched = catalog.trip("T1").getOrThrow()
         val store = FileTripGeometryStore(File(tempFolder.newFolder(), "active_trip_geometry.json"))
 
@@ -158,39 +158,39 @@ class TripGeometryTest {
     }
 
     @Test fun `a zone this platform cannot read is a failed fetch, not a crash`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson().replace("America/Los_Angeles", "Not/AZone")))
+        server.enqueue(MockResponse.Builder().body(tripJson().replace("America/Los_Angeles", "Not/AZone")).build())
 
         assertTrue(catalog.trip("T1").exceptionOrNull() is ApiError.Other)
     }
 
     @Test fun `trip ids are percent-encoded into one path segment`() = runTest {
-        server.enqueue(MockResponse().setBody(tripJson()))
+        server.enqueue(MockResponse.Builder().body(tripJson()).build())
 
         catalog.trip("T1/A 2")
 
-        assertEquals("/api/v1/gtfs/trips/T1%2FA%202", server.takeRequest().path)
+        assertEquals("/api/v1/gtfs/trips/T1%2FA%202", server.takeRequest().target)
     }
 
     @Test fun `404 is an unknown trip, not a missing schedule`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"unknown trip"}"""))
+        server.enqueue(MockResponse.Builder().code(404).body("""{"error":"unknown trip"}""").build())
 
         assertEquals(ApiError.Other("unknown trip"), catalog.trip("T9").exceptionOrNull())
     }
 
     @Test fun `422 means the run is not in service on the day the server resolves`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(422).setBody("""{"error":"trip not active on date"}"""))
+        server.enqueue(MockResponse.Builder().code(422).body("""{"error":"trip not active on date"}""").build())
 
         assertEquals(ApiError.TripNotActiveToday, catalog.trip("T1").exceptionOrNull())
     }
 
     @Test fun `503 means the schedule is not loaded`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"schedule data unavailable"}"""))
+        server.enqueue(MockResponse.Builder().code(503).body("""{"error":"schedule data unavailable"}""").build())
 
         assertEquals(ApiError.CatalogUnavailable, catalog.trip("T1").exceptionOrNull())
     }
 
     @Test fun `a transport failure is a network error`() = runTest {
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build())
 
         assertEquals(ApiError.Other("network"), catalog.trip("T1").exceptionOrNull())
     }

@@ -21,11 +21,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import okhttp3.mockwebserver.SocketPolicy
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -83,7 +83,7 @@ class TokenRefresherTest {
     }
 
     @After fun tearDown() {
-        server.shutdown()
+        server.close()
         scopes.forEach { it.cancel() }
     }
 
@@ -98,7 +98,7 @@ class TokenRefresherTest {
     /** Every request the server got, in order. Call once, after the requests are done. */
     private fun recorded(): List<RecordedRequest> = List(server.requestCount) { server.takeRequest() }
 
-    private fun List<RecordedRequest>.refreshes() = filter { it.path == "/api/v1/auth/refresh" }
+    private fun List<RecordedRequest>.refreshes() = filter { it.target == "/api/v1/auth/refresh" }
 
     @Test fun `a 401 refreshes once and sends the request again with the new token`() = runTest {
         assertEquals(emptyList<VehicleDto>(), holder().api().myVehicles())
@@ -106,12 +106,12 @@ class TokenRefresherTest {
         val requests = recorded()
         assertEquals(3, requests.size)
         val (rejected, refresh, retry) = requests
-        assertEquals("Bearer a1", rejected.getHeader("Authorization"))
-        assertEquals("/api/v1/auth/refresh", refresh.path)
-        assertEquals("""{"refresh_token":"r1"}""", refresh.body.readUtf8())
-        assertEquals("application/json", refresh.getHeader("Content-Type")!!.toMediaType().let { "${it.type}/${it.subtype}" })
-        assertNull("the refresh must not carry the access token", refresh.getHeader("Authorization"))
-        assertEquals("Bearer a2", retry.getHeader("Authorization"))
+        assertEquals("Bearer a1", rejected.headers["Authorization"])
+        assertEquals("/api/v1/auth/refresh", refresh.target)
+        assertEquals("""{"refresh_token":"r1"}""", refresh.body!!.utf8())
+        assertEquals("application/json", refresh.headers["Content-Type"]!!.toMediaType().let { "${it.type}/${it.subtype}" })
+        assertNull("the refresh must not carry the access token", refresh.headers["Authorization"])
+        assertEquals("Bearer a2", retry.headers["Authorization"])
         assertEquals(Session(serverUrl, "a2", NOW, "r2", NOW + 900), sessions.state.value)
     }
 
@@ -121,7 +121,7 @@ class TokenRefresherTest {
         val bothRejected = CountDownLatch(2)
         fake.onUnauthorized = { bothRejected.countDown() }
         // Holds the new pair back until both requests have their 401, so both want a refresh at once.
-        fake.refreshReply = { if (bothRejected.await(5, TimeUnit.SECONDS)) pair("a2", "r2") else MockResponse().setResponseCode(500) }
+        fake.refreshReply = { if (bothRejected.await(5, TimeUnit.SECONDS)) pair("a2", "r2") else MockResponse.Builder().code(500).build() }
         val api = holder().api()
 
         val results = List(2) { async(Dispatchers.IO) { api.myVehicles() } }.awaitAll()
@@ -129,7 +129,7 @@ class TokenRefresherTest {
         assertEquals(List(2) { emptyList<VehicleDto>() }, results)
         val requests = recorded()
         assertEquals(1, requests.refreshes().size)
-        assertEquals(2, requests.count { it.path == "/api/v1/vehicles" && it.getHeader("Authorization") == "Bearer a2" })
+        assertEquals(2, requests.count { it.target == "/api/v1/vehicles" && it.headers["Authorization"] == "Bearer a2" })
     }
 
     @Test fun `a 401 after another request has refreshed is sent again with the stored token, without refreshing`() = runTest {
@@ -140,7 +140,7 @@ class TokenRefresherTest {
         holder.api().myVehicles()
 
         val requests = recorded()
-        assertEquals(listOf("Bearer a1", "Bearer a2"), requests.map { it.getHeader("Authorization") })
+        assertEquals(listOf("Bearer a1", "Bearer a2"), requests.map { it.headers["Authorization"] })
         assertTrue(requests.refreshes().isEmpty())
     }
 
@@ -159,7 +159,7 @@ class TokenRefresherTest {
         val failure = uploadHistory(holder())
 
         assertEquals(401, (failure as? HttpException)?.code())
-        assertEquals(listOf("Bearer $MARIA"), recorded().map { it.getHeader("Authorization") })
+        assertEquals(listOf("Bearer $MARIA"), recorded().map { it.headers["Authorization"] })
     }
 
     @Test fun `a 401 that lands after the same driver has signed in again is sent again with the new token`() = runTest {
@@ -170,7 +170,7 @@ class TokenRefresherTest {
 
         assertNull(uploadHistory(holder()))
 
-        assertEquals(listOf("Bearer $MARIA", "Bearer $again"), recorded().map { it.getHeader("Authorization") })
+        assertEquals(listOf("Bearer $MARIA", "Bearer $again"), recorded().map { it.headers["Authorization"] })
     }
 
     @Test fun `a request due an early refresh never goes with the next driver's token`() =
@@ -191,8 +191,8 @@ class TokenRefresherTest {
 
         assertEquals(401, (failure as? HttpException)?.code())
         val requests = recorded()
-        assertEquals(listOf("/api/v1/locations/history"), requests.map { it.path })
-        assertEquals("Bearer $MARIA", requests.single().getHeader("Authorization"))
+        assertEquals(listOf("/api/v1/locations/history"), requests.map { it.target })
+        assertEquals("Bearer $MARIA", requests.single().headers["Authorization"])
         assertEquals(next, sessions.state.value)
     }
 
@@ -210,10 +210,10 @@ class TokenRefresherTest {
             val failure = uploadHistory(holder())
 
             assertEquals(401, (failure as? HttpException)?.code())
-            assertEquals(listOf("Bearer $driverOneHere"), recorded().map { it.getHeader("Authorization") })
+            assertEquals(listOf("Bearer $driverOneHere"), recorded().map { it.headers["Authorization"] })
             assertEquals(0, otherServer.requestCount)
         } finally {
-            otherServer.shutdown()
+            otherServer.close()
         }
     }
 
@@ -233,12 +233,12 @@ class TokenRefresherTest {
 
             assertEquals(401, (failure as? HttpException)?.code())
             val requests = recorded()
-            assertEquals(listOf("/api/v1/locations/history"), requests.map { it.path })
-            assertEquals("Bearer $driverOneHere", requests.single().getHeader("Authorization"))
+            assertEquals(listOf("/api/v1/locations/history"), requests.map { it.target })
+            assertEquals("Bearer $driverOneHere", requests.single().headers["Authorization"])
             assertEquals(0, otherServer.requestCount)
             assertEquals(next, sessions.state.value)
         } finally {
-            otherServer.shutdown()
+            otherServer.close()
         }
     }
 
@@ -259,19 +259,19 @@ class TokenRefresherTest {
     }
 
     @Test fun `a refresh that can't be reached fails the call as a network error and keeps both tokens`() =
-        assertFailsAsNetworkErrorKeepingTokens(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        assertFailsAsNetworkErrorKeepingTokens(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
 
     @Test fun `a refresh the server fails fails the call as a network error and keeps both tokens`() =
-        assertFailsAsNetworkErrorKeepingTokens(MockResponse().setResponseCode(500).setBody("""{"error":"internal server error"}"""))
+        assertFailsAsNetworkErrorKeepingTokens(MockResponse.Builder().code(500).body("""{"error":"internal server error"}""").build())
 
     @Test fun `a rate-limited refresh fails the call as a network error and keeps both tokens`() =
-        assertFailsAsNetworkErrorKeepingTokens(MockResponse().setResponseCode(429).setBody("""{"error":"too many attempts"}"""))
+        assertFailsAsNetworkErrorKeepingTokens(MockResponse.Builder().code(429).body("""{"error":"too many attempts"}""").build())
 
     // Called directly: through OkHttp, any exception the authenticator throws reaches the caller as
     // an IOException, so only a direct call shows it is one. On a phone, OkHttp also rethrows
     // anything else on its own thread, which ends the app.
     @Test fun `a 200 that is not a token pair fails as a network error and keeps both tokens`() {
-        fake.refreshReply = { MockResponse().setBody("<html>Sign in to the Wi-Fi</html>") }
+        fake.refreshReply = { MockResponse.Builder().body("<html>Sign in to the Wi-Fi</html>").build() }
         val refresher = TokenRefresher(sessions, clock = { NOW }, cachedRefreshDueAt = { null }) { url ->
             ApiFactory { null }.createRefreshApi(url)
         }
@@ -298,7 +298,7 @@ class TokenRefresherTest {
 
         assertEquals(401, (failure as? HttpException)?.code())
         val requests = recorded()
-        assertEquals(listOf("Bearer a1", null, "Bearer a2"), requests.map { it.getHeader("Authorization") })
+        assertEquals(listOf("Bearer a1", null, "Bearer a2"), requests.map { it.headers["Authorization"] })
     }
 
     // A driver signing out at the end of a shift has often outlived the access token.
@@ -310,8 +310,8 @@ class TokenRefresherTest {
 
         assertTrue("expected success, got ${result.exceptionOrNull()}", result.isSuccess)
         val requests = recorded()
-        assertEquals(listOf("/api/v1/auth/logout", "/api/v1/auth/refresh", "/api/v1/auth/logout"), requests.map { it.path })
-        assertEquals(listOf("Bearer a1", null, "Bearer a2"), requests.map { it.getHeader("Authorization") })
+        assertEquals(listOf("/api/v1/auth/logout", "/api/v1/auth/refresh", "/api/v1/auth/logout"), requests.map { it.target })
+        assertEquals(listOf("Bearer a1", null, "Bearer a2"), requests.map { it.headers["Authorization"] })
     }
 
     @Test fun `a wrong password with a session stored sends no token and refreshes nothing`() = runTest {
@@ -323,8 +323,8 @@ class TokenRefresherTest {
 
         assertTrue(result.exceptionOrNull() is ApiError.Unauthorized)
         val login = recorded().single()
-        assertEquals("/api/v1/auth/login", login.path)
-        assertNull(login.getHeader("Authorization"))
+        assertEquals("/api/v1/auth/login", login.target)
+        assertNull(login.headers["Authorization"])
         assertEquals("r1", sessions.state.value.refreshToken)
     }
 
@@ -345,7 +345,7 @@ class TokenRefresherTest {
 
         assertEquals(401, (later as? HttpException)?.code())
         val requests = recorded()
-        assertEquals("Bearer a2", requests[2].getHeader("Authorization"))
+        assertEquals("Bearer a2", requests[2].headers["Authorization"])
         assertEquals(1, requests.refreshes().size)
     }
 
@@ -402,8 +402,8 @@ class TokenRefresherTest {
         assertEquals(emptyList<VehicleDto>(), holder(now = DUE).api().myVehicles())
 
         val requests = recorded()
-        assertEquals(listOf("/api/v1/auth/refresh", "/api/v1/vehicles"), requests.map { it.path })
-        assertEquals("Bearer a2", requests[1].getHeader("Authorization"))
+        assertEquals(listOf("/api/v1/auth/refresh", "/api/v1/vehicles"), requests.map { it.target })
+        assertEquals("Bearer a2", requests[1].headers["Authorization"])
         assertEquals(Session(serverUrl, "a2", DUE, "r2", DUE + 900), sessions.state.value)
     }
 
@@ -425,16 +425,16 @@ class TokenRefresherTest {
 
         holder(now = DUE - 1).api().myVehicles()
 
-        assertEquals(listOf("Bearer a1"), recorded().map { it.getHeader("Authorization") })
+        assertEquals(listOf("Bearer a1"), recorded().map { it.headers["Authorization"] })
     }
 
     @Test fun `an early refresh that can't get through still sends the request with the current token`() = runTest {
         fake.accepted = "a1"
-        fake.refreshReply = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        fake.refreshReply = { MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build() }
 
         assertEquals(emptyList<VehicleDto>(), holder(now = DUE).api().myVehicles())
 
-        assertEquals("Bearer a1", recorded().last().getHeader("Authorization"))
+        assertEquals("Bearer a1", recorded().last().headers["Authorization"])
         assertEquals(Session(serverUrl, "a1", ISSUED_AT, "r1", ISSUED_AT + 900), sessions.state.value)
     }
 
@@ -445,7 +445,7 @@ class TokenRefresherTest {
 
         assertEquals(emptyList<VehicleDto>(), holder(now = DUE).api().myVehicles())
 
-        assertEquals("Bearer a1", recorded().last().getHeader("Authorization"))
+        assertEquals("Bearer a1", recorded().last().headers["Authorization"])
         assertEquals(Session(serverUrl, "a1", ISSUED_AT, "r1", ISSUED_AT + 900), sessions.state.value)
     }
 
@@ -455,7 +455,7 @@ class TokenRefresherTest {
         assertEarlyRefreshHeldForAMinuteAfter(unauthorized("invalid or expired refresh token"))
 
     @Test fun `an early refresh that couldn't get through is not tried again for a minute`() =
-        assertEarlyRefreshHeldForAMinuteAfter(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        assertEarlyRefreshHeldForAMinuteAfter(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
 
     private fun assertEarlyRefreshHeldForAMinuteAfter(failure: MockResponse) = runTest {
         var now = DUE
@@ -475,10 +475,10 @@ class TokenRefresherTest {
         val requests = recorded()
         assertEquals(
             listOf("/api/v1/auth/refresh", "/api/v1/vehicles", "/api/v1/vehicles", "/api/v1/auth/refresh", "/api/v1/vehicles"),
-            requests.map { it.path },
+            requests.map { it.target },
         )
-        assertEquals(listOf("Bearer a1", "Bearer a1", "Bearer a2"), requests.filter { it.path == "/api/v1/vehicles" }.map { it.getHeader("Authorization") })
-        assertEquals(listOf("""{"refresh_token":"r1"}"""), requests.refreshes().drop(1).map { it.body.readUtf8() })
+        assertEquals(listOf("Bearer a1", "Bearer a1", "Bearer a2"), requests.filter { it.target == "/api/v1/vehicles" }.map { it.headers["Authorization"] })
+        assertEquals(listOf("""{"refresh_token":"r1"}"""), requests.refreshes().drop(1).map { it.body!!.utf8() })
     }
 
     // Without a refresh after a 401 the request can't go at all.
@@ -486,7 +486,7 @@ class TokenRefresherTest {
         var now = DUE
         val api = holder(clock = { now }).api()
         fake.accepted = "a1"
-        fake.refreshReply = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        fake.refreshReply = { MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build() }
         api.myVehicles()
 
         now = DUE + 30
@@ -497,9 +497,9 @@ class TokenRefresherTest {
         val requests = recorded()
         assertEquals(
             listOf("/api/v1/auth/refresh", "/api/v1/vehicles", "/api/v1/vehicles", "/api/v1/auth/refresh", "/api/v1/vehicles"),
-            requests.map { it.path },
+            requests.map { it.target },
         )
-        assertEquals(listOf(null, "Bearer a1", "Bearer a1", null, "Bearer a2"), requests.map { it.getHeader("Authorization") })
+        assertEquals(listOf(null, "Bearer a1", "Bearer a1", null, "Bearer a2"), requests.map { it.headers["Authorization"] })
         assertEquals(Session(serverUrl, "a2", DUE + 30, "r2", DUE + 930), sessions.state.value)
     }
 
@@ -519,16 +519,16 @@ class TokenRefresherTest {
 
         // Refreshed before the request, so it never meets the 401 a held-back refresh would.
         val (refresh, request) = recorded().drop(2)
-        assertEquals("""{"refresh_token":"rb1"}""", refresh.body.readUtf8())
-        assertEquals("/api/v1/vehicles", request.path)
-        assertEquals("Bearer b2", request.getHeader("Authorization"))
+        assertEquals("""{"refresh_token":"rb1"}""", refresh.body!!.utf8())
+        assertEquals("/api/v1/vehicles", request.target)
+        assertEquals("Bearer b2", request.headers["Authorization"])
     }
 
     @Test fun `a refresh that works ends the hold`() = runTest {
         var now = DUE
         val api = holder(clock = { now }).api()
         fake.accepted = "a1"
-        fake.refreshReply = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        fake.refreshReply = { MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build() }
         api.myVehicles()
 
         now = DUE + 10
@@ -543,9 +543,9 @@ class TokenRefresherTest {
         api.myVehicles()
 
         val (refresh, request) = recorded().drop(5)
-        assertEquals("""{"refresh_token":"r2"}""", refresh.body.readUtf8())
-        assertEquals("/api/v1/vehicles", request.path)
-        assertEquals("Bearer a3", request.getHeader("Authorization"))
+        assertEquals("""{"refresh_token":"r2"}""", refresh.body!!.utf8())
+        assertEquals("/api/v1/vehicles", request.target)
+        assertEquals("Bearer a3", request.headers["Authorization"])
     }
 
     @Test fun `a token due a refresh that another request has already refreshed is swapped without a refresh`() = runTest {
@@ -556,7 +556,7 @@ class TokenRefresherTest {
         holder.api().myVehicles()
 
         val requests = recorded()
-        assertEquals(listOf("Bearer a2"), requests.map { it.getHeader("Authorization") })
+        assertEquals(listOf("Bearer a2"), requests.map { it.headers["Authorization"] })
         assertTrue(requests.refreshes().isEmpty())
     }
 
@@ -567,7 +567,7 @@ class TokenRefresherTest {
 
         holder.api().myVehicles()
 
-        assertEquals(listOf("/api/v1/auth/refresh", "/api/v1/vehicles"), recorded().map { it.path })
+        assertEquals(listOf("/api/v1/auth/refresh", "/api/v1/vehicles"), recorded().map { it.target })
     }
 
     @Test fun `a request right after a sign-in carries the token even before the cache hears of it`() = runTest {
@@ -578,7 +578,7 @@ class TokenRefresherTest {
 
         assertEquals(emptyList<VehicleDto>(), holder.api().myVehicles())
 
-        assertEquals(listOf("Bearer a2"), recorded().map { it.getHeader("Authorization") })
+        assertEquals(listOf("Bearer a2"), recorded().map { it.headers["Authorization"] })
     }
 
     @Test fun `the store, not the cached copy, decides whether a refresh is due`() = runTest {
@@ -620,7 +620,7 @@ class TokenRefresherTest {
     }
 
     @Test fun `a refresh the server can't do right now is not the end of the session`() {
-        fake.refreshReply = { MockResponse().setResponseCode(503).setBody("""{"error":"service unavailable"}""") }
+        fake.refreshReply = { MockResponse.Builder().code(503).body("""{"error":"service unavailable"}""").build() }
 
         assertEquals(VehiclesUiState.Error, busStepAfterItsLoad())
 
@@ -639,8 +639,8 @@ class TokenRefresherTest {
         private val spent = ConcurrentHashMap.newKeySet<String>()
 
         override fun dispatch(request: RecordedRequest): MockResponse = when {
-            request.path == "/api/v1/auth/refresh" -> {
-                val presented = Json.parseToJsonElement(request.body.clone().readUtf8())
+            request.target == "/api/v1/auth/refresh" -> {
+                val presented = Json.parseToJsonElement(request.body!!.utf8())
                     .jsonObject.getValue("refresh_token").jsonPrimitive.content
                 if (presented in spent) {
                     unauthorized("invalid or expired refresh token")
@@ -648,13 +648,13 @@ class TokenRefresherTest {
                     refreshReply().also { if (it.handsOutTokens()) spent += presented }
                 }
             }
-            request.getHeader("Authorization") != "Bearer $accepted" -> unauthorized("invalid or expired token").also { onUnauthorized() }
-            request.path == "/api/v1/auth/logout" -> MockResponse().setResponseCode(204)
-            else -> MockResponse().setBody("[]")
+            request.headers["Authorization"] != "Bearer $accepted" -> unauthorized("invalid or expired token").also { onUnauthorized() }
+            request.target == "/api/v1/auth/logout" -> MockResponse.Builder().code(204).build()
+            else -> MockResponse.Builder().body("[]").build()
         }
 
         private fun MockResponse.handsOutTokens() =
-            status.contains(" 200 ") && socketPolicy == SocketPolicy.KEEP_OPEN
+            status.contains(" 200 ") && onRequestStart == null && onResponseStart == null && onResponseBody == null
     }
 
     private companion object {
@@ -667,9 +667,9 @@ class TokenRefresherTest {
         /** When a token issued at [ISSUED_AT] for 900 seconds is refreshed early: a minute before it expires. */
         const val DUE = ISSUED_AT + 840
 
-        fun pair(access: String, refresh: String, expiresIn: Long = 900) = MockResponse().setBody(
-            """{"token":"$access","access_token":"$access","refresh_token":"$refresh","expires_in":$expiresIn}""")
+        fun pair(access: String, refresh: String, expiresIn: Long = 900) = MockResponse.Builder().body(
+            """{"token":"$access","access_token":"$access","refresh_token":"$refresh","expires_in":$expiresIn}""").build()
 
-        fun unauthorized(error: String) = MockResponse().setResponseCode(401).setBody("""{"error":"$error"}""")
+        fun unauthorized(error: String) = MockResponse.Builder().code(401).body("""{"error":"$error"}""").build()
     }
 }

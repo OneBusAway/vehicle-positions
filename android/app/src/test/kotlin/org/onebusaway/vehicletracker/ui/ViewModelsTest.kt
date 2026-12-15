@@ -30,12 +30,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.TlsVersion
-import okhttp3.internal.platform.Platform
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import okhttp3.mockwebserver.SocketPolicy
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,7 +194,7 @@ class ViewModelsTest {
 
     @Test fun `sign in succeeds and says so`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build())
         val vm = loginViewModel()
         dispatcher.scheduler.advanceUntilIdle()
         vm.fill(server.url("/").toString(), "d@example.com", "pw")
@@ -205,13 +204,13 @@ class ViewModelsTest {
         awaitCondition(description = "signed in") { vm.uiState.value.signedIn }
         assertFalse(vm.uiState.value.loading)
         assertNull(vm.uiState.value.error)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `spaces around the email are neither sent nor saved`() = runTest(dispatcher) {
         // The server compares the email exactly as sent, so the space would be refused as a wrong password.
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build())
         val sessions = FakeSessionStore()
         val vm = loginViewModel(sessions)
         dispatcher.scheduler.advanceUntilIdle()
@@ -219,17 +218,17 @@ class ViewModelsTest {
         vm.onSignIn()
         awaitCondition(description = "signed in") { vm.uiState.value.signedIn }
 
-        val sent = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val sent = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
         assertEquals("d@example.com", sent["email"]?.jsonPrimitive?.content)
         assertEquals("a password goes as typed", " p w ", sent["password"]?.jsonPrimitive?.content)
         assertEquals("d@example.com", sessions.state.value.email)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a second press while signing in sends nothing more`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}"""))
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build())
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build())
         val vm = loginViewModel()
         dispatcher.scheduler.advanceUntilIdle()
         vm.fill(server.url("/").toString(), "d@example.com", "pw")
@@ -239,7 +238,7 @@ class ViewModelsTest {
         dispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(1, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     private fun failedSignIn(response: MockResponse, server: MockWebServer = MockWebServer()): LoginUiState {
@@ -255,24 +254,24 @@ class ViewModelsTest {
             assertFalse("a failed sign-in must not leave the screen", vm.uiState.value.signedIn)
             return vm.uiState.value
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
     @Test fun `a refused password is the password's error`() = runTest(dispatcher) {
-        val state = failedSignIn(MockResponse().setResponseCode(401).setBody("""{"error":"invalid email or password"}"""))
+        val state = failedSignIn(MockResponse.Builder().code(401).body("""{"error":"invalid email or password"}""").build())
         assertEquals(LoginError.InvalidCredentials, state.error)
     }
 
     @Test fun `a server error is not blamed on the fields`() = runTest(dispatcher) {
         // Before, a 500 said "Enter a server URL, email, and password." with every field filled in.
-        val state = failedSignIn(MockResponse().setResponseCode(500))
+        val state = failedSignIn(MockResponse.Builder().code(500).build())
         assertEquals(LoginError.ServerError, state.error)
     }
 
     @Test fun `no answer is unreachable and opens the server field`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build())
         val url = server.url("/").toString()
         // A returning driver, whose server is a quiet line until something is wrong with it.
         val vm = loginViewModel(FakeSessionStore().apply { state.value = Session(serverUrl = url, token = null, issuedAtEpochSec = null, email = "d@example.com") })
@@ -285,7 +284,7 @@ class ViewModelsTest {
 
         assertEquals(LoginError.Unreachable(url), vm.uiState.value.error)
         assertTrue("the error goes under the server field, so it shows", vm.uiState.value.showsServerField)
-        server.shutdown()
+        server.close()
     }
 
     private fun assertNotATrackerServer(response: MockResponse) {
@@ -296,24 +295,24 @@ class ViewModelsTest {
     }
 
     @Test fun `a 404 is not a tracker server`() = runTest(dispatcher) {
-        assertNotATrackerServer(MockResponse().setResponseCode(404).setBody("404 page not found"))
+        assertNotATrackerServer(MockResponse.Builder().code(404).body("404 page not found").build())
     }
 
     @Test fun `a 405 is not a tracker server`() = runTest(dispatcher) {
-        assertNotATrackerServer(MockResponse().setResponseCode(405))
+        assertNotATrackerServer(MockResponse.Builder().code(405).build())
     }
 
     @Test fun `a web page is not a tracker server`() = runTest(dispatcher) {
-        assertNotATrackerServer(MockResponse().setBody("<!doctype html><html><body>Sign in to the Wi-Fi</body></html>"))
+        assertNotATrackerServer(MockResponse.Builder().body("<!doctype html><html><body>Sign in to the Wi-Fi</body></html>").build())
     }
 
     @Test fun `a 200 with other JSON is not a tracker server`() = runTest(dispatcher) {
-        assertNotATrackerServer(MockResponse().setBody("""{"status":"ok"}"""))
+        assertNotATrackerServer(MockResponse.Builder().body("""{"status":"ok"}""").build())
     }
 
     @Test fun `a 429 says wait, and doesn't open the server field`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"too many attempts"}"""))
+        server.enqueue(MockResponse.Builder().code(429).body("""{"error":"too many attempts"}""").build())
         val url = server.url("/").toString()
         // A returning driver, whose server is a quiet line until something is wrong with it.
         val vm = loginViewModel(FakeSessionStore().apply { state.value = Session(serverUrl = url, token = null, issuedAtEpochSec = null, email = "d@example.com") })
@@ -329,13 +328,13 @@ class ViewModelsTest {
         assertEquals(url, vm.server.text.toString())
         assertEquals("d@example.com", vm.email.text.toString())
         assertEquals("pw", vm.password.text.toString())
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a 500 stays a server error`() = runTest(dispatcher) {
         // With a gateway's web page for a body, which a 5xx never gets as far as reading.
         for (status in listOf(500, 502, 503)) {
-            val state = failedSignIn(MockResponse().setResponseCode(status).setBody("<html><body>Bad gateway</body></html>"))
+            val state = failedSignIn(MockResponse.Builder().code(status).body("<html><body>Bad gateway</body></html>").build())
             assertEquals("for $status", LoginError.ServerError, state.error)
             assertFalse("for $status", state.changingServer)
         }
@@ -344,7 +343,7 @@ class ViewModelsTest {
     // The server signs a viewer in, for its admin site, and refuses it every driver call after.
     @Test fun `a viewer's sign-in says the account can only view, and keeps nothing`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"${jwtFor("9", role = "viewer")}","refresh_token":"r9","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"${jwtFor("9", role = "viewer")}","refresh_token":"r9","expires_in":900}""").build())
         val sessions = FakeSessionStore()
         val vm = loginViewModel(sessions)
         dispatcher.scheduler.advanceUntilIdle()
@@ -358,12 +357,12 @@ class ViewModelsTest {
         assertFalse(vm.uiState.value.loading)
         assertFalse("nothing is wrong with the server", vm.uiState.value.changingServer)
         assertEquals(Session(serverUrl = null, token = null, issuedAtEpochSec = null), sessions.state.value)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a 400 is not blamed on the address`() = runTest(dispatcher) {
         // The server's own answer to a bad body, so it is a tracker server, and a bug if the app ever gets this.
-        val state = failedSignIn(MockResponse().setResponseCode(400).setBody("""{"error":"invalid request body"}"""))
+        val state = failedSignIn(MockResponse.Builder().code(400).body("""{"error":"invalid request body"}""").build())
         assertEquals(LoginError.ServerError, state.error)
     }
 
@@ -378,7 +377,7 @@ class ViewModelsTest {
 
     @Test fun `signing in again with a server that isn't one keeps the field closed and shows the banner`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse.Builder().code(404).build())
         val url = server.url("/").toString()
         val vm = loginViewModel(
             sessionStore = FakeSessionStore().apply { state.value = Session(serverUrl = url, token = null, issuedAtEpochSec = null, email = "d@example.com") },
@@ -394,7 +393,7 @@ class ViewModelsTest {
         assertEquals(LoginError.NotATrackerServer(url), vm.uiState.value.error)
         assertFalse("the open trip is on this server, so it cannot be changed here", vm.uiState.value.showsServerField)
         assertEquals(R.string.login_error_not_tracker, bannerOf(vm.uiState.value.error)?.text)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a cleartext refusal maps to its own error, not to no network`() {
@@ -420,31 +419,26 @@ class ViewModelsTest {
             assertNotEquals(ApiError.CleartextBlocked, error)
             assertNotEquals("not no network either: something answered", ApiError.Other("network"), error)
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
-    @Test fun `the network policy's refusal says https is required`() = runTest(dispatcher) {
-        // OkHttp asks its platform, which on a phone is the network security policy; on the JVM it always says yes, so
-        // only that answer is faked here. CleartextPolicyTest runs the real policy on a device.
-        Platform.resetForTests(object : Platform() {
-            override fun isCleartextTrafficPermitted(hostname: String) = false
-        })
+    @Test fun `a client that does not allow cleartext refuses an http address, and that says https is required`() {
+        // On a phone it is the network security policy that refuses http: OkHttp then throws the same
+        // UnknownServiceException it throws here for a client with no cleartext connection spec. CleartextPolicyTest
+        // runs the real policy on a device.
         val server = MockWebServer().apply { start() }
         try {
-            val vm = loginViewModel()
-            dispatcher.scheduler.advanceUntilIdle()
-            vm.fill(server.url("/").toString(), "d@example.com", "pw")
+            val httpsOnly = OkHttpClient.Builder().connectionSpecs(listOf(ConnectionSpec.MODERN_TLS)).build()
+            val address = server.url("/")
+            val refusal = assertThrows(UnknownServiceException::class.java) {
+                httpsOnly.newCall(Request.Builder().url(address).build()).execute()
+            }
 
-            vm.onSignIn()
-            awaitCondition(description = "sign-in failure surfaced") { vm.uiState.value.error != null }
-
-            assertEquals(LoginError.HttpsRequired, vm.uiState.value.error)
-            assertTrue("the error goes under the server field, so it shows", vm.uiState.value.changingServer)
+            assertEquals(ApiError.CleartextBlocked, mapLoginError(refusal, address.toString()))
             assertEquals("refused before it connected", 0, server.requestCount)
         } finally {
-            Platform.resetForTests()
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -485,7 +479,7 @@ class ViewModelsTest {
             dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     answered.incrementAndGet()
-                    return MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""")
+                    return MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build()
                 }
             }
             start()
@@ -500,7 +494,7 @@ class ViewModelsTest {
 
         assertEquals(LoginError.Unreachable("https://localhost:${server.port}/"), vm.uiState.value.error)
         assertEquals(0, answered.get())
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `an address that can't be one is refused without asking anyone`() = runTest(dispatcher) {
@@ -531,7 +525,7 @@ class ViewModelsTest {
         assertEquals(LoginError.InvalidAddress, vm.uiState.value.error)
         assertFalse(vm.uiState.value.loading)
         assertEquals(0, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a scheme typed wrong is an address that can't be one, not a server called https`() = runTest(dispatcher) {
@@ -548,7 +542,7 @@ class ViewModelsTest {
 
     @Test fun `the address is saved as it was used`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build())
         val sessionStore = FakeSessionStore()
         val vm = loginViewModel(sessionStore)
         dispatcher.scheduler.advanceUntilIdle()
@@ -558,7 +552,7 @@ class ViewModelsTest {
         awaitCondition(description = "signed in") { vm.uiState.value.signedIn }
 
         assertEquals(server.url("/").toString(), sessionStore.state.value.serverUrl)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `typing clears the error`() = runTest(dispatcher) {
@@ -658,7 +652,7 @@ class ViewModelsTest {
 
     @Test fun `a managed server locks the field and is what signs in`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build())
         val managed = server.url("/").toString()
         val sessionStore = FakeSessionStore().apply {
             state.value = Session(serverUrl = "https://saved.example.org/", token = null, issuedAtEpochSec = null, email = "d@example.com")
@@ -674,12 +668,12 @@ class ViewModelsTest {
 
         assertEquals(1, server.requestCount)
         assertEquals(managed, sessionStore.state.value.serverUrl)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a failed sign-in doesn't open a managed server's field`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build())
         val managed = server.url("/").toString()
         val vm = loginViewModel(managed = managedAs(managed))
         dispatcher.scheduler.advanceUntilIdle()
@@ -692,7 +686,7 @@ class ViewModelsTest {
         assertFalse("the driver can't change it", vm.uiState.value.changingServer)
         assertFalse(vm.uiState.value.showsServerField)
         assertEquals("the banner names the server instead", R.string.login_error_unreachable, bannerOf(vm.uiState.value.error)?.text)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a managed server that changes while Sign in shows is picked up`() = runTest(dispatcher) {
@@ -830,7 +824,7 @@ class ViewModelsTest {
 
     @Test fun `a link, then a sign-in somewhere else, saves only what was signed in to`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r1","expires_in":900}""").build())
         val sessionStore = FakeSessionStore()
         val setup = setupOver(sessionStore)
         val vm = loginViewModel(sessionStore, serverSetup = setup)
@@ -842,7 +836,7 @@ class ViewModelsTest {
         awaitCondition(description = "signed in") { vm.uiState.value.signedIn }
 
         assertEquals(server.url("/").toString(), sessionStore.state.value.serverUrl)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a token left on the phone is never paired with a link's host`() = runTest(dispatcher) {
@@ -946,7 +940,7 @@ class ViewModelsTest {
 
     @Test fun `signing in again keeps the server closed when it cannot be reached`() = runTest(dispatcher) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build())
         val url = server.url("/").toString()
         val vm = loginViewModel(
             sessionStore = FakeSessionStore().apply { state.value = Session(serverUrl = url, token = null, issuedAtEpochSec = null, email = "d@example.com") },
@@ -961,7 +955,7 @@ class ViewModelsTest {
 
         assertEquals(LoginError.Unreachable(url), vm.uiState.value.error)
         assertFalse("the open trip is on this server, so it cannot be changed here", vm.uiState.value.showsServerField)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a first sign-in looks for no trip`() = runTest(dispatcher) {
@@ -1155,7 +1149,7 @@ class ViewModelsTest {
     private fun unownedQueue() = FakeOfflineFixQueue().apply { queued.addLast(queuedFix) }
 
     private suspend fun signIn(queue: OfflineFixQueue, server: MockWebServer, email: String) {
-        server.enqueue(MockResponse().setBody("""{"access_token":"jwt","refresh_token":"r","expires_in":900}"""))
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt","refresh_token":"r","expires_in":900}""").build())
         val auth = AuthRepository(FakeSessionStore(), FakeTripStateStore(), ApiFactory { null }, TrackerApiProvider { error("no logout") }, queue, FakeBacklogUploadScheduler(), clock = { 0L })
         val result = auth.login(server.url("/").toString(), email, "pw")
         assertTrue("the sign-in itself must succeed: ${result.exceptionOrNull()}", result.isSuccess)
@@ -1172,7 +1166,7 @@ class ViewModelsTest {
         signIn(queue, server, " d@example.com")
 
         assertEquals(listOf(queuedFix), queue.queued.toList())
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `another driver signing in still drops a restored session's fixes`() = runTest(dispatcher) {
@@ -1184,7 +1178,7 @@ class ViewModelsTest {
         signIn(queue, server, "e@example.com")
 
         assertEquals(emptyList<LocationReportDto>(), queue.queued.toList())
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `launch leaves a queue that has an owner alone`() = runTest(dispatcher) {
@@ -1274,7 +1268,7 @@ class ViewModelsTest {
         block: (VehicleViewModel, FakeVehiclePrefsStore) -> Unit,
     ) {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setBody(body))
+        server.enqueue(MockResponse.Builder().body(body).build())
         try {
             val sessions = FakeSessionStore()
             val repo = VehicleRepository(
@@ -1285,7 +1279,7 @@ class ViewModelsTest {
             awaitCondition(description = "vehicles loaded") { vm.uiState.value is VehiclesUiState.Loaded }
             block(vm, prefs)
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -1475,7 +1469,7 @@ class ViewModelsTest {
      * [response], waits for the load to settle, and runs [block] against it.
      */
     private fun withRoutesViewModel(
-        response: MockResponse = MockResponse().setBody(catalogRoutesJson),
+        response: MockResponse = MockResponse.Builder().body(catalogRoutesJson).build(),
         store: FakeTripStateStore = FakeTripStateStore(),
         block: (RoutesViewModel) -> Unit,
     ) {
@@ -1486,7 +1480,7 @@ class ViewModelsTest {
             awaitCondition(description = "routes settled") { vm.uiState.value !is RoutesUiState.Loading }
             block(vm)
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -1498,9 +1492,9 @@ class ViewModelsTest {
     }
 
     @Test fun `a route with only a long name keeps it with its badge, for TalkBack`() = runTest(dispatcher) {
-        val longOnly = MockResponse().setBody(
+        val longOnly = MockResponse.Builder().body(
             """{"routes":[{"id":"R40","short_name":"","long_name":"Kencom - Kikuyu","color":"","text_color":"","type":3}]}""",
-        )
+        ).build()
         withRoutesViewModel(response = longOnly) { vm ->
             assertEquals(listOf("Kencom - Kikuyu"), loadedRoutes(vm).visible.map { it.badge.spoken })
         }
@@ -1566,7 +1560,7 @@ class ViewModelsTest {
     @Test fun `a search does not change rows into a grid`() = runTest(dispatcher) {
         val mixed = """{"routes":[{"id":"R7","short_name":"7","long_name":"","color":"","text_color":"","type":3},""" +
             """{"id":"R8","short_name":"8","long_name":"Rainier Beach","color":"","text_color":"","type":3}]}"""
-        withRoutesViewModel(response = MockResponse().setBody(mixed)) { vm ->
+        withRoutesViewModel(response = MockResponse.Builder().body(mixed).build()) { vm ->
             assertFalse(loadedRoutes(vm).grid)
 
             // Only the unnamed route is left, but the layout follows the whole feed.
@@ -1577,10 +1571,10 @@ class ViewModelsTest {
     }
 
     @Test fun `a failed route load offers a retry, and a 401 ends the session`() = runTest(dispatcher) {
-        withRoutesViewModel(response = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)) { vm ->
+        withRoutesViewModel(response = MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build()) { vm ->
             assertEquals(RoutesUiState.Error, vm.uiState.value)
         }
-        withRoutesViewModel(response = MockResponse().setResponseCode(401).setBody("""{"error":"bad token"}""")) { vm ->
+        withRoutesViewModel(response = MockResponse.Builder().code(401).body("""{"error":"bad token"}""").build()) { vm ->
             // Retrying with the same dead token only fails again; the driver has to sign in.
             assertEquals(RoutesUiState.SessionEnded, vm.uiState.value)
         }
@@ -1588,16 +1582,16 @@ class ViewModelsTest {
 
     @Test fun `a server with no schedule has no routes to offer and no retry`() = runTest(dispatcher) {
         // net/http's own 404: GTFS_STATIC_URL is unset, so the catalog was never registered.
-        val unregistered = MockResponse().setResponseCode(404)
+        val unregistered = MockResponse.Builder().code(404)
             .setHeader("Content-Type", "text/plain; charset=utf-8")
-            .setBody("404 page not found\n")
+            .body("404 page not found\n").build()
         withRoutesViewModel(response = unregistered) { vm ->
             assertEquals(RoutesUiState.NoSchedule, vm.uiState.value)
         }
     }
 
     @Test fun `a schedule that is still loading reads the same as none`() = runTest(dispatcher) {
-        val loading = MockResponse().setResponseCode(503).setBody("""{"error":"schedule data unavailable"}""")
+        val loading = MockResponse.Builder().code(503).body("""{"error":"schedule data unavailable"}""").build()
         withRoutesViewModel(response = loading) { vm ->
             // Both mean "nothing to pick from"; neither is a failure the driver can act on.
             assertEquals(RoutesUiState.NoSchedule, vm.uiState.value)
@@ -1626,12 +1620,12 @@ class ViewModelsTest {
      */
     private fun withRunsViewModel(
         tripsBody: String = twoRunsJson,
-        tripsReply: () -> MockResponse = { MockResponse().setBody(tripsBody) },
+        tripsReply: () -> MockResponse = { MockResponse.Builder().body(tripsBody).build() },
         holdRuns: CountDownLatch? = null,
         now: String = "2026-09-22T08:05:00-07:00",
-        geometry: () -> MockResponse = { MockResponse().setBody(t1GeometryJson) },
+        geometry: () -> MockResponse = { MockResponse.Builder().body(t1GeometryJson).build() },
         startResponses: List<MockResponse> = emptyList(),
-        endResponse: () -> MockResponse = { MockResponse().setBody("""{"status":"trip ended"}""") },
+        endResponse: () -> MockResponse = { MockResponse.Builder().body("""{"status":"trip ended"}""").build() },
         geometryStore: TripGeometryStore = FakeTripGeometryStore(),
         extraArgs: Map<String, String> = emptyMap(),
         wallClock: (() -> Long)? = null,
@@ -1644,9 +1638,9 @@ class ViewModelsTest {
         // posts, and a reload fetches the list again.
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.path == "/api/v1/trips/start" -> starts.poll() ?: MockResponse().setResponseCode(500)
-                request.path == "/api/v1/trips/end" -> endResponse()
-                request.path.orEmpty().startsWith("/api/v1/gtfs/trips/") -> geometry()
+                request.target == "/api/v1/trips/start" -> starts.poll() ?: MockResponse.Builder().code(500).build()
+                request.target == "/api/v1/trips/end" -> endResponse()
+                request.target.orEmpty().startsWith("/api/v1/gtfs/trips/") -> geometry()
                 else -> {
                     holdRuns?.await(5, TimeUnit.SECONDS)
                     tripsReply()
@@ -1669,7 +1663,7 @@ class ViewModelsTest {
             if (holdRuns == null) awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
             block(vm, server, serviceController, tripState)
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -1778,7 +1772,7 @@ class ViewModelsTest {
         withRunsViewModel { vm, server, _, _ ->
             // The ViewModel reads routeId from its SavedStateHandle and loads in init, so the
             // screen has no load() to re-run — which is what made every rotation refetch.
-            assertEquals("/api/v1/gtfs/routes/R1/trips", server.takeRequest().path)
+            assertEquals("/api/v1/gtfs/routes/R1/trips", server.takeRequest().target)
             assertEquals(1, server.requestCount)
             assertEquals(listOf("T1", "T4"), loadedRuns(vm).page.runs.map { it.id })
         }
@@ -1805,13 +1799,13 @@ class ViewModelsTest {
             """{"route_id":"R2","service_date":"20260921","timezone":"America/Los_Angeles","trips":[""" +
                 """{"id":"T3","headsign":"Loop","direction_id":1,"starts_at":"2026-09-22T01:00:00-07:00",""" +
                 """"ends_at":"2026-09-22T01:20:00-07:00","first_stop":"Stop LP1","last_stop":"Stop LP1"}]}"""
-        val started = MockResponse().setResponseCode(201).setBody(
+        val started = MockResponse.Builder().code(201).body(
             """{"id":9,"user_id":1,"vehicle_id":"bus-1","route_id":"R2","gtfs_trip_id":"T3","start_time":"2026-09-22T08:00:00Z","status":"active"}""",
-        )
+        ).build()
         withRunsViewModel(
             tripsBody = afterMidnight,
             now = "2026-09-22T01:05:00-07:00",
-            geometry = { MockResponse().setBody(TripFixtures.tripJson(id = "T3", serviceDate = "20260921")) },
+            geometry = { MockResponse.Builder().body(TripFixtures.tripJson(id = "T3", serviceDate = "20260921")).build() },
             startResponses = listOf(started),
         ) { vm, _, _, tripState ->
             vm.onStartRun("T3")
@@ -1822,9 +1816,9 @@ class ViewModelsTest {
     }
 
     @Test fun `starting a run sends the catalog's route id and trip id, then starts tracking`() = runTest(dispatcher) {
-        val started = MockResponse().setResponseCode(201).setBody(
+        val started = MockResponse.Builder().code(201).body(
             """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
-        )
+        ).build()
         withRunsViewModel(startResponses = listOf(started)) { vm, server, serviceController, _ ->
             vm.onStartRun("T1")
             awaitCondition(description = "trip started") { tripStarted(vm) }
@@ -1832,7 +1826,7 @@ class ViewModelsTest {
             assertEquals(1, serviceController.startCount)
             server.takeRequest() // the trips call
             server.takeRequest() // the run's geometry
-            val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            val body = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
             // The whole point of the picker: real ids from the schedule, not typed ones.
             assertEquals("R1", body["route_id"]!!.jsonPrimitive.content)
             assertEquals("T1", body["gtfs_trip_id"]!!.jsonPrimitive.content)
@@ -1869,7 +1863,7 @@ class ViewModelsTest {
     @Test fun `a run confirmed while the runs load is not started if they fail to load, nor once they do`() = runTest(dispatcher) {
         val runs = CountDownLatch(1)
         val calls = AtomicInteger()
-        val reply = { if (calls.getAndIncrement() == 0) MockResponse().setResponseCode(500) else MockResponse().setBody(twoRunsJson) }
+        val reply = { if (calls.getAndIncrement() == 0) MockResponse.Builder().code(500).build() else MockResponse.Builder().body(twoRunsJson).build() }
         withRunsViewModel(tripsReply = reply, startResponses = listOf(t1Started), holdRuns = runs) { vm, server, serviceController, _ ->
             vm.onStartRun("T1")
 
@@ -1898,8 +1892,8 @@ class ViewModelsTest {
 
     @Test fun `starting a run maps 403 to NOT_ASSIGNED and 409 to TRIP_ACTIVE`() = runTest(dispatcher) {
         val refusals = listOf(
-            MockResponse().setResponseCode(403).setBody("""{"error":"driver is not assigned to this vehicle"}"""),
-            MockResponse().setResponseCode(409).setBody("""{"error":"driver already has an active trip"}"""),
+            MockResponse.Builder().code(403).body("""{"error":"driver is not assigned to this vehicle"}""").build(),
+            MockResponse.Builder().code(409).body("""{"error":"driver already has an active trip"}""").build(),
         )
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(startResponses = refusals, sessionStore = store) { vm, _, serviceController, _ ->
@@ -1915,7 +1909,7 @@ class ViewModelsTest {
     }
 
     @Test fun `a start refused because another driver holds the vehicle says so`() = runTest(dispatcher) {
-        val refusal = MockResponse().setResponseCode(409).setBody("""{"error":"vehicle already has an active trip"}""")
+        val refusal = MockResponse.Builder().code(409).body("""{"error":"vehicle already has an active trip"}""").build()
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(startResponses = listOf(refusal), sessionStore = store) { vm, _, serviceController, _ ->
             vm.onStartRun("T1")
@@ -1927,7 +1921,7 @@ class ViewModelsTest {
     }
 
     @Test fun `a start refused because the vehicle is out of service says so`() = runTest(dispatcher) {
-        val refusal = MockResponse().setResponseCode(409).setBody("""{"error":"vehicle is inactive"}""")
+        val refusal = MockResponse.Builder().code(409).body("""{"error":"vehicle is inactive"}""").build()
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(startResponses = listOf(refusal), sessionStore = store) { vm, _, serviceController, _ ->
             vm.onStartRun("T1")
@@ -1940,8 +1934,8 @@ class ViewModelsTest {
 
     @Test fun `a start the network or the server fails keeps the session and offers Try again`() = runTest(dispatcher) {
         val failures = listOf(
-            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) to TripError.NETWORK,
-            MockResponse().setResponseCode(500).setBody("""{"error":"failed to start trip"}""") to TripError.OTHER,
+            MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build() to TripError.NETWORK,
+            MockResponse.Builder().code(500).body("""{"error":"failed to start trip"}""").build() to TripError.OTHER,
         )
         for ((failure, error) in failures) {
             val store = FakeSessionStore().apply { state.value = signedIn }
@@ -1997,7 +1991,7 @@ class ViewModelsTest {
     }
 
     @Test fun `a leftover end that fails is reported as the previous trip, not this one`() = runTest(dispatcher) {
-        val refused = { MockResponse().setResponseCode(500).setBody("""{"error":"failed to end trip"}""") }
+        val refused = { MockResponse.Builder().code(500).body("""{"error":"failed to end trip"}""").build() }
         withRunsViewModel(endResponse = refused) { vm, server, serviceController, tripState ->
             tripState.unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, null))
             vm.onStartRun("T1")
@@ -2010,9 +2004,9 @@ class ViewModelsTest {
     }
 
     @Test fun `a second tap while a start is in flight is ignored`() = runTest(dispatcher) {
-        val started = MockResponse().setResponseCode(201).setBody(
+        val started = MockResponse.Builder().code(201).body(
             """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
-        )
+        ).build()
         withRunsViewModel(startResponses = listOf(started)) { vm, server, _, _ ->
             vm.onStartRun("T1")
             // The rows are disabled while a start is in flight, but a tap already on its way in
@@ -2029,7 +2023,7 @@ class ViewModelsTest {
     @Test fun `the account button waits while a start is in flight`() = runTest(dispatcher) {
         // Holds the run's geometry back, which the start waits on before it posts.
         val held = CountDownLatch(1)
-        withRunsViewModel(geometry = { held.await(5, TimeUnit.SECONDS); MockResponse().setBody(t1GeometryJson) }) { vm, _, _, _ ->
+        withRunsViewModel(geometry = { held.await(5, TimeUnit.SECONDS); MockResponse.Builder().body(t1GeometryJson).build() }) { vm, _, _, _ ->
             assertTrue("before the tap", canSignOut(vm.uiState.value))
 
             vm.onStartRun("T1")
@@ -2046,12 +2040,12 @@ class ViewModelsTest {
     // --- Starting a run: the geometry is fetched and checked before the server is told ---
 
     private fun requestPaths(server: MockWebServer): List<String> =
-        List(server.requestCount) { server.takeRequest().path.orEmpty() }
+        List(server.requestCount) { server.takeRequest().target.orEmpty() }
 
     @Test fun `the run's geometry is fetched before the trip is started`() = runTest(dispatcher) {
-        val started = MockResponse().setResponseCode(201).setBody(
+        val started = MockResponse.Builder().code(201).body(
             """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
-        )
+        ).build()
         withRunsViewModel(startResponses = listOf(started)) { vm, server, _, _ ->
             vm.onStartRun("T1")
             awaitCondition(description = "trip started") { tripStarted(vm) }
@@ -2067,7 +2061,7 @@ class ViewModelsTest {
         val onePoint = TripFixtures.tripJson(serviceDate = "20260922", points = "[[47.6,-122.33]]")
         val geometryStore = FakeTripGeometryStore()
         withRunsViewModel(
-            geometry = { MockResponse().setBody(onePoint) },
+            geometry = { MockResponse.Builder().body(onePoint).build() },
             geometryStore = geometryStore,
         ) { vm, server, serviceController, tripState ->
             vm.onStartRun("T1")
@@ -2084,7 +2078,7 @@ class ViewModelsTest {
 
     @Test fun `a run with no stops is refused before the server is told`() = runTest(dispatcher) {
         val noStops = TripFixtures.tripJson(serviceDate = "20260922", stops = "[]")
-        withRunsViewModel(geometry = { MockResponse().setBody(noStops) }) { vm, server, _, _ ->
+        withRunsViewModel(geometry = { MockResponse.Builder().body(noStops).build() }) { vm, server, _, _ ->
             vm.onStartRun("T1")
             awaitCondition(description = "refusal surfaced") { loadedRuns(vm).error != null }
             assertFalse("a run with nothing to judge against must not start", tripStarted(vm))
@@ -2095,7 +2089,7 @@ class ViewModelsTest {
     }
 
     @Test fun `a run gone out of service is refused, and a reload clears the refusal`() = runTest(dispatcher) {
-        val notActive = MockResponse().setResponseCode(422).setBody("""{"error":"trip not active on date"}""")
+        val notActive = MockResponse.Builder().code(422).body("""{"error":"trip not active on date"}""").build()
         withRunsViewModel(geometry = { notActive }) { vm, server, _, _ ->
             vm.onStartRun("T1")
             awaitCondition(description = "refusal surfaced") { loadedRuns(vm).error != null }
@@ -2117,7 +2111,7 @@ class ViewModelsTest {
         // The list was loaded for the 22nd; past 03:00 on the 23rd the server resolves the same
         // run to the 23rd, which the list's service date would then misreport in the feed.
         val nextDay = TripFixtures.tripJson(serviceDate = "20260923")
-        withRunsViewModel(geometry = { MockResponse().setBody(nextDay) }) { vm, server, _, _ ->
+        withRunsViewModel(geometry = { MockResponse.Builder().body(nextDay).build() }) { vm, server, _, _ ->
             vm.onStartRun("T1")
             awaitCondition(description = "refusal surfaced") { loadedRuns(vm).error != null }
             assertFalse("a run dated to another day must not start", tripStarted(vm))
@@ -2127,9 +2121,9 @@ class ViewModelsTest {
         }
     }
 
-    private val t1Started = MockResponse().setResponseCode(201).setBody(
+    private val t1Started = MockResponse.Builder().code(201).body(
         """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
-    )
+    ).build()
 
     @Test fun `a started run's geometry is saved for the tracking service`() = runTest(dispatcher) {
         val geometryStore = FakeTripGeometryStore()
@@ -2166,7 +2160,7 @@ class ViewModelsTest {
 
     private val signedIn = Session("https://tracker.example.com/", "a1", 100L, "r1", 1_000L, "d@example.com")
 
-    private fun unauthorized() = MockResponse().setResponseCode(401).setBody("""{"error":"invalid or expired token"}""")
+    private fun unauthorized() = MockResponse.Builder().code(401).body("""{"error":"invalid or expired token"}""").build()
 
     /** A picker, whichever it is, in terms of its own states. [goodReply] is a body that loads it. */
     private class Picker(
@@ -2224,10 +2218,10 @@ class ViewModelsTest {
                 val provider = TrackerApiProvider { ApiFactory { "jwt" }.create(server.url("/").toString()) }
                 val picker = build(provider, storeFor(store))
                 server.enqueue(firstReply())
-                server.enqueue(MockResponse().setBody(picker.goodReply))
+                server.enqueue(MockResponse.Builder().body(picker.goodReply).build())
                 block(picker, store)
             } finally {
-                server.shutdown()
+                server.close()
             }
         }
     }
@@ -2245,8 +2239,8 @@ class ViewModelsTest {
 
     @Test fun `a failed load keeps the session and offers a retry`() = runTest(dispatcher) {
         val failures = listOf(
-            { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START) },
-            { MockResponse().setResponseCode(500).setBody("""{"error":"internal server error"}""") },
+            { MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build() },
+            { MockResponse.Builder().code(500).body("""{"error":"internal server error"}""").build() },
         )
         for (failure in failures) {
             onEachPicker(firstReply = failure) { picker, store ->
@@ -2311,7 +2305,7 @@ class ViewModelsTest {
         val viewer = signedIn.copy(token = jwtFor("9", role = "viewer"))
         val store = FakeSessionStore().apply { state.value = viewer }
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"forbidden"}"""))
+        server.enqueue(MockResponse.Builder().code(403).body("""{"error":"forbidden"}""").build())
         try {
             val provider = TrackerApiProvider { ApiFactory { viewer.token }.create(server.url("/").toString()) }
             val vm = VehicleViewModel(VehicleRepository(provider, store), FakeVehiclePrefsStore(), authOver(store))
@@ -2321,7 +2315,7 @@ class ViewModelsTest {
             assertEquals("the server and the email stay for Sign in", Session(viewer.serverUrl, null, null, email = viewer.email), store.state.value)
             assertEquals(1, server.requestCount)
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -2329,8 +2323,8 @@ class ViewModelsTest {
 
     private val driver2 = jwtFor("2")
 
-    private fun ended() = MockResponse().setBody("""{"status":"trip ended"}""")
-    private fun loggedOut() = MockResponse().setResponseCode(204)
+    private fun ended() = MockResponse.Builder().body("""{"status":"trip ended"}""").build()
+    private fun loggedOut() = MockResponse.Builder().code(204).build()
 
     /**
      * Like [awaitCondition], but the test clock moves on no faster than real time. Skipping ahead, as advanceUntilIdle
@@ -2370,7 +2364,7 @@ class ViewModelsTest {
             awaitInRealTime("signed out") { vm.uiState.value.signedOut }
         }
 
-        override fun close() = server.shutdown()
+        override fun close() = server.close()
     }
 
     @Test fun `the menu shows who is signed in, and the server as its host`() = runTest(dispatcher) {
@@ -2393,7 +2387,7 @@ class ViewModelsTest {
 
             s.signOut()
 
-            assertEquals(listOf("/api/v1/trips/end", "/api/v1/auth/logout"), s.requests().map { it.path })
+            assertEquals(listOf("/api/v1/trips/end", "/api/v1/auth/logout"), s.requests().map { it.target })
             assertEquals("the server stays, and nothing else", Session(s.serverUrl, null, null), s.sessions.state.value)
             assertEquals(emptyList<UnconfirmedEnd>(), s.trips.unconfirmedEnds.first())
         }
@@ -2422,19 +2416,19 @@ class ViewModelsTest {
             s.vm.onSignOut()
             awaitInRealTime("the screen heard") { screen.isCompleted }
 
-            assertEquals("Bearer $driver2", s.requests().single().getHeader("Authorization"))
+            assertEquals("Bearer $driver2", s.requests().single().headers["Authorization"])
             assertNull(tokenWhenSignedOut)
         }
     }
 
     @Test fun `a failed end doesn't stop the sign-out`() = runTest(dispatcher) {
         SignOut(trips = FakeTripStateStore().apply { unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, "2")) }).use { s ->
-            s.server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"failed to end trip"}"""))
+            s.server.enqueue(MockResponse.Builder().code(500).body("""{"error":"failed to end trip"}""").build())
             s.server.enqueue(loggedOut())
 
             s.signOut()
 
-            assertEquals(listOf("/api/v1/trips/end", "/api/v1/auth/logout"), s.requests().map { it.path })
+            assertEquals(listOf("/api/v1/trips/end", "/api/v1/auth/logout"), s.requests().map { it.target })
             assertEquals(Session(s.serverUrl, null, null), s.sessions.state.value)
             assertEquals("kept for driver 2's next start", listOf(UnconfirmedEnd(7L, "2")), s.trips.unconfirmedEnds.first())
         }
@@ -2442,9 +2436,9 @@ class ViewModelsTest {
 
     @Test fun `a failed logout still signs out on this phone`() = runTest(dispatcher) {
         val failures = mapOf(
-            "500" to MockResponse().setResponseCode(500).setBody("""{"error":"internal server error"}"""),
-            "401" to MockResponse().setResponseCode(401).setBody("""{"error":"invalid or expired token"}"""),
-            "no connection" to MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START),
+            "500" to MockResponse.Builder().code(500).body("""{"error":"internal server error"}""").build(),
+            "401" to MockResponse.Builder().code(401).body("""{"error":"invalid or expired token"}""").build(),
+            "no connection" to MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build(),
         )
         for ((name, failure) in failures) {
             SignOut().use { s ->
@@ -2460,7 +2454,7 @@ class ViewModelsTest {
     // Out of coverage OkHttp would wait 10 s to connect and 10 more to read, for each call.
     @Test fun `a server that doesn't answer can't hold the driver up`() = runTest(dispatcher) {
         SignOut().use { s ->
-            s.server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            s.server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build())
 
             s.vm.onSignOut()
             dispatcher.scheduler.runCurrent()
@@ -2487,7 +2481,7 @@ class ViewModelsTest {
             s.vm.onSignOut()
             s.signOut()
 
-            assertEquals(listOf("/api/v1/auth/logout"), s.requests().map { it.path })
+            assertEquals(listOf("/api/v1/auth/logout"), s.requests().map { it.target })
         }
     }
 
@@ -2538,7 +2532,7 @@ class ViewModelsTest {
     // Swiping the app away mid sign-out clears the view model; the driver must not be signed in at the next launch.
     @Test fun `a sign-out still forgets the driver when its screen goes first`() = runTest(dispatcher) {
         SignOut(storeFor = slowToClear).use { s ->
-            s.server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            s.server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build())
             val owner = ViewModelStore()
             val vm = ViewModelProvider.create(owner, viewModelFactory { initializer { s.vm } })[AccountViewModel::class]
 
@@ -2561,7 +2555,7 @@ class ViewModelsTest {
      * signed in, whose server answers each end with [endResponse].
      */
     private fun withTrackingViewModel(
-        endResponse: MockResponse = MockResponse().setBody("""{"status":"trip ended"}"""),
+        endResponse: MockResponse = MockResponse.Builder().body("""{"status":"trip ended"}""").build(),
         mapFiles: FakeMapFileSource = FakeMapFileSource(),
         tripState: FakeTripStateStore = FakeTripStateStore().apply { this.tripState.value = t1Trip },
         sessions: SessionStore = FakeSessionStore(),
@@ -2579,7 +2573,7 @@ class ViewModelsTest {
             awaitCondition(description = "active trip loaded") { vm.uiState.value.activeTrip != null }
             block(vm, tracking, geometryStore)
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -2647,7 +2641,7 @@ class ViewModelsTest {
     }
 
     @Test fun `a trip the server did not confirm ended keeps its geometry`() = runTest(dispatcher) {
-        withTrackingViewModel(endResponse = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)) { vm, _, geometryStore ->
+        withTrackingViewModel(endResponse = MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build()) { vm, _, geometryStore ->
             vm.onEndTrip()
             awaitCondition(description = "end failure surfaced") { vm.uiState.value.endTripError }
             assertFalse("an unconfirmed end must not leave the screen", vm.uiState.value.ended)
@@ -2693,7 +2687,7 @@ class ViewModelsTest {
      * answers each end with the next of [endResponses], and runs [block] against it.
      */
     private fun withResumeShiftViewModel(
-        endResponses: List<MockResponse> = listOf(MockResponse().setBody("""{"status":"trip ended"}""")),
+        endResponses: List<MockResponse> = listOf(MockResponse.Builder().body("""{"status":"trip ended"}""").build()),
         geometry: TripGeometry? = TripFixtures.t1,
         trip: ActiveTrip = t1Trip,
         sessions: SessionStore = FakeSessionStore(),
@@ -2718,7 +2712,7 @@ class ViewModelsTest {
             awaitCondition(description = "stored trip loaded") { vm.uiState.value.card != null }
             block(ResumeFixture(vm, server, apiCalls, tripState, geometryStore, serviceController))
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -2956,8 +2950,8 @@ class ViewModelsTest {
             awaitCondition(description = "shift ended") { f.vm.uiState.value.outcome == ResumeOutcome.ENDED }
 
             val request = f.server.takeRequest()
-            assertEquals("/api/v1/trips/end", request.path)
-            val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+            assertEquals("/api/v1/trips/end", request.target)
+            val body = Json.parseToJsonElement(request.body!!.utf8()).jsonObject
             assertEquals(t1Trip.tripDbId.toString(), body["trip_id"]?.jsonPrimitive?.content)
             assertNull(f.tripState.tripState.value)
             assertNull(f.geometryStore.stored)
@@ -2978,7 +2972,7 @@ class ViewModelsTest {
     }
 
     @Test fun endShift_failure_surfacesTheSameErrorAsTracking() = runTest(dispatcher) {
-        val refused = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+        val refused = MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build()
         withResumeShiftViewModel(endResponses = listOf(refused)) { f ->
             f.vm.onEndShift()
             awaitCondition(description = "end failure surfaced") { f.vm.uiState.value.endTripError }
@@ -3002,7 +2996,7 @@ class ViewModelsTest {
     }
 
     @Test fun `a driver who did not mean to end goes back to Resume with the trip as it was`() = runTest(dispatcher) {
-        val refused = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+        val refused = MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build()
         withResumeShiftViewModel(endResponses = listOf(refused)) { f ->
             f.vm.onEndShift()
             awaitCondition(description = "end failure surfaced") { f.vm.uiState.value.endTripError }

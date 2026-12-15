@@ -16,10 +16,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.ResponseBody.Companion.toResponseBody
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -81,30 +81,30 @@ class TripReporterTest {
 
     @Test fun `successful send increments counter and clears problem`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
 
         assertEquals(1, tracking.state.value.fixesSent)
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `network failure sets NO_NETWORK and success recovers`() = runTest {
         val server = MockWebServer().apply { start() }
         val (reporter, tracking) = reporterWith(server)
-        server.shutdown() // force connection failure
+        server.close() // force connection failure
 
         reporter.report(trip, fix())
         assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
 
         val server2 = MockWebServer().apply { start() }
-        server2.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server2.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val reporter2 = reporterFor(ApiFactory { "jwt" }.create(server2.url("/").toString()), tracking)
         reporter2.report(trip, fix())
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-        server2.shutdown()
+        server2.close()
     }
 
     /** A reporter whose client refreshes the token as the app's does, for [session] on [server]. */
@@ -122,48 +122,48 @@ class TripReporterTest {
 
     @Test fun `401 with no refresh token sets AUTH_EXPIRED`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid token"}"""))
+        server.enqueue(MockResponse.Builder().code(401).body("""{"error":"invalid token"}""").build())
         val (reporter, tracking) = refreshingReporterWith(server) { url -> Session(url, "jwt", 0L) }
 
         reporter.report(trip, fix())
 
         assertEquals(TrackingProblem.AUTH_EXPIRED, tracking.state.value.problem)
         assertEquals("nothing to refresh with", 1, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `401 is refreshed and the report goes through`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid token"}"""))
-        server.enqueue(MockResponse().setBody("""{"access_token":"a2","refresh_token":"r2","expires_in":900}"""))
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(401).body("""{"error":"invalid token"}""").build())
+        server.enqueue(MockResponse.Builder().body("""{"access_token":"a2","refresh_token":"r2","expires_in":900}""").build())
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = refreshingReporterWith(server) { url -> Session(url, "a1", 1000L, "r1", 1900L) }
 
         reporter.report(trip, fix())
 
         assertEquals(1, tracking.state.value.fixesSent)
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // The session is still good, so the driver is told about the network, not asked to sign in.
     @Test fun `a refresh that can't get through sets NO_NETWORK, not AUTH_EXPIRED`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid token"}"""))
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal server error"}"""))
+        server.enqueue(MockResponse.Builder().code(401).body("""{"error":"invalid token"}""").build())
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"internal server error"}""").build())
         val (reporter, tracking) = refreshingReporterWith(server) { url -> Session(url, "a1", 1000L, "r1", 1900L) }
 
         reporter.report(trip, fix())
 
         assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `three consecutive timestamp 400s set CLOCK_SKEW`() = runTest {
         val server = MockWebServer().apply { start() }
         repeat(3) {
-            server.enqueue(MockResponse().setResponseCode(400)
-                .setBody("""{"error":"timestamp must be within 5 minutes of server time"}"""))
+            server.enqueue(MockResponse.Builder().code(400)
+                .body("""{"error":"timestamp must be within 5 minutes of server time"}""").build())
         }
         val (reporter, tracking) = reporterWith(server)
 
@@ -171,14 +171,14 @@ class TripReporterTest {
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         reporter.report(trip, fix())
         assertEquals(TrackingProblem.CLOCK_SKEW, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // A 429 says nothing about the server either way, so a server error the driver is already shown stays shown.
     @Test fun `429 is dropped and keeps the status as it was`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
-        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"rate limit exceeded"}"""))
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"internal"}""").build())
+        server.enqueue(MockResponse.Builder().code(429).body("""{"error":"rate limit exceeded"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
@@ -189,12 +189,12 @@ class TripReporterTest {
         assertEquals("the 429 reached the server", 2, server.requestCount)
         assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
         assertEquals(0, tracking.state.value.fixesSent)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `gps unavailable takes precedence until restored`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"internal"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
@@ -203,14 +203,14 @@ class TripReporterTest {
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
         reporter.gpsAvailable(true)
         assertEquals("the send's own problem comes back", TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // Play services does not always say location is back after saying it had gone: seen at the start of a second
     // trip on the emulator, where the trip said No GPS while it reported every 10 seconds.
     @Test fun `a fix that arrives clears no gps`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.gpsAvailable(false)
@@ -220,14 +220,14 @@ class TripReporterTest {
         reporter.report(trip, fix())
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         assertEquals(1, tracking.state.value.fixesSent)
-        server.shutdown()
+        server.close()
     }
 
     // The service launches a fix's report in a coroutine, so Play services can say location has gone after the fix
     // arrived and before its report runs (Aaron on #942). The report must not undo that.
     @Test fun `no gps said after a fix arrived stays when that fix is reported`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         assertTrue(reporter.fixArrived(fix()))
@@ -235,7 +235,7 @@ class TripReporterTest {
         reporter.report(trip, fix())
         assertEquals(1, server.requestCount)
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // A phone with no satellites still gets fixes, from cell towers, and Play services still calls location
@@ -257,13 +257,13 @@ class TripReporterTest {
         assertTrue(reporter.fixArrived(fixOf(12.0)))
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         assertEquals("fixArrived sends nothing itself", 0, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     // The send's own problem is still there under No GPS, as it is when Play services says location has gone.
     @Test fun `a coarse fix keeps the send's problem for when a good one comes`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"internal"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
@@ -272,7 +272,7 @@ class TripReporterTest {
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
         assertTrue(reporter.fixArrived(fix()))
         assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // A send's result that landed just as a coarse fix arrived could write its own status over No GPS (Aaron on
@@ -287,14 +287,14 @@ class TripReporterTest {
         tracking.update { it.copy(problem = TrackingProblem.NONE) }
         assertFalse(reporter.fixArrived(coarse))
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // Each good fix shows the send's problem as it stands, so one a report has cleared does not come back with it.
     @Test fun `a good fix after a report went through shows no problem`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"internal"}""").build())
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
@@ -304,16 +304,16 @@ class TripReporterTest {
         assertEquals(2, server.requestCount)
         assertTrue(reporter.fixArrived(fix()))
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // Android's word that the network is gone was written into the status by the service, and since #988 the next
     // good fix, a second later with the tracking screen open, wrote No problem over it (#989).
     @Test fun `no network from Android stays through good fixes until a send has a result`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"rate limit exceeded"}"""))
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
+        server.enqueue(MockResponse.Builder().code(429).body("""{"error":"rate limit exceeded"}""").build())
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = reporterWith(server)
         reporter.report(trip, fix())
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
@@ -335,15 +335,15 @@ class TripReporterTest {
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         assertTrue(reporter.fixArrived(fix()))
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // A send's problem says more than No Network, and No GPS comes first as it does over a send's problem. Neither
     // forgets that the network is gone.
     @Test fun `no network from Android does not replace a send's problem or no gps`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal"}"""))
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"internal"}""").build())
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
@@ -361,21 +361,21 @@ class TripReporterTest {
         assertEquals(TrackingProblem.NO_GPS, tracking.state.value.problem)
         assertTrue(reporter.fixArrived(fix()))
         assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `invalid bearing dropped and negative speed clamped`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, _) = reporterWith(server)
 
         reporter.report(trip, LocationFix(-1.29, 36.82, bearing = 361.0, speed = -1.0, accuracy = null, timeEpochSec = 1000L))
 
         val sent = kotlinx.serialization.json.Json.parseToJsonElement(
-            server.takeRequest().body.readUtf8()).jsonObject
+            server.takeRequest().body!!.utf8()).jsonObject
         org.junit.Assert.assertFalse(sent.containsKey("bearing"))
         assertEquals("0.0", sent["speed"].toString())
-        server.shutdown()
+        server.close()
     }
 
     // The phone is online and the server is not taking the reports, so the banner must not stay green while the
@@ -383,9 +383,9 @@ class TripReporterTest {
     @Test fun `a 5xx or a 4xx nothing else covers sets SERVER_ERROR until a report is accepted`() = runTest {
         for (code in listOf(500, 501, 400, 404, 410, 422)) {
             val server = MockWebServer().apply { start() }
-            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-            server.enqueue(MockResponse().setResponseCode(code).setBody("""{"error":"not for the driver to fix"}"""))
-            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+            server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
+            server.enqueue(MockResponse.Builder().code(code).body("""{"error":"not for the driver to fix"}""").build())
+            server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
             val (reporter, tracking) = reporterWith(server)
 
             reporter.report(trip, fix())
@@ -398,7 +398,7 @@ class TripReporterTest {
             reporter.report(trip, fix())
             assertEquals("HTTP $code: the next accepted report clears it", TrackingProblem.NONE, tracking.state.value.problem)
             assertEquals(2, tracking.state.value.fixesSent)
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -411,25 +411,25 @@ class TripReporterTest {
         )
         for ((code, expected) in cases) {
             val server = MockWebServer().apply { start() }
-            server.enqueue(MockResponse().setResponseCode(code).setBody("""{"error":"x"}"""))
+            server.enqueue(MockResponse.Builder().code(code).body("""{"error":"x"}""").build())
             val (reporter, tracking) = reporterWith(server)
 
             reporter.report(trip, fix())
 
             assertEquals("HTTP $code", expected, tracking.state.value.problem)
-            server.shutdown()
+            server.close()
         }
     }
 
     @Test fun `a timestamp 400 is not a server error until it sets CLOCK_SKEW`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"timestamp must be within 5 minutes of server time"}"""))
+        server.enqueue(MockResponse.Builder().code(400).body("""{"error":"timestamp must be within 5 minutes of server time"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
 
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     // A vehicle deactivated or unassigned mid-shift, or a trip no longer active on the server:
@@ -437,8 +437,8 @@ class TripReporterTest {
     @Test fun `403 and 409 set REPORTS_REFUSED until a report is accepted`() = runTest {
         for (code in listOf(403, 409)) {
             val server = MockWebServer().apply { start() }
-            server.enqueue(MockResponse().setResponseCode(code).setBody("""{"error":"refused"}"""))
-            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+            server.enqueue(MockResponse.Builder().code(code).body("""{"error":"refused"}""").build())
+            server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
             val (reporter, tracking) = reporterWith(server)
 
             reporter.report(trip, fix())
@@ -447,32 +447,32 @@ class TripReporterTest {
 
             reporter.report(trip, fix())
             assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-            server.shutdown()
+            server.close()
         }
     }
 
     @Test fun `400 without timestamp in body sets SERVER_ERROR and does not increment counter`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"invalid vehicle_id"}"""))
+        server.enqueue(MockResponse.Builder().code(400).body("""{"error":"invalid vehicle_id"}""").build())
         val (reporter, tracking) = reporterWith(server)
 
         reporter.report(trip, fix())
 
         assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
         assertEquals(0, tracking.state.value.fixesSent)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `success resets the consecutive timestamp reject streak`() = runTest {
         val server = MockWebServer().apply { start() }
         repeat(2) {
-            server.enqueue(MockResponse().setResponseCode(400)
-                .setBody("""{"error":"timestamp must be within 5 minutes of server time"}"""))
+            server.enqueue(MockResponse.Builder().code(400)
+                .body("""{"error":"timestamp must be within 5 minutes of server time"}""").build())
         }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         repeat(2) {
-            server.enqueue(MockResponse().setResponseCode(400)
-                .setBody("""{"error":"timestamp must be within 5 minutes of server time"}"""))
+            server.enqueue(MockResponse.Builder().code(400)
+                .body("""{"error":"timestamp must be within 5 minutes of server time"}""").build())
         }
         val (reporter, tracking) = reporterWith(server)
 
@@ -481,31 +481,31 @@ class TripReporterTest {
         repeat(2) { reporter.report(trip, fix()) } // two more rejects, streak restarted so still below threshold
 
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `report sends route_id and start_date, and trip_id only when a gtfs id exists`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, _) = reporterWith(server)
 
         reporter.report(trip, fix())
-        val withTrip = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val withTrip = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
         assertEquals("trip-0830", withTrip["trip_id"]!!.jsonPrimitive.content)
         assertEquals("5", withTrip["route_id"]!!.jsonPrimitive.content)
         assertEquals("20260804", withTrip["start_date"]!!.jsonPrimitive.content)
 
         reporter.report(trip.copy(gtfsTripId = ""), fix())
-        val routeOnly = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val routeOnly = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
         assertEquals(false, routeOnly.containsKey("trip_id"))
         assertEquals("5", routeOnly["route_id"]!!.jsonPrimitive.content)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `fixes a second apart are reported about as often as fixes ten seconds apart`() = runTest {
         val server = MockWebServer().apply { start() }
-        repeat(3) { server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}""")) }
+        repeat(3) { server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build()) }
         var now = 0L
         val (reporter, tracking) = reporterWith(server) { now }
 
@@ -517,7 +517,7 @@ class TripReporterTest {
         // The fixes at 0 s, 9 s and 18 s: the pace at which fixes asked for ten seconds apart arrive.
         assertEquals(3, server.requestCount)
         assertEquals(3, tracking.state.value.fixesSent)
-        server.shutdown()
+        server.close()
     }
 
     /**
@@ -528,7 +528,7 @@ class TripReporterTest {
     @Test fun `fixes asked for ten seconds apart are all reported, as early as they arrive`() = runTest {
         val server = MockWebServer().apply { start() }
         val arrivals = listOf(0L, 9_050L, 18_000L, 27_100L, 37_100L, 46_000L)
-        repeat(arrivals.size) { server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}""")) }
+        repeat(arrivals.size) { server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build()) }
         var now = 0L
         val (reporter, tracking) = reporterWith(server) { now }
 
@@ -538,12 +538,12 @@ class TripReporterTest {
         }
 
         assertEquals(arrivals.size, tracking.state.value.fixesSent)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a fix one millisecond short of due is held back`() = runTest {
         val server = MockWebServer().apply { start() }
-        repeat(2) { server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}""")) }
+        repeat(2) { server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build()) }
         var now = 0L
         val (reporter, _) = reporterWith(server) { now }
 
@@ -555,12 +555,12 @@ class TripReporterTest {
         now = 8_500L
         reporter.report(trip, fix())
         assertEquals(2, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a fix held back changes nothing the driver sees`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid token"}"""))
+        server.enqueue(MockResponse.Builder().code(401).body("""{"error":"invalid token"}""").build())
         var now = 0L
         val (reporter, tracking) = reporterWith(server) { now }
         reporter.report(trip, fix())
@@ -572,7 +572,7 @@ class TripReporterTest {
         assertEquals(1, server.requestCount)
         assertEquals(afterFirst, tracking.state.value)
         assertEquals(TrackingProblem.AUTH_EXPIRED, tracking.state.value.problem)
-        server.shutdown()
+        server.close()
     }
 
     /**
@@ -586,7 +586,7 @@ class TripReporterTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 release.await(10, TimeUnit.SECONDS)
-                return MockResponse().setResponseCode(201).setBody("""{"status":"ok"}""")
+                return MockResponse.Builder().code(201).body("""{"status":"ok"}""").build()
             }
         }
         server.start()
@@ -607,7 +607,7 @@ class TripReporterTest {
         now = 9_100L
         reporter.report(trip, fix())
         assertEquals(2, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     // A fix that could not be sent is kept, and uploaded for history once reports go through again.
@@ -615,26 +615,26 @@ class TripReporterTest {
         val queue = FakeOfflineFixQueue()
         val offline = MockWebServer().apply { start() }
         val (offlineReporter, tracking) = reporterWith(offline, queue = queue)
-        offline.shutdown()
+        offline.close()
         offlineReporter.report(trip, fix(ts = 1000L))
         offlineReporter.report(trip, fix(ts = 1010L))
         assertEquals(listOf(1000L, 1010L), queue.queued.map { it.timestamp })
         assertEquals(TrackingProblem.NO_NETWORK, tracking.state.value.problem)
 
         val online = MockWebServer().apply { start() }
-        online.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-        online.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":2}"""))
+        online.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
+        online.enqueue(MockResponse.Builder().code(201).body("""{"saved":2}""").build())
         val (reporter, _) = reporterWith(online, queue = queue)
         reporter.report(trip, fix(ts = 1020L))
 
-        assertEquals("/api/v1/locations", online.takeRequest().path)
+        assertEquals("/api/v1/locations", online.takeRequest().target)
         val upload = online.takeRequest()
-        assertEquals("/api/v1/locations/history", upload.path)
-        val body = Json.parseToJsonElement(upload.body.readUtf8()).jsonObject
+        assertEquals("/api/v1/locations/history", upload.target)
+        val body = Json.parseToJsonElement(upload.body!!.utf8()).jsonObject
         assertEquals("bus-1", body["vehicle_id"]!!.jsonPrimitive.content)
         assertEquals(listOf(1000L, 1010L), body["points"]!!.jsonArray.map { it.jsonObject["timestamp"]!!.jsonPrimitive.content.toLong() })
         assertEquals(0, queue.queued.size)
-        online.shutdown()
+        online.close()
     }
 
     // The proxy in front of the server (docs/deployment.md, section 7) answers these for it while it restarts, has
@@ -644,9 +644,9 @@ class TripReporterTest {
             val queue = FakeOfflineFixQueue()
             val scheduler = FakeBacklogUploadScheduler()
             val server = MockWebServer().apply { start() }
-            repeat(2) { server.enqueue(MockResponse().setResponseCode(code).setBody("<html><body>$code</body></html>")) }
-            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":2}"""))
+            repeat(2) { server.enqueue(MockResponse.Builder().code(code).body("<html><body>$code</body></html>").build()) }
+            server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
+            server.enqueue(MockResponse.Builder().code(201).body("""{"saved":2}""").build())
             val (reporter, tracking) = reporterWith(server, queue = queue, scheduler = scheduler)
 
             reporter.report(trip, fix(ts = 1000L))
@@ -660,11 +660,11 @@ class TripReporterTest {
             assertEquals("HTTP $code", 4, server.requestCount)
             repeat(3) { server.takeRequest() }
             val upload = server.takeRequest()
-            assertEquals("HTTP $code", "/api/v1/locations/history", upload.path)
-            val points = Json.parseToJsonElement(upload.body.readUtf8()).jsonObject["points"]!!.jsonArray
+            assertEquals("HTTP $code", "/api/v1/locations/history", upload.target)
+            val points = Json.parseToJsonElement(upload.body!!.utf8()).jsonObject["points"]!!.jsonArray
             assertEquals("HTTP $code", listOf(1000L, 1010L), points.map { it.jsonObject["timestamp"]!!.jsonPrimitive.content.toLong() })
             assertEquals("HTTP $code", 0, queue.queued.size)
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -673,13 +673,13 @@ class TripReporterTest {
         val scheduler = FakeBacklogUploadScheduler()
         val queue = FailingQueue()
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, _) = reporterWith(server, queue = queue, scheduler = scheduler)
 
         reporter.report(trip, fix())
         assertEquals("sent", 0, scheduler.scheduled)
 
-        server.shutdown()
+        server.close()
         reporter.report(trip, fix())
         assertEquals("queued", 1, scheduler.scheduled)
 
@@ -693,16 +693,16 @@ class TripReporterTest {
             val queue = FakeOfflineFixQueue()
             val offline = MockWebServer().apply { start() }
             val (offlineReporter, _) = reporterWith(offline, queue = queue)
-            offline.shutdown()
+            offline.close()
             offlineReporter.report(trip, fix(ts = 1000L))
 
             val online = MockWebServer().apply { start() }
-            online.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-            online.enqueue(MockResponse().setResponseCode(code).setBody("""{"error":"x"}"""))
+            online.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
+            online.enqueue(MockResponse.Builder().code(code).body("""{"error":"x"}""").build())
             val (reporter, _) = reporterWith(online, queue = queue)
             reporter.report(trip, fix(ts = 1020L))
             assertEquals("HTTP $code", kept, queue.queued.size)
-            online.shutdown()
+            online.close()
         }
     }
 
@@ -710,28 +710,28 @@ class TripReporterTest {
         val queue = FakeOfflineFixQueue()
         val offline = MockWebServer().apply { start() }
         val (offlineReporter, _) = reporterWith(offline, queue = queue)
-        offline.shutdown()
+        offline.close()
         offlineReporter.report(trip, fix(ts = 1000L))
 
         val online = MockWebServer().apply { start() }
-        online.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        online.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, _) = reporterWith(online, queue = queue)
         reporter.report(trip, fix(ts = 1000L + 25 * 3600L))
 
         assertEquals(1, online.requestCount)
         assertEquals(0, queue.queued.size)
-        online.shutdown()
+        online.close()
     }
 
     @Test fun `a report refused by the server is not queued`() = runTest {
         val queue = FakeOfflineFixQueue()
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"boom"}"""))
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"boom"}""").build())
         val (reporter, _) = reporterWith(server, queue = queue)
         reporter.report(trip, fix())
         assertEquals(0, queue.queued.size)
         assertEquals(1, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     /** A queue on a full disk: the calls switched on throw, as its file would. */
@@ -762,7 +762,7 @@ class TripReporterTest {
         val queue = FailingQueue().apply { addFails = true }
         val server = MockWebServer().apply { start() }
         val (reporter, tracking) = reporterWith(server, queue = queue)
-        server.shutdown()
+        server.close()
 
         reporter.report(trip, fix())
 
@@ -773,7 +773,7 @@ class TripReporterTest {
     @Test fun `a queue that can't be read doesn't fail the report that went through`() = runTest {
         val queue = FailingQueue().apply { oldestFails = true }
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val (reporter, tracking) = reporterWith(server, queue = queue)
 
         reporter.report(trip, fix())
@@ -781,7 +781,7 @@ class TripReporterTest {
         assertEquals(1, tracking.state.value.fixesSent)
         assertEquals(TrackingProblem.NONE, tracking.state.value.problem)
         assertEquals(1, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     // Both places a batch is dropped: fixes too old to upload, and an upload refused for good.
@@ -793,19 +793,19 @@ class TripReporterTest {
             val queue = FailingQueue()
             val offline = MockWebServer().apply { start() }
             val (offlineReporter, _) = reporterWith(offline, queue = queue)
-            offline.shutdown()
+            offline.close()
             offlineReporter.report(trip, fix(ts = 1000L))
             queue.removeFails = true
 
             val online = MockWebServer().apply { start() }
-            online.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
-            historyCode?.let { online.enqueue(MockResponse().setResponseCode(it).setBody("""{"error":"x"}""")) }
+            online.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
+            historyCode?.let { online.enqueue(MockResponse.Builder().code(it).body("""{"error":"x"}""").build()) }
             val (reporter, tracking) = reporterWith(online, queue = queue)
             reporter.report(trip, fix(ts = reportTs))
 
             assertEquals(label, 1, tracking.state.value.fixesSent)
             assertEquals(label, 1, queue.inner.queued.size)
-            online.shutdown()
+            online.close()
         }
     }
 
@@ -957,12 +957,12 @@ class TripReporterTest {
 
     // --- How full the vehicle is, which the driver can change at any time during the trip ---
 
-    private fun MockWebServer.reportBodies() = List(requestCount) { Json.parseToJsonElement(takeRequest().body.readUtf8()).jsonObject }
+    private fun MockWebServer.reportBodies() = List(requestCount) { Json.parseToJsonElement(takeRequest().body!!.utf8()).jsonObject }
 
     // The feed keeps what the latest report says, so a report that leaves it out clears it there.
     @Test fun `every report carries the trip's occupancy as it stands then`() = runTest {
         val server = MockWebServer().apply { start() }
-        repeat(3) { server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}""")) }
+        repeat(3) { server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build()) }
         // The service read the trip before the driver chose; the store has what they chose since.
         val trips = FakeTripStateStore().apply { tripState.value = trip }
         val (reporter, _) = reporterWith(server, trips = trips)
@@ -979,12 +979,12 @@ class TripReporterTest {
         assertEquals("STANDING_ROOM_ONLY", sent[0]["occupancy_status"]?.jsonPrimitive?.content)
         assertEquals("FULL", sent[1]["occupancy_status"]?.jsonPrimitive?.content)
         assertFalse("cleared, so left out", sent[2].containsKey("occupancy_status"))
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a report carries no occupancy but its own trip's`() = runTest {
         val server = MockWebServer().apply { start() }
-        repeat(2) { server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}""")) }
+        repeat(2) { server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build()) }
         val trips = FakeTripStateStore().apply { tripState.value = trip.copy(tripDbId = 8L, occupancy = OccupancyStatus.FULL) }
         val (reporter, _) = reporterWith(server, trips = trips)
 
@@ -995,7 +995,7 @@ class TripReporterTest {
         val sent = server.reportBodies()
         assertEquals(2, sent.size)
         sent.forEach { assertFalse(it.containsKey("occupancy_status")) }
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a fix queued offline keeps the occupancy it was recorded with`() = runTest {
@@ -1003,7 +1003,7 @@ class TripReporterTest {
         val trips = FakeTripStateStore().apply { tripState.value = trip.copy(occupancy = OccupancyStatus.FEW_SEATS_AVAILABLE) }
         val queue = FakeOfflineFixQueue()
         val (reporter, _) = reporterWith(server, queue = queue, trips = trips)
-        server.shutdown()
+        server.close()
 
         reporter.report(trip, fix())
         trips.setOccupancy(7L, OccupancyStatus.FULL)
@@ -1013,7 +1013,7 @@ class TripReporterTest {
 
     @Test fun `a trip store that cannot be read sends the report without occupancy`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
         val unreadable = object : TripStateStore by FakeTripStateStore() {
             override val activeTrip = flow<ActiveTrip?> { throw IOException("unreadable") }
         }
@@ -1024,13 +1024,13 @@ class TripReporterTest {
         val sent = server.reportBodies()
         assertEquals(1, sent.size)
         assertFalse(sent[0].containsKey("occupancy_status"))
-        server.shutdown()
+        server.close()
     }
 
     // --- The sent count, kept with the trip so the app can be killed without losing it ---
 
     private fun MockWebServer.accepting(reports: Int) = repeat(reports) {
-        enqueue(MockResponse().setResponseCode(201).setBody("""{"status":"ok"}"""))
+        enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
     }
 
     /** A store holding [trip], with [sent] kept as its count. */
@@ -1042,7 +1042,7 @@ class TripReporterTest {
     @Test fun `every report the server takes is kept with its trip`() = runTest {
         val server = MockWebServer().apply { start() }
         server.accepting(2)
-        server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
+        server.enqueue(MockResponse.Builder().code(500).body("{}").build())
         val trips = storing(trip)
         val (reporter, _) = reporterWith(server, trips = trips)
 
@@ -1053,7 +1053,7 @@ class TripReporterTest {
         reporter.report(trip, fix(1020))
         assertEquals("one the server did not take is not counted", trip.tripDbId to 2, trips.sentState)
         assertEquals(3, server.requestCount)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a trip restarted after the app was killed carries on from the count it kept`() = runTest {
@@ -1069,7 +1069,7 @@ class TripReporterTest {
         reporter.report(trip, fix())
         assertEquals(142, tracking.state.value.fixesSent)
         assertEquals(trip.tripDbId to 142, trips.sentState)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a report that lands as the service empties the tracking state counts on from the trip's count`() = runTest {
@@ -1083,7 +1083,7 @@ class TripReporterTest {
         reporter.report(trip, fix())
 
         assertEquals("not 1 over the trip's 141", trip.tripDbId to 142, trips.sentState)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a count that cannot be kept leaves the trip reporting`() = runTest {
@@ -1102,7 +1102,7 @@ class TripReporterTest {
         assertEquals(2, tracking.state.value.fixesSent)
         assertEquals("the server took them, so they are not a network failure", TrackingProblem.NONE, tracking.state.value.problem)
         assertEquals(emptyList<LocationReportDto>(), queue.queued)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a count that cannot be read starts the trip from 0`() = runTest {
@@ -1117,7 +1117,7 @@ class TripReporterTest {
         reporter.report(trip, fix())
 
         assertEquals(1, tracking.state.value.fixesSent)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a store failure that is not an IOException is not swallowed`() = runTest {
@@ -1131,6 +1131,6 @@ class TripReporterTest {
         val thrown = runCatching { reporter.report(trip, fix()) }.exceptionOrNull()
 
         assertTrue(thrown is IllegalStateException)
-        server.shutdown()
+        server.close()
     }
 }

@@ -9,9 +9,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,7 +68,7 @@ class HistoryUploaderTest {
     // POST /api/v1/locations/history refuses a field it does not know with a 400, for which the batch is dropped.
     @Test fun `a history upload leaves out the occupancy its fixes were recorded with`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":2,"invalid":0}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"saved":2,"invalid":0}""").build())
         val queue = FakeOfflineFixQueue()
         queue.add(queuedFix("van-1", timestamp = 1001L).copy(occupancyStatus = OccupancyStatus.FULL))
         queue.add(queuedFix("van-1", timestamp = 1002L))
@@ -77,10 +77,10 @@ class HistoryUploaderTest {
         assertEquals(HistoryUpload.BATCH_SENT, uploader.upload(nowEpochSec = 1020L))
 
         assertEquals(1, server.requestCount)
-        val points = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("points").jsonArray
+        val points = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject.getValue("points").jsonArray
         assertEquals(2, points.size)
         points.forEach { assertFalse(it.jsonObject.containsKey("occupancy_status")) }
-        server.shutdown()
+        server.close()
     }
 
     // A phone coming out of a dead zone is often on weak 2G, about 2,500 bytes a second up. A batch that can't go inside
@@ -88,7 +88,7 @@ class HistoryUploaderTest {
     // for headers, long trip ids and a live report on the same link.
     @Test fun `a full batch fits the call's timeout on weak 2G, and the next batch takes the rest`() = runTest {
         val server = MockWebServer().apply { start() }
-        repeat(2) { server.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":80,"invalid":0}""")) }
+        repeat(2) { server.enqueue(MockResponse.Builder().code(201).body("""{"saved":80,"invalid":0}""").build()) }
         val queue = FakeOfflineFixQueue()
         repeat(120) { queue.add(fixAsThePhoneTakesIt(timestamp = 1001L + it)) }
         val uploader = uploaderFor(ApiFactory { "jwt" }.create(server.url("/").toString()), queue)
@@ -105,13 +105,13 @@ class HistoryUploaderTest {
         assertEquals(2, server.requestCount)
         assertEquals((1081L..1120L).toList(), timestampsIn(server.takeRequest()))
         assertEquals(0, queue.queued.size)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `more fixes too old than a batch holds are all dropped unsent`() = runTest {
         val now = 1_000_000L
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":2,"invalid":0}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"saved":2,"invalid":0}""").build())
         val queue = FakeOfflineFixQueue()
         repeat(600) { queue.add(queuedFix("van-1", timestamp = now - MAX_HISTORY_AGE_SEC - 600 + it)) }
         queue.add(queuedFix("van-1", timestamp = now - 20))
@@ -123,7 +123,7 @@ class HistoryUploaderTest {
         assertEquals(1, server.requestCount)
         assertEquals(listOf(now - 20, now - 10), timestampsIn(server.takeRequest()))
         assertEquals(0, queue.queued.size)
-        server.shutdown()
+        server.close()
     }
 
     // Android gives the bearing, speed and accuracy as floats, which are long once written as doubles.
@@ -137,7 +137,7 @@ class HistoryUploaderTest {
     )
 
     private fun timestampsIn(upload: RecordedRequest): List<Long> =
-        Json.parseToJsonElement(upload.body.readUtf8()).jsonObject.getValue("points").jsonArray
+        Json.parseToJsonElement(upload.body!!.utf8()).jsonObject.getValue("points").jsonArray
             .map { it.jsonObject.getValue("timestamp").toString().toLong() }
 
     // What the waiting count says will send is what goes: both ask tooOldToUpload. Read at one fixed moment, so no
@@ -145,7 +145,7 @@ class HistoryUploaderTest {
     @Test fun `a fix at the age limit is sent and one a second older dropped, as the count said`() = runTest {
         val now = 1_000_000L
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":1,"invalid":0}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"saved":1,"invalid":0}""").build())
         val queue = FakeOfflineFixQueue()
         queue.add(queuedFix("van-1", timestamp = now - MAX_HISTORY_AGE_SEC - 1))
         queue.add(queuedFix("van-1", timestamp = now - MAX_HISTORY_AGE_SEC))
@@ -155,12 +155,12 @@ class HistoryUploaderTest {
         assertEquals(HistoryUpload.BATCH_SENT, uploader.upload(nowEpochSec = now))
 
         assertEquals(1, server.requestCount)
-        val points = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("points").jsonArray
+        val points = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject.getValue("points").jsonArray
         val sent = points.map { it.jsonObject.getValue("timestamp").toString().toLong() }
         assertEquals("only the fix at the limit", listOf(now - MAX_HISTORY_AGE_SEC), sent)
         assertEquals("the count said as many", points.size, counted)
         assertEquals("the older one dropped, not kept", 0, queue.queued.size)
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `an account switch while reading the queue aborts the upload before sending`() = runTest {
@@ -283,12 +283,12 @@ class HistoryUploaderTest {
         assertEquals(HistoryUpload.NOT_SIGNED_IN, result)
         assertEquals("Alice's fixes must never be sent with Ben's bearer token", 0, server.requestCount)
         assertEquals(listOf(1001L), queue.oldest(10).map { it.timestamp })
-        server.shutdown()
+        server.close()
     }
 
     @Test fun `a same-account token refresh while reading the queue still uploads cleanly`() = runTest {
         val server = MockWebServer().apply { start() }
-        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"saved":1,"invalid":0}"""))
+        server.enqueue(MockResponse.Builder().code(201).body("""{"saved":1,"invalid":0}""").build())
         val serverUrl = server.url("/").toString()
         val account = offlineQueueAccount(serverUrl, "alice@example.org")
         val inner = FileOfflineFixQueue(tmp.newFile()).apply {
@@ -322,8 +322,8 @@ class HistoryUploaderTest {
 
         assertEquals(HistoryUpload.BATCH_SENT, result)
         assertEquals(1, server.requestCount)
-        assertEquals("Bearer jwt-2", server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer jwt-2", server.takeRequest().headers["Authorization"])
         assertEquals(emptyList<Long>(), inner.oldest(10).map { it.timestamp })
-        server.shutdown()
+        server.close()
     }
 }
