@@ -94,6 +94,7 @@ type appStore interface {
 	store.RefreshTokenRotator
 	store.RefreshTokenDeleter
 	alerting.AlertHistoryStore
+	alerting.AlertWebhookStore
 	alerting.ClearedAlertLister
 	store.AlertsRaisedLister
 	audit.AuditLogLister
