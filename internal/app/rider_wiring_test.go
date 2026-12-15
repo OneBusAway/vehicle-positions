@@ -153,6 +153,9 @@ func TestMain_GTFSFixtureExists(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// This checks the startup wiring only: the fake store's recovery and sweep
+// ignore pending rows. TestStore_EndAllActiveRides_EndsRidesWithRetainedBatches
+// covers the #1125 behaviour against a real database.
 func TestNewRiderRuntime_UnflushedBatchDoesNotBlockRiderStartingNewRide(t *testing.T) {
 	st := apitest.NewFakeRiderStore()
 	r, _, _ := st.RegisterRider(context.Background(), "inst-held", "ios", "x", "1")
