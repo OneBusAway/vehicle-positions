@@ -66,8 +66,10 @@ import org.onebusaway.vehicletracker.ui.login.LoginField
 import org.onebusaway.vehicletracker.ui.login.LoginUiState
 import org.onebusaway.vehicletracker.ui.login.LoginViewModel
 import org.onebusaway.vehicletracker.ui.login.bannerOf
+import org.onebusaway.vehicletracker.ui.login.failedWith
 import org.onebusaway.vehicletracker.ui.login.fieldErrorAddress
 import org.onebusaway.vehicletracker.ui.login.fieldErrorRes
+import org.onebusaway.vehicletracker.ui.login.loginErrorFor
 import org.onebusaway.vehicletracker.ui.login.serverAddressOf
 import org.onebusaway.vehicletracker.ui.login.serverLabel
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
@@ -440,6 +442,27 @@ class ViewModelsTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test fun `a cleartext refusal is told as https required, and opens the server field to show it`() {
+        val error = loginErrorFor(ApiError.CleartextBlocked, "http://10.0.2.2:8080/")
+        assertEquals(LoginError.HttpsRequired, error)
+
+        val state = LoginUiState(loading = true).failedWith(error)
+
+        assertEquals(LoginError.HttpsRequired, state.error)
+        assertFalse(state.loading)
+        assertTrue("the error goes under the server field, so it shows", state.changingServer)
+    }
+
+    @Test fun `an error about the server does not open the field when signing in again or when the agency sets the server`() {
+        assertFalse(LoginUiState(again = true).failedWith(LoginError.HttpsRequired).changingServer)
+        assertFalse(LoginUiState(managedServer = "https://tracker.example.org/").failedWith(LoginError.HttpsRequired).changingServer)
+    }
+
+    @Test fun `an error that is not about the server leaves the field closed`() {
+        assertFalse(LoginUiState().failedWith(LoginError.InvalidCredentials).changingServer)
+        assertTrue(LoginUiState(changingServer = true).failedWith(LoginError.InvalidCredentials).changingServer)
     }
 
     @Test fun `serverAddressOf reads what was typed`() {
