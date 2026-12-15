@@ -46,6 +46,40 @@ func TestParseDatabaseURL_PoolOptions(t *testing.T) {
 		assert.Equal(t, int32(5), cfg.MaxConns)
 		assert.Equal(t, int32(0), cfg.MinConns)
 	})
+
+	t.Run("sub millisecond statement timeout rounds up to 1ms", func(t *testing.T) {
+		opts := PoolOptions{
+			StatementTimeout: 500 * time.Microsecond,
+		}
+		cfg, err := parseDatabaseURL(testURL, opts)
+		require.NoError(t, err)
+		assert.Equal(t, "1", cfg.ConnConfig.RuntimeParams["statement_timeout"])
+	})
+
+	t.Run("statement timeout exceeding postgres max ignored", func(t *testing.T) {
+		opts := PoolOptions{
+			StatementTimeout: 720 * time.Hour,
+		}
+		cfg, err := parseDatabaseURL(testURL, opts)
+		require.NoError(t, err)
+		assert.Empty(t, cfg.ConnConfig.RuntimeParams["statement_timeout"])
+	})
+
+	t.Run("url min conns adjusted when max conns override drops below it", func(t *testing.T) {
+		urlWithPool := testURL + "&pool_min_conns=2&pool_max_conns=2"
+		cfg, err := parseDatabaseURL(urlWithPool, PoolOptions{MaxConns: 1})
+		require.NoError(t, err)
+		assert.Equal(t, int32(1), cfg.MaxConns)
+		assert.Equal(t, int32(1), cfg.MinConns)
+	})
+
+	t.Run("url min conns preserved when max conns override equals it", func(t *testing.T) {
+		urlWithPool := testURL + "&pool_min_conns=2&pool_max_conns=2"
+		cfg, err := parseDatabaseURL(urlWithPool, PoolOptions{MaxConns: 2})
+		require.NoError(t, err)
+		assert.Equal(t, int32(2), cfg.MaxConns)
+		assert.Equal(t, int32(2), cfg.MinConns)
+	})
 }
 
 type fakeAcquireTracer struct {

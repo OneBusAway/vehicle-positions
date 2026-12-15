@@ -7,6 +7,10 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
+// maxPostgresStatementTimeoutMillis is the maximum statement_timeout accepted
+// by PostgreSQL (2^31 - 1 ms, roughly 24.85 days).
+const maxPostgresStatementTimeoutMillis = 2147483647
+
 // poolOptionsFromEnv reads PostgreSQL pool sizing and timeout settings from
 // the environment. Unset or invalid values fall back to their defaults with a
 // warning.
@@ -21,6 +25,11 @@ func poolOptionsFromEnv() store.PoolOptions {
 			"key", "DB_POOL_MIN_CONNS", "value", minConns, "DB_POOL_MAX_CONNS", maxConns)
 		maxConns = 0
 		minConns = 0
+	}
+	if statementTimeout > 0 && statementTimeout.Milliseconds() > maxPostgresStatementTimeoutMillis {
+		slog.Warn("DB_STATEMENT_TIMEOUT exceeds PostgreSQL maximum; using default",
+			"key", "DB_STATEMENT_TIMEOUT", "value", statementTimeout)
+		statementTimeout = 0
 	}
 
 	return store.PoolOptions{

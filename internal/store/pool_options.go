@@ -10,6 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// maxPostgresStatementTimeoutMillis is the maximum statement_timeout accepted
+// by PostgreSQL (2^31 - 1 ms, roughly 24.85 days).
+const maxPostgresStatementTimeoutMillis = 2147483647
+
 // PoolOptions configures PostgreSQL connection pool sizing and timeouts.
 // Zero values leave the corresponding pgxpool default in place.
 type PoolOptions struct {
@@ -21,23 +25,47 @@ type PoolOptions struct {
 
 // applyPoolOptions applies pool options to a parsed pgxpool.Config.
 func applyPoolOptions(config *pgxpool.Config, opts PoolOptions) {
+	effectiveMax := config.MaxConns
 	if opts.MaxConns > 0 {
-		config.MaxConns = opts.MaxConns
+		effectiveMax = opts.MaxConns
 	}
+
+	effectiveMin := config.MinConns
 	if opts.MinConns > 0 {
-		if opts.MinConns > config.MaxConns {
-			slog.Warn("DB_POOL_MIN_CONNS exceeds MaxConns; ignoring MinConns",
-				"min_conns", opts.MinConns, "max_conns", config.MaxConns)
+		effectiveMin = opts.MinConns
+	}
+
+	if effectiveMin > effectiveMax {
+		slog.Warn("connection pool MinConns exceeds MaxConns; adjusting MinConns to MaxConns",
+			"min_conns", effectiveMin, "max_conns", effectiveMax)
+		if opts.MinConns > 0 && config.MinConns <= effectiveMax {
+			effectiveMin = config.MinConns
 		} else {
-			config.MinConns = opts.MinConns
+			effectiveMin = effectiveMax
 		}
 	}
+
+	config.MaxConns = effectiveMax
+	config.MinConns = effectiveMin
+
 	if opts.StatementTimeout > 0 {
-		if config.ConnConfig.RuntimeParams == nil {
-			config.ConnConfig.RuntimeParams = make(map[string]string)
+		ms := opts.StatementTimeout.Milliseconds()
+		if ms < 1 {
+			// Sub-millisecond positive durations round up to 1ms so they do
+			// not format as "0" (which would disable the timeout in PostgreSQL).
+			ms = 1
 		}
-		config.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(opts.StatementTimeout.Milliseconds(), 10)
+		if ms > maxPostgresStatementTimeoutMillis {
+			slog.Warn("DB_STATEMENT_TIMEOUT exceeds PostgreSQL maximum; ignoring",
+				"value", opts.StatementTimeout, "max_ms", maxPostgresStatementTimeoutMillis)
+		} else {
+			if config.ConnConfig.RuntimeParams == nil {
+				config.ConnConfig.RuntimeParams = make(map[string]string)
+			}
+			config.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(ms, 10)
+		}
 	}
+
 	if opts.AcquireTimeout > 0 {
 		config.ConnConfig.Tracer = &acquireTimeoutTracer{
 			timeout: opts.AcquireTimeout,
