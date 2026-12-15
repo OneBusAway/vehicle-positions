@@ -740,6 +740,7 @@ final class TripSession {
             throw TripSessionError.notSignedIn
         }
         guard let api else { return }
+        let startedGeneration = sessionGeneration
         phase = .ending(active)
         do {
             try await api.endTrip(id: active.serverTripID)
@@ -748,7 +749,7 @@ final class TripSession {
         } catch {
             if phase == .ending(active) {
                 phase = before
-                if case APIError.status(401, _) = error {
+                if case APIError.status(401, _) = error, startedGeneration == sessionGeneration {
                     reporter?.markAuthExpired()
                 }
             }

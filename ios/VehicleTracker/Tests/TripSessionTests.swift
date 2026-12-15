@@ -1389,11 +1389,10 @@ import VehiclePositionsKit
     }
 
     /// A 401 from an in-flight `end()` after the driver ended locally and
-    /// another sign-in replaced the session belongs to the earlier
-    /// `sessionGeneration`, so `handleEndFailure` ignores it instead of tearing
-    /// down the new session; meanwhile a non-authorization error after
-    /// reauthentication still offers retry while the same trip remains current.
-    @Test func handleEndFailureSeparatesGenerationAndTripRetention() async throws {
+    /// another sign-in replaced the session belongs to the earlier trip and
+    /// `sessionGeneration`, so `handleEndFailure` ignores both authorization and
+    /// server errors instead of tearing down the new session.
+    @Test func staleEndFailureIsIgnoredAfterTripIsReplaced() async throws {
         let gate = ManualSleep()
         api.whileEnding = { try await gate.sleep(for: .zero) }
         let s = session()
@@ -1421,15 +1420,38 @@ import VehiclePositionsKit
         #expect(s.phase == .idle)
         #expect(try tokens.load()?.token == "jwt-2")
         #expect(s.settings.email == "second@test.com")
+    }
 
-        // Reauthentication advances sessionGeneration while retaining the running trip:
-        // a 500 failure must still offer retry for that trip.
-        api.endError = nil
+    /// Reauthenticating while `end()` is in flight bumps `sessionGeneration`
+    /// without replacing the active trip: a stale 401 from the pre-reauth
+    /// request must not re-mark reporting as expired, and both 401 and 500
+    /// failures still offer `.retry` so the driver can retry ending the trip.
+    @Test func reauthenticatedEndFailureOffersRetryWhileTripRemainsCurrent() async throws {
+        let gate = ManualSleep()
+        api.whileEnding = { try await gate.sleep(for: .zero) }
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
         try await s.start(vehicle: bus, tripID: "T1")
-        let retainedTrip = try #require(s.activeTrip)
         let beforeReauth = s.sessionGeneration
+        let retainedTrip = try #require(s.activeTrip)
+
+        let ending = Task { try await s.end() }
+        #expect(await eventually { gate.asked.count == 1 })
+        api.whileEnding = nil
+
         try await s.reauthenticate(password: "pw")
         #expect(s.sessionGeneration != beforeReauth)
+
+        let stale401 = APIError.status(401, message: "invalid token")
+        api.endError = stale401
+        gate.fire()
+
+        await #expect(throws: stale401) { try await ending.value }
+        #expect(s.activeTrip == retainedTrip)
+        #expect(s.phase == .active(retainedTrip))
+        #expect(s.reporting == .connected,
+                "a stale 401 from a pre-reauth end must not mark the fresh session expired")
+        #expect(s.handleEndFailure(stale401, generation: beforeReauth, trip: retainedTrip) == .retry)
         #expect(s.handleEndFailure(APIError.status(500, message: "err"), generation: beforeReauth, trip: retainedTrip) == .retry)
         #expect(s.handleEndFailure(stale401, generation: s.sessionGeneration, trip: retainedTrip) == .reauthenticate)
     }
