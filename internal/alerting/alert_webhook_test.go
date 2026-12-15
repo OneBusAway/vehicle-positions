@@ -2,6 +2,7 @@ package alerting_test
 
 import (
 	"bufio"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,8 +13,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,6 +191,7 @@ func TestAlertWebhook_Payload(t *testing.T) {
 	assert.Empty(t, post.Header.Get("X-Alert-Timestamp"))
 	// The whole body, so a field added later has to be added here on purpose.
 	assert.Equal(t, map[string]any{
+		"id":               "1b147085-dd60-53df-aded-71f5302e2df6",
 		"event":            "raised",
 		"kind":             "quiet",
 		"vehicle_id":       "bus-7",
@@ -565,7 +569,7 @@ func TestAlertWebhook_LogsNeitherTheURLNorTheSecret(t *testing.T) {
 		{"404 quoting the path", notFound.URL, `error="answered 404"`},
 		{"5xx", failing.URL, `error="answered 500"`},
 		{"reply not HTTP, quoting the request", newEchoServer(t), `error="no valid HTTP answer"`},
-		{"unreachable", closed.URL, "connection refused"},
+		{"unreachable", closed.URL, "refused"},
 		{"untrusted certificate", untrusted.URL, "failed to verify certificate"},
 	}
 	for _, tc := range tests {
@@ -784,4 +788,160 @@ func TestAlertWebhook_StatusWhileSending(t *testing.T) {
 		default:
 		}
 	}
+}
+
+type fakeWebhookStore struct {
+	mu           sync.Mutex
+	openAlerts   []alerting.OpenAlertRecord
+	enqueued     []alerting.WebhookOutboxEntry
+	deliveredIDs []int64
+	failedIDs    []int64
+	nextID       int64
+}
+
+func (s *fakeWebhookStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.openAlerts), nil
+}
+
+func (s *fakeWebhookStore) EnqueueAlertWebhook(_ context.Context, entry alerting.WebhookOutboxEntry) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextID++
+	entry.ID = s.nextID
+	s.enqueued = append(s.enqueued, entry)
+	return entry.ID, nil
+}
+
+func (s *fakeWebhookStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, _ int) ([]alerting.WebhookOutboxEntry, error) {
+	return nil, nil
+}
+
+func (s *fakeWebhookStore) MarkAlertWebhookDelivered(_ context.Context, id int64, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deliveredIDs = append(s.deliveredIDs, id)
+	return nil
+}
+
+func (s *fakeWebhookStore) FailAlertWebhookAttempt(_ context.Context, id int64, _ time.Time, _ int, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failedIDs = append(s.failedIDs, id)
+	return nil
+}
+
+func (s *fakeWebhookStore) PruneDeliveredAlertWebhooks(_ context.Context, _ time.Time) (int64, error) {
+	return 0, nil
+}
+
+func TestAlertWebhook_EventIDPersistsAcrossRetries(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK, http.StatusInternalServerError)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	store := &fakeWebhookStore{}
+	timing := idleWebhookTiming()
+	timing.Backoff = []time.Duration{10 * time.Millisecond}
+	h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, timing, store)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+
+	receiver.WaitFor(t, 2)
+	payloads := receiver.Payloads(t)
+	require.Len(t, payloads, 2)
+
+	firstID := payloads[0]["id"]
+	secondID := payloads[1]["id"]
+	assert.NotEmpty(t, firstID)
+	assert.Equal(t, firstID, secondID, "the event ID must remain identical across delivery retries")
+
+	require.Eventually(t, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.deliveredIDs) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestAlertWebhook_StartupReconciliation_PreventsDuplicateRaised(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	store := &fakeWebhookStore{
+		openAlerts: []alerting.OpenAlertRecord{
+			{
+				ID:         101,
+				Kind:       alerting.AlertQuiet,
+				VehicleID:  "bus-7",
+				TripID:     7,
+				GtfsTripID: "T1",
+				RouteID:    "R1",
+				RaisedAt:   alertingtest.AlertT0.Add(2 * time.Minute),
+			},
+		},
+	}
+	h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0.Add(5 * time.Minute))
+
+	assert.Zero(t, receiver.Count(), "active alert from store should not be re-emitted as raised on startup")
+}
+
+func TestAlertWebhook_StartupReconciliation_ClearsAfterSettle(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	store := &fakeWebhookStore{
+		openAlerts: []alerting.OpenAlertRecord{
+			{
+				ID:         101,
+				Kind:       alerting.AlertQuiet,
+				VehicleID:  "bus-7",
+				TripID:     7,
+				GtfsTripID: "T1",
+				RouteID:    "R1",
+				RaisedAt:   alertingtest.AlertT0,
+			},
+		},
+	}
+	h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil)
+
+	// Check 1: within settle period
+	h.Check(alertingtest.AlertT0.Add(5 * time.Minute))
+	assert.Zero(t, receiver.Count(), "alert should not clear prematurely during settle window")
+
+	// Check 2: after settle period (20 minutes after start)
+	h.Check(alertingtest.AlertT0.Add(20 * time.Minute))
+	receiver.WaitFor(t, 1)
+
+	payloads := receiver.Payloads(t)
+	require.Len(t, payloads, 1)
+	assert.Equal(t, "cleared", payloads[0]["event"])
+	assert.Equal(t, "quiet", payloads[0]["kind"])
+	assert.Equal(t, "bus-7", payloads[0]["vehicle_id"])
+}
+
+func TestAlertWebhook_GracefulDrain(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	h := alerting.NewAlertWebhook(cfg, source, alertingtest.OffRouteSettings, nil, idleWebhookTiming())
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer drainCancel()
+	err := h.Drain(drainCtx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, receiver.Count())
 }

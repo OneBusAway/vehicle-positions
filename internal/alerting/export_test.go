@@ -75,6 +75,11 @@ func NewAlertWebhook(cfg AlertWebhookConfig, source AlertSource, settings AlertS
 	return newAlertWebhook(cfg, source, settings, index, timing)
 }
 
+// NewAlertWebhookWithStore is newAlertWebhookWithStore.
+func NewAlertWebhookWithStore(cfg AlertWebhookConfig, source AlertSource, settings AlertSettings, index func() *rider.Index, timing AlertWebhookTiming, store AlertWebhookStore) *AlertWebhook {
+	return newAlertWebhookWithStore(cfg, source, settings, index, timing, store)
+}
+
 // WordingWebhook is a webhook that only words events: nothing checks and
 // nothing is sent.
 func WordingWebhook(cfg AlertWebhookConfig, settings AlertSettings, index func() *rider.Index) *AlertWebhook {
