@@ -622,11 +622,13 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     }
 
     private func endTrip() {
+        let generation = session.sessionGeneration
         Task { [weak self] in
             guard let self else { return }
             do {
                 try await DriverTips.shared.end(session)
             } catch {
+                guard generation == session.sessionGeneration else { return }
                 if session.handleIfUnauthorized(error), case .signedOut = session.phase {
                     return
                 }

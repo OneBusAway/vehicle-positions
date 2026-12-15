@@ -1388,6 +1388,35 @@ import VehiclePositionsKit
         #expect(api.logouts == 0)
     }
 
+    /// A 401 from an in-flight `end()` after the driver ended locally and
+    /// another sign-in replaced the session belongs to the earlier
+    /// `sessionGeneration`, so callers guard against tearing down the new one.
+    @Test func a401WhenEndingAfterAnotherSignInAdvancesSessionGeneration() async throws {
+        let gate = ManualSleep()
+        api.whileEnding = { try await gate.sleep(for: .zero) }
+        let s = session()
+        try await s.signIn(serverURL: server, email: "first@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+        let startGeneration = s.sessionGeneration
+
+        let ending = Task { try await s.end() }
+        #expect(await eventually { gate.asked.count == 1 })
+        api.whileEnding = nil
+
+        s.endLocally()
+        await s.signOut()
+        api.tokens = AuthTokens(accessToken: "jwt-2", refreshToken: "refresh-2", expiresIn: 900)
+        try await s.signIn(serverURL: server, email: "second@test.com", password: "pw")
+        api.endError = APIError.status(401, message: "invalid token")
+        gate.fire()
+
+        await #expect(throws: APIError.status(401, message: "invalid token")) { try await ending.value }
+        #expect(s.sessionGeneration != startGeneration)
+        #expect(s.phase == .idle)
+        #expect(try tokens.load()?.token == "jwt-2")
+        #expect(s.settings.email == "second@test.com")
+    }
+
     /// The phone stays with the agency and goes to the next driver: the
     /// server stays filled in, the email does not.
     @Test func signOutForgetsTheEmailButKeepsTheServer() async throws {

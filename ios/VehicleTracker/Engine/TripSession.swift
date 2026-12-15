@@ -145,7 +145,7 @@ final class TripSession {
     /// on the phone and shows Sign in, so the next driver can sign in before
     /// that logout returns; it then belongs to an earlier generation and must
     /// leave the new session alone.
-    private var sessionGeneration = 0
+    @ObservationIgnored private(set) var sessionGeneration = 0
     /// The generation whose sign-out is waiting on the server, if any.
     private var signingOutGeneration: Int?
     private var isSendingPendingEnds = false

@@ -92,10 +92,12 @@ struct TripSheet: View {
     }
 
     private func end() {
+        let generation = session.sessionGeneration
         Task {
             do {
                 try await DriverTips.shared.end(session)
             } catch {
+                guard generation == session.sessionGeneration else { return }
                 if session.handleIfUnauthorized(error) {
                     if case .active = session.phase {
                         showingSignInAgain = true
