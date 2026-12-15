@@ -93,19 +93,20 @@ struct TripSheet: View {
 
     private func end() {
         let generation = session.sessionGeneration
+        let trip = session.activeTrip
         Task {
             do {
                 try await DriverTips.shared.end(session)
             } catch {
-                guard generation == session.sessionGeneration else { return }
-                if session.handleIfUnauthorized(error) {
-                    if case .active = session.phase {
-                        showingSignInAgain = true
-                    }
+                switch session.handleEndFailure(error, generation: generation, trip: trip) {
+                case .reauthenticate:
+                    showingSignInAgain = true
+                case .ignore:
                     return
+                case .retry:
+                    log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
+                    endNotConfirmed = true
                 }
-                log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
-                endNotConfirmed = true
             }
         }
     }

@@ -1390,14 +1390,17 @@ import VehiclePositionsKit
 
     /// A 401 from an in-flight `end()` after the driver ended locally and
     /// another sign-in replaced the session belongs to the earlier
-    /// `sessionGeneration`, so callers guard against tearing down the new one.
-    @Test func a401WhenEndingAfterAnotherSignInAdvancesSessionGeneration() async throws {
+    /// `sessionGeneration`, so `handleEndFailure` ignores it instead of tearing
+    /// down the new session; meanwhile a non-authorization error after
+    /// reauthentication still offers retry while the same trip remains current.
+    @Test func handleEndFailureSeparatesGenerationAndTripRetention() async throws {
         let gate = ManualSleep()
         api.whileEnding = { try await gate.sleep(for: .zero) }
         let s = session()
         try await s.signIn(serverURL: server, email: "first@test.com", password: "pw")
         try await s.start(vehicle: bus, tripID: "T1")
         let startGeneration = s.sessionGeneration
+        let active = try #require(s.activeTrip)
 
         let ending = Task { try await s.end() }
         #expect(await eventually { gate.asked.count == 1 })
@@ -1407,14 +1410,28 @@ import VehiclePositionsKit
         await s.signOut()
         api.tokens = AuthTokens(accessToken: "jwt-2", refreshToken: "refresh-2", expiresIn: 900)
         try await s.signIn(serverURL: server, email: "second@test.com", password: "pw")
-        api.endError = APIError.status(401, message: "invalid token")
+        let stale401 = APIError.status(401, message: "invalid token")
+        api.endError = stale401
         gate.fire()
 
-        await #expect(throws: APIError.status(401, message: "invalid token")) { try await ending.value }
-        #expect(s.sessionGeneration != startGeneration)
+        await #expect(throws: stale401) { try await ending.value }
+        #expect(s.handleEndFailure(stale401, generation: startGeneration, trip: active) == .ignore)
+        #expect(s.handleEndFailure(APIError.status(500, message: "err"), generation: startGeneration, trip: active) == .ignore,
+                "a trip already replaced no longer offers retry")
         #expect(s.phase == .idle)
         #expect(try tokens.load()?.token == "jwt-2")
         #expect(s.settings.email == "second@test.com")
+
+        // Reauthentication advances sessionGeneration while retaining the running trip:
+        // a 500 failure must still offer retry for that trip.
+        api.endError = nil
+        try await s.start(vehicle: bus, tripID: "T1")
+        let retainedTrip = try #require(s.activeTrip)
+        let beforeReauth = s.sessionGeneration
+        try await s.reauthenticate(password: "pw")
+        #expect(s.sessionGeneration != beforeReauth)
+        #expect(s.handleEndFailure(APIError.status(500, message: "err"), generation: beforeReauth, trip: retainedTrip) == .retry)
+        #expect(s.handleEndFailure(stale401, generation: s.sessionGeneration, trip: retainedTrip) == .reauthenticate)
     }
 
     /// The phone stays with the agency and goes to the next driver: the
