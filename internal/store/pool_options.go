@@ -36,13 +36,14 @@ func applyPoolOptions(config *pgxpool.Config, opts PoolOptions) {
 	}
 
 	if effectiveMin > effectiveMax {
-		slog.Warn("connection pool MinConns exceeds MaxConns; adjusting MinConns to MaxConns",
-			"min_conns", effectiveMin, "max_conns", effectiveMax)
+		configuredMin := effectiveMin
 		if opts.MinConns > 0 && config.MinConns <= effectiveMax {
 			effectiveMin = config.MinConns
 		} else {
 			effectiveMin = effectiveMax
 		}
+		slog.Warn("connection pool MinConns exceeds MaxConns; using effective MinConns",
+			"configured_min", configuredMin, "effective_min", effectiveMin, "max_conns", effectiveMax)
 	}
 
 	config.MaxConns = effectiveMax
