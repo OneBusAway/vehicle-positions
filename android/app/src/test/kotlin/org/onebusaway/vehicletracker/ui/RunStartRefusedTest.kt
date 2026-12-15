@@ -6,10 +6,10 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,17 +52,17 @@ class RunStartRefusedTest {
         Dispatchers.setMain(dispatcher)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.path == "/api/v1/trips/start" -> MockResponse().setResponseCode(201).setBody(started)
-                request.path.orEmpty().startsWith("/api/v1/gtfs/trips/") ->
-                    MockResponse().setBody(TripFixtures.tripJson(serviceDate = "20260922"))
-                else -> MockResponse().setBody(runsJson)
+                request.target == "/api/v1/trips/start" -> MockResponse.Builder().code(201).body(started).build()
+                request.target.orEmpty().startsWith("/api/v1/gtfs/trips/") ->
+                    MockResponse.Builder().body(TripFixtures.tripJson(serviceDate = "20260922")).build()
+                else -> MockResponse.Builder().body(runsJson).build()
             }
         }
         server.start()
     }
 
     @After fun tearDown() {
-        server.shutdown()
+        server.close()
         Dispatchers.resetMain()
     }
 

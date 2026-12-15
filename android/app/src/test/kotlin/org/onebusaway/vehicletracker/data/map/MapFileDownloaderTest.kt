@@ -9,9 +9,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.ConnectionSpec
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.SocketPolicy
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -46,7 +46,7 @@ class MapFileDownloaderTest {
         dir = tempFolder.newFolder("map")
     }
 
-    @After fun tearDown() = server.shutdown()
+    @After fun tearDown() = server.close()
 
     private val part get() = File(dir, "map-1.pmtiles.part")
     private val target get() = File(dir, "map-1.pmtiles")
@@ -66,7 +66,9 @@ class MapFileDownloaderTest {
 
     private fun body(bytes: ByteArray) = Buffer().write(bytes)
 
-    private fun whole(etag: String = "\"v1\"") = MockResponse().setHeader("ETag", etag).setBody(body(file))
+    private fun wholeBuilder(etag: String = "\"v1\"") = MockResponse.Builder().setHeader("ETag", etag).body(body(file))
+
+    private fun whole(etag: String = "\"v1\"") = wholeBuilder(etag).build()
 
     @Test fun `downloads the whole file and moves it into place`() = runTest {
         server.enqueue(whole())
@@ -85,13 +87,13 @@ class MapFileDownloaderTest {
 
         fetch()
 
-        assertEquals("identity", server.takeRequest().getHeader("Accept-Encoding"))
+        assertEquals("identity", server.takeRequest().headers["Accept-Encoding"])
     }
 
     // The client is the production one: the driver's bearer token belongs to the agency's own
     // server, and the map file is on someone else's host.
     @Test fun `never sends an Authorization header, even after a redirect`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/cdn/agency.pmtiles")))
+        server.enqueue(MockResponse.Builder().code(302).setHeader("Location", server.url("/cdn/agency.pmtiles")).build())
         server.enqueue(whole())
 
         val result = fetch()
@@ -99,18 +101,18 @@ class MapFileDownloaderTest {
         assertTrue("expected Complete, was $result", result is FetchResult.Complete)
         val first = server.takeRequest()
         val second = server.takeRequest()
-        assertEquals("/cdn/agency.pmtiles", second.path)
-        assertNull(first.getHeader("Authorization"))
-        assertNull(second.getHeader("Authorization"))
+        assertEquals("/cdn/agency.pmtiles", second.target)
+        assertNull(first.headers["Authorization"])
+        assertNull(second.headers["Authorization"])
     }
 
     @Test fun `carries on from a part file with Range and If-Range`() = runTest {
         part.writeBytes(file.copyOfRange(0, 50_000))
         server.enqueue(
-            MockResponse().setResponseCode(206)
+            MockResponse.Builder().code(206)
                 .setHeader("ETag", "\"v1\"")
                 .setHeader("Content-Range", "bytes 50000-${file.size - 1}/${file.size}")
-                .setBody(body(file.copyOfRange(50_000, file.size))),
+                .body(body(file.copyOfRange(50_000, file.size))).build(),
         )
 
         val result = fetch(partVersion = FileVersion(etag = "\"v1\""))
@@ -118,8 +120,8 @@ class MapFileDownloaderTest {
         assertEquals(FetchResult.Complete(FileVersion(etag = "\"v1\""), file.size.toLong()), result)
         assertArrayEquals(file, target.readBytes())
         val request = server.takeRequest()
-        assertEquals("bytes=50000-", request.getHeader("Range"))
-        assertEquals("\"v1\"", request.getHeader("If-Range"))
+        assertEquals("bytes=50000-", request.headers["Range"])
+        assertEquals("\"v1\"", request.headers["If-Range"])
         val (firstBytes, total) = progress.first()
         assertTrue("progress counts the bytes already there, began at $firstBytes", firstBytes > 50_000)
         assertEquals(file.size.toLong(), total)
@@ -129,15 +131,15 @@ class MapFileDownloaderTest {
         part.writeBytes(file.copyOfRange(0, 50_000))
         val stamp = "Mon, 05 Oct 2026 10:00:00 GMT"
         server.enqueue(
-            MockResponse().setResponseCode(206)
+            MockResponse.Builder().code(206)
                 .setHeader("Last-Modified", stamp)
                 .setHeader("Content-Range", "bytes 50000-${file.size - 1}/${file.size}")
-                .setBody(body(file.copyOfRange(50_000, file.size))),
+                .body(body(file.copyOfRange(50_000, file.size))).build(),
         )
 
         fetch(partVersion = FileVersion(lastModified = stamp))
 
-        assertEquals(stamp, server.takeRequest().getHeader("If-Range"))
+        assertEquals(stamp, server.takeRequest().headers["If-Range"])
         assertArrayEquals(file, target.readBytes())
     }
 
@@ -156,15 +158,15 @@ class MapFileDownloaderTest {
 
     @Test fun `starts over once when the host refuses the range`() = runTest {
         part.writeBytes(file.copyOfRange(0, 50_000))
-        server.enqueue(MockResponse().setResponseCode(416))
+        server.enqueue(MockResponse.Builder().code(416).build())
         server.enqueue(whole())
 
         val result = fetch(partVersion = FileVersion(etag = "\"v1\""))
 
         assertTrue("expected Complete, was $result", result is FetchResult.Complete)
         assertArrayEquals(file, target.readBytes())
-        assertEquals("bytes=50000-", server.takeRequest().getHeader("Range"))
-        assertNull("the second request asks for the whole file", server.takeRequest().getHeader("Range"))
+        assertEquals("bytes=50000-", server.takeRequest().headers["Range"])
+        assertNull("the second request asks for the whole file", server.takeRequest().headers["Range"])
     }
 
     @Test fun `a part from an unknown version is not resumed`() = runTest {
@@ -173,12 +175,12 @@ class MapFileDownloaderTest {
 
         fetch(partVersion = FileVersion())
 
-        assertNull(server.takeRequest().getHeader("Range"))
+        assertNull(server.takeRequest().headers["Range"])
         assertArrayEquals(file, target.readBytes())
     }
 
     @Test fun `a cut connection keeps the part, and the next try carries on from it`() = runTest {
-        server.enqueue(whole().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        server.enqueue(wholeBuilder().onResponseBody(SocketEffect.CloseSocket()).build())
 
         val cut = fetch()
 
@@ -188,10 +190,10 @@ class MapFileDownloaderTest {
         assertTrue("expected part of the file, had $kept bytes", kept in (HEADER_BYTES.toLong() + 1) until file.size.toLong())
 
         server.enqueue(
-            MockResponse().setResponseCode(206)
+            MockResponse.Builder().code(206)
                 .setHeader("ETag", "\"v1\"")
                 .setHeader("Content-Range", "bytes $kept-${file.size - 1}/${file.size}")
-                .setBody(body(file.copyOfRange(kept.toInt(), file.size))),
+                .body(body(file.copyOfRange(kept.toInt(), file.size))).build(),
         )
         val resumed = fetch(partVersion = versions.single())
 
@@ -200,7 +202,7 @@ class MapFileDownloaderTest {
     }
 
     @Test fun `cancelling leaves a part to carry on from`() = runTest {
-        server.enqueue(whole().throttleBody(16_384, 50, TimeUnit.MILLISECONDS))
+        server.enqueue(wholeBuilder().throttleBody(16_384, 50, TimeUnit.MILLISECONDS).build())
         val someArrived = CompletableDeferred<Unit>()
         val downloader = downloader()
 
@@ -295,10 +297,10 @@ class MapFileDownloaderTest {
     @Test fun `too little room for the rest of a resumed file says the space the rest needs`() = runTest {
         part.writeBytes(file.copyOfRange(0, 150_000))
         server.enqueue(
-            MockResponse().setResponseCode(206)
+            MockResponse.Builder().code(206)
                 .setHeader("ETag", "\"v1\"")
                 .setHeader("Content-Range", "bytes 150000-${file.size - 1}/${file.size}")
-                .setBody(body(file.copyOfRange(150_000, file.size))),
+                .body(body(file.copyOfRange(150_000, file.size))).build(),
         )
 
         val result = fetch(partVersion = FileVersion(etag = "\"v1\""), downloader = downloader(freeSpace = SPACE_TO_SPARE))
@@ -309,10 +311,10 @@ class MapFileDownloaderTest {
     @Test fun `room for the rest of a resumed file is enough`() = runTest {
         part.writeBytes(file.copyOfRange(0, 150_000))
         server.enqueue(
-            MockResponse().setResponseCode(206)
+            MockResponse.Builder().code(206)
                 .setHeader("ETag", "\"v1\"")
                 .setHeader("Content-Range", "bytes 150000-${file.size - 1}/${file.size}")
-                .setBody(body(file.copyOfRange(150_000, file.size))),
+                .body(body(file.copyOfRange(150_000, file.size))).build(),
         )
 
         val result = fetch(partVersion = FileVersion(etag = "\"v1\""), downloader = downloader(freeSpace = 50_000 + SPACE_TO_SPARE))
@@ -321,7 +323,7 @@ class MapFileDownloaderTest {
     }
 
     @Test fun `a response that is not a map file is refused after its first bytes`() = runTest {
-        server.enqueue(MockResponse().setHeader("ETag", "\"page\"").setBody("<!doctype html><html>Not found</html>"))
+        server.enqueue(MockResponse.Builder().setHeader("ETag", "\"page\"").body("<!doctype html><html>Not found</html>").build())
 
         val result = fetch()
 
@@ -332,7 +334,7 @@ class MapFileDownloaderTest {
     }
 
     @Test fun `a raster map file is refused`() = runTest {
-        server.enqueue(MockResponse().setBody(body(pmtiles(size = 4096, tileType = 2))))
+        server.enqueue(MockResponse.Builder().body(body(pmtiles(size = 4096, tileType = 2))).build())
 
         val result = fetch()
 
@@ -344,7 +346,7 @@ class MapFileDownloaderTest {
     // The host's length and the bytes agree, so only the file's own header can tell it was cut
     // short when it was uploaded.
     @Test fun `a file shorter than its own header says is refused`() = runTest {
-        server.enqueue(MockResponse().setBody(body(file.copyOfRange(0, 150_000))))
+        server.enqueue(MockResponse.Builder().body(body(file.copyOfRange(0, 150_000))).build())
 
         val result = fetch()
 
@@ -354,24 +356,24 @@ class MapFileDownloaderTest {
     }
 
     @Test fun `the host still has the version here, so nothing is downloaded`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(304))
+        server.enqueue(MockResponse.Builder().code(304).build())
 
         val result = fetch(knownVersion = FileVersion(etag = "\"v1\""))
 
         assertEquals(FetchResult.Unchanged, result)
-        assertEquals("\"v1\"", server.takeRequest().getHeader("If-None-Match"))
+        assertEquals("\"v1\"", server.takeRequest().headers["If-None-Match"])
         assertFalse(target.exists())
     }
 
     @Test fun `asks If-Modified-Since when all it has is a date`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(304))
+        server.enqueue(MockResponse.Builder().code(304).build())
         val stamp = "Mon, 05 Oct 2026 10:00:00 GMT"
 
         fetch(knownVersion = FileVersion(lastModified = stamp))
 
         val request = server.takeRequest()
-        assertEquals(stamp, request.getHeader("If-Modified-Since"))
-        assertNull(request.getHeader("If-None-Match"))
+        assertEquals(stamp, request.headers["If-Modified-Since"])
+        assertNull(request.headers["If-None-Match"])
     }
 
     // Some hosts send 200 whatever the request says. Without this, every phone would download the
@@ -395,13 +397,13 @@ class MapFileDownloaderTest {
     }
 
     @Test fun `a server error is a network failure`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse.Builder().code(503).build())
 
         assertEquals(FetchResult.Failed(MapFailure.NETWORK, FileVersion()), fetch())
     }
 
     @Test fun `no server is a network failure`() = runTest {
-        server.shutdown()
+        server.close()
 
         assertEquals(FetchResult.Failed(MapFailure.NETWORK), fetch())
     }

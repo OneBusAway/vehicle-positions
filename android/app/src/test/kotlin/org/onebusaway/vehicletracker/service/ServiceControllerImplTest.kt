@@ -10,8 +10,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -57,7 +57,7 @@ class ServiceControllerImplTest {
     }
 
     @After fun tearDown() {
-        server.shutdown()
+        server.close()
         Dispatchers.resetMain()
     }
 
@@ -81,14 +81,14 @@ class ServiceControllerImplTest {
     }
 
     @Test fun `ending the trip from Resume takes Reports paused down`() = runTest(dispatcher) {
-        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        server.enqueue(MockResponse.Builder().body("""{"status":"trip ended"}""").build())
         val vm = resume()
 
         vm.onEndShift()
         vm.uiState.first { it.outcome == ResumeOutcome.ENDED }
 
         assertEquals(1, cancelled)
-        assertEquals("/api/v1/trips/end", server.takeRequest().path)
+        assertEquals("/api/v1/trips/end", server.takeRequest().target)
     }
 
     @Test fun `ending it on this phone from Resume takes it down too`() = runTest(dispatcher) {
@@ -102,7 +102,7 @@ class ServiceControllerImplTest {
     }
 
     @Test fun `an end the server refuses leaves it up, as the trip is still open`() = runTest(dispatcher) {
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"internal error"}"""))
+        server.enqueue(MockResponse.Builder().code(500).body("""{"error":"internal error"}""").build())
         val vm = resume()
 
         vm.onEndShift()

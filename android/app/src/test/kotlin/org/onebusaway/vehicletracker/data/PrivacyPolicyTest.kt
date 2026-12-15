@@ -1,9 +1,9 @@
 package org.onebusaway.vehicletracker.data
 
 import kotlinx.coroutines.test.runTest
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.SocketPolicy
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -23,9 +23,9 @@ class PrivacyPolicyTest {
         policy = TrackerPrivacyPolicy { BoundApi(url, ApiFactory { "jwt" }.create(url)) }
     }
 
-    @After fun tearDown() = server.shutdown()
+    @After fun tearDown() = server.close()
 
-    private fun answer(body: String) = server.enqueue(MockResponse().setBody(body))
+    private fun answer(body: String) = server.enqueue(MockResponse.Builder().body(body).build())
 
     @Test fun `the agency's https link is the one to open`() = runTest {
         answer("""{"privacy_policy_url":"https://metro.example/privacy"}""")
@@ -34,8 +34,8 @@ class PrivacyPolicyTest {
 
         val request = server.takeRequest()
         assertEquals("GET", request.method)
-        assertEquals("/api/v1/agency", request.path)
-        assertEquals("Bearer jwt", request.getHeader("Authorization"))
+        assertEquals("/api/v1/agency", request.target)
+        assertEquals("Bearer jwt", request.headers["Authorization"])
     }
 
     @Test fun `none set is no link`() = runTest {
@@ -46,7 +46,7 @@ class PrivacyPolicyTest {
 
     // A server from before GET /api/v1/agency existed.
     @Test fun `404 is no link`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse.Builder().code(404).build())
 
         assertNull(policy.link())
     }
@@ -64,10 +64,10 @@ class PrivacyPolicyTest {
     }
 
     @Test fun `a server error or no connection is no link this time, not a crash`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse.Builder().code(500).build())
         assertNull(policy.link())
 
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse.Builder().onRequestStart(SocketEffect.CloseSocket()).build())
         assertNull(policy.link())
 
         answer("not json")

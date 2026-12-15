@@ -3,8 +3,8 @@ package org.onebusaway.vehicletracker.ui
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,7 +41,7 @@ class EndAnotherDriversTripTest {
 
     @Before fun setUp() = server.start()
 
-    @After fun tearDown() = server.shutdown()
+    @After fun tearDown() = server.close()
 
     private fun enderFor(sessions: SessionStore, store: TripStateStore = trips): TripEnder {
         val api = TrackerApiProvider { ApiFactory { "jwt" }.create(server.url("/").toString()) }
@@ -53,7 +53,7 @@ class EndAnotherDriversTripTest {
 
     @Test fun `another driver's trip is not ended for good, and its end is kept for its own driver`() = runTest {
         // What the server answers an end from anyone but the trip's driver. The trip stays open there.
-        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"active trip not found"}"""))
+        server.enqueue(MockResponse.Builder().code(404).body("""{"error":"active trip not found"}""").build())
         val trip = tripStartedBy("1")
         val ender = enderFor(signedInAs("2"))
 
@@ -69,7 +69,7 @@ class EndAnotherDriversTripTest {
     }
 
     @Test fun `the trip's own driver still ends it on the server`() = runTest {
-        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        server.enqueue(MockResponse.Builder().body("""{"status":"trip ended"}""").build())
         val trip = tripStartedBy("1")
         val ender = enderFor(signedInAs("1"))
 
@@ -79,7 +79,7 @@ class EndAnotherDriversTripTest {
         assertFalse(ender.state.value.anotherDrivers)
         // Counted before the request is taken, which would wait for ever for one that was never sent.
         assertEquals(1, server.requestCount)
-        assertEquals("/api/v1/trips/end", server.takeRequest().path)
+        assertEquals("/api/v1/trips/end", server.takeRequest().target)
         assertEquals(emptyList<UnconfirmedEnd>(), trips.unconfirmedEndsState.value)
         assertNull(trips.tripState.value)
     }
@@ -99,7 +99,7 @@ class EndAnotherDriversTripTest {
     }
 
     @Test fun `a trip stored before drivers were recorded still goes to the server under whoever is signed in`() = runTest {
-        server.enqueue(MockResponse().setBody("""{"status":"trip ended"}"""))
+        server.enqueue(MockResponse.Builder().body("""{"status":"trip ended"}""").build())
         val trip = tripStartedBy(null)
         val ender = enderFor(signedInAs("2"))
 
@@ -112,7 +112,7 @@ class EndAnotherDriversTripTest {
     }
 
     @Test fun `with nobody signed in the end still goes to the server, and its refusal is shown`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid token"}"""))
+        server.enqueue(MockResponse.Builder().code(401).body("""{"error":"invalid token"}""").build())
         val trip = tripStartedBy("1")
         val ender = enderFor(FakeSessionStore())
 
