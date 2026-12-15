@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
@@ -109,6 +110,109 @@ func TestServiceReporter_SavesAfterTheWaitersHaveTheDay(t *testing.T) {
 	r.WaitForSaves()
 	assert.Equal(t, []string{"2026-09-02"}, reportertest.KeptDates(store))
 	assert.Equal(t, []error{nil}, store.SaveCtxErr, "saved on a context the request does not end")
+}
+
+func TestServiceReporter_StopWaitsForBackgroundSave(t *testing.T) {
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	gate := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSave := func() { releaseOnce.Do(func() { close(gate) }) }
+	t.Cleanup(releaseSave)
+	started := make(chan struct{}, 1)
+	store.SaveGate = gate
+	store.SaveStarted = started
+
+	_, err := r.Report(context.Background(), "2026-09-02")
+	require.NoError(t, err)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		releaseSave()
+		require.FailNow(t, "the service-day save did not start")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	err = r.Stop(ctx)
+	cancel()
+	require.ErrorIs(t, err, context.DeadlineExceeded, "Stop must wait while the detached save is still running")
+
+	releaseSave()
+	require.NoError(t, r.Stop(context.Background()), "a later Stop can wait for the same shutdown")
+	assert.Equal(t, []string{"2026-09-02"}, reportertest.KeptDates(store))
+	_, err = r.Report(context.Background(), "2026-09-02")
+	assert.ErrorIs(t, err, reporting.ErrReporterStopped)
+}
+
+func TestServiceReporter_StopCancelsReadersAndRejectsNewReports(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	store := reportertest.NewHeldStore(ix)
+	r := reportertest.NewHeldReporter(store, ix)
+	got := make(chan error, 1)
+	go func() {
+		_, err := r.Report(context.Background(), "2026-09-02")
+		got <- err
+	}()
+
+	require.Eventually(t, func() bool {
+		return slices.Equal([]string{"2026-09-02"}, store.HeldDays())
+	}, 5*time.Second, time.Millisecond, "the report reader should be held in the store")
+
+	require.NoError(t, r.Stop(context.Background()))
+	assert.ErrorIs(t, <-got, context.Canceled, "Stop cancels the in-flight calculation")
+	_, err := r.Report(context.Background(), "2026-09-02")
+	assert.ErrorIs(t, err, reporting.ErrReporterStopped)
+	assert.Empty(t, store.HeldDays())
+}
+
+func TestServiceReporter_StopWaitsForReaderAfterItsLastWaiterLeaves(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	store := &blockedTripsStore{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releaseRead := func() { releaseOnce.Do(func() { close(store.release) }) }
+	t.Cleanup(releaseRead)
+	r := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	r.SetClock(func() time.Time { return reportingtest.ReportFixtureNow })
+
+	requestCtx, cancelRequest := context.WithCancel(context.Background())
+	requestDone := make(chan error, 1)
+	go func() {
+		_, err := r.Report(requestCtx, "2026-09-02")
+		requestDone <- err
+	}()
+	select {
+	case <-store.started:
+	case <-time.After(5 * time.Second):
+		releaseRead()
+		cancelRequest()
+		require.FailNow(t, "the report reader did not reach the store")
+	}
+
+	cancelRequest()
+	require.ErrorIs(t, <-requestDone, context.Canceled)
+	assert.Zero(t, r.Waiting("2026-09-02"), "the cancelled waiter has left the reading map")
+
+	stopCtx, cancelStop := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	err := r.Stop(stopCtx)
+	cancelStop()
+	require.ErrorIs(t, err, context.DeadlineExceeded, "Stop must include readers no longer present in reading")
+
+	releaseRead()
+	require.NoError(t, r.Stop(context.Background()))
+}
+
+type blockedTripsStore struct {
+	reporting.ServiceReportStore
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *blockedTripsStore) ListTripsStartedBetween(ctx context.Context, _, _ time.Time) ([]model.TripSummary, error) {
+	close(s.started)
+	<-s.release
+	return nil, ctx.Err()
 }
 
 func TestServiceReporter_WarmKeepsTheDaysThePageOpensOn(t *testing.T) {

@@ -42,9 +42,11 @@ type Store struct {
 	DaysErr  error
 	DayReads int
 	// SaveGate, when set, holds every save until it is closed, and
-	// SaveCtxErr is the context's error each held save then saw.
-	SaveGate   chan struct{}
-	SaveCtxErr []error
+	// SaveStarted signals that a save reached the gate. SaveCtxErr is the
+	// context's error each held save then saw.
+	SaveGate    chan struct{}
+	SaveStarted chan struct{}
+	SaveCtxErr  []error
 	// SaveFails fails the save of each date YYYY-MM-DD it names, and
 	// ReadFails the read of the trips started from that instant on.
 	SaveFails map[string]error
@@ -101,6 +103,15 @@ func (f *Store) SaveServiceDay(ctx context.Context, day reporting.StoredServiceD
 	gate := f.SaveGate
 	f.Mu.Unlock()
 	if gate != nil {
+		f.Mu.Lock()
+		started := f.SaveStarted
+		f.Mu.Unlock()
+		if started != nil {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+		}
 		<-gate
 	}
 	f.Mu.Lock()
