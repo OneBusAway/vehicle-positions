@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
@@ -95,6 +97,9 @@ func (s *Store) ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, li
 			DeliveredAt:    delAt,
 		})
 	}
+	slices.SortFunc(out, func(a, b alerting.WebhookOutboxEntry) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
 	return out, nil
 }
 

@@ -958,7 +958,7 @@ func TestAlertWebhook_RestartDeliversPendingOutboxPostWithSameID(t *testing.T) {
 	}.PostingTo("http://127.0.0.1:1/down")
 
 	timing := idleWebhookTiming()
-	timing.Backoff = []time.Duration{time.Millisecond}
+	timing.Backoff = []time.Duration{time.Hour}
 	h1 := alerting.NewAlertWebhookWithStore(cfgDown, source, alertingtest.OffRouteSettings, nil, timing, store)
 
 	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
@@ -970,6 +970,9 @@ func TestAlertWebhook_RestartDeliversPendingOutboxPostWithSameID(t *testing.T) {
 		defer store.mu.Unlock()
 		return len(store.enqueued) == 1
 	}, 2*time.Second, 10*time.Millisecond)
+
+	// Stop webhook 1 first so it is completely shut down
+	h1.Stop()
 
 	store.mu.Lock()
 	originalEventID := store.enqueued[0].EventID
@@ -987,9 +990,6 @@ func TestAlertWebhook_RestartDeliversPendingOutboxPostWithSameID(t *testing.T) {
 		},
 	}
 	store.mu.Unlock()
-
-	// Stop webhook 1
-	h1.Stop()
 
 	// Receiver is now UP: start webhook 2 with same store
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)

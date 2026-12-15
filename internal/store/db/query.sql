@@ -1022,7 +1022,8 @@ SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, 
              AND (awo.alert_history_id = ah.id
                   OR (awo.payload->>'kind' = ah.kind
                       AND (awo.payload->>'trip_id')::bigint = ah.trip_id
-                      AND awo.payload->>'gtfs_trip_id' = ah.gtfs_trip_id))
+                      AND awo.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+                      AND (awo.payload->>'since')::timestamptz = ah.raised_at))
        )::boolean AS has_outbox
 FROM alert_history ah
 WHERE ah.cleared_at IS NULL
@@ -1075,3 +1076,4 @@ WHERE id = sqlc.arg(id);
 -- name: PruneDeliveredAlertWebhooks :execrows
 DELETE FROM alert_webhook_outbox
 WHERE status IN ('delivered', 'failed') AND created_at < sqlc.arg(cutoff);
+

@@ -638,9 +638,14 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 				NextAttemptAt: time.Now(),
 				CreatedAt:     time.Now(),
 			})
-			if err == nil {
+			if err == nil && id > 0 {
 				ev.outboxID = id
-			} else if h.ctx.Err() == nil {
+				select {
+				case h.wake <- struct{}{}:
+				default:
+				}
+				return
+			} else if h.ctx.Err() == nil && err != nil {
 				slog.Error("alert webhook: enqueue outbox", "error", err, "id", ev.payload.ID)
 			}
 		}
@@ -671,6 +676,13 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 }
 
 func (h *alertWebhook) sendQueued() {
+	ticker := time.NewTicker(h.timing.Interval)
+	defer ticker.Stop()
+
+	if h.store != nil {
+		_ = h.claimPending()
+	}
+
 	for {
 		ev, ok := h.next()
 		if !ok {
@@ -679,6 +691,8 @@ func (h *alertWebhook) sendQueued() {
 			}
 			select {
 			case <-h.wake:
+				continue
+			case <-ticker.C:
 				continue
 			case <-h.ctx.Done():
 				return
@@ -713,7 +727,7 @@ func (h *alertWebhook) claimPending() bool {
 		if p.ID == "" {
 			p.ID = entry.EventID
 		}
-		key := alertKey{kind: p.Kind, tripID: p.TripID, nextTrip: p.GtfsTripID}
+		key := keyFromOpenRow(p.Kind, p.TripID, p.GtfsTripID)
 		h.queue = append(h.queue, alertWebhookEvent{
 			key:      key,
 			payload:  p,
