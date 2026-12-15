@@ -79,3 +79,12 @@ func TestPoolOptionsFromEnv_MinExceedsMaxFallsBack(t *testing.T) {
 	assert.Equal(t, int32(0), opts.MaxConns)
 	assert.Equal(t, int32(0), opts.MinConns)
 }
+
+func TestPoolOptionsFromEnv_SmallPoolWarns(t *testing.T) {
+	clearPoolEnv(t)
+
+	t.Setenv("DB_POOL_MAX_CONNS", "2")
+
+	opts := poolOptionsFromEnv()
+	assert.Equal(t, int32(2), opts.MaxConns)
+}

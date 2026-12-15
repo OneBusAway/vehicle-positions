@@ -34,7 +34,8 @@ const (
 	// connection while it reads its trips and trails. pgxpool allows at most
 	// max(4, NumCPU) connections by default, so 4 on the 1 vCPU host
 	// docs/deployment.md recommends, and two at once leaves at least two free
-	// for location reports and every other query.
+	// for location reports and every other query. If DB_POOL_MAX_CONNS is set
+	// below 4, these reads can hold every connection in the pool.
 	ReportReadsAtOnce = 2
 )
 
