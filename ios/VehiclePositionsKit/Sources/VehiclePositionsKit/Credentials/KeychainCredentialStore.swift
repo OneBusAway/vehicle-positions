@@ -64,11 +64,13 @@ public final class KeychainCredentialStore: CredentialStore {
         default: nil
         }
         let port = url.port ?? defaultPort
-        // Encoded, as the transport sends it: `agency%2Fa` and `agency/a` are
-        // different endpoints and must not share credentials.
-        let path = url.path(percentEncoded: true).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        // Encoded and normalized like RideTransport: remove at most one trailing
+        // slash so `/agency-a/` and `/agency-a//` (or `//agency-a`) do not share
+        // credentials when the transport hits distinct endpoint paths.
+        var path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path(percentEncoded: true)
+        if path.hasSuffix("/") { path.removeLast() }
         let authority = port.map { "\(host):\($0)" } ?? host
-        return "\(scheme)://\(authority)/\(path)"
+        return "\(scheme)://\(authority)\(path)"
     }
 
     public func load() throws -> RiderCredentials? {
