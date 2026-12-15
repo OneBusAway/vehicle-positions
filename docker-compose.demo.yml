@@ -22,6 +22,10 @@ services:
 
   server:
     build: .
+    # On stop the server drains in-flight requests for up to 10s, then the
+    # analytics reporter's background work for up to 35s. Docker's default of
+    # 10s would kill it partway through.
+    stop_grace_period: 60s
     # Bound to loopback: this is a demo with a throwaway admin account, not
     # something to reach from another machine.
     ports:
