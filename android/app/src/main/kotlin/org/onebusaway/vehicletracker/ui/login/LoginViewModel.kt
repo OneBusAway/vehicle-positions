@@ -221,30 +221,29 @@ class LoginViewModel @Inject constructor(
             val typedEmail = email.text.toString().trim()
             authRepository.login(serverUrl, typedEmail, password.text.toString()).fold(
                 onSuccess = { _uiState.update { it.copy(loading = false, signedIn = true) } },
-                onFailure = { error ->
-                    failed(
-                        when {
-                            error is ApiError.Unauthorized -> LoginError.InvalidCredentials
-                            error is ApiError.CleartextBlocked -> LoginError.HttpsRequired
-                            error is ApiError.NotATrackerServer -> LoginError.NotATrackerServer(serverUrl)
-                            error is ApiError.TooManyAttempts -> LoginError.TooManyAttempts
-                            error is ApiError.ViewerAccount -> LoginError.ViewerAccount
-                            error is ApiError.Other && error.msg == "network" -> LoginError.Unreachable(serverUrl)
-                            else -> LoginError.ServerError
-                        },
-                    )
-                },
+                onFailure = { error -> failed(loginErrorFor(error, serverUrl)) },
             )
         }
     }
 
-    // The server field is opened for an error about the server, so the error has a field to sit under. Not when
-    // signing in again, nor when the agency sets the server: it isn't for changing, so the banner alone names it.
-    private fun failed(error: LoginError) = _uiState.update {
-        it.copy(
-            loading = false,
-            error = error,
-            changingServer = it.changingServer || (error.isAboutTheServer && !it.again && it.managedServer == null),
-        )
-    }
+    private fun failed(error: LoginError) = _uiState.update { it.failedWith(error) }
 }
+
+/** What the driver is told when signing in at [serverUrl] failed with [error]. */
+internal fun loginErrorFor(error: Throwable, serverUrl: String): LoginError = when {
+    error is ApiError.Unauthorized -> LoginError.InvalidCredentials
+    error is ApiError.CleartextBlocked -> LoginError.HttpsRequired
+    error is ApiError.NotATrackerServer -> LoginError.NotATrackerServer(serverUrl)
+    error is ApiError.TooManyAttempts -> LoginError.TooManyAttempts
+    error is ApiError.ViewerAccount -> LoginError.ViewerAccount
+    error is ApiError.Other && error.msg == "network" -> LoginError.Unreachable(serverUrl)
+    else -> LoginError.ServerError
+}
+
+// The server field is opened for an error about the server, so the error has a field to sit under. Not when
+// signing in again, nor when the agency sets the server: it isn't for changing, so the banner alone names it.
+internal fun LoginUiState.failedWith(error: LoginError) = copy(
+    loading = false,
+    error = error,
+    changingServer = changingServer || (error.isAboutTheServer && !again && managedServer == null),
+)
