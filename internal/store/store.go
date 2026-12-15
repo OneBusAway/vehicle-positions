@@ -100,6 +100,34 @@ func parseDatabaseURL(databaseURL string, opts ...PoolOptions) (*pgxpool.Config,
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 && strings.Contains(rest[end:], "@") {
 		return nil, errDatabaseURL
 	}
+	// A second @ before the host splits the password differently in url.Parse
+	// (at the last one) and in pgx (at the first, so the rest reads as the
+	// host, and a failed lookup names it). In the query, pgx quotes what it
+	// can't read in its error: a pair with no =, a second =, a bad percent
+	// escape, a raw space or a %00. Each can be the rest of a password with an
+	// unescaped &, =, % or space in it, and none can be told from a real
+	// setting, so none is handed to pgx. It reads the query to the end of the
+	// string, # and all.
+	authority, query, _ := strings.Cut(rest, "?")
+	authority, _, _ = strings.Cut(authority, "#")
+	authority, _, _ = strings.Cut(authority, "/")
+	if strings.Count(authority, "@") > 1 {
+		return nil, errDatabaseURL
+	}
+	if query != "" {
+		// pgx takes one & at the end, and no empty pair elsewhere.
+		for _, pair := range strings.Split(strings.TrimSuffix(query, "&"), "&") {
+			key, value, ok := strings.Cut(pair, "=")
+			if !ok || key == "" || strings.Contains(value, "=") {
+				return nil, errDatabaseURL
+			}
+			for _, part := range []string{key, value} {
+				if _, err := url.QueryUnescape(part); err != nil || strings.Contains(part, " ") || strings.Contains(part, "%00") {
+					return nil, errDatabaseURL
+				}
+			}
+		}
+	}
 	config, err := pgxpool.ParseConfig(databaseURL)
 	// pgx's error repeats the whole URL, and hides only the password before the
 	// host. Its reason names the setting that is wrong, so the query, where a
