@@ -317,6 +317,10 @@ services:
   server:
     image: ghcr.io/onebusaway/vehicle-positions:X.Y.Z
     restart: unless-stopped
+    # On stop the server drains in-flight requests for up to 10s, then the
+    # analytics reporter's background work for up to 35s. Docker's default of
+    # 10s would kill it partway through.
+    stop_grace_period: 60s
     # Bound to loopback: nginx on the host reaches it, the internet does not.
     ports:
       - "127.0.0.1:8080:8080"

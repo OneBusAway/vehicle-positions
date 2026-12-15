@@ -2316,7 +2316,9 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: No GTFS schedule is loaded (`schedule data unavailable`).
+          description: |
+            No GTFS schedule is loaded (`schedule data unavailable`), or the
+            server is shutting down (`service reporter is shutting down`).
           content:
             application/json:
               schema:
@@ -2411,7 +2413,9 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: No GTFS schedule is loaded (`schedule data unavailable`).
+          description: |
+            No GTFS schedule is loaded (`schedule data unavailable`), or the
+            server is shutting down (`service reporter is shutting down`).
           content:
             application/json:
               schema:
