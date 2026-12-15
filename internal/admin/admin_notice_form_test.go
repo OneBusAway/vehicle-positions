@@ -75,6 +75,7 @@ func TestNoticeFormMessage(t *testing.T) {
 		{"cause", "cause must be one of the causes a notice can give", "The cause must be one of the causes a notice can give."},
 		{"ends_at", "ends_at must be after starts_at", "The end must be after the start."},
 		{"ends_at", "ends_at has already passed", "The end has already passed."},
+		{"starts_at", "starts_at must not be before 1970-01-01", "The start must not be before 1970-01-01."},
 		{"starts_at", "starts_at is not a date and time", "The start is not a date and time."},
 		{"targets", "route R9 is not in the schedule", "Route R9 is not in the schedule."},
 		{"targets", "a notice covers the whole network, or at least one route or stop", "A notice covers the whole network, or at least one route or stop."},

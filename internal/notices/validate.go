@@ -72,6 +72,9 @@ func Validate(d Draft, ix *rider.Index, now time.Time) (Draft, error) {
 	}
 	// A feed's times are whole seconds.
 	d.StartsAt = d.StartsAt.Truncate(time.Second)
+	if d.StartsAt.Unix() < 0 {
+		return d, fieldError("starts_at", "starts_at must not be before 1970-01-01")
+	}
 	if d.EndsAt != nil {
 		end := d.EndsAt.Truncate(time.Second)
 		switch {
@@ -182,7 +185,7 @@ func validURL(link string) error {
 		return fieldError("url", "url must be at most %d characters", MaxURLLength)
 	}
 	u, err := url.Parse(link)
-	if err != nil || !model.StorableText(link) || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+	if err != nil || !model.StorableText(link) || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		strings.ContainsFunc(link, unicode.IsSpace) {
 		return fieldError("url", "url must be an http or https link")
 	}
