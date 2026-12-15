@@ -59,7 +59,7 @@ func HandleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 		case errors.Is(err, reporting.ErrBadReportDate):
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
-		case errors.Is(err, reporting.ErrNoSchedule):
+		case errors.Is(err, reporting.ErrNoSchedule), errors.Is(err, reporting.ErrReporterStopped):
 			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return
 		case err != nil:
@@ -102,7 +102,7 @@ func HandleDriverReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 		case errors.Is(err, reporting.ErrBadReportDate), errors.Is(err, reporting.ErrBadReportDays):
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
-		case errors.Is(err, reporting.ErrNoSchedule):
+		case errors.Is(err, reporting.ErrNoSchedule), errors.Is(err, reporting.ErrReporterStopped):
 			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return
 		case err != nil:

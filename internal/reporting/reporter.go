@@ -23,8 +23,11 @@ const (
 	reportSettleAfter = time.Hour
 	// reportCacheSize bounds the reports kept in memory, a month of days.
 	reportCacheSize = 31
-	// reportSaveTimeout bounds the write that keeps a day's totals.
+	// reportSaveTimeout bounds checking and keeping a day's totals.
 	reportSaveTimeout = 30 * time.Second
+	// ReportShutdownTimeout gives in-flight report saves time to finish after
+	// their readers have been cancelled.
+	ReportShutdownTimeout = reportSaveTimeout + 5*time.Second
 
 	// ReportReadsAtOnce is how many days' reports are worked out at the same
 	// time, however many requests ask for them. Each holds a database
@@ -39,6 +42,9 @@ var (
 	// ErrNoSchedule is the error of a report asked for while no schedule is
 	// loaded.
 	ErrNoSchedule = errors.New("schedule data unavailable")
+	// ErrReporterStopped is returned when a report is requested after shutdown
+	// has started.
+	ErrReporterStopped = errors.New("service reporter is shutting down")
 	// ErrBadReportDate is the error of a report asked for with a date that is
 	// not one.
 	ErrBadReportDate = errors.New("date must be YYYY-MM-DD")
@@ -74,6 +80,16 @@ type ServiceReporter struct {
 	slots *semaphore.Weighted
 	// saving counts the days' totals being saved, so a test can wait for them.
 	saving sync.WaitGroup
+	// readers tracks each complete read goroutine, including its detached save.
+	// activeReaders includes reads removed from reading after their last waiter
+	// leaves but which have not finished yet. activeReaders and stopping are
+	// protected by mu; Add to readers is made under mu before each goroutine
+	// starts.
+	readers       sync.WaitGroup
+	activeReaders map[*dayRead]struct{}
+	stopping      bool
+	stopOnce      sync.Once
+	stopped       chan struct{}
 	// retention is LOCATION_RETENTION_PERIOD while the location pruner runs,
 	// zero when it does not. The warmer works out no day the pruner deletes.
 	retention time.Duration
@@ -135,13 +151,15 @@ func (l ScheduleLoad) Same(other ScheduleLoad) bool {
 // against the schedule index returns and judges them by settings.
 func NewServiceReporter(store ServiceReportStore, index func() *rider.Index, settings ReportSettings) *ServiceReporter {
 	return &ServiceReporter{
-		store:    store,
-		index:    index,
-		settings: settings,
-		now:      time.Now,
-		slots:    semaphore.NewWeighted(ReportReadsAtOnce),
-		cache:    make(map[string]*ServiceReport),
-		reading:  make(map[string]*dayRead),
+		store:         store,
+		index:         index,
+		settings:      settings,
+		now:           time.Now,
+		slots:         semaphore.NewWeighted(ReportReadsAtOnce),
+		cache:         make(map[string]*ServiceReport),
+		reading:       make(map[string]*dayRead),
+		activeReaders: make(map[*dayRead]struct{}),
+		stopped:       make(chan struct{}),
 	}
 }
 
@@ -190,9 +208,44 @@ func (r *ServiceReporter) Trails(ctx context.Context, tripIDs []int64) (map[int6
 
 // WaitForSaves waits for the days' totals being saved now. A day's totals
 // are saved in the background after its report is handed out, so a request
-// never waits for the write. The server never calls it. It lets a test read
-// the store as the request left it.
+// never waits for the write. It is intended for tests; production shutdown
+// must use Stop, which joins the complete reader lifecycle.
 func (r *ServiceReporter) WaitForSaves() { r.saving.Wait() }
+
+// Stop prevents new report reads, cancels unfinished calculations, and waits
+// for every reader goroutine to finish. A reader includes the persistence
+// operation that follows report computation, so the store can be closed after
+// Stop returns. If ctx expires, Stop returns its error; a later call can wait
+// for the same shutdown to finish.
+func (r *ServiceReporter) Stop(ctx context.Context) error {
+	r.stopOnce.Do(func() {
+		r.mu.Lock()
+		r.stopping = true
+		cancels := make([]context.CancelFunc, 0, len(r.activeReaders))
+		for read := range r.activeReaders {
+			cancels = append(cancels, read.cancel)
+		}
+		r.mu.Unlock()
+
+		// Cancel outside the mutex: readers need it to remove themselves from
+		// activeReaders as they exit. No new reader can be added after stopping
+		// is set under the same mutex.
+		for _, cancel := range cancels {
+			cancel()
+		}
+		go func() {
+			r.readers.Wait()
+			close(r.stopped)
+		}()
+	})
+
+	select {
+	case <-r.stopped:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // Waiting is how many requests wait now for the report of date, YYYY-MM-DD,
 // which is being worked out; zero when it is not. The server never calls it.
@@ -229,7 +282,10 @@ func (r *ServiceReporter) reportRead(ctx context.Context, date string) (*Service
 		return nil, nil, err
 	}
 	serviceDate := day.Format(model.GtfsDateLayout)
-	cached, read := r.join(ix, serviceDate, day)
+	cached, read, err := r.join(ix, serviceDate, day)
+	if err != nil {
+		return nil, nil, err
+	}
 	if cached != nil {
 		return cached, nil, nil
 	}
@@ -245,12 +301,15 @@ func (r *ServiceReporter) reportRead(ctx context.Context, date string) (*Service
 // join returns the report kept for date, or else the read of it under way
 // against ix's load of the schedule, which it starts when there is none. The
 // caller waits for the read and then leaves it.
-func (r *ServiceReporter) join(ix *rider.Index, date string, day time.Time) (*ServiceReport, *dayRead) {
+func (r *ServiceReporter) join(ix *rider.Index, date string, day time.Time) (*ServiceReport, *dayRead, error) {
 	load := LoadOf(ix)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.stopping {
+		return nil, nil, ErrReporterStopped
+	}
 	if rep, ok := r.cachedLocked(load, date); ok {
-		return rep, nil
+		return rep, nil, nil
 	}
 	read, ok := r.reading[date]
 	if !ok || !read.load.Same(load) {
@@ -260,10 +319,14 @@ func (r *ServiceReporter) join(ix *rider.Index, date string, day time.Time) (*Se
 		ctx, cancel := context.WithCancel(context.Background())
 		read = &dayRead{load: load, done: make(chan struct{}), saved: make(chan struct{}), cancel: cancel}
 		r.reading[date] = read
+		// Add while holding mu. Stop takes the same lock before setting
+		// stopping and waiting, so no Add can race with Wait.
+		r.readers.Add(1)
+		r.activeReaders[read] = struct{}{}
 		go r.read(ctx, read, ix, date, day)
 	}
 	read.waiting++
-	return nil, read
+	return nil, read, nil
 }
 
 // leave is a request done waiting for read. When no request waits for it any
@@ -301,24 +364,37 @@ func (r *ServiceReporter) computeRecovered(ctx context.Context, ix *rider.Index,
 // read works out the report for day once a slot is free, keeps it if the day
 // is settled, and then lets the requests waiting for it have it.
 func (r *ServiceReporter) read(ctx context.Context, read *dayRead, ix *rider.Index, date string, day time.Time) {
+	defer func() {
+		read.cancel()
+		r.mu.Lock()
+		delete(r.activeReaders, read)
+		r.mu.Unlock()
+		r.readers.Done()
+	}()
+
 	var rep *ServiceReport
 	err := r.slots.Acquire(ctx, 1)
 	if err == nil {
 		rep, err = r.computeRecovered(ctx, ix, day)
 		r.slots.Release(1)
+		// Some report work is in memory after the last store call. Honor a
+		// cancellation that arrived during that work before caching or saving.
+		if err == nil {
+			err = ctx.Err()
+		}
 	}
 
-	store := err == nil && r.storable(ix, date, rep)
+	r.mu.Lock()
+	store := err == nil && !r.stopping && r.storable(ix, date, rep)
 	if store {
 		// Counted before the waiters are let go, so whoever waits for the
 		// saves after them finds this one.
 		r.saving.Add(1)
 	}
-	r.mu.Lock()
 	if r.reading[date] == read {
 		delete(r.reading, date)
 	}
-	if err == nil && r.settled(ix, date, rep) {
+	if err == nil && !r.stopping && r.settled(ix, date, rep) {
 		r.keepLocked(read.load, date, rep)
 	}
 	r.mu.Unlock()
@@ -330,7 +406,7 @@ func (r *ServiceReporter) read(ctx context.Context, read *dayRead, ix *rider.Ind
 	// none of them up.
 	if store {
 		defer r.saving.Done()
-		read.saveErr = r.keepDay(day, rep)
+		read.saveErr = r.keepDay(context.Background(), day, rep)
 	}
 	close(read.saved)
 }
@@ -341,8 +417,8 @@ func (r *ServiceReporter) read(ctx context.Context, read *dayRead, ix *rider.Ind
 // points uploaded late and the new timetable. A row kept under another
 // on-time window or totals version is not one StoredDays returns, so it is
 // replaced.
-func (r *ServiceReporter) keepDay(day time.Time, rep *ServiceReport) error {
-	ctx, cancel := context.WithTimeout(context.Background(), reportSaveTimeout)
+func (r *ServiceReporter) keepDay(parent context.Context, day time.Time, rep *ServiceReport) error {
+	ctx, cancel := context.WithTimeout(parent, reportSaveTimeout)
 	defer cancel()
 	kept, err := r.StoredDays(ctx, day, day)
 	if err != nil {
@@ -352,17 +428,15 @@ func (r *ServiceReporter) keepDay(day time.Time, rep *ServiceReport) error {
 	if _, ok := kept[day.Format(ReportDateLayout)]; ok {
 		return nil
 	}
-	return r.saveDay(day, rep)
+	return r.saveDay(ctx, day, rep)
 }
 
-// saveDay keeps rep's totals for day. It saves on a context of its own rather
-// than the read's, which the last request to leave cancels: the day is worked
-// out by then, and keeping it is what spares the next request the work. A day
-// that fails to save is still served from memory, and the warmer saves it at
-// its next pass.
-func (r *ServiceReporter) saveDay(day time.Time, rep *ServiceReport) error {
-	ctx, cancel := context.WithTimeout(context.Background(), reportSaveTimeout)
-	defer cancel()
+// saveDay keeps rep's totals for day on the context that also checked whether
+// the day was already kept. It is independent of the report read's context,
+// which the last request to leave cancels, but shares one deadline across the
+// lookup and write. A day that fails to save is still served from memory, and
+// the warmer saves it at its next pass.
+func (r *ServiceReporter) saveDay(ctx context.Context, day time.Time, rep *ServiceReport) error {
 	err := r.store.SaveServiceDay(ctx, StoredServiceDay{
 		Date: day, OnTimeEarly: r.settings.OnTimeEarly, OnTimeLate: r.settings.OnTimeLate,
 		Totals: NewDayTotals(rep, r.settings),

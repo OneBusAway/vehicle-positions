@@ -490,6 +490,16 @@ func Main() {
 	})
 	// Past days of Analytics are worked out ahead of the first look at them.
 	reports.SetRetention(locationRetention)
+	// The warmer is stopped first (its defer is registered below), then the
+	// reporter rejects new reads, cancels unfinished calculations, and waits
+	// for detached service-day saves before the store's deferred Close.
+	defer func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), reporting.ReportShutdownTimeout)
+		defer shutdownCancel()
+		if err := reports.Stop(shutdownCtx); err != nil {
+			slog.Error("analytics report shutdown error", "error", err)
+		}
+	}()
 	warmer := reporting.StartReportWarmer(reports, reporting.ReportWarmInterval)
 	defer warmer.Stop()
 	// The alerts judge off route against the same schedule, and bunching from

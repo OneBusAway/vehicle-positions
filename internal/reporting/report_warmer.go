@@ -160,7 +160,7 @@ func (r *ServiceReporter) warmDay(ctx context.Context, day time.Time) error {
 	if read == nil {
 		// From memory: worked out before it was old enough to keep, or its
 		// save failed, so no read is keeping it.
-		return r.saveDay(day, rep)
+		return r.keepDay(ctx, day, rep)
 	}
 	select {
 	case <-read.saved:

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -153,6 +154,13 @@ func TestHandleServiceReport_DefaultsToYesterday(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"date":"2026-09-03"`)
 }
 
+func stoppedServiceReporter(t *testing.T) *reporting.ServiceReporter {
+	t.Helper()
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	require.NoError(t, r.Stop(context.Background()))
+	return r
+}
+
 func TestHandleServiceReport_Errors(t *testing.T) {
 	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	cases := []struct {
@@ -167,6 +175,7 @@ func TestHandleServiceReport_Errors(t *testing.T) {
 		{"a year too far out to read the days around", r, "?date=9999-12-31", http.StatusBadRequest, "date must be YYYY-MM-DD"},
 		{"an unknown format", r, "?date=2026-09-02&format=xml", http.StatusBadRequest, "format must be json or csv"},
 		{"no schedule loaded", reporting.NewServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings), "?date=2026-09-02", http.StatusServiceUnavailable, "schedule data unavailable"},
+		{"reporter is stopping", stoppedServiceReporter(t), "?date=2026-09-02", http.StatusServiceUnavailable, "service reporter is shutting down"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,6 +258,7 @@ func TestHandleDriverReport_Errors(t *testing.T) {
 		{"no days", r, "?days=0", http.StatusBadRequest, "days must be 1, 7 or 28"},
 		{"days that is not a number", r, "?days=week", http.StatusBadRequest, "days must be 1, 7 or 28"},
 		{"no schedule loaded", reporting.NewServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings), "?date=2026-09-02", http.StatusServiceUnavailable, "schedule data unavailable"},
+		{"reporter is stopping", stoppedServiceReporter(t), "?date=2026-09-02", http.StatusServiceUnavailable, "service reporter is shutting down"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
