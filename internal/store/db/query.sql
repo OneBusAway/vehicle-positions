@@ -1024,6 +1024,7 @@ LEFT JOIN LATERAL (
     SELECT id, payload
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
+      AND status != 'failed'
       AND (alert_history_id = ah.id
            OR (payload->>'kind' = ah.kind
                AND (payload->>'trip_id')::bigint = ah.trip_id
@@ -1057,7 +1058,22 @@ SET next_attempt_at = sqlc.arg(claimed_until)
 WHERE id IN (
     SELECT pending.id
     FROM alert_webhook_outbox pending
-    WHERE pending.status = 'pending' AND pending.next_attempt_at <= sqlc.arg(now)
+    WHERE pending.status = 'pending'
+      AND pending.next_attempt_at <= sqlc.arg(now)
+      AND (
+          pending.event_type != 'cleared'
+          OR NOT EXISTS (
+              SELECT 1
+              FROM alert_webhook_outbox r
+              WHERE r.event_type = 'raised'
+                AND r.status = 'pending'
+                AND r.id < pending.id
+                AND r.payload->>'kind' = pending.payload->>'kind'
+                AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
+                AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
+                AND r.next_attempt_at > sqlc.arg(now)
+          )
+      )
     ORDER BY pending.id
     LIMIT sqlc.arg(limit_count)
     FOR UPDATE SKIP LOCKED
@@ -1087,16 +1103,6 @@ WHERE status IN ('delivered', 'failed') AND created_at < sqlc.arg(cutoff);
 UPDATE alert_webhook_outbox
 SET next_attempt_at = sqlc.arg(now)
 WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
-
--- name: HasPendingRaisedAlertWebhook :one
-SELECT EXISTS (
-    SELECT 1 FROM alert_webhook_outbox
-    WHERE event_type = 'raised'
-      AND status = 'pending'
-      AND payload->>'kind' = sqlc.arg(kind)::text
-      AND (payload->>'trip_id')::bigint = sqlc.arg(trip_id)::bigint
-      AND payload->>'gtfs_trip_id' = sqlc.arg(gtfs_trip_id)::text
-)::boolean;
 
 -- name: CountPendingAlertWebhooks :one
 SELECT COUNT(*)::int

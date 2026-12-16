@@ -147,7 +147,7 @@ func TestStore_AlertWebhookOutbox_ReleaseClaimedOnStopAndNoClearedBeforeRaised(t
 		EventID:       "evt-cleared",
 		EventType:     "cleared",
 		Payload:       []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-cleared","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s"}`, trip.ID, trip.GtfsTripID)),
-		NextAttemptAt: historyTime.Add(time.Minute),
+		NextAttemptAt: historyTime,
 		CreatedAt:     historyTime.Add(time.Minute),
 	}
 
@@ -156,41 +156,71 @@ func TestStore_AlertWebhookOutbox_ReleaseClaimedOnStopAndNoClearedBeforeRaised(t
 	clearedID, err := store.EnqueueAlertWebhook(ctx, clearedEntry)
 	require.NoError(t, err)
 
-	// Claim raised entry (sets next_attempt_at into future)
+	// Claim with limit 1 claims raised (lower id)
 	claimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 1)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	assert.Equal(t, raisedID, claimed[0].ID)
 
-	// Check if raised is pending:
-	hasPending, err := store.HasPendingRaisedAlertWebhook(ctx, "quiet", trip.ID, trip.GtfsTripID)
+	// While raised is in flight (next_attempt_at in future), cleared must NOT be claimed
+	claimedNext, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 1)
 	require.NoError(t, err)
-	assert.True(t, hasPending, "raised event is pending delivery")
+	assert.Empty(t, claimedNext, "cleared must not be claimed while raised is in flight")
 
-	// On stop: release claimed rows
+	// On stop: release claimed raised row
 	err = store.ReleaseClaimedAlertWebhooks(ctx, []int64{raisedID}, historyTime)
 	require.NoError(t, err)
 
-	// It can be claimed again immediately on restart:
-	reclaimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 1)
+	// Now raised is claimable again: both raised and cleared can be claimed in order
+	reclaimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 2)
 	require.NoError(t, err)
-	require.Len(t, reclaimed, 1)
+	require.Len(t, reclaimed, 2)
 	assert.Equal(t, raisedID, reclaimed[0].ID)
+	assert.Equal(t, clearedID, reclaimed[1].ID)
 
-	// Mark raised delivered:
+	// Mark both delivered
 	err = store.MarkAlertWebhookDelivered(ctx, raisedID, historyTime)
 	require.NoError(t, err)
-
-	// Now raised is delivered, so hasPending is false and cleared can be sent:
-	hasPending, err = store.HasPendingRaisedAlertWebhook(ctx, "quiet", trip.ID, trip.GtfsTripID)
+	err = store.MarkAlertWebhookDelivered(ctx, clearedID, historyTime)
 	require.NoError(t, err)
-	assert.False(t, hasPending, "raised event is delivered, cleared is unblocked")
 
-	// Count pending outbox rows (cleared is still pending):
 	count, err := store.CountPendingAlertWebhooks(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 1, count)
+	assert.Equal(t, 0, count)
+}
 
-	err = store.MarkAlertWebhookDelivered(ctx, clearedID, historyTime.Add(2*time.Minute))
+func TestStore_AlertWebhookOutbox_FailedRaiseExcludedFromStartupReconciliation(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	raisedAt := historyTime
+	alertID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, raisedAt, trip, raisedAt.Add(4*time.Minute)))
 	require.NoError(t, err)
+
+	entry := alerting.WebhookOutboxEntry{
+		EventID:       "evt-failed-raise",
+		EventType:     "raised",
+		Payload:       []byte(fmt.Sprintf(`{"event":"raised","id":"evt-failed-raise","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s","since":"%s"}`, trip.ID, trip.GtfsTripID, raisedAt.UTC().Format(time.RFC3339Nano))),
+		NextAttemptAt: historyTime,
+		CreatedAt:     historyTime,
+	}
+
+	outboxID, err := store.EnqueueAlertWebhook(ctx, entry)
+	require.NoError(t, err)
+
+	// Fail all 4 attempts so status becomes 'failed'
+	err = store.FailAlertWebhookAttempt(ctx, outboxID, historyTime, 4, 4, "all retries exhausted")
+	require.NoError(t, err)
+
+	// ListOpenAlertHistory must NOT count failed raised row as sent (has_outbox must be false)
+	openAlerts, err := store.ListOpenAlertHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, openAlerts, 1)
+	assert.Equal(t, alertID, openAlerts[0].ID)
+	assert.False(t, openAlerts[0].HasOutbox, "failed raised outbox row must not be counted as sent")
 }

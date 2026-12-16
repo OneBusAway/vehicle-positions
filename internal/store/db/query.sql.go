@@ -171,7 +171,22 @@ SET next_attempt_at = $1
 WHERE id IN (
     SELECT pending.id
     FROM alert_webhook_outbox pending
-    WHERE pending.status = 'pending' AND pending.next_attempt_at <= $2
+    WHERE pending.status = 'pending'
+      AND pending.next_attempt_at <= $2
+      AND (
+          pending.event_type != 'cleared'
+          OR NOT EXISTS (
+              SELECT 1
+              FROM alert_webhook_outbox r
+              WHERE r.event_type = 'raised'
+                AND r.status = 'pending'
+                AND r.id < pending.id
+                AND r.payload->>'kind' = pending.payload->>'kind'
+                AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
+                AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
+                AND r.next_attempt_at > $2
+          )
+      )
     ORDER BY pending.id
     LIMIT $3
     FOR UPDATE SKIP LOCKED
@@ -1775,30 +1790,6 @@ func (q *Queries) GetVehicleForUpdate(ctx context.Context, id string) (GetVehicl
 	return i, err
 }
 
-const hasPendingRaisedAlertWebhook = `-- name: HasPendingRaisedAlertWebhook :one
-SELECT EXISTS (
-    SELECT 1 FROM alert_webhook_outbox
-    WHERE event_type = 'raised'
-      AND status = 'pending'
-      AND payload->>'kind' = $1::text
-      AND (payload->>'trip_id')::bigint = $2::bigint
-      AND payload->>'gtfs_trip_id' = $3::text
-)::boolean
-`
-
-type HasPendingRaisedAlertWebhookParams struct {
-	Kind       string
-	TripID     int64
-	GtfsTripID string
-}
-
-func (q *Queries) HasPendingRaisedAlertWebhook(ctx context.Context, arg HasPendingRaisedAlertWebhookParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasPendingRaisedAlertWebhook, arg.Kind, arg.TripID, arg.GtfsTripID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
 INSERT INTO audit_log (actor_id, actor_email, actor_ip, object_type, object_id, action, before, after)
 VALUES ($1,
@@ -2419,6 +2410,7 @@ LEFT JOIN LATERAL (
     SELECT id, payload
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
+      AND status != 'failed'
       AND (alert_history_id = ah.id
            OR (payload->>'kind' = ah.kind
                AND (payload->>'trip_id')::bigint = ah.trip_id

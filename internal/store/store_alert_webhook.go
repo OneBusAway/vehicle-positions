@@ -155,19 +155,6 @@ func (s *Store) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, no
 	return nil
 }
 
-// HasPendingRaisedAlertWebhook returns true if a raised event for the alert is pending delivery.
-func (s *Store) HasPendingRaisedAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string) (bool, error) {
-	exists, err := s.queries.HasPendingRaisedAlertWebhook(ctx, db.HasPendingRaisedAlertWebhookParams{
-		Kind:       kind,
-		TripID:     tripID,
-		GtfsTripID: gtfsTripID,
-	})
-	if err != nil {
-		return false, fmt.Errorf("check pending raised alert webhook: %w", err)
-	}
-	return exists, nil
-}
-
 // CountPendingAlertWebhooks returns the number of pending outbox items.
 func (s *Store) CountPendingAlertWebhooks(ctx context.Context) (int, error) {
 	n, err := s.queries.CountPendingAlertWebhooks(ctx)

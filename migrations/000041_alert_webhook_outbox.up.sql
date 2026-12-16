@@ -19,3 +19,7 @@ CREATE INDEX idx_alert_webhook_outbox_pending
 CREATE INDEX idx_alert_webhook_outbox_alert_history
     ON alert_webhook_outbox (alert_history_id)
     WHERE alert_history_id IS NOT NULL;
+
+CREATE INDEX idx_alert_webhook_outbox_raised
+    ON alert_webhook_outbox (event_type, status)
+    WHERE event_type = 'raised' AND status != 'failed';

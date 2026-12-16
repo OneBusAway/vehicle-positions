@@ -212,7 +212,7 @@ over the settle window so the server does not storm receivers by re-posting
 already-active alerts as `raised`, while alerts that cleared during downtime
 emit a single `cleared` event once the settle window ends. Delivered and failed
 outbox records are retained for auditing and automatically pruned alongside
-regular retention sweeps.
+regular retention sweeps when `LOCATION_RETENTION_PERIOD` is set (pruning is off by default when `0`).
 
 ## Service reports
 

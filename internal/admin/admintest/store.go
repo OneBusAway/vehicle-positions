@@ -392,10 +392,6 @@ func (n *NoopStore) ReleaseClaimedAlertWebhooks(_ context.Context, _ []int64, _ 
 	return nil
 }
 
-func (n *NoopStore) HasPendingRaisedAlertWebhook(_ context.Context, _ string, _ int64, _ string) (bool, error) {
-	return false, nil
-}
-
 func (n *NoopStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
