@@ -21,5 +21,5 @@ CREATE INDEX idx_alert_webhook_outbox_alert_history
     WHERE alert_history_id IS NOT NULL;
 
 CREATE INDEX idx_alert_webhook_outbox_raised
-    ON alert_webhook_outbox (event_type, status)
+    ON alert_webhook_outbox (((payload->>'trip_id')::bigint))
     WHERE event_type = 'raised' AND status != 'failed';

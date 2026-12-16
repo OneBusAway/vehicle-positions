@@ -224,3 +224,65 @@ func TestStore_AlertWebhookOutbox_FailedRaiseExcludedFromStartupReconciliation(t
 	assert.Equal(t, alertID, openAlerts[0].ID)
 	assert.False(t, openAlerts[0].HasOutbox, "failed raised outbox row must not be counted as sent")
 }
+
+func TestStore_AlertWebhookOutbox_RecurringAlertHeldWhileEarlierEventsPending(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	raised1 := alerting.WebhookOutboxEntry{
+		EventID:       "evt-r1",
+		EventType:     "raised",
+		Payload:       []byte(fmt.Sprintf(`{"event":"raised","id":"evt-r1","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s"}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt: historyTime,
+		CreatedAt:     historyTime,
+	}
+	cleared2 := alerting.WebhookOutboxEntry{
+		EventID:       "evt-c2",
+		EventType:     "cleared",
+		Payload:       []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-c2","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s"}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt: historyTime,
+		CreatedAt:     historyTime.Add(time.Minute),
+	}
+	raised3 := alerting.WebhookOutboxEntry{
+		EventID:       "evt-r3",
+		EventType:     "raised",
+		Payload:       []byte(fmt.Sprintf(`{"event":"raised","id":"evt-r3","kind":"quiet","trip_id":%d,"gtfs_trip_id":"%s"}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt: historyTime,
+		CreatedAt:     historyTime.Add(2 * time.Minute),
+	}
+
+	r1ID, err := store.EnqueueAlertWebhook(ctx, raised1)
+	require.NoError(t, err)
+
+	// 1. raised 1 is claimed (simulating in-flight send or failed mark-delivered)
+	claimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 1)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+	assert.Equal(t, r1ID, claimed[0].ID)
+
+	// 2. Alert clears: cleared 2 is enqueued
+	c2ID, err := store.EnqueueAlertWebhook(ctx, cleared2)
+	require.NoError(t, err)
+
+	// 3. Alert returns: raised 3 is enqueued
+	r3ID, err := store.EnqueueAlertWebhook(ctx, raised3)
+	require.NoError(t, err)
+
+	// While raised 1 is claimed (next_attempt_at in future), neither cleared 2 nor raised 3 can be claimed
+	claimedWhileInFlight, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 10)
+	require.NoError(t, err)
+	assert.Empty(t, claimedWhileInFlight, "neither cleared 2 nor raised 3 can be claimed while raised 1 is claimed")
+
+	// 4. Claim runs out on raised 1: all 3 are claimed in strict order: r1, c2, r3
+	reclaimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime.Add(6*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, reclaimed, 3)
+	assert.Equal(t, r1ID, reclaimed[0].ID)
+	assert.Equal(t, c2ID, reclaimed[1].ID)
+	assert.Equal(t, r3ID, reclaimed[2].ID)
+}

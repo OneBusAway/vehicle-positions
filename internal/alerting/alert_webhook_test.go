@@ -850,26 +850,28 @@ func (s *fakeWebhookStore) ClaimPendingAlertWebhooks(_ context.Context, now time
 			continue
 		}
 
-		if e.EventType == "cleared" {
-			// Don't claim a cleared while a pending raised for the same alert has a lower id,
-			// unless that raised is claimed in the same batch, ahead of it.
-			hasPendingRaised := false
-			for _, r := range s.enqueued {
-				if r.ID < e.ID && r.EventType == "raised" && !delivered[r.ID] && !failed[r.ID] && !claimedInBatch[r.ID] {
+		// Don't claim if an earlier pending row for the same alert is in flight (claimed or next attempt in future),
+		// unless claimed in the same batch ahead of it.
+		hasPendingEarlier := false
+		for _, r := range s.enqueued {
+			if r.ID < e.ID && !delivered[r.ID] && !failed[r.ID] && !claimedInBatch[r.ID] {
+				rClaimExpiry, rClaimed := s.claims[r.ID]
+				rInFuture := (rClaimed && rClaimExpiry.After(now)) || (!r.NextAttemptAt.IsZero() && r.NextAttemptAt.After(now))
+				if rInFuture {
 					var pR, pC map[string]any
 					if json.Unmarshal(r.Payload, &pR) == nil && json.Unmarshal(e.Payload, &pC) == nil {
 						tripR, _ := pR["trip_id"].(float64)
 						tripC, _ := pC["trip_id"].(float64)
 						if pR["kind"] == pC["kind"] && int64(tripR) == int64(tripC) && pR["gtfs_trip_id"] == pC["gtfs_trip_id"] {
-							hasPendingRaised = true
+							hasPendingEarlier = true
 							break
 						}
 					}
 				}
 			}
-			if hasPendingRaised {
-				continue
-			}
+		}
+		if hasPendingEarlier {
+			continue
 		}
 
 		s.claims[e.ID] = now.Add(5 * time.Minute)

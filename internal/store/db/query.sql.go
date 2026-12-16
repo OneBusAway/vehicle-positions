@@ -173,19 +173,15 @@ WHERE id IN (
     FROM alert_webhook_outbox pending
     WHERE pending.status = 'pending'
       AND pending.next_attempt_at <= $2
-      AND (
-          pending.event_type != 'cleared'
-          OR NOT EXISTS (
-              SELECT 1
-              FROM alert_webhook_outbox r
-              WHERE r.event_type = 'raised'
-                AND r.status = 'pending'
-                AND r.id < pending.id
-                AND r.payload->>'kind' = pending.payload->>'kind'
-                AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
-                AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
-                AND r.next_attempt_at > $2
-          )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM alert_webhook_outbox r
+          WHERE r.status = 'pending'
+            AND r.id < pending.id
+            AND r.payload->>'kind' = pending.payload->>'kind'
+            AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
+            AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
+            AND r.next_attempt_at > $2
       )
     ORDER BY pending.id
     LIMIT $3
