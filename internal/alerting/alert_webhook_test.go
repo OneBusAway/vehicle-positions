@@ -552,10 +552,13 @@ func TestAlertWebhook_LogsNeitherTheURLNorTheSecret(t *testing.T) {
 	}))
 	t.Cleanup(notFound.Close)
 	failing := alertingtest.NewWebhookReceiver(t, http.StatusInternalServerError)
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
+	echo := newEchoServer(t)
 	untrusted := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(untrusted.Close)
+	// Bind and close after the sibling servers are already listening so none of
+	// them can be reassigned its freed port.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
 
 	tests := []struct {
 		name   string
@@ -564,7 +567,7 @@ func TestAlertWebhook_LogsNeitherTheURLNorTheSecret(t *testing.T) {
 	}{
 		{"404 quoting the path", notFound.URL, `error="answered 404"`},
 		{"5xx", failing.URL, `error="answered 500"`},
-		{"reply not HTTP, quoting the request", newEchoServer(t), `error="no valid HTTP answer"`},
+		{"reply not HTTP, quoting the request", echo, `error="no valid HTTP answer"`},
 		{"unreachable", closed.URL, "connection refused"},
 		{"untrusted certificate", untrusted.URL, "failed to verify certificate"},
 	}
