@@ -516,6 +516,48 @@ import VehiclePositionsKit
         #expect(s.reporting == .connected)
     }
 
+    /// A report started after sign-in saved the new token—while `logIn` is
+    /// still awaiting the history queue—uses that new token and must keep the
+    /// new auth generation so its refusal is shown once it finishes.
+    @Test func reportStartedDuringSignInSeesItsRefusalAfterSignInFinishes() async throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let settings = AppSettings(defaults: defaults)
+        let queue = OfflineFixQueue(directory: directory)
+        let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
+                                      backgroundTasks: FakeBackgroundTaskScheduler())
+        let s = TripSession(settings: settings, tokens: tokens, store: store, locations: locations,
+                            access: access, history: history, makeAPI: { _, _ in api }, now: { clock.now })
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        api.postError = APIError.status(401, message: "invalid token")
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        #expect(await eventually { s.reporting == .authExpired })
+
+        let historyGate = ManualSleep()
+        history.whileCountingWaiting = { try? await historyGate.sleep(for: .zero) }
+        let postGate = ManualSleep()
+        api.whilePosting = { try await postGate.sleep(for: .zero) }
+        api.postError = APIError.status(403, message: "vehicle is inactive")
+
+        let reauth = Task { try await s.reauthenticate(password: "pw") }
+        #expect(await eventually { historyGate.asked.count == 1 })
+
+        clock.advance(5)
+        locations.emitFix(lat: 47.6046, lon: -122.3300, at: TripFixtures.at(8, 5, 5))
+        #expect(await eventually { postGate.asked.count == 1 })
+
+        history.whileCountingWaiting = nil
+        historyGate.fire()
+        try await reauth.value
+        #expect(s.reporting == .connected)
+
+        api.whilePosting = nil
+        postGate.fire()
+        #expect(await eventually { s.reporting == .refused })
+    }
+
     @Test func endStopsEverything() async throws {
         let s = session()
         try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")

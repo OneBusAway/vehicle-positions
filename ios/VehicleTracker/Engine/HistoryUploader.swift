@@ -119,6 +119,9 @@ final class HistoryUploader {
     /// since 1970, and the wait that counts again then.
     private var countAgainAt: Int64?
     private var expiry: Task<Void, Never>?
+    /// Awaited inside `countWaiting()` so tests can pause callers at that
+    /// suspension point.
+    var whileCountingWaiting: (@MainActor () async -> Void)?
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "history-uploader")
 
     init(queue: OfflineFixQueue, settings: AppSettings, now: @escaping () -> Date = Date.init,
@@ -200,6 +203,9 @@ final class HistoryUploader {
     func countWaiting() async {
         countGeneration += 1
         let generation = countGeneration
+        if let whileCountingWaiting {
+            await whileCountingWaiting()
+        }
         var taken: [Int64] = []
         if let owner {
             do {

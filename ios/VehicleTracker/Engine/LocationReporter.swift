@@ -242,9 +242,11 @@ final class LocationReporter {
 
     /// Clears an auth problem the instant the driver signs in again, rather
     /// than waiting for the next accepted report to notice. Reports still in
-    /// flight from before this no longer change the status.
+    /// flight from before this no longer change the status, and any run of
+    /// timestamp rejections from the earlier session starts over.
     func clearAuthProblem() {
         authGeneration &+= 1
+        consecutiveTimestampRejects = 0
         if problem == .authExpired {
             problem = .none
         }
@@ -255,6 +257,7 @@ final class LocationReporter {
     func markAuthExpired() {
         guard !isStopped else { return }
         authGeneration &+= 1
+        consecutiveTimestampRejects = 0
         guard problem != .authExpired else { return }
         problem = .authExpired
         onChange()

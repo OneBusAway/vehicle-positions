@@ -548,6 +548,74 @@ import VehiclePositionsKit
         #expect(r.problem == .authExpired)
     }
 
+    /// Timestamp rejections from before a sign-in expired or before the driver
+    /// signed in again must not carry over to blame the clock after sign-in,
+    /// even when a late report from the old session lands accepted in between.
+    @Test func timestampRejectCountResetsWhenAuthGenerationAdvances() async {
+        let rejection = APIError.status(400, message: "timestamp must be within 5 minutes of server time")
+        let r = reporter()
+        api.postError = rejection
+        for _ in 0..<2 {
+            r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+            await r.waitForInFlightSend()
+            clock.advance(5)
+        }
+
+        // A late 2xx from the earlier generation lands across markAuthExpired + clearAuthProblem.
+        var continuation: CheckedContinuation<Void, Never>?
+        api.postError = nil
+        api.whilePosting = { await withCheckedContinuation { continuation = $0 } }
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { continuation != nil })
+        r.markAuthExpired()
+        r.clearAuthProblem()
+        api.whilePosting = nil
+        continuation?.resume()
+        await r.waitForInFlightSend()
+        #expect(r.problem == .none)
+
+        clock.advance(5)
+        api.postError = rejection
+        for _ in 0..<2 {
+            r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+            await r.waitForInFlightSend()
+            clock.advance(5)
+        }
+        #expect(r.problem == .none, "two rejections after sign-in still wait for the third")
+
+        r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+        await r.waitForInFlightSend()
+        #expect(r.problem == .clockSkew)
+
+        // Each auth-generation boundary resets the count on its own as well.
+        clock.advance(5)
+        let afterExpired = reporter()
+        for _ in 0..<2 {
+            afterExpired.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+            await afterExpired.waitForInFlightSend()
+            clock.advance(5)
+        }
+        afterExpired.markAuthExpired()
+        afterExpired.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+        await afterExpired.waitForInFlightSend()
+        #expect(afterExpired.problem == .authExpired)
+
+        clock.advance(5)
+        let afterClear = reporter()
+        for _ in 0..<2 {
+            afterClear.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+            await afterClear.waitForInFlightSend()
+            clock.advance(5)
+        }
+        afterClear.clearAuthProblem()
+        for _ in 0..<2 {
+            afterClear.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+            await afterClear.waitForInFlightSend()
+            clock.advance(5)
+        }
+        #expect(afterClear.problem == .none)
+    }
+
     @Test func markAuthExpiredSetsProblemAndNotifiesUnlessStopped() {
         var changes = 0
         let r = LocationReporter(api: api, now: { clock.now }) { changes += 1 }

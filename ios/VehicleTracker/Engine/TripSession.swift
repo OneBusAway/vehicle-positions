@@ -327,6 +327,13 @@ final class TripSession {
             phase = .idle
             adoptStoredTrip()
         }
+        // A fresh token clears an auth problem and advances the reporter's
+        // auth generation at once, before any await: every client reads the
+        // store on every request, so a report started while history work
+        // awaits below already carries the new token and must not have its
+        // outcome ignored as stale.
+        reporter?.clearAuthProblem()
+        refreshReporting()
         await history?.dropReportsKeptForOthers()
         await history?.countWaiting()
         sendKeptReports()
@@ -356,11 +363,6 @@ final class TripSession {
     func reauthenticate(password: String) async throws {
         guard let url = currentServerURL else { throw TripSessionError.notSignedIn }
         try await signIn(serverURL: url, email: settings.email, password: password)
-        // A fresh token clears an auth problem at once; every client reads
-        // the store on every request, so the token itself takes effect on the
-        // next report without further work here.
-        reporter?.clearAuthProblem()
-        refreshReporting()
     }
 
     /// How long a sign-out waits on the server, for the pending ends and the
