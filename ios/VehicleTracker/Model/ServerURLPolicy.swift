@@ -5,15 +5,22 @@ import Foundation
 /// development server on this machine or the local network.
 nonisolated enum ServerURLPolicy {
     static func isAllowed(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return false }
+        guard let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased(), !host.isEmpty else { return false }
         switch scheme {
         case "https":
             return true
         case "http":
-            return host == "localhost" || host == "127.0.0.1" || host.hasSuffix(".local")
+            return host == "localhost" || host == "127.0.0.1" || isLocalMDNSHost(host)
         default:
             return false
         }
+    }
+
+    private static func isLocalMDNSHost(_ host: String) -> Bool {
+        guard host.hasSuffix(".local") else { return false }
+        let prefix = host.dropLast(".local".count)
+        return !prefix.isEmpty &&
+            !prefix.split(separator: ".", omittingEmptySubsequences: false).contains(where: \.isEmpty)
     }
 
     /// An address the driver didn't type: the agency's managed configuration,

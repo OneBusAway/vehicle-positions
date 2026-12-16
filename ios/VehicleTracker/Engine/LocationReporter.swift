@@ -50,6 +50,11 @@ final class LocationReporter {
     private let history: HistoryUploader?
     private var lastSentAt: Date?
     private var consecutiveTimestampRejects = 0
+    /// Incremented whenever reporting enters `.authExpired` and whenever the
+    /// driver signs in again. A report started under an earlier value says
+    /// nothing about the session as it is now, so it leaves `problem` and the
+    /// timestamp run alone when it finishes late.
+    private var authGeneration = 0
     /// True from the moment a send is handed to its task until that task has
     /// recorded its outcome. Only one report is ever in flight.
     private var isSending = false
@@ -111,11 +116,12 @@ final class LocationReporter {
             occupancyStatus: occupancy.occupancy(tripID: gtfsTripID, serviceDate: startDate)
         )
         let owner = history?.currentOwner
+        let startedAuthGeneration = authGeneration
         let taskID = UUID()
         isSending = true
         let task = Task { [weak self] in
             defer { self?.activeTasks[taskID] = nil }
-            await self?.send(report, owner: owner)
+            await self?.send(report, owner: owner, startedAuthGeneration: startedAuthGeneration)
         }
         activeTasks[taskID] = task
         sendTask = task
@@ -125,16 +131,16 @@ final class LocationReporter {
     /// The report first, and only once the server has taken it, one batch of
     /// those kept while there was no connection. The batch is not part of the
     /// report: the next fix can go while it is out.
-    private func send(_ report: LocationReport, owner: OfflineFixQueue.Owner?) async {
+    private func send(_ report: LocationReport, owner: OfflineFixQueue.Owner?, startedAuthGeneration: Int) async {
         guard !isStopped, !Task.isCancelled else { return }
-        guard await post(report, owner: owner), !isStopped, !Task.isCancelled else { return }
+        guard await post(report, owner: owner, startedAuthGeneration: startedAuthGeneration), !isStopped, !Task.isCancelled else { return }
         if let history, let owner {
             await history.uploadIfIdle(through: api, expectedOwner: owner)
         }
     }
 
     /// Returns whether the server took `report`.
-    private func post(_ report: LocationReport, owner: OfflineFixQueue.Owner?) async -> Bool {
+    private func post(_ report: LocationReport, owner: OfflineFixQueue.Owner?, startedAuthGeneration: Int) async -> Bool {
         defer {
             isSending = false
             if !isStopped {
@@ -145,8 +151,10 @@ final class LocationReporter {
             try await api.postLocation(report)
             guard !isStopped, !Task.isCancelled else { return false }
             fixesSent += 1
-            consecutiveTimestampRejects = 0
-            problem = .none
+            if startedAuthGeneration == authGeneration {
+                consecutiveTimestampRejects = 0
+                problem = .none
+            }
             return true
         } catch is CancellationError {
             return false
@@ -155,26 +163,35 @@ final class LocationReporter {
             // Only a run of consecutive timestamp rejections blames the
             // clock; anything else in between (success or another error)
             // starts the count over.
+            guard startedAuthGeneration == authGeneration else { return false }
             consecutiveTimestampRejects += 1
             if consecutiveTimestampRejects >= Self.clockSkewThreshold {
                 problem = .clockSkew
             }
         } catch let APIError.status(code, message) {
             guard !isStopped, !Task.isCancelled else { return false }
-            consecutiveTimestampRejects = 0
+            // A late failure still gets logged and, where it applies, kept
+            // for history; it just doesn't change what the driver is shown.
+            let isCurrent = startedAuthGeneration == authGeneration
+            if isCurrent {
+                consecutiveTimestampRejects = 0
+            }
             switch code {
             case 401:
-                problem = .authExpired
+                if isCurrent {
+                    authGeneration &+= 1
+                    problem = .authExpired
+                }
             case 429:
                 break // rate-limited: drop silently, keep the current status
             case 403, 409:
                 // Every report is refused until dispatch fixes the vehicle or
                 // the trip, so say so rather than stay green.
                 log.warning("location report refused with HTTP \(code): \(message, privacy: .public)")
-                problem = .refused
+                if isCurrent { problem = .refused }
             case _ where Self.serverUnreachable.contains(code):
                 log.warning("location report not sent: the proxy answered HTTP \(code) for the server; keeping it for history")
-                problem = .serverError
+                if isCurrent { problem = .serverError }
                 // Kept before the next report can start, as below, so the
                 // queue keeps the order they were taken in.
                 if let history, let owner {
@@ -182,13 +199,15 @@ final class LocationReporter {
                 }
             default:
                 log.warning("dropping location report after HTTP \(code): \(message, privacy: .public)")
-                problem = .serverError
+                if isCurrent { problem = .serverError }
             }
         } catch {
             guard !isStopped, !Task.isCancelled else { return false }
-            consecutiveTimestampRejects = 0
             log.warning("location report not sent after transport failure: \(String(describing: error), privacy: .public)")
-            problem = .noNetwork
+            if startedAuthGeneration == authGeneration {
+                consecutiveTimestampRejects = 0
+                problem = .noNetwork
+            }
             // Too late for the realtime feed by the time it could go, but
             // still where the vehicle was. Kept before the next report can
             // start, so the queue keeps the order they were taken in.
@@ -222,8 +241,10 @@ final class LocationReporter {
     }
 
     /// Clears an auth problem the instant the driver signs in again, rather
-    /// than waiting for the next accepted report to notice.
+    /// than waiting for the next accepted report to notice. Reports still in
+    /// flight from before this no longer change the status.
     func clearAuthProblem() {
+        authGeneration &+= 1
         if problem == .authExpired {
             problem = .none
         }
@@ -232,7 +253,9 @@ final class LocationReporter {
     /// Marks the session's auth as expired when a non-report call (such as
     /// ending the trip) receives a 401 while active tracking continues.
     func markAuthExpired() {
-        guard !isStopped, problem != .authExpired else { return }
+        guard !isStopped else { return }
+        authGeneration &+= 1
+        guard problem != .authExpired else { return }
         problem = .authExpired
         onChange()
     }

@@ -622,26 +622,30 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     }
 
     private func endTrip() {
+        let generation = session.sessionGeneration
+        let trip = session.activeTrip
         Task { [weak self] in
             guard let self else { return }
             do {
                 try await DriverTips.shared.end(session)
             } catch {
-                if session.handleIfUnauthorized(error), case .signedOut = session.phase {
+                switch session.handleEndFailure(error, generation: generation, trip: trip) {
+                case .ignore:
                     return
+                case .reauthenticate, .retry:
+                    log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
+                    guard connected else { return }
+                    let alert = CarPlayTemplates.notEndedAlert(onTryAgain: { [weak self] in
+                        self?.dismissAlert { [weak self] in self?.endTrip() }
+                    }, onEndOnThisPhone: { [weak self] in
+                        self?.dismissAlert()
+                        guard let self else { return }
+                        DriverTips.shared.endLocally(self.session)
+                    }, onKeepGoing: { [weak self] in
+                        self?.dismissAlert()
+                    })
+                    interface.presentTemplate(alert, animated: true, completion: nil)
                 }
-                log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
-                guard connected else { return }
-                let alert = CarPlayTemplates.notEndedAlert(onTryAgain: { [weak self] in
-                    self?.dismissAlert { [weak self] in self?.endTrip() }
-                }, onEndOnThisPhone: { [weak self] in
-                    self?.dismissAlert()
-                    guard let self else { return }
-                    DriverTips.shared.endLocally(self.session)
-                }, onKeepGoing: { [weak self] in
-                    self?.dismissAlert()
-                })
-                interface.presentTemplate(alert, animated: true, completion: nil)
             }
         }
     }

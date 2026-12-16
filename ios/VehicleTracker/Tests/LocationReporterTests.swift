@@ -490,6 +490,64 @@ import VehiclePositionsKit
         #expect(try await queue.oldest(10, for: ana).count == 1)
     }
 
+    /// Sends a report and holds it in flight, runs `meanwhile`, then lets it
+    /// finish with `error`.
+    private func finishLate(_ r: LocationReporter, with error: APIError, after meanwhile: () -> Void) async {
+        var continuation: CheckedContinuation<Void, Never>?
+        api.whilePosting = { await withCheckedContinuation { continuation = $0 } }
+        api.postError = error
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { continuation != nil })
+
+        meanwhile()
+
+        api.whilePosting = nil
+        continuation?.resume()
+        await r.waitForInFlightSend()
+    }
+
+    /// The driver signed in again while the report was out, so its 401 is
+    /// about the old token.
+    @Test func lateRejectionDoesNotExpireANewSignIn() async {
+        let r = reporter()
+        r.markAuthExpired()
+        await finishLate(r, with: .status(401, message: "expired")) { r.clearAuthProblem() }
+        #expect(r.problem == .none)
+    }
+
+    @Test(arguments: [APIError.status(403, message: "vehicle is inactive"),
+                      .status(409, message: "no active trip"),
+                      .status(500, message: "internal error"),
+                      .status(503, message: ""),
+                      .transport("offline")])
+    func lateFailureDoesNotHideAnExpiredSignIn(error: APIError) async {
+        let r = reporter()
+        await finishLate(r, with: error) { r.markAuthExpired() }
+        #expect(r.problem == .authExpired)
+    }
+
+    @Test func lateFailureDoesNotChangeANewSessionsStatus() async {
+        let r = reporter()
+        r.markAuthExpired()
+        await finishLate(r, with: .transport("offline")) { r.clearAuthProblem() }
+        #expect(r.problem == .none)
+    }
+
+    /// The third timestamp rejection would blame the clock, but not when it
+    /// belongs to a report from before the sign-in expired.
+    @Test func lateTimestampRejectionDoesNotHideAnExpiredSignIn() async {
+        let r = reporter()
+        let rejection = APIError.status(400, message: "timestamp must be within 5 minutes of server time")
+        api.postError = rejection
+        for _ in 0..<2 {
+            r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+            await r.waitForInFlightSend()
+            clock.advance(5)
+        }
+        await finishLate(r, with: rejection) { r.markAuthExpired() }
+        #expect(r.problem == .authExpired)
+    }
+
     @Test func markAuthExpiredSetsProblemAndNotifiesUnlessStopped() {
         var changes = 0
         let r = LocationReporter(api: api, now: { clock.now }) { changes += 1 }
@@ -507,6 +565,39 @@ import VehiclePositionsKit
         r.markAuthExpired()
         #expect(r.problem == .none)
         #expect(changes == 1)
+    }
+
+    /// An in-flight report started before a concurrent 401 still counts as
+    /// accepted when it lands with 2xx, without clearing `.authExpired`. A
+    /// subsequent report started with fresh credentials recovers `.none`, and a
+    /// later 401 restores `.authExpired`.
+    @Test func inFlightSuccessDoesNotClearAuthExpiredMarker() async {
+        let r = reporter()
+        var continuation: CheckedContinuation<Void, Never>?
+        api.whilePosting = { await withCheckedContinuation { continuation = $0 } }
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { continuation != nil })
+
+        r.markAuthExpired()
+        #expect(r.problem == .authExpired)
+
+        api.whilePosting = nil
+        continuation?.resume()
+        await r.waitForInFlightSend()
+        #expect(r.fixesSent == 1)
+        #expect(r.problem == .authExpired)
+
+        clock.advance(5)
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        await r.waitForInFlightSend()
+        #expect(r.fixesSent == 2)
+        #expect(r.problem == .none)
+
+        clock.advance(5)
+        api.postError = APIError.status(401, message: "expired")
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        await r.waitForInFlightSend()
+        #expect(r.problem == .authExpired)
     }
 }
 
@@ -618,6 +709,24 @@ import VehiclePositionsKit
 
         held.fire()
         #expect(await eventually { api.historyUploads.count == 1 })
+    }
+
+    /// A late failure leaves the status alone, but its fix is still history.
+    @Test func aLateTransportFailureIsStillKept() async throws {
+        defer { cleanUp() }
+        let (r, queue) = try reporter()
+        var continuation: CheckedContinuation<Void, Never>?
+        api.whilePosting = { await withCheckedContinuation { continuation = $0 } }
+        api.postError = APIError.transport("offline")
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { continuation != nil })
+
+        r.markAuthExpired()
+        continuation?.resume()
+        await r.waitForInFlightSend()
+
+        #expect(r.problem == .authExpired)
+        #expect(try await queue.oldest(10, for: ana) == api.posted)
     }
 
     @Test func nothingIsUploadedWhileReportsStillFail() async throws {

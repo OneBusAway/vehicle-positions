@@ -159,7 +159,8 @@
     m.el.classList.toggle("no-bearing", v.bearing == null);
     if (v.bearing != null) {
       // Turn the short way round: 350 to 10 degrees is 20 degrees, not 340.
-      m.angle += ((v.bearing - m.angle + 540) % 360) - 180;
+      // Reduce before adding 540 so m.angle past 540 cannot leave a negative dividend for JS %.
+      m.angle += ((((v.bearing - m.angle) % 360) + 540) % 360) - 180;
       m.el.querySelector("svg").style.transform = "rotate(" + m.angle + "deg)";
     }
     m.mk.getElement().style.display = shown(v) ? "" : "none";

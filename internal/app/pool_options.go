@@ -26,6 +26,10 @@ func poolOptionsFromEnv() store.PoolOptions {
 		maxConns = 0
 		minConns = 0
 	}
+	if maxConns > 0 && maxConns < 4 {
+		slog.Warn("DB_POOL_MAX_CONNS is set below 4; concurrent Analytics reads (up to 2) may hold every connection and delay location reports",
+			"key", "DB_POOL_MAX_CONNS", "value", maxConns)
+	}
 	if statementTimeout > 0 && statementTimeout.Milliseconds() > maxPostgresStatementTimeoutMillis {
 		slog.Warn("DB_STATEMENT_TIMEOUT exceeds PostgreSQL maximum; using default",
 			"key", "DB_STATEMENT_TIMEOUT", "value", statementTimeout)

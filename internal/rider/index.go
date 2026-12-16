@@ -47,8 +47,8 @@ type StopTimeInfo struct {
 	Departure  time.Duration
 	Pos        LatLon
 	// Timepoint is whether the feed holds the trip to this stop's times.
-	// The GTFS parser reads a timepoint of 1, or a feed with no timepoint
-	// column, as yes, and 0 or an empty cell as no.
+	// The GTFS parser reads a timepoint of 1, an empty cell, or a feed with
+	// no timepoint column, as yes, and 0 as no.
 	Timepoint bool
 }
 
@@ -186,17 +186,18 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 	skippedShapeless, skippedNoStopTimes, stopShapes := 0, 0, 0
 	for i := range static.Trips {
 		trip := &static.Trips[i]
+		stopTimes := ordinaryStopTimes(trip.StopTimes)
 		shape := shapeFor(shapes, trip.Shape)
 		fromStops := false
-		if shape == nil && len(trip.StopTimes) > 0 {
-			shape = shapeFromStops(trip.StopTimes)
+		if shape == nil && len(stopTimes) > 0 {
+			shape = shapeFromStops(stopTimes)
 			if shape == nil {
 				skippedShapeless++
 				continue
 			}
 			fromStops = true
 		}
-		if len(trip.StopTimes) == 0 {
+		if len(stopTimes) == 0 {
 			// Verify interpolates a scheduled time at the point's position, and
 			// the aggregator reports the next stop; neither has an answer for a
 			// trip with no stop times.
@@ -214,7 +215,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 			FrequencyBased: slices.ContainsFunc(trip.Frequencies, func(f gtfs.Frequency) bool {
 				return f.ExactTimes == gtfs.FrequencyBased
 			}),
-			StopTimes:   stopTimesAlong(trip.StopTimes, shape, feedShapeEnd(trip.Shape), !fromStops),
+			StopTimes:   stopTimesAlong(stopTimes, shape, feedShapeEnd(trip.Shape), !fromStops),
 			frequencies: trip.Frequencies,
 		}
 		if fromStops {
@@ -849,6 +850,16 @@ func shapeFromStops(stopTimes []gtfs.ScheduledStopTime) *ShapeGeom {
 }
 
 // sortedBySequence returns a copy of stopTimes in stop_sequence order.
+// ordinaryStopTimes is a trip's stop times without its GTFS-Flex rows: a
+// window, a location or a location group is no stop, and a row that has none
+// has no stop id and no arrival time to order the trip by.
+func ordinaryStopTimes(stopTimes []gtfs.ScheduledStopTime) []gtfs.ScheduledStopTime {
+	if !slices.ContainsFunc(stopTimes, gtfs.ScheduledStopTime.IsFlex) {
+		return stopTimes
+	}
+	return slices.DeleteFunc(slices.Clone(stopTimes), gtfs.ScheduledStopTime.IsFlex)
+}
+
 func sortedBySequence(stopTimes []gtfs.ScheduledStopTime) []gtfs.ScheduledStopTime {
 	sorted := slices.Clone(stopTimes)
 	slices.SortStableFunc(sorted, func(a, b gtfs.ScheduledStopTime) int {
