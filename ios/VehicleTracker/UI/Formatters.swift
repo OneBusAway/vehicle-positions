@@ -93,6 +93,38 @@ extension TripSession {
             return false
         }
     }
+
+    /// What a trip-end screen should do after `DriverTips.shared.end` throws.
+    enum EndFailureAction: Equatable {
+        /// The active trip is still running, but the driver's sign-in expired.
+        case reauthenticate
+        /// Ending the paused trip hit a 401 and signed the session out, or the
+        /// request was for a trip that is no longer current.
+        case ignore
+        /// The same trip is still current and ending failed: offer retry.
+        case retry
+    }
+
+    /// Routes an `end()` failure using the `sessionGeneration` and `trip` that
+    /// started the request. Once a trip is no longer current, every failure is
+    /// ignored. While the same trip remains current, a current-generation 401
+    /// either signs out a paused session (`.ignore`) or prompts an active one
+    /// to reauthenticate; if reauthentication already bumped
+    /// `sessionGeneration` while `end()` was in flight, even a stale 401 offers
+    /// `.retry` rather than silently ignoring the failed end or signing out the
+    /// newer session.
+    func handleEndFailure(_ error: any Error, generation: Int, trip: ActiveTrip?) -> EndFailureAction {
+        guard let trip, activeTrip == trip else { return .ignore }
+        switch error {
+        case APIError.status(401, _), TripSessionError.viewerAccount:
+            guard generation == sessionGeneration else { return .retry }
+            _ = handleIfUnauthorized(error)
+            if case .active = phase { return .reauthenticate }
+            return .ignore
+        default:
+            return .retry
+        }
+    }
 }
 
 extension URL {

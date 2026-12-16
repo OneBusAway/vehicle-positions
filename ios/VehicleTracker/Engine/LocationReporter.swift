@@ -50,6 +50,9 @@ final class LocationReporter {
     private let history: HistoryUploader?
     private var lastSentAt: Date?
     private var consecutiveTimestampRejects = 0
+    /// Incremented whenever reporting enters `.authExpired`, so a report
+    /// started before that mark cannot clear it when finishing late.
+    private var authGeneration = 0
     /// True from the moment a send is handed to its task until that task has
     /// recorded its outcome. Only one report is ever in flight.
     private var isSending = false
@@ -111,11 +114,12 @@ final class LocationReporter {
             occupancyStatus: occupancy.occupancy(tripID: gtfsTripID, serviceDate: startDate)
         )
         let owner = history?.currentOwner
+        let startedAuthGeneration = authGeneration
         let taskID = UUID()
         isSending = true
         let task = Task { [weak self] in
             defer { self?.activeTasks[taskID] = nil }
-            await self?.send(report, owner: owner)
+            await self?.send(report, owner: owner, startedAuthGeneration: startedAuthGeneration)
         }
         activeTasks[taskID] = task
         sendTask = task
@@ -125,16 +129,16 @@ final class LocationReporter {
     /// The report first, and only once the server has taken it, one batch of
     /// those kept while there was no connection. The batch is not part of the
     /// report: the next fix can go while it is out.
-    private func send(_ report: LocationReport, owner: OfflineFixQueue.Owner?) async {
+    private func send(_ report: LocationReport, owner: OfflineFixQueue.Owner?, startedAuthGeneration: Int) async {
         guard !isStopped, !Task.isCancelled else { return }
-        guard await post(report, owner: owner), !isStopped, !Task.isCancelled else { return }
+        guard await post(report, owner: owner, startedAuthGeneration: startedAuthGeneration), !isStopped, !Task.isCancelled else { return }
         if let history, let owner {
             await history.uploadIfIdle(through: api, expectedOwner: owner)
         }
     }
 
     /// Returns whether the server took `report`.
-    private func post(_ report: LocationReport, owner: OfflineFixQueue.Owner?) async -> Bool {
+    private func post(_ report: LocationReport, owner: OfflineFixQueue.Owner?, startedAuthGeneration: Int) async -> Bool {
         defer {
             isSending = false
             if !isStopped {
@@ -146,7 +150,9 @@ final class LocationReporter {
             guard !isStopped, !Task.isCancelled else { return false }
             fixesSent += 1
             consecutiveTimestampRejects = 0
-            problem = .none
+            if problem != .authExpired || startedAuthGeneration == authGeneration {
+                problem = .none
+            }
             return true
         } catch is CancellationError {
             return false
@@ -164,6 +170,7 @@ final class LocationReporter {
             consecutiveTimestampRejects = 0
             switch code {
             case 401:
+                authGeneration &+= 1
                 problem = .authExpired
             case 429:
                 break // rate-limited: drop silently, keep the current status
@@ -232,7 +239,9 @@ final class LocationReporter {
     /// Marks the session's auth as expired when a non-report call (such as
     /// ending the trip) receives a 401 while active tracking continues.
     func markAuthExpired() {
-        guard !isStopped, problem != .authExpired else { return }
+        guard !isStopped else { return }
+        authGeneration &+= 1
+        guard problem != .authExpired else { return }
         problem = .authExpired
         onChange()
     }

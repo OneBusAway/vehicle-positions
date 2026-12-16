@@ -508,6 +508,39 @@ import VehiclePositionsKit
         #expect(r.problem == .none)
         #expect(changes == 1)
     }
+
+    /// An in-flight report started before a concurrent 401 still counts as
+    /// accepted when it lands with 2xx, without clearing `.authExpired`. A
+    /// subsequent report started with fresh credentials recovers `.none`, and a
+    /// later 401 restores `.authExpired`.
+    @Test func inFlightSuccessDoesNotClearAuthExpiredMarker() async {
+        let r = reporter()
+        var continuation: CheckedContinuation<Void, Never>?
+        api.whilePosting = { await withCheckedContinuation { continuation = $0 } }
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        #expect(await eventually { continuation != nil })
+
+        r.markAuthExpired()
+        #expect(r.problem == .authExpired)
+
+        api.whilePosting = nil
+        continuation?.resume()
+        await r.waitForInFlightSend()
+        #expect(r.fixesSent == 1)
+        #expect(r.problem == .authExpired)
+
+        clock.advance(5)
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        await r.waitForInFlightSend()
+        #expect(r.fixesSent == 2)
+        #expect(r.problem == .none)
+
+        clock.advance(5)
+        api.postError = APIError.status(401, message: "expired")
+        #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
+        await r.waitForInFlightSend()
+        #expect(r.problem == .authExpired)
+    }
 }
 
 /// What the reporter keeps for location history when a report can't be sent

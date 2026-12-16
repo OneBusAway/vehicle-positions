@@ -103,15 +103,21 @@ struct ResumeView: View {
         animated { endNotConfirmed = false }
         // Not tied to this view: the session owns the end, which goes on
         // whether or not the screen does.
+        let generation = session.sessionGeneration
+        let requestedTrip = session.activeTrip
         Task {
             do {
                 try await DriverTips.shared.end(session)
             } catch {
-                guard !session.handleIfUnauthorized(error) else { return }
-                log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
-                animated { endNotConfirmed = true }
-                // Read out when it appears, as Android's banner is.
-                AccessibilityNotification.Announcement(ResumeText.endNotConfirmed).post()
+                switch session.handleEndFailure(error, generation: generation, trip: requestedTrip) {
+                case .ignore, .reauthenticate:
+                    return
+                case .retry:
+                    log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
+                    animated { endNotConfirmed = true }
+                    // Read out when it appears, as Android's banner is.
+                    AccessibilityNotification.Announcement(ResumeText.endNotConfirmed).post()
+                }
             }
         }
     }
