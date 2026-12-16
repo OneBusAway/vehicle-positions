@@ -80,6 +80,8 @@ func TestValidate_AcceptsTheEdges(t *testing.T) {
 		"a less-than sign":             func(d *Draft) { d.Header = "Wait < 5 min at Stop ST1 > platform 2" },
 		"a link of 500 characters":     func(d *Draft) { d.URL = "https://example.org/" + strings.Repeat("a", MaxURLLength-20) },
 		"an http link":                 func(d *Draft) { d.URL = "http://example.org" },
+		"an IPv6 link with a port":     func(d *Draft) { d.URL = "https://[::1]:8080/detour" },
+		"a start at the Unix epoch":    func(d *Draft) { d.StartsAt = time.Unix(0, 0).UTC() },
 		"every effect":                 func(d *Draft) { d.Effect = Effects[len(Effects)-1].Value },
 		"every cause":                  func(d *Draft) { d.Cause = Causes[len(Causes)-1].Value },
 	}
@@ -122,6 +124,7 @@ func TestValidate_NamesTheFieldAtFault(t *testing.T) {
 		{"the network with a route", func(d *Draft) { d.Targets = []Target{{RouteID: "R1"}, {}} }, "targets", "the whole network already covers every route and stop"},
 
 		{"no start", func(d *Draft) { d.StartsAt = time.Time{} }, "starts_at", "starts_at is required"},
+		{"a start before 1970", func(d *Draft) { d.StartsAt = time.Date(1969, 12, 31, 23, 59, 59, 999_999_999, time.UTC) }, "starts_at", "starts_at must not be before 1970-01-01"},
 		{"an end at the start", func(d *Draft) { d.EndsAt = ptr(d.StartsAt) }, "ends_at", "ends_at must be after starts_at"},
 		{"an end before the start", func(d *Draft) { d.EndsAt = ptr(d.StartsAt.Add(-time.Minute)) }, "ends_at", "ends_at must be after starts_at"},
 		{"an end within the start's second", func(d *Draft) { d.EndsAt = ptr(d.StartsAt.Add(900 * time.Millisecond)) }, "ends_at", "ends_at must be after starts_at"},
@@ -146,6 +149,7 @@ func TestValidate_NamesTheFieldAtFault(t *testing.T) {
 		{"a link that is a script", func(d *Draft) { d.URL = "javascript:alert(1)" }, "url", "url must be an http or https link"},
 		{"a link that is not to a web page", func(d *Draft) { d.URL = "ftp://example.org/detour" }, "url", "url must be an http or https link"},
 		{"a link with no host", func(d *Draft) { d.URL = "https:///detour" }, "url", "url must be an http or https link"},
+		{"a link with a port and no host", func(d *Draft) { d.URL = "https://:8080/detour" }, "url", "url must be an http or https link"},
 		{"a link with a space", func(d *Draft) { d.URL = "https://example.org/a b" }, "url", "url must be an http or https link"},
 		{"a link that is not UTF-8", func(d *Draft) { d.URL = "https://example.org/\xff" }, "url", "url must be an http or https link"},
 		{"a link of 501 characters", func(d *Draft) { d.URL = "https://example.org/" + strings.Repeat("a", MaxURLLength-19) }, "url", "url must be at most 500 characters"},

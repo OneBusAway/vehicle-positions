@@ -3880,7 +3880,9 @@ components:
         starts_at:
           type: [string, 'null']
           format: date-time
-          description: When service is first affected. Left out is the time of the request.
+          description: |
+            When service is first affected. Left out is the time of the
+            request. Cannot be before `1970-01-01T00:00:00Z`.
         ends_at:
           type: [string, 'null']
           format: date-time

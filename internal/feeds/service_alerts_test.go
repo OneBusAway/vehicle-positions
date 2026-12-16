@@ -195,3 +195,25 @@ func TestHandleGetServiceAlerts_ProtobufAndJSON(t *testing.T) {
 	require.Len(t, fromJSON.GetEntity(), 1)
 	assert.True(t, proto.Equal(fromProtobuf.GetEntity()[0], fromJSON.GetEntity()[0]), "the same alert in either format")
 }
+
+func TestServiceAlerts_ClampsPre1970Timestamps(t *testing.T) {
+	n := alertNotice(9, notices.Target{})
+	n.StartsAt = time.Date(1969, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	_, alerts := alertsOf(t, ridertest.PlainFixtureIndex(t), n)
+	a := alerts["notice-9"]
+	require.NotNil(t, a)
+	require.Len(t, a.GetActivePeriod(), 1)
+	assert.Zero(t, a.GetActivePeriod()[0].GetStart())
+	assert.Nil(t, a.GetActivePeriod()[0].End)
+
+	end := time.Date(1969, 12, 31, 23, 59, 59, 0, time.UTC)
+	n.EndsAt = &end
+	feed := buildServiceAlerts(&notices.Snapshot{
+		Postings: []notices.Posting{{Notice: n, Selectors: []notices.Selector{{AgencyID: "A"}}}},
+	}, alertsNow)
+	require.Len(t, feed.GetEntity(), 1)
+	period := feed.GetEntity()[0].GetAlert().GetActivePeriod()[0]
+	assert.Zero(t, period.GetStart())
+	assert.Zero(t, period.GetEnd())
+}

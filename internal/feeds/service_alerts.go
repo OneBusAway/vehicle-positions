@@ -54,9 +54,9 @@ func NoticeEntityID(id int64) string { return "notice-" + strconv.FormatInt(id, 
 // alerts work the severity out from the effect.
 func noticeEntity(p notices.Posting, language string) *gtfsrt.FeedEntity {
 	n := p.Notice
-	period := &gtfsrt.TimeRange{Start: proto.Uint64(uint64(n.StartsAt.Unix()))}
+	period := &gtfsrt.TimeRange{Start: proto.Uint64(unixTimestamp(n.StartsAt))}
 	if n.EndsAt != nil {
-		period.End = proto.Uint64(uint64(n.EndsAt.Unix()))
+		period.End = proto.Uint64(unixTimestamp(*n.EndsAt))
 	}
 	alert := &gtfsrt.Alert{
 		ActivePeriod:    []*gtfsrt.TimeRange{period},
@@ -94,4 +94,10 @@ func translated(text, language string) *gtfsrt.TranslatedString {
 		translation.Language = proto.String(language)
 	}
 	return &gtfsrt.TranslatedString{Translation: []*gtfsrt.TranslatedString_Translation{translation}}
+}
+
+// unixTimestamp clamps negative pre-1970 timestamps to 0 so uint64 conversion
+// never wraps if an out-of-range row was stored directly in the database.
+func unixTimestamp(t time.Time) uint64 {
+	return uint64(max(t.Unix(), 0))
 }
