@@ -88,16 +88,16 @@ func noticeEntity(p notices.Posting, language string) *gtfsrt.FeedEntity {
 // translated is text as the one translation of a TranslatedString, tagged
 // with the schedule's language when it gives one. The spec lets a lone
 // translation go untagged.
-
-// unixTimestamp clamps negative pre-1970 timestamps to 0 so uint64 conversion
-// never wraps if an out-of-range row was stored directly in the database.
-func unixTimestamp(t time.Time) uint64 {
-	return uint64(max(t.Unix(), 0))
-}
 func translated(text, language string) *gtfsrt.TranslatedString {
 	translation := &gtfsrt.TranslatedString_Translation{Text: proto.String(text)}
 	if language != "" {
 		translation.Language = proto.String(language)
 	}
 	return &gtfsrt.TranslatedString{Translation: []*gtfsrt.TranslatedString_Translation{translation}}
+}
+
+// unixTimestamp clamps negative pre-1970 timestamps to 0 so uint64 conversion
+// never wraps if an out-of-range row was stored directly in the database.
+func unixTimestamp(t time.Time) uint64 {
+	return uint64(max(t.Unix(), 0))
 }
