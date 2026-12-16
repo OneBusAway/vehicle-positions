@@ -139,13 +139,15 @@ func TestTrustedFeed_ErrorFeedDoesNotPoisonHealthyOne(t *testing.T) {
 // The address in the client's own errors is whole, any key in its query
 // included, and Health gives the address beside the error anyway.
 func TestTrustedFeed_ErrorLeavesOutTheURL(t *testing.T) {
-	down := httptest.NewServer(http.NotFoundHandler())
-	down.Close()
 	redirects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", r.URL.Query().Get("to"))
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer redirects.Close()
+	// Bind and close after redirects is already listening so redirects cannot
+	// be reassigned down's freed port.
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
 	redirect := func(to string) string { return redirects.URL + "/?to=" + url.QueryEscape(to) }
 	f := NewTrustedFeed([]string{
 		down.URL + "/feed?api_key=secret",
