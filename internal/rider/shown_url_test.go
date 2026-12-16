@@ -36,8 +36,6 @@ type failingFeed struct{ name, address, shown, reason string }
 // one it redirects to.
 func failingFeeds(t *testing.T) []failingFeed {
 	t.Helper()
-	down := httptest.NewServer(http.NotFoundHandler())
-	down.Close()
 
 	mux := http.NewServeMux()
 	redirect := func(path, to string) {
@@ -46,7 +44,6 @@ func failingFeeds(t *testing.T) []failingFeed {
 			w.WriteHeader(http.StatusFound)
 		})
 	}
-	redirect("/to-down", withCredentials(down.URL+"/feed"))
 	redirect("/to-ftp", "ftp://secret:secret@feed.example/feed?api_key=secret")
 	redirect("/to-no-escape", "/%zz?api_key=secret")
 	redirect("/to-bad-port", "https://agency:secret/word@feed.example/feed")
@@ -64,6 +61,12 @@ func failingFeeds(t *testing.T) []failingFeed {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+
+	// Bind and close after srv is already listening so srv cannot be
+	// reassigned down's freed port.
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	redirect("/to-down", withCredentials(down.URL+"/feed"))
 
 	const invalid = "not a valid URL"
 	at := func(path, reason string) failingFeed {
