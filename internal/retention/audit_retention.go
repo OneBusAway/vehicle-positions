@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
@@ -57,6 +58,10 @@ type AuditLogPruner struct {
 	retention time.Duration
 	interval  time.Duration
 
+	runsSuccess atomic.Uint64
+	runsError   atomic.Uint64
+	prunedRows  atomic.Uint64
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -100,6 +105,18 @@ func (p *AuditLogPruner) Stop() {
 	<-p.done
 }
 
+// Stats returns execution runs and deleted row counts for Prometheus metrics.
+func (p *AuditLogPruner) Stats() PrunerStats {
+	if p == nil {
+		return PrunerStats{}
+	}
+	return PrunerStats{
+		RunsSuccess: p.runsSuccess.Load(),
+		RunsError:   p.runsError.Load(),
+		PrunedRows:  p.prunedRows.Load(),
+	}
+}
+
 func (p *AuditLogPruner) run() {
 	defer close(p.done)
 
@@ -128,14 +145,16 @@ func (p *AuditLogPruner) prune(ctx context.Context) {
 
 	deleted, err := p.store.PruneAuditLog(ctx, cutoff)
 	if err != nil {
-		// A delete aborted by shutdown is expected, not a failure worth
-		// alarming on.
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return
 		}
+		p.runsError.Add(1)
 		slog.Error("audit log retention prune failed", "error", err, "cutoff", cutoff)
 		return
 	}
+
+	p.runsSuccess.Add(1)
+	p.prunedRows.Add(uint64(deleted))
 
 	if deleted > 0 {
 		slog.Info("pruned expired audit log rows",

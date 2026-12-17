@@ -109,11 +109,26 @@ type serverStore struct {
 	auth.FailedSignInNoter
 }
 
+type serverStoreWithRetention struct {
+	serverStore
+	retention api.RetentionStatsProvider
+}
+
+func (s serverStoreWithRetention) RetentionStats() retention.RetentionStats {
+	if s.retention != nil {
+		return s.retention.RetentionStats()
+	}
+	return retention.RetentionStats{}
+}
+
 // newMux wires all application routes and returns the configured ServeMux.
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
 // in issue #82.
-func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs, startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool, metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher, reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board) *http.ServeMux {
+func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs,
+	startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool,
+	metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher,
+	reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	authMiddleware := auth.RequireAuth(jwtSecret, store)
@@ -174,7 +189,8 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	mux.HandleFunc("GET /ready", api.HandleReadiness(store))
 	if metricsToken != "" {
 		poolStats, _ := store.(api.DatabasePoolStatsProvider)
-		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health, poolStats)))
+		retentionStats, _ := store.(api.RetentionStatsProvider)
+		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health, poolStats, retentionStats)))
 	}
 
 	// The driver app's own routes. A viewer may read the admin but not drive,
@@ -430,19 +446,21 @@ func Main() {
 	// than quietly ignored.
 	// locationRetention is the period the pruner deletes reports after, zero
 	// while it is off; the Analytics warmer stops at the same cutoff.
+	var locationPruner *retention.LocationPruner
 	var locationRetention time.Duration
 	if retentionPeriod := config.EnvDurationOrDefault("LOCATION_RETENTION_PERIOD", 0); retentionPeriod != 0 {
 		pruneInterval := config.EnvDurationOrDefault("LOCATION_PRUNE_INTERVAL", time.Hour)
 		batchSize := config.EnvInt32OrDefault("LOCATION_PRUNE_BATCH_SIZE", 10_000)
 
-		pruner, err := retention.NewLocationPruner(store, retentionPeriod, pruneInterval, batchSize)
+		var err error
+		locationPruner, err = retention.NewLocationPruner(store, retentionPeriod, pruneInterval, batchSize)
 		if err != nil {
 			// Refusing to start the whole server would take live vehicle
 			// tracking down over an optional feature, so carry on with
 			// retention off — the safe direction, since nothing is deleted.
 			slog.Error("location retention disabled: invalid configuration", "error", err)
 		} else {
-			defer pruner.Stop()
+			defer locationPruner.Stop()
 			locationRetention = retentionPeriod
 
 			if pruneInterval > retentionPeriod {
@@ -456,9 +474,17 @@ func Main() {
 	}
 
 	// The audit log is kept whole by default too; see retention.StartAuditLogRetention.
-	if auditPruner := retention.StartAuditLogRetention(store); auditPruner != nil {
+	auditPruner := retention.StartAuditLogRetention(store)
+	if auditPruner != nil {
 		defer auditPruner.Stop()
 	}
+
+	webhookPruner := retention.StartAlertWebhookRetention(store)
+	if webhookPruner != nil {
+		defer webhookPruner.Stop()
+	}
+
+	retentionRegistry := retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner)
 
 	// The alert webhook outbox retention pruner runs independently of location retention.
 	if webhookPruner := retention.StartAlertWebhookRetention(store); webhookPruner != nil {
@@ -559,7 +585,7 @@ func Main() {
 	healthHours := feedhealth.StartHealthHours(ctx, health, store, time.Minute)
 	defer healthHours.Stop()
 
-	handler, err := newHandler(serverStore{store, failedSignIns}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
+	handler, err := newHandler(serverStoreWithRetention{serverStore{store, failedSignIns}, retentionRegistry}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
 		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge, RiderStopURL: riderStopURL}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)

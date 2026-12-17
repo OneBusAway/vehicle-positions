@@ -20,6 +20,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/retention"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
@@ -147,6 +148,12 @@ type DatabasePoolStatsProvider interface {
 	PoolStats() store.PoolStats
 }
 
+// RetentionStatsProvider supplies a snapshot of background retention pruner
+// statistics without exposing the pruners themselves to the API package.
+type RetentionStatsProvider interface {
+	RetentionStats() retention.RetentionStats
+}
+
 // HandleMetrics serves the counts the Health page shows, the schedule the
 // Overview names and the open alerts, in the Prometheus text format. It is
 // written by hand: the format is a few lines of text, and the counts already
@@ -157,7 +164,7 @@ type DatabasePoolStatsProvider interface {
 // commit. The GTFS source URL is left out, since an agency's feed URL can
 // carry its API key. Working out the alerts reads the active and recent trips,
 // the same two queries the Alerts page makes each time it reloads.
-func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth, poolStats DatabasePoolStatsProvider) http.HandlerFunc {
+func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth, poolStats DatabasePoolStatsProvider, retentionStats RetentionStatsProvider) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var out bytes.Buffer
 		snap := health.Snapshot()
@@ -262,6 +269,36 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 					"Total HTTP post attempts initiated to the webhook endpoint since the server started.",
 					metricSample{value: stats.Attempts})
 			}
+		}
+
+		if retentionStats != nil {
+			rs := retentionStats.RetentionStats()
+			pruners := []struct {
+				name  string
+				stats retention.PrunerStats
+			}{
+				{"location", rs.Location},
+				{"audit", rs.AuditLog},
+				{"tokens", rs.RefreshToken},
+				{"webhooks", rs.AlertWebhook},
+			}
+			var runSamples []metricSample
+			var prunedSamples []metricSample
+			for _, p := range pruners {
+				runSamples = append(runSamples,
+					metricSample{labels: metricLabel("pruner", p.name) + "," + metricLabel("status", "success"), value: p.stats.RunsSuccess},
+					metricSample{labels: metricLabel("pruner", p.name) + "," + metricLabel("status", "error"), value: p.stats.RunsError},
+				)
+				prunedSamples = append(prunedSamples,
+					metricSample{labels: metricLabel("pruner", p.name), value: p.stats.PrunedRows},
+				)
+			}
+			writeMetric(&out, "vehicle_positions_retention_prune_runs_total", "counter",
+				"Total retention pruning sweeps executed since the server started, by pruner and status.",
+				runSamples...)
+			writeMetric(&out, "vehicle_positions_retention_pruned_rows_total", "counter",
+				"Total expired database rows removed by retention pruning sweeps since the server started.",
+				prunedSamples...)
 		}
 
 		writeMetric(&out, "vehicle_positions_build_info", "gauge",

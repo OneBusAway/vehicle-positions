@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -26,6 +27,10 @@ type LocationPruner struct {
 	retention time.Duration
 	interval  time.Duration
 	batchSize int32
+
+	runsSuccess atomic.Uint64
+	runsError   atomic.Uint64
+	prunedRows  atomic.Uint64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -72,6 +77,18 @@ func (p *LocationPruner) Stop() {
 	<-p.done
 }
 
+// Stats returns execution runs and deleted row counts for Prometheus metrics.
+func (p *LocationPruner) Stats() PrunerStats {
+	if p == nil {
+		return PrunerStats{}
+	}
+	return PrunerStats{
+		RunsSuccess: p.runsSuccess.Load(),
+		RunsError:   p.runsError.Load(),
+		PrunedRows:  p.prunedRows.Load(),
+	}
+}
+
 func (p *LocationPruner) run() {
 	defer close(p.done)
 
@@ -100,6 +117,7 @@ func (p *LocationPruner) pruneAll(ctx context.Context) {
 	p.pruneHealthHours(ctx, cutoff)
 
 	var total int64
+	var pruneErr error
 	for {
 		if ctx.Err() != nil {
 			return
@@ -112,15 +130,23 @@ func (p *LocationPruner) pruneAll(ctx context.Context) {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return
 			}
+			pruneErr = err
 			slog.Error("location retention prune failed",
 				"error", err, "cutoff", cutoff, "deleted_so_far", total)
-			return
+			break
 		}
 
 		total += deleted
 		if deleted < int64(p.batchSize) {
 			break
 		}
+	}
+
+	p.prunedRows.Add(uint64(total))
+	if pruneErr != nil {
+		p.runsError.Add(1)
+	} else {
+		p.runsSuccess.Add(1)
 	}
 
 	if total > 0 {
