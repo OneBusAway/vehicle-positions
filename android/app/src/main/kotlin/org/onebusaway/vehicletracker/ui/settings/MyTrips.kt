@@ -114,7 +114,7 @@ internal fun myTripsDays(trips: List<MyTrip>, zone: ZoneId): List<MyTripsDay> {
     for (trip in trips) {
         val date = trip.start.atZone(zone).toLocalDate()
         val last = days.lastOrNull()
-        if (last?.date == date) days[days.lastIndex] = last.copy(trips = last.trips + trip) else days += MyTripsDay(date, listOf(trip))
+        if (last != null && last.date == date) days[days.lastIndex] = last.copy(trips = last.trips + trip) else days += MyTripsDay(date, listOf(trip))
     }
     return days
 }
