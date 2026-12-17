@@ -249,6 +249,21 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 			"1 when the open alerts were worked out for this scrape, 0 when they could not be and vehicle_positions_alerts is left out.",
 			metricSample{value: listed})
 
+		if alerts != nil {
+			if stats := alerts.WebhookStats(r.Context()); stats != nil {
+				writeMetric(&out, "vehicle_positions_alert_webhook_outbox_pending", "gauge",
+					"Number of alert webhook posts currently waiting in the outbox.",
+					metricSample{value: uint64(max(stats.Pending, 0))})
+				writeMetric(&out, "vehicle_positions_alert_webhook_deliveries_total", "counter",
+					"Total alert webhook delivery outcomes completed since the server started, by outcome.",
+					metricSample{labels: metricLabel("outcome", "delivered"), value: stats.Delivered},
+					metricSample{labels: metricLabel("outcome", "failed"), value: stats.Failed})
+				writeMetric(&out, "vehicle_positions_alert_webhook_delivery_attempts_total", "counter",
+					"Total HTTP post attempts initiated to the webhook endpoint since the server started.",
+					metricSample{value: stats.Attempts})
+			}
+		}
+
 		writeMetric(&out, "vehicle_positions_build_info", "gauge",
 			"Always 1, labelled with the Go version the server was built with and its source revision.",
 			metricSample{labels: buildInfoLabels(), value: 1})

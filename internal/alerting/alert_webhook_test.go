@@ -1174,6 +1174,34 @@ func TestAlertWebhook_GracefulDrain(t *testing.T) {
 	assert.Equal(t, 1, receiver.Count())
 }
 
+func TestAlertWebhook_StatsCounters(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	cfg := alertingtest.ConfigFor(t, receiver)
+	store := &fakeWebhookStore{}
+	timing := idleWebhookTiming()
+
+	h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, timing, store)
+	t.Cleanup(h.Stop)
+
+	ctx := context.Background()
+	initial := h.Stats(ctx)
+	assert.Equal(t, 0, initial.Pending)
+	assert.Equal(t, uint64(0), initial.Delivered)
+	assert.Equal(t, uint64(0), initial.Failed)
+	assert.Equal(t, uint64(0), initial.Attempts)
+
+	// Emit one alert
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	require.Eventually(t, func() bool {
+		s := h.Stats(ctx)
+		return s.Delivered == 1 && s.Attempts == 1 && s.Pending == 0
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
 func TestAlertWebhook_FailedMarkDeliveredDoesNotBlockOtherAlerts(t *testing.T) {
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
 	store := &fakeWebhookStore{}

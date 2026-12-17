@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -292,6 +293,10 @@ type alertWebhook struct {
 
 	// started is when the webhook started, the start of what last covers.
 	started time.Time
+
+	deliveredCount atomic.Uint64
+	failedCount    atomic.Uint64
+	attemptCount   atomic.Uint64
 
 	mu sync.Mutex
 	// queue is the posts waiting, oldest first.
@@ -783,6 +788,11 @@ func (h *alertWebhook) next() (alertWebhookEvent, bool) {
 // settle logs a failed post, once per alert, and forgets the alert once its
 // clear has been tried.
 func (h *alertWebhook) settle(ev alertWebhookEvent, attempts int, err error) {
+	if err == nil {
+		h.deliveredCount.Add(1)
+	} else {
+		h.failedCount.Add(1)
+	}
 	h.mu.Lock()
 	h.sending = false
 	h.last = newAlertWebhookDelivery(ev, err, time.Now())
@@ -838,6 +848,7 @@ func (h *alertWebhook) deliver(p alertWebhookPayload) (int, error) {
 	}
 
 	for attempt := 0; ; attempt++ {
+		h.attemptCount.Add(1)
 		retry, err := h.post(body)
 		if err == nil || !retry || attempt == len(h.timing.Backoff) {
 			return attempt + 1, err
@@ -990,6 +1001,40 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: waiting, Sending: sending, Last: h.last}
+}
+
+// AlertWebhookStats holds cumulative delivery counters and current outbox queue depth
+// for Prometheus metrics.
+type AlertWebhookStats struct {
+	Pending   int
+	Delivered uint64
+	Failed    uint64
+	Attempts  uint64
+}
+
+func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
+	h.mu.Lock()
+	waiting := len(h.queue)
+	sending := h.sending
+	h.mu.Unlock()
+
+	if h.store != nil {
+		countCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if count, err := h.store.CountPendingAlertWebhooks(countCtx); err == nil {
+			waiting = count
+			if sending && waiting > 0 {
+				waiting--
+			}
+		}
+	}
+
+	return AlertWebhookStats{
+		Pending:   max(waiting, 0),
+		Delivered: h.deliveredCount.Load(),
+		Failed:    h.failedCount.Load(),
+		Attempts:  h.attemptCount.Load(),
+	}
 }
 
 // signAlertWebhook is the hex HMAC-SHA256, keyed with secret, of the
