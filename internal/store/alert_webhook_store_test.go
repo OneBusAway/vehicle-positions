@@ -84,10 +84,16 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 	err = store.MarkAlertWebhookDelivered(ctx, outboxID, deliveredAt, 1)
 	require.NoError(t, err)
 
-	// Prune delivered
-	pruned, err := store.PruneDeliveredAlertWebhooks(ctx, deliveredAt.Add(time.Hour))
+	// Open alert's outbox row is preserved by pruning
+	deleted, err := store.PruneDeliveredAlertWebhooks(ctx, historyTime.Add(3*time.Minute))
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), pruned)
+	assert.Equal(t, int64(0), deleted, "open alert outbox row must not be pruned")
+
+	// Once the alert clears, pruning deletes it
+	require.NoError(t, store.ClearAlert(ctx, alertID, historyTime.Add(2*time.Minute)))
+	deleted, err = store.PruneDeliveredAlertWebhooks(ctx, historyTime.Add(3*time.Minute))
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted)
 }
 
 func TestStore_AlertWebhookOutbox_RestartReconciliation_MatchesNanosecondsAndVehicleLabel(t *testing.T) {
@@ -305,4 +311,59 @@ func TestStore_AlertWebhookOutbox_RecurringAlertHeldWhileEarlierEventsPending(t 
 	require.Len(t, reclaimed3, 1)
 	assert.Equal(t, r3ID, reclaimed3[0].ID)
 	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, r3ID, historyTime.Add(6*time.Minute), 1))
+}
+
+func TestStore_AlertWebhookOutbox_PruneSkipsDeliveredRaisedForOpenAlert(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	trip := storetest.StartAlertTrip(t, store)
+
+	cutoff := time.Now().UTC()
+	eventTime := cutoff.Add(-2 * time.Hour)
+
+	// 1. Raise alert 1 (remains open)
+	alert1ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, eventTime, trip, eventTime.Add(4*time.Minute)))
+	require.NoError(t, err)
+
+	// 2. Raise alert 2 and clear it
+	alert2ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertNotMoving, eventTime, trip, eventTime.Add(4*time.Minute)))
+	require.NoError(t, err)
+	require.NoError(t, store.ClearAlert(ctx, alert2ID, eventTime.Add(time.Minute)))
+
+	// Enqueue delivered 'raised' outbox entry for open alert 1
+	e1 := alerting.WebhookOutboxEntry{
+		EventID:        uuid.NewString(),
+		AlertHistoryID: &alert1ID,
+		EventType:      "raised",
+		Payload:        []byte(`{"event":"raised"}`),
+		NextAttemptAt:  eventTime,
+		CreatedAt:      eventTime,
+	}
+	outbox1ID, err := store.EnqueueAlertWebhook(ctx, e1)
+	require.NoError(t, err)
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox1ID, eventTime, 1))
+
+	// Enqueue delivered 'raised' outbox entry for cleared alert 2
+	e2 := alerting.WebhookOutboxEntry{
+		EventID:        uuid.NewString(),
+		AlertHistoryID: &alert2ID,
+		EventType:      "raised",
+		Payload:        []byte(`{"event":"raised"}`),
+		NextAttemptAt:  eventTime,
+		CreatedAt:      eventTime,
+	}
+	outbox2ID, err := store.EnqueueAlertWebhook(ctx, e2)
+	require.NoError(t, err)
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox2ID, eventTime, 1))
+
+	// Prune with cutoff: cleared alert's outbox row should be deleted, open alert's row must be preserved
+	deleted, err := store.PruneDeliveredAlertWebhooks(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted, "only the cleared alert outbox row should be pruned")
+
+	// Once alert 1 clears, it can be pruned
+	require.NoError(t, store.ClearAlert(ctx, alert1ID, time.Now()))
+	deletedAfterClear, err := store.PruneDeliveredAlertWebhooks(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deletedAfterClear, "open alert outbox row can be pruned once cleared")
 }

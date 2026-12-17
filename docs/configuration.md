@@ -308,7 +308,7 @@ again through the API.
 
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
-| `ALERT_WEBHOOK_RETENTION_PERIOD` | `0` (or `LOCATION_RETENTION_PERIOD`) | Optional | How long to keep delivered and failed rows in `alert_webhook_outbox`. **`0` means keep forever**, not "keep nothing". If unset, defaults to `LOCATION_RETENTION_PERIOD` when configured. A positive duration deletes older rows every hour, the first time an hour after startup. A negative duration logs an `ERROR` and keeps everything; the server still starts. |
+| `ALERT_WEBHOOK_RETENTION_PERIOD` | `0` (or `LOCATION_RETENTION_PERIOD`) | Optional | How long to keep delivered and failed rows in `alert_webhook_outbox`. Raised rows for alerts that are still open are kept to preserve restart reconciliation. **`0` means keep forever**, not "keep nothing". If unset, defaults to `LOCATION_RETENTION_PERIOD` when configured. A positive duration deletes older rows every hour, the first time an hour after startup. An unparseable value logs a warning and turns pruning off; it does not fall back to `LOCATION_RETENTION_PERIOD`. A negative duration logs an `ERROR` and keeps everything; the server still starts. |
 
 ## Rider mode
 
