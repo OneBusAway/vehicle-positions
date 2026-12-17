@@ -211,8 +211,8 @@ On restart, active alerts are reconciled against open rows in `alert_history`
 over the settle window so the server does not storm receivers by re-posting
 already-active alerts as `raised`, while alerts that cleared during downtime
 emit a single `cleared` event once the settle window ends. Delivered and failed
-outbox records are retained for auditing and automatically pruned alongside
-regular retention sweeps when `LOCATION_RETENTION_PERIOD` is set (pruning is off by default when `0`).
+outbox records are retained for auditing and automatically pruned when
+`ALERT_WEBHOOK_RETENTION_PERIOD` (or `LOCATION_RETENTION_PERIOD`) is set.
 
 ## Service reports
 
@@ -303,6 +303,12 @@ again through the API.
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `AUDIT_LOG_RETENTION_PERIOD` | `0` | Optional | How long to keep rows in `audit_log`, which the **Audit log** page and `GET /api/v1/admin/audit` read, measured from when each row was written. **`0` means keep forever**, not "keep nothing". A positive duration deletes older rows every hour, the first time an hour after startup; that interval is not configurable. Unparseable: warn and keep everything. A negative duration logs an `ERROR` and keeps everything; the server still starts. |
+
+## Alert webhook retention
+
+| Variable | Default | Status | Purpose |
+|---|---|---|---|
+| `ALERT_WEBHOOK_RETENTION_PERIOD` | `0` (or `LOCATION_RETENTION_PERIOD`) | Optional | How long to keep delivered and failed rows in `alert_webhook_outbox`. **`0` means keep forever**, not "keep nothing". If unset, defaults to `LOCATION_RETENTION_PERIOD` when configured. A positive duration deletes older rows every hour, the first time an hour after startup. A negative duration logs an `ERROR` and keeps everything; the server still starts. |
 
 ## Rider mode
 
