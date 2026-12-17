@@ -341,7 +341,7 @@ func TestStore_AlertWebhookOutbox_PruneSkipsDeliveredRaisedForOpenAlert(t *testi
 	}
 	outbox1ID, err := store.EnqueueAlertWebhook(ctx, e1)
 	require.NoError(t, err)
-	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox1ID, eventTime))
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox1ID, eventTime, 1))
 
 	// Enqueue delivered 'raised' outbox entry for cleared alert 2
 	e2 := alerting.WebhookOutboxEntry{
@@ -354,7 +354,7 @@ func TestStore_AlertWebhookOutbox_PruneSkipsDeliveredRaisedForOpenAlert(t *testi
 	}
 	outbox2ID, err := store.EnqueueAlertWebhook(ctx, e2)
 	require.NoError(t, err)
-	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox2ID, eventTime))
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox2ID, eventTime, 1))
 
 	// Prune with cutoff: cleared alert's outbox row should be deleted, open alert's row must be preserved
 	deleted, err := store.PruneDeliveredAlertWebhooks(ctx, cutoff)

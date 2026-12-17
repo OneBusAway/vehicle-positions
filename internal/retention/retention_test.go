@@ -319,10 +319,6 @@ func (b *blockingPruneStore) PruneClearedAlerts(context.Context, time.Time) (int
 	return 0, nil
 }
 
-func (b *blockingPruneStore) PruneDeliveredAlertWebhooks(context.Context, time.Time) (int64, error) {
-	return 0, nil
-}
-
 func (b *blockingPruneStore) PruneServiceDays(context.Context, time.Time) (int64, error) {
 	return 0, nil
 }
