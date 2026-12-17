@@ -145,6 +145,8 @@ func (p *AuditLogPruner) prune(ctx context.Context) {
 
 	deleted, err := p.store.PruneAuditLog(ctx, cutoff)
 	if err != nil {
+		// A delete aborted by shutdown is expected, not a failure worth
+		// alarming on.
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return
 		}

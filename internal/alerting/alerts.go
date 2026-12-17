@@ -267,10 +267,6 @@ func (w *AlertWatcher) Settings() AlertSettings { return w.settings }
 // Alerts page, read in one go under the webhook's lock so the page never
 // shows a post half way through being settled. It is nil when the setting is
 // unset.
-// WebhookStatus is how the posts to ALERT_WEBHOOK_URL have gone, for the
-// Alerts page, read in one go under the webhook's lock so the page never
-// shows a post half way through being settled. It is nil when the setting is
-// unset.
 func (w *AlertWatcher) WebhookStatus() *AlertWebhookStatus {
 	if w == nil || w.webhook == nil {
 		return nil

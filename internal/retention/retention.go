@@ -1,6 +1,7 @@
 // Package retention has the background jobs that delete old data: location
 // points with the cleared alerts, service days and feed health hours kept
-// beside them, the audit log, and expired refresh tokens and revocations.
+// beside them, the audit log, expired refresh tokens and revocations, and
+// delivered and failed alert webhook outbox rows.
 // Each is off or on by its own setting, and each stops with Stop.
 package retention
 
@@ -105,15 +106,10 @@ func (p *LocationPruner) run() {
 	}
 }
 
-// pruneAll deletes the cleared alerts, the kept service days and the feed
-// health hours from before the cutoff, then expired location points in batches until a pass removes
-// fewer rows than the batch size, the store returns an error, or the pruner
-// is stopped.
 func (p *LocationPruner) pruneAll(ctx context.Context) {
 	start := time.Now()
 	cutoff := start.Add(-p.retention)
 	alertsDeleted, alertsErr := p.pruneAlerts(ctx, cutoff)
-	webhooksDeleted, webhooksErr := p.pruneAlertWebhooks(ctx, cutoff)
 	sdDeleted, sdErr := p.pruneServiceDays(ctx, cutoff)
 	hhDeleted, hhErr := p.pruneHealthHours(ctx, cutoff)
 
@@ -143,8 +139,8 @@ func (p *LocationPruner) pruneAll(ctx context.Context) {
 		}
 	}
 
-	p.prunedRows.Add(uint64(total + alertsDeleted + webhooksDeleted + sdDeleted + hhDeleted))
-	if pruneErr != nil || alertsErr != nil || webhooksErr != nil || sdErr != nil || hhErr != nil {
+	p.prunedRows.Add(uint64(total + alertsDeleted + sdDeleted + hhDeleted))
+	if pruneErr != nil || alertsErr != nil || sdErr != nil || hhErr != nil {
 		p.runsError.Add(1)
 	} else {
 		p.runsSuccess.Add(1)
@@ -174,23 +170,6 @@ func (p *LocationPruner) pruneAlerts(ctx context.Context, cutoff time.Time) (int
 	}
 	if deleted > 0 {
 		slog.Info("pruned expired alert history", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
-	}
-	return deleted, nil
-}
-
-// pruneAlertWebhooks deletes delivered and failed alert webhook outbox rows
-// from before cutoff.
-func (p *LocationPruner) pruneAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error) {
-	deleted, err := p.store.PruneDeliveredAlertWebhooks(ctx, cutoff)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return 0, nil
-		}
-		slog.Error("alert webhook outbox retention prune failed", "error", err, "cutoff", cutoff)
-		return 0, err
-	}
-	if deleted > 0 {
-		slog.Info("pruned expired alert webhook outbox entries", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
 	}
 	return deleted, nil
 }

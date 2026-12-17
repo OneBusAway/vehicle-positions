@@ -32,10 +32,6 @@ type fakeLocationPruneStore struct {
 	// fails with alertErr when it is set.
 	alertCutoffs []time.Time
 	alertErr     error
-	// webhookCutoffs holds the cutoff of each PruneDeliveredAlertWebhooks call, which
-	// fails with webhookErr when it is set.
-	webhookCutoffs []time.Time
-	webhookErr     error
 	// dayCutoffs holds the cutoff of each PruneServiceDays call, which fails
 	// with dayErr when it is set.
 	dayCutoffs []time.Time
@@ -65,13 +61,6 @@ func (f *fakeLocationPruneStore) PruneClearedAlerts(_ context.Context, cutoff ti
 	defer f.mu.Unlock()
 	f.alertCutoffs = append(f.alertCutoffs, cutoff)
 	return 0, f.alertErr
-}
-
-func (f *fakeLocationPruneStore) PruneDeliveredAlertWebhooks(_ context.Context, cutoff time.Time) (int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.webhookCutoffs = append(f.webhookCutoffs, cutoff)
-	return 0, f.webhookErr
 }
 
 func (f *fakeLocationPruneStore) PruneLocationPoints(_ context.Context, cutoff time.Time, batchSize int32) (int64, error) {
@@ -327,10 +316,6 @@ func (b *blockingPruneStore) PruneLocationPoints(ctx context.Context, _ time.Tim
 }
 
 func (b *blockingPruneStore) PruneClearedAlerts(context.Context, time.Time) (int64, error) {
-	return 0, nil
-}
-
-func (b *blockingPruneStore) PruneDeliveredAlertWebhooks(context.Context, time.Time) (int64, error) {
 	return 0, nil
 }
 

@@ -1092,7 +1092,21 @@ WHERE id = sqlc.arg(id);
 
 -- name: PruneDeliveredAlertWebhooks :execrows
 DELETE FROM alert_webhook_outbox
-WHERE status IN ('delivered', 'failed') AND created_at < sqlc.arg(cutoff);
+WHERE status IN ('delivered', 'failed')
+  AND created_at < sqlc.arg(cutoff)
+  AND NOT (
+      event_type = 'raised'
+      AND EXISTS (
+          SELECT 1
+          FROM alert_history ah
+          WHERE ah.cleared_at IS NULL
+            AND (ah.id = alert_webhook_outbox.alert_history_id
+                 OR (ah.kind = alert_webhook_outbox.payload->>'kind'
+                     AND ah.trip_id = (alert_webhook_outbox.payload->>'trip_id')::bigint
+                     AND ah.gtfs_trip_id = alert_webhook_outbox.payload->>'gtfs_trip_id'
+                     AND date_trunc('microsecond', ah.raised_at) = date_trunc('microsecond', (alert_webhook_outbox.payload->>'since')::timestamptz)))
+      )
+  );
 
 -- name: ReleaseClaimedAlertWebhooks :exec
 UPDATE alert_webhook_outbox
