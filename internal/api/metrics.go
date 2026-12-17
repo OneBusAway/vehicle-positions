@@ -257,17 +257,21 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 			metricSample{value: listed})
 
 		if alerts != nil {
-			if stats := alerts.WebhookStats(r.Context()); stats != nil {
-				writeMetric(&out, "vehicle_positions_alert_webhook_outbox_pending", "gauge",
-					"Number of alert webhook posts currently waiting in the outbox.",
-					metricSample{value: uint64(max(stats.Pending, 0))})
-				writeMetric(&out, "vehicle_positions_alert_webhook_deliveries_total", "counter",
-					"Total alert webhook delivery outcomes completed since the server started, by outcome.",
-					metricSample{labels: metricLabel("outcome", "delivered"), value: stats.Delivered},
-					metricSample{labels: metricLabel("outcome", "failed"), value: stats.Failed})
-				writeMetric(&out, "vehicle_positions_alert_webhook_delivery_attempts_total", "counter",
-					"Total HTTP post attempts initiated to the webhook endpoint since the server started.",
-					metricSample{value: stats.Attempts})
+			if alerts != nil {
+				if stats := alerts.WebhookStats(r.Context()); stats != nil {
+					if stats.Pending >= 0 {
+						writeMetric(&out, "vehicle_positions_alert_webhook_outbox_pending", "gauge",
+							"Number of alert webhook posts currently waiting in the outbox.",
+							metricSample{value: uint64(stats.Pending)})
+					}
+					writeMetric(&out, "vehicle_positions_alert_webhook_deliveries_total", "counter",
+						"Total alert webhook delivery outcomes completed since the server started, by outcome.",
+						metricSample{labels: metricLabel("outcome", "delivered"), value: stats.Delivered},
+						metricSample{labels: metricLabel("outcome", "failed"), value: stats.Failed})
+					writeMetric(&out, "vehicle_positions_alert_webhook_delivery_attempts_total", "counter",
+						"Total HTTP post attempts initiated to the webhook endpoint since the server started.",
+						metricSample{value: stats.Attempts})
+				}
 			}
 		}
 

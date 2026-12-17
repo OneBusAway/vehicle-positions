@@ -112,9 +112,10 @@ func (p *LocationPruner) run() {
 func (p *LocationPruner) pruneAll(ctx context.Context) {
 	start := time.Now()
 	cutoff := start.Add(-p.retention)
-	p.pruneAlerts(ctx, cutoff)
-	p.pruneServiceDays(ctx, cutoff)
-	p.pruneHealthHours(ctx, cutoff)
+	alertsDeleted, alertsErr := p.pruneAlerts(ctx, cutoff)
+	webhooksDeleted, webhooksErr := p.pruneAlertWebhooks(ctx, cutoff)
+	sdDeleted, sdErr := p.pruneServiceDays(ctx, cutoff)
+	hhDeleted, hhErr := p.pruneHealthHours(ctx, cutoff)
 
 	var total int64
 	var pruneErr error
@@ -142,8 +143,8 @@ func (p *LocationPruner) pruneAll(ctx context.Context) {
 		}
 	}
 
-	p.prunedRows.Add(uint64(total))
-	if pruneErr != nil {
+	p.prunedRows.Add(uint64(total + alertsDeleted + webhooksDeleted + sdDeleted + hhDeleted))
+	if pruneErr != nil || alertsErr != nil || webhooksErr != nil || sdErr != nil || hhErr != nil {
 		p.runsError.Add(1)
 	} else {
 		p.runsSuccess.Add(1)
@@ -162,66 +163,70 @@ func (p *LocationPruner) pruneAll(ctx context.Context) {
 // pruneAlerts deletes the alerts that cleared before cutoff. An alert is worked
 // out from its vehicle's reports, so it is kept no longer than they are. A
 // day's alerts are a few rows, so one statement deletes them.
-func (p *LocationPruner) pruneAlerts(ctx context.Context, cutoff time.Time) {
+func (p *LocationPruner) pruneAlerts(ctx context.Context, cutoff time.Time) (int64, error) {
 	deleted, err := p.store.PruneClearedAlerts(ctx, cutoff)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
+			return 0, nil
 		}
 		slog.Error("alert history retention prune failed", "error", err, "cutoff", cutoff)
-		return
+		return 0, err
 	}
 	if deleted > 0 {
 		slog.Info("pruned expired alert history", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
 	}
+	return deleted, nil
 }
 
 // pruneAlertWebhooks deletes delivered and failed alert webhook outbox rows
 // from before cutoff.
-func (p *LocationPruner) pruneAlertWebhooks(ctx context.Context, cutoff time.Time) {
+func (p *LocationPruner) pruneAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error) {
 	deleted, err := p.store.PruneDeliveredAlertWebhooks(ctx, cutoff)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
+			return 0, nil
 		}
 		slog.Error("alert webhook outbox retention prune failed", "error", err, "cutoff", cutoff)
-		return
+		return 0, err
 	}
 	if deleted > 0 {
 		slog.Info("pruned expired alert webhook outbox entries", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
 	}
+	return deleted, nil
 }
 
 // pruneServiceDays deletes the Analytics totals of the service days before
 // cutoff's. A day is worked out from its vehicles' reports, so it is kept no
 // longer than they are; a day is one row.
-func (p *LocationPruner) pruneServiceDays(ctx context.Context, cutoff time.Time) {
+func (p *LocationPruner) pruneServiceDays(ctx context.Context, cutoff time.Time) (int64, error) {
 	deleted, err := p.store.PruneServiceDays(ctx, cutoff)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
+			return 0, nil
 		}
 		slog.Error("service day totals retention prune failed", "error", err, "cutoff", cutoff)
-		return
+		return 0, err
 	}
 	if deleted > 0 {
 		slog.Info("pruned expired service day totals", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
 	}
+	return deleted, nil
 }
 
 // pruneHealthHours deletes the Feed health hours that started before cutoff.
 // An hour counts the reports whose points are kept for the retention period,
 // so it is kept no longer than they are; an hour is one row.
-func (p *LocationPruner) pruneHealthHours(ctx context.Context, cutoff time.Time) {
+func (p *LocationPruner) pruneHealthHours(ctx context.Context, cutoff time.Time) (int64, error) {
 	deleted, err := p.store.PruneFeedHealthHours(ctx, cutoff)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
+			return 0, nil
 		}
 		slog.Error("feed health hours retention prune failed", "error", err, "cutoff", cutoff)
-		return
+		return 0, err
 	}
 	if deleted > 0 {
 		slog.Info("pruned expired feed health hours", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
 	}
+	return deleted, nil
 }

@@ -486,11 +486,6 @@ func Main() {
 
 	retentionRegistry := retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner)
 
-	// The alert webhook outbox retention pruner runs independently of location retention.
-	if webhookPruner := retention.StartAlertWebhookRetention(store); webhookPruner != nil {
-		defer webhookPruner.Stop()
-	}
-
 	riderCfg := riderConfigFromEnv()
 	// The driver catalog serves the schedule, and rider mode verifies against
 	// it when enabled. An empty source was already refused above.

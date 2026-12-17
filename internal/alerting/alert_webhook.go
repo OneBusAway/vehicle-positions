@@ -1015,22 +1015,21 @@ type AlertWebhookStats struct {
 func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
 	h.mu.Lock()
 	waiting := len(h.queue)
-	sending := h.sending
 	h.mu.Unlock()
 
+	pending := -1
 	if h.store != nil {
 		countCtx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		if count, err := h.store.CountPendingAlertWebhooks(countCtx); err == nil {
-			waiting = count
-			if sending && waiting > 0 {
-				waiting--
-			}
+			pending = count
 		}
+	} else {
+		pending = waiting
 	}
 
 	return AlertWebhookStats{
-		Pending:   max(waiting, 0),
+		Pending:   pending,
 		Delivered: h.deliveredCount.Load(),
 		Failed:    h.failedCount.Load(),
 		Attempts:  h.attemptCount.Load(),
