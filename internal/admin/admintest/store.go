@@ -398,7 +398,7 @@ func (n *NoopStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
 	return len(n.outbox), nil
 }
 
-func (n *NoopStore) MarkAlertWebhookDelivered(_ context.Context, _ int64, _ time.Time) error {
+func (n *NoopStore) MarkAlertWebhookDelivered(_ context.Context, _ int64, _ time.Time, _ int) error {
 	return nil
 }
 

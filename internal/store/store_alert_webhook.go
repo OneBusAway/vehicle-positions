@@ -105,10 +105,11 @@ func (s *Store) ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, li
 }
 
 // MarkAlertWebhookDelivered records successful delivery.
-func (s *Store) MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time) error {
+func (s *Store) MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time, attempts int) error {
 	err := s.queries.MarkAlertWebhookDelivered(ctx, db.MarkAlertWebhookDeliveredParams{
 		ID:          id,
 		DeliveredAt: pgtype.Timestamptz{Time: at, Valid: true},
+		Attempts:    int32(attempts),
 	})
 	if err != nil {
 		return fmt.Errorf("mark alert webhook delivered: %w", err)

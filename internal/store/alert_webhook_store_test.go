@@ -8,6 +8,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -29,11 +30,12 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 	assert.Equal(t, alerting.AlertQuiet, openAlerts[0].Kind)
 	assert.False(t, openAlerts[0].HasOutbox)
 
+	eventID := uuid.NewString()
 	entry := alerting.WebhookOutboxEntry{
-		EventID:        "evt-001",
+		EventID:        eventID,
 		AlertHistoryID: &alertID,
 		EventType:      "raised",
-		Payload:        []byte(`{"event":"raised","id":"evt-001"}`),
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":%q}`, eventID)),
 		NextAttemptAt:  historyTime,
 		CreatedAt:      historyTime,
 	}
@@ -56,7 +58,7 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 	claimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime.Add(time.Minute), 10)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
-	assert.Equal(t, "evt-001", claimed[0].EventID)
+	assert.Equal(t, eventID, claimed[0].EventID)
 	assert.Equal(t, "pending", claimed[0].Status)
 	assert.Equal(t, 0, claimed[0].Attempts)
 
@@ -79,7 +81,7 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 
 	// Mark delivered
 	deliveredAt := retryAt.Add(time.Second)
-	err = store.MarkAlertWebhookDelivered(ctx, outboxID, deliveredAt)
+	err = store.MarkAlertWebhookDelivered(ctx, outboxID, deliveredAt, 1)
 	require.NoError(t, err)
 
 	// Prune delivered
@@ -171,17 +173,22 @@ func TestStore_AlertWebhookOutbox_ReleaseClaimedOnStopAndNoClearedBeforeRaised(t
 	err = store.ReleaseClaimedAlertWebhooks(ctx, []int64{raisedID}, historyTime)
 	require.NoError(t, err)
 
-	// Now raised is claimable again: both raised and cleared can be claimed in order
+	// Now raised is claimable again: only the oldest pending event (raised) is claimed
 	reclaimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 2)
 	require.NoError(t, err)
-	require.Len(t, reclaimed, 2)
+	require.Len(t, reclaimed, 1)
 	assert.Equal(t, raisedID, reclaimed[0].ID)
-	assert.Equal(t, clearedID, reclaimed[1].ID)
 
-	// Mark both delivered
-	err = store.MarkAlertWebhookDelivered(ctx, raisedID, historyTime)
+	// Once raised is marked delivered, cleared becomes claimable
+	err = store.MarkAlertWebhookDelivered(ctx, raisedID, historyTime, 1)
 	require.NoError(t, err)
-	err = store.MarkAlertWebhookDelivered(ctx, clearedID, historyTime)
+
+	reclaimedCleared, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 2)
+	require.NoError(t, err)
+	require.Len(t, reclaimedCleared, 1)
+	assert.Equal(t, clearedID, reclaimedCleared[0].ID)
+
+	err = store.MarkAlertWebhookDelivered(ctx, clearedID, historyTime, 1)
 	require.NoError(t, err)
 
 	count, err := store.CountPendingAlertWebhooks(ctx)
@@ -278,11 +285,24 @@ func TestStore_AlertWebhookOutbox_RecurringAlertHeldWhileEarlierEventsPending(t 
 	require.NoError(t, err)
 	assert.Empty(t, claimedWhileInFlight, "neither cleared 2 nor raised 3 can be claimed while raised 1 is claimed")
 
-	// 4. Claim runs out on raised 1: all 3 are claimed in strict order: r1, c2, r3
-	reclaimed, err := store.ClaimPendingAlertWebhooks(ctx, historyTime.Add(6*time.Minute), 10)
+	// 4. Claim runs out on raised 1: only the oldest pending event (r1) is claimed
+	reclaimed1, err := store.ClaimPendingAlertWebhooks(ctx, historyTime.Add(6*time.Minute), 10)
 	require.NoError(t, err)
-	require.Len(t, reclaimed, 3)
-	assert.Equal(t, r1ID, reclaimed[0].ID)
-	assert.Equal(t, c2ID, reclaimed[1].ID)
-	assert.Equal(t, r3ID, reclaimed[2].ID)
+	require.Len(t, reclaimed1, 1)
+	assert.Equal(t, r1ID, reclaimed1[0].ID)
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, r1ID, historyTime.Add(6*time.Minute), 1))
+
+	// Once r1 is delivered, cleared 2 is claimed
+	reclaimed2, err := store.ClaimPendingAlertWebhooks(ctx, historyTime.Add(6*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, reclaimed2, 1)
+	assert.Equal(t, c2ID, reclaimed2[0].ID)
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, c2ID, historyTime.Add(6*time.Minute), 1))
+
+	// Once cleared 2 is delivered, raised 3 is claimed
+	reclaimed3, err := store.ClaimPendingAlertWebhooks(ctx, historyTime.Add(6*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, reclaimed3, 1)
+	assert.Equal(t, r3ID, reclaimed3[0].ID)
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, r3ID, historyTime.Add(6*time.Minute), 1))
 }

@@ -850,22 +850,17 @@ func (s *fakeWebhookStore) ClaimPendingAlertWebhooks(_ context.Context, now time
 			continue
 		}
 
-		// Don't claim if an earlier pending row for the same alert is in flight (claimed or next attempt in future),
-		// unless claimed in the same batch ahead of it.
+		// Don't claim if an earlier row for the same alert is still pending.
 		hasPendingEarlier := false
 		for _, r := range s.enqueued {
-			if r.ID < e.ID && !delivered[r.ID] && !failed[r.ID] && !claimedInBatch[r.ID] {
-				rClaimExpiry, rClaimed := s.claims[r.ID]
-				rInFuture := (rClaimed && rClaimExpiry.After(now)) || (!r.NextAttemptAt.IsZero() && r.NextAttemptAt.After(now))
-				if rInFuture {
-					var pR, pC map[string]any
-					if json.Unmarshal(r.Payload, &pR) == nil && json.Unmarshal(e.Payload, &pC) == nil {
-						tripR, _ := pR["trip_id"].(float64)
-						tripC, _ := pC["trip_id"].(float64)
-						if pR["kind"] == pC["kind"] && int64(tripR) == int64(tripC) && pR["gtfs_trip_id"] == pC["gtfs_trip_id"] {
-							hasPendingEarlier = true
-							break
-						}
+			if r.ID < e.ID && !delivered[r.ID] && !failed[r.ID] {
+				var pR, pC map[string]any
+				if json.Unmarshal(r.Payload, &pR) == nil && json.Unmarshal(e.Payload, &pC) == nil {
+					tripR, _ := pR["trip_id"].(float64)
+					tripC, _ := pC["trip_id"].(float64)
+					if pR["kind"] == pC["kind"] && int64(tripR) == int64(tripC) && pR["gtfs_trip_id"] == pC["gtfs_trip_id"] {
+						hasPendingEarlier = true
+						break
 					}
 				}
 			}
@@ -884,7 +879,7 @@ func (s *fakeWebhookStore) ClaimPendingAlertWebhooks(_ context.Context, now time
 	return res, nil
 }
 
-func (s *fakeWebhookStore) MarkAlertWebhookDelivered(_ context.Context, id int64, _ time.Time) error {
+func (s *fakeWebhookStore) MarkAlertWebhookDelivered(_ context.Context, id int64, _ time.Time, _ int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failDeliver {
@@ -999,6 +994,10 @@ func TestAlertWebhook_StartupReconciliation_PreventsDuplicateRaised(t *testing.T
 	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
 	h.Check(alertingtest.AlertT0.Add(5 * time.Minute))
 
+	store.mu.Lock()
+	enqueuedCount := len(store.enqueued)
+	store.mu.Unlock()
+	assert.Zero(t, enqueuedCount, "active alert from store with outbox record should not be enqueued on startup")
 	assert.Zero(t, receiver.Count(), "active alert from store with outbox record should not be re-emitted as raised on startup")
 }
 

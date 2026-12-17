@@ -181,7 +181,6 @@ WHERE id IN (
             AND r.payload->>'kind' = pending.payload->>'kind'
             AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
             AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
-            AND r.next_attempt_at > $2
       )
     ORDER BY pending.id
     LIMIT $3
@@ -3365,17 +3364,18 @@ const markAlertWebhookDelivered = `-- name: MarkAlertWebhookDelivered :exec
 UPDATE alert_webhook_outbox
 SET status = 'delivered',
     delivered_at = $1,
-    attempts = attempts + 1
-WHERE id = $2
+    attempts = $2
+WHERE id = $3
 `
 
 type MarkAlertWebhookDeliveredParams struct {
 	DeliveredAt pgtype.Timestamptz
+	Attempts    int32
 	ID          int64
 }
 
 func (q *Queries) MarkAlertWebhookDelivered(ctx context.Context, arg MarkAlertWebhookDeliveredParams) error {
-	_, err := q.db.Exec(ctx, markAlertWebhookDelivered, arg.DeliveredAt, arg.ID)
+	_, err := q.db.Exec(ctx, markAlertWebhookDelivered, arg.DeliveredAt, arg.Attempts, arg.ID)
 	return err
 }
 
