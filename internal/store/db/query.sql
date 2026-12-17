@@ -1013,3 +1013,94 @@ DELETE FROM pending_position_batches WHERE ride_id = $1;
 SELECT ride_id, rider_id, records, progress, retained_at
 FROM pending_position_batches
 ORDER BY retained_at, ride_id;
+
+-- name: ListOpenAlertHistory :many
+SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, ah.raised_at,
+       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label,
+       (awo.id IS NOT NULL)::boolean AS has_outbox
+FROM alert_history ah
+LEFT JOIN vehicles v ON v.id = ah.vehicle_id
+LEFT JOIN LATERAL (
+    SELECT id, payload
+    FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND status != 'failed'
+      AND (alert_history_id = ah.id
+           OR (payload->>'kind' = ah.kind
+               AND (payload->>'trip_id')::bigint = ah.trip_id
+               AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)))
+    ORDER BY id DESC
+    LIMIT 1
+) awo ON true
+WHERE ah.cleared_at IS NULL
+ORDER BY ah.id;
+
+-- name: EnqueueAlertWebhook :one
+INSERT INTO alert_webhook_outbox (
+    event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, created_at
+) VALUES (
+    sqlc.arg(event_id),
+    sqlc.narg(alert_history_id),
+    sqlc.arg(event_type),
+    sqlc.arg(payload),
+    'pending',
+    0,
+    sqlc.arg(next_attempt_at),
+    sqlc.arg(created_at)
+)
+ON CONFLICT (event_id) DO NOTHING
+RETURNING id;
+
+-- name: ClaimPendingAlertWebhooks :many
+UPDATE alert_webhook_outbox
+SET next_attempt_at = sqlc.arg(claimed_until)
+WHERE id IN (
+    SELECT pending.id
+    FROM alert_webhook_outbox pending
+    WHERE pending.status = 'pending'
+      AND pending.next_attempt_at <= sqlc.arg(now)
+      AND NOT EXISTS (
+          SELECT 1
+          FROM alert_webhook_outbox r
+          WHERE r.status = 'pending'
+            AND r.id < pending.id
+            AND r.payload->>'kind' = pending.payload->>'kind'
+            AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
+            AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
+            AND r.next_attempt_at > sqlc.arg(now)
+      )
+    ORDER BY pending.id
+    LIMIT sqlc.arg(limit_count)
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING id, event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, last_error, created_at, delivered_at;
+
+-- name: MarkAlertWebhookDelivered :exec
+UPDATE alert_webhook_outbox
+SET status = 'delivered',
+    delivered_at = sqlc.arg(delivered_at),
+    attempts = attempts + 1
+WHERE id = sqlc.arg(id);
+
+-- name: FailAlertWebhookAttempt :exec
+UPDATE alert_webhook_outbox
+SET attempts = sqlc.arg(attempts),
+    next_attempt_at = sqlc.arg(next_attempt_at),
+    status = CASE WHEN sqlc.arg(attempts)::int >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
+    last_error = sqlc.arg(last_error)
+WHERE id = sqlc.arg(id);
+
+-- name: PruneDeliveredAlertWebhooks :execrows
+DELETE FROM alert_webhook_outbox
+WHERE status IN ('delivered', 'failed') AND created_at < sqlc.arg(cutoff);
+
+-- name: ReleaseClaimedAlertWebhooks :exec
+UPDATE alert_webhook_outbox
+SET next_attempt_at = sqlc.arg(now)
+WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
+
+-- name: CountPendingAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE status = 'pending';

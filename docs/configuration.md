@@ -175,10 +175,10 @@ comes and goes between two checks is not posted at all. Each body is the one
 alert:
 
 ```json
-{"event":"raised","kind":"quiet","vehicle_id":"bus-7","vehicle_label":"Bus 7","route_id":"R1","route_short_name":"1","gtfs_trip_id":"T1","trip_id":42,"since":"2026-11-14T09:02:00Z","link":"https://tracker.example.org/admin/trips/42","text":"Bus 7 on route 1 has gone quiet: no report since 09:02. https://tracker.example.org/admin/trips/42"}
+{"id":"2fa85f64-5717-4562-b3fc-2c963f66afa6","event":"raised","kind":"quiet","vehicle_id":"bus-7","vehicle_label":"Bus 7","route_id":"R1","route_short_name":"1","gtfs_trip_id":"T1","trip_id":42,"since":"2026-11-14T09:02:00Z","link":"https://tracker.example.org/admin/trips/42","text":"Bus 7 on route 1 has gone quiet: no report since 09:02. https://tracker.example.org/admin/trips/42"}
 ```
 
-`event` is `raised` or `cleared`, and `kind` is one of the alert kinds of
+`id` is a unique, persistent UUID for the event that stays identical across delivery retries, allowing receiving systems to deduplicate repeated posts. `event` is `raised` or `cleared`, and `kind` is one of the alert kinds of
 `GET /api/v1/admin/alerts`. For a `not_started` alert, the route and GTFS trip
 are the trip not started, and `trip_id` and `link` are the vehicle's last trip.
 For a `bunched` alert, `text` names the vehicle ahead and how far behind it the
@@ -200,13 +200,19 @@ few minutes old so a captured post cannot be replayed.
 Each attempt times out after 5 seconds. One that cannot connect, times out, or
 is answered `5xx` or `429` is tried again after 1, 2 and 4 seconds; any other
 answer is final, and a redirect is not followed. Posts go out one at a time, in
-order, without holding up the alerts or any request: up to 100 wait in a queue,
-and when it is full the oldest is dropped with a `WARN`. A post that still fails
+order, without holding up the alerts or any request. Deliveries are
+persisted in the PostgreSQL `alert_webhook_outbox` table and claimed by the
+sender. A post that still fails after all retries is marked `failed` and
 logs one `ERROR` per alert, naming the alert, the host and the status code or
 why there was no answer; never the rest of the URL or what the receiver sent
-back. A bad setting is refused by name, without its value. Posts still queued
-when the server stops are lost, and after a restart every alert still on is
-posted again as `raised`.
+back. A bad setting is refused by name, without its value. When the server
+shuts down, queued posts are drained gracefully before the database pool closes.
+On restart, active alerts are reconciled against open rows in `alert_history`
+over the settle window so the server does not storm receivers by re-posting
+already-active alerts as `raised`, while alerts that cleared during downtime
+emit a single `cleared` event once the settle window ends. Delivered and failed
+outbox records are retained for auditing and automatically pruned alongside
+regular retention sweeps when `LOCATION_RETENTION_PERIOD` is set (pruning is off by default when `0`).
 
 ## Service reports
 

@@ -96,6 +96,7 @@ func (p *LocationPruner) pruneAll(ctx context.Context) {
 	start := time.Now()
 	cutoff := start.Add(-p.retention)
 	p.pruneAlerts(ctx, cutoff)
+	p.pruneAlertWebhooks(ctx, cutoff)
 	p.pruneServiceDays(ctx, cutoff)
 	p.pruneHealthHours(ctx, cutoff)
 
@@ -147,6 +148,22 @@ func (p *LocationPruner) pruneAlerts(ctx context.Context, cutoff time.Time) {
 	}
 	if deleted > 0 {
 		slog.Info("pruned expired alert history", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
+	}
+}
+
+// pruneAlertWebhooks deletes delivered and failed alert webhook outbox rows
+// from before cutoff.
+func (p *LocationPruner) pruneAlertWebhooks(ctx context.Context, cutoff time.Time) {
+	deleted, err := p.store.PruneDeliveredAlertWebhooks(ctx, cutoff)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return
+		}
+		slog.Error("alert webhook outbox retention prune failed", "error", err, "cutoff", cutoff)
+		return
+	}
+	if deleted > 0 {
+		slog.Info("pruned expired alert webhook outbox entries", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
 	}
 }
 
