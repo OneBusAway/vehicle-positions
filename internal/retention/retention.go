@@ -96,7 +96,6 @@ func (p *LocationPruner) pruneAll(ctx context.Context) {
 	start := time.Now()
 	cutoff := start.Add(-p.retention)
 	p.pruneAlerts(ctx, cutoff)
-	p.pruneAlertWebhooks(ctx, cutoff)
 	p.pruneServiceDays(ctx, cutoff)
 	p.pruneHealthHours(ctx, cutoff)
 
