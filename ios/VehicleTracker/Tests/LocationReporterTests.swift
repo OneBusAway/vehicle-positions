@@ -511,7 +511,10 @@ import VehiclePositionsKit
     @Test func lateRejectionDoesNotExpireANewSignIn() async {
         let r = reporter()
         r.markAuthExpired()
-        await finishLate(r, with: .status(401, message: "expired")) { r.clearAuthProblem() }
+        await finishLate(r, with: .status(401, message: "expired")) {
+            r.credentialsChanged()
+            r.clearAuthProblem()
+        }
         #expect(r.problem == .none)
     }
 
@@ -529,7 +532,10 @@ import VehiclePositionsKit
     @Test func lateFailureDoesNotChangeANewSessionsStatus() async {
         let r = reporter()
         r.markAuthExpired()
-        await finishLate(r, with: .transport("offline")) { r.clearAuthProblem() }
+        await finishLate(r, with: .transport("offline")) {
+            r.credentialsChanged()
+            r.clearAuthProblem()
+        }
         #expect(r.problem == .none)
     }
 
@@ -546,6 +552,40 @@ import VehiclePositionsKit
         }
         await finishLate(r, with: rejection) { r.markAuthExpired() }
         #expect(r.problem == .authExpired)
+    }
+
+    /// Signing in saves the token, then waits on the history calls before the
+    /// problem is cleared. A report started in that wait uses the new token,
+    /// so its refusal is about the new session and must show.
+    @Test func aReportStartedBetweenTheTokenAndTheClearKeepsItsOutcome() async {
+        let r = reporter()
+        r.markAuthExpired()
+        r.credentialsChanged()
+        await finishLate(r, with: .status(403, message: "vehicle is inactive")) { r.clearAuthProblem() }
+        #expect(r.problem == .refused)
+    }
+
+    /// Two rejections before a sign-in and one after are not a run of three.
+    @Test func timestampRejectionsDoNotCarryOverASignIn() async {
+        let rejection = APIError.status(400, message: "timestamp must be within 5 minutes of server time")
+        let changes: [(String, (LocationReporter) -> Void)] = [
+            ("a new token", { $0.credentialsChanged() }),
+            ("an expired sign-in", { $0.markAuthExpired() }),
+        ]
+        for (name, change) in changes {
+            let r = reporter()
+            api.postError = rejection
+            for _ in 0..<2 {
+                r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+                await r.waitForInFlightSend()
+                clock.advance(5)
+            }
+            change(r)
+            r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1")
+            await r.waitForInFlightSend()
+            #expect(r.problem != .clockSkew, "the run restarts after \(name)")
+            clock.advance(5)
+        }
     }
 
     @Test func markAuthExpiredSetsProblemAndNotifiesUnlessStopped() {
