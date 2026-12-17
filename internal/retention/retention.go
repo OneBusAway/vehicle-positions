@@ -1,6 +1,7 @@
 // Package retention has the background jobs that delete old data: location
 // points with the cleared alerts, service days and feed health hours kept
-// beside them, the audit log, and expired refresh tokens and revocations.
+// beside them, the audit log, expired refresh tokens and revocations, and
+// delivered and failed alert webhook outbox rows.
 // Each is off or on by its own setting, and each stops with Stop.
 package retention
 
@@ -147,22 +148,6 @@ func (p *LocationPruner) pruneAlerts(ctx context.Context, cutoff time.Time) {
 	}
 	if deleted > 0 {
 		slog.Info("pruned expired alert history", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
-	}
-}
-
-// pruneAlertWebhooks deletes delivered and failed alert webhook outbox rows
-// from before cutoff.
-func (p *LocationPruner) pruneAlertWebhooks(ctx context.Context, cutoff time.Time) {
-	deleted, err := p.store.PruneDeliveredAlertWebhooks(ctx, cutoff)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
-		}
-		slog.Error("alert webhook outbox retention prune failed", "error", err, "cutoff", cutoff)
-		return
-	}
-	if deleted > 0 {
-		slog.Info("pruned expired alert webhook outbox entries", "deleted", deleted, "cutoff", cutoff, "retention", p.retention.String())
 	}
 }
 
