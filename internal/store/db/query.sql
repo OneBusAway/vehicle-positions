@@ -1068,7 +1068,6 @@ WHERE id IN (
             AND r.payload->>'kind' = pending.payload->>'kind'
             AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
             AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
-            AND r.next_attempt_at > sqlc.arg(now)
       )
     ORDER BY pending.id
     LIMIT sqlc.arg(limit_count)
@@ -1080,7 +1079,7 @@ RETURNING id, event_id, alert_history_id, event_type, payload, status, attempts,
 UPDATE alert_webhook_outbox
 SET status = 'delivered',
     delivered_at = sqlc.arg(delivered_at),
-    attempts = attempts + 1
+    attempts = sqlc.arg(attempts)
 WHERE id = sqlc.arg(id);
 
 -- name: FailAlertWebhookAttempt :exec

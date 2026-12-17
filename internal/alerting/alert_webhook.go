@@ -213,7 +213,7 @@ type AlertWebhookStore interface {
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
 	ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error
 	CountPendingAlertWebhooks(ctx context.Context) (int, error)
-	MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time) error
+	MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time, attempts int) error
 	FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, attempts int, maxAttempts int, lastErr string) error
 	PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error)
 }
@@ -725,12 +725,12 @@ func (h *alertWebhook) sendQueued() {
 				return
 			}
 		}
-		err := h.deliver(ev.payload)
+		attempts, err := h.deliver(ev.payload)
 		// A post cut short by Stop did not fail.
 		if h.ctx.Err() != nil {
 			return
 		}
-		h.settle(ev, err)
+		h.settle(ev, attempts, err)
 	}
 }
 
@@ -782,7 +782,7 @@ func (h *alertWebhook) next() (alertWebhookEvent, bool) {
 
 // settle logs a failed post, once per alert, and forgets the alert once its
 // clear has been tried.
-func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
+func (h *alertWebhook) settle(ev alertWebhookEvent, attempts int, err error) {
 	h.mu.Lock()
 	h.sending = false
 	h.last = newAlertWebhookDelivery(ev, err, time.Now())
@@ -808,11 +808,10 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
 		storeCtx, storeCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer storeCancel()
 		if err == nil {
-			if storeErr := h.store.MarkAlertWebhookDelivered(storeCtx, ev.outboxID, time.Now()); storeErr != nil {
+			if storeErr := h.store.MarkAlertWebhookDelivered(storeCtx, ev.outboxID, time.Now(), attempts); storeErr != nil {
 				slog.Error("alert webhook: mark delivered", "id", ev.outboxID, "error", storeErr)
 			}
 		} else {
-			attempts := len(h.timing.Backoff) + 1
 			if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), attempts, attempts, err.Error()); storeErr != nil {
 				slog.Error("alert webhook: mark failed attempt", "id", ev.outboxID, "error", storeErr)
 			}
@@ -824,7 +823,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, err error) {
 // receiver could not be reached or timed out, or answered 5xx or 429 Too Many
 // Requests. Any other answer is final: a 4xx says the post itself is wrong, and
 // sending it again gets the same answer.
-func (h *alertWebhook) deliver(p alertWebhookPayload) error {
+func (h *alertWebhook) deliver(p alertWebhookPayload) (int, error) {
 	var body []byte
 	var err error
 	if h.cfg.TextOnly {
@@ -835,18 +834,18 @@ func (h *alertWebhook) deliver(p alertWebhookPayload) error {
 		body, err = json.Marshal(p)
 	}
 	if err != nil {
-		return &webhookFailure{plain: "The post could not be encoded", err: fmt.Errorf("encode the post: %w", err)}
+		return 0, &webhookFailure{plain: "The post could not be encoded", err: fmt.Errorf("encode the post: %w", err)}
 	}
 
 	for attempt := 0; ; attempt++ {
 		retry, err := h.post(body)
 		if err == nil || !retry || attempt == len(h.timing.Backoff) {
-			return err
+			return attempt + 1, err
 		}
 		select {
 		case <-time.After(h.timing.Backoff[attempt]):
 		case <-h.ctx.Done():
-			return h.ctx.Err()
+			return attempt + 1, h.ctx.Err()
 		}
 	}
 }
