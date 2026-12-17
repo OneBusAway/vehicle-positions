@@ -320,6 +320,7 @@ final class TripSession {
         try dropTripFromAnotherServer(than: serverURL)
         try tokens.save(issued)
         sessionGeneration += 1
+        reporter?.credentialsChanged()
         settings.serverURLString = serverURL.absoluteString
         settings.email = email
         self.api = api

@@ -773,6 +773,28 @@ import VehiclePositionsKit
         #expect(apiA.historyUploads.isEmpty)
     }
 
+    /// A report that was already out when the new token was saved belongs to
+    /// the old one, so its 401 does not expire the new sign-in.
+    @Test func aLate401FromBeforeASignInDoesNotExpireTheNewToken() async throws {
+        let s = session()
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        try await s.start(vehicle: bus, tripID: "T1")
+
+        var continuation: CheckedContinuation<Void, Never>?
+        api.whilePosting = { await withCheckedContinuation { continuation = $0 } }
+        api.postError = APIError.status(401, message: "expired")
+        locations.emitFix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, 5))
+        #expect(await eventually { continuation != nil })
+
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+        api.whilePosting = nil
+        continuation?.resume()
+        #expect(await eventually { api.posted.count == 1 })
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(s.reporting != .authExpired)
+    }
+
     /// The server still has the trip open and would refuse the start with
     /// 409, so its end goes first.
     @Test func theNextStartSendsTheRememberedEndFirst() async throws {

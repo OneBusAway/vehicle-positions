@@ -50,8 +50,8 @@ final class LocationReporter {
     private let history: HistoryUploader?
     private var lastSentAt: Date?
     private var consecutiveTimestampRejects = 0
-    /// Incremented whenever reporting enters `.authExpired` and whenever the
-    /// driver signs in again. A report started under an earlier value says
+    /// Incremented whenever reporting enters `.authExpired` and whenever a new
+    /// token is saved. A report started under an earlier value says
     /// nothing about the session as it is now, so it leaves `problem` and the
     /// timestamp run alone when it finishes late.
     private var authGeneration = 0
@@ -240,11 +240,19 @@ final class LocationReporter {
         }
     }
 
-    /// Clears an auth problem the instant the driver signs in again, rather
-    /// than waiting for the next accepted report to notice. Reports still in
-    /// flight from before this no longer change the status.
-    func clearAuthProblem() {
+    /// The new token is saved: from here on, a report that was already out
+    /// says nothing about this sign-in, so it no longer changes the status,
+    /// and the run of timestamp rejections it belonged to starts over. Called
+    /// when the token is saved rather than when the problem is cleared, as a
+    /// report started in between uses the new token.
+    func credentialsChanged() {
         authGeneration &+= 1
+        consecutiveTimestampRejects = 0
+    }
+
+    /// Clears an auth problem the instant the driver signs in again, rather
+    /// than waiting for the next accepted report to notice.
+    func clearAuthProblem() {
         if problem == .authExpired {
             problem = .none
         }
@@ -255,6 +263,7 @@ final class LocationReporter {
     func markAuthExpired() {
         guard !isStopped else { return }
         authGeneration &+= 1
+        consecutiveTimestampRejects = 0
         guard problem != .authExpired else { return }
         problem = .authExpired
         onChange()
