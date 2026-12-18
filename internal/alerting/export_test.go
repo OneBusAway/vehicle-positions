@@ -1,6 +1,7 @@
 package alerting
 
 import (
+	"context"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -97,6 +98,9 @@ func (h *alertWebhook) Enqueue(ev alertWebhookEvent) { h.enqueue(ev) }
 
 // Status is status.
 func (h *alertWebhook) Status() AlertWebhookStatus { return h.status() }
+
+// Stats is stats.
+func (h *alertWebhook) Stats(ctx context.Context) AlertWebhookStats { return h.stats(ctx) }
 
 // Payload is what the event posts.
 func (ev alertWebhookEvent) Payload() alertWebhookPayload { return ev.payload }

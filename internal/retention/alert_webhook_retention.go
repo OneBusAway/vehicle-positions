@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/config"
@@ -58,6 +59,10 @@ type AlertWebhookPruner struct {
 	retention time.Duration
 	interval  time.Duration
 
+	runsSuccess atomic.Uint64
+	runsError   atomic.Uint64
+	prunedRows  atomic.Uint64
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -93,6 +98,18 @@ func (p *AlertWebhookPruner) Stop() {
 	<-p.done
 }
 
+// Stats returns execution runs and deleted row counts for Prometheus metrics.
+func (p *AlertWebhookPruner) Stats() PrunerStats {
+	if p == nil {
+		return PrunerStats{}
+	}
+	return PrunerStats{
+		RunsSuccess: p.runsSuccess.Load(),
+		RunsError:   p.runsError.Load(),
+		PrunedRows:  p.prunedRows.Load(),
+	}
+}
+
 func (p *AlertWebhookPruner) run() {
 	defer close(p.done)
 
@@ -118,9 +135,13 @@ func (p *AlertWebhookPruner) prune(ctx context.Context) {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return
 		}
+		p.runsError.Add(1)
 		slog.Error("alert webhook outbox retention prune failed", "error", err, "cutoff", cutoff)
 		return
 	}
+
+	p.runsSuccess.Add(1)
+	p.prunedRows.Add(uint64(deleted))
 
 	if deleted > 0 {
 		slog.Info("pruned expired alert webhook outbox rows",

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -32,6 +33,10 @@ type TokenPruneStore interface {
 type TokenPruner struct {
 	store    TokenPruneStore
 	interval time.Duration
+
+	runsSuccess atomic.Uint64
+	runsError   atomic.Uint64
+	prunedRows  atomic.Uint64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -71,6 +76,18 @@ func (p *TokenPruner) Stop() {
 	<-p.done
 }
 
+// Stats returns execution runs and deleted row counts for Prometheus metrics.
+func (p *TokenPruner) Stats() PrunerStats {
+	if p == nil {
+		return PrunerStats{}
+	}
+	return PrunerStats{
+		RunsSuccess: p.runsSuccess.Load(),
+		RunsError:   p.runsError.Load(),
+		PrunedRows:  p.prunedRows.Load(),
+	}
+}
+
 func (p *TokenPruner) run() {
 	defer close(p.done)
 
@@ -91,15 +108,25 @@ func (p *TokenPruner) run() {
 // deletes fail.
 func (p *TokenPruner) prune(ctx context.Context) {
 	now := time.Now()
-	pruneExpired(ctx, "refresh token", now, p.store.PruneExpiredRefreshTokens)
-	pruneExpired(ctx, "revocation", now.Add(-revocationGrace), p.store.PruneExpiredRevocations)
+	tokens, errTokens := pruneExpired(ctx, "refresh token", now, p.store.PruneExpiredRefreshTokens)
+	revocations, errRevocations := pruneExpired(ctx, "revocation", now.Add(-revocationGrace), p.store.PruneExpiredRevocations)
+
+	if errTokens != nil || errRevocations != nil {
+		if errors.Is(errTokens, context.Canceled) || errors.Is(errRevocations, context.Canceled) || ctx.Err() != nil {
+			return
+		}
+		p.runsError.Add(1)
+	} else {
+		p.runsSuccess.Add(1)
+	}
+	p.prunedRows.Add(uint64(tokens + revocations))
 }
 
 // pruneExpired deletes every row that expired before cutoff in one statement.
 // Unlike LocationPruner it does not batch: a pass removes only the rows that
 // expired since the last one, about one interval's worth of logins, refreshes
 // and logouts, so the statement stays short without it.
-func pruneExpired(ctx context.Context, what string, cutoff time.Time, prune func(context.Context, time.Time) (int64, error)) {
+func pruneExpired(ctx context.Context, what string, cutoff time.Time, prune func(context.Context, time.Time) (int64, error)) (int64, error) {
 	start := time.Now()
 
 	deleted, err := prune(ctx, cutoff)
@@ -107,10 +134,10 @@ func pruneExpired(ctx context.Context, what string, cutoff time.Time, prune func
 		// A delete aborted by shutdown is expected, not a failure worth
 		// alarming on.
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
+			return 0, err
 		}
 		slog.Error(what+" prune failed", "error", err, "cutoff", cutoff)
-		return
+		return 0, err
 	}
 
 	if deleted > 0 {
@@ -120,4 +147,5 @@ func pruneExpired(ctx context.Context, what string, cutoff time.Time, prune func
 			"duration_ms", float64(time.Since(start).Microseconds())/1000.0,
 		)
 	}
+	return deleted, nil
 }

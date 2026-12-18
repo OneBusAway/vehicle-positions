@@ -268,11 +268,21 @@ func (w *AlertWatcher) Settings() AlertSettings { return w.settings }
 // shows a post half way through being settled. It is nil when the setting is
 // unset.
 func (w *AlertWatcher) WebhookStatus() *AlertWebhookStatus {
-	if w.webhook == nil {
+	if w == nil || w.webhook == nil {
 		return nil
 	}
 	status := w.webhook.status()
 	return &status
+}
+
+// WebhookStats returns a snapshot of alert webhook delivery counters and
+// pending outbox rows for Prometheus metrics. It is nil when the webhook is unset.
+func (w *AlertWatcher) WebhookStats(ctx context.Context) *AlertWebhookStats {
+	if w == nil || w.webhook == nil {
+		return nil
+	}
+	stats := w.webhook.stats(ctx)
+	return &stats
 }
 
 // WatchRoutes makes the watcher judge each report against its trip's shape in

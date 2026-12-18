@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -28,6 +29,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth/feedhealthtest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/retention"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
@@ -61,6 +63,19 @@ func (*metricsTestStore) PoolStats() store.PoolStats {
 		MaxLifetimeDestroyCount: 7,
 		MaxIdleDestroyCount:     8,
 	}
+}
+
+func (*metricsTestStore) RetentionStats() retention.RetentionStats {
+	return retention.RetentionStats{
+		Location:     retention.PrunerStats{RunsSuccess: 5, RunsError: 1, PrunedRows: 120},
+		AuditLog:     retention.PrunerStats{RunsSuccess: 12, RunsError: 0, PrunedRows: 40},
+		RefreshToken: retention.PrunerStats{RunsSuccess: 24, RunsError: 2, PrunedRows: 15},
+		AlertWebhook: retention.PrunerStats{RunsSuccess: 24, RunsError: 0, PrunedRows: 8},
+	}
+}
+
+func (*metricsTestStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	return 3, nil
 }
 
 // quietAlerts is an alert watcher with no trips, for tests that only need
@@ -311,37 +326,57 @@ func TestMetrics_Output(t *testing.T) {
 	catalog, ix := fixtureCatalog(t, "../rider/testdata/fixture.zip", loadedAt)
 
 	now := time.Now()
-	trips := &apitest.FakeTripLister{}
+	trips := &alertingtest.TripLister{}
+	quiet, quiet2, still := alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-quiet-2", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-still", now.Add(-time.Hour))
+	quiet2.ID, still.ID = 8, 9
+	trips.Trips = []model.TripSummary{quiet, quiet2, still}
+
 	alerts := alerting.NewAlertWatcher(trips, alertingtest.Settings)
 	alerts.SetWatchingSince(now.Add(-time.Hour))
 	alertingtest.ReportAt(alerts, "bus-quiet", alertingtest.AlertStop, now.Add(-5*time.Minute))
 	alertingtest.ReportAt(alerts, "bus-quiet-2", alertingtest.AlertStop, now.Add(-6*time.Minute))
 	alertingtest.ReportEvery(alerts, "bus-still", alertingtest.AlertStop, now.Add(-12*time.Minute), now, 5*time.Second)
-	quiet, quiet2, still := alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-quiet-2", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-still", now.Add(-time.Hour))
-	quiet2.ID, still.ID = 8, 9
-	trips.Trips = []model.TripSummary{quiet, quiet2, still}
+
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK, http.StatusInternalServerError, http.StatusOK)
+	cfg := alertingtest.ConfigFor(t, receiver)
+	timing := alertingtest.WebhookTiming()
+	timing.Backoff = nil
+	stop := alerting.StartAlertJobs(&metricsTestStore{}, alerts, func() *rider.Index { return ix }, &cfg, timing)
+	t.Cleanup(stop)
+
+	receiver.WaitFor(t, 3)
+	require.Eventually(t, func() bool {
+		s := alerts.WebhookStats(context.Background())
+		return s != nil && s.Delivered == 2 && s.Failed == 1 && s.Attempts == 3
+	}, 2*time.Second, 10*time.Millisecond)
 
 	m := scrape(t, metricsMux(t, health, catalog, alerts))
 
 	wantTypes := map[string]string{
-		"vehicle_positions_reports_total":                       "counter",
-		"vehicle_positions_reports_last_hour":                   "gauge",
-		"vehicle_positions_feed_fetches_total":                  "counter",
-		"vehicle_positions_feed_fetches_last_hour":              "gauge",
-		"vehicle_positions_vehicles_reporting":                  "gauge",
-		"vehicle_positions_db_pool_connections":                 "gauge",
-		"vehicle_positions_db_pool_max_connections":             "gauge",
-		"vehicle_positions_db_pool_acquires_total":              "counter",
-		"vehicle_positions_db_pool_canceled_acquires_total":     "counter",
-		"vehicle_positions_db_pool_empty_acquires_total":        "counter",
-		"vehicle_positions_db_pool_connections_created_total":   "counter",
-		"vehicle_positions_db_pool_connections_destroyed_total": "counter",
-		"vehicle_positions_gtfs_loaded_timestamp_seconds":       "gauge",
-		"vehicle_positions_gtfs_routes":                         "gauge",
-		"vehicle_positions_gtfs_trips":                          "gauge",
-		"vehicle_positions_alerts":                              "gauge",
-		"vehicle_positions_alerts_listed":                       "gauge",
-		"vehicle_positions_build_info":                          "gauge",
+		"vehicle_positions_reports_total":                         "counter",
+		"vehicle_positions_reports_last_hour":                     "gauge",
+		"vehicle_positions_feed_fetches_total":                    "counter",
+		"vehicle_positions_feed_fetches_last_hour":                "gauge",
+		"vehicle_positions_vehicles_reporting":                    "gauge",
+		"vehicle_positions_db_pool_connections":                   "gauge",
+		"vehicle_positions_db_pool_max_connections":               "gauge",
+		"vehicle_positions_db_pool_acquires_total":                "counter",
+		"vehicle_positions_db_pool_canceled_acquires_total":       "counter",
+		"vehicle_positions_db_pool_empty_acquires_total":          "counter",
+		"vehicle_positions_db_pool_connections_created_total":     "counter",
+		"vehicle_positions_db_pool_connections_destroyed_total":   "counter",
+		"vehicle_positions_gtfs_loaded_timestamp_seconds":         "gauge",
+		"vehicle_positions_gtfs_routes":                           "gauge",
+		"vehicle_positions_gtfs_trips":                            "gauge",
+		"vehicle_positions_alerts":                                "gauge",
+		"vehicle_positions_alerts_listed":                         "gauge",
+		"vehicle_positions_build_info":                            "gauge",
+		"vehicle_positions_retention_prune_runs_total":            "counter",
+		"vehicle_positions_retention_pruned_rows_total":           "counter",
+		"vehicle_positions_alert_webhook_outbox_pending":          "gauge",
+		"vehicle_positions_alert_webhook_deliveries_total":        "counter",
+		"vehicle_positions_alert_webhook_delivery_attempts_total": "counter",
 	}
 	assert.Equal(t, wantTypes, m.types)
 
@@ -367,27 +402,43 @@ func TestMetrics_Output(t *testing.T) {
 		`vehicle_positions_feed_fetches_last_hour{outcome="invalid"}`:      "0",
 		`vehicle_positions_feed_fetches_last_hour{outcome="server_error"}`: "0",
 		// The last full minute, as the Health page's tile counts it: bus-3.
-		`vehicle_positions_vehicles_reporting`:                                         "1",
-		`vehicle_positions_db_pool_connections{state="acquired"}`:                      "2",
-		`vehicle_positions_db_pool_connections{state="idle"}`:                          "1",
-		`vehicle_positions_db_pool_connections{state="total"}`:                         "3",
-		`vehicle_positions_db_pool_connections{state="constructing"}`:                  "0",
-		`vehicle_positions_db_pool_max_connections`:                                    "4",
-		`vehicle_positions_db_pool_acquires_total`:                                     "10",
-		`vehicle_positions_db_pool_canceled_acquires_total`:                            "2",
-		`vehicle_positions_db_pool_empty_acquires_total`:                               "3",
-		`vehicle_positions_db_pool_connections_created_total`:                          "6",
-		`vehicle_positions_db_pool_connections_destroyed_total{reason="max_lifetime"}`: "7",
-		`vehicle_positions_db_pool_connections_destroyed_total{reason="idle"}`:         "8",
-		`vehicle_positions_gtfs_loaded_timestamp_seconds`:                              strconv.FormatInt(loadedAt.Unix(), 10),
-		`vehicle_positions_gtfs_routes`:                                                strconv.Itoa(ix.Stats().Routes),
-		`vehicle_positions_gtfs_trips`:                                                 strconv.Itoa(ix.Stats().Trips),
-		`vehicle_positions_alerts{kind="bunched"}`:                                     "0",
-		`vehicle_positions_alerts{kind="not_moving"}`:                                  "1",
-		`vehicle_positions_alerts{kind="not_started"}`:                                 "0",
-		`vehicle_positions_alerts{kind="off_route"}`:                                   "0",
-		`vehicle_positions_alerts{kind="quiet"}`:                                       "2",
-		`vehicle_positions_alerts_listed`:                                              "1",
+		`vehicle_positions_vehicles_reporting`:                                             "1",
+		`vehicle_positions_db_pool_connections{state="acquired"}`:                          "2",
+		`vehicle_positions_db_pool_connections{state="idle"}`:                              "1",
+		`vehicle_positions_db_pool_connections{state="total"}`:                             "3",
+		`vehicle_positions_db_pool_connections{state="constructing"}`:                      "0",
+		`vehicle_positions_db_pool_max_connections`:                                        "4",
+		`vehicle_positions_db_pool_acquires_total`:                                         "10",
+		`vehicle_positions_db_pool_canceled_acquires_total`:                                "2",
+		`vehicle_positions_db_pool_empty_acquires_total`:                                   "3",
+		`vehicle_positions_db_pool_connections_created_total`:                              "6",
+		`vehicle_positions_db_pool_connections_destroyed_total{reason="max_lifetime"}`:     "7",
+		`vehicle_positions_db_pool_connections_destroyed_total{reason="idle"}`:             "8",
+		`vehicle_positions_gtfs_loaded_timestamp_seconds`:                                  strconv.FormatInt(loadedAt.Unix(), 10),
+		`vehicle_positions_gtfs_routes`:                                                    strconv.Itoa(ix.Stats().Routes),
+		`vehicle_positions_gtfs_trips`:                                                     strconv.Itoa(ix.Stats().Trips),
+		`vehicle_positions_alerts{kind="bunched"}`:                                         "0",
+		`vehicle_positions_alerts{kind="not_moving"}`:                                      "1",
+		`vehicle_positions_alerts{kind="not_started"}`:                                     "0",
+		`vehicle_positions_alerts{kind="off_route"}`:                                       "0",
+		`vehicle_positions_alerts{kind="quiet"}`:                                           "2",
+		`vehicle_positions_alerts_listed`:                                                  "1",
+		`vehicle_positions_retention_prune_runs_total{pruner="location",status="success"}`: "5",
+		`vehicle_positions_retention_prune_runs_total{pruner="location",status="error"}`:   "1",
+		`vehicle_positions_retention_prune_runs_total{pruner="audit",status="success"}`:    "12",
+		`vehicle_positions_retention_prune_runs_total{pruner="audit",status="error"}`:      "0",
+		`vehicle_positions_retention_prune_runs_total{pruner="tokens",status="success"}`:   "24",
+		`vehicle_positions_retention_prune_runs_total{pruner="tokens",status="error"}`:     "2",
+		`vehicle_positions_retention_prune_runs_total{pruner="webhooks",status="success"}`: "24",
+		`vehicle_positions_retention_prune_runs_total{pruner="webhooks",status="error"}`:   "0",
+		`vehicle_positions_retention_pruned_rows_total{pruner="location"}`:                 "120",
+		`vehicle_positions_retention_pruned_rows_total{pruner="audit"}`:                    "40",
+		`vehicle_positions_retention_pruned_rows_total{pruner="tokens"}`:                   "15",
+		`vehicle_positions_retention_pruned_rows_total{pruner="webhooks"}`:                 "8",
+		`vehicle_positions_alert_webhook_outbox_pending`:                                   "3",
+		`vehicle_positions_alert_webhook_deliveries_total{outcome="delivered"}`:            "2",
+		`vehicle_positions_alert_webhook_deliveries_total{outcome="failed"}`:               "1",
+		`vehicle_positions_alert_webhook_delivery_attempts_total`:                          "3",
 	}
 	require.Positive(t, ix.Stats().Routes)
 	require.Positive(t, ix.Stats().Trips)
