@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -4142,4 +4143,109 @@ func (q *Queries) VehicleExists(ctx context.Context, id string) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const countFailedAlertWebhooks = `-- name: CountFailedAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE status = 'failed'
+`
+
+func (q *Queries) CountFailedAlertWebhooks(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countFailedAlertWebhooks)
+	var count int32
+	err := row.Scan(&count)
+	return count, err
+}
+
+const listFailedAlertWebhooks = `-- name: ListFailedAlertWebhooks :many
+SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at
+FROM alert_webhook_outbox
+WHERE status = 'failed'
+ORDER BY id DESC
+LIMIT $1 OFFSET $2
+`
+
+type ListFailedAlertWebhooksParams struct {
+	LimitCount  int32
+	OffsetCount int32
+}
+
+type ListFailedAlertWebhooksRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Attempts       int32
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) ListFailedAlertWebhooks(ctx context.Context, arg ListFailedAlertWebhooksParams) ([]ListFailedAlertWebhooksRow, error) {
+	rows, err := q.db.Query(ctx, listFailedAlertWebhooks, arg.LimitCount, arg.OffsetCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFailedAlertWebhooksRow
+	for rows.Next() {
+		var i ListFailedAlertWebhooksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.AlertHistoryID,
+			&i.EventType,
+			&i.Payload,
+			&i.Attempts,
+			&i.LastError,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const retryFailedAlertWebhook = `-- name: RetryFailedAlertWebhook :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = $1,
+    last_error = ''
+WHERE id = $2 AND status = 'failed'
+`
+
+type RetryFailedAlertWebhookParams struct {
+	Now time.Time
+	ID  int64
+}
+
+func (q *Queries) RetryFailedAlertWebhook(ctx context.Context, arg RetryFailedAlertWebhookParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retryFailedAlertWebhook, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retryAllFailedAlertWebhooks = `-- name: RetryAllFailedAlertWebhooks :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = $1,
+    last_error = ''
+WHERE status = 'failed'
+`
+
+func (q *Queries) RetryAllFailedAlertWebhooks(ctx context.Context, now time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, retryAllFailedAlertWebhooks, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

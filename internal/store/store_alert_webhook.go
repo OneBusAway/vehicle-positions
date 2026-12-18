@@ -164,3 +164,57 @@ func (s *Store) CountPendingAlertWebhooks(ctx context.Context) (int, error) {
 	}
 	return int(n), nil
 }
+
+func (s *Store) CountFailedAlertWebhooks(ctx context.Context) (int, error) {
+	count, err := s.queries.CountFailedAlertWebhooks(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count failed alert webhooks: %w", err)
+	}
+	return int(count), nil
+}
+
+func (s *Store) ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error) {
+	rows, err := s.queries.ListFailedAlertWebhooks(ctx, db.ListFailedAlertWebhooksParams{
+		LimitCount:  int32(limit),
+		OffsetCount: int32(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list failed alert webhooks: %w", err)
+	}
+	entries := make([]alerting.WebhookOutboxEntry, len(rows))
+	for i, r := range rows {
+		entries[i] = alerting.WebhookOutboxEntry{
+			ID:        r.ID,
+			EventID:   r.EventID,
+			EventType: r.EventType,
+			Payload:   r.Payload,
+			Status:    "failed",
+			Attempts:  int(r.Attempts),
+			LastError: r.LastError,
+			CreatedAt: r.CreatedAt.Time,
+		}
+		if r.AlertHistoryID.Valid {
+			entries[i].AlertHistoryID = &r.AlertHistoryID.Int64
+		}
+	}
+	return entries, nil
+}
+
+func (s *Store) RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error) {
+	n, err := s.queries.RetryFailedAlertWebhook(ctx, db.RetryFailedAlertWebhookParams{
+		Now: time.Now(),
+		ID:  id,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("retry failed alert webhook: %w", err)
+	}
+	return n, nil
+}
+
+func (s *Store) RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error) {
+	n, err := s.queries.RetryAllFailedAlertWebhooks(ctx, time.Now())
+	if err != nil {
+		return 0, fmt.Errorf("retry all failed alert webhooks: %w", err)
+	}
+	return n, nil
+}

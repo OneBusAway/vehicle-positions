@@ -1117,3 +1117,32 @@ WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
 SELECT COUNT(*)::int
 FROM alert_webhook_outbox
 WHERE status = 'pending';
+
+
+-- name: CountFailedAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE status = 'failed';
+
+-- name: ListFailedAlertWebhooks :many
+SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at
+FROM alert_webhook_outbox
+WHERE status = 'failed'
+ORDER BY id DESC
+LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: RetryFailedAlertWebhook :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = sqlc.arg(now),
+    last_error = ''
+WHERE id = sqlc.arg(id) AND status = 'failed';
+
+-- name: RetryAllFailedAlertWebhooks :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = sqlc.arg(now),
+    last_error = ''
+WHERE status = 'failed';

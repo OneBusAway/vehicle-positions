@@ -409,3 +409,60 @@ func (n *NoopStore) FailAlertWebhookAttempt(_ context.Context, _ int64, _ time.T
 func (n *NoopStore) PruneDeliveredAlertWebhooks(_ context.Context, _ time.Time) (int64, error) {
 	return 0, nil
 }
+
+func (n *NoopStore) CountFailedAlertWebhooks(_ context.Context) (int, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	count := 0
+	for _, e := range n.outbox {
+		if e.Status == "failed" {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (n *NoopStore) ListFailedAlertWebhooks(_ context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	var failed []alerting.WebhookOutboxEntry
+	for _, e := range n.outbox {
+		if e.Status == "failed" {
+			failed = append(failed, e)
+		}
+	}
+	if offset >= len(failed) {
+		return nil, nil
+	}
+	end := min(offset+limit, len(failed))
+	return failed[offset:end], nil
+}
+
+func (n *NoopStore) RetryFailedAlertWebhook(_ context.Context, id int64) (int64, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	for i := range n.outbox {
+		if n.outbox[i].ID == id && n.outbox[i].Status == "failed" {
+			n.outbox[i].Status = "pending"
+			n.outbox[i].Attempts = 0
+			n.outbox[i].LastError = ""
+			return 1, nil
+		}
+	}
+	return 0, nil
+}
+
+func (n *NoopStore) RetryAllFailedAlertWebhooks(_ context.Context) (int64, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	var retried int64
+	for i := range n.outbox {
+		if n.outbox[i].Status == "failed" {
+			n.outbox[i].Status = "pending"
+			n.outbox[i].Attempts = 0
+			n.outbox[i].LastError = ""
+			retried++
+		}
+	}
+	return retried, nil
+}
