@@ -17,12 +17,13 @@ import (
 // The kinds of object the audit log records, as its object_type column names
 // them. A session is named by its account: its object_id is the users.id.
 const (
-	AuditVehicle = "vehicle"
-	AuditUser    = "user"
-	AuditTrip    = "trip"
-	AuditAPIKey  = "api_key"
-	AuditSession = "session"
-	AuditNotice  = "notice"
+	AuditVehicle      = "vehicle"
+	AuditUser         = "user"
+	AuditTrip         = "trip"
+	AuditAPIKey       = "api_key"
+	AuditSession      = "session"
+	AuditNotice       = "notice"
+	AuditAlertWebhook = "alert_webhook"
 )
 
 // What the audit log records, as its action column names it: the changes to
@@ -41,6 +42,8 @@ const (
 	AuditSignIn     = "sign_in"
 	AuditSignOut    = "sign_out"
 	AuditSignInFail = "sign_in_failed"
+	AuditRetry      = "retry"
+	AuditRetryAll   = "retry_all"
 )
 
 // The ways an account signs in and out, as a session row's via names them:

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -201,20 +203,50 @@ func (s *Store) ListFailedAlertWebhooks(ctx context.Context, limit, offset int) 
 }
 
 func (s *Store) RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error) {
-	n, err := s.queries.RetryFailedAlertWebhook(ctx, db.RetryFailedAlertWebhookParams{
-		Now: time.Now(),
-		ID:  id,
+	var n int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		var err error
+		n, err = q.RetryFailedAlertWebhook(ctx, db.RetryFailedAlertWebhookParams{
+			Now: time.Now(),
+			ID:  id,
+		})
+		if err != nil {
+			return fmt.Errorf("retry failed alert webhook: %w", err)
+		}
+		if n == 0 {
+			return nil
+		}
+		return recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditAlertWebhook,
+			ObjectID:   strconv.FormatInt(id, 10),
+			Action:     audit.AuditRetry,
+		})
 	})
 	if err != nil {
-		return 0, fmt.Errorf("retry failed alert webhook: %w", err)
+		return 0, err
 	}
 	return n, nil
 }
 
 func (s *Store) RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error) {
-	n, err := s.queries.RetryAllFailedAlertWebhooks(ctx, time.Now())
+	var n int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		var err error
+		n, err = q.RetryAllFailedAlertWebhooks(ctx, time.Now())
+		if err != nil {
+			return fmt.Errorf("retry all failed alert webhooks: %w", err)
+		}
+		if n == 0 {
+			return nil
+		}
+		return recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditAlertWebhook,
+			ObjectID:   "all",
+			Action:     audit.AuditRetryAll,
+		})
+	})
 	if err != nil {
-		return 0, fmt.Errorf("retry all failed alert webhooks: %w", err)
+		return 0, err
 	}
 	return n, nil
 }

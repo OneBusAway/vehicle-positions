@@ -49,6 +49,8 @@ var flashMessages = map[string]flash{
 	"trip_ended":           {Text: "Trip ended. The driver can start a new trip."},
 	"trip_already_ended":   {Text: "That trip had already ended."},
 	"logout_failed":        {Text: "Couldn't sign out. Try again.", Warn: true},
+	"webhook_retried":      {Text: "Alert webhook re-queued for delivery."},
+	"webhooks_retried":     {Text: "All failed alert webhooks re-queued for delivery."},
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, trustProxy bool) {

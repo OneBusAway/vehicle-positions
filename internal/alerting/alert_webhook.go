@@ -444,6 +444,14 @@ func (h *alertWebhook) Drain(ctx context.Context) error {
 	}
 }
 
+// Wake signals the webhook worker to claim pending outbox items immediately.
+func (h *alertWebhook) Wake() {
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+}
+
 // Stop cancels a check or a post in flight and waits for both goroutines to
 // exit. Posts still queued are not sent. Safe to call more than once.
 func (h *alertWebhook) Stop() {

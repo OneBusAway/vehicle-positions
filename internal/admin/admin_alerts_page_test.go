@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -245,4 +246,57 @@ func TestNewWebhookView(t *testing.T) {
 	assert.Equal(t, "3 posts waiting", waiting(false, 3))
 	assert.Equal(t, "1 being sent", waiting(true, 0))
 	assert.Equal(t, "1 being sent, 2 waiting", waiting(true, 2))
+}
+
+func TestAlertWebhook_RetryEndpoints(t *testing.T) {
+	watcher := alertingtest.QuietWatcher()
+	ui := newTestAdminUI(t)
+	ui.alerts = watcher
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+
+	// Add a failed outbox entry to the store
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		LastError: "500 Internal Server Error",
+	})
+	count, err := store.CountFailedAlertWebhooks(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+
+	// Retry single entry
+	req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/1/retry", nil)
+	req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+
+	count, err = store.CountFailedAlertWebhooks(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	// Add another failed entry and test retry-all
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		LastError: "timeout",
+	})
+	req = httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/retry-all", nil)
+	req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+
+	count, err = store.CountFailedAlertWebhooks(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	// Viewer role is refused with 403 Forbidden
+	req = httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/retry-all", nil)
+	req.AddCookie(admintest.CookieFor(t, model.RoleViewer))
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }

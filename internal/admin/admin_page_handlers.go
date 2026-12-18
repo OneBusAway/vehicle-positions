@@ -87,6 +87,14 @@ type apiKeyPageStore interface {
 	store.APIKeyCounter
 }
 
+// AlertWebhookAdminStore provides listing and retry operations for failed alert webhooks.
+type AlertWebhookAdminStore interface {
+	CountFailedAlertWebhooks(ctx context.Context) (int, error)
+	ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error)
+	RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error)
+	RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error)
+}
+
 // AdminUI owns the parsed templates and dependencies for all admin pages.
 type AdminUI struct {
 	tmpl           *embeddedTemplates
@@ -116,6 +124,7 @@ type AdminUI struct {
 	importer       store.CSVImporter
 	apiKeys        apiKeyPageStore
 	auditLog       audit.AuditLogLister
+	alertWebhooks  AlertWebhookAdminStore
 	notices        *notices.Board
 	noticeStore    noticePageStore
 	rider          RiderPageSource
@@ -154,6 +163,7 @@ type SiteStore interface {
 	store.CSVImporter
 	apiKeyPageStore
 	audit.AuditLogLister
+	AlertWebhookAdminStore
 	noticePageStore
 	store.RideLister
 	store.RideDayCounter
@@ -201,6 +211,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		importer:       store,
 		apiKeys:        store,
 		auditLog:       store,
+		alertWebhooks:  store,
 		notices:        notices.NewBoard(nil, reports.Index),
 		noticeStore:    store,
 		rider:          api.RiderOff{},
@@ -243,6 +254,8 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/dashboard", protect(http.HandlerFunc(ui.dashboardPage)))
 	mux.Handle("GET /admin/map", protect(http.HandlerFunc(ui.mapPage)))
 	mux.Handle("GET /admin/alerts", protect(http.HandlerFunc(ui.alertsPage)))
+	mux.Handle("POST /admin/alerts/webhooks/retry-all", protect(http.HandlerFunc(ui.retryAllAlertWebhooks)))
+	mux.Handle("POST /admin/alerts/webhooks/{id}/retry", protect(http.HandlerFunc(ui.retryAlertWebhook)))
 	mux.Handle("GET /admin/vehicles", protect(http.HandlerFunc(ui.vehiclesPage)))
 	mux.Handle("GET /admin/vehicles/new", protect(http.HandlerFunc(ui.vehicleNewPage)))
 	mux.Handle("POST /admin/vehicles", protect(http.HandlerFunc(ui.vehicleCreate)))
@@ -1815,4 +1828,39 @@ func (ui *AdminUI) tripEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/admin/trips", http.StatusSeeOther)
+}
+
+func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if ui.alertWebhooks != nil {
+		if _, err := ui.alertWebhooks.RetryFailedAlertWebhook(r.Context(), id); err != nil {
+			slog.Error("admin: retry alert webhook failed", "id", id, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if ui.alerts != nil {
+		ui.alerts.WakeWebhook()
+	}
+	setFlash(w, "webhook_retried")
+	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
+}
+
+func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request) {
+	if ui.alertWebhooks != nil {
+		if _, err := ui.alertWebhooks.RetryAllFailedAlertWebhooks(r.Context()); err != nil {
+			slog.Error("admin: retry all alert webhooks failed", "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if ui.alerts != nil {
+		ui.alerts.WakeWebhook()
+	}
+	setFlash(w, "webhooks_retried")
+	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
 }
