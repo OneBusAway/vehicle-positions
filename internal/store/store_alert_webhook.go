@@ -207,7 +207,7 @@ func (s *Store) RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, e
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		var err error
 		n, err = q.RetryFailedAlertWebhook(ctx, db.RetryFailedAlertWebhookParams{
-			Now: time.Now(),
+			Now: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 			ID:  id,
 		})
 		if err != nil {
@@ -232,7 +232,7 @@ func (s *Store) RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error) 
 	var n int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		var err error
-		n, err = q.RetryAllFailedAlertWebhooks(ctx, time.Now())
+		n, err = q.RetryAllFailedAlertWebhooks(ctx, pgtype.Timestamptz{Time: time.Now(), Valid: true})
 		if err != nil {
 			return fmt.Errorf("retry all failed alert webhooks: %w", err)
 		}

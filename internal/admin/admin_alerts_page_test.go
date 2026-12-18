@@ -237,15 +237,33 @@ func TestAlertsPage_WebhookURLStaysHidden(t *testing.T) {
 }
 
 func TestNewWebhookView(t *testing.T) {
-	assert.Equal(t, webhookView{}, newWebhookView(nil, time.UTC, alertingtest.AlertT0), "no webhook, no host")
+	assert.Equal(t, webhookView{}, newWebhookView(nil, nil, 0, time.UTC, alertingtest.AlertT0), "no webhook, no host")
 	waiting := func(sending bool, n int) string {
-		return newWebhookView(&alerting.AlertWebhookStatus{Host: "h", Sending: sending, Waiting: n}, time.UTC, alertingtest.AlertT0).Waiting
+		return newWebhookView(&alerting.AlertWebhookStatus{Host: "h", Sending: sending, Waiting: n}, nil, 0, time.UTC, alertingtest.AlertT0).Waiting
 	}
 	assert.Equal(t, "None", waiting(false, 0))
 	assert.Equal(t, "1 post waiting", waiting(false, 1))
 	assert.Equal(t, "3 posts waiting", waiting(false, 3))
 	assert.Equal(t, "1 being sent", waiting(true, 0))
 	assert.Equal(t, "1 being sent, 2 waiting", waiting(true, 2))
+
+	failed := []alerting.WebhookOutboxEntry{
+		{
+			ID:        12,
+			EventType: "raised",
+			Payload:   []byte(`{"event":"raised","kind":"quiet","vehicle_id":"bus-7","vehicle_label":"Bus 7"}`),
+			Attempts:  4,
+			LastError: "500 Internal Server Error",
+			CreatedAt: alertingtest.AlertT0,
+		},
+	}
+	v := newWebhookView(&alerting.AlertWebhookStatus{Host: "h"}, failed, 1, time.UTC, alertingtest.AlertT0)
+	assert.Equal(t, 1, v.FailedCount)
+	require.Len(t, v.Failed, 1)
+	assert.Equal(t, int64(12), v.Failed[0].ID)
+	assert.Equal(t, "Gone quiet for Bus 7, raised", v.Failed[0].What)
+	assert.Equal(t, 4, v.Failed[0].Attempts)
+	assert.Equal(t, "500 Internal Server Error", v.Failed[0].Error)
 }
 
 func TestAlertWebhook_RetryEndpoints(t *testing.T) {
@@ -265,13 +283,21 @@ func TestAlertWebhook_RetryEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
-	// Retry single entry
-	req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/1/retry", nil)
+	// Invalid ID returns 404
+	req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/not-a-number/retry", nil)
 	req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// Retry single entry succeeds and sets flash
+	req = httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/1/retry", nil)
+	req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+	assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_retried")
 
 	count, err = store.CountFailedAlertWebhooks(context.Background())
 	require.NoError(t, err)
@@ -288,6 +314,7 @@ func TestAlertWebhook_RetryEndpoints(t *testing.T) {
 	mux.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusSeeOther, w.Code)
 	assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+	assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhooks_retried")
 
 	count, err = store.CountFailedAlertWebhooks(context.Background())
 	require.NoError(t, err)
@@ -299,4 +326,34 @@ func TestAlertWebhook_RetryEndpoints(t *testing.T) {
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestAlertsPage_FailedWebhookDeliveries(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	cfg := alertingtest.ConfigFor(t, receiver)
+	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+	stop := alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming())
+	t.Cleanup(stop)
+	ui.alerts = watcher
+
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		EventType: "raised",
+		Payload:   []byte(`{"event":"raised","kind":"quiet","vehicle_id":"bus-99","vehicle_label":"Bus 99"}`),
+		Attempts:  4,
+		LastError: "500 Internal Server Error",
+		CreatedAt: time.Now(),
+	})
+
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
+	assert.Contains(t, body, "Failed Deliveries")
+	assert.Contains(t, body, "Gone quiet for Bus 99, raised")
+	assert.Contains(t, body, "500 Internal Server Error")
+	assert.Contains(t, body, `action="/admin/alerts/webhooks/1/retry"`)
+	assert.Contains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
 }

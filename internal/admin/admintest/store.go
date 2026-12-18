@@ -378,7 +378,7 @@ func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, li
 	var res []alerting.WebhookOutboxEntry
 	var remaining []alerting.WebhookOutboxEntry
 	for _, e := range n.outbox {
-		if len(res) < limit {
+		if (e.Status == "" || e.Status == "pending") && len(res) < limit {
 			res = append(res, e)
 		} else {
 			remaining = append(remaining, e)
@@ -395,7 +395,13 @@ func (n *NoopStore) ReleaseClaimedAlertWebhooks(_ context.Context, _ []int64, _ 
 func (n *NoopStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
-	return len(n.outbox), nil
+	count := 0
+	for _, e := range n.outbox {
+		if e.Status == "" || e.Status == "pending" {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (n *NoopStore) MarkAlertWebhookDelivered(_ context.Context, _ int64, _ time.Time, _ int) error {

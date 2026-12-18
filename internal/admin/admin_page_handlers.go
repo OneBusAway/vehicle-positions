@@ -1837,9 +1837,15 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ui.alertWebhooks != nil {
-		if _, err := ui.alertWebhooks.RetryFailedAlertWebhook(r.Context(), id); err != nil {
+		n, err := ui.alertWebhooks.RetryFailedAlertWebhook(r.Context(), id)
+		if err != nil {
 			slog.Error("admin: retry alert webhook failed", "id", id, "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		if n == 0 {
+			setFlash(w, "webhook_already_gone")
+			http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
 			return
 		}
 	}
@@ -1852,9 +1858,15 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 
 func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request) {
 	if ui.alertWebhooks != nil {
-		if _, err := ui.alertWebhooks.RetryAllFailedAlertWebhooks(r.Context()); err != nil {
+		n, err := ui.alertWebhooks.RetryAllFailedAlertWebhooks(r.Context())
+		if err != nil {
 			slog.Error("admin: retry all alert webhooks failed", "error", err)
 			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		if n == 0 {
+			setFlash(w, "webhook_already_gone")
+			http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
 			return
 		}
 	}

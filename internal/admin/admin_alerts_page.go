@@ -2,6 +2,7 @@ package admin
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -154,6 +155,16 @@ func newClearedAlertRow(a alerting.ClearedAlert, ix *rider.Index, loc *time.Loca
 	return row
 }
 
+// failedWebhookRow is one failed outbox post on the Alerts page.
+type failedWebhookRow struct {
+	ID        int64
+	When      string
+	What      string
+	VehicleID string
+	Attempts  int
+	Error     string
+}
+
 // webhookView is the Alerts page's webhook card: where alerts are posted and
 // how the posts have gone since the server started.
 type webhookView struct {
@@ -165,6 +176,11 @@ type webhookView struct {
 	Waiting string
 	// Last is the most recent post, nil when none has been made.
 	Last *webhookPostView
+
+	// FailedCount is the total number of failed alert webhooks in the outbox.
+	FailedCount int
+	// Failed is the recent failed outbox deliveries to display for inspection and retry.
+	Failed []failedWebhookRow
 }
 
 // webhookPostView is one post as the card shows it.
@@ -179,31 +195,65 @@ type webhookPostView struct {
 
 // newWebhookView is the card for s, the webhook's state; nil s is the
 // webhook unset. Times are on the clock loc, as of now.
-func newWebhookView(s *alerting.AlertWebhookStatus, loc *time.Location, now time.Time) webhookView {
-	if s == nil {
+func newWebhookView(s *alerting.AlertWebhookStatus, failed []alerting.WebhookOutboxEntry, failedCount int, loc *time.Location, now time.Time) webhookView {
+	if s == nil && failedCount == 0 {
 		return webhookView{}
 	}
 	at := func(t time.Time) string { return t.In(loc).Format("15:04") + ", " + formatDay(t, loc, now) }
-	v := webhookView{Host: s.Host, Started: at(s.Started), Waiting: "None"}
-	switch {
-	case s.Sending && s.Waiting > 0:
-		v.Waiting = fmt.Sprintf("1 being sent, %d waiting", s.Waiting)
-	case s.Sending:
-		v.Waiting = "1 being sent"
-	case s.Waiting > 0:
-		v.Waiting = countOf(s.Waiting, "post", "posts") + " waiting"
+	var v webhookView
+	if s != nil {
+		v.Host = s.Host
+		v.Started = at(s.Started)
+		v.Waiting = "None"
+		switch {
+		case s.Sending && s.Waiting > 0:
+			v.Waiting = fmt.Sprintf("1 being sent, %d waiting", s.Waiting)
+		case s.Sending:
+			v.Waiting = "1 being sent"
+		case s.Waiting > 0:
+			v.Waiting = countOf(s.Waiting, "post", "posts") + " waiting"
+		}
+		if last := s.Last; last != nil {
+			title, ok := alertKindTitle(last.Kind)
+			if !ok {
+				title = last.Kind
+			}
+			v.Last = &webhookPostView{
+				Sent:    last.Sent,
+				When:    at(last.At),
+				What:    fmt.Sprintf("%s for %s, %s", title, last.VehicleID, last.Event),
+				Problem: last.Problem,
+			}
+		}
 	}
-	if last := s.Last; last != nil {
-		title, ok := alertKindTitle(last.Kind)
+	v.FailedCount = failedCount
+	for _, f := range failed {
+		var p struct {
+			Event        string `json:"event"`
+			Kind         string `json:"kind"`
+			VehicleID    string `json:"vehicle_id"`
+			VehicleLabel string `json:"vehicle_label"`
+		}
+		_ = json.Unmarshal(f.Payload, &p)
+		title, ok := alertKindTitle(p.Kind)
 		if !ok {
-			title = last.Kind
+			title = p.Kind
 		}
-		v.Last = &webhookPostView{
-			Sent:    last.Sent,
-			When:    at(last.At),
-			What:    fmt.Sprintf("%s for %s, %s", title, last.VehicleID, last.Event),
-			Problem: last.Problem,
+		vehicle := cmp.Or(p.VehicleLabel, p.VehicleID)
+		what := f.EventType
+		if title != "" && vehicle != "" {
+			what = fmt.Sprintf("%s for %s, %s", title, vehicle, p.Event)
+		} else if title != "" {
+			what = title
 		}
+		v.Failed = append(v.Failed, failedWebhookRow{
+			ID:        f.ID,
+			What:      what,
+			VehicleID: vehicle,
+			Attempts:  f.Attempts,
+			Error:     f.LastError,
+			When:      at(f.CreatedAt),
+		})
 	}
 	return v
 }
@@ -310,6 +360,23 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURL(k.kind, 1), Current: kind == k.kind})
 	}
 
+	var failedEntries []alerting.WebhookOutboxEntry
+	var failedCount int
+	if ui.alertWebhooks != nil {
+		count, err := ui.alertWebhooks.CountFailedAlertWebhooks(r.Context())
+		if err != nil {
+			slog.Error("alerts: count failed alert webhooks", "error", err)
+		} else if count > 0 {
+			entries, err := ui.alertWebhooks.ListFailedAlertWebhooks(r.Context(), 10, 0)
+			if err != nil {
+				slog.Error("alerts: list failed alert webhooks", "error", err)
+			} else {
+				failedCount = count
+				failedEntries = entries
+			}
+		}
+	}
+
 	webhook := ui.alerts.WebhookStatus()
 
 	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{
@@ -334,6 +401,6 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"OffRouteAfter":    humanizeDuration(ui.alerts.Settings().OffRouteAfter),
 		"NotStartedAfter":  humanizeDuration(ui.alerts.Settings().NotStartedAfter),
 		"BunchedAfter":     humanizeDuration(ui.alerts.Settings().BunchedAfter),
-		"Webhook":          newWebhookView(webhook, loc, now),
+		"Webhook":          newWebhookView(webhook, failedEntries, failedCount, loc, now),
 	}), alerts)
 }
