@@ -2,6 +2,7 @@ package retention
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -134,4 +135,34 @@ func TestStartAlertWebhookRetention(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAlertWebhookPruner_Stats(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		fake := &fakeWebhookPruneStore{results: []webhookPruneResult{{deleted: 3}}}
+		pruner, err := newAlertWebhookPruner(fake, time.Hour, time.Hour)
+		require.NoError(t, err)
+		t.Cleanup(pruner.Stop)
+
+		pruner.prune(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(1), stats.RunsSuccess)
+		assert.Equal(t, uint64(0), stats.RunsError)
+		assert.Equal(t, uint64(3), stats.PrunedRows)
+	})
+
+	t.Run("error", func(t *testing.T) {
+		fake := &fakeWebhookPruneStore{results: []webhookPruneResult{{err: errors.New("connection refused")}}}
+		pruner, err := newAlertWebhookPruner(fake, time.Hour, time.Hour)
+		require.NoError(t, err)
+		t.Cleanup(pruner.Stop)
+
+		pruner.prune(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(0), stats.RunsSuccess)
+		assert.Equal(t, uint64(1), stats.RunsError)
+		assert.Equal(t, uint64(0), stats.PrunedRows)
+	})
 }

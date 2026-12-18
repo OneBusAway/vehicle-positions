@@ -381,3 +381,27 @@ func TestAuditLogPruner_LogsOnlyWhenRowsDeleted(t *testing.T) {
 			"duration must be numeric so log tooling can filter and sort on it")
 	})
 }
+
+func TestAuditLogPruner_Stats(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		fake := &fakeAuditPruneStore{results: []auditPruneResult{{deleted: 7}}}
+		pruner := newUnstartedAuditLogPruner(fake, time.Hour)
+		pruner.prune(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(1), stats.RunsSuccess)
+		assert.Equal(t, uint64(0), stats.RunsError)
+		assert.Equal(t, uint64(7), stats.PrunedRows)
+	})
+
+	t.Run("error", func(t *testing.T) {
+		fake := &fakeAuditPruneStore{results: []auditPruneResult{{err: errors.New("connection refused")}}}
+		pruner := newUnstartedAuditLogPruner(fake, time.Hour)
+		pruner.prune(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(0), stats.RunsSuccess)
+		assert.Equal(t, uint64(1), stats.RunsError)
+		assert.Equal(t, uint64(0), stats.PrunedRows)
+	})
+}

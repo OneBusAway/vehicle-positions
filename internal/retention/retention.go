@@ -106,6 +106,10 @@ func (p *LocationPruner) run() {
 	}
 }
 
+// pruneAll deletes the cleared alerts, the kept service days and the feed
+// health hours from before the cutoff, then expired location points in batches until a pass removes
+// fewer rows than the batch size, the store returns an error, or the pruner
+// is stopped.
 func (p *LocationPruner) pruneAll(ctx context.Context) {
 	start := time.Now()
 	cutoff := start.Add(-p.retention)

@@ -410,3 +410,27 @@ func TestTokenPruner_LogsOnlyWhenRowsDeleted(t *testing.T) {
 			"duration must be numeric so log tooling can filter and sort on it")
 	})
 }
+
+func TestTokenPruner_Stats(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		fake := &fakeTokenPruneStore{results: []pruneResult{{deleted: 4}}}
+		pruner := newUnstartedTokenPruner(fake, time.Hour)
+		pruner.prune(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(1), stats.RunsSuccess)
+		assert.Equal(t, uint64(0), stats.RunsError)
+		assert.Equal(t, uint64(4), stats.PrunedRows)
+	})
+
+	t.Run("error", func(t *testing.T) {
+		fake := &fakeTokenPruneStore{results: []pruneResult{{err: errors.New("connection refused")}}}
+		pruner := newUnstartedTokenPruner(fake, time.Hour)
+		pruner.prune(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(0), stats.RunsSuccess)
+		assert.Equal(t, uint64(1), stats.RunsError)
+		assert.Equal(t, uint64(0), stats.PrunedRows)
+	})
+}

@@ -375,3 +375,27 @@ func TestLocationPruner_Stop_WaitsForGoroutineExit(t *testing.T) {
 		t.Fatal("Stop returned while the pruner goroutine was still running")
 	}
 }
+
+func TestLocationPruner_Stats(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		fake := &fakeLocationPruneStore{deleted: []int64{10}}
+		pruner := newUnstartedPruner(fake, time.Hour, 20)
+		pruner.pruneAll(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(1), stats.RunsSuccess)
+		assert.Equal(t, uint64(0), stats.RunsError)
+		assert.Equal(t, uint64(10), stats.PrunedRows)
+	})
+
+	t.Run("error", func(t *testing.T) {
+		fake := &fakeLocationPruneStore{err: errors.New("connection refused")}
+		pruner := newUnstartedPruner(fake, time.Hour, 20)
+		pruner.pruneAll(pruner.ctx)
+
+		stats := pruner.Stats()
+		assert.Equal(t, uint64(0), stats.RunsSuccess)
+		assert.Equal(t, uint64(1), stats.RunsError)
+		assert.Equal(t, uint64(0), stats.PrunedRows)
+	})
+}
