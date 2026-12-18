@@ -819,6 +819,9 @@ func TestAlertWebhook_StatusWithStoreIsConsistentWhileSending(t *testing.T) {
 	h.Check(alertingtest.AlertT0)
 	receiver.WaitFor(t, 1)
 
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(countGate) }) })
+
 	got := make(chan alerting.AlertWebhookStatus, 1)
 	go func() {
 		got <- h.Status()
@@ -833,12 +836,48 @@ func TestAlertWebhook_StatusWithStoreIsConsistentWhileSending(t *testing.T) {
 		return len(store.deliveredIDs) == 1
 	}, 5*time.Second, time.Millisecond)
 
-	close(countGate)
+	releaseOnce.Do(func() { close(countGate) })
 	s := <-got
 	assert.False(t, s.Sending, "delivery finished before status snapshot")
 	assert.Equal(t, 0, s.Waiting)
 	require.NotNil(t, s.Last)
 	assert.True(t, s.Last.Sent)
+}
+
+func TestAlertWebhook_StatusWithStoreCountsWaitingAndMemoryFallback(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	release := receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{}
+	h := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver), source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	// Two outbox rows: one sending, one waiting.
+	source.Set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return s.Sending && s.Waiting == 1
+	}, 5*time.Second, time.Millisecond)
+
+	// Enqueue failure falls back to memory (outboxID == 0); it must still be counted in Waiting.
+	store.mu.Lock()
+	store.failEnqueue = true
+	store.mu.Unlock()
+	source.Set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2), alertOn("bus-3", 3))
+	h.Check(alertingtest.AlertT0)
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return s.Sending && s.Waiting == 2
+	}, 5*time.Second, time.Millisecond)
+
+	close(release)
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return !s.Sending && s.Waiting == 0
+	}, 5*time.Second, time.Millisecond)
 }
 
 type fakeWebhookStore struct {
@@ -850,6 +889,7 @@ type fakeWebhookStore struct {
 	claims         map[int64]time.Time
 	nextID         int64
 	failDeliver    bool
+	failEnqueue    bool
 	onCountPending func()
 }
 
@@ -862,6 +902,9 @@ func (s *fakeWebhookStore) ListOpenAlertHistory(_ context.Context) ([]alerting.O
 func (s *fakeWebhookStore) EnqueueAlertWebhook(_ context.Context, entry alerting.WebhookOutboxEntry) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failEnqueue {
+		return 0, errors.New("enqueue failed")
+	}
 	s.nextID++
 	entry.ID = s.nextID
 	s.enqueued = append(s.enqueued, entry)

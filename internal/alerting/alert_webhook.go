@@ -302,8 +302,10 @@ type alertWebhook struct {
 	// queue is the posts waiting, oldest first.
 	queue []alertWebhookEvent
 	// sending is set while a post taken off the queue is being sent, its
-	// retries included.
-	sending bool
+	// retries included. sendingFromOutbox records whether that post came from
+	// the durable outbox (outboxID != 0).
+	sending           bool
+	sendingFromOutbox bool
 	// last is the most recent post sent or given up on, nil until one is.
 	// A delivery is never changed once made, so a status may keep it.
 	last *AlertWebhookDelivery
@@ -782,6 +784,7 @@ func (h *alertWebhook) next() (alertWebhookEvent, bool) {
 	ev := h.queue[0]
 	h.queue = h.queue[1:]
 	h.sending = true
+	h.sendingFromOutbox = ev.outboxID != 0
 	return ev, true
 }
 
@@ -795,6 +798,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, attempts int, err error) {
 	}
 	h.mu.Lock()
 	h.sending = false
+	h.sendingFromOutbox = false
 	h.last = newAlertWebhookDelivery(ev, err, time.Now())
 	_, logged := h.failed[ev.key]
 	switch {
@@ -998,8 +1002,13 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 	waiting := len(h.queue)
 	if hasDBCount {
 		waiting = dbCount
-		if h.sending && waiting > 0 {
+		if h.sending && h.sendingFromOutbox && waiting > 0 {
 			waiting--
+		}
+		for _, ev := range h.queue {
+			if ev.outboxID == 0 {
+				waiting++
+			}
 		}
 	}
 	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: waiting, Sending: h.sending, Last: h.last}
