@@ -796,6 +796,34 @@ func TestAlertWebhook_StatusWhileSending(t *testing.T) {
 	}
 }
 
+// Status reads sending, last, and waiting in one snapshot so a delivery
+// finishing during the outbox count cannot pair stale Sending=true with Last
+// or subtract stale sending from the DB pending count.
+func TestAlertWebhook_StatusWithStoreIsConsistentWhileSending(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	release := receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{}
+	h := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver), source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return s.Sending && s.Waiting == 1 && s.Last == nil
+	}, 5*time.Second, time.Millisecond)
+
+	close(release)
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return !s.Sending && s.Waiting == 0 && s.Last != nil && s.Last.Sent
+	}, 5*time.Second, time.Millisecond)
+}
+
 type fakeWebhookStore struct {
 	mu           sync.Mutex
 	openAlerts   []alerting.OpenAlertRecord
