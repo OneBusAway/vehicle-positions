@@ -982,25 +982,27 @@ type AlertWebhookStatus struct {
 }
 
 func (h *alertWebhook) status() AlertWebhookStatus {
-	h.mu.Lock()
-	waiting := len(h.queue)
-	sending := h.sending
-	h.mu.Unlock()
-
+	var dbCount int
+	var hasDBCount bool
 	if h.store != nil {
 		countCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		if count, err := h.store.CountPendingAlertWebhooks(countCtx); err == nil {
-			waiting = count
-			if sending && waiting > 0 {
-				waiting--
-			}
+			dbCount = count
+			hasDBCount = true
 		}
 		cancel()
 	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: waiting, Sending: sending, Last: h.last}
+	waiting := len(h.queue)
+	if hasDBCount {
+		waiting = dbCount
+		if h.sending && waiting > 0 {
+			waiting--
+		}
+	}
+	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: waiting, Sending: h.sending, Last: h.last}
 }
 
 // AlertWebhookStats holds cumulative delivery counters and current outbox queue depth

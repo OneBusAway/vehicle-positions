@@ -796,15 +796,61 @@ func TestAlertWebhook_StatusWhileSending(t *testing.T) {
 	}
 }
 
+// Status reads sending, last, and waiting in one snapshot so a delivery
+// finishing during the outbox count cannot pair stale Sending=true with Last
+// or subtract stale sending from the DB pending count.
+func TestAlertWebhook_StatusWithStoreIsConsistentWhileSending(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	release := receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	countStarted := make(chan struct{})
+	countGate := make(chan struct{})
+	store := &fakeWebhookStore{
+		onCountPending: func() {
+			close(countStarted)
+			<-countGate
+		},
+	}
+	h := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver), source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	got := make(chan alerting.AlertWebhookStatus, 1)
+	go func() {
+		got <- h.Status()
+	}()
+	<-countStarted
+
+	// Finish the in-flight delivery while CountPendingAlertWebhooks is blocked.
+	close(release)
+	require.Eventually(t, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.deliveredIDs) == 1
+	}, 5*time.Second, time.Millisecond)
+
+	close(countGate)
+	s := <-got
+	assert.False(t, s.Sending, "delivery finished before status snapshot")
+	assert.Equal(t, 0, s.Waiting)
+	require.NotNil(t, s.Last)
+	assert.True(t, s.Last.Sent)
+}
+
 type fakeWebhookStore struct {
-	mu           sync.Mutex
-	openAlerts   []alerting.OpenAlertRecord
-	enqueued     []alerting.WebhookOutboxEntry
-	deliveredIDs []int64
-	failedIDs    []int64
-	claims       map[int64]time.Time
-	nextID       int64
-	failDeliver  bool
+	mu             sync.Mutex
+	openAlerts     []alerting.OpenAlertRecord
+	enqueued       []alerting.WebhookOutboxEntry
+	deliveredIDs   []int64
+	failedIDs      []int64
+	claims         map[int64]time.Time
+	nextID         int64
+	failDeliver    bool
+	onCountPending func()
 }
 
 func (s *fakeWebhookStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
@@ -917,6 +963,13 @@ func (s *fakeWebhookStore) ReleaseClaimedAlertWebhooks(_ context.Context, ids []
 }
 
 func (s *fakeWebhookStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
+	s.mu.Lock()
+	hook := s.onCountPending
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delivered := make(map[int64]bool)
