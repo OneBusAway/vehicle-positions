@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -71,6 +72,10 @@ func (*metricsTestStore) RetentionStats() retention.RetentionStats {
 		RefreshToken: retention.PrunerStats{RunsSuccess: 24, RunsError: 2, PrunedRows: 15},
 		AlertWebhook: retention.PrunerStats{RunsSuccess: 24, RunsError: 0, PrunedRows: 8},
 	}
+}
+
+func (*metricsTestStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	return 3, nil
 }
 
 // quietAlerts is an alert watcher with no trips, for tests that only need
@@ -321,39 +326,57 @@ func TestMetrics_Output(t *testing.T) {
 	catalog, ix := fixtureCatalog(t, "../rider/testdata/fixture.zip", loadedAt)
 
 	now := time.Now()
-	trips := &apitest.FakeTripLister{}
+	trips := &alertingtest.TripLister{}
+	quiet, quiet2, still := alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-quiet-2", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-still", now.Add(-time.Hour))
+	quiet2.ID, still.ID = 8, 9
+	trips.Trips = []model.TripSummary{quiet, quiet2, still}
+
 	alerts := alerting.NewAlertWatcher(trips, alertingtest.Settings)
 	alerts.SetWatchingSince(now.Add(-time.Hour))
 	alertingtest.ReportAt(alerts, "bus-quiet", alertingtest.AlertStop, now.Add(-5*time.Minute))
 	alertingtest.ReportAt(alerts, "bus-quiet-2", alertingtest.AlertStop, now.Add(-6*time.Minute))
 	alertingtest.ReportEvery(alerts, "bus-still", alertingtest.AlertStop, now.Add(-12*time.Minute), now, 5*time.Second)
-	quiet, quiet2, still := alertingtest.AlertTrip("bus-quiet", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-quiet-2", now.Add(-time.Hour)), alertingtest.AlertTrip("bus-still", now.Add(-time.Hour))
-	quiet2.ID, still.ID = 8, 9
-	trips.Trips = []model.TripSummary{quiet, quiet2, still}
+
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK, http.StatusInternalServerError, http.StatusOK)
+	cfg := alertingtest.ConfigFor(t, receiver)
+	timing := alertingtest.WebhookTiming()
+	timing.Backoff = nil
+	stop := alerting.StartAlertJobs(&metricsTestStore{}, alerts, func() *rider.Index { return ix }, &cfg, timing)
+	t.Cleanup(stop)
+
+	receiver.WaitFor(t, 3)
+	require.Eventually(t, func() bool {
+		s := alerts.WebhookStats(context.Background())
+		return s != nil && s.Delivered == 2 && s.Failed == 1 && s.Attempts == 3
+	}, 2*time.Second, 10*time.Millisecond)
 
 	m := scrape(t, metricsMux(t, health, catalog, alerts))
 
 	wantTypes := map[string]string{
-		"vehicle_positions_reports_total":                       "counter",
-		"vehicle_positions_reports_last_hour":                   "gauge",
-		"vehicle_positions_feed_fetches_total":                  "counter",
-		"vehicle_positions_feed_fetches_last_hour":              "gauge",
-		"vehicle_positions_vehicles_reporting":                  "gauge",
-		"vehicle_positions_db_pool_connections":                 "gauge",
-		"vehicle_positions_db_pool_max_connections":             "gauge",
-		"vehicle_positions_db_pool_acquires_total":              "counter",
-		"vehicle_positions_db_pool_canceled_acquires_total":     "counter",
-		"vehicle_positions_db_pool_empty_acquires_total":        "counter",
-		"vehicle_positions_db_pool_connections_created_total":   "counter",
-		"vehicle_positions_db_pool_connections_destroyed_total": "counter",
-		"vehicle_positions_gtfs_loaded_timestamp_seconds":       "gauge",
-		"vehicle_positions_gtfs_routes":                         "gauge",
-		"vehicle_positions_gtfs_trips":                          "gauge",
-		"vehicle_positions_alerts":                              "gauge",
-		"vehicle_positions_alerts_listed":                       "gauge",
-		"vehicle_positions_build_info":                          "gauge",
-		"vehicle_positions_retention_prune_runs_total":          "counter",
-		"vehicle_positions_retention_pruned_rows_total":         "counter",
+		"vehicle_positions_reports_total":                         "counter",
+		"vehicle_positions_reports_last_hour":                     "gauge",
+		"vehicle_positions_feed_fetches_total":                    "counter",
+		"vehicle_positions_feed_fetches_last_hour":                "gauge",
+		"vehicle_positions_vehicles_reporting":                    "gauge",
+		"vehicle_positions_db_pool_connections":                   "gauge",
+		"vehicle_positions_db_pool_max_connections":               "gauge",
+		"vehicle_positions_db_pool_acquires_total":                "counter",
+		"vehicle_positions_db_pool_canceled_acquires_total":       "counter",
+		"vehicle_positions_db_pool_empty_acquires_total":          "counter",
+		"vehicle_positions_db_pool_connections_created_total":     "counter",
+		"vehicle_positions_db_pool_connections_destroyed_total":   "counter",
+		"vehicle_positions_gtfs_loaded_timestamp_seconds":         "gauge",
+		"vehicle_positions_gtfs_routes":                           "gauge",
+		"vehicle_positions_gtfs_trips":                            "gauge",
+		"vehicle_positions_alerts":                                "gauge",
+		"vehicle_positions_alerts_listed":                         "gauge",
+		"vehicle_positions_build_info":                            "gauge",
+		"vehicle_positions_retention_prune_runs_total":            "counter",
+		"vehicle_positions_retention_pruned_rows_total":           "counter",
+		"vehicle_positions_alert_webhook_outbox_pending":          "gauge",
+		"vehicle_positions_alert_webhook_deliveries_total":        "counter",
+		"vehicle_positions_alert_webhook_delivery_attempts_total": "counter",
 	}
 	assert.Equal(t, wantTypes, m.types)
 
@@ -412,6 +435,10 @@ func TestMetrics_Output(t *testing.T) {
 		`vehicle_positions_retention_pruned_rows_total{pruner="audit"}`:                    "40",
 		`vehicle_positions_retention_pruned_rows_total{pruner="tokens"}`:                   "15",
 		`vehicle_positions_retention_pruned_rows_total{pruner="webhooks"}`:                 "8",
+		`vehicle_positions_alert_webhook_outbox_pending`:                                   "3",
+		`vehicle_positions_alert_webhook_deliveries_total{outcome="delivered"}`:            "2",
+		`vehicle_positions_alert_webhook_deliveries_total{outcome="failed"}`:               "1",
+		`vehicle_positions_alert_webhook_delivery_attempts_total`:                          "3",
 	}
 	require.Positive(t, ix.Stats().Routes)
 	require.Positive(t, ix.Stats().Trips)
