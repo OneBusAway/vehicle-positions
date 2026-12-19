@@ -1001,9 +1001,20 @@ INSERT INTO alert_webhook_outbox (
     event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, created_at
 ) VALUES (
     $1,
-    $2,
-    $3,
+    COALESCE(
+        $2,
+        (
+            SELECT id FROM alert_history
+            WHERE kind = ($3::jsonb)->>'kind'
+              AND trip_id = (($3::jsonb)->>'trip_id')::bigint
+              AND gtfs_trip_id = ($3::jsonb)->>'gtfs_trip_id'
+              AND cleared_at IS NULL
+            ORDER BY id DESC
+            LIMIT 1
+        )
+    ),
     $4,
+    $3,
     'pending',
     0,
     $5,
@@ -1015,9 +1026,9 @@ RETURNING id
 
 type EnqueueAlertWebhookParams struct {
 	EventID        string
-	AlertHistoryID pgtype.Int8
-	EventType      string
+	AlertHistoryID interface{}
 	Payload        []byte
+	EventType      string
 	NextAttemptAt  pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 }
@@ -1026,8 +1037,8 @@ func (q *Queries) EnqueueAlertWebhook(ctx context.Context, arg EnqueueAlertWebho
 	row := q.db.QueryRow(ctx, enqueueAlertWebhook,
 		arg.EventID,
 		arg.AlertHistoryID,
-		arg.EventType,
 		arg.Payload,
+		arg.EventType,
 		arg.NextAttemptAt,
 		arg.CreatedAt,
 	)
@@ -2472,11 +2483,16 @@ LEFT JOIN LATERAL (
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
-      AND (alert_history_id = ah.id
-           OR (payload->>'kind' = ah.kind
-               AND (payload->>'trip_id')::bigint = ah.trip_id
-               AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)))
+      AND (
+          alert_history_id = ah.id
+          OR (
+              alert_history_id IS NULL
+              AND payload->>'kind' = ah.kind
+              AND (payload->>'trip_id')::bigint = ah.trip_id
+              AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+              AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
+          )
+      )
     ORDER BY id DESC
     LIMIT 1
 ) awo ON true
@@ -3166,6 +3182,101 @@ func (q *Queries) ListTripSpans(ctx context.Context, arg ListTripSpansParams) ([
 	for rows.Next() {
 		var i ListTripSpansRow
 		if err := rows.Scan(&i.StartTime, &i.EndTime); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsentClearedAlertHistory = `-- name: ListUnsentClearedAlertHistory :many
+SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
+       ah.raised_at, ah.cleared_at,
+       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
+FROM alert_history ah
+LEFT JOIN vehicles v ON v.id = ah.vehicle_id
+JOIN LATERAL (
+    SELECT id, payload
+    FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND status != 'failed'
+      AND (
+          alert_history_id = ah.id
+          OR (
+              alert_history_id IS NULL
+              AND payload->>'kind' = ah.kind
+              AND (payload->>'trip_id')::bigint = ah.trip_id
+              AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+              AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
+          )
+      )
+    ORDER BY id DESC
+    LIMIT 1
+) awo ON true
+WHERE ah.cleared_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM alert_webhook_outbox c
+      WHERE c.event_type = 'cleared'
+        AND (
+            c.alert_history_id = ah.id
+            OR (
+                c.alert_history_id IS NULL
+                AND c.payload->>'kind' = ah.kind
+                AND (c.payload->>'trip_id')::bigint = ah.trip_id
+                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+            )
+        )
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.event_type = 'raised'
+        AND later.id > awo.id
+        AND later.payload->>'kind' = ah.kind
+        AND (later.payload->>'trip_id')::bigint = ah.trip_id
+        AND later.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+  )
+ORDER BY ah.cleared_at
+`
+
+type ListUnsentClearedAlertHistoryRow struct {
+	ID           int64
+	Kind         string
+	VehicleID    string
+	TripID       int64
+	GtfsTripID   string
+	RouteID      string
+	RaisedAt     pgtype.Timestamptz
+	ClearedAt    pgtype.Timestamptz
+	VehicleLabel string
+}
+
+// Finds alerts that were cleared in alert_history but whose cleared webhook
+// event was never queued in alert_webhook_outbox (e.g. due to a crash between
+// AlertRecorder.ClearAlert and alertWebhook.enqueue).
+func (q *Queries) ListUnsentClearedAlertHistory(ctx context.Context) ([]ListUnsentClearedAlertHistoryRow, error) {
+	rows, err := q.db.Query(ctx, listUnsentClearedAlertHistory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnsentClearedAlertHistoryRow
+	for rows.Next() {
+		var i ListUnsentClearedAlertHistoryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.VehicleID,
+			&i.TripID,
+			&i.GtfsTripID,
+			&i.RouteID,
+			&i.RaisedAt,
+			&i.ClearedAt,
+			&i.VehicleLabel,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

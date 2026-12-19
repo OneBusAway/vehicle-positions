@@ -191,6 +191,20 @@ type OpenAlertRecord struct {
 	HasOutbox    bool
 }
 
+// ClearedAlertRecord is an alert cleared in alert_history whose clear may need
+// reconciliation if not yet recorded in the outbox.
+type ClearedAlertRecord struct {
+	ID           int64
+	Kind         string
+	VehicleID    string
+	VehicleLabel string
+	TripID       int64
+	GtfsTripID   string
+	RouteID      string
+	RaisedAt     time.Time
+	ClearedAt    time.Time
+}
+
 // WebhookOutboxEntry is a durable alert webhook delivery record.
 type WebhookOutboxEntry struct {
 	ID             int64
@@ -209,7 +223,9 @@ type WebhookOutboxEntry struct {
 // AlertWebhookStore is where the alert webhook persists outbox deliveries
 // and reconciles active alerts across restarts.
 type AlertWebhookStore interface {
+	RaiseAlert(ctx context.Context, a AlertEntry) (int64, error)
 	ListOpenAlertHistory(ctx context.Context) ([]OpenAlertRecord, error)
+	ListUnsentClearedAlertHistory(ctx context.Context) ([]ClearedAlertRecord, error)
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
 	ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error
@@ -261,9 +277,10 @@ type alertWebhookPayload struct {
 
 // alertWebhookEvent is one post waiting to be sent.
 type alertWebhookEvent struct {
-	key      alertKey
-	payload  alertWebhookPayload
-	outboxID int64
+	key            alertKey
+	payload        alertWebhookPayload
+	outboxID       int64
+	alertHistoryID *int64
 }
 
 // alertWebhook posts each alert to ALERT_WEBHOOK_URL once when it is raised and
@@ -282,7 +299,8 @@ type alertWebhook struct {
 
 	// open is the alerts raised and not cleared, each as it was raised. Only
 	// the checking goroutine uses it.
-	open map[alertKey]AlertEntry
+	open    map[alertKey]AlertEntry
+	openIDs map[alertKey]int64
 
 	// fromStart is alerts that were already open before this run started.
 	fromStart map[alertKey]AlertEntry
@@ -354,6 +372,7 @@ func newAlertWebhookWithStore(cfg AlertWebhookConfig, source AlertSource, settin
 		},
 		started:    time.Now(),
 		open:       make(map[alertKey]AlertEntry),
+		openIDs:    make(map[alertKey]int64),
 		fromStart:  make(map[alertKey]AlertEntry),
 		failed:     make(map[alertKey]struct{}),
 		wake:       make(chan struct{}, 1),
@@ -411,7 +430,42 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 			}
 		}
 		h.open[key] = a
+		h.openIDs[key] = r.ID
 		h.fromStart[key] = a
+	}
+
+	unsent, err := h.store.ListUnsentClearedAlertHistory(initCtx)
+	if err != nil {
+		slog.Error("alert webhook: list unsent cleared alerts", "error", err)
+		return
+	}
+	for _, r := range unsent {
+		id := r.ID
+		a := AlertEntry{
+			Kind:  r.Kind,
+			Since: r.RaisedAt,
+			Trip: model.TripSummary{
+				ID:           r.TripID,
+				VehicleID:    r.VehicleID,
+				VehicleLabel: r.VehicleLabel,
+				GtfsTripID:   r.GtfsTripID,
+				RouteID:      r.RouteID,
+			},
+		}
+		if r.Kind == AlertNotStarted {
+			a.NextTrip = &AlertNextTrip{
+				GtfsTripID: r.GtfsTripID,
+				RouteID:    r.RouteID,
+			}
+			if h.schedule != nil {
+				if ix := h.schedule(); ix != nil {
+					if tr, ok := ix.Trip(r.GtfsTripID); ok {
+						a.NextTrip.BlockID = tr.BlockID
+					}
+				}
+			}
+		}
+		h.enqueue(h.eventWithHistory(alertCleared, a, &id))
 	}
 }
 
@@ -547,20 +601,46 @@ func (h *alertWebhook) check(now time.Time) {
 	}
 	sortAlerts(cleared)
 	for _, a := range cleared {
-		h.enqueue(h.event(alertCleared, a))
+		key := keyOf(a)
+		var histID *int64
+		if id, ok := h.openIDs[key]; ok {
+			histID = &id
+			delete(h.openIDs, key)
+		}
+		h.enqueue(h.eventWithHistory(alertCleared, a, histID))
 	}
 	for _, a := range alerts {
 		key := keyOf(a)
 		if _, ok := h.open[key]; ok {
 			continue
 		}
+		var histID *int64
+		if h.store != nil {
+			// Note: alertWebhook creates the alert_history row if it doesn't exist yet so
+			// that the raised outbox entry has a persistent alert_history_id. The AlertRecorder
+			// also checks and clears alert_history independently; if a transient alert is raised
+			// and cleared between recorder checks, ClearAlertsLeftOpen cleans it up on restart.
+			id, err := h.store.RaiseAlert(h.ctx, a)
+			if err != nil {
+				if h.ctx.Err() == nil {
+					slog.Error("alert webhook: raise alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
+				}
+			} else {
+				histID = &id
+				h.openIDs[key] = id
+			}
+		}
 		h.open[key] = a
-		h.enqueue(h.event(alertRaised, a))
+		h.enqueue(h.eventWithHistory(alertRaised, a, histID))
 	}
 }
 
 // event is the post for a, raised or cleared.
 func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
+	return h.eventWithHistory(event, a, nil)
+}
+
+func (h *alertWebhook) eventWithHistory(event string, a AlertEntry, histID *int64) alertWebhookEvent {
 	key := keyOf(a)
 	since := a.Since.UTC().Truncate(time.Microsecond)
 	p := alertWebhookPayload{
@@ -594,7 +674,7 @@ func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
 		p.Link = h.cfg.PublicURL + "/admin/trips/" + strconv.FormatInt(a.Trip.ID, 10)
 		p.Text += " " + p.Link
 	}
-	return alertWebhookEvent{key: key, payload: p}
+	return alertWebhookEvent{key: key, alertHistoryID: histID, payload: p}
 }
 
 // alertText is one sentence on a, for a chat service to show as it is. at is
@@ -671,11 +751,12 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 		body, err := json.Marshal(ev.payload)
 		if err == nil {
 			id, err := h.store.EnqueueAlertWebhook(h.ctx, WebhookOutboxEntry{
-				EventID:       ev.payload.ID,
-				EventType:     ev.payload.Event,
-				Payload:       body,
-				NextAttemptAt: time.Now(),
-				CreatedAt:     time.Now(),
+				EventID:        ev.payload.ID,
+				AlertHistoryID: ev.alertHistoryID,
+				EventType:      ev.payload.Event,
+				Payload:        body,
+				NextAttemptAt:  time.Now(),
+				CreatedAt:      time.Now(),
 			})
 			if err == nil {
 				if id == 0 {

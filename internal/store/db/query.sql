@@ -1025,23 +1025,91 @@ LEFT JOIN LATERAL (
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
-      AND (alert_history_id = ah.id
-           OR (payload->>'kind' = ah.kind
-               AND (payload->>'trip_id')::bigint = ah.trip_id
-               AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)))
+      AND (
+          alert_history_id = ah.id
+          OR (
+              alert_history_id IS NULL
+              AND payload->>'kind' = ah.kind
+              AND (payload->>'trip_id')::bigint = ah.trip_id
+              AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+              AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
+          )
+      )
     ORDER BY id DESC
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NULL
 ORDER BY ah.id;
 
+-- name: ListUnsentClearedAlertHistory :many
+-- Finds alerts that were cleared in alert_history but whose cleared webhook
+-- event was never queued in alert_webhook_outbox (e.g. due to a crash between
+-- AlertRecorder.ClearAlert and alertWebhook.enqueue).
+SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
+       ah.raised_at, ah.cleared_at,
+       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
+FROM alert_history ah
+LEFT JOIN vehicles v ON v.id = ah.vehicle_id
+JOIN LATERAL (
+    SELECT id, payload
+    FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND status != 'failed'
+      AND (
+          alert_history_id = ah.id
+          OR (
+              alert_history_id IS NULL
+              AND payload->>'kind' = ah.kind
+              AND (payload->>'trip_id')::bigint = ah.trip_id
+              AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+              AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
+          )
+      )
+    ORDER BY id DESC
+    LIMIT 1
+) awo ON true
+WHERE ah.cleared_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM alert_webhook_outbox c
+      WHERE c.event_type = 'cleared'
+        AND (
+            c.alert_history_id = ah.id
+            OR (
+                c.alert_history_id IS NULL
+                AND c.payload->>'kind' = ah.kind
+                AND (c.payload->>'trip_id')::bigint = ah.trip_id
+                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+            )
+        )
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.event_type = 'raised'
+        AND later.id > awo.id
+        AND later.payload->>'kind' = ah.kind
+        AND (later.payload->>'trip_id')::bigint = ah.trip_id
+        AND later.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+  )
+ORDER BY ah.cleared_at;
+
 -- name: EnqueueAlertWebhook :one
 INSERT INTO alert_webhook_outbox (
     event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, created_at
 ) VALUES (
     sqlc.arg(event_id),
-    sqlc.narg(alert_history_id),
+    COALESCE(
+        sqlc.narg(alert_history_id),
+        (
+            SELECT id FROM alert_history
+            WHERE kind = (sqlc.arg(payload)::jsonb)->>'kind'
+              AND trip_id = ((sqlc.arg(payload)::jsonb)->>'trip_id')::bigint
+              AND gtfs_trip_id = (sqlc.arg(payload)::jsonb)->>'gtfs_trip_id'
+              AND cleared_at IS NULL
+            ORDER BY id DESC
+            LIMIT 1
+        )
+    ),
     sqlc.arg(event_type),
     sqlc.arg(payload),
     'pending',
