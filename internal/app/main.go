@@ -100,6 +100,7 @@ type appStore interface {
 	audit.AuditLogLister
 	audit.SignInRecorder
 	auth.FailedSignInNoter
+	admin.AlertWebhookAdminStore
 }
 
 // serverStore is what the server runs on: the database, with the failed

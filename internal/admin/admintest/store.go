@@ -2,6 +2,7 @@ package admintest
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -378,7 +379,7 @@ func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, li
 	var res []alerting.WebhookOutboxEntry
 	var remaining []alerting.WebhookOutboxEntry
 	for _, e := range n.outbox {
-		if len(res) < limit {
+		if (e.Status == "" || e.Status == "pending") && len(res) < limit {
 			res = append(res, e)
 		} else {
 			remaining = append(remaining, e)
@@ -395,7 +396,13 @@ func (n *NoopStore) ReleaseClaimedAlertWebhooks(_ context.Context, _ []int64, _ 
 func (n *NoopStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
-	return len(n.outbox), nil
+	count := 0
+	for _, e := range n.outbox {
+		if e.Status == "" || e.Status == "pending" {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (n *NoopStore) MarkAlertWebhookDelivered(_ context.Context, _ int64, _ time.Time, _ int) error {
@@ -408,4 +415,90 @@ func (n *NoopStore) FailAlertWebhookAttempt(_ context.Context, _ int64, _ time.T
 
 func (n *NoopStore) PruneDeliveredAlertWebhooks(_ context.Context, _ time.Time) (int64, error) {
 	return 0, nil
+}
+
+func (n *NoopStore) CountFailedAlertWebhooks(_ context.Context) (int, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	count := 0
+	for _, e := range n.outbox {
+		if e.Status == "failed" {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (n *NoopStore) ListFailedAlertWebhooks(_ context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	var failed []alerting.WebhookOutboxEntry
+	for _, e := range n.outbox {
+		if e.Status == "failed" {
+			failed = append(failed, e)
+		}
+	}
+	if offset >= len(failed) {
+		return nil, nil
+	}
+	end := min(offset+limit, len(failed))
+	return failed[offset:end], nil
+}
+
+func (n *NoopStore) isWebhookSuperseded(entry alerting.WebhookOutboxEntry) bool {
+	var p struct {
+		Kind       string `json:"kind"`
+		TripID     int64  `json:"trip_id"`
+		GtfsTripID string `json:"gtfs_trip_id"`
+	}
+	_ = json.Unmarshal(entry.Payload, &p)
+	for _, other := range n.outbox {
+		if other.ID > entry.ID && (other.Status == "delivered" || other.Status == "pending") {
+			var op struct {
+				Kind       string `json:"kind"`
+				TripID     int64  `json:"trip_id"`
+				GtfsTripID string `json:"gtfs_trip_id"`
+			}
+			_ = json.Unmarshal(other.Payload, &op)
+			if op.Kind == p.Kind && op.TripID == p.TripID && op.GtfsTripID == p.GtfsTripID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (n *NoopStore) RetryFailedAlertWebhook(_ context.Context, id int64) (int64, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	for i := range n.outbox {
+		if n.outbox[i].ID == id && n.outbox[i].Status == "failed" {
+			if n.isWebhookSuperseded(n.outbox[i]) {
+				return 0, nil
+			}
+			n.outbox[i].Status = "pending"
+			n.outbox[i].Attempts = 0
+			n.outbox[i].LastError = ""
+			return 1, nil
+		}
+	}
+	return 0, nil
+}
+
+func (n *NoopStore) RetryAllFailedAlertWebhooks(_ context.Context) (int64, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	var retried int64
+	for i := range n.outbox {
+		if n.outbox[i].Status == "failed" {
+			if n.isWebhookSuperseded(n.outbox[i]) {
+				continue
+			}
+			n.outbox[i].Status = "pending"
+			n.outbox[i].Attempts = 0
+			n.outbox[i].LastError = ""
+			retried++
+		}
+	}
+	return retried, nil
 }

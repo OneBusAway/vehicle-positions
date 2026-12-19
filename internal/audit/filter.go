@@ -15,6 +15,7 @@ var AuditObjectTypes = []struct{ Kind, Label, noun string }{
 	{AuditAPIKey, "API keys", "API key"},
 	{AuditSession, "Sign-ins", "account"},
 	{AuditNotice, "Rider notices", "rider notice"},
+	{AuditAlertWebhook, "Webhooks", "alert webhook"},
 }
 
 // AuditTypeNoun is kind in words, and false when there is no such kind.
@@ -34,7 +35,7 @@ func AuditTypeNoun(kind string) (string, bool) {
 func ParseAuditFilter(q url.Values) (AuditFilter, string) {
 	f := AuditFilter{ObjectType: q.Get("type"), ObjectID: q.Get("id")}
 	if _, ok := AuditTypeNoun(f.ObjectType); f.ObjectType != "" && !ok {
-		return AuditFilter{}, "type must be vehicle, user, trip, api_key, session or notice"
+		return AuditFilter{}, "type must be vehicle, user, trip, api_key, session, notice or alert_webhook"
 	}
 	if f.ObjectID != "" && f.ObjectType == "" {
 		return AuditFilter{}, "id needs a type"

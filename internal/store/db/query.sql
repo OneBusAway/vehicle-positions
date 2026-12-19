@@ -1117,3 +1117,50 @@ WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
 SELECT COUNT(*)::int
 FROM alert_webhook_outbox
 WHERE status = 'pending';
+
+
+-- name: CountFailedAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE status = 'failed';
+
+-- name: ListFailedAlertWebhooks :many
+SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at
+FROM alert_webhook_outbox
+WHERE status = 'failed'
+ORDER BY id DESC
+LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: RetryFailedAlertWebhook :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = $1,
+    last_error = ''
+WHERE alert_webhook_outbox.id = $2
+  AND alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.id > alert_webhook_outbox.id
+        AND later.status IN ('delivered', 'pending')
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  );
+
+-- name: RetryAllFailedAlertWebhooks :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = $1,
+    last_error = ''
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.id > alert_webhook_outbox.id
+        AND later.status IN ('delivered', 'pending')
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  );
+

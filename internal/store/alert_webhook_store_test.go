@@ -367,3 +367,141 @@ func TestStore_AlertWebhookOutbox_PruneSkipsDeliveredRaisedForOpenAlert(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), deletedAfterClear, "open alert outbox row can be pruned once cleared")
 }
+
+func TestStore_AlertWebhook_CountAndListFailed(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	now := time.Now()
+
+	countBefore, err := store.CountFailedAlertWebhooks(ctx)
+	require.NoError(t, err)
+
+	payload := []byte(`{"event":"raised","kind":"quiet","trip_id":2001,"gtfs_trip_id":"T-FAIL-1"}`)
+	id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:       uuid.NewString(),
+		EventType:     "raised",
+		Payload:       payload,
+		NextAttemptAt: now,
+		CreatedAt:     now,
+	})
+	require.NoError(t, err)
+
+	// Fail the entry (attempts = maxAttempts = 5 marks it 'failed')
+	err = store.FailAlertWebhookAttempt(ctx, id, now, 5, 5, "500 Internal Server Error")
+	require.NoError(t, err)
+
+	countAfter, err := store.CountFailedAlertWebhooks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, countBefore+1, countAfter)
+
+	list, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, list)
+	assert.Equal(t, id, list[0].ID)
+	assert.Equal(t, "failed", list[0].Status)
+	assert.Equal(t, "500 Internal Server Error", list[0].LastError)
+}
+
+func TestStore_AlertWebhook_RetryFailed_StatusGuard(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	now := time.Now()
+
+	payload := []byte(`{"event":"raised","kind":"quiet","trip_id":2002,"gtfs_trip_id":"T-FAIL-2"}`)
+	id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:       uuid.NewString(),
+		EventType:     "raised",
+		Payload:       payload,
+		NextAttemptAt: now,
+		CreatedAt:     now,
+	})
+	require.NoError(t, err)
+
+	// Guard: cannot retry pending entry
+	n, err := store.RetryFailedAlertWebhook(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), n)
+
+	// Fail the entry
+	err = store.FailAlertWebhookAttempt(ctx, id, now, 5, 5, "dial timeout")
+	require.NoError(t, err)
+
+	// Retry succeeds
+	n, err = store.RetryFailedAlertWebhook(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+
+	// Already reset to pending, second retry affects 0 rows
+	n, err = store.RetryFailedAlertWebhook(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), n)
+}
+
+func TestStore_AlertWebhook_Retry_SupersededStaysFailed(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	now := time.Now()
+
+	raisedPayload := []byte(`{"event":"raised","kind":"quiet","trip_id":2003,"gtfs_trip_id":"T-SUPER-1"}`)
+	clearedPayload := []byte(`{"event":"cleared","kind":"quiet","trip_id":2003,"gtfs_trip_id":"T-SUPER-1"}`)
+
+	// 1. Enqueue "raised" and fail it
+	raisedID, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:       uuid.NewString(),
+		EventType:     "raised",
+		Payload:       raisedPayload,
+		NextAttemptAt: now,
+		CreatedAt:     now,
+	})
+	require.NoError(t, err)
+
+	err = store.FailAlertWebhookAttempt(ctx, raisedID, now, 5, 5, "chat endpoint down")
+	require.NoError(t, err)
+
+	// 2. Enqueue "cleared" and mark it delivered
+	clearedID, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:       uuid.NewString(),
+		EventType:     "cleared",
+		Payload:       clearedPayload,
+		NextAttemptAt: now,
+		CreatedAt:     now,
+	})
+	require.NoError(t, err)
+
+	err = store.MarkAlertWebhookDelivered(ctx, clearedID, now, 1)
+	require.NoError(t, err)
+
+	// 3. RetryAll: superseded "raised" must NOT be re-queued
+	n, err := store.RetryAllFailedAlertWebhooks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), n, "superseded raised alert must not be retried")
+
+	// 4. Single retry on raisedID also must not re-queue
+	n, err = store.RetryFailedAlertWebhook(ctx, raisedID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), n, "superseded raised alert must not be retried individually")
+
+	// 5. Verify row remains failed in outbox
+	list, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+	var found bool
+	for _, entry := range list {
+		if entry.ID == raisedID {
+			found = true
+			assert.Equal(t, "failed", entry.Status)
+		}
+	}
+	assert.True(t, found, "superseded raised alert should remain in failed state")
+}

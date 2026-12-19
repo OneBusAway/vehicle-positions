@@ -286,7 +286,7 @@ func TestFlashMessages_WarnOnlyWhatDidNotGoThrough(t *testing.T) {
 			warn = append(warn, code)
 		}
 	}
-	assert.ElementsMatch(t, []string{"unassign_on_trip", "logout_failed", "notice_already_ended"}, warn)
+	assert.ElementsMatch(t, []string{"unassign_on_trip", "logout_failed", "notice_already_ended", "webhook_already_gone"}, warn)
 }
 
 func TestMorePage(t *testing.T) {
