@@ -616,7 +616,16 @@ func (h *alertWebhook) check(now time.Time) {
 		}
 		var histID *int64
 		if h.store != nil {
-			if id, err := h.store.RaiseAlert(ctx, a); err == nil {
+			// Note: alertWebhook creates the alert_history row if it doesn't exist yet so
+			// that the raised outbox entry has a persistent alert_history_id. The AlertRecorder
+			// also checks and clears alert_history independently; if a transient alert is raised
+			// and cleared between recorder checks, ClearAlertsLeftOpen cleans it up on restart.
+			id, err := h.store.RaiseAlert(h.ctx, a)
+			if err != nil {
+				if h.ctx.Err() == nil {
+					slog.Error("alert webhook: raise alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
+				}
+			} else {
 				histID = &id
 				h.openIDs[key] = id
 			}
@@ -876,9 +885,17 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, attempts int, err error) {
 	} else {
 		h.failedCount.Add(1)
 	}
+	// sending stays set until the outbox row has been marked delivered or failed.
+	// A status or stats read taken while that store write is in flight then still
+	// pairs Sending=true with a row CountPendingAlertWebhooks counts, so the row
+	// that has already been posted is subtracted instead of reported as waiting.
+	defer func() {
+		h.mu.Lock()
+		h.sending = false
+		h.sendingFromOutbox = false
+		h.mu.Unlock()
+	}()
 	h.mu.Lock()
-	h.sending = false
-	h.sendingFromOutbox = false
 	h.last = newAlertWebhookDelivery(ev, err, time.Now())
 	_, logged := h.failed[ev.key]
 	switch {
@@ -1104,19 +1121,34 @@ type AlertWebhookStats struct {
 }
 
 func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
-	h.mu.Lock()
-	waiting := len(h.queue)
-	h.mu.Unlock()
-
-	pending := -1
+	var dbCount int
+	var hasDBCount bool
 	if h.store != nil {
 		countCtx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		if count, err := h.store.CountPendingAlertWebhooks(countCtx); err == nil {
-			pending = count
+			dbCount = count
+			hasDBCount = true
 		}
-	} else {
-		pending = waiting
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	pending := len(h.queue)
+	if h.store != nil {
+		if hasDBCount {
+			pending = dbCount
+			if h.sending && h.sendingFromOutbox && pending > 0 {
+				pending--
+			}
+			for _, ev := range h.queue {
+				if ev.outboxID == 0 {
+					pending++
+				}
+			}
+		} else {
+			pending = -1
+		}
 	}
 
 	return AlertWebhookStats{

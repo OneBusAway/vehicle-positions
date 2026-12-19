@@ -3231,6 +3231,14 @@ WHERE ah.cleared_at IS NOT NULL
             )
         )
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.event_type = 'raised'
+        AND later.id > awo.id
+        AND later.payload->>'kind' = ah.kind
+        AND (later.payload->>'trip_id')::bigint = ah.trip_id
+        AND later.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+  )
 ORDER BY ah.cleared_at
 `
 
