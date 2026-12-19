@@ -3605,7 +3605,6 @@ WHERE alert_webhook_outbox.id = $2
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
       WHERE later.id > alert_webhook_outbox.id
-        AND later.status IN ('delivered', 'pending')
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'

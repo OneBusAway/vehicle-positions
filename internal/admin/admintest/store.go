@@ -369,6 +369,9 @@ func (n *NoopStore) EnqueueAlertWebhook(_ context.Context, e alerting.WebhookOut
 	defer n.outboxMu.Unlock()
 	n.outboxID++
 	e.ID = n.outboxID
+	if e.Status == "" {
+		e.Status = "pending"
+	}
 	n.outbox = append(n.outbox, e)
 	return e.ID, nil
 }
@@ -433,9 +436,9 @@ func (n *NoopStore) ListFailedAlertWebhooks(_ context.Context, limit, offset int
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
 	var failed []alerting.WebhookOutboxEntry
-	for _, e := range n.outbox {
-		if e.Status == "failed" {
-			failed = append(failed, e)
+	for i := len(n.outbox) - 1; i >= 0; i-- {
+		if n.outbox[i].Status == "failed" {
+			failed = append(failed, n.outbox[i])
 		}
 	}
 	if offset >= len(failed) {
@@ -445,22 +448,26 @@ func (n *NoopStore) ListFailedAlertWebhooks(_ context.Context, limit, offset int
 	return failed[offset:end], nil
 }
 
-func (n *NoopStore) isWebhookSuperseded(entry alerting.WebhookOutboxEntry) bool {
+func (n *NoopStore) isWebhookSuperseded(entry alerting.WebhookOutboxEntry, forBulk bool) bool {
 	var p struct {
 		Kind       string `json:"kind"`
 		TripID     int64  `json:"trip_id"`
 		GtfsTripID string `json:"gtfs_trip_id"`
 	}
-	_ = json.Unmarshal(entry.Payload, &p)
+	if err := json.Unmarshal(entry.Payload, &p); err != nil || p.Kind == "" || p.TripID == 0 {
+		return false
+	}
 	for _, other := range n.outbox {
-		if other.ID > entry.ID && (other.Status == "delivered" || other.Status == "pending") {
+		if other.ID > entry.ID {
+			if forBulk && other.Status != "delivered" && other.Status != "pending" && other.Status != "" {
+				continue
+			}
 			var op struct {
 				Kind       string `json:"kind"`
 				TripID     int64  `json:"trip_id"`
 				GtfsTripID string `json:"gtfs_trip_id"`
 			}
-			_ = json.Unmarshal(other.Payload, &op)
-			if op.Kind == p.Kind && op.TripID == p.TripID && op.GtfsTripID == p.GtfsTripID {
+			if err := json.Unmarshal(other.Payload, &op); err == nil && op.Kind == p.Kind && op.TripID == p.TripID && op.GtfsTripID == p.GtfsTripID {
 				return true
 			}
 		}
@@ -473,7 +480,7 @@ func (n *NoopStore) RetryFailedAlertWebhook(_ context.Context, id int64) (int64,
 	defer n.outboxMu.Unlock()
 	for i := range n.outbox {
 		if n.outbox[i].ID == id && n.outbox[i].Status == "failed" {
-			if n.isWebhookSuperseded(n.outbox[i]) {
+			if n.isWebhookSuperseded(n.outbox[i], false) {
 				return 0, nil
 			}
 			n.outbox[i].Status = "pending"
@@ -491,7 +498,7 @@ func (n *NoopStore) RetryAllFailedAlertWebhooks(_ context.Context) (int64, error
 	var retried int64
 	for i := range n.outbox {
 		if n.outbox[i].Status == "failed" {
-			if n.isWebhookSuperseded(n.outbox[i]) {
+			if n.isWebhookSuperseded(n.outbox[i], true) {
 				continue
 			}
 			n.outbox[i].Status = "pending"
