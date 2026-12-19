@@ -84,6 +84,43 @@ import Testing
         #expect(store.loadSent(for: 7) == 0)
     }
 
+    @Test func theReportingFlagIsKeptForItsOwnTripAndGoesWithIt() throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileActiveTripStore(directory: directory)
+        #expect(!store.loadReporting(for: 7), "no file yet, as for a trip stored by an older build")
+
+        try store.saveReporting(true, for: 7)
+        #expect(FileActiveTripStore(directory: directory).loadReporting(for: 7))
+        #expect(!store.loadReporting(for: 8), "another trip's flag is not this one's")
+
+        try store.saveReporting(false, for: 7)
+        #expect(!store.loadReporting(for: 7))
+
+        try store.saveReporting(true, for: 7)
+        try store.clear()
+        #expect(!store.loadReporting(for: 7))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "active-trip-reporting.json").path(percentEncoded: false)))
+    }
+
+    @Test func anUnreadableReportingFlagReadsAsNotReporting() throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: directory.appending(path: "active-trip-reporting.json"))
+        #expect(!FileActiveTripStore(directory: directory).loadReporting(for: 7))
+    }
+
+    @Test func theInMemoryStoreKeepsTheReportingFlagTheSameWay() throws {
+        let store = InMemoryActiveTripStore()
+        #expect(!store.loadReporting(for: 7))
+        try store.saveReporting(true, for: 7)
+        #expect(store.loadReporting(for: 7))
+        #expect(!store.loadReporting(for: 8))
+        try store.clear()
+        #expect(!store.loadReporting(for: 7))
+    }
+
     let owed = [PendingTripEnd(serverTripID: 7, driverEmail: "a@test.com", serverURL: "https://positions.example.org"),
                 PendingTripEnd(serverTripID: 9, driverEmail: "b@test.com", serverURL: "https://other.example.org")]
 
