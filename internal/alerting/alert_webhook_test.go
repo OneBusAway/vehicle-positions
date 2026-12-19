@@ -880,17 +880,131 @@ func TestAlertWebhook_StatusWithStoreCountsWaitingAndMemoryFallback(t *testing.T
 	}, 5*time.Second, time.Millisecond)
 }
 
+// A status read taken while settle is marking the outbox row must not count
+// the row that has already been posted: sending stays set until the store
+// write returns, so the row CountPendingAlertWebhooks still counts is
+// subtracted instead of reported as waiting.
+func TestAlertWebhook_StatusDoesNotCountTheRowBeingSettled(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	markStarted := make(chan struct{})
+	markGate := make(chan struct{})
+	var startedOnce sync.Once
+	store := &fakeWebhookStore{
+		onMarkDelivered: func() {
+			startedOnce.Do(func() { close(markStarted) })
+			<-markGate
+		},
+	}
+	h := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver), source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	var gateOnce sync.Once
+	t.Cleanup(func() { gateOnce.Do(func() { close(markGate) }) })
+	<-markStarted
+
+	// The row is posted and its mark is in flight: the store still counts it,
+	// but nothing is waiting.
+	s := h.Status()
+	assert.True(t, s.Sending, "the row is still being settled")
+	assert.Equal(t, 0, s.Waiting)
+
+	gateOnce.Do(func() { close(markGate) })
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return !s.Sending && s.Waiting == 0
+	}, 5*time.Second, time.Millisecond)
+}
+
+// When a memory-only post is sending while an unrelated outbox row is pending in
+// the store, status() must not subtract that row from Waiting: sendingFromOutbox
+// is false, so the pending outbox row is correctly preserved in the count.
+func TestAlertWebhook_StatusWithMemoryPostSendingDoesNotSubtractUnrelatedOutbox(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	release := receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{failEnqueue: true}
+	h := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver), source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	// Post bus-1 while enqueue fails: this post is memory-only (outboxID == 0).
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	// While the memory-only post is sending, an unrelated outbox row is pending in the store.
+	// NextAttemptAt in the future keeps it waiting in the outbox without being claimed immediately.
+	store.mu.Lock()
+	store.enqueued = append(store.enqueued, alerting.WebhookOutboxEntry{
+		ID:            101,
+		EventID:       "evt-101",
+		Payload:       []byte(`{"kind":"off_route"}`),
+		NextAttemptAt: time.Now().Add(time.Hour),
+		CreatedAt:     time.Now(),
+	})
+	store.mu.Unlock()
+
+	// A memory-only post is in flight: Sending=true and sendingFromOutbox=false.
+	// The unrelated outbox row must still be counted as Waiting (1), not subtracted.
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return s.Sending && s.Waiting == 1
+	}, 5*time.Second, time.Millisecond)
+
+	close(release)
+	require.Eventually(t, func() bool {
+		s := h.Status()
+		return !s.Sending && s.Waiting == 1
+	}, 5*time.Second, time.Millisecond)
+}
+
+// The Prometheus Pending count must include the posts held in memory, the way
+// Waiting does, and subtract the outbox row being sent.
+func TestAlertWebhook_StatsCountsMemoryOnlyPosts(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	release := receiver.HoldPosts()
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{failEnqueue: true}
+	h := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver), source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	t.Cleanup(h.Stop)
+
+	// Fail enqueue so posts are memory-only.
+	// Two alerts: one gets picked up and held sending, the other waits in queue.
+	source.Set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2))
+	h.Check(alertingtest.AlertT0)
+	receiver.WaitFor(t, 1)
+
+	require.Eventually(t, func() bool {
+		s := h.Stats(context.Background())
+		return s.Pending == 1
+	}, 5*time.Second, time.Millisecond)
+
+	close(release)
+	require.Eventually(t, func() bool {
+		s := h.Stats(context.Background())
+		return s.Pending == 0 && s.Delivered == 2
+	}, 5*time.Second, time.Millisecond)
+}
+
 type fakeWebhookStore struct {
-	mu             sync.Mutex
-	openAlerts     []alerting.OpenAlertRecord
-	enqueued       []alerting.WebhookOutboxEntry
-	deliveredIDs   []int64
-	failedIDs      []int64
-	claims         map[int64]time.Time
-	nextID         int64
-	failDeliver    bool
-	failEnqueue    bool
-	onCountPending func()
+	mu              sync.Mutex
+	openAlerts      []alerting.OpenAlertRecord
+	enqueued        []alerting.WebhookOutboxEntry
+	deliveredIDs    []int64
+	failedIDs       []int64
+	claims          map[int64]time.Time
+	nextID          int64
+	failDeliver     bool
+	failEnqueue     bool
+	onCountPending  func()
+	onMarkDelivered func()
 }
 
 func (s *fakeWebhookStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
@@ -969,6 +1083,13 @@ func (s *fakeWebhookStore) ClaimPendingAlertWebhooks(_ context.Context, now time
 }
 
 func (s *fakeWebhookStore) MarkAlertWebhookDelivered(_ context.Context, id int64, _ time.Time, _ int) error {
+	s.mu.Lock()
+	hook := s.onMarkDelivered
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failDeliver {
