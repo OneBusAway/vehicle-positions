@@ -261,9 +261,10 @@ type alertWebhookPayload struct {
 
 // alertWebhookEvent is one post waiting to be sent.
 type alertWebhookEvent struct {
-	key      alertKey
-	payload  alertWebhookPayload
-	outboxID int64
+	key            alertKey
+	payload        alertWebhookPayload
+	outboxID       int64
+	alertHistoryID *int64
 }
 
 // alertWebhook posts each alert to ALERT_WEBHOOK_URL once when it is raised and
@@ -282,7 +283,8 @@ type alertWebhook struct {
 
 	// open is the alerts raised and not cleared, each as it was raised. Only
 	// the checking goroutine uses it.
-	open map[alertKey]AlertEntry
+	open    map[alertKey]AlertEntry
+	openIDs map[alertKey]int64
 
 	// fromStart is alerts that were already open before this run started.
 	fromStart map[alertKey]AlertEntry
@@ -354,6 +356,7 @@ func newAlertWebhookWithStore(cfg AlertWebhookConfig, source AlertSource, settin
 		},
 		started:    time.Now(),
 		open:       make(map[alertKey]AlertEntry),
+		openIDs:    make(map[alertKey]int64),
 		fromStart:  make(map[alertKey]AlertEntry),
 		failed:     make(map[alertKey]struct{}),
 		wake:       make(chan struct{}, 1),
@@ -411,6 +414,7 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 			}
 		}
 		h.open[key] = a
+		h.openIDs[key] = r.ID
 		h.fromStart[key] = a
 	}
 }
@@ -547,7 +551,13 @@ func (h *alertWebhook) check(now time.Time) {
 	}
 	sortAlerts(cleared)
 	for _, a := range cleared {
-		h.enqueue(h.event(alertCleared, a))
+		key := keyOf(a)
+		var histID *int64
+		if id, ok := h.openIDs[key]; ok {
+			histID = &id
+			delete(h.openIDs, key)
+		}
+		h.enqueue(h.eventWithHistory(alertCleared, a, histID))
 	}
 	for _, a := range alerts {
 		key := keyOf(a)
@@ -561,6 +571,10 @@ func (h *alertWebhook) check(now time.Time) {
 
 // event is the post for a, raised or cleared.
 func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
+	return h.eventWithHistory(event, a, nil)
+}
+
+func (h *alertWebhook) eventWithHistory(event string, a AlertEntry, histID *int64) alertWebhookEvent {
 	key := keyOf(a)
 	since := a.Since.UTC().Truncate(time.Microsecond)
 	p := alertWebhookPayload{
@@ -594,7 +608,7 @@ func (h *alertWebhook) event(event string, a AlertEntry) alertWebhookEvent {
 		p.Link = h.cfg.PublicURL + "/admin/trips/" + strconv.FormatInt(a.Trip.ID, 10)
 		p.Text += " " + p.Link
 	}
-	return alertWebhookEvent{key: key, payload: p}
+	return alertWebhookEvent{key: key, alertHistoryID: histID, payload: p}
 }
 
 // alertText is one sentence on a, for a chat service to show as it is. at is
@@ -671,11 +685,12 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 		body, err := json.Marshal(ev.payload)
 		if err == nil {
 			id, err := h.store.EnqueueAlertWebhook(h.ctx, WebhookOutboxEntry{
-				EventID:       ev.payload.ID,
-				EventType:     ev.payload.Event,
-				Payload:       body,
-				NextAttemptAt: time.Now(),
-				CreatedAt:     time.Now(),
+				EventID:        ev.payload.ID,
+				AlertHistoryID: ev.alertHistoryID,
+				EventType:      ev.payload.Event,
+				Payload:        body,
+				NextAttemptAt:  time.Now(),
+				CreatedAt:      time.Now(),
 			})
 			if err == nil {
 				if id == 0 {

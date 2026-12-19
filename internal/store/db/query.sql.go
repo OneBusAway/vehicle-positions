@@ -1001,9 +1001,20 @@ INSERT INTO alert_webhook_outbox (
     event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, created_at
 ) VALUES (
     $1,
-    $2,
-    $3,
+    COALESCE(
+        $2,
+        (
+            SELECT id FROM alert_history
+            WHERE kind = $3->>'kind'
+              AND trip_id = ($3->>'trip_id')::bigint
+              AND gtfs_trip_id = $3->>'gtfs_trip_id'
+              AND cleared_at IS NULL
+            ORDER BY id DESC
+            LIMIT 1
+        )
+    ),
     $4,
+    $3,
     'pending',
     0,
     $5,
@@ -2472,11 +2483,7 @@ LEFT JOIN LATERAL (
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
-      AND (alert_history_id = ah.id
-           OR (payload->>'kind' = ah.kind
-               AND (payload->>'trip_id')::bigint = ah.trip_id
-               AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)))
+      AND alert_history_id = ah.id
     ORDER BY id DESC
     LIMIT 1
 ) awo ON true
