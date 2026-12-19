@@ -191,6 +191,20 @@ type OpenAlertRecord struct {
 	HasOutbox    bool
 }
 
+// ClearedAlertRecord is an alert cleared in alert_history whose clear may need
+// reconciliation if not yet recorded in the outbox.
+type ClearedAlertRecord struct {
+	ID           int64
+	Kind         string
+	VehicleID    string
+	VehicleLabel string
+	TripID       int64
+	GtfsTripID   string
+	RouteID      string
+	RaisedAt     time.Time
+	ClearedAt    time.Time
+}
+
 // WebhookOutboxEntry is a durable alert webhook delivery record.
 type WebhookOutboxEntry struct {
 	ID             int64
@@ -210,6 +224,7 @@ type WebhookOutboxEntry struct {
 // and reconciles active alerts across restarts.
 type AlertWebhookStore interface {
 	ListOpenAlertHistory(ctx context.Context) ([]OpenAlertRecord, error)
+	ListUnsentClearedAlertHistory(ctx context.Context) ([]ClearedAlertRecord, error)
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
 	ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error
@@ -416,6 +431,40 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 		h.open[key] = a
 		h.openIDs[key] = r.ID
 		h.fromStart[key] = a
+	}
+
+	unsent, err := h.store.ListUnsentClearedAlertHistory(initCtx)
+	if err != nil {
+		slog.Error("alert webhook: list unsent cleared alerts", "error", err)
+		return
+	}
+	for _, r := range unsent {
+		id := r.ID
+		a := AlertEntry{
+			Kind:  r.Kind,
+			Since: r.RaisedAt,
+			Trip: model.TripSummary{
+				ID:           r.TripID,
+				VehicleID:    r.VehicleID,
+				VehicleLabel: r.VehicleLabel,
+				GtfsTripID:   r.GtfsTripID,
+				RouteID:      r.RouteID,
+			},
+		}
+		if r.Kind == AlertNotStarted {
+			a.NextTrip = &AlertNextTrip{
+				GtfsTripID: r.GtfsTripID,
+				RouteID:    r.RouteID,
+			}
+			if h.schedule != nil {
+				if ix := h.schedule(); ix != nil {
+					if tr, ok := ix.Trip(r.GtfsTripID); ok {
+						a.NextTrip.BlockID = tr.BlockID
+					}
+				}
+			}
+		}
+		h.enqueue(h.eventWithHistory(alertCleared, a, &id))
 	}
 }
 

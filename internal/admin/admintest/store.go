@@ -364,6 +364,10 @@ func (n *NoopStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAler
 	return nil, nil
 }
 
+func (n *NoopStore) ListUnsentClearedAlertHistory(_ context.Context) ([]alerting.ClearedAlertRecord, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) EnqueueAlertWebhook(_ context.Context, e alerting.WebhookOutboxEntry) (int64, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()

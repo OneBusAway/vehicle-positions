@@ -1032,6 +1032,33 @@ LEFT JOIN LATERAL (
 WHERE ah.cleared_at IS NULL
 ORDER BY ah.id;
 
+-- name: ListUnsentClearedAlertHistory :many
+-- Finds alerts that were cleared in alert_history but whose cleared webhook
+-- event was never queued in alert_webhook_outbox (e.g. due to a crash between
+-- AlertRecorder.ClearAlert and alertWebhook.enqueue).
+SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
+       ah.raised_at, ah.cleared_at,
+       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
+FROM alert_history ah
+LEFT JOIN vehicles v ON v.id = ah.vehicle_id
+JOIN LATERAL (
+    SELECT id, payload
+    FROM alert_webhook_outbox
+    WHERE event_type = 'raised'
+      AND status != 'failed'
+      AND alert_history_id = ah.id
+    ORDER BY id DESC
+    LIMIT 1
+) awo ON true
+WHERE ah.cleared_at IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM alert_webhook_outbox c
+      WHERE c.event_type = 'cleared'
+        AND c.alert_history_id = ah.id
+  )
+ORDER BY ah.cleared_at;
+
 -- name: EnqueueAlertWebhook :one
 INSERT INTO alert_webhook_outbox (
     event_id, alert_history_id, event_type, payload, status, attempts, next_attempt_at, created_at

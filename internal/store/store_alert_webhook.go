@@ -39,6 +39,30 @@ func (s *Store) ListOpenAlertHistory(ctx context.Context) ([]alerting.OpenAlertR
 	return out, nil
 }
 
+// ListUnsentClearedAlertHistory returns alerts cleared in alert_history whose
+// cleared webhook post was never queued in the outbox.
+func (s *Store) ListUnsentClearedAlertHistory(ctx context.Context) ([]alerting.ClearedAlertRecord, error) {
+	rows, err := s.queries.ListUnsentClearedAlertHistory(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list unsent cleared alerts: %w", err)
+	}
+	records := make([]alerting.ClearedAlertRecord, len(rows))
+	for i, r := range rows {
+		records[i] = alerting.ClearedAlertRecord{
+			ID:           r.ID,
+			Kind:         r.Kind,
+			VehicleID:    r.VehicleID,
+			VehicleLabel: r.VehicleLabel,
+			TripID:       r.TripID,
+			GtfsTripID:   r.GtfsTripID,
+			RouteID:      r.RouteID,
+			RaisedAt:     r.RaisedAt.Time,
+			ClearedAt:    r.ClearedAt.Time,
+		}
+	}
+	return records, nil
+}
+
 // EnqueueAlertWebhook saves an outgoing webhook event to the outbox.
 // Duplicate event IDs are ignored.
 func (s *Store) EnqueueAlertWebhook(ctx context.Context, entry alerting.WebhookOutboxEntry) (int64, error) {

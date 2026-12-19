@@ -547,3 +547,59 @@ func TestStore_AlertWebhook_Retry_SupersededStaysFailed(t *testing.T) {
 	}
 	assert.True(t, found, "superseded raised alert should remain in failed state")
 }
+
+func TestStore_AlertWebhookOutbox_ListUnsentClearedAlertHistory(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	// 1. Alert is raised in alert_history and has a raised outbox entry
+	alertID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+	require.NoError(t, err)
+
+	entry := alerting.WebhookOutboxEntry{
+		EventID:        "evt-crash-test",
+		AlertHistoryID: &alertID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-crash-test","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt:  historyTime,
+		CreatedAt:      historyTime,
+	}
+	_, err = store.EnqueueAlertWebhook(ctx, entry)
+	require.NoError(t, err)
+
+	// While alert is still open, unsent cleared list is empty
+	unsent, err := store.ListUnsentClearedAlertHistory(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsent)
+
+	// 2. Alert is cleared in alert_history (simulating a crash before cleared webhook outbox is queued)
+	clearedAt := historyTime.Add(5 * time.Minute)
+	require.NoError(t, store.ClearAlert(ctx, alertID, clearedAt))
+
+	// Now it appears in unsent cleared list
+	unsentAfterClear, err := store.ListUnsentClearedAlertHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, unsentAfterClear, 1)
+	assert.Equal(t, alertID, unsentAfterClear[0].ID)
+
+	// 3. Once cleared webhook is enqueued, it is no longer unsent
+	clearedEntry := alerting.WebhookOutboxEntry{
+		EventID:        "evt-crash-cleared",
+		AlertHistoryID: &alertID,
+		EventType:      "cleared",
+		Payload:        []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-crash-cleared","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt:  clearedAt,
+		CreatedAt:      clearedAt,
+	}
+	_, err = store.EnqueueAlertWebhook(ctx, clearedEntry)
+	require.NoError(t, err)
+
+	unsentFinal, err := store.ListUnsentClearedAlertHistory(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsentFinal)
+}
