@@ -242,6 +242,14 @@ type AlertWatcher struct {
 	webhook *alertWebhook
 }
 
+// WakeWebhook signals the alert webhook worker to check for pending or
+// retried outbox posts immediately without waiting for its next interval.
+func (w *AlertWatcher) WakeWebhook() {
+	if w.webhook != nil {
+		w.webhook.Wake()
+	}
+}
+
 // NewAlertWatcher makes a watcher that reads the active trips from trips.
 func NewAlertWatcher(trips model.TripLister, settings AlertSettings) *AlertWatcher {
 	return &AlertWatcher{

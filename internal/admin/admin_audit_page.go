@@ -38,6 +38,10 @@ var auditActions = map[string]map[string]string{
 	audit.AuditTrip: {
 		audit.AuditEnd: "Ended trip",
 	},
+	audit.AuditAlertWebhook: {
+		audit.AuditRetry:    "Retried alert webhook",
+		audit.AuditRetryAll: "Retried all failed alert webhooks",
+	},
 	audit.AuditAPIKey: {
 		audit.AuditCreate:     "Created API key",
 		audit.AuditDeactivate: "Deactivated API key",

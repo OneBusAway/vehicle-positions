@@ -396,6 +396,19 @@ func (q *Queries) CountActiveVehicles(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countFailedAlertWebhooks = `-- name: CountFailedAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE status = 'failed'
+`
+
+func (q *Queries) CountFailedAlertWebhooks(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countFailedAlertWebhooks)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPendingAlertWebhooks = `-- name: CountPendingAlertWebhooks :one
 SELECT COUNT(*)::int
 FROM alert_webhook_outbox
@@ -2334,6 +2347,59 @@ func (q *Queries) ListEndedRiderNotices(ctx context.Context, arg ListEndedRiderN
 	return items, nil
 }
 
+const listFailedAlertWebhooks = `-- name: ListFailedAlertWebhooks :many
+SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at
+FROM alert_webhook_outbox
+WHERE status = 'failed'
+ORDER BY id DESC
+LIMIT $2 OFFSET $1
+`
+
+type ListFailedAlertWebhooksParams struct {
+	OffsetCount int32
+	LimitCount  int32
+}
+
+type ListFailedAlertWebhooksRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Attempts       int32
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) ListFailedAlertWebhooks(ctx context.Context, arg ListFailedAlertWebhooksParams) ([]ListFailedAlertWebhooksRow, error) {
+	rows, err := q.db.Query(ctx, listFailedAlertWebhooks, arg.OffsetCount, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFailedAlertWebhooksRow
+	for rows.Next() {
+		var i ListFailedAlertWebhooksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.AlertHistoryID,
+			&i.EventType,
+			&i.Payload,
+			&i.Attempts,
+			&i.LastError,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFeedHealthHours = `-- name: ListFeedHealthHours :many
 SELECT hour, reports_accepted, reports_ignored, reports_invalid, reports_unauthorized, reports_rate_limited,
        reports_server_error, feed_served, feed_refused, feed_invalid, feed_server_error, vehicles
@@ -3501,6 +3567,61 @@ type ReleaseClaimedAlertWebhooksParams struct {
 func (q *Queries) ReleaseClaimedAlertWebhooks(ctx context.Context, arg ReleaseClaimedAlertWebhooksParams) error {
 	_, err := q.db.Exec(ctx, releaseClaimedAlertWebhooks, arg.Now, arg.Ids)
 	return err
+}
+
+const retryAllFailedAlertWebhooks = `-- name: RetryAllFailedAlertWebhooks :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = $1,
+    last_error = ''
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.id > alert_webhook_outbox.id
+        AND later.status IN ('delivered', 'pending')
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+`
+
+func (q *Queries) RetryAllFailedAlertWebhooks(ctx context.Context, nextAttemptAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, retryAllFailedAlertWebhooks, nextAttemptAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retryFailedAlertWebhook = `-- name: RetryFailedAlertWebhook :execrows
+UPDATE alert_webhook_outbox
+SET status = 'pending',
+    attempts = 0,
+    next_attempt_at = $1,
+    last_error = ''
+WHERE alert_webhook_outbox.id = $2
+  AND alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.id > alert_webhook_outbox.id
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+`
+
+type RetryFailedAlertWebhookParams struct {
+	NextAttemptAt pgtype.Timestamptz
+	ID            int64
+}
+
+func (q *Queries) RetryFailedAlertWebhook(ctx context.Context, arg RetryFailedAlertWebhookParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retryFailedAlertWebhook, arg.NextAttemptAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const revokeToken = `-- name: RevokeToken :execrows

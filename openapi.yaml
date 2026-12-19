@@ -1394,7 +1394,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [vehicle, user, trip, api_key, session, notice]
+            enum: [vehicle, user, trip, api_key, session, notice, alert_webhook]
           description: |
             Only entries about this kind of object. `session` is the sign-ins,
             failed sign-ins and sign-outs. Omit for every kind.
@@ -3994,7 +3994,7 @@ components:
             viewer's entries.
         object_type:
           type: string
-          enum: [vehicle, user, trip, api_key, session, notice]
+          enum: [vehicle, user, trip, api_key, session, notice, alert_webhook]
         object_id:
           type: string
           description: |
@@ -4004,7 +4004,7 @@ components:
             account that could not be signed in to.
         action:
           type: string
-          enum: [create, update, activate, deactivate, delete, set_password, assign_vehicle, unassign_vehicle, end, sign_in, sign_out, sign_in_failed]
+          enum: [create, update, activate, deactivate, delete, set_password, assign_vehicle, unassign_vehicle, end, sign_in, sign_out, sign_in_failed, retry, retry_all]
         before:
           type: [object, 'null']
           description: |
