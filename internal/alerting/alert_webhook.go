@@ -796,9 +796,18 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, attempts int, err error) {
 	} else {
 		h.failedCount.Add(1)
 	}
+	// sending stays set until the outbox row has been marked. A status or
+	// stats read taken while that store write is in flight then still pairs
+	// Sending=true with a row CountPendingAlertWebhooks counts, so the row
+	// that has already been posted is subtracted instead of reported as
+	// waiting.
+	defer func() {
+		h.mu.Lock()
+		h.sending = false
+		h.sendingFromOutbox = false
+		h.mu.Unlock()
+	}()
 	h.mu.Lock()
-	h.sending = false
-	h.sendingFromOutbox = false
 	h.last = newAlertWebhookDelivery(ev, err, time.Now())
 	_, logged := h.failed[ev.key]
 	switch {
@@ -1026,17 +1035,31 @@ type AlertWebhookStats struct {
 func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
 	h.mu.Lock()
 	waiting := len(h.queue)
+	sending := h.sending
+	sendingFromOutbox := h.sendingFromOutbox
+	memoryOnly := 0
+	for _, ev := range h.queue {
+		if ev.outboxID == 0 {
+			memoryOnly++
+		}
+	}
 	h.mu.Unlock()
 
-	pending := -1
+	pending := waiting
 	if h.store != nil {
 		countCtx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		if count, err := h.store.CountPendingAlertWebhooks(countCtx); err == nil {
-			pending = count
+			// CountPendingAlertWebhooks counts outbox rows only, so the posts
+			// held in memory are added and the row being sent is subtracted,
+			// the same way status() reports Waiting.
+			pending = count + memoryOnly
+			if sending && sendingFromOutbox && pending > 0 {
+				pending--
+			}
+		} else {
+			pending = -1
 		}
-	} else {
-		pending = waiting
 	}
 
 	return AlertWebhookStats{
