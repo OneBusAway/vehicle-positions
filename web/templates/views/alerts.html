@@ -73,9 +73,12 @@
   <p class="card-note">Alerts are only on this page. To post them to a chat or another service as well, set ALERT_WEBHOOK_URL.</p>
   {{end}}
 
-  {{if .Failed}}
+    {{if .Failed}}
   <div style="margin-top:16px;display:flex;align-items:center;justify-content:space-between">
-    <h4 style="font-size:14px;font-weight:600;margin:0">Failed Deliveries</h4>
+    <div style="display:flex;align-items:center;gap:8px">
+      <h4 style="font-size:14px;font-weight:600;margin:0">Failed Deliveries</h4>
+      <span class="pill pill-warn">{{.FailedCount}} failed</span>
+    </div>
     {{if not $.Shell.ReadOnly}}
     <form method="post" action="/admin/alerts/webhooks/retry-all" style="margin:0">
       <button class="btn btn-sm" type="submit">Retry all</button>
@@ -83,7 +86,7 @@
     {{end}}
   </div>
   <div class="table-wrap" style="margin-top:8px"><table class="table table-dense">
-    <thead><tr><th>Alert</th><th>Attempts</th><th>Error</th><th>Failed at</th>{{if not $.Shell.ReadOnly}}<th>Action</th>{{end}}</tr></thead>
+    <thead><tr><th>Alert</th><th>Attempts</th><th>Error</th><th>Queued</th>{{if not $.Shell.ReadOnly}}<th>Action</th>{{end}}</tr></thead>
     <tbody>
       {{range .Failed}}
       <tr>
@@ -104,7 +107,6 @@
   </table></div>
   {{end}}
   {{end}}
-</section>
 </section>
 <details class="rules" data-keep-open="rules">
   <summary>What raises an alert</summary>

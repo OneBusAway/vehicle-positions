@@ -3575,11 +3575,19 @@ SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
     last_error = ''
-WHERE status = 'failed'
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.id > alert_webhook_outbox.id
+        AND later.status IN ('delivered', 'pending')
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
 `
 
-func (q *Queries) RetryAllFailedAlertWebhooks(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
-	result, err := q.db.Exec(ctx, retryAllFailedAlertWebhooks, now)
+func (q *Queries) RetryAllFailedAlertWebhooks(ctx context.Context, nextAttemptAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, retryAllFailedAlertWebhooks, nextAttemptAt)
 	if err != nil {
 		return 0, err
 	}
@@ -3592,16 +3600,25 @@ SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
     last_error = ''
-WHERE id = $2 AND status = 'failed'
+WHERE alert_webhook_outbox.id = $2
+  AND alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE later.id > alert_webhook_outbox.id
+        AND later.status IN ('delivered', 'pending')
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
 `
 
 type RetryFailedAlertWebhookParams struct {
-	Now pgtype.Timestamptz
-	ID  int64
+	NextAttemptAt pgtype.Timestamptz
+	ID            int64
 }
 
 func (q *Queries) RetryFailedAlertWebhook(ctx context.Context, arg RetryFailedAlertWebhookParams) (int64, error) {
-	result, err := q.db.Exec(ctx, retryFailedAlertWebhook, arg.Now, arg.ID)
+	result, err := q.db.Exec(ctx, retryFailedAlertWebhook, arg.NextAttemptAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}
