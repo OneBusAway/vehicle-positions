@@ -1025,7 +1025,16 @@ LEFT JOIN LATERAL (
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
-      AND alert_history_id = ah.id
+      AND (
+          alert_history_id = ah.id
+          OR (
+              alert_history_id IS NULL
+              AND payload->>'kind' = ah.kind
+              AND (payload->>'trip_id')::bigint = ah.trip_id
+              AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+              AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
+          )
+      )
     ORDER BY id DESC
     LIMIT 1
 ) awo ON true
@@ -1046,7 +1055,16 @@ JOIN LATERAL (
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
-      AND alert_history_id = ah.id
+      AND (
+          alert_history_id = ah.id
+          OR (
+              alert_history_id IS NULL
+              AND payload->>'kind' = ah.kind
+              AND (payload->>'trip_id')::bigint = ah.trip_id
+              AND payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+              AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
+          )
+      )
     ORDER BY id DESC
     LIMIT 1
 ) awo ON true
@@ -1055,7 +1073,15 @@ WHERE ah.cleared_at IS NOT NULL
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
-        AND c.alert_history_id = ah.id
+        AND (
+            c.alert_history_id = ah.id
+            OR (
+                c.alert_history_id IS NULL
+                AND c.payload->>'kind' = ah.kind
+                AND (c.payload->>'trip_id')::bigint = ah.trip_id
+                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+            )
+        )
   )
 ORDER BY ah.cleared_at;
 
@@ -1068,9 +1094,9 @@ INSERT INTO alert_webhook_outbox (
         sqlc.narg(alert_history_id),
         (
             SELECT id FROM alert_history
-            WHERE kind = sqlc.arg(payload)->>'kind'
-              AND trip_id = (sqlc.arg(payload)->>'trip_id')::bigint
-              AND gtfs_trip_id = sqlc.arg(payload)->>'gtfs_trip_id'
+            WHERE kind = (sqlc.arg(payload)::jsonb)->>'kind'
+              AND trip_id = ((sqlc.arg(payload)::jsonb)->>'trip_id')::bigint
+              AND gtfs_trip_id = (sqlc.arg(payload)::jsonb)->>'gtfs_trip_id'
               AND cleared_at IS NULL
             ORDER BY id DESC
             LIMIT 1

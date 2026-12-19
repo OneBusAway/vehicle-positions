@@ -881,19 +881,25 @@ func TestAlertWebhook_StatusWithStoreCountsWaitingAndMemoryFallback(t *testing.T
 }
 
 type fakeWebhookStore struct {
-	mu         sync.Mutex
-	openAlerts []alerting.OpenAlertRecord
-
-	unsentCleared []alerting.ClearedAlertRecord
-
+	mu             sync.Mutex
+	openAlerts     []alerting.OpenAlertRecord
+	unsentCleared  []alerting.ClearedAlertRecord
 	enqueued       []alerting.WebhookOutboxEntry
 	deliveredIDs   []int64
 	failedIDs      []int64
 	claims         map[int64]time.Time
 	nextID         int64
+	nextAlertID    int64
 	failDeliver    bool
 	failEnqueue    bool
 	onCountPending func()
+}
+
+func (s *fakeWebhookStore) RaiseAlert(_ context.Context, _ alerting.AlertEntry) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextAlertID++
+	return s.nextAlertID, nil
 }
 
 func (s *fakeWebhookStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {

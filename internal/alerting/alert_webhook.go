@@ -223,6 +223,7 @@ type WebhookOutboxEntry struct {
 // AlertWebhookStore is where the alert webhook persists outbox deliveries
 // and reconciles active alerts across restarts.
 type AlertWebhookStore interface {
+	RaiseAlert(ctx context.Context, a AlertEntry) (int64, error)
 	ListOpenAlertHistory(ctx context.Context) ([]OpenAlertRecord, error)
 	ListUnsentClearedAlertHistory(ctx context.Context) ([]ClearedAlertRecord, error)
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
@@ -613,8 +614,15 @@ func (h *alertWebhook) check(now time.Time) {
 		if _, ok := h.open[key]; ok {
 			continue
 		}
+		var histID *int64
+		if h.store != nil {
+			if id, err := h.store.RaiseAlert(ctx, a); err == nil {
+				histID = &id
+				h.openIDs[key] = id
+			}
+		}
 		h.open[key] = a
-		h.enqueue(h.event(alertRaised, a))
+		h.enqueue(h.eventWithHistory(alertRaised, a, histID))
 	}
 }
 

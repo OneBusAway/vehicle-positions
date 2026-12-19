@@ -1,0 +1,1 @@
+-- no-op: keeping alert_history_id populated is backward compatible
