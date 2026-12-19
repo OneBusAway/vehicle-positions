@@ -260,7 +260,7 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 			if stats := alerts.WebhookStats(r.Context()); stats != nil {
 				if stats.Pending >= 0 {
 					writeMetric(&out, "vehicle_positions_alert_webhook_outbox_pending", "gauge",
-						"Number of alert webhook posts currently waiting in the outbox.",
+						"Number of alert webhook posts queued for delivery, including posts held in memory when the outbox could not be written.",
 						metricSample{value: uint64(stats.Pending)})
 				}
 				writeMetric(&out, "vehicle_positions_alert_webhook_deliveries_total", "counter",

@@ -897,7 +897,7 @@ scrape_configs:
 | `vehicle_positions_db_pool_connections{state}`, `vehicle_positions_db_pool_max_connections` | Current acquired, idle, total and constructing connections, and the configured maximum. |
 | `vehicle_positions_db_pool_acquires_total`, `_canceled_acquires_total`, `_empty_acquires_total` | Successful acquisitions, acquisitions canceled by their context, and successful acquisitions that waited because the pool was empty. |
 | `vehicle_positions_db_pool_connections_created_total`, `..._connections_destroyed_total{reason}` | Connection construction attempts initiated by the pool (including failed attempts), and connections destroyed by the pool, with destruction reason `max_lifetime` or `idle`. |
-| `vehicle_positions_alert_webhook_outbox_pending` | Number of alert webhook posts currently waiting in the outbox. |
+| `vehicle_positions_alert_webhook_outbox_pending` | Number of alert webhook posts queued for delivery, including posts held in memory when the outbox could not be written. |
 | `vehicle_positions_alert_webhook_deliveries_total{outcome}` | Counter of alert webhook deliveries completed since startup: `delivered`, `failed` (posts the server gave up on; these are not sent again). |
 | `vehicle_positions_alert_webhook_delivery_attempts_total` | Counter of HTTP post attempts to the alert webhook endpoint. |
 | `vehicle_positions_retention_prune_runs_total{pruner,status}` | Retention sweeps executed by pruner (`location`, `audit`, `tokens`, `webhooks`) and status (`success`, `error`). |
