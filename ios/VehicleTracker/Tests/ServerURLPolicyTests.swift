@@ -11,6 +11,7 @@ import Testing
         ("http://aarons-mac.local:8080", true),
         ("http://sub.aarons-mac.local:8080", true),
         ("https:///path", false),
+        ("https://:8080", false),
         ("http://.local:8080", false),
         ("http://..local:8080", false),
         ("http://foo..local:8080", false),
