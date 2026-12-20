@@ -319,7 +319,7 @@ func TestHandleCreateAssignment_TypeMismatchSanitized(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	errMsg := apitest.DecodeAssignmentError(t, w)
-	assert.Contains(t, errMsg, "invalid JSON:")
+	assert.Contains(t, errMsg, `invalid JSON: field "user_id" has invalid type`)
 	assert.NotContains(t, errMsg, "Go struct field")
 	assert.NotContains(t, errMsg, "AssignmentRequest")
 }
