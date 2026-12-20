@@ -38,6 +38,13 @@ import Testing
             let reporter = self.reporter
             return await poll(timeout: timeout) { await reporter.pendingFixCount >= count }
         }
+        /// Polls (real time) until a caller is waiting on a teardown or a
+        /// registration another one has in flight: only then does it say
+        /// anything that the caller has not gone ahead.
+        func waitForJoinedWaiter(timeout: Duration = .seconds(5)) async -> Bool {
+            let reporter = self.reporter
+            return await poll(timeout: timeout) { await reporter.joinedWaiterCount == 1 }
+        }
     }
 
     @Test func registersStartsUploadsAndEnds() async throws {
@@ -560,7 +567,7 @@ import Testing
         let (e1, firstEnd) = try await beginHeldEnd(env)
 
         let secondStart = Task { try await env.reporter.start(TripDescriptor(tripID: "T2")) }
-        try await Task.sleep(for: .milliseconds(30))
+        #expect(await env.waitForJoinedWaiter())
         #expect(env.transport.requests(matching: "POST end").count == 1, "end request must be held in flight")
         #expect(env.transport.requests(matching: "POST rides").count == 1, "new ride must wait for active teardown")
         #expect(env.location.handles.count == 1, "new background handle must not overlap the closing one")
@@ -594,7 +601,7 @@ import Testing
             await env.reporter.end(reason: .maxDuration)
             await flag.mark()
         }
-        try await Task.sleep(for: .milliseconds(30))
+        #expect(await env.waitForJoinedWaiter())
         #expect(await flag.completed == false, "concurrent end must await the active teardown")
         #expect(await env.reporter.isActive)
         #expect(env.transport.requests(matching: "POST end").count == 1)
@@ -613,7 +620,7 @@ import Testing
         let (e1, firstEnd) = try await beginHeldEnd(env)
 
         let cancelledStart = Task { try await env.reporter.start(TripDescriptor(tripID: "T2")) }
-        try await Task.sleep(for: .milliseconds(30))
+        #expect(await env.waitForJoinedWaiter())
         cancelledStart.cancel()
         env.transport.release("POST end")
 
@@ -635,7 +642,7 @@ import Testing
         let statusTask = Task { try await env.reporter.tripStatus(tripID: "T1", startDate: nil) }
         #expect(await env.transport.waitForRequest(matching: "POST register"))
         let startTask = Task { try await env.reporter.start(TripDescriptor(tripID: "T1")) }
-        try await Task.sleep(for: .milliseconds(30))
+        #expect(await env.waitForJoinedWaiter())
         #expect(env.transport.requests(matching: "POST register").count == 1, "start shares the in-flight registration")
 
         env.transport.release("POST register")
