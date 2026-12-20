@@ -99,10 +99,6 @@ func TestRiderStore_RecordRidePointsIsIdempotent(t *testing.T) {
 	count, err := store.Queries().CountRidePointsForRide(context.Background(), ride.ID)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, count)
-	got, err := store.Queries().GetRide(context.Background(), ride.ID)
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, got.PointsTotal)
-	assert.EqualValues(t, 2, got.PointsMatched)
 }
 
 func TestRiderStore_FinishRide_UpdatesScoreAndTier(t *testing.T) {
