@@ -1229,6 +1229,6 @@ func TestHandleCreateUser_TypeMismatchSanitized(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	var resp map[string]string
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	assert.Contains(t, resp["error"], "invalid JSON:")
+	assert.Contains(t, resp["error"], `invalid JSON: field "name" has invalid type`)
 	assert.NotContains(t, resp["error"], "Go struct field")
 }
