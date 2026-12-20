@@ -849,7 +849,6 @@ func shapeFromStops(stopTimes []gtfs.ScheduledStopTime) *ShapeGeom {
 	return NewShapeGeom(points)
 }
 
-// sortedBySequence returns a copy of stopTimes in stop_sequence order.
 // ordinaryStopTimes is a trip's stop times without its GTFS-Flex rows: a
 // window, a location or a location group is no stop, and a row that has none
 // has no stop id and no arrival time to order the trip by.
@@ -860,6 +859,7 @@ func ordinaryStopTimes(stopTimes []gtfs.ScheduledStopTime) []gtfs.ScheduledStopT
 	return slices.DeleteFunc(slices.Clone(stopTimes), gtfs.ScheduledStopTime.IsFlex)
 }
 
+// sortedBySequence returns a copy of stopTimes in stop_sequence order.
 func sortedBySequence(stopTimes []gtfs.ScheduledStopTime) []gtfs.ScheduledStopTime {
 	sorted := slices.Clone(stopTimes)
 	slices.SortStableFunc(sorted, func(a, b gtfs.ScheduledStopTime) int {
