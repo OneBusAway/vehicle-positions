@@ -158,6 +158,34 @@ class RepositoriesTest {
         server.close()
     }
 
+    @Test fun `a sign-in that can't be saved hands the queue back to the driver still signed in`() = runTest {
+        val server = MockWebServer().apply { start() }
+        repeat(2) { server.enqueue(MockResponse.Builder().body("""{"access_token":"jwt-b","refresh_token":"r-b","expires_in":900}""").build()) }
+        val url = server.url("/").toString()
+        val accountA = offlineQueueAccount(url, "a@example.com")
+        val queue = FakeOfflineFixQueue().apply { claimFor(accountA) }
+        val saved = FakeSessionStore().apply { state.value = Session(url, "jwt-a", 0L, email = "a@example.com") }
+        var full = true
+        val sessions = object : SessionStore by saved {
+            override suspend fun saveLogin(serverUrl: String, email: String, tokens: IssuedTokens) {
+                if (full) throw IOException("No space left on device")
+                saved.saveLogin(serverUrl, email, tokens)
+            }
+        }
+        val repo = AuthRepository(sessions, FakeTripStateStore(), ApiFactory { null }, noLogout, queue, FakeBacklogUploadScheduler(), clock = { 0L })
+
+        assertTrue(repo.login(url, "b@example.com", "pw").isFailure)
+        assertEquals("jwt-a", saved.session.first().token)
+        assertEquals(accountA, queue.owner())
+
+        // A's trip is still running, offline.
+        queue.add(queuedFix("bus-1"))
+        full = false
+        assertTrue(repo.login(url, "b@example.com", "pw").isSuccess)
+        assertEquals("A's fix would upload as B's", 0, queue.queued.size)
+        server.close()
+    }
+
     @Test fun `signing in to another server drops the trip stored for the old one`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse.Builder().code(401).body("""{"error":"invalid email or password"}""").build())

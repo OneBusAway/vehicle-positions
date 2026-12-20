@@ -37,8 +37,16 @@ class AuthRepository @Inject constructor(
         } else {
             dropTripFromAnotherServer(serverUrl)
             dropOccupancyForAnotherDriver(jwtSubject(resp.accessToken))
+            val previousOwner = offlineQueue.owner()
             offlineQueue.claimFor(offlineQueueAccount(serverUrl, email))
-            sessionStore.saveLogin(serverUrl, email, resp.issuedAt(clock()))
+            try {
+                sessionStore.saveLogin(serverUrl, email, resp.issuedAt(clock()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handQueueBackTo(previousOwner)
+                throw e
+            }
             // The fixes left in the queue now are this driver's. A backlog job that ran while nobody was signed in to
             // them gave up and won't run again until another fix is queued, which may be the next trip's. One that the
             // server refused while the session was over may be hours into its wait, and none can be getting through:
@@ -50,6 +58,18 @@ class AuthRepository @Inject constructor(
         throw e
     } catch (e: Exception) {
         Result.failure(mapLoginError(e, serverUrl))
+    }
+
+    /**
+     * For a sign-in that could not be saved. A driver signed in before it still is, and a trip they have running may queue
+     * more fixes: in a queue left with the driver who tried, those would go up as theirs at their next sign-in.
+     */
+    private suspend fun handQueueBackTo(previousOwner: String?) {
+        try {
+            previousOwner?.let { offlineQueue.claimFor(it) }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Could not hand the queued fixes back after a sign-in that was not saved", e)
+        }
     }
 
     /**
