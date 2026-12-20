@@ -89,6 +89,58 @@ func TestStore_SaveLocationHistory(t *testing.T) {
 	assert.Equal(t, []float64{4}, latitudes(next.ID), "no backlog from the trip before")
 }
 
+// TestStore_SaveLocationHistory_KeepsEveryColumn: the batch shares the
+// statement's SQL text with sqlc, but its arguments are listed by hand, so
+// every column gets a value no other column of its type has. Two arguments of
+// one type in the wrong order would still build and pass the other tests.
+func TestStore_SaveLocationHistory_KeepsEveryColumn(t *testing.T) {
+	store := storetest.New(t)
+	storetest.ClearTripTestData(t, store)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, store) })
+	ctx := context.Background()
+
+	userID := storetest.SetupTripUser(t, store, "Column Driver", "columns@test.com", "bus-col", "Bus Col")
+	driverID := strconv.FormatInt(userID, 10)
+	bearing, speed, accuracy, occupancy := 90.0, 12.5, 4.0, "FEW_SEATS_AVAILABLE"
+	ts := time.Now().Add(-time.Minute).Unix()
+	saved, err := store.SaveLocationHistory(ctx, userID, "bus-col", []*model.LocationReport{{
+		VehicleID: "bus-col", TripID: "T-col", RouteID: "R-col", StartDate: "20261220",
+		Latitude: 47.61, Longitude: -122.33, Bearing: &bearing, Speed: &speed, Accuracy: &accuracy,
+		Timestamp: ts, DriverID: driverID, OccupancyStatus: &occupancy,
+	}})
+	require.NoError(t, err)
+	require.Equal(t, 1, saved)
+
+	var (
+		vehicleID, tripID, routeID, startDate, gotDriverID string
+		latitude, longitude                                float64
+		gotBearing, gotSpeed, gotAccuracy                  *float64
+		timestamp                                          int64
+		gotOccupancy                                       *string
+	)
+	require.NoError(t, store.Pool().QueryRow(ctx,
+		`SELECT vehicle_id, trip_id, route_id, start_date, latitude, longitude, bearing, speed, accuracy, timestamp, driver_id, occupancy_status
+		 FROM location_points WHERE vehicle_id = 'bus-col'`,
+	).Scan(&vehicleID, &tripID, &routeID, &startDate, &latitude, &longitude, &gotBearing, &gotSpeed, &gotAccuracy, &timestamp, &gotDriverID, &gotOccupancy))
+
+	assert.Equal(t, "bus-col", vehicleID)
+	assert.Equal(t, "T-col", tripID)
+	assert.Equal(t, "R-col", routeID)
+	assert.Equal(t, "20261220", startDate)
+	assert.Equal(t, 47.61, latitude)
+	assert.Equal(t, -122.33, longitude)
+	require.NotNil(t, gotBearing)
+	require.NotNil(t, gotSpeed)
+	require.NotNil(t, gotAccuracy)
+	assert.Equal(t, bearing, *gotBearing)
+	assert.Equal(t, speed, *gotSpeed)
+	assert.Equal(t, accuracy, *gotAccuracy)
+	assert.Equal(t, ts, timestamp)
+	assert.Equal(t, driverID, gotDriverID)
+	require.NotNil(t, gotOccupancy)
+	assert.Equal(t, occupancy, *gotOccupancy)
+}
+
 // TestStore_ListTripLocations_LiveFixFromTripBefore: after a short layover, a
 // fix recorded during the first trip and received two minutes into the next
 // is young enough to count as live, but it was not driven on the next trip.
