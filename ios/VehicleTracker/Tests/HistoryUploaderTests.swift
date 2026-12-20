@@ -234,6 +234,8 @@ import VehiclePositionsKit
         #expect(try await queue.oldest(10, for: ana).isEmpty)
         #expect(try await queue.oldest(10, for: ben) == [bensFix])
 
+        #expect(await history.uploadIfIdle(through: api, expectedOwner: expected) == .ownerChanged)
+        settings.email = ""
         #expect(await history.uploadIfIdle(through: api, expectedOwner: expected) == .notSignedIn)
         #expect(api.historyUploads.isEmpty)
     }

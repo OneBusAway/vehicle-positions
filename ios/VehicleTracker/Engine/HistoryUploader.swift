@@ -37,6 +37,9 @@ nonisolated enum HistoryUpload: Sendable, Equatable {
     case kept
     /// Nobody is signed in to send them as.
     case notSignedIn
+    /// Someone else, or another server, is signed in than the one the upload
+    /// was for.
+    case ownerChanged
 }
 
 /// Keeps the reports `LocationReporter` could not send for want of a
@@ -183,14 +186,14 @@ final class HistoryUploader {
     @discardableResult
     func uploadIfIdle(through api: any TrackerAPI, expectedOwner: OfflineFixQueue.Owner? = nil) async -> HistoryUpload? {
         if let expectedOwner, owner != expectedOwner {
-            return .notSignedIn
+            return owner == nil ? .notSignedIn : .ownerChanged
         }
         // Checked and set with no await between, so two callers can't both
         // find no upload out.
         guard !isUploading else { return nil }
         isUploading = true
         defer { isUploading = false }
-        return await uploadOneBatch(through: api, expectedOwner: expectedOwner)
+        return await uploadOneBatch(through: api)
     }
 
     /// Counts the reports kept for the driver signed in into `waiting`. A
@@ -279,7 +282,7 @@ final class HistoryUploader {
         await countWaiting()
         while let client = api() {
             switch await uploadIfIdle(through: client) {
-            case .kept?, .nothingQueued?, .notSignedIn?:
+            case .kept?, .nothingQueued?, .notSignedIn?, .ownerChanged?:
                 return
             case .batchSent?, nil:
                 // nil: another upload is out, so this one tries after it.
@@ -366,8 +369,8 @@ final class HistoryUploader {
         }
     }
 
-    private func uploadOneBatch(through api: any TrackerAPI, expectedOwner: OfflineFixQueue.Owner? = nil) async -> HistoryUpload {
-        guard let owner, expectedOwner == nil || owner == expectedOwner else { return .notSignedIn }
+    private func uploadOneBatch(through api: any TrackerAPI) async -> HistoryUpload {
+        guard let owner else { return .notSignedIn }
         do {
             // The whole queue, as more reports than a batch holds can be too
             // old, and none of those is sent.
