@@ -181,12 +181,6 @@ class LocationTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopTrackingWork()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         // Always claim foreground status first, per the location-type FGS contract, before doing
         // anything else — this also restores the "active" notification on a resume-from-degraded.
         val foreground = startForegroundOrAskDriver(
@@ -337,8 +331,4 @@ class LocationTrackingService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    companion object {
-        const val ACTION_STOP = "org.onebusaway.vehicletracker.action.STOP_TRACKING"
-    }
 }
