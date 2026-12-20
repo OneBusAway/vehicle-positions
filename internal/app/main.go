@@ -122,6 +122,14 @@ func (s serverStoreWithRetention) RetentionStats() retention.RetentionStats {
 	return retention.RetentionStats{}
 }
 
+// newMux finds the pool and pruner metrics by asking the store for these
+// interfaces, so a wrapper that lost them would drop their series from
+// /metrics and still build. These make it fail to build instead.
+var (
+	_ api.DatabasePoolStatsProvider = serverStoreWithRetention{}
+	_ api.RetentionStatsProvider    = serverStoreWithRetention{}
+)
+
 // newMux wires all application routes and returns the configured ServeMux.
 // Extracting route registration here allows tests to build the real mux
 // without a live database, catching middleware wiring gaps like the one fixed
