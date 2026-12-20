@@ -599,7 +599,7 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
                     load {
                         try await self.session.start(vehicle: vehicle, tripID: trip.id)
                     } then: { [weak self] _ in
-                        self?.interface.popToRootTemplate(animated: true, completion: nil)
+                        self?.popPickersToRoot()
                     } failed: { [weak self] error in
                         CarPlayTemplates.startRefusedAlert(error, vehicleID: vehicle.id) { self?.dismissAlert() }
                     }
