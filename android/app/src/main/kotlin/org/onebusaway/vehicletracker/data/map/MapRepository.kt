@@ -122,7 +122,8 @@ class MapRepository @Inject constructor(
 
     /**
      * Runs [work] for the driver signed in, once what is under way has stopped. With [nudges], one for the same sign-in
-     * already under way is left to go on, and one waiting to retry asks at once instead.
+     * already under way is left to go on, and one waiting to retry asks at once instead. [canBeNudged] says whether
+     * [work] may be the one left to go on: when it may not, as for a delete, the next call waits for it and then runs.
      */
     private fun runNext(
         nudges: Boolean = false,
