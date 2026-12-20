@@ -222,7 +222,8 @@ public actor RideReporter {
 
         // Reclaim synchronously before suspending so a concurrent upload failure
         // (which sees `ending == true` and skips restoring) cannot clear `inFlight`
-        // before `performEnd` runs.
+        // before `performEnd` runs. If the server did get the batch, sending it
+        // again costs nothing: it ignores points it already has.
         if reason.disposition != .silent, let inFlight = active?.inFlight, !inFlight.isEmpty {
             active?.buffer.restore(inFlight, now: clock.now)
             active?.inFlight = []
