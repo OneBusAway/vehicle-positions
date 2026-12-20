@@ -990,7 +990,7 @@ import VehiclePositionsKit
         #expect(await eventually { gate.asked.count == 1 })
 
         let second = Task { try await s.myTrips(limit: 50, offset: 0) }
-        await Task.yield()
+        #expect(await eventually { s.pendingEndsWaiters.count == 1 })
         #expect(gate.asked.count == 1, "the second caller waits for the first instead of sending a duplicate")
 
         gate.fire()
@@ -1022,7 +1022,7 @@ import VehiclePositionsKit
         #expect(await eventually { gate.asked.count == 1 })
 
         let second = Task { try await s.myTrips(limit: 50, offset: 0) }
-        await Task.yield()
+        #expect(await eventually { s.pendingEndsWaiters.count == 1 })
 
         try await s.signIn(serverURL: otherServer, email: "d@test.com", password: "pw")
 
