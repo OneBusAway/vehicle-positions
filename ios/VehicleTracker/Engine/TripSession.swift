@@ -149,7 +149,7 @@ final class TripSession {
     /// The generation whose sign-out is waiting on the server, if any.
     private var signingOutGeneration: Int?
     private var isSendingPendingEnds = false
-    private var pendingEndsWaiters: [Int: CheckedContinuation<Void, any Error>] = [:]
+    private(set) var pendingEndsWaiters: [Int: CheckedContinuation<Void, any Error>] = [:]
     private var nextPendingEndsWaiterID = 0
     /// A sign-out is waiting on the server for the current session. No trip
     /// may start or resume meanwhile: the logout is revoking the token it
