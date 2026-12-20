@@ -58,6 +58,10 @@ public actor RideReporter {
     private var startTask: Task<AsyncStream<RideEvent>, any Error>?
     /// Single-flights concurrent device registrations across `start` and `tripStatus`.
     private var registerTask: Task<RegisterResponse, any Error>?
+    /// Callers waiting on work another caller already has in flight: a teardown
+    /// or a registration. Internal, and only tests read it: it is how they know
+    /// a second caller is waiting before they assert what it has not done.
+    private(set) var joinedWaiterCount = 0
 
     public init(
         configuration: RideReporterConfiguration,
@@ -215,6 +219,8 @@ public actor RideReporter {
     /// Ends the running ride, or waits for an in-flight teardown to finish. Safe to call from either loop.
     public func end(reason: RideEndReason = .userRequested) async {
         if let existing = active?.endTask {
+            joinedWaiterCount += 1
+            defer { joinedWaiterCount -= 1 }
             await existing.value
             return
         }
@@ -411,6 +417,7 @@ public actor RideReporter {
         if let existing = registerTask {
             task = existing
             ownsTask = false
+            joinedWaiterCount += 1
         } else {
             let newTask = Task { [weak self] () -> RegisterResponse in
                 guard let self else { throw CancellationError() }
@@ -421,6 +428,7 @@ public actor RideReporter {
             ownsTask = true
         }
         defer {
+            if !ownsTask { joinedWaiterCount -= 1 }
             if ownsTask, registerTask == task { registerTask = nil }
         }
         let response = try await task.value
