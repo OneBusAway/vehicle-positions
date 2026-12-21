@@ -499,6 +499,53 @@ import VehiclePositionsKit
         #expect(try await OfflineFixQueue(directory: directory).oldest(10, for: ben).isEmpty, "and off disk")
     }
 
+    @Test func drainStopsIfOwnerChangesBetweenBatches() async throws {
+        defer { cleanUp() }
+        let (history, queue, settings) = try uploader()
+        try await keep(150, for: ana, in: queue)
+        let staleClient = FakeTrackerAPI()
+        let handed = Handed(staleClient)
+
+        history.drain { handed.api }
+        #expect(await eventually { interval.asked.count == 1 })
+        #expect(staleClient.historyUploads.map(\.points.count) == [80])
+
+        // Another driver signs in (even before the caller's api closure rotates)
+        // with their own queued report.
+        settings.email = "ben@example.org"
+        try await keep(1, for: ben, in: queue)
+
+        interval.fire()
+        #expect(await eventually { background.running == 0 })
+        #expect(staleClient.historyUploads.count == 1, "ana's drain must not continue after owner changes")
+        #expect(try await queue.oldest(10, for: ben).count == 1)
+    }
+
+    @Test func drainReplacesStaleDrainWhenOwnerChanges() async throws {
+        defer { cleanUp() }
+        let (history, queue, settings) = try uploader()
+        try await keep(150, for: ana, in: queue)
+        let anaAPI = FakeTrackerAPI()
+        let benAPI = FakeTrackerAPI()
+
+        let anaDrain = history.drain { anaAPI }
+        #expect(await eventually { interval.asked.count == 1 })
+
+        settings.email = "ben@example.org"
+        try await keep(1, for: ben, in: queue)
+
+        let benDrain = history.drain { benAPI }
+        await anaDrain.value
+        #expect(await eventually { interval.asked.count == 2 })
+        #expect(benAPI.historyUploads.map(\.points.count) == [1])
+
+        interval.fire()
+        await benDrain.value
+        #expect(await eventually { background.running == 0 })
+        #expect(anaAPI.historyUploads.count == 1)
+        #expect(try await queue.oldest(10, for: ben).isEmpty)
+    }
+
     @Test func withNobodySignedInNothingIsDropped() async throws {
         defer { cleanUp() }
         let (history, queue, settings) = try uploader()
