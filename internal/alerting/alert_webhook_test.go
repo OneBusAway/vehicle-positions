@@ -993,22 +993,31 @@ func TestAlertWebhook_StatsCountsMemoryOnlyPosts(t *testing.T) {
 	}, 5*time.Second, time.Millisecond)
 }
 
+type clearCall struct {
+	id int64
+	at time.Time
+}
+
 type fakeWebhookStore struct {
-	mu               sync.Mutex
-	trackOpenHistory bool
-	openAlerts       []alerting.OpenAlertRecord
-	clearedHistory   map[int64]time.Time
-	unsentCleared    []alerting.ClearedAlertRecord
-	enqueued         []alerting.WebhookOutboxEntry
-	deliveredIDs     []int64
-	failedIDs        []int64
-	claims           map[int64]time.Time
-	nextID           int64
-	nextAlertID      int64
-	failDeliver      bool
-	failEnqueue      bool
-	onCountPending   func()
-	onMarkDelivered  func()
+	mu                  sync.Mutex
+	trackOpenHistory    bool
+	openAlerts          []alerting.OpenAlertRecord
+	clearedHistory      map[int64]time.Time
+	clearAlertCalls     []clearCall
+	clearLeftOpenCalls  []time.Time
+	unsentCleared       []alerting.ClearedAlertRecord
+	enqueued            []alerting.WebhookOutboxEntry
+	deliveredIDs        []int64
+	failedIDs           []int64
+	claims              map[int64]time.Time
+	nextID              int64
+	nextAlertID         int64
+	failDeliver         bool
+	failEnqueue         bool
+	onCountPending      func()
+	onMarkDelivered     func()
+	onListOpen          func()
+	beforeClearLeftOpen func()
 }
 
 func (s *fakeWebhookStore) RaiseAlert(_ context.Context, a alerting.AlertEntry) (int64, error) {
@@ -1045,6 +1054,7 @@ func (s *fakeWebhookStore) RaiseAlert(_ context.Context, a alerting.AlertEntry) 
 func (s *fakeWebhookStore) ClearAlert(_ context.Context, id int64, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clearAlertCalls = append(s.clearAlertCalls, clearCall{id: id, at: at})
 	if s.clearedHistory == nil {
 		s.clearedHistory = make(map[int64]time.Time)
 	}
@@ -1059,7 +1069,15 @@ func (s *fakeWebhookStore) ClearAlert(_ context.Context, id int64, at time.Time)
 
 func (s *fakeWebhookStore) ClearAlertsLeftOpen(_ context.Context, keep []int64, at time.Time) (int64, error) {
 	s.mu.Lock()
+	hook := s.beforeClearLeftOpen
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+
+	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clearLeftOpenCalls = append(s.clearLeftOpenCalls, at)
 	kept := make(map[int64]bool, len(keep))
 	for _, id := range keep {
 		kept[id] = true
@@ -1083,8 +1101,13 @@ func (s *fakeWebhookStore) ClearAlertsLeftOpen(_ context.Context, keep []int64, 
 
 func (s *fakeWebhookStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.openAlerts), nil
+	out := slices.Clone(s.openAlerts)
+	hook := s.onListOpen
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return out, nil
 }
 
 func (s *fakeWebhookStore) ListUnsentClearedAlertHistory(_ context.Context) ([]alerting.ClearedAlertRecord, error) {
@@ -1514,6 +1537,8 @@ func TestStartAlertJobs_PreRestartClearUsesWatchingSince(t *testing.T) {
 	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
 	watcher.SetWatchingSince(watchingSince)
 
+	listed := make(chan struct{})
+	var listedOnce sync.Once
 	store := &fakeWebhookStore{
 		openAlerts: []alerting.OpenAlertRecord{
 			{
@@ -1527,6 +1552,15 @@ func TestStartAlertJobs_PreRestartClearUsesWatchingSince(t *testing.T) {
 				HasOutbox:  true,
 			},
 		},
+		onListOpen: func() {
+			listedOnce.Do(func() { close(listed) })
+		},
+		beforeClearLeftOpen: func() {
+			select {
+			case <-listed:
+			case <-time.After(2 * time.Second):
+			}
+		},
 	}
 	timing := alertingtest.WebhookTiming()
 	stop := alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, timing)
@@ -1536,12 +1570,13 @@ func TestStartAlertJobs_PreRestartClearUsesWatchingSince(t *testing.T) {
 	require.Eventually(t, func() bool {
 		store.mu.Lock()
 		defer store.mu.Unlock()
-		_, ok := store.clearedHistory[101]
-		return ok
+		return len(store.clearAlertCalls) > 0 && len(store.clearLeftOpenCalls) > 0
 	}, 5*time.Second, time.Millisecond)
 
 	store.mu.Lock()
-	assert.Equal(t, watchingSince, store.clearedHistory[101], "both AlertRecorder and alertWebhook must stamp alerts.watchingSince")
+	assert.Contains(t, store.clearAlertCalls, clearCall{id: 101, at: watchingSince}, "alertWebhook.ClearAlert must pass alerts.watchingSince")
+	assert.Contains(t, store.clearLeftOpenCalls, watchingSince, "AlertRecorder.ClearAlertsLeftOpen must pass alerts.watchingSince")
+	assert.Equal(t, watchingSince, store.clearedHistory[101])
 	store.mu.Unlock()
 }
 
