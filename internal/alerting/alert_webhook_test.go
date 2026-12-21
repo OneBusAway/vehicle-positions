@@ -994,26 +994,67 @@ func TestAlertWebhook_StatsCountsMemoryOnlyPosts(t *testing.T) {
 }
 
 type fakeWebhookStore struct {
-	mu              sync.Mutex
-	openAlerts      []alerting.OpenAlertRecord
-	unsentCleared   []alerting.ClearedAlertRecord
-	enqueued        []alerting.WebhookOutboxEntry
-	deliveredIDs    []int64
-	failedIDs       []int64
-	claims          map[int64]time.Time
-	nextID          int64
-	nextAlertID     int64
-	failDeliver     bool
-	failEnqueue     bool
-	onCountPending  func()
-	onMarkDelivered func()
+	mu               sync.Mutex
+	trackOpenHistory bool
+	openAlerts       []alerting.OpenAlertRecord
+	clearedHistory   map[int64]time.Time
+	unsentCleared    []alerting.ClearedAlertRecord
+	enqueued         []alerting.WebhookOutboxEntry
+	deliveredIDs     []int64
+	failedIDs        []int64
+	claims           map[int64]time.Time
+	nextID           int64
+	nextAlertID      int64
+	failDeliver      bool
+	failEnqueue      bool
+	onCountPending   func()
+	onMarkDelivered  func()
 }
 
-func (s *fakeWebhookStore) RaiseAlert(_ context.Context, _ alerting.AlertEntry) (int64, error) {
+func (s *fakeWebhookStore) RaiseAlert(_ context.Context, a alerting.AlertEntry) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trackOpenHistory {
+		gtfsTripID, routeID := a.Trip.GtfsTripID, a.Trip.RouteID
+		if a.NextTrip != nil {
+			gtfsTripID, routeID = a.NextTrip.GtfsTripID, a.NextTrip.RouteID
+		}
+		for _, r := range s.openAlerts {
+			if r.Kind == a.Kind && r.TripID == a.Trip.ID && r.GtfsTripID == gtfsTripID {
+				return r.ID, nil
+			}
+		}
+		s.nextAlertID++
+		s.openAlerts = append(s.openAlerts, alerting.OpenAlertRecord{
+			ID:           s.nextAlertID,
+			Kind:         a.Kind,
+			VehicleID:    a.Trip.VehicleID,
+			VehicleLabel: a.Trip.VehicleLabel,
+			TripID:       a.Trip.ID,
+			GtfsTripID:   gtfsTripID,
+			RouteID:      routeID,
+			RaisedAt:     a.Since,
+			HasOutbox:    true,
+		})
+		return s.nextAlertID, nil
+	}
 	s.nextAlertID++
 	return s.nextAlertID, nil
+}
+
+func (s *fakeWebhookStore) ClearAlert(_ context.Context, id int64, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clearedHistory == nil {
+		s.clearedHistory = make(map[int64]time.Time)
+	}
+	if _, alreadyCleared := s.clearedHistory[id]; !alreadyCleared {
+		s.clearedHistory[id] = at
+	}
+	s.openAlerts = slices.DeleteFunc(s.openAlerts, func(r alerting.OpenAlertRecord) bool {
+		return r.ID == id
+	})
+	return nil
 }
 
 func (s *fakeWebhookStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
@@ -1611,4 +1652,59 @@ func TestAlertWebhook_StartupReconciliation_EnqueuesUnsentClearedFromCrash(t *te
 	require.Len(t, payloads, 1)
 	assert.Equal(t, "cleared", payloads[0]["event"])
 	assert.Equal(t, alerting.AlertQuiet, payloads[0]["kind"])
+}
+
+func TestAlertWebhook_TransientClearClosesHistoryAndPreventsDuplicateClearedOnRestart(t *testing.T) {
+	receiver1 := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{trackOpenHistory: true}
+	timing := idleWebhookTiming()
+
+	h1 := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver1), source, alertingtest.OffRouteSettings, nil, timing, store)
+
+	// 1. Transient alert is raised and cleared before AlertRecorder sees it.
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet))
+	h1.Check(alertingtest.AlertT0)
+
+	clearTime := alertingtest.AlertT0.Add(time.Minute)
+	source.Set(nil)
+	h1.Check(clearTime)
+
+	receiver1.WaitFor(t, 2)
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer drainCancel()
+	require.NoError(t, h1.Drain(drainCtx))
+	h1.Stop()
+
+	store.mu.Lock()
+	require.Empty(t, store.openAlerts, "transient clear must remove the alert from open history")
+	assert.Equal(t, clearTime, store.clearedHistory[1])
+	require.Len(t, store.enqueued, 2)
+	require.NotNil(t, store.enqueued[1].AlertHistoryID)
+	assert.Equal(t, int64(1), *store.enqueued[1].AlertHistoryID)
+	store.mu.Unlock()
+
+	// 2. Restart past the settle window must not emit a duplicate cleared webhook,
+	// and a subsequent recurrence must receive a fresh alert_history ID.
+	receiver2 := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	h2 := alerting.NewAlertWebhookWithStore(alertingtest.ConfigFor(t, receiver2), source, alertingtest.OffRouteSettings, nil, timing, store)
+	t.Cleanup(h2.Stop)
+
+	h2.Check(clearTime.Add(20 * time.Minute))
+	drainCtx2, drainCancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer drainCancel2()
+	require.NoError(t, h2.Drain(drainCtx2))
+	assert.Equal(t, 0, receiver2.Count(), "restart must not emit a duplicate cleared webhook")
+
+	recurred := alertingtest.WebhookAlert(alerting.AlertQuiet)
+	recurred.Since = clearTime.Add(21 * time.Minute)
+	source.Set(nil, recurred)
+	h2.Check(clearTime.Add(21 * time.Minute))
+	receiver2.WaitFor(t, 1)
+
+	store.mu.Lock()
+	require.Len(t, store.enqueued, 3)
+	require.NotNil(t, store.enqueued[2].AlertHistoryID)
+	assert.Equal(t, int64(2), *store.enqueued[2].AlertHistoryID, "recurrence must create a new history row instead of reusing the cleared one")
+	store.mu.Unlock()
 }
