@@ -106,6 +106,8 @@ final class HistoryUploader {
     private let sleepUntilExpiry: (Duration) async throws -> Void
     private var isUploading = false
     private var drainTask: Task<Void, Never>?
+    private var drainOwner: OfflineFixQueue.Owner?
+    private var drainGeneration = 0
     /// Whether iOS took the background task at launch.
     private(set) var isBackgroundTaskRegistered = false
     /// The background task was asked for since this launch, or since its
@@ -180,13 +182,18 @@ final class HistoryUploader {
         await countWaiting()
     }
 
+    private func ownerMismatch(expected: OfflineFixQueue.Owner) -> HistoryUpload? {
+        guard let owner else { return .notSignedIn }
+        return owner == expected ? nil : .ownerChanged
+    }
+
     /// Uploads the oldest kept reports of one vehicle through `api`, unless
     /// an upload is already on its way: nil then. When `expectedOwner` is set,
     /// refuses unless that same driver and server are still signed in.
     @discardableResult
     func uploadIfIdle(through api: any TrackerAPI, expectedOwner: OfflineFixQueue.Owner? = nil) async -> HistoryUpload? {
-        if let expectedOwner, owner != expectedOwner {
-            return owner == nil ? .notSignedIn : .ownerChanged
+        if let expectedOwner, let mismatch = ownerMismatch(expected: expectedOwner) {
+            return mismatch
         }
         // Checked and set with no await between, so two callers can't both
         // find no upload out.
@@ -256,14 +263,23 @@ final class HistoryUploader {
         // why), runs on until the refresh has its answer, and the app may be
         // suspended before then. A new drain starts beside it, and
         // `uploadIfIdle` keeps the two from uploading at once.
-        if let drainTask, !drainTask.isCancelled { return drainTask }
+        let startedOwner = owner
+        if let drainTask, !drainTask.isCancelled, drainOwner == startedOwner { return drainTask }
+        drainTask?.cancel()
+        drainGeneration &+= 1
+        let generation = drainGeneration
+        drainOwner = startedOwner
         let time = DrainTime(backgroundTime)
         let drain = Task { [weak self] in
-            await self?.uploadAll(through: api)
+            await self?.uploadAll(through: api, expectedOwner: startedOwner)
             time.end()
-            // A drain that was stopped may have been replaced by now.
-            if !Task.isCancelled { self?.drainTask = nil }
-            if let self, waiting.count > 0 { askForBackgroundTask() }
+            // A drain that was stopped or replaced by another sign-in must not
+            // clear or override the newer drain's state.
+            if let self, self.drainGeneration == generation {
+                self.drainTask = nil
+                self.drainOwner = nil
+                if self.waiting.count > 0 { self.askForBackgroundTask() }
+            }
         }
         time.begin { [weak self] in
             self?.log.notice("out of background time while sending kept reports; the rest wait for the next drain")
@@ -275,13 +291,14 @@ final class HistoryUploader {
         return drain
     }
 
-    private func uploadAll(through api: @MainActor () -> (any TrackerAPI)?) async {
+    private func uploadAll(through api: @MainActor () -> (any TrackerAPI)?, expectedOwner: OfflineFixQueue.Owner?) async {
         await dropTooOld()
         // Whatever the uploads make of them: a drain is also how a launch,
         // and the app coming to the front, first looks at what was kept.
         await countWaiting()
-        while let client = api() {
-            switch await uploadIfIdle(through: client) {
+        guard let expectedOwner, owner == expectedOwner else { return }
+        while !Task.isCancelled, owner == expectedOwner, let client = api() {
+            switch await uploadIfIdle(through: client, expectedOwner: expectedOwner) {
             case .kept?, .nothingQueued?, .notSignedIn?, .ownerChanged?:
                 return
             case .batchSent?, nil:
@@ -375,17 +392,21 @@ final class HistoryUploader {
             // The whole queue, as more reports than a batch holds can be too
             // old, and none of those is sent.
             var queued = try await queue.oldest(.max, for: owner)
+            if let mismatch = ownerMismatch(expected: owner) { return mismatch }
             let seconds = Int64(now().timeIntervalSince1970)
             let expired = queued.prefix { Self.isTooOld($0.timestamp, at: seconds) }
             if !expired.isEmpty {
                 log.notice("dropping \(expired.count) kept reports older than the server takes")
                 try await queue.remove(Array(expired), for: owner)
                 await countWaiting()
+                if let mismatch = ownerMismatch(expected: owner) { return mismatch }
                 queued = try await queue.oldest(Self.batchSize, for: owner)
+                if let mismatch = ownerMismatch(expected: owner) { return mismatch }
             }
             // The endpoint takes one vehicle per upload.
             guard let vehicleID = queued.first?.vehicleID else { return .nothingQueued }
             let reports = Array(queued.prefix(Self.batchSize).prefix { $0.vehicleID == vehicleID })
+            guard !Task.isCancelled else { return .kept }
             do {
                 try await api.postLocationHistory(LocationHistoryRequest(vehicleID: vehicleID, reports: reports))
                 log.notice("uploaded \(reports.count) kept reports for location history")
