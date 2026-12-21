@@ -1002,8 +1002,8 @@ import VehiclePositionsKit
     }
 
     /// A sign-in to another server landing while a second caller is waiting for
-    /// the pending-ends turn must not let that waiter send the new server's
-    /// pending ends through the old API client it captured before waiting.
+    /// the pending-ends turn must not let either caller send the new server's
+    /// pending ends or subsequent `myTrips` requests through the old API client.
     @Test func signInToAnotherServerWhileWaitingDoesNotSendViaOldClient() async throws {
         let otherServer = URL(string: "https://other.example.org")!
         let oldAPI = FakeTrackerAPI()
@@ -1027,16 +1027,52 @@ import VehiclePositionsKit
         try await s.signIn(serverURL: otherServer, email: "d@test.com", password: "pw")
 
         gate.fire()
-        _ = try await first.value
-        _ = try await second.value
+        await #expect(throws: TripSessionError.notSignedIn) { _ = try await first.value }
+        await #expect(throws: TripSessionError.notSignedIn) { _ = try await second.value }
 
         #expect(oldAPI.ends == [7])
+        #expect(oldAPI.myTripsRequests.isEmpty)
         #expect(newAPI.ends.isEmpty)
+        #expect(newAPI.myTripsRequests.isEmpty)
         #expect(try store.loadPendingEnds() == [otherOwed])
 
         _ = try await s.myTrips(limit: 50, offset: 0)
         #expect(newAPI.ends == [88])
+        #expect(newAPI.myTripsRequests.count == 1)
         #expect(try store.loadPendingEnds().isEmpty)
+    }
+
+    /// If another sign-in replaces the session while `start` is waiting on its
+    /// pending-ends flush, `start` aborts before fetching or starting on the
+    /// stale API client.
+    @Test func startSupersededBySignInAbortsBeforeCallingStaleClient() async throws {
+        let otherServer = URL(string: "https://other.example.org")!
+        let oldAPI = FakeTrackerAPI()
+        let newAPI = FakeTrackerAPI()
+        let firstOwed = PendingTripEnd(serverTripID: 7, driverEmail: "d@test.com", serverURL: server.absoluteString)
+        let otherOwed = PendingTripEnd(serverTripID: 88, driverEmail: "d@test.com", serverURL: otherServer.absoluteString)
+        try store.savePendingEnds([firstOwed, otherOwed])
+
+        let gate = ManualSleep()
+        oldAPI.whileEnding = { try await gate.sleep(for: .zero) }
+        let s = TripSession(settings: AppSettings(defaults: defaults), tokens: tokens, store: store, locations: locations,
+                            access: access, makeAPI: { url, _ in url == server ? oldAPI : newAPI }, now: { clock.now })
+        try await s.signIn(serverURL: server, email: "d@test.com", password: "pw")
+
+        let starting = Task { try await s.start(vehicle: bus, tripID: "T1") }
+        #expect(await eventually { gate.asked.count == 1 })
+
+        try await s.signIn(serverURL: otherServer, email: "d@test.com", password: "pw")
+
+        gate.fire()
+        await #expect(throws: TripSessionError.notSignedIn) { try await starting.value }
+
+        #expect(oldAPI.ends == [7])
+        #expect(oldAPI.tripRequests.isEmpty)
+        #expect(oldAPI.starts.isEmpty)
+        #expect(newAPI.ends.isEmpty)
+        #expect(s.phase == .idle)
+        #expect(try store.loadPendingEnds() == [otherOwed])
     }
 
     /// A sign-out whose deadline expires while another pending-end flush holds

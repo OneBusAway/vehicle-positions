@@ -507,8 +507,12 @@ final class TripSession {
     /// for either way.
     func myTrips(limit: Int, offset: Int) async throws -> MyTripsPage {
         do {
+            let generation = sessionGeneration
             let api = try requireAPI()
-            if offset == 0 { await sendKeptEnds(api) }
+            if offset == 0 {
+                await sendKeptEnds(api)
+                guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
+            }
             return try await api.myTrips(limit: limit, offset: offset)
         } catch {
             if !Task.isCancelled {
@@ -523,14 +527,18 @@ final class TripSession {
     func start(vehicle: Vehicle, tripID: String) async throws {
         guard !isSigningOut else { throw TripSessionError.notSignedIn }
         guard case .idle = phase else { throw TripSessionError.busy }
+        let generation = sessionGeneration
         let api = try requireAPI()
         phase = .starting
         do {
             // Before the server hears anything: a trip started without
             // location stays open on the server with nothing to report.
             try await requireLocationAccess()
+            guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
             try await sendPendingEnds(api)
+            guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
             let trip = try await api.trip(id: tripID)
+            guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
             // Validate the geometry before telling the server anything: if
             // there is nothing to judge adherence against, nothing should be
             // started, so a retry does not run into "trip already active".
@@ -556,7 +564,7 @@ final class TripSession {
             // The screens show a fixed sentence for each refusal, never the
             // server's words, so the cause is only here, and in the clear.
             log.error("could not start trip \(tripID) on vehicle \(vehicle.id): \(String(describing: error), privacy: .public)")
-            phase = .idle
+            if case .starting = phase { phase = .idle }
             throw error
         }
     }
