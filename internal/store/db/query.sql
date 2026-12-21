@@ -1044,7 +1044,7 @@ WHERE ah.cleared_at IS NULL
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
         AND (
-            c.alert_history_id = ah.id
+            (c.alert_history_id = ah.id AND (awo.id IS NULL OR c.id > awo.id))
             OR (
                 c.alert_history_id IS NULL
                 AND awo.id IS NOT NULL
@@ -1089,6 +1089,7 @@ WHERE ah.cleared_at IS NOT NULL
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
+        AND c.id > awo.id
         AND (
             c.alert_history_id = ah.id
             OR (

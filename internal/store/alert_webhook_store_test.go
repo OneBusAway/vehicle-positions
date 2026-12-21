@@ -240,6 +240,90 @@ func TestStore_AlertWebhookOutbox_ListOpenExcludesClearedOutboxRow(t *testing.T)
 	require.Len(t, openAlerts2, 1)
 	assert.Equal(t, alert2ID, openAlerts2[0].ID)
 	assert.False(t, openAlerts2[0].HasOutbox)
+
+	// 3. Once Alert 2 has a raised outbox entry followed by a legacy nil-history cleared entry
+	// (c.id > awo.id), ListOpenAlertHistory must exclude Alert 2.
+	raised2 := alerting.WebhookOutboxEntry{
+		EventID:        "evt-open-excl-raised-2",
+		AlertHistoryID: &alert2ID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-open-excl-raised-2","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q,"since":%q}`, trip.ID, trip.GtfsTripID, historyTime.Format(time.RFC3339Nano))),
+		NextAttemptAt:  historyTime.Add(3 * time.Minute),
+		CreatedAt:      historyTime.Add(3 * time.Minute),
+	}
+	_, err = store.EnqueueAlertWebhook(ctx, raised2)
+	require.NoError(t, err)
+
+	legacyAfterRaised2, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:        "evt-open-excl-cleared-legacy-after",
+		AlertHistoryID: &alert2ID,
+		EventType:      "cleared",
+		Payload:        []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-open-excl-cleared-legacy-after","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt:  historyTime.Add(4 * time.Minute),
+		CreatedAt:      historyTime.Add(4 * time.Minute),
+	})
+	require.NoError(t, err)
+	_, err = store.Pool().Exec(ctx, "UPDATE alert_webhook_outbox SET alert_history_id = NULL WHERE id = $1", legacyAfterRaised2)
+	require.NoError(t, err)
+
+	openAlerts3, err := store.ListOpenAlertHistory(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, openAlerts3, "legacy nil-history cleared entry after the latest raised must exclude the open row")
+}
+
+func TestStore_AlertWebhookOutbox_ListOpenIncludesReusedRowWithNewerRaised(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	// 1. Episode 1 is raised, its ClearAlert fails (cleared_at stays NULL), and cleared is queued.
+	alertID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+	require.NoError(t, err)
+
+	_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:        "evt-reuse-raised-1",
+		AlertHistoryID: &alertID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-reuse-raised-1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q,"since":%q}`, trip.ID, trip.GtfsTripID, historyTime.Format(time.RFC3339Nano))),
+		NextAttemptAt:  historyTime,
+		CreatedAt:      historyTime,
+	})
+	require.NoError(t, err)
+
+	_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:        "evt-reuse-cleared-1",
+		AlertHistoryID: &alertID,
+		EventType:      "cleared",
+		Payload:        []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-reuse-cleared-1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q,"since":%q}`, trip.ID, trip.GtfsTripID, historyTime.Format(time.RFC3339Nano))),
+		NextAttemptAt:  historyTime.Add(time.Minute),
+		CreatedAt:      historyTime.Add(time.Minute),
+	})
+	require.NoError(t, err)
+
+	// 2. Alert recurs before restart: RaiseAlert reuses the open row and enqueues a newer raised.
+	reusedID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+	require.NoError(t, err)
+	require.Equal(t, alertID, reusedID)
+
+	_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:        "evt-reuse-raised-2",
+		AlertHistoryID: &alertID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-reuse-raised-2","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q,"since":%q}`, trip.ID, trip.GtfsTripID, historyTime.Format(time.RFC3339Nano))),
+		NextAttemptAt:  historyTime.Add(2 * time.Minute),
+		CreatedAt:      historyTime.Add(2 * time.Minute),
+	})
+	require.NoError(t, err)
+
+	openAlerts, err := store.ListOpenAlertHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, openAlerts, 1)
+	assert.Equal(t, alertID, openAlerts[0].ID)
+	assert.True(t, openAlerts[0].HasOutbox, "open row reused by a newer raised must be returned so startup does not re-emit raised")
 }
 
 func TestStore_AlertWebhookOutbox_ReleaseClaimedOnStopAndNoClearedBeforeRaised(t *testing.T) {
@@ -720,4 +804,104 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedSkipsWhenNewerRaisedExists(t 
 	unsent, err := store.ListUnsentClearedAlertHistory(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, unsent, "must skip cleared alert when a newer raised exists for the same alert")
+}
+
+func TestStore_AlertWebhookOutbox_ListUnsentClearedIgnoresPriorCleared(t *testing.T) {
+	t.Run("legacy cleared from prior episode does not suppress newer episode", func(t *testing.T) {
+		store := storetest.New(t)
+		ctx := context.Background()
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+		t.Cleanup(func() {
+			_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+		})
+		trip := storetest.StartAlertTrip(t, store)
+
+		// 1. Prior episode closes and leaves a nil-history cleared outbox row.
+		alert1ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+		require.NoError(t, err)
+		require.NoError(t, store.ClearAlert(ctx, alert1ID, historyTime.Add(time.Minute)))
+		_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:       "evt-prior-legacy-cleared",
+			EventType:     "cleared",
+			Payload:       []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-prior-legacy-cleared","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+			NextAttemptAt: historyTime.Add(time.Minute),
+			CreatedAt:     historyTime.Add(time.Minute),
+		})
+		require.NoError(t, err)
+
+		// 2. Episode 2 raises and delivers raised, then ClearAlert closes it before cleared is queued.
+		t2 := historyTime.Add(5 * time.Minute)
+		alert2ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, t2, trip, t2))
+		require.NoError(t, err)
+		require.NotEqual(t, alert1ID, alert2ID)
+
+		_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:        "evt-ep2-raised",
+			AlertHistoryID: &alert2ID,
+			EventType:      "raised",
+			Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-ep2-raised","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q,"since":%q}`, trip.ID, trip.GtfsTripID, t2.Format(time.RFC3339Nano))),
+			NextAttemptAt:  t2,
+			CreatedAt:      t2,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.ClearAlert(ctx, alert2ID, t2.Add(time.Minute)))
+
+		unsent, err := store.ListUnsentClearedAlertHistory(ctx)
+		require.NoError(t, err)
+		require.Len(t, unsent, 1)
+		assert.Equal(t, alert2ID, unsent[0].ID, "older nil-history cleared row must not suppress crash recovery for episode 2")
+	})
+
+	t.Run("earlier cleared for reused history ID does not suppress newer episode", func(t *testing.T) {
+		store := storetest.New(t)
+		ctx := context.Background()
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+		t.Cleanup(func() {
+			_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+		})
+		trip := storetest.StartAlertTrip(t, store)
+
+		// 1. Alert raises, ClearAlert fails (cleared_at stays NULL), and cleared #1 is queued.
+		alertID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+		require.NoError(t, err)
+		_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:        "evt-reused-unsent-r1",
+			AlertHistoryID: &alertID,
+			EventType:      "raised",
+			Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-reused-unsent-r1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+			NextAttemptAt:  historyTime,
+			CreatedAt:      historyTime,
+		})
+		require.NoError(t, err)
+		_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:        "evt-reused-unsent-c1",
+			AlertHistoryID: &alertID,
+			EventType:      "cleared",
+			Payload:        []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-reused-unsent-c1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+			NextAttemptAt:  historyTime.Add(time.Minute),
+			CreatedAt:      historyTime.Add(time.Minute),
+		})
+		require.NoError(t, err)
+
+		// 2. Recurrence reuses alertID with raised #2, then ClearAlert closes it before cleared #2 is queued.
+		t2 := historyTime.Add(5 * time.Minute)
+		reusedID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, t2, trip, t2))
+		require.NoError(t, err)
+		require.Equal(t, alertID, reusedID)
+		_, err = store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:        "evt-reused-unsent-r2",
+			AlertHistoryID: &alertID,
+			EventType:      "raised",
+			Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-reused-unsent-r2","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+			NextAttemptAt:  t2,
+			CreatedAt:      t2,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.ClearAlert(ctx, alertID, t2.Add(time.Minute)))
+
+		unsent, err := store.ListUnsentClearedAlertHistory(ctx)
+		require.NoError(t, err)
+		require.Len(t, unsent, 1)
+		assert.Equal(t, alertID, unsent[0].ID, "cleared #1 preceding raised #2 on a reused history ID must not suppress cleared #2")
+	})
 }
