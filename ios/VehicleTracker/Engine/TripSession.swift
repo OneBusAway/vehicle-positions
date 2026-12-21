@@ -546,6 +546,7 @@ final class TripSession {
                 throw TripSessionError.unusableTrip
             }
             let serverID = try await api.startTrip(vehicleID: vehicle.id, routeID: trip.routeID, gtfsTripID: trip.id)
+            guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
             let active = ActiveTrip(serverTripID: serverID, vehicle: vehicle, trip: trip,
                                     startedAt: now(), driverEmail: settings.email, serverURL: settings.serverURL)
             do {
@@ -554,7 +555,9 @@ final class TripSession {
                 // The server now believes this trip is running but the phone
                 // could not persist it; end it best-effort so the driver is
                 // not locked out of starting again.
-                try? await api.endTrip(id: serverID)
+                if generation == sessionGeneration {
+                    try? await api.endTrip(id: serverID)
+                }
                 throw error
             }
             settings.rememberRoute(trip.routeID)
