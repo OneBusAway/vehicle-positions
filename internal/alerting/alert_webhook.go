@@ -354,6 +354,12 @@ func newAlertWebhook(cfg AlertWebhookConfig, source AlertSource, settings AlertS
 // newAlertWebhookWithStore starts the webhook with an optional durable outbox
 // store for event persistence and startup reconciliation.
 func newAlertWebhookWithStore(cfg AlertWebhookConfig, source AlertSource, settings AlertSettings, index func() *rider.Index, timing AlertWebhookTiming, store AlertWebhookStore) *alertWebhook {
+	return newAlertWebhookWithStoreAt(cfg, source, settings, index, timing, store, time.Now())
+}
+
+// newAlertWebhookWithStoreAt starts the webhook with an explicit start time so
+// StartAlertJobs can align its pre-restart settle and clear timestamp with AlertRecorder.
+func newAlertWebhookWithStoreAt(cfg AlertWebhookConfig, source AlertSource, settings AlertSettings, index func() *rider.Index, timing AlertWebhookTiming, store AlertWebhookStore, started time.Time) *alertWebhook {
 	// A background job outlives any request, so it owns its context.
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &alertWebhook{
@@ -371,7 +377,7 @@ func newAlertWebhookWithStore(cfg AlertWebhookConfig, source AlertSource, settin
 			// sent.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		started:    time.Now(),
+		started:    started,
 		open:       make(map[alertKey]AlertEntry),
 		openIDs:    make(map[alertKey]int64),
 		fromStart:  make(map[alertKey]AlertEntry),
@@ -585,6 +591,7 @@ func (h *alertWebhook) check(now time.Time) {
 		h.started = now
 	}
 	cleared := make([]AlertEntry, 0)
+	var settledFromStart map[alertKey]struct{}
 	settling := !h.settled && now.Before(h.started.Add(h.settleDuration))
 	if !settling && len(h.fromStart) > 0 {
 		h.settled = true
@@ -592,8 +599,14 @@ func (h *alertWebhook) check(now time.Time) {
 
 	for key, a := range h.open {
 		if _, ok := current[key]; !ok {
-			if _, openAtStart := h.fromStart[key]; openAtStart && settling {
-				continue
+			if _, openAtStart := h.fromStart[key]; openAtStart {
+				if settling {
+					continue
+				}
+				if settledFromStart == nil {
+					settledFromStart = make(map[alertKey]struct{})
+				}
+				settledFromStart[key] = struct{}{}
 			}
 			delete(h.fromStart, key)
 			delete(h.open, key)
@@ -609,7 +622,14 @@ func (h *alertWebhook) check(now time.Time) {
 			delete(h.openIDs, key)
 		}
 		if h.store != nil && histID != nil {
-			if err := h.store.ClearAlert(h.ctx, *histID, now); err != nil && h.ctx.Err() == nil {
+			// Alerts left open before restart that never reappeared during settle
+			// went away while down or unobservable at startup, so match
+			// AlertRecorder's ClearAlertsLeftOpen by stamping h.started instead of now.
+			clearAt := now
+			if _, fromStart := settledFromStart[key]; fromStart {
+				clearAt = h.started
+			}
+			if err := h.store.ClearAlert(h.ctx, *histID, clearAt); err != nil && h.ctx.Err() == nil {
 				slog.Error("alert webhook: clear alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
 			}
 		}

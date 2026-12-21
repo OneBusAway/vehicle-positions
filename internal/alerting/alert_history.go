@@ -112,7 +112,7 @@ func StartAlertJobs(store AlertHistoryStore, alerts *AlertWatcher, index func() 
 	if ws, ok := store.(AlertWebhookStore); ok {
 		webhookStore = ws
 	}
-	webhook := newAlertWebhookWithStore(*cfg, alerts, alerts.settings, index, timing, webhookStore)
+	webhook := newAlertWebhookWithStoreAt(*cfg, alerts, alerts.settings, index, timing, webhookStore, alerts.watchingSince)
 	alerts.webhook = webhook
 	return func() {
 		drainCtx, drainCancel := context.WithTimeout(context.Background(), 3*time.Second)
