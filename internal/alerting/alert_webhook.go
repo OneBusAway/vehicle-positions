@@ -224,6 +224,7 @@ type WebhookOutboxEntry struct {
 // and reconciles active alerts across restarts.
 type AlertWebhookStore interface {
 	RaiseAlert(ctx context.Context, a AlertEntry) (int64, error)
+	ClearAlert(ctx context.Context, id int64, at time.Time) error
 	ListOpenAlertHistory(ctx context.Context) ([]OpenAlertRecord, error)
 	ListUnsentClearedAlertHistory(ctx context.Context) ([]ClearedAlertRecord, error)
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
@@ -607,6 +608,11 @@ func (h *alertWebhook) check(now time.Time) {
 			histID = &id
 			delete(h.openIDs, key)
 		}
+		if h.store != nil && histID != nil {
+			if err := h.store.ClearAlert(h.ctx, *histID, now); err != nil && h.ctx.Err() == nil {
+				slog.Error("alert webhook: clear alert", "kind", a.Kind, "trip_id", a.Trip.ID, "error", err)
+			}
+		}
 		h.enqueue(h.eventWithHistory(alertCleared, a, histID))
 	}
 	for _, a := range alerts {
@@ -616,10 +622,10 @@ func (h *alertWebhook) check(now time.Time) {
 		}
 		var histID *int64
 		if h.store != nil {
-			// Note: alertWebhook creates the alert_history row if it doesn't exist yet so
-			// that the raised outbox entry has a persistent alert_history_id. The AlertRecorder
-			// also checks and clears alert_history independently; if a transient alert is raised
-			// and cleared between recorder checks, ClearAlertsLeftOpen cleans it up on restart.
+			// alertWebhook creates and clears alert_history rows when it observes
+			// transitions so outbox events keep their alert_history_id and transient
+			// alerts cleared between AlertRecorder checks do not stay open until restart.
+			// Both RaiseAlert and ClearAlert are idempotent with AlertRecorder.
 			id, err := h.store.RaiseAlert(h.ctx, a)
 			if err != nil {
 				if h.ctx.Err() == nil {

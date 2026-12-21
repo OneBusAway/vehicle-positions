@@ -177,6 +177,71 @@ func TestStore_AlertWebhookOutbox_RecurringAlertWithSameSinceDoesNotMatchOldOutb
 	assert.False(t, openAlerts[0].HasOutbox, "new open alert must not match older outbox entry that had the same since")
 }
 
+func TestStore_AlertWebhookOutbox_ListOpenExcludesClearedOutboxRow(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	// 1. Alert 1 is raised in alert_history and both raised and cleared outbox entries exist,
+	// while cleared_at is still NULL (e.g. a transient ClearAlert failure before restart).
+	alert1ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+	require.NoError(t, err)
+
+	raised1 := alerting.WebhookOutboxEntry{
+		EventID:        "evt-open-excl-raised-1",
+		AlertHistoryID: &alert1ID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-open-excl-raised-1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q,"since":%q}`, trip.ID, trip.GtfsTripID, historyTime.Format(time.RFC3339Nano))),
+		NextAttemptAt:  historyTime,
+		CreatedAt:      historyTime,
+	}
+	_, err = store.EnqueueAlertWebhook(ctx, raised1)
+	require.NoError(t, err)
+
+	cleared1 := alerting.WebhookOutboxEntry{
+		EventID:        "evt-open-excl-cleared-1",
+		AlertHistoryID: &alert1ID,
+		EventType:      "cleared",
+		Payload:        []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-open-excl-cleared-1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q,"since":%q}`, trip.ID, trip.GtfsTripID, historyTime.Format(time.RFC3339Nano))),
+		NextAttemptAt:  historyTime.Add(time.Minute),
+		CreatedAt:      historyTime.Add(time.Minute),
+	}
+	_, err = store.EnqueueAlertWebhook(ctx, cleared1)
+	require.NoError(t, err)
+
+	// ListOpenAlertHistory must exclude Alert 1 so startup reconciliation will not emit another cleared post.
+	openAlerts, err := store.ListOpenAlertHistory(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, openAlerts, "open row with an already-queued cleared outbox entry must be excluded")
+
+	// 2. Once Alert 1 is closed and a legacy nil-history cleared row from it exists,
+	// a new recurring Alert 2 (before its raised outbox row is enqueued) must still appear open.
+	require.NoError(t, store.ClearAlert(ctx, alert1ID, historyTime.Add(2*time.Minute)))
+	legacyCleared := alerting.WebhookOutboxEntry{
+		EventID:       "evt-open-excl-cleared-legacy",
+		EventType:     "cleared",
+		Payload:       []byte(fmt.Sprintf(`{"event":"cleared","id":"evt-open-excl-cleared-legacy","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt: historyTime.Add(2 * time.Minute),
+		CreatedAt:     historyTime.Add(2 * time.Minute),
+	}
+	_, err = store.EnqueueAlertWebhook(ctx, legacyCleared)
+	require.NoError(t, err)
+
+	alert2ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+	require.NoError(t, err)
+	require.NotEqual(t, alert1ID, alert2ID)
+
+	openAlerts2, err := store.ListOpenAlertHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, openAlerts2, 1)
+	assert.Equal(t, alert2ID, openAlerts2[0].ID)
+	assert.False(t, openAlerts2[0].HasOutbox)
+}
+
 func TestStore_AlertWebhookOutbox_ReleaseClaimedOnStopAndNoClearedBeforeRaised(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()

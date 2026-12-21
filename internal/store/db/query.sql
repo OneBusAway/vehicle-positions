@@ -1039,6 +1039,22 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM alert_webhook_outbox c
+      WHERE c.event_type = 'cleared'
+        AND (
+            c.alert_history_id = ah.id
+            OR (
+                c.alert_history_id IS NULL
+                AND awo.id IS NOT NULL
+                AND c.id > awo.id
+                AND c.payload->>'kind' = ah.kind
+                AND (c.payload->>'trip_id')::bigint = ah.trip_id
+                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+            )
+        )
+  )
 ORDER BY ah.id;
 
 -- name: ListUnsentClearedAlertHistory :many
