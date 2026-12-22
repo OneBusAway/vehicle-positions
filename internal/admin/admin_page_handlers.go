@@ -1830,10 +1830,25 @@ func (ui *AdminUI) tripEnd(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/trips", http.StatusSeeOther)
 }
 
+// refuseRetryWithoutWebhook reports whether it turned a retry down because no
+// webhook is configured. Nothing would send the post, and moving it to pending
+// would take it off the Alerts page.
+func (ui *AdminUI) refuseRetryWithoutWebhook(w http.ResponseWriter, r *http.Request) bool {
+	if ui.alerts.WebhookStatus() != nil {
+		return false
+	}
+	setFlash(w, "webhook_off")
+	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
+	return true
+}
+
 func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		http.NotFound(w, r)
+		return
+	}
+	if ui.refuseRetryWithoutWebhook(w, r) {
 		return
 	}
 	if ui.alertWebhooks != nil {
@@ -1857,6 +1872,9 @@ func (ui *AdminUI) retryAlertWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request) {
+	if ui.refuseRetryWithoutWebhook(w, r) {
+		return
+	}
 	if ui.alertWebhooks != nil {
 		n, err := ui.alertWebhooks.RetryAllFailedAlertWebhooks(r.Context())
 		if err != nil {

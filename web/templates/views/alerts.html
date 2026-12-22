@@ -74,19 +74,21 @@
   {{end}}
 
   {{if .Failed}}
+  {{$canRetry := and .Host (not $.Shell.ReadOnly)}}
+  {{if not .Host}}<p class="card-note">The failed posts below cannot be sent again until it is set.</p>{{end}}
   <div style="margin-top:16px;display:flex;align-items:center;justify-content:space-between">
     <div style="display:flex;align-items:center;gap:8px">
       <h4 style="font-size:14px;font-weight:600;margin:0">Failed Deliveries</h4>
       <span class="pill pill-warn">{{.FailedCount}} failed</span>
     </div>
-    {{if not $.Shell.ReadOnly}}
+    {{if $canRetry}}
     <form method="post" action="/admin/alerts/webhooks/retry-all" style="margin:0">
       <button class="btn btn-sm" type="submit">Retry all</button>
     </form>
     {{end}}
   </div>
   <div class="table-wrap" style="margin-top:8px"><table class="table table-dense">
-    <thead><tr><th>Alert</th><th>Attempts</th><th>Error</th><th>Queued</th>{{if not $.Shell.ReadOnly}}<th>Action</th>{{end}}</tr></thead>
+    <thead><tr><th>Alert</th><th>Attempts</th><th>Error</th><th>Queued</th>{{if $canRetry}}<th>Action</th>{{end}}</tr></thead>
     <tbody>
       {{range .Failed}}
       <tr>
@@ -94,7 +96,7 @@
         <td class="num nowrap">{{.Attempts}}</td>
         <td class="sub" style="max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.Error}}">{{.Error}}</td>
         <td class="nowrap sub">{{.When}}</td>
-        {{if not $.Shell.ReadOnly}}
+        {{if $canRetry}}
         <td class="c-actions">
           <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
             <button class="btn btn-sm" type="submit">Retry</button>
