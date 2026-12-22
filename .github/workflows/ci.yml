@@ -162,6 +162,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # v1.10.0 is compatible with Go 1.26.12.
+      # v1.10.0 is compatible with Go 1.27.5.
       - name: Check Go vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
