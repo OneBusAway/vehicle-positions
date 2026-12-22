@@ -205,8 +205,15 @@ persisted in the PostgreSQL `alert_webhook_outbox` table and claimed by the
 sender. A post that still fails after all retries is marked `failed` and
 logs one `ERROR` per alert, naming the alert, the host and the status code or
 why there was no answer; never the rest of the URL or what the receiver sent
-back. A bad setting is refused by name, without its value. When the server
-shuts down, queued posts are drained gracefully before the database pool closes.
+back. An admin can send failed posts again with **Retry** or **Retry all** on
+the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
+attempts. A post stays `failed` when a newer one for the same alert was
+delivered or is waiting, so a late `raised` cannot follow its `cleared`. A bad
+setting is refused by name, without its value. When the server shuts down,
+queued posts are drained gracefully before the database pool closes. If it
+stops without draining, as in a crash or a `kill -9`, the posts it had claimed
+are sent once their 5 minute claim runs out, with the same `id`. A receiver
+that already got one can see it twice, and can use `id` to drop the repeat.
 On restart, active alerts are reconciled against open rows in `alert_history`
 over the settle window so the server does not storm receivers by re-posting
 already-active alerts as `raised`, while alerts that cleared during downtime
