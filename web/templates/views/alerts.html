@@ -92,8 +92,8 @@
       <tr>
         <td class="nowrap strong">{{.What}}</td>
         <td class="num nowrap">{{.Attempts}}</td>
-        <td class="sub" style="max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.Error}}">{{.Error}}</td>
-        <td class="nowrap sub">{{.When}}</td>
+        <td class="muted" style="max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.Error}}">{{.Error}}</td>
+        <td class="nowrap muted">{{.When}}</td>
         {{if not $.Shell.ReadOnly}}
         <td class="c-actions">
           <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
