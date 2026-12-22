@@ -229,8 +229,8 @@ func TestImport_WritesTheExpectedStringsXMLAndXLIFF(t *testing.T) {
 	translate(t, sheet, map[string]string{
 		"Started %1$d min ago":                     "%1$d मिनट पहले शुरू",     // both apps, new to each
 		"Can't reach %1$s. Check your connection.": "%1$s तक नहीं पहुँच सके।", // both apps, corrected
-		"GPS is off":          "GPS बंद",             // Android alone
-		"OBA Vehicle Tracker": "OBA Vehicle Tracker", // iOS alone
+		"GPS is off":                               "GPS बंद",                 // Android alone
+		"OBA Vehicle Tracker":                      "OBA Vehicle Tracker",     // iOS alone
 	})
 
 	code, out := p.importSheet(t, "hi", sheet, "-xliff", p.xliff)

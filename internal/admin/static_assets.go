@@ -87,10 +87,13 @@ func newStaticAssets(fsys fs.FS, root string) (*staticAssets, error) {
 	return assets, nil
 }
 
+// gzipBytes compresses body at the best level: each file is compressed once
+// per process, so the time is paid at startup, not on every request.
 func gzipBytes(body []byte) []byte {
 	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	// Neither can fail: the writer is a buffer in memory.
+	// None of these can fail: the level is valid and the writer is a buffer
+	// in memory.
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
 	_, _ = zw.Write(body)
 	_ = zw.Close()
 	return buf.Bytes()
