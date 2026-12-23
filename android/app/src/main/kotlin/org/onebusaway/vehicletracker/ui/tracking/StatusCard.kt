@@ -172,7 +172,7 @@ private fun StatusCard(model: StatusCardModel, waiting: ReportsWaiting?, joined:
                             liveRegion = LiveRegionMode.Polite
                         },
                 )
-                StatusLines(model, waiting)
+                StatusLines(model, waiting, hasProblem = joined)
             }
         }
     }
@@ -210,7 +210,7 @@ private fun statusAnnouncement(model: StatusCardModel): String =
  * reports [waiting] in its place.
  */
 @Composable
-private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?) {
+private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?, hasProblem: Boolean = false) {
     val line1: String
     val line1Emphasis: String?
     val line2: String
@@ -269,7 +269,7 @@ private fun StatusLines(model: StatusCardModel, waiting: ReportsWaiting?) {
             }
         }
         StatusCardModel.NoSchedule -> {
-            line1 = stringResource(R.string.tracking_adherence_no_schedule_riders)
+            line1 = if (hasProblem) "" else stringResource(R.string.tracking_adherence_no_schedule_riders)
             line1Emphasis = null
             line2 = stringResource(R.string.tracking_adherence_no_schedule_detail)
         }

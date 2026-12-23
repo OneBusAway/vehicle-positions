@@ -807,6 +807,26 @@ class ScreenFlowTest {
         compose.onNodeWithText(getString(R.string.tracking_adherence_no_schedule_detail)).assertIsDisplayed()
     }
 
+        @Test
+    fun trackingScreen_noScheduleWithNoConnection_omitsRidersSeeYou() {
+        showTracking(TrackingState(active = true, geometry = null, problem = TrackingProblem.NO_NETWORK))
+
+        compose.onNodeWithText(getString(R.string.tracking_adherence_no_schedule)).assertIsDisplayed()
+        compose.onNodeWithText(getString(R.string.tracking_adherence_no_schedule_riders)).assertDoesNotExist()
+        compose.onNodeWithText(getString(R.string.tracking_adherence_no_schedule_detail)).assertIsDisplayed()
+        compose.onNodeWithText(getString(R.string.tracking_problem_no_network)).assertIsDisplayed()
+    }
+
+    @Test
+    fun trackingScreen_noScheduleWithServerError_omitsRidersSeeYou() {
+        showTracking(TrackingState(active = true, geometry = null, problem = TrackingProblem.SERVER_ERROR))
+
+        compose.onNodeWithText(getString(R.string.tracking_adherence_no_schedule)).assertIsDisplayed()
+        compose.onNodeWithText(getString(R.string.tracking_adherence_no_schedule_riders)).assertDoesNotExist()
+        compose.onNodeWithText(getString(R.string.tracking_adherence_no_schedule_detail)).assertIsDisplayed()
+        compose.onNodeWithText(getString(R.string.tracking_problem_server_error)).assertIsDisplayed()
+    }
+
     @Test
     fun trackingScreen_tellsTheMapHowMuchTheCardAndTripBarCover() {
         var covered: PaddingValues? = null
