@@ -188,3 +188,18 @@ func TestHandlePostLocationHistory_NotAssigned(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.True(t, strings.Contains(w.Body.String(), "not assigned"))
 }
+
+func TestHandlePostLocationHistory_CountsNegativeAccuracyAsInvalid(t *testing.T) {
+	store := &fakeHistorySaver{}
+	bad := historyPoint(2 * time.Minute)
+	bad.Accuracy = float64ptr(-1)
+	good := historyPoint(time.Minute)
+	good.Accuracy = float64ptr(10)
+
+	w := postHistory(t, store, LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{bad, good}})
+
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"saved":1,"invalid":1,"ignored":0}`, w.Body.String())
+	require.Len(t, store.saved, 1)
+	assert.Equal(t, good.Timestamp, store.saved[0].Timestamp)
+}

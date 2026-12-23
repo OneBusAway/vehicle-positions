@@ -3371,10 +3371,11 @@ components:
         accuracy:
           type: [number, 'null']
           format: double
+          minimum: 0
           description: |
-            GPS horizontal accuracy in metres. May be null or omitted if
-            unknown. Unlike `bearing` and `speed`, this field is not
-            validated, but a fix with an accuracy over 100 metres is ignored.
+            GPS horizontal accuracy in metres. Rejected if negative; a fix
+            with an accuracy over 100 metres is ignored. May be null or
+            omitted if unknown.
         timestamp:
           type: integer
           format: int64
