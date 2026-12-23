@@ -203,3 +203,23 @@ func TestHandlePostLocationHistory_CountsNegativeAccuracyAsInvalid(t *testing.T)
 	require.Len(t, store.saved, 1)
 	assert.Equal(t, good.Timestamp, store.saved[0].Timestamp)
 }
+
+func TestHandlePostLocationHistory_RejectsNullBody(t *testing.T) {
+	for _, body := range []string{"null", " null \n\t"} {
+		t.Run(strings.TrimSpace(body), func(t *testing.T) {
+			store := &fakeHistorySaver{}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/locations/history", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "42"}))
+			w := httptest.NewRecorder()
+
+			HandlePostLocationHistory(store, auth.NewKeyedRateLimiter(HistoryUploadInterval, HistoryUploadBurst, false))(w, req)
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			var resp map[string]string
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Equal(t, "invalid JSON: request body must contain a single JSON object", resp["error"])
+			assert.Nil(t, store.saved)
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,14 +94,20 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 		// good.
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var req LocationHistoryRequest
-		decoder := json.NewDecoder(r.Body)
+		var firstValue bytes.Buffer
+		decoder := json.NewDecoder(io.TeeReader(r.Body, &firstValue))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
 			return
 		}
+		firstJSON := bytes.Clone(bytes.TrimSpace(firstValue.Bytes()))
 		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			return
+		}
+		if bytes.Equal(firstJSON, []byte("null")) {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object"})
 			return
 		}
 		if len(req.Points) == 0 || len(req.Points) > maxHistoryBatch {
