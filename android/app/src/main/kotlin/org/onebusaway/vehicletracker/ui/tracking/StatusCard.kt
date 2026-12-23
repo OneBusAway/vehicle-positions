@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +62,8 @@ import org.onebusaway.vehicletracker.data.ReportsWaiting
 import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.engine.AdherenceStatus
 import org.onebusaway.vehicletracker.engine.TripStop
+import org.onebusaway.vehicletracker.ui.components.InkButton
+import org.onebusaway.vehicletracker.ui.components.QuietButton
 import org.onebusaway.vehicletracker.ui.isolated
 import org.onebusaway.vehicletracker.ui.theme.AppMotion
 import org.onebusaway.vehicletracker.ui.theme.AppTheme
@@ -76,6 +80,9 @@ private val DiscSize = 52.dp
 private const val DISC_ALPHA = 0.16f
 private val Elevation = 1.dp
 
+/** The least width the last stop's title keeps beside its buttons, before they go under it. */
+private val LastStopTitleWidth = 200.dp
+
 /**
  * The top of the Tracking screen: the status card, with a problem line joined under it while reports are not
  * getting through, or the Signed out card in their place once they have stopped. Every line is one line, so the
@@ -84,7 +91,8 @@ private val Elevation = 1.dp
  * [onCardHeightChanged] hands back the status card's own height, without the problem line, for the map to keep
  * the vehicle clear of: a line that comes and goes with the signal should not move the map each time.
  *
- * While reports are [waiting] on the phone, the card says how many in place of its last line.
+ * While reports are [waiting] on the phone, the card says how many in place of its last line. At the [lastStop], a card
+ * of its own comes up below them both and asks whether to end the trip.
  */
 @Composable
 internal fun StatusArea(
@@ -94,6 +102,7 @@ internal fun StatusArea(
     modifier: Modifier = Modifier,
     onCardHeightChanged: (Int) -> Unit = {},
     waiting: ReportsWaiting? = null,
+    lastStop: LastStopActions? = null,
 ) {
     // Unclipped, so the cards' shadows show over the map.
     AnimatedContent(
@@ -120,6 +129,18 @@ internal fun StatusArea(
                     label = "problem line",
                 ) { shown ->
                     if (shown != null) ProblemLine(shown, Modifier.padding(top = 3.dp))
+                }
+                AnimatedContent(
+                    targetState = lastStop,
+                    transitionSpec = {
+                        (fadeIn(AppMotion.defaultEffectsSpec()) togetherWith fadeOut(AppMotion.defaultEffectsSpec()))
+                            .using(SizeTransform(clip = false) { _, _ -> AppMotion.defaultSpatialSpec() })
+                    },
+                    // New actions behind the same card are not a new card.
+                    contentKey = { it != null },
+                    label = "last stop",
+                ) { actions ->
+                    if (actions != null) LastStopCard(actions, Modifier.padding(top = 8.dp))
                 }
             }
         }
@@ -373,6 +394,44 @@ private fun ProblemLine(line: ProblemLineText, modifier: Modifier = Modifier) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
+    }
+}
+
+/** What the driver can do at the last stop: end the trip, or drive on with it open. */
+internal data class LastStopActions(val onEndTrip: () -> Unit, val onKeepGoing: () -> Unit)
+
+/**
+ * Asks whether to end the trip once it has come to its last stop. TalkBack reads the title out as the card comes up. The
+ * buttons sit beside the title on a phone held sideways, where there is little height, and under it otherwise.
+ */
+@Composable
+internal fun LastStopCard(actions: LastStopActions, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+        FlowRow(
+            modifier = modifier
+                .fillMaxWidth()
+                .shadow(Elevation, CardShape)
+                .background(colors.surface, CardShape)
+                .padding(start = 20.dp, top = 10.dp, end = 14.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.tracking_last_stop_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(min = LastStopTitleWidth)
+                    .padding(vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            // One piece of the card's row, so they move under the title together. In large text they can still wrap.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                QuietButton(stringResource(R.string.tracking_end_trip_dialog_cancel), actions.onKeepGoing)
+                InkButton(stringResource(R.string.tracking_end_trip_button), actions.onEndTrip)
+            }
+        }
     }
 }
 

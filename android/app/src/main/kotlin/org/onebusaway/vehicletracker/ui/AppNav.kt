@@ -61,6 +61,7 @@ import org.onebusaway.vehicletracker.ui.account.LocalOpenSettings
 import org.onebusaway.vehicletracker.ui.help.HelpScreen
 import org.onebusaway.vehicletracker.ui.login.LoginScreen
 import org.onebusaway.vehicletracker.ui.resume.ResumeShiftScreen
+import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
 import org.onebusaway.vehicletracker.ui.routes.RouteItem
 import org.onebusaway.vehicletracker.ui.routes.RoutesScreen
 import org.onebusaway.vehicletracker.ui.routes.routeColorHex
@@ -81,6 +82,7 @@ import org.onebusaway.vehicletracker.ui.theme.fadeThroughOut
 import org.onebusaway.vehicletracker.ui.theme.sharedAxisIn
 import org.onebusaway.vehicletracker.ui.theme.sharedAxisOut
 import org.onebusaway.vehicletracker.ui.tips.FirstTripDoneHost
+import org.onebusaway.vehicletracker.ui.tracking.FinishedRun
 import org.onebusaway.vehicletracker.ui.tracking.TrackingScreen
 import org.onebusaway.vehicletracker.ui.vehicles.VehicleScreen
 import org.onebusaway.vehicletracker.ui.welcome.WelcomeScreen
@@ -101,9 +103,11 @@ internal const val ROUTE_VEHICLES = "vehicles"
 // The same bus step, opened because the driver asked to change bus. A distinct route, as for ROUTE_LOGIN_REAUTH, so
 // skipBusStep's `popUpTo` still matches only the step the app opened by itself.
 internal const val ROUTE_VEHICLES_CHOSEN = "vehicles_chosen"
-private const val ROUTE_ROUTES = "trip/{vehicleId}"
-// The route's badge rides along as optional arguments: the runs reply names only the route's id.
-private const val ROUTE_RUNS = "trip/{vehicleId}/routes/{routeId}?name={routeName}&long={routeLongName}&color={routeColor}&text={routeTextColor}"
+internal const val ROUTE_ROUTES = "trip/{vehicleId}"
+// The route's badge rides along as optional arguments: the runs reply names only the route's id. So does the run the
+// driver has just finished, when this step opens after its last stop.
+internal const val ROUTE_RUNS = "trip/{vehicleId}/routes/{routeId}?name={routeName}&long={routeLongName}&color={routeColor}" +
+    "&text={routeTextColor}&finished={finishedRunId}&day={finishedRunDay}"
 private const val ROUTE_TRACKING = "tracking"
 private const val ROUTE_RESUME = "resume"
 // Settings, from the account button on the steps of choosing a trip, Permission check, During a trip, Offline map, Help,
@@ -130,6 +134,8 @@ internal const val ARG_ROUTE_NAME = "routeName"
 internal const val ARG_ROUTE_LONG_NAME = "routeLongName"
 internal const val ARG_ROUTE_COLOR = "routeColor"
 internal const val ARG_ROUTE_TEXT_COLOR = "routeTextColor"
+internal const val ARG_FINISHED_RUN_ID = "finishedRunId"
+internal const val ARG_FINISHED_RUN_DAY = "finishedRunDay"
 // Not private, for LoginViewModel, as above.
 internal const val ARG_SIGN_IN_AGAIN = "again"
 
@@ -139,6 +145,12 @@ internal const val ARG_SIGN_IN_AGAIN = "again"
  * went in raw would split the path and match nothing.
  */
 private fun arg(value: String): String = Uri.encode(value)
+
+private fun routesOf(vehicleId: String): String = "trip/${arg(vehicleId)}"
+
+private fun runsOf(vehicleId: String, routeId: String, badge: RouteBadgeModel): String =
+    "${routesOf(vehicleId)}/routes/${arg(routeId)}?name=${arg(badge.shortName)}&long=${arg(badge.longName)}" +
+        "&color=${arg(routeColorHex(badge.color))}&text=${arg(routeColorHex(badge.textColor))}"
 
 // Reading one back needs no matching decode: NavDeepLink.getMatchingPathArguments already runs
 // every captured path argument through NavUriUtils.decode before it reaches the bundle.
@@ -204,6 +216,20 @@ private fun NavController.hasBusStep(): Boolean = listOf(ROUTE_VEHICLES, ROUTE_V
 internal fun NavController.toBusStep() {
     if (!popBackStack(ROUTE_VEHICLES, inclusive = false) && !popBackStack(ROUTE_VEHICLES_CHOSEN, inclusive = false)) {
         navigate(ROUTE_VEHICLES_CHOSEN) { popUpTo(0) { inclusive = true } }
+    }
+}
+
+/**
+ * On from Tracking once the trip has ended: to choose the next one, starting with the vehicle. After a [finished] run the
+ * vehicle and the route are most likely the same, so the run step opens for them, with their steps behind it for Back.
+ * The vehicle step there is the one a driver asks for: the other would skip a lone vehicle, and Back would only bounce.
+ */
+internal fun NavController.toNextTrip(finished: FinishedRun?) {
+    navigate(if (finished == null) ROUTE_VEHICLES else ROUTE_VEHICLES_CHOSEN) { popUpTo(0) { inclusive = true } }
+    if (finished != null) {
+        navigate(routesOf(finished.vehicleId))
+        val runs = runsOf(finished.vehicleId, finished.routeId, finished.route)
+        navigate("$runs&finished=${arg(finished.runId)}&day=${arg(finished.serviceDate)}")
     }
 }
 
@@ -452,13 +478,7 @@ fun AppNav(modifier: Modifier = Modifier, navViewModel: AppNavViewModel = hiltVi
             val hasBusStep = remember(backStackEntry) { navController.hasBusStep() }
             val backToBuses = if (hasBusStep) dropUnlessResumed { navController.popBackStack() } else null
             val openRuns = remember(backStackEntry) {
-                backStackEntry.ifResumed<RouteItem> { route ->
-                    val badge = route.badge
-                    navController.navigate(
-                        "trip/${arg(vehicleId)}/routes/${arg(route.id)}?name=${arg(badge.shortName)}&long=${arg(badge.longName)}" +
-                            "&color=${arg(routeColorHex(badge.color))}&text=${arg(routeColorHex(badge.textColor))}",
-                    )
-                }
+                backStackEntry.ifResumed<RouteItem> { route -> navController.navigate(runsOf(vehicleId, route.id, route.badge)) }
             }
             PickerStep(navController) {
                 RoutesScreen(
@@ -480,6 +500,8 @@ fun AppNav(modifier: Modifier = Modifier, navViewModel: AppNavViewModel = hiltVi
                 navArgument(ARG_ROUTE_LONG_NAME) { defaultValue = "" },
                 navArgument(ARG_ROUTE_COLOR) { defaultValue = "" },
                 navArgument(ARG_ROUTE_TEXT_COLOR) { defaultValue = "" },
+                navArgument(ARG_FINISHED_RUN_ID) { defaultValue = "" },
+                navArgument(ARG_FINISHED_RUN_DAY) { defaultValue = "" },
             ),
         ) { backStackEntry ->
             val hasBusStep = remember(backStackEntry) { navController.hasBusStep() }
@@ -623,11 +645,7 @@ fun AppNav(modifier: Modifier = Modifier, navViewModel: AppNavViewModel = hiltVi
             val tripSettings: TripSettingsViewModel = hiltViewModel()
             val chosen by tripSettings.settings.collectAsStateWithLifecycle()
             TrackingScreen(
-                onTripEnded = {
-                    navController.navigate(ROUTE_VEHICLES) {
-                        popUpTo(0) { inclusive = true }
-                    }
-                },
+                onTripEnded = { finished -> navController.toNextTrip(finished) },
                 onReauthRequired = { navController.navigate(ROUTE_LOGIN_REAUTH) },
                 tripSettings = chosen,
                 sentCountTip = hiltViewModel(),
@@ -651,7 +669,7 @@ private fun AfterTheFirstTrip(navController: NavController) {
 private fun NavGraphBuilder.vehicleStep(route: String, navController: NavController) {
     composable(route) { backStackEntry ->
         val openRoutes = remember(backStackEntry) {
-            backStackEntry.ifResumed<String> { vehicleId -> navController.navigate("trip/${arg(vehicleId)}") }
+            backStackEntry.ifResumed<String> { vehicleId -> navController.navigate(routesOf(vehicleId)) }
         }
         // The one vehicle, once its assignment has landed. The skip waits while Settings is over this step rather than
         // being dropped. onlyVehicle doesn't outlive the step leaving the screen, so the skip relies on the screen
@@ -662,7 +680,7 @@ private fun NavGraphBuilder.vehicleStep(route: String, navController: NavControl
         LaunchedEffect(onlyVehicle, onTop) {
             val vehicleId = onlyVehicle ?: return@LaunchedEffect
             if (skipsOnlyVehicle(route, onTop)) {
-                navController.navigate("trip/${arg(vehicleId)}", skipBusStep)
+                navController.navigate(routesOf(vehicleId), skipBusStep)
             }
         }
         PickerStep(navController) {

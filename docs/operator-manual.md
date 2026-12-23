@@ -622,6 +622,20 @@ on this phone**. **End on this phone** stops the phone at once, but the trip sta
 driver next opens **My trips**, starts a trip or signs out. The end says when
 the driver ended the trip, so that is the end time the trip shows.
 
+**At the last stop.** On Android, once the vehicle is within 50 metres of the
+run's last stop, a card comes up under the status card: **You've reached the
+last stop**. **End trip** on it ends the trip at once, without asking again.
+**Keep going** closes it for the rest of the trip, for a driver whose run is not
+over yet; the trip bar still has **End trip**. Nothing ends by itself: a driver
+who taps neither is still reporting. Once such a trip has ended, the app opens
+**Choose a run** for the same vehicle and route, with the driver's next run
+marked **Next**, or **Now** when it should already have left. That is the next run
+on the same block. In a schedule without blocks it is one that leaves once the
+finished run was due in, from the stop where it ended if any does; with none left
+that day, no run is marked. Back leads to the other routes and vehicles. After a
+trip ended before its last stop the app starts from the vehicle, as after
+signing in.
+
 Teach every driver the same three habits: start the trip before pulling out,
 check there is no dark line under the status card, and end the trip when the
 run finishes.

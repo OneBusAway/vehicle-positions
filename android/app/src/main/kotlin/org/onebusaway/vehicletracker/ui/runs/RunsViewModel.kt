@@ -22,6 +22,8 @@ import org.onebusaway.vehicletracker.data.recordLocally
 import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.service.ServiceController
+import org.onebusaway.vehicletracker.ui.ARG_FINISHED_RUN_DAY
+import org.onebusaway.vehicletracker.ui.ARG_FINISHED_RUN_ID
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_COLOR
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_ID
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_LONG_NAME
@@ -113,6 +115,10 @@ class RunsViewModel @Inject constructor(
         longName = savedStateHandle[ARG_ROUTE_LONG_NAME] ?: "",
     )
 
+    // The run the driver has just finished, when this step opened after its last stop, and the service day it ran on.
+    private val finishedRunId: String? = savedStateHandle[ARG_FINISHED_RUN_ID]
+    private val finishedRunDay: String? = savedStateHandle[ARG_FINISHED_RUN_DAY]
+
     /**
      * The app's language, which the board writes each run's start time in. The screen sets it, as the ViewModel
      * outlives the screen a change of language rebuilds.
@@ -144,8 +150,12 @@ class RunsViewModel @Inject constructor(
 
     private val boards = combine(loadResult, now, locale) { result, now, locale ->
         val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
-        result?.mapCatching { page -> page to departureBoardsOf(page, now, timeFormat) }
+        result?.mapCatching { page -> page to departureBoardsOf(page, now, timeFormat, finishedRunOn(page)) }
     }
+
+    /** The run just finished, which the board tags the one after. Its id is on every service day's runs, so the day counts. */
+    private fun finishedRunOn(page: RunPage): TripRun? =
+        if (page.serviceDate == finishedRunDay) page.runs.firstOrNull { it.id == finishedRunId } else null
 
     /** Writes the run times in [locale], the app's language. */
     fun showIn(locale: Locale) {

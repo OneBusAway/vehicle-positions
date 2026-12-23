@@ -27,6 +27,10 @@ data class TrackingState(
     val geometry: TripGeometry? = null,
     /** The judgement of the latest fix, kept through a GPS outage as iOS keeps its last one. */
     val adherence: Adherence? = null,
+    /** The trip has come to its last stop. It stays true wherever the vehicle goes from there. */
+    val reachedLastStop: Boolean = false,
+    /** The driver chose to keep going there, so Tracking doesn't ask about ending this trip again. */
+    val keepGoing: Boolean = false,
 )
 
 @Singleton
