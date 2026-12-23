@@ -542,7 +542,7 @@ final class TripSession {
             // Validate the geometry before telling the server anything: if
             // there is nothing to judge adherence against, nothing should be
             // started, so a retry does not run into "trip already active".
-            guard let evaluator = AdherenceEvaluator(trip: trip) else {
+            guard let evaluator = AdherenceEvaluator(trip: trip, justStarted: true) else {
                 throw TripSessionError.unusableTrip
             }
             let serverID = try await api.startTrip(vehicleID: vehicle.id, routeID: trip.routeID, gtfsTripID: trip.id)
