@@ -483,7 +483,11 @@ final class TripSession {
     /// logout, and ``TripSessionError/viewerAccount`` is thrown.
     func loadVehicles() async throws {
         do {
-            vehicles = try await load(from: requireAPI()) { try await $0.myVehicles() }
+            let answer = try await load(from: requireAPI()) { try await $0.myVehicles() }
+            // The driver signed out while it was loading, and nobody has
+            // signed in since.
+            guard api != nil else { throw TripSessionError.notSignedIn }
+            vehicles = answer
         } catch {
             log.error("could not load the vehicles: \(String(describing: error), privacy: .public)")
             if case APIError.status(403, _) = error, (try? tokens.load())?.isViewer == true {

@@ -27,8 +27,9 @@ import Testing
     let server = URL(string: "https://positions.example.org")!
 
     /// Runs `load` for the first driver, hands the phone to the second while
-    /// it is out, then lets it answer: with `error`, or with its list.
-    private func answer(_ load: Load, with error: (any Error)? = nil) async throws
+    /// it is out, then lets it answer: with `error`, or with its list. With no
+    /// `nextSignsIn`, it answers a phone nobody is signed in on.
+    private func answer(_ load: Load, with error: (any Error)? = nil, nextSignsIn: Bool = true) async throws
         -> (session: TripSession, result: Result<Void, any Error>) {
         first.whileLoading = {
             try await hold.sleep(for: .zero)
@@ -42,7 +43,7 @@ import Testing
         let loading = Task { try await load.run(session) }
         #expect(await eventually { hold.asked.count == 1 })
         await session.signOut()
-        try await session.signIn(serverURL: server, email: "second@test.com", password: "pw")
+        if nextSignsIn { try await session.signIn(serverURL: server, email: "second@test.com", password: "pw") }
         hold.fire()
         return (session, await loading.result)
     }
@@ -65,6 +66,16 @@ import Testing
         let (session, result) = try await answer(load)
 
         #expect(throws: TripSessionError.notSignedIn) { try result.get() }
+        #expect(session.vehicles.isEmpty)
+    }
+
+    /// The next driver would find it there when they do sign in.
+    @Test func aLateVehicleListIsNotKeptOnceSignedOut() async throws {
+        first.vehicles = [Vehicle(id: "bus-1", label: "Bus 1")]
+        let (session, result) = try await answer(.vehicles, nextSignsIn: false)
+
+        #expect(throws: TripSessionError.notSignedIn) { try result.get() }
+        #expect(session.phase == .signedOut)
         #expect(session.vehicles.isEmpty)
     }
 }
