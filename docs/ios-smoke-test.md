@@ -454,7 +454,8 @@ scheduled time and the distance to it; the "n sent" count on the trip bar
 climbs (it stays on screen whatever the card says); the map follows the
 vehicle (camera heading north, marker low on the screen, look-ahead centring)
 and the **next stop** is drawn larger and labelled, advancing from `Stop ST2`
-to `Stop ST3` as the vehicle passes ST2.
+to `Stop ST3` as the vehicle passes ST2. 50 m before ST3, **You've reached the
+last stop** comes up under the status card (Check 5c): tap **Keep going**.
 
 The fixture's `T1` is scheduled at 08:00 Pacific, so unless you run this
 around 08:00 the deviation is large and the card reads `N min late` (blue) or
@@ -605,7 +606,9 @@ password. Try again." under the password, and the sheet stays.
 
 **Expected outcome, immediately:** the app returns to the vehicle picker (the
 token is still fresh, so no second sign-in), and the stored trip is gone —
-a further relaunch goes to the picker, not to **Resume your trip?**.
+a further relaunch goes to the picker, not to **Resume your trip?**. If the
+vehicle has come to its last stop since the app was last opened, the app opens
+**Choose a run** instead (Check 5c).
 
 **Expected outcome, after the staleness window:** the feed serves only points
 newer than `STALENESS_THRESHOLD` (5 m above), so the `bus-1` entity keeps
@@ -696,6 +699,43 @@ signs out. This check starts trips of its own.
    ```
 
    Sign in again as `driver@example.com`, so Check 6 starts signed in.
+
+### Check 5c: The last stop offers End trip, then the next run
+
+1. Stop the playback, and put the vehicle at its last stop before starting:
+
+   ```bash
+   xcrun simctl location "$UDID" set 47.6090,-122.3300
+   ```
+
+   Start run **T1** and wait for a report to be sent.
+
+   **Expected outcome:** no card. The trip has yet to be driven.
+
+2. Start the simulated route (step 5 of the setup) and let it run to ST3.
+
+   **Expected outcome:** 50 m before ST3, **You've reached the last stop** comes
+   up under the status card with **Keep going** and **End trip**, with no sound.
+   The map does not move. VoiceOver reads the title out.
+
+3. Tap **Keep going**. Go Home, and open the app again.
+
+   **Expected outcome:** the card closes, and it stays closed.
+
+4. Tap **End trip** on the trip bar and confirm.
+
+   **Expected outcome:** **Choose a run** opens for route 1 and the same vehicle.
+   Until 10:10 AM in Los Angeles **Next**, or **Now** from 10:00, is on the
+   **10:00 AM** run (`T4`); after that no run is marked. **T1** is never marked.
+   Back opens the routes, and Back again **Choose your vehicle**, which stays
+   open with its one vehicle on it.
+
+5. Start **T1** again, play the route to ST3, stop the server (`kill %1`), and
+   tap **End trip** on the card.
+
+   **Expected outcome:** nothing is asked first. **Trip not ended yet** comes up
+   as from the trip bar, with the card behind it. Start the server again and tap
+   **Try again**: the trip ends and **Choose a run** opens.
 
 ### Check 6: Location access is checked and named
 

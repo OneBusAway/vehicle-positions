@@ -98,6 +98,94 @@ import Testing
         #expect(board.openAt == nil)
     }
 
+    /// The boards once the driver has finished `id`, on `serviceDate`.
+    func boards(after id: String, on serviceDate: String = "20260902", at now: Date, _ runs: [TripSummary]) -> RunBoards {
+        var trip = TripFixtures.t1
+        trip.id = id
+        trip.serviceDate = serviceDate
+        let finished = FinishedRun(ActiveTrip(serverTripID: 7, vehicle: Vehicle(id: "4317", label: "Bus 4317"), trip: trip,
+                                              startedAt: now, driverEmail: "d@test.com"))
+        let page = RouteTripsPage(routeID: "R7", serviceDate: "20260902", timezone: "America/Los_Angeles", trips: runs)
+        return RunBoards.of(page, now: now, after: finished)
+    }
+
+    func onBlock(_ block: String, _ run: TripSummary) -> TripSummary {
+        var run = run
+        run.blockID = block
+        return run
+    }
+
+    @Test func afterAFinishedRunItsNextIsTaggedAndTheLineStaysAtNow() {
+        // Ended at 6:38. The driver's next is the 7:13, with two others still
+        // to go before it.
+        let runs = [onBlock("7", run("a", 6, 28)), run("b", 6, 43), run("c", 6, 58), onBlock("7", run("d", 7, 13))]
+        let board = boards(after: "a", at: TripFixtures.at(6, 38), runs).boards[0]
+        #expect(board.runs.map(\.highlight) == [nil, nil, nil, .next])
+        #expect(board.runs.map(\.past) == [true, false, false, false], "only the finished run has gone")
+        #expect(board.nowAt == 1)
+        #expect(board.openAt == "c", "the board opens with the next run in sight")
+    }
+
+    @Test func aNextRunThatIsLateToLeaveIsNotShownAsGone() {
+        let runs = [onBlock("7", run("a", 6, 28)), onBlock("7", run("b", 6, 43)), run("c", 6, 53)]
+        let board = boards(after: "a", at: TripFixtures.at(6, 52), runs).boards[0]
+        #expect(board.runs.map(\.highlight) == [nil, .now, nil])
+        #expect(board.runs.map(\.past) == [true, false, false])
+        #expect(board.nowAt == 1)
+    }
+
+    @Test func afterAFinishedRunTheScreenOpensOnTheDirectionOfItsNext() {
+        let all = boards(after: "in1", at: TripFixtures.at(6, 40), [
+            run("in1", 6, 28, direction: 0),
+            run("in2", 6, 41, direction: 0),
+            run("out1", 6, 50, direction: 1, first: "B", last: "A"),
+        ])
+        #expect(all.start == 1)
+        #expect(all.boards[1].runs.map(\.highlight) == [.next])
+    }
+
+    @Test func aBlockThatGoesOnWithARunFrequenciesTxtRunsIsNotFollowedPastItOnAnyBoard() {
+        var frequent = onBlock("7", run("out1", 6, 41, direction: 1, first: "B", last: "A"))
+        frequent.fromFrequencies = true
+        let all = boards(after: "in1", at: TripFixtures.at(6, 40), [
+            onBlock("7", run("in1", 6, 28, direction: 0)),
+            run("in2", 6, 43, direction: 0),
+            onBlock("7", run("in3", 9, 0, direction: 0)),
+            frequent,
+            run("out2", 6, 50, direction: 1, first: "B", last: "A"),
+        ])
+        #expect(all.start == 1)
+        #expect(all.boards[0].runs.map(\.highlight) == [nil, .next, nil])
+        #expect(all.boards[1].runs.map(\.highlight) == [nil, .next])
+    }
+
+    @Test func withNoRunLeftToTagTheBoardStillOpensAtNowOnTheDirectionOfTheRunNearestNow() {
+        // The 6:58, due in at 7:08, ended early at 6:50. Every run that leaves
+        // once it was due in has been and gone.
+        let all = boards(after: "out4", at: TripFixtures.at(6, 51), [
+            run("in1", 5, 0, direction: 0),
+            run("in2", 6, 0, direction: 0),
+            run("out1", 5, 30, direction: 1),
+            run("out2", 6, 46, direction: 1),
+            run("out3", 6, 52, direction: 1),
+            run("out4", 6, 58, direction: 1),
+            run("out5", 7, 4, direction: 1),
+        ])
+        #expect(all.start == 1)
+        let out = all.boards[1]
+        #expect(out.runs.map(\.highlight) == [nil, nil, nil, nil, nil], "nothing is tagged")
+        #expect(out.runs.map(\.past) == [true, true, false, false, false])
+        #expect(out.nowAt == 2, "the line is before the 6:52")
+        #expect(out.openAt == "out2", "the board opens at the 6:46, with the line under it")
+    }
+
+    /// A night run ended once the list has gone on to the next service day,
+    /// which has the same run on it.
+    @Test func aFinishedRunFromAnotherServiceDayChangesNothing() {
+        #expect(boards(after: "c", on: "20260901", at: TripFixtures.at(7, 0), day) == boards(at: TripFixtures.at(7, 0), day))
+        #expect(boards(after: "c", at: TripFixtures.at(7, 0), day) != boards(at: TripFixtures.at(7, 0), day))
+    }
+
     @Test func eachDirectionHasItsOwnBoardWithItsOwnNowOrNext() {
         let all = boards(at: TripFixtures.at(7, 0), [
             run("in1", 6, 28, direction: 0),

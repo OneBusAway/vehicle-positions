@@ -13,7 +13,8 @@ nonisolated struct RouteInfo: Sendable, Codable, Equatable, Identifiable, Hashab
     var longName: String
     var color: String
     var textColor: String
-    var type: Int
+    /// Nil on a route known from one of its trips, whose payload leaves it out.
+    var type: Int?
 
     private enum CodingKeys: String, CodingKey {
         case id, color, type

@@ -57,6 +57,12 @@ nonisolated struct AdherenceEvaluator: Sendable {
         self.justStarted = justStarted
     }
 
+    /// How far from the shape `fix` can be and still be on it: the server's
+    /// distance, plus the fix's own accuracy.
+    func tolerance(of fix: LocationFix) -> Double {
+        trip.thresholds.maxShapeDistanceM + max(fix.horizontalAccuracy, 0)
+    }
+
     func evaluate(_ fix: LocationFix, previous: Adherence?) -> Adherence {
         // The previous match keeps loops and out-and-backs from snapping to
         // the wrong pass; an off-route fix says nothing about where on the
@@ -69,8 +75,7 @@ nonisolated struct AdherenceEvaluator: Sendable {
         // A shape drawn through the stops says nothing about how far from it
         // the route runs, so it gets no distance test, as in the server's
         // `rider.Verify`. Progress along it and the schedule are still judged.
-        let tolerance = trip.thresholds.maxShapeDistanceM + max(fix.horizontalAccuracy, 0)
-        let isOnRoute = trip.shape.fromStops || projection.distanceToShape <= tolerance
+        let isOnRoute = trip.shape.fromStops || projection.distanceToShape <= tolerance(of: fix)
 
         let scheduledTime = ScheduleInterpolator.scheduledTime(at: projection.alongShape, stops: trip.stops) ?? fix.timestamp
         let deviation = fix.timestamp.timeIntervalSince(scheduledTime)

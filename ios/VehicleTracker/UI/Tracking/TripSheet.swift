@@ -1,4 +1,3 @@
-import OSLog
 import SwiftUI
 
 /// What the trip bar pulls up into (DESIGN-iOS §4.7.4). The bar is its top
@@ -13,6 +12,9 @@ struct TripSheet: View {
     @Environment(TripSession.self) private var session
     @Environment(\.colorScheme) private var colorScheme
     @Binding var showingSignInAgain: Bool
+    /// The server did not confirm the end. The error itself is logged; the
+    /// driver gets one sentence and three ways on.
+    @Binding var endNotConfirmed: Bool
     /// The sheet's peek: the bar as measured, never under `minimumPeek`. At
     /// accessibility sizes the bar stacks End trip under the headsign and
     /// needs well over 76 pt; a fixed peek would clip the button.
@@ -20,12 +22,9 @@ struct TripSheet: View {
     /// Whether the sheet is pulled up: the list goes back to its top each
     /// time it is.
     let isExpanded: Bool
+    let onEndTrip: () -> Void
     @State private var confirmEnd = false
     @State private var unfolded = false
-    /// The server did not confirm the end. The error itself is logged; the
-    /// driver gets one sentence and three ways on.
-    @State private var endNotConfirmed = false
-    private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "tracking")
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,13 +60,13 @@ struct TripSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .alert(TripStatusText.endTripTitle, isPresented: $confirmEnd) {
-            Button(TripStatusText.endTrip, role: .destructive) { end() }
+            Button(TripStatusText.endTrip, role: .destructive, action: onEndTrip)
             Button(TripStatusText.keepGoing, role: .cancel) {}
         } message: {
             Text(endMessage)
         }
         .alert(TripStatusText.notEndedTitle, isPresented: $endNotConfirmed) {
-            Button(TripStatusText.tryAgain) { end() }
+            Button(TripStatusText.tryAgain, action: onEndTrip)
             Button(TripStatusText.endOnThisPhone, role: .destructive) { DriverTips.shared.endLocally(session) }
             Button(TripStatusText.keepGoing, role: .cancel) {}
         } message: {
@@ -89,26 +88,6 @@ struct TripSheet: View {
             return TripStatusText.endTripMessage(route: route, time: runTime, count: session.fixesSent)
         }
         return TripStatusText.endTripMessage(count: session.fixesSent)
-    }
-
-    private func end() {
-        let generation = session.sessionGeneration
-        let trip = session.activeTrip
-        Task {
-            do {
-                try await DriverTips.shared.end(session)
-            } catch {
-                switch session.handleEndFailure(error, generation: generation, trip: trip) {
-                case .reauthenticate:
-                    showingSignInAgain = true
-                case .ignore:
-                    return
-                case .retry:
-                    log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
-                    endNotConfirmed = true
-                }
-            }
-        }
     }
 
     private enum ScrollAnchor {

@@ -16,6 +16,9 @@ struct TripsView: View {
     @Environment(\.dismiss) private var dismiss
     let vehicle: Vehicle
     let route: RouteInfo
+    /// The run the driver has just finished here: the board tags the one
+    /// after it.
+    let finished: FinishedRun?
     /// Change vehicle empties it, to land on the vehicle screen.
     @Binding var path: [PickerRoute]
     /// Change vehicle bumps it, so that screen loads its vehicles again.
@@ -77,7 +80,7 @@ struct TripsView: View {
                 // Runs go by while the driver looks at the board: each new
                 // minute moves the line, the dimming and the Now or Next tag.
                 TimelineView(.everyMinute) { context in
-                    board(RunBoards.of(page, now: context.date), page: page)
+                    board(RunBoards.of(page, now: context.date, after: finished), page: page)
                 }
             }
         }
@@ -244,7 +247,7 @@ struct TripsView: View {
     private func load() async {
         do {
             let page = try await session.trips(routeID: route.id)
-            direction = RunBoards.of(page, now: Date()).start
+            direction = RunBoards.of(page, now: Date(), after: finished).start
             landed = []
             // Whatever refused a start against the old list, such as a run
             // gone out of service, is not true of the new one.

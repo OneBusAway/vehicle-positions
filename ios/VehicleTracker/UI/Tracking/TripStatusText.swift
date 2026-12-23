@@ -259,7 +259,7 @@ enum TripStatusText {
     }
 
     static var endTrip: String {
-        String(localized: "End trip", comment: "The button on the trip bar that ends the trip, and the confirming button in the 'End this trip?' alert.")
+        String(localized: "End trip", comment: "The button on the trip bar and on the last stop's card that ends the trip, and the confirming button in the 'End this trip?' alert.")
     }
 
     static var ending: String {
@@ -362,7 +362,11 @@ enum TripStatusText {
     }
 
     static var keepGoing: String {
-        String(localized: "Keep going", comment: "The cancel button of the 'End this trip?' and 'Trip not ended yet' alerts: the trip carries on.")
+        String(localized: "Keep going", comment: "The button that closes the last stop's card, and the cancel button of the 'End this trip?' and 'Trip not ended yet' alerts: the trip carries on.")
+    }
+
+    static var lastStopTitle: String {
+        String(localized: "You've reached the last stop", comment: "On a card with End trip and Keep going, once the vehicle has come to the last stop of its trip.")
     }
 
     static var notEndedTitle: String {

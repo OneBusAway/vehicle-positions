@@ -19,7 +19,14 @@ struct VehiclesView: View {
     @State private var refreshFailed = false
     @State private var refresh = TileRefresh()
     /// This visit to the pickers has skipped past the vehicle screen already.
-    @State private var skippedOnce = false
+    @State private var skippedOnce: Bool
+
+    /// `alreadySkipped` is for pickers that open past this screen.
+    init(path: Binding<[PickerRoute]>, reload: Int, alreadySkipped: Bool) {
+        _path = path
+        self.reload = reload
+        _skippedOnce = State(initialValue: alreadySkipped)
+    }
 
     var body: some View {
         content

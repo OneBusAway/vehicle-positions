@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 /// The trip under way (DESIGN-iOS §4.7): the map fills the screen, the
@@ -15,11 +16,14 @@ struct TrackingView: View {
     @Environment(TripSession.self) private var session
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingSignInAgain = false
+    /// The sheet's alert for an end the server did not confirm, whether it was
+    /// asked for there or on the last stop's card.
+    @State private var endNotConfirmed = false
     @State private var following = MapFollowing()
     @State private var map = MapLayout()
     /// The status card's bottom edge, in the safe area. The framing is built
-    /// from the card alone, so a problem line coming or going never moves
-    /// the map.
+    /// from the card alone, so a problem line or the last stop's card coming
+    /// or going never moves the map.
     @State private var cardBottom: CGFloat = 0
     /// The sheet's peek, measured from its bar by the sheet itself.
     @State private var peek: CGFloat = TripSheet.minimumPeek
@@ -31,6 +35,7 @@ struct TrackingView: View {
     /// under the card must not move a sheet that is up or being dragged.
     @State private var expanded: CGFloat = TripSheet.minimumPeek
     @State private var statusAreaBottom: CGFloat = 0
+    private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "tracking")
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -39,7 +44,7 @@ struct TrackingView: View {
                 .onGeometryChange(for: MapLayout.self) {
                     MapLayout(height: $0.size.height, safeTop: $0.safeAreaInsets.top, safeBottom: $0.safeAreaInsets.bottom)
                 } action: { map = $0 }
-            StatusArea(showingSignInAgain: $showingSignInAgain, cardBottom: $cardBottom)
+            StatusArea(showingSignInAgain: $showingSignInAgain, cardBottom: $cardBottom, onEndTrip: end)
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("tracking")).maxY } action: { statusAreaBottom = $0 }
@@ -64,7 +69,8 @@ struct TrackingView: View {
             if detent == .height(old) { detent = .height(new) }
         }
         .sheet(isPresented: .constant(true)) {
-            TripSheet(showingSignInAgain: $showingSignInAgain, peek: $peek, isExpanded: detent != .height(peek))
+            TripSheet(showingSignInAgain: $showingSignInAgain, endNotConfirmed: $endNotConfirmed, peek: $peek,
+                      isExpanded: detent != .height(peek), onEndTrip: end)
                 .presentationDetents([.height(peek), .height(expanded)], selection: $detent)
                 .presentationDragIndicator(.visible)
                 // The status card's buttons stay reachable at both detents,
@@ -72,6 +78,26 @@ struct TrackingView: View {
                 .presentationBackgroundInteraction(.enabled)
                 .presentationContentInteraction(.scrolls)
                 .interactiveDismissDisabled()
+        }
+    }
+
+    private func end() {
+        let generation = session.sessionGeneration
+        let trip = session.activeTrip
+        Task {
+            do {
+                try await DriverTips.shared.end(session)
+            } catch {
+                switch session.handleEndFailure(error, generation: generation, trip: trip) {
+                case .reauthenticate:
+                    showingSignInAgain = true
+                case .ignore:
+                    return
+                case .retry:
+                    log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
+                    endNotConfirmed = true
+                }
+            }
         }
     }
 
@@ -103,16 +129,19 @@ private struct TrackingMap: View {
 
 /// The status card with a problem line under it, or the Signed out card in
 /// their place, and the reports waiting on the phone in the card's last
-/// line. Reads the session itself, so each fix redraws only this.
+/// line. At the last stop, a card of its own comes up below them. Reads the
+/// session itself, so each fix redraws only this.
 private struct StatusArea: View {
     @Environment(TripSession.self) private var session
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var showingSignInAgain: Bool
     @Binding var cardBottom: CGFloat
+    let onEndTrip: () -> Void
 
     var body: some View {
         let waiting = session.reportsWaiting
         let vibrates = session.settings.vibratesOnProblem
+        let asksToEnd = session.asksToEnd
         if let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting,
                                    reportsWaiting: waiting.count) {
             VStack(spacing: 8) {
@@ -129,8 +158,13 @@ private struct StatusArea: View {
                             .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
                 }
+                if asksToEnd {
+                    LastStopCard(onKeepGoing: session.keepGoing, onEndTrip: onEndTrip)
+                        .transition(.opacity)
+                }
             }
             .animation(.smooth(duration: 0.25), value: status.category)
+            .animation(.smooth(duration: 0.25), value: asksToEnd)
             .sensoryFeedback(.warning, trigger: status.category) { old, new in new.vibrates(after: old, on: vibrates) }
             // A change of kind is read out, as the problem that appeared or
             // the card; the minutes moving inside one kind are not.
@@ -142,6 +176,12 @@ private struct StatusArea: View {
             .onChange(of: waiting) { old, new in
                 guard new.isAnnounced(after: old) else { return }
                 var words = AttributedString(TripStatusText.reportsWaiting(new.count))
+                words.accessibilitySpeechAnnouncementPriority = .low
+                AccessibilityNotification.Announcement(words).post()
+            }
+            .onChange(of: asksToEnd, initial: true) { _, asks in
+                guard asks else { return }
+                var words = AttributedString(TripStatusText.lastStopTitle)
                 words.accessibilitySpeechAnnouncementPriority = .low
                 AccessibilityNotification.Announcement(words).post()
             }
