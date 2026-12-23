@@ -8,6 +8,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -730,6 +731,64 @@ func TestStore_AlertWebhookOutbox_RetryAllSendsAnAlertOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, failed, 1)
 	assert.Equal(t, ids[0], failed[0].ID, "the older post must stay failed")
+}
+
+func TestStore_AlertWebhook_Retry_RaisedOfAnEndedAlert(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	fail := func(t *testing.T, eventType string, alertID int64, trip model.TripSummary) int64 {
+		t.Helper()
+		id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:        uuid.NewString(),
+			AlertHistoryID: &alertID,
+			EventType:      eventType,
+			Payload:        fmt.Appendf(nil, `{"event":%q,"kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, eventType, trip.ID, trip.GtfsTripID),
+			NextAttemptAt:  historyTime,
+			CreatedAt:      historyTime,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.FailAlertWebhookAttempt(ctx, id, historyTime, 4, 4, "answered 500"))
+		return id
+	}
+	cases := []struct {
+		name          string
+		ended         bool
+		clearedFailed bool
+		wantOne       int64
+		wantAll       int64
+	}{
+		{name: "the alert is still open", wantOne: 1, wantAll: 1},
+		{name: "it ended over a restart, so no cleared post follows", ended: true},
+		{name: "its cleared post failed too, and goes out alone", ended: true, clearedFailed: true, wantAll: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+			})
+			trip := storetest.StartAlertTrip(t, store)
+			alertID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+			require.NoError(t, err)
+			raisedID := fail(t, "raised", alertID, trip)
+			if tc.ended {
+				require.NoError(t, store.ClearAlert(ctx, alertID, historyTime.Add(time.Minute)))
+			}
+			if tc.clearedFailed {
+				fail(t, "cleared", alertID, trip)
+			}
+
+			n, err := store.RetryFailedAlertWebhook(ctx, raisedID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOne, n)
+
+			require.NoError(t, store.FailAlertWebhookAttempt(ctx, raisedID, historyTime, 4, 4, "answered 500"))
+			n, err = store.RetryAllFailedAlertWebhooks(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAll, n)
+		})
+	}
 }
 
 func TestStore_AlertWebhookOutbox_ListUnsentClearedAlertHistory(t *testing.T) {

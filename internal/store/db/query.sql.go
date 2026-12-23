@@ -3716,8 +3716,15 @@ WHERE alert_webhook_outbox.status = 'failed'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  )
 `
 
+// Leaves the same posts failed as RetryFailedAlertWebhook.
 func (q *Queries) RetryAllFailedAlertWebhooks(ctx context.Context, nextAttemptAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, retryAllFailedAlertWebhooks, nextAttemptAt)
 	if err != nil {
@@ -3741,6 +3748,12 @@ WHERE alert_webhook_outbox.id = $2
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  )
 `
 
 type RetryFailedAlertWebhookParams struct {
@@ -3748,6 +3761,9 @@ type RetryFailedAlertWebhookParams struct {
 	ID            int64
 }
 
+// A raised post is left failed once its alert is over with no cleared post to
+// follow it: the server restarted in between, and the receiver would show the
+// alert as active until the next restart.
 func (q *Queries) RetryFailedAlertWebhook(ctx context.Context, arg RetryFailedAlertWebhookParams) (int64, error) {
 	result, err := q.db.Exec(ctx, retryFailedAlertWebhook, arg.NextAttemptAt, arg.ID)
 	if err != nil {

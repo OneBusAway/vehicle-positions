@@ -1222,6 +1222,9 @@ ORDER BY id DESC
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
 -- name: RetryFailedAlertWebhook :execrows
+-- A raised post is left failed once its alert is over with no cleared post to
+-- follow it: the server restarted in between, and the receiver would show the
+-- alert as active until the next restart.
 UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
@@ -1235,9 +1238,16 @@ WHERE alert_webhook_outbox.id = $2
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
   );
 
 -- name: RetryAllFailedAlertWebhooks :execrows
+-- Leaves the same posts failed as RetryFailedAlertWebhook.
 UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
@@ -1250,4 +1260,10 @@ WHERE alert_webhook_outbox.status = 'failed'
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
   );
