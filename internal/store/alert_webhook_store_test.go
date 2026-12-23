@@ -697,6 +697,41 @@ func TestStore_AlertWebhook_Retry_SupersededStaysFailed(t *testing.T) {
 	assert.True(t, found, "superseded raised alert should remain in failed state")
 }
 
+func TestStore_AlertWebhookOutbox_RetryAllSendsAnAlertOnce(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	now := time.Now()
+	payload := []byte(`{"event":"raised","kind":"quiet","trip_id":2004,"gtfs_trip_id":"T-TWICE-1"}`)
+
+	// The same alert raised and failed twice, as after a server restart.
+	var ids []int64
+	for range 2 {
+		id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:       uuid.NewString(),
+			EventType:     "raised",
+			Payload:       payload,
+			NextAttemptAt: now,
+			CreatedAt:     now,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.FailAlertWebhookAttempt(ctx, id, now, 5, 5, "chat endpoint down"))
+		ids = append(ids, id)
+	}
+
+	n, err := store.RetryAllFailedAlertWebhooks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n, "only the newer post must be re-queued")
+
+	failed, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, failed, 1)
+	assert.Equal(t, ids[0], failed[0].ID, "the older post must stay failed")
+}
+
 func TestStore_AlertWebhookOutbox_ListUnsentClearedAlertHistory(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()
