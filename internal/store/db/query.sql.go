@@ -3238,15 +3238,17 @@ WHERE ah.cleared_at IS NOT NULL
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
         AND c.id > awo.id
-        AND (
-            c.alert_history_id = ah.id
-            OR (
-                c.alert_history_id IS NULL
-                AND c.payload->>'kind' = ah.kind
-                AND (c.payload->>'trip_id')::bigint = ah.trip_id
-                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-            )
-        )
+        AND c.alert_history_id = ah.id
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM alert_webhook_outbox c
+      WHERE c.event_type = 'cleared'
+        AND c.id > awo.id
+        AND c.alert_history_id IS NULL
+        AND c.payload->>'kind' = ah.kind
+        AND (c.payload->>'trip_id')::bigint = ah.trip_id
+        AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
   )
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
@@ -3274,6 +3276,9 @@ type ListUnsentClearedAlertHistoryRow struct {
 // Finds alerts that were cleared in alert_history but whose cleared webhook
 // event was never queued in alert_webhook_outbox (e.g. due to a crash between
 // AlertRecorder.ClearAlert and alertWebhook.enqueue).
+// The cleared post is looked for by history id and by payload in two separate
+// NOT EXISTS: joined by an OR they can't be hashed, and Postgres then compares
+// every cleared alert with every cleared post.
 func (q *Queries) ListUnsentClearedAlertHistory(ctx context.Context) ([]ListUnsentClearedAlertHistoryRow, error) {
 	rows, err := q.db.Query(ctx, listUnsentClearedAlertHistory)
 	if err != nil {
@@ -3707,7 +3712,6 @@ WHERE alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
       WHERE later.id > alert_webhook_outbox.id
-        AND later.status IN ('delivered', 'pending')
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'

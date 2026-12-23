@@ -301,16 +301,26 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 	}
 }
 
+// parseTripIDParam parses a positive trip ID from {id}, writing a 404 when the
+// value is malformed or non-positive so invalid IDs never reach storage.
+func parseTripIDParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+		return 0, false
+	}
+	return id, true
+}
+
 // HandleGetTrip returns a single trip's summary for the admin trip detail
 // view. It is the trail-free counterpart to HandleTripLocations, so callers
 // that only need trip metadata do not pay for up to 10k location points. A
-// non-numeric or unknown {id} both produce 404, since neither identifies a
-// real trip.
+// non-numeric, non-positive, or unknown {id} produces 404, since none
+// identifies a real trip.
 func HandleGetTrip(st store.TripSummaryGetter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil {
-			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+		id, ok := parseTripIDParam(w, r)
+		if !ok {
 			return
 		}
 
@@ -343,9 +353,8 @@ func HandleGetTrip(st store.TripSummaryGetter) http.HandlerFunc {
 // report goes stale.
 func HandleAdminEndTrip(st store.TripByIDEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil || id <= 0 {
-			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+		id, ok := parseTripIDParam(w, r)
+		if !ok {
 			return
 		}
 
@@ -382,13 +391,13 @@ func AdminSub(r *http.Request) string {
 }
 
 // HandleTripLocations returns a single trip's summary joined with its
-// location trail, for the admin trip detail/map view. A non-numeric or
-// unknown {id} both produce 404, since neither identifies a real trip.
+// location trail, for the admin trip detail/map view. A non-numeric,
+// non-positive, or unknown {id} produces 404, since none identifies a real
+// trip.
 func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil {
-			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+		id, ok := parseTripIDParam(w, r)
+		if !ok {
 			return
 		}
 
@@ -404,6 +413,7 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 
 		query := r.URL.Query()
 		var cursor *store.TripLocationCursor
+		var err error
 		updateMode := query.Has("after_id")
 		afterID := int64(0)
 		receivedAfter := time.Now().UTC()

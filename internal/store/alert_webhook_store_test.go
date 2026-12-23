@@ -697,6 +697,41 @@ func TestStore_AlertWebhook_Retry_SupersededStaysFailed(t *testing.T) {
 	assert.True(t, found, "superseded raised alert should remain in failed state")
 }
 
+func TestStore_AlertWebhookOutbox_RetryAllSendsAnAlertOnce(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	now := time.Now()
+	payload := []byte(`{"event":"raised","kind":"quiet","trip_id":2004,"gtfs_trip_id":"T-TWICE-1"}`)
+
+	// The same alert raised and failed twice, as after a server restart.
+	var ids []int64
+	for range 2 {
+		id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:       uuid.NewString(),
+			EventType:     "raised",
+			Payload:       payload,
+			NextAttemptAt: now,
+			CreatedAt:     now,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.FailAlertWebhookAttempt(ctx, id, now, 5, 5, "chat endpoint down"))
+		ids = append(ids, id)
+	}
+
+	n, err := store.RetryAllFailedAlertWebhooks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n, "only the newer post must be re-queued")
+
+	failed, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, failed, 1)
+	assert.Equal(t, ids[0], failed[0].ID, "the older post must stay failed")
+}
+
 func TestStore_AlertWebhookOutbox_ListUnsentClearedAlertHistory(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()
@@ -751,6 +786,60 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedAlertHistory(t *testing.T) {
 	unsentFinal, err := store.ListUnsentClearedAlertHistory(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, unsentFinal)
+}
+
+// The webhook reads this list at startup and gives up after 5 seconds, which
+// loses the clears it was to send. Alerts are kept forever by default, so the
+// read has to stay quick with a long history behind it.
+func TestStore_AlertWebhookOutbox_ListUnsentClearedWithLongHistory(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	userID := storetest.SetupTripTestData(t, store)
+	_, err := store.Pool().Exec(ctx, "TRUNCATE alert_webhook_outbox, alert_history")
+	require.NoError(t, err)
+	// Before the trips go: deleting them one by one looks each one up in both.
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "TRUNCATE alert_webhook_outbox, alert_history")
+	})
+
+	_, err = store.Pool().Exec(ctx, `
+		WITH ended AS (
+			INSERT INTO trips (user_id, vehicle_id, route_id, gtfs_trip_id, start_time, end_time, status)
+			SELECT $1, 'bus-trip-1', 'R1', 'long-' || n, $2::timestamptz + n * interval '1 minute',
+			       $2::timestamptz + (n + 30) * interval '1 minute', 'completed'
+			FROM generate_series(1, 20000) AS n
+			RETURNING id, vehicle_id, route_id, gtfs_trip_id, start_time, end_time
+		)
+		INSERT INTO alert_history (kind, vehicle_id, trip_id, gtfs_trip_id, route_id, raised_at, cleared_at)
+		SELECT 'quiet', vehicle_id, id, gtfs_trip_id, route_id, start_time, end_time FROM ended`, userID, historyTime)
+	require.NoError(t, err)
+	_, err = store.Pool().Exec(ctx, `
+		INSERT INTO alert_webhook_outbox (event_id, alert_history_id, event_type, payload, status, attempts, created_at, delivered_at)
+		SELECT 'long-' || e.event_type || ah.id, ah.id, e.event_type,
+		       jsonb_build_object('kind', ah.kind, 'trip_id', ah.trip_id, 'gtfs_trip_id', ah.gtfs_trip_id, 'since', ah.raised_at),
+		       'delivered', 1, e.at, e.at
+		FROM alert_history ah
+		CROSS JOIN LATERAL (VALUES ('raised', ah.raised_at), ('cleared', ah.cleared_at)) AS e(event_type, at)
+		WHERE ah.gtfs_trip_id LIKE 'long-%'
+		ORDER BY e.at`)
+	require.NoError(t, err)
+
+	// The server went away before the last alert's clear was queued.
+	var lost int64
+	require.NoError(t, store.Pool().QueryRow(ctx, `
+		DELETE FROM alert_webhook_outbox
+		WHERE event_type = 'cleared'
+		  AND alert_history_id = (SELECT id FROM alert_history WHERE gtfs_trip_id = 'long-20000')
+		RETURNING alert_history_id`).Scan(&lost))
+	_, err = store.Pool().Exec(ctx, "ANALYZE alert_history, alert_webhook_outbox")
+	require.NoError(t, err)
+
+	startupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	unsent, err := store.ListUnsentClearedAlertHistory(startupCtx)
+	require.NoError(t, err)
+	require.Len(t, unsent, 1)
+	assert.Equal(t, lost, unsent[0].ID)
 }
 
 func TestStore_AlertWebhookOutbox_ListUnsentClearedSkipsWhenNewerRaisedExists(t *testing.T) {

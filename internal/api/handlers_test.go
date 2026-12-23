@@ -1200,3 +1200,18 @@ func TestHandlePostLocation_CoarseFixStillHearsTheTripEnded(t *testing.T) {
 func TestMaxAccuracy_IsTheRiderEngines(t *testing.T) {
 	assert.Equal(t, rider.DefaultThresholds().MaxAccuracy, model.MaxAccuracy)
 }
+
+func TestHandlePostLocation_RejectsNegativeAccuracy(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	t.Cleanup(tracker.Stop)
+	mStore := &apitest.MockStore{}
+	handler := HandlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
+
+	loc := model.LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Accuracy: float64ptr(-1), Timestamp: time.Now().Unix()}
+	w := postLocationWithClaims(handler, loc, jwt.MapClaims{"sub": "driver-1"})
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "accuracy must be non-negative", apitest.DecodeError(t, w))
+	assert.Zero(t, mStore.SaveCount)
+	assert.Empty(t, tracker.ActiveVehicles())
+}

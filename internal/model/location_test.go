@@ -69,3 +69,18 @@ func TestLocationReportRejectsNonFiniteNumbers(t *testing.T) {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+func TestLocationReport_RejectsNegativeAccuracy(t *testing.T) {
+	now := time.Now().Unix()
+
+	for _, acc := range []float64{-0.1, -1, -100} {
+		loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Accuracy: ptr(acc), Timestamp: now}
+		assert.EqualError(t, loc.Validate(), "accuracy must be non-negative")
+		assert.EqualError(t, loc.ValidateWithin(MaxHistoryAge), "accuracy must be non-negative")
+		assert.False(t, loc.TooCoarse())
+	}
+
+	loc := LocationReport{VehicleID: "bus-1", Latitude: 1, Longitude: 2, Accuracy: ptr(0), Timestamp: now}
+	assert.NoError(t, loc.Validate())
+	assert.NoError(t, loc.ValidateWithin(MaxHistoryAge))
+}
