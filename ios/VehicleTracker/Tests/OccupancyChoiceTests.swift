@@ -50,6 +50,54 @@ import Testing
         }
     }
 
+    /// A frequencies.txt trip has one id for every run of the day, so a full
+    /// vehicle's choice must not go out with the next, empty one.
+    @Test func theNextRunOfTheSameTripStartsWithNone() async throws {
+        let api = FakeTrackerAPI()
+        try await withSession(api) { defaults, session in
+            let choice = OccupancyChoice(defaults: defaults, session: session)
+            try await session.start(vehicle: Vehicle(id: "bus-1", label: "Bus 1"), tripID: "T1")
+            choice.choose(.full, tripID: "T1", serviceDate: "20260902")
+            #expect(choice.occupancy(tripID: "T1", serviceDate: "20260902") == .full)
+
+            try await session.end()
+            api.startedID += 1
+            try await session.start(vehicle: Vehicle(id: "bus-1", label: "Bus 1"), tripID: "T1")
+
+            #expect(choice.occupancy(tripID: "T1", serviceDate: "20260902") == nil)
+        }
+    }
+
+    /// The build before kept no server number, so its choice can't be told
+    /// from an earlier run's.
+    @Test func aChoiceSavedWithoutTheServersTripIsNotTakenUp() async throws {
+        struct Unnumbered: Codable {
+            var ownerKey: String
+            var tripID: String
+            var serviceDate: String
+            var occupancy: Occupancy
+        }
+        try await withSession(FakeTrackerAPI()) { defaults, session in
+            let owner = try #require(OfflineFixQueue.Owner(server: session.settings.serverURLString, email: session.settings.email))
+            defaults.set(try JSONCoding.encoder.encode(Unnumbered(ownerKey: owner.key, tripID: "T1", serviceDate: "20260902", occupancy: .full)),
+                         forKey: OccupancyChoice.key)
+            try await session.start(vehicle: Vehicle(id: "bus-1", label: "Bus 1"), tripID: "T1")
+
+            #expect(OccupancyChoice(defaults: defaults, session: session).occupancy(tripID: "T1", serviceDate: "20260902") == nil)
+        }
+    }
+
+    /// Runs `body` with a driver signed in to `api`.
+    private func withSession(_ api: FakeTrackerAPI, _ body: (UserDefaults, TripSession) async throws -> Void) async throws {
+        let name = "OccupancyChoiceTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let session = TripSession(settings: AppSettings(defaults: defaults), tokens: InMemoryTokenStore(), store: InMemoryActiveTripStore(),
+                                  locations: FakeLocationSource(), access: FakeLocationAccess(), makeAPI: { _, _ in api })
+        try await session.signIn(serverURL: URL(string: "https://transit.example.org")!, email: "ana@example.org", password: "pw")
+        try await body(defaults, session)
+    }
+
     @Test func theSameDriverOnTheSameServerHasItAfterARelaunch() {
         withDefaults { defaults in
             OccupancyChoice(defaults: defaults, settings: .signedIn(defaults)).choose(.full, tripID: "T1", serviceDate: "20260902")
@@ -154,9 +202,18 @@ import Testing
     }
 
     /// The trip sheet and the reporter share one choice, which must go by the
-    /// app's own sign-in, not a copy of it read at launch.
-    @Test func theSharedChoiceGoesByTheAppsSignIn() {
-        #expect(OccupancyChoice.shared.settings === AppContainer.shared.settings)
+    /// app's own sign-in and trip, not a copy of them read at launch.
+    @Test func theSharedChoiceGoesByTheAppsSession() {
+        #expect(OccupancyChoice.shared.session === AppContainer.shared.session)
+    }
+}
+
+extension OccupancyChoice {
+    /// One for a phone signed in as `settings` says, with no trip in hand.
+    convenience init(defaults: UserDefaults, settings: AppSettings) {
+        self.init(defaults: defaults, session: TripSession(
+            settings: settings, tokens: InMemoryTokenStore(), store: InMemoryActiveTripStore(), locations: FakeLocationSource(),
+            access: FakeLocationAccess(), makeAPI: { _, _ in FakeTrackerAPI() }))
     }
 }
 

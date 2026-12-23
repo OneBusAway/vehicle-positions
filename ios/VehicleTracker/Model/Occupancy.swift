@@ -21,16 +21,18 @@ nonisolated enum Occupancy: String, Sendable, Codable, CaseIterable {
 }
 
 /// The driver's occupancy choice, which belongs to one trip and one driver:
-/// it is kept with the trip's GTFS id and service date, so a new trip starts
-/// with none, and with the driver and server signed in, so the next driver on
-/// a shared phone, or the same driver on another server, starts that trip with
-/// none too. Kept in `UserDefaults`, so a relaunch keeps it. Only the latest
-/// choice is kept.
+/// it is kept with the trip's GTFS id and service date and the server's number
+/// for it, so a new trip starts with none, and so does the next run of a
+/// frequencies.txt trip, whose id is the same all day. It is kept with the
+/// driver and server signed in too, so the next driver on a shared phone, or
+/// the same driver on another server, starts that trip with none as well.
+/// Kept in `UserDefaults`, so a relaunch keeps it. Only the latest choice is
+/// kept.
 @MainActor @Observable
 final class OccupancyChoice {
     /// The one the trip sheet and the reporter share, going by the app's
-    /// sign-in.
-    static let shared = OccupancyChoice(settings: AppContainer.shared.settings)
+    /// sign-in and its trip.
+    static let shared = OccupancyChoice(session: AppContainer.shared.session)
     nonisolated static let key = "occupancy-choice"
 
     /// One saved by a build before the hashed owner key was kept (including
@@ -39,17 +41,19 @@ final class OccupancyChoice {
         var ownerKey: String
         var tripID: String
         var serviceDate: String
+        /// Nil in one saved before it was kept, which no trip takes up.
+        var serverTripID: Int64?
         var occupancy: Occupancy
     }
 
     private let defaults: UserDefaults
-    /// Who is signed in, and to which server.
-    let settings: AppSettings
+    /// Who is signed in, and to which server, and the trip in hand.
+    let session: TripSession
     private var stored: Stored?
 
-    init(defaults: UserDefaults = .standard, settings: AppSettings) {
+    init(defaults: UserDefaults = .standard, session: TripSession) {
         self.defaults = defaults
-        self.settings = settings
+        self.session = session
         if let data = defaults.data(forKey: Self.key) {
             if let decoded = try? JSONCoding.decoder.decode(Stored.self, from: data) {
                 stored = decoded
@@ -62,7 +66,7 @@ final class OccupancyChoice {
     }
 
     private var currentOwnerKey: String? {
-        OfflineFixQueue.Owner(server: settings.serverURLString, email: settings.email)?.key
+        OfflineFixQueue.Owner(server: session.settings.serverURLString, email: session.settings.email)?.key
     }
 
     /// The choice for this trip, if the driver and server signed in made it,
@@ -70,6 +74,7 @@ final class OccupancyChoice {
     /// trailing slash or a written-out port don't make another.
     func occupancy(tripID: String, serviceDate: String) -> Occupancy? {
         guard let stored, stored.tripID == tripID, stored.serviceDate == serviceDate,
+              stored.serverTripID == session.activeTrip?.serverTripID,
               let ownerKey = currentOwnerKey, stored.ownerKey == ownerKey else { return nil }
         return stored.occupancy
     }
@@ -83,7 +88,10 @@ final class OccupancyChoice {
 
     func set(_ occupancy: Occupancy?, tripID: String, serviceDate: String) {
         stored = occupancy.flatMap { value in
-            currentOwnerKey.map { Stored(ownerKey: $0, tripID: tripID, serviceDate: serviceDate, occupancy: value) }
+            currentOwnerKey.map {
+                Stored(ownerKey: $0, tripID: tripID, serviceDate: serviceDate,
+                       serverTripID: session.activeTrip?.serverTripID, occupancy: value)
+            }
         }
         if let stored, let data = try? JSONCoding.encoder.encode(stored) {
             defaults.set(data, forKey: Self.key)
