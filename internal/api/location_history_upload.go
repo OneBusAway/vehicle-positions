@@ -65,6 +65,18 @@ type historyUploadResponse struct {
 	Ignored int `json:"ignored"`
 }
 
+// writeHistoryDecodeError reports a JSON decode or size-cap failure with status
+// 400 so driver apps discard unparseable or oversized batches instead of retrying
+// them indefinitely.
+func writeHistoryDecodeError(w http.ResponseWriter, err error) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "request body too large"})
+		return
+	}
+	httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
+}
+
 // HandlePostLocationHistory stores fixes a phone recorded while it could not
 // reach the server. They go to location history, which trip playback and
 // on-time analysis read, and never to the tracker: the GTFS-RT feed is for
@@ -96,11 +108,14 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
+			writeHistoryDecodeError(w, err)
 			return
 		}
-		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		if err := decoder.Decode(new(json.RawMessage)); err == nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+			return
+		} else if err != io.EOF {
+			writeHistoryDecodeError(w, err)
 			return
 		}
 		if len(req.Points) == 0 || len(req.Points) > maxHistoryBatch {

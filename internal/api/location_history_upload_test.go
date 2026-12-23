@@ -203,3 +203,48 @@ func TestHandlePostLocationHistory_CountsNegativeAccuracyAsInvalid(t *testing.T)
 	require.Len(t, store.saved, 1)
 	assert.Equal(t, good.Timestamp, store.saved[0].Timestamp)
 }
+
+func TestHandlePostLocationHistory_TrailingDecodeErrors(t *testing.T) {
+	ts := strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10)
+	valid := `{"vehicle_id":"bus-1","points":[{"latitude":47.6,"longitude":-122.33,"timestamp":` + ts + `}]}`
+
+	tests := []struct {
+		name      string
+		body      string
+		wantError string
+	}{
+		{
+			name:      "second JSON object",
+			body:      valid + `{"extra":1}`,
+			wantError: "invalid JSON: request body must contain a single JSON object and no trailing data",
+		},
+		{
+			name:      "malformed trailing token",
+			body:      valid + " x",
+			wantError: "invalid JSON: invalid character 'x' looking for beginning of value",
+		},
+		{
+			name:      "trailing bytes over 1 MiB cap stay 400",
+			body:      valid + strings.Repeat(" ", 1<<20),
+			wantError: "request body too large",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeHistorySaver{}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/locations/history", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "42"}))
+			w := httptest.NewRecorder()
+
+			HandlePostLocationHistory(store, auth.NewKeyedRateLimiter(HistoryUploadInterval, HistoryUploadBurst, false))(w, req)
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			var resp map[string]string
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Equal(t, tc.wantError, resp["error"])
+			assert.Nil(t, store.saved)
+		})
+	}
+}
