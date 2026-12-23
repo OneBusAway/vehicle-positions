@@ -167,8 +167,8 @@ func (r *LocationReport) ValidateWithin(maxAge time.Duration) error {
 	if r.Speed != nil && (math.IsNaN(*r.Speed) || math.IsInf(*r.Speed, 0) || *r.Speed < 0) {
 		return fmt.Errorf("speed must be non-negative")
 	}
-	if r.Accuracy != nil && (math.IsNaN(*r.Accuracy) || math.IsInf(*r.Accuracy, 0)) {
-		return fmt.Errorf("accuracy must be a finite number")
+	if r.Accuracy != nil && (math.IsNaN(*r.Accuracy) || math.IsInf(*r.Accuracy, 0) || *r.Accuracy < 0) {
+		return fmt.Errorf("accuracy must be non-negative")
 	}
 	if err := ValidateTripField("trip_id", r.TripID); err != nil {
 		return err
