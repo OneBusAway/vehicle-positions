@@ -491,8 +491,9 @@ public actor RideReporter {
 
         // Buffered before the end conditions are judged: the fix that shows
         // the rider at their stop is the one the server most needs to see,
-        // and `end` sends only what is buffered. Drop coarse `.accuracyLimited`
-        // coordinates so approximate positions are not uploaded to the server.
+        // and `end` sends only what is buffered. `usableFix` drops fixes
+        // coarser than 100 m or delivered under `.accuracyLimited` so
+        // approximate positions are not uploaded to the server.
         if let fix = sample.usableFix {
             active?.buffer.append(fix, now: clock.now)
         }
