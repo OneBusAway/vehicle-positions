@@ -536,7 +536,9 @@
     <string name="tracking_occupancy_clear">Clear</string>
     <!-- The rows at the top of the panel the trip bar pulls up into. -->
     <string name="tracking_fact_run">Run</string>
-    <!-- The run's start time in the agency's zone, then the vehicle, e.g. "6:58 AM · 4317". -->
+    <!-- The run's start time in the agency's zone, then the vehicle, e.g. "6:58 AM · 4317". Also the tracking
+         notification's title from Android 16: the route and where the trip goes, then the status card's words,
+         e.g. "7 Downtown · On time". -->
     <string name="tracking_fact_run_vehicle">%1$s · %2$s</string>
     <string name="tracking_fact_reports">Reports</string>
     <string name="tracking_reports_reporting">Reporting</string>
