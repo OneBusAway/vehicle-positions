@@ -56,7 +56,7 @@ private val NoBackInset = 14.dp
  * The top of the route and run steps: Back, then the trip so far as chips that each go back to their own step, then
  * the step the driver is on, and [account] at the end. [onBack] is null on a first step, which has nothing to go back
  * to, and [onBusClick] is null when the driver's only bus was chosen for them: the chip still says which bus it is,
- * but is not a button.
+ * but is not a button. While [enabled] is false, Back and the chips stay where they are but do nothing.
  */
 @Composable
 internal fun SetupHeader(
@@ -67,11 +67,12 @@ internal fun SetupHeader(
     modifier: Modifier = Modifier,
     route: RouteBadgeModel? = null,
     onRouteClick: () -> Unit = {},
+    enabled: Boolean = true,
     account: @Composable () -> Unit,
 ) {
     HeaderRow(modifier, Arrangement.spacedBy(6.dp)) {
         if (onBack != null) {
-            SetupBackButton(onBack)
+            SetupBackButton(onBack, enabled)
         } else {
             Spacer(Modifier.width(NoBackInset))
         }
@@ -85,10 +86,10 @@ internal fun SetupHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Weighted, so a long fleet number is what gets cut short, not the route or the step.
-            BusChip(busId, onBusClick, Modifier.weight(1f, fill = false))
+            BusChip(busId, onBusClick, enabled, Modifier.weight(1f, fill = false))
             Chevron()
             if (route != null) {
-                RouteChip(route, onRouteClick)
+                RouteChip(route, onRouteClick, enabled)
                 Chevron()
             }
             Text(
@@ -126,14 +127,14 @@ private fun HeaderRow(
 
 /** The setup screens' Back, also on the checklist before a trip, which has no trip so far to show beside it. */
 @Composable
-internal fun SetupBackButton(onBack: () -> Unit) {
-    IconButton(onClick = onBack) {
+internal fun SetupBackButton(onBack: () -> Unit, enabled: Boolean = true) {
+    IconButton(onClick = onBack, enabled = enabled) {
         Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.setup_navigate_up))
     }
 }
 
 @Composable
-private fun BusChip(busId: String, onClick: (() -> Unit)?, modifier: Modifier) {
+private fun BusChip(busId: String, onClick: (() -> Unit)?, enabled: Boolean, modifier: Modifier) {
     val icon = @Composable {
         Icon(
             painter = painterResource(R.drawable.ic_directions_bus),
@@ -144,7 +145,7 @@ private fun BusChip(busId: String, onClick: (() -> Unit)?, modifier: Modifier) {
     }
     val label = @Composable { Text(busId, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     if (onClick != null) {
-        AssistChip(onClick = onClick, label = label, leadingIcon = icon, modifier = modifier)
+        AssistChip(onClick = onClick, label = label, leadingIcon = icon, enabled = enabled, modifier = modifier)
     } else {
         // AssistChip's look and spacing, without the button.
         Row(
@@ -163,14 +164,14 @@ private fun BusChip(busId: String, onClick: (() -> Unit)?, modifier: Modifier) {
 }
 
 @Composable
-private fun RouteChip(route: RouteBadgeModel, onClick: () -> Unit) {
+private fun RouteChip(route: RouteBadgeModel, onClick: () -> Unit, enabled: Boolean) {
     val description = stringResource(R.string.setup_route, isolated(route.spoken))
     RouteBadge(
         route = route,
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(ChipShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
             .height(ChipHeight)
             .defaultMinSize(minWidth = ChipHeight),

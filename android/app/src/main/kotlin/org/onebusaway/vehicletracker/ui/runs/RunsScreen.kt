@@ -215,6 +215,10 @@ fun RunsScreenContent(
 ) {
     val sessionEnded = state is RunsUiState.SessionEnded
     LaunchedEffect(sessionEnded) { if (sessionEnded) onSessionEnded() }
+    // Leaving would cancel a start the server may already have taken, and leave the trip open there with nothing to
+    // report or end it, so Back and the header wait for the answer.
+    val starting = state is RunsUiState.Loaded && state.starting
+    BackHandler(enabled = starting) {}
 
     Column(Modifier.fillMaxSize()) {
         SetupHeader(
@@ -224,6 +228,7 @@ fun RunsScreenContent(
             onBusClick = onBusClick,
             route = route,
             onRouteClick = onRouteClick,
+            enabled = !starting,
             account = account,
         )
         Text(
