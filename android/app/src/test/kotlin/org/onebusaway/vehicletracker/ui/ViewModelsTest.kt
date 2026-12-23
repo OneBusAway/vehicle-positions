@@ -1847,6 +1847,7 @@ class ViewModelsTest {
             awaitCondition(description = "trip started") { tripStarted(vm) }
 
             assertEquals(1, serviceController.startCount)
+            assertEquals("started as a new trip", 1, serviceController.newTripStartCount)
             server.takeRequest() // the trips call
             server.takeRequest() // the run's geometry
             val body = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
@@ -2852,6 +2853,7 @@ class ViewModelsTest {
 
             assertEquals("an older build's trip is on the saved server", ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
             assertEquals(1, f.serviceController.startCount)
+            assertEquals("not as a new trip", 0, f.serviceController.newTripStartCount)
             // The trip is still open on the server, as on iOS: resuming neither starts it again
             // (that would be a 409) nor ends it, and what the phone stored stays as it was.
             assertEquals(0, f.apiCalls.get())

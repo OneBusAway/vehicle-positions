@@ -47,6 +47,9 @@ import javax.inject.Inject
 private const val TAG = "LocationTrackingService"
 private const val LIVE_FIX_INTERVAL_MS = 1_000L
 
+/** Set on the intent that starts the service for a trip the driver has just started, and on no other. */
+internal const val EXTRA_TRIP_JUST_STARTED = "org.onebusaway.vehicletracker.TRIP_JUST_STARTED"
+
 /**
  * Claims foreground status with [startForeground], or asks the driver to open the app when Android refuses it, and
  * says whether it was claimed.
@@ -221,7 +224,9 @@ class LocationTrackingService : Service() {
             // Read off the phone rather than refetched, so adherence works offline and picks up
             // again after a relaunch, as on iOS.
             val geometry = runBlocking { tripGeometryStore.loadFor(trip) }
-            adherenceTracker = AdherenceTracker(geometry)
+            // Only the start of a new trip carries the extra: Resume, a reboot and Android's own restart do not.
+            val justStarted = intent?.getBooleanExtra(EXTRA_TRIP_JUST_STARTED, false) == true
+            adherenceTracker = AdherenceTracker(geometry, justStarted)
             // Before the trip shows as active, so a trip resumed after the app was killed never shows "0 sent".
             runBlocking { tripReporter.carryOnCount(trip) }
             initialized = true

@@ -6,6 +6,10 @@ package org.onebusaway.vehicletracker.service
  */
 interface ServiceController {
     fun startTracking()
+
+    /** [startTracking] for a trip the driver has just started, which is at the start of its route. */
+    fun startTrackingNewTrip() = startTracking()
+
     fun stopTracking()
 
     /** Posts Reports paused, which asks the driver to open the app, for a trip whose reports Android would not start. */

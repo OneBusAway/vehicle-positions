@@ -278,7 +278,7 @@ class RunsViewModel @Inject constructor(
      */
     private fun startReporting() {
         try {
-            serviceController.startTracking()
+            serviceController.startTrackingNewTrip()
         } catch (e: IllegalStateException) {
             // ForegroundServiceStartNotAllowedException, from Android 12, is one.
             AppLog.w(TAG, "Android refused to start the tracking service from the background", e)

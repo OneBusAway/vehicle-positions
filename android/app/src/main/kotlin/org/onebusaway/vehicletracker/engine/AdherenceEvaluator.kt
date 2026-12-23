@@ -48,11 +48,12 @@ class AdherenceEvaluator private constructor(
     val trip: TripGeometry,
     val shape: ShapeGeometry,
 ) {
-    fun evaluate(fix: LocationFix, previous: Adherence?): Adherence {
+    /** Judges [fix]. [startHint] is the hint, in metres along the shape, while there is no on-route [previous]. */
+    fun evaluate(fix: LocationFix, previous: Adherence?, startHint: Double? = null): Adherence {
         // The previous match keeps loops and out-and-backs from snapping to the wrong pass. An
         // off-route fix says nothing about where on the shape the vehicle is, so it is never the
         // hint; AdherenceTracker keeps the latest on-route judgement to hand in instead.
-        val hint = previous?.takeIf { it.isOnRoute }?.projection?.alongShape
+        val hint = previous?.takeIf { it.isOnRoute }?.projection?.alongShape ?: startHint
         val projection = shape.project(GeoPoint(fix.latitude, fix.longitude), hint)
 
         // A shape drawn through the stops says nothing about how far from it the route runs, so it gets no distance
