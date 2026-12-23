@@ -269,7 +269,8 @@ The card reads **Waiting for GPS**, from the run's first stop, until the first
 fix arrives, then its judgement of that fix (Check 2b). A persistent
 foreground-service notification is in the status bar. From Android 16, once a
 fix has been judged, it has a bar with the vehicle on it, and a phone that shows
-Live Updates has the trip as a chip in the status bar and on the lock screen.
+Live Updates has the trip as a chip in the status bar and a card on the lock
+screen.
 
 There is no route-id or trip-id text box anywhere in this flow any more. The
 ids now come from the catalog, which is the point of Check 2.

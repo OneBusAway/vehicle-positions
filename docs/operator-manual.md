@@ -561,12 +561,12 @@ takes about ten minutes. Before you start, make sure the driver has an account
    to the end of the line. A notification stays in the status bar for the whole
    trip, saying what the card says: the route and its status, such as **Route 7
    · On time**, over the next stop or what is wrong. From Android 16 the
-   phone can keep it on the lock screen and as a chip in the status bar. There
-   the route is a badge, with where the trip goes beside it, and a bar fills as
-   the vehicle nears the last stop. The chip says **✓** on time, **+7 min** when 7
-   minutes late, **-3 min** when 3 minutes early, and **!** when the vehicle is
-   off the route or something is wrong. It says **–** while waiting for GPS or with
-   no schedule.
+   phone can keep it as a card on the lock screen and a chip in the status bar.
+   On the card the route is a badge, with where the trip goes beside it, and a
+   bar fills as the vehicle nears the last stop. The chip says **✓** on time,
+   **+7 min** when 7 minutes late, **-3 min** when 3 minutes early, and **!**
+   when the vehicle is off the route or something is wrong. It says **–** while
+   waiting for GPS or with no schedule.
 
 **What the status card means.** The card at the top says how the trip is
 keeping to its schedule, judged against the next stop: green **On time**, blue
