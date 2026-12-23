@@ -37,7 +37,13 @@ data class TrackingUiState(
     val endedAnotherDriversTrip: Boolean = false,
     /** Reports saved while there was no connection, still on the phone; null when there are none. */
     val waiting: ReportsWaiting? = null,
-)
+) {
+    /**
+     * Whether Tracking asks to end the trip, which has come to its last stop. Not while an end is on its way, nor after
+     * it, when the tracking service can take a moment longer to stop.
+     */
+    val asksToEnd: Boolean get() = activeTrip != null && tracking.reachedLastStop && !tracking.keepGoing && !ending
+}
 
 @HiltViewModel
 class TrackingViewModel @Inject constructor(
@@ -83,6 +89,9 @@ class TrackingViewModel @Inject constructor(
     fun onEndTripLocally() {
         viewModelScope.launch { tripEnder.endLocally() }
     }
+
+    /** The driver has a reason to drive on from the last stop. They are not asked again on this trip. */
+    fun onKeepGoing() = trackingRepository.update { it.copy(keepGoing = true) }
 
     fun dismissEndTripError() = tripEnder.dismissError()
 

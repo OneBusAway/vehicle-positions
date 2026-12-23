@@ -124,6 +124,7 @@ fun TrackingScreen(
             onDismissError = viewModel::dismissEndTripError,
             onReauthClick = onReauthRequired,
             onOccupancyClick = viewModel::onOccupancyClick,
+            onKeepGoingClick = viewModel::onKeepGoing,
             tip = sentTip,
             map = { modifier, contentPadding, controlsPadding ->
                 // With no geometry there is no route to draw, and the status card already says so.
@@ -158,8 +159,9 @@ fun TrackingScreenContent(
     onEndTripLocallyClick: () -> Unit,
     onDismissError: () -> Unit,
     onReauthClick: () -> Unit,
-    // A default for the tests of the rest of the screen, which tap nothing in the occupancy row.
+    // Defaults for the tests of the rest of the screen, which tap nothing in the occupancy row or at the last stop.
     onOccupancyClick: (OccupancyStatus) -> Unit = {},
+    onKeepGoingClick: () -> Unit = {},
     // The tip that points at the trip bar's sent count.
     tip: ScreenTip? = null,
     // The map is handed in so that this screen can be shown, in tests and previews, with no
@@ -202,8 +204,9 @@ fun TrackingScreenContent(
     // pulls up from its bottom into the panel.
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // The panel stops below the status area when pulled all the way up, where it would
-        // otherwise slide under the card, or under the problem line or Signed out card below it.
-        // The map keeps its padding from the card alone, so it never moves when a problem comes.
+        // otherwise slide under the card, or under what comes up below it: the problem line, the
+        // Signed out card or the last stop's. The map keeps its padding from the card alone, so it
+        // never moves when one of them comes.
         val panelMaxHeight = maxHeight - with(density) { (statusAreaHeight + handleHeight).toDp() }
         val collapsedTop = constraints.maxHeight - with(density) { peekHeight.toPx() }
         val rowsFade = with(density) { RowsFadeDistance.toPx() }
@@ -248,6 +251,7 @@ fun TrackingScreenContent(
                         .padding(CardMargin),
                     onCardHeightChanged = { cardHeight = it },
                     waiting = state.waiting,
+                    lastStop = if (state.asksToEnd) LastStopActions(onEndTripClick, onKeepGoingClick) else null,
                 )
             }
         }

@@ -571,6 +571,8 @@
     </plurals>
     <string name="tracking_end_trip_dialog_confirm">End trip</string>
     <string name="tracking_end_trip_dialog_cancel">Keep going</string>
+    <!-- On a card with End trip and Keep going, once the vehicle has come to the last stop of its trip. -->
+    <string name="tracking_last_stop_title">You\'ve reached the last stop</string>
     <!-- The server did not confirm the end. The last two are the resume prompt's buttons then, too. -->
     <string name="tracking_end_trip_error_title">Trip not ended yet</string>
     <string name="tracking_end_trip_error_message">The server didn\'t confirm the end. Check your signal and try again, or stop reporting on this phone now.</string>

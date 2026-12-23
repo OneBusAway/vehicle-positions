@@ -15,8 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /**
- * A dialog's main action, filled in ink rather than a theme colour, which the screens behind give a meaning: red is
- * early on Tracking. While [busy] it shows a spinner and takes no taps, and keeps its colour so the spinner shows.
+ * The main action of a dialog or of the last stop's card, filled in ink rather than a theme colour, which the screens
+ * behind give a meaning: red is early on Tracking. While [busy] it shows a spinner and takes no taps, and keeps its
+ * colour so the spinner shows.
  */
 @Composable
 internal fun InkButton(text: String, onClick: () -> Unit, busy: Boolean = false) {
@@ -44,7 +45,7 @@ internal fun InkButton(text: String, onClick: () -> Unit, busy: Boolean = false)
     }
 }
 
-/** A dialog's other action, in ink rather than the theme's green. */
+/** The other action beside [InkButton], in ink rather than the theme's green. */
 @Composable
 internal fun QuietButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
     TextButton(
