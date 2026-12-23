@@ -155,8 +155,9 @@ class LocationTrackingService : Service() {
             if (!tripReporter.fixArrived(fix)) return
             // Judged here, beside the report rather than inside it: the reporter is about reaching
             // the server, and adherence holds with no network at all.
-            adherenceTracker?.onFix(fix)?.let { adherence ->
-                trackingRepository.update { it.copy(adherence = adherence) }
+            adherenceTracker?.let { tracker ->
+                val adherence = tracker.onFix(fix) ?: return@let
+                trackingRepository.update { it.copy(adherence = adherence, reachedLastStop = tracker.reachedLastStop) }
             }
             scope.launch { tripReporter.report(trip, fix) }
         }

@@ -58,8 +58,7 @@ class AdherenceEvaluator private constructor(
 
         // A shape drawn through the stops says nothing about how far from it the route runs, so it gets no distance
         // test, as in the server's `rider.Verify`. Progress along it and the schedule are still judged.
-        val tolerance = trip.thresholds.maxShapeDistanceM + max(fix.accuracy ?: 0.0, 0.0)
-        val isOnRoute = trip.shapeFromStops || projection.distanceToShape <= tolerance
+        val isOnRoute = trip.shapeFromStops || projection.distanceToShape <= toleranceM(fix)
 
         val fixTime = Instant.ofEpochSecond(fix.timeEpochSec)
         val scheduledTime = ScheduleInterpolator.scheduledTime(projection.alongShape, trip.stops) ?: fixTime
@@ -91,6 +90,9 @@ class AdherenceEvaluator private constructor(
             status = status,
         )
     }
+
+    /** How far from the shape [fix] can be and still be on it: the server's distance, plus the fix's own accuracy. */
+    internal fun toleranceM(fix: LocationFix): Double = trip.thresholds.maxShapeDistanceM + max(fix.accuracy ?: 0.0, 0.0)
 
     companion object {
         /** More than a minute ahead of schedule shows as early. */

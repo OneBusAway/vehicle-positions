@@ -17,8 +17,15 @@ import org.onebusaway.vehicletracker.service.LocationFix
 class AdherenceTracker(geometry: TripGeometry?, justStarted: Boolean = false) {
     private val evaluator = geometry?.let(AdherenceEvaluator::of)
     private val startHint = if (justStarted) 0.0 else null
+    private val lastStopArrival = evaluator?.let { LastStopArrival.of(it, justStarted) }
     private var latestOnRoute: Adherence? = null
 
+    /** Whether the trip has come to its last stop, as [LastStopArrival] judges it. */
+    val reachedLastStop: Boolean get() = lastStopArrival?.reached == true
+
     fun onFix(fix: LocationFix): Adherence? =
-        evaluator?.evaluate(fix, latestOnRoute, startHint)?.also { if (it.isOnRoute) latestOnRoute = it }
+        evaluator?.evaluate(fix, latestOnRoute, startHint)?.also {
+            if (it.isOnRoute) latestOnRoute = it
+            lastStopArrival?.onFix(it)
+        }
 }
