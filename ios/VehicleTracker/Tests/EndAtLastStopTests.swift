@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import VehicleTracker
 
-/// When Tracking asks to end a trip at its last stop.
+/// When Tracking asks to end a trip at its last stop, and the run the session
+/// hands to the pickers once the trip has ended.
 @Suite struct EndAtLastStopTests {
     let api = FakeTrackerAPI()
     let locations = FakeLocationSource()
@@ -52,6 +53,7 @@ import Testing
         #expect(!session.asksToEnd)
 
         try await session.end()
+        #expect(session.finishedRun?.runID == "T1", "it did come to its last stop")
         try await session.start(vehicle: vehicle, tripID: "T1")
         await drive(to: 47.6045)
         #expect(!session.asksToEnd, "a new trip has its own last stop to come to")
@@ -79,5 +81,52 @@ import Testing
         #expect(!session.asksToEnd)
         await #expect(throws: APIError.transport("offline")) { try await ending.value }
         #expect(session.asksToEnd)
+        #expect(session.finishedRun == nil)
+    }
+
+    @Test func theFinishedRunHasWhatTheRunListNeeds() async throws {
+        try await driveToTheLastStop()
+        try await session.end()
+
+        let finished = try #require(session.finishedRun)
+        #expect(finished.vehicle == vehicle)
+        #expect(finished.route.id == "R1")
+        #expect(finished.route.shortName == "1")
+        #expect(finished.route.longName == "Straight")
+        #expect(finished.route.color == "0077C0")
+        #expect(finished.route.textColor == "FFFFFF")
+        #expect(finished.runID == "T1")
+        #expect(finished.serviceDate == "20260902")
+
+        session.finishedRunShown()
+        #expect(session.finishedRun == nil, "the pickers open at it once")
+    }
+
+    @Test func endOnThisPhoneIsAnEndLikeAnyOther() async throws {
+        try await driveToTheLastStop()
+        session.endLocally()
+        #expect(session.finishedRun?.runID == "T1")
+    }
+
+    @Test func aTripEndedBeforeItsLastStopIsNotFinished() async throws {
+        try await startT1()
+        await drive(to: 47.6045)
+        try await session.end()
+        #expect(session.finishedRun == nil)
+    }
+
+    /// The car can end a trip and start the next while the phone's screens
+    /// are not up to take the finished run.
+    @Test func theNextTripAndASignOutForgetIt() async throws {
+        try await driveToTheLastStop()
+        try await session.end()
+        try await session.start(vehicle: vehicle, tripID: "T1")
+        #expect(session.finishedRun == nil)
+        await drive(to: 47.6045)
+        await drive(to: 47.6090)
+        try await session.end()
+        #expect(session.finishedRun != nil)
+        session.endSessionLocally()
+        #expect(session.finishedRun == nil, "the next driver has not driven it")
     }
 }

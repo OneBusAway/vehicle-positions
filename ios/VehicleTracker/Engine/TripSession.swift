@@ -140,6 +140,9 @@ final class TripSession {
     private var reachedLastStop = false
     /// The driver has a reason to drive on from the last stop.
     private var keepsGoing = false
+    /// The run just driven to its last stop and ended, until the pickers have
+    /// opened at the one after it.
+    private(set) var finishedRun: FinishedRun?
     private(set) var reporting: ReportingStatus = .connected
     /// Fixes accepted by the server on this trip. The banner carries the
     /// status, so the footer's counter must survive a problem rather than be
@@ -298,6 +301,12 @@ final class TripSession {
     /// Keep going, at the last stop: the driver is not asked again on this trip.
     func keepGoing() {
         keepsGoing = true
+    }
+
+    /// The pickers have opened at the run after `finishedRun`; the next time
+    /// they open is not about it.
+    func finishedRunShown() {
+        finishedRun = nil
     }
 
     /// The server the trip in hand is open on, or without one, the session's.
@@ -459,6 +468,7 @@ final class TripSession {
             try? tokens.clear()
             api = nil
             vehicles = []
+            finishedRun = nil
             phase = .signedOut
         default:
             return
@@ -887,6 +897,7 @@ final class TripSession {
         accessProblem = nil
         streamEnded = false
         arrival = LastStopArrival(evaluator: evaluator)
+        finishedRun = nil
         // Resuming a trip whose stream died leaves the previous session open;
         // Core Location keeps it alive until it is invalidated.
         backgroundHandle?.invalidate()
@@ -928,6 +939,7 @@ final class TripSession {
     }
 
     private func stopTracking() {
+        if reachedLastStop, let activeTrip { finishedRun = FinishedRun(activeTrip) }
         reachedLastStop = false
         keepsGoing = false
         streamTask?.cancel()

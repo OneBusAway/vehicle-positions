@@ -152,8 +152,33 @@ nonisolated enum TripRun {
     /// and the driver is about to drive the one starting nearest now. A tie
     /// goes to the later start, since the earlier run is already under way.
     /// Never a run frequencies.txt runs, whose times are its pattern's.
-    static func highlighted(in trips: [TripSummary], now: Date) -> TripSummary? {
-        trips.filter { !$0.fromFrequencies && $0.endsAt >= now }.min { a, b in
+    ///
+    /// After a run the driver has just `finished`, it is that run's next
+    /// instead, and never the finished run itself: the next on its block, as
+    /// `nextOnBlock` in the server's `internal/alerting/alerts.go` has it, or
+    /// else one that leaves once the finished run was due in, from the stop it
+    /// ended at if any does. Its block is followed as far as a run
+    /// frequencies.txt runs, which leaves at no set time, and not on to another
+    /// route: `route` is all of this one's runs, where `trips` can be those of
+    /// one direction. A finished run frequencies.txt runs has no times of its
+    /// own to go by, so only the stop counts.
+    static func highlighted(in trips: [TripSummary], now: Date, after finished: TripSummary? = nil, route: [TripSummary]? = nil) -> TripSummary? {
+        let ahead = trips.filter { !$0.fromFrequencies && $0.endsAt >= now && $0.id != finished?.id }
+        guard let finished else { return startingNearest(now, in: ahead) }
+        if !finished.fromFrequencies, !finished.blockID.isEmpty {
+            let restOfBlock = (route ?? trips).filter {
+                $0.blockID == finished.blockID && $0.startsAt > finished.startsAt && ($0.fromFrequencies || $0.endsAt >= now)
+            }
+            let timetabled = restOfBlock.sorted { $0.startsAt < $1.startsAt }.prefix { !$0.fromFrequencies }
+            if let next = timetabled.first(where: trips.contains) { return next }
+        }
+        let since = finished.fromFrequencies ? ahead : ahead.filter { $0.startsAt >= finished.endsAt }
+        return startingNearest(now, in: since.filter { !finished.lastStop.isEmpty && $0.firstStop == finished.lastStop })
+            ?? startingNearest(now, in: since)
+    }
+
+    private static func startingNearest(_ now: Date, in trips: [TripSummary]) -> TripSummary? {
+        trips.min { a, b in
             let fromA = abs(a.startsAt.timeIntervalSince(now)), fromB = abs(b.startsAt.timeIntervalSince(now))
             return fromA == fromB ? a.startsAt > b.startsAt : fromA < fromB
         }

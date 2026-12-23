@@ -25,7 +25,7 @@ struct RootView: View {
             case .welcome:
                 WelcomeView { session.settings.markSeen(.welcome) }.transition(.opacity)
             case .pickers:
-                PickerFlow().transition(.opacity)
+                PickerFlow(after: session.finishedRun).transition(.opacity)
             case .resume:
                 ResumeView().transition(.opacity)
             case .tracking:
