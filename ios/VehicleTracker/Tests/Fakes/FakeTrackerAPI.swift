@@ -38,6 +38,9 @@ import Foundation
     nonisolated(unsafe) var agencyInfo = AgencyInfo(privacyPolicyURL: nil)
     nonisolated(unsafe) var agencyError: (any Error)?
     nonisolated(unsafe) var passwordError: (any Error)?
+    /// Awaited inside the pickers' loads and `myTrips(limit:offset:)`, so a
+    /// test can act while one is out.
+    nonisolated(unsafe) var whileLoading: (() async throws -> Void)?
     /// What each `myTrips` call answers, in order; once only one is left it
     /// answers every call after.
     nonisolated(unsafe) var myTripsAnswers: [Result<MyTripsPage, any Error>] = [.success(MyTripsPage(hasMore: false, trips: []))]
@@ -67,17 +70,25 @@ import Foundation
         return tokens
     }
     func myVehicles() async throws -> [Vehicle] {
+        try await whileLoading?()
         if let vehiclesError { throw vehiclesError }
         return vehicles
     }
     func myTrips(limit: Int, offset: Int) async throws -> MyTripsPage {
         myTripsRequests.append((limit, offset))
         calls.append("trips \(offset)")
+        try await whileLoading?()
         let answer = myTripsAnswers.count > 1 ? myTripsAnswers.removeFirst() : myTripsAnswers[0]
         return try answer.get()
     }
-    func routes() async throws -> [RouteInfo] { routeList }
-    func trips(routeID: String) async throws -> RouteTripsPage { page }
+    func routes() async throws -> [RouteInfo] {
+        try await whileLoading?()
+        return routeList
+    }
+    func trips(routeID: String) async throws -> RouteTripsPage {
+        try await whileLoading?()
+        return page
+    }
     func trip(id: String) async throws -> TripGeometry {
         tripRequests.append(id)
         calls.append("trip \(id)")
