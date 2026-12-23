@@ -35,6 +35,8 @@ data class TrackingUiState(
     val ended: Boolean = false,
     /** With [ended]: the trip was another driver's than the one signed in ([EndTripState.anotherDrivers]). */
     val endedAnotherDriversTrip: Boolean = false,
+    /** With [ended]: the driver's own run, driven to its last stop. The screen goes on to the next one after it. */
+    val finishedRun: FinishedRun? = null,
     /** Reports saved while there was no connection, still on the phone; null when there are none. */
     val waiting: ReportsWaiting? = null,
 ) {
@@ -58,6 +60,9 @@ class TrackingViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TrackingUiState(tracking = trackingRepository.state.value, mapFile = mapFiles.state.value))
     val uiState: StateFlow<TrackingUiState> = _uiState.asStateFlow()
 
+    /** The run as it stood when its end was asked for: ending it takes the trip and its route off the phone. */
+    private var endedRun: FinishedRun? = null
+
     init {
         combine(
             trackingRepository.state,
@@ -74,6 +79,7 @@ class TrackingViewModel @Inject constructor(
                 mapFile = mapFile,
                 ended = end.ended,
                 endedAnotherDriversTrip = end.anotherDrivers,
+                finishedRun = endedRun.takeIf { end.ended && !end.anotherDrivers },
                 waiting = waiting,
             )
         }
@@ -83,9 +89,11 @@ class TrackingViewModel @Inject constructor(
 
     fun onEndTrip() {
         val trip = _uiState.value.activeTrip ?: return
+        endedRun = finishedRunOf(trip, _uiState.value.tracking)
         viewModelScope.launch { tripEnder.end(trip) }
     }
 
+    /** Follows an end that failed, which has kept [endedRun]. */
     fun onEndTripLocally() {
         viewModelScope.launch { tripEnder.endLocally() }
     }

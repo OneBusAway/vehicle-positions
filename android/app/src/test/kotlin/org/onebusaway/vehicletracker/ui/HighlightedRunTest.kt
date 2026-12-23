@@ -118,6 +118,69 @@ class HighlightedRunTest {
         assertNull(highlightedRun(listOf(pattern), at(10, 5)))
     }
 
+    /** The run the driver has just ended at 8:30, on block "7", from A to B. */
+    private val finished = run("done", at(8, 0), at(8, 30)).copy(label = RunLabel("", "7"))
+
+    /** One of the route's runs back, from where [finished] ended. */
+    private fun back(id: String, start: Instant, block: String = "") =
+        run(id, start, start.plusSeconds(1800)).copy(firstStop = "B", lastStop = "A", directionId = 1, label = RunLabel("", block))
+
+    private fun afterFinished(vararg runs: TripRun, now: Instant = at(8, 30), after: TripRun = finished) =
+        highlightedRun(listOf(after) + runs, now, after)?.id
+
+    @Test fun `after a finished run, picks the next on its block`() {
+        assertEquals(
+            "not the one leaving first, nor the block's last",
+            "mine",
+            afterFinished(back("first", at(8, 31)), back("mine", at(8, 45), block = "7"), back("later", at(9, 45), block = "7")),
+        )
+        assertEquals(
+            "from another stop than the one it ended at",
+            "elsewhere",
+            afterFinished(back("near", at(8, 31)), run("elsewhere", at(8, 50), at(9, 20)).copy(label = RunLabel("", "7"))),
+        )
+    }
+
+    @Test fun `without a next on its block, picks the nearest run from where it ended`() {
+        val same = run("same way", at(8, 32), at(9, 2))
+        assertEquals("no blocks in the feed", "back", afterFinished(same, back("back", at(8, 40)), after = finished.copy(label = RunLabel("", ""))))
+        assertEquals("the block's last run", "back", afterFinished(same, back("back", at(8, 40), block = "9")))
+        val before = back("before", at(7, 50), block = "7").copy(endsAt = at(9, 0))
+        assertEquals("a run of the block from before it is not its next", "back", afterFinished(before, same, back("back", at(8, 40))))
+    }
+
+    @Test fun `without a next on its block, never picks a run that left before the finished one was due in`() {
+        val left = back("left", at(8, 20))
+        assertEquals("nearer now, but the driver was still on the way", "back", afterFinished(left, back("back", at(8, 45))))
+        assertEquals("the minute it was due in is soon enough", "back", afterFinished(left, back("back", at(8, 30))))
+        assertEquals("ended early", "back", afterFinished(left, back("back", at(8, 45)), now = at(8, 21)))
+        assertEquals("nor one from another stop", "same way", afterFinished(run("near", at(8, 25), at(8, 55)), run("same way", at(8, 50), at(9, 20))))
+        assertNull("none is better than one already gone", afterFinished(left, run("near", at(8, 25), at(8, 55))))
+    }
+
+    @Test fun `after a run frequencies txt runs, goes by the stop it ended at alone`() {
+        // Its pattern is from 6:00 to 6:30, whenever it ran.
+        val pattern = finished.copy(startsAt = at(6, 0), endsAt = at(6, 30), fromFrequencies = true)
+        val onItsBlock = run("block", at(8, 31), at(9, 1)).copy(label = RunLabel("", "7"))
+        assertEquals("not its block's, which has no order to go by", "back", afterFinished(onItsBlock, back("back", at(8, 45)), after = pattern))
+        // A pattern later than now says no more about when this run was due in.
+        val later = pattern.copy(startsAt = at(9, 0), endsAt = at(9, 30))
+        assertEquals("back", afterFinished(back("back", at(8, 45)), after = later))
+        assertEquals("with none from there, the nearest", "same way", afterFinished(run("same way", at(8, 50), at(9, 20)), after = later))
+    }
+
+    @Test fun `with no run from where it ended, picks the nearest of the rest, but not the finished run`() {
+        val next = run("same way", at(8, 50), at(9, 20))
+        assertEquals("ended early, it is still the nearest by the clock", "done", highlightedRun(listOf(finished, next), at(8, 20))?.id)
+        assertEquals("same way", afterFinished(next, now = at(8, 20)))
+        val unnamed = finished.copy(label = RunLabel("", ""), lastStop = "")
+        assertEquals("two stops with no name are not the same stop", "same way", afterFinished(back("far", at(9, 30)).copy(firstStop = ""), next, after = unnamed))
+    }
+
+    @Test fun `after the day's last run there is none to pick`() {
+        assertNull(afterFinished(run("over", at(7, 0), at(7, 30)), now = at(8, 25)))
+    }
+
     @Test fun `the badge says Now once a run has started and Next before that`() {
         val run = run("a", at(8, 0), at(8, 30))
 

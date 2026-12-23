@@ -60,6 +60,7 @@ class TripGeometryTest {
         assertEquals(AdherenceThresholds(maxShapeDistanceM = 60.0, scheduleEarlyS = 900, scheduleLateS = 5400), trip.thresholds)
         assertEquals("0077C0", trip.routeColor)
         assertEquals("1", trip.routeShortName)
+        assertEquals("Straight", trip.routeLongName)
         assertEquals("FFFFFF", trip.routeTextColor)
         assertEquals("North", trip.headsign)
         assertFalse(trip.shapeFromStops)

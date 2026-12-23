@@ -63,11 +63,27 @@ enum class RunHighlight { NOW, NEXT }
  * and the driver is about to drive the one starting nearest now. A tie goes to the later start,
  * since the earlier run is already under way. Never a run frequencies.txt runs, whose start is only its pattern's. A
  * port of `TripRun.highlighted` in `ios/VehicleTracker/UI/Formatters.swift`.
+ *
+ * After a run the driver has just [finished], it is that run's next instead, and never the finished run itself: the next
+ * on its block, as `nextOnBlock` in the server's `internal/alerting/alerts.go` has it, or else one that leaves once the
+ * finished run was due in, from the stop it ended at if any does. These are one route's runs, so a block that goes on to
+ * another route is not followed there. A finished run frequencies.txt runs has no times of its own to go by, so only the
+ * stop counts.
  */
-fun highlightedRun(runs: List<TripRun>, now: Instant): TripRun? =
-    runs.filter { !it.fromFrequencies && it.endsAt >= now }.minWithOrNull(
-        compareBy<TripRun> { Duration.between(it.startsAt, now).abs() }.thenByDescending { it.startsAt },
-    )
+fun highlightedRun(runs: List<TripRun>, now: Instant, finished: TripRun? = null): TripRun? {
+    val ahead = runs.filter { !it.fromFrequencies && it.endsAt >= now }
+    if (finished == null) return startingNearest(now, ahead)
+    if (!finished.fromFrequencies && finished.label.block.isNotEmpty()) {
+        ahead.filter { it.label.block == finished.label.block && it.startsAt > finished.startsAt }.minByOrNull { it.startsAt }?.let { return it }
+    }
+    val since = if (finished.fromFrequencies) ahead else ahead.filter { it.startsAt >= finished.endsAt }
+    return startingNearest(now, since.filter { finished.lastStop.isNotEmpty() && it.firstStop == finished.lastStop })
+        ?: startingNearest(now, since)
+}
+
+private fun startingNearest(now: Instant, runs: List<TripRun>): TripRun? = runs.minWithOrNull(
+    compareBy<TripRun> { Duration.between(it.startsAt, now).abs() }.thenByDescending { it.startsAt },
+)
 
 /** Which badge [run] carries: it is either already under way or still to come. */
 fun highlightOf(run: TripRun, now: Instant): RunHighlight =

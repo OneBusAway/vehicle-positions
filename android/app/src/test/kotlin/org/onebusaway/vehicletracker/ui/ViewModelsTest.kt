@@ -1711,6 +1711,20 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun `opened after a finished run, the board tags the one after it`() = runTest(dispatcher) {
+        // The time at which T1 is Now for anyone who has not just driven it.
+        val now = "2026-09-22T08:05:00-07:00"
+        withRunsViewModel(now = now, extraArgs = mapOf("finishedRunId" to "T1", "finishedRunDay" to "20260922")) { vm, _, _, _ ->
+            val runs = loadedRuns(vm).boards.flatMap { it.runs }.associateBy { it.id }
+            assertNull(runs.getValue("T1").highlight)
+            assertEquals(RunHighlight.NEXT, runs.getValue("T4").highlight)
+        }
+        // A night run ended once the list has gone on to the next service day, which has the same run on it.
+        withRunsViewModel(now = now, extraArgs = mapOf("finishedRunId" to "T1", "finishedRunDay" to "20260921")) { vm, _, _, _ ->
+            assertEquals(RunHighlight.NOW, loadedRuns(vm).boards.flatMap { it.runs }.single { it.id == "T1" }.highlight)
+        }
+    }
+
     @Test fun `the board writes run times in the language the screen sets`() = runTest(dispatcher) {
         withRunsViewModel { vm, _, _, _ ->
             fun t4() = requireNotNull(loadedRuns(vm).boards.flatMap { it.runs }.single { it.id == "T4" }.time)

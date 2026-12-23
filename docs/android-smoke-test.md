@@ -955,7 +955,8 @@ prompt):
 - `POST /api/v1/trips/end` in the server log, answered `200`.
 - The app navigates back to the start of the picker (the session token is
   still fresh, so there's no need to log in again) — the route list, since a
-  driver with one assigned vehicle skips the vehicle list.
+  driver with one assigned vehicle skips the vehicle list. After a trip that
+  came to its last stop it is the run list instead (Check 5e).
 - The notification is gone: `adb shell cmd notification list | grep
   vehicletracker` returns nothing.
 - The service is stopped: `adb shell dumpsys activity services
@@ -1096,6 +1097,54 @@ Run this after Check 5, so the driver has ended a trip or two.
    **Expected outcome:** "Couldn't load your trips" with **Try again** over
    the list, which stays. Turn networking back on and tap **Try again**: the
    banner goes.
+
+### Check 5e: The last stop offers End trip, then the next run
+
+Restart the server on the fixture copy from Check 2b, made again so that `T1`
+starts 15 minutes from now, with route 1's other run, `T4`, moved to leave 15
+minutes after `T1` ends:
+
+```bash
+read N1 N2 < <(python3 -c 'from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+t = datetime.now(ZoneInfo("America/Los_Angeles")).replace(second=0) + timedelta(minutes=40)
+print(*[(t + timedelta(minutes=m)).strftime("%H:%M:00") for m in (0, 10)])')
+sed -i.bak -e "s/^T4,10:00:00,10:00:00,/T4,$N1,$N1,/" \
+           -e "s/^T4,10:10:00,10:10:00,/T4,$N2,$N2,/" /tmp/vt-fixture/stop_times.txt
+(cd /tmp/vt-fixture && zip -q ../vt-fixture-now.zip stop_times.txt)
+```
+
+1. Start `T1`, and with the vehicle still at its last stop from an earlier check
+   (`adb emu geo fix -122.3300 47.6090`) wait for a report to be sent.
+
+   **Expected outcome:** no card. The trip has yet to be driven.
+
+2. Drive it, waiting 10 seconds after each fix: `47.6000`, `47.6045`, `47.6085`,
+   which is 55 m short of ST3, then `47.6090`.
+
+   **Expected outcome:** nothing until the last fix. Then **You've reached the
+   last stop** comes up under the status card with **Keep going** and **End
+   trip**, with no sound. The map does not move.
+
+3. Turn the phone on its side and back, then tap **Keep going**. Go Home, and
+   open the app from its notification.
+
+   **Expected outcome:** the card is there both ways up, with its buttons beside
+   the title when sideways. **Keep going** closes it, and it stays closed.
+
+4. Tap **End trip** on the trip bar and confirm.
+
+   **Expected outcome:** **End this trip?** asks as in Check 5. Then **Choose a
+   run** opens for route 1 and the same vehicle, with **Next** on `T4`'s time and
+   not on `T1`. Back opens **Choose a route**, and Back again **Choose your
+   vehicle**, which stays open with its one vehicle on it.
+
+5. Go back to **Choose a run** and start `T4`. Send `47.6000`, then `47.6090`, and
+   tap **End trip** on the card.
+
+   **Expected outcome:** the trip ends with no question, and **Choose a run**
+   opens again. With networking off, **Trip not ended yet** comes up as from the
+   trip bar.
 
 ### Check 6 — The server refuses to start without a schedule
 

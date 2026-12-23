@@ -30,6 +30,11 @@ class DepartureBoardTest {
 
     private val day = arrayOf(run("a", 6, 28), run("b", 6, 43), run("c", 6, 58), run("d", 7, 13))
 
+    private fun boardsAfter(finished: String, now: Instant, vararg runs: TripRun) =
+        departureBoardsOf(RunPage("20261008", zone, runs.toList()), now, time, runs.single { it.id == finished })
+
+    private fun TripRun.onBlock(block: String) = copy(label = RunLabel("", block))
+
     @Test fun `the board puts the line at now and opens on the run just gone`() {
         val board = boards(at(7, 0), *day).boards.single()
         assertNull("a route without directions has one board and no switch", board.direction)
@@ -80,6 +85,56 @@ class DepartureBoardTest {
         assertEquals(listOf(null, null), board.runs.map { it.highlight })
         assertNull(board.nowAt)
         assertEquals(0, board.openAt)
+    }
+
+    @Test fun `after a finished run its next is tagged, and the line stays at now`() {
+        // Ended at 6:38. The driver's next is the 7:13, with two others still to go before it.
+        val runs = arrayOf(run("a", 6, 28).onBlock("7"), run("b", 6, 43), run("c", 6, 58), run("d", 7, 13).onBlock("7"))
+        val board = boardsAfter("a", at(6, 38), *runs).boards.single()
+        assertEquals(listOf(null, null, null, RunHighlight.NEXT), board.runs.map { it.highlight })
+        assertEquals("only the finished run has gone", listOf(true, false, false, false), board.runs.map { it.past })
+        assertEquals(1, board.nowAt)
+        assertEquals("the board opens with the next run in sight", 2, board.openAt)
+    }
+
+    @Test fun `a next run that is late to leave is not shown as gone`() {
+        val runs = arrayOf(run("a", 6, 28).onBlock("7"), run("b", 6, 43).onBlock("7"), run("c", 6, 53))
+        val board = boardsAfter("a", at(6, 52), *runs).boards.single()
+        assertEquals(listOf(null, RunHighlight.NOW, null), board.runs.map { it.highlight })
+        assertEquals(listOf(true, false, false), board.runs.map { it.past })
+        assertEquals(1, board.nowAt)
+    }
+
+    @Test fun `after a finished run the screen opens on the direction of its next`() {
+        val boards = boardsAfter(
+            "in1",
+            at(6, 40),
+            run("in1", 6, 28, direction = 0),
+            run("in2", 6, 41, direction = 0),
+            run("out1", 6, 50, direction = 1).copy(firstStop = "B", lastStop = "A"),
+        )
+        assertEquals(1, boards.start)
+        assertEquals(RunHighlight.NEXT, boards.boards[1].runs.single().highlight)
+    }
+
+    @Test fun `with no run left to tag, the board still opens at now, on the direction of the run nearest now`() {
+        // The 6:58, due in at 7:08, ended early at 6:50. Every run that leaves once it was due in has been and gone.
+        val runs = arrayOf(
+            run("in1", 5, 0, direction = 0),
+            run("in2", 6, 0, direction = 0),
+            run("out1", 5, 30, direction = 1),
+            run("out2", 6, 46, direction = 1),
+            run("out3", 6, 52, direction = 1),
+            run("out4", 6, 58, direction = 1),
+            run("out5", 7, 4, direction = 1),
+        )
+        val boards = boardsAfter("out4", at(6, 51), *runs)
+        assertEquals(1, boards.start)
+        val out = boards.boards[1]
+        assertEquals("nothing is tagged", List(5) { null }, out.runs.map { it.highlight })
+        assertEquals(listOf(true, true, false, false, false), out.runs.map { it.past })
+        assertEquals("the line is before the 6:52", 2, out.nowAt)
+        assertEquals("the board opens at the 6:46, with the line under it", 1, out.openAt)
     }
 
     @Test fun `each direction has its own board with its own Now or Next`() {

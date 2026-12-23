@@ -193,8 +193,8 @@ fun RunsScreen(
 /**
  * The run step as a departure board: big start times, a switch between the route's two directions, a line at "now",
  * and the run under way or next tagged. The header, the title, the switch and the date stay put; only the board
- * scrolls, and it opens at the run just gone so the driver sees where the day is without scrolling. A [tip] points at
- * the start time of the run [tipRunOf] picks on the board the driver is looking at.
+ * scrolls, and it opens with the tagged run in sight, so the driver sees where the day is without scrolling. A [tip]
+ * points at the start time of the run [tipRunOf] picks on the board the driver is looking at.
  */
 @Composable
 fun RunsScreenContent(

@@ -8,7 +8,9 @@ import kotlinx.coroutines.test.setMain
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,20 +29,25 @@ import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
 import org.onebusaway.vehicletracker.data.signedInAs
 import org.onebusaway.vehicletracker.engine.TripFixtures
 import org.onebusaway.vehicletracker.service.ServiceController
+import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
+import org.onebusaway.vehicletracker.ui.tracking.FinishedRun
 import org.onebusaway.vehicletracker.ui.tracking.TrackingUiState
 import org.onebusaway.vehicletracker.ui.tracking.TrackingViewModel
 import org.onebusaway.vehicletracker.ui.tracking.TripEnder
 
-/** When Tracking asks to end a trip at its last stop. */
+/** When Tracking asks to end a trip at its last stop, and the run it hands on once the trip has ended. */
 class EndAtLastStopTest {
     private val dispatcher = StandardTestDispatcher()
     private val server = MockWebServer()
     private val tracking = TrackingRepository()
     private val trips = FakeTripStateStore()
-    private val t1 = TripFixtures.t1
+    private val t1 = TripFixtures.t1.copy(routeShortName = "7", routeLongName = "Rainier Beach", routeColor = "FDB71A", routeTextColor = "000000")
 
     private val confirmed = MockResponse.Builder().body("""{"status":"trip ended"}""").build()
     private val refused = MockResponse.Builder().code(500).body("""{"error":"internal error"}""").build()
+
+    /** The run on Tracking, as the run list needs it. */
+    private val driven = FinishedRun("bus-1", "R1", "T1", "20260902", RouteBadgeModel.of("7", "FDB71A", "000000", "Rainier Beach"))
 
     /** Forgets the trip's state as it stops, as the tracking service does. */
     private val service = object : ServiceController {
@@ -103,7 +110,7 @@ class EndAtLastStopTest {
         assertTrue(vm.uiState.value.asksToEnd)
     }
 
-    @Test fun `a trip ended at its last stop is not asked about again`() = runTest(dispatcher) {
+    @Test fun `a trip ended at its last stop hands on its run, and is not asked about again`() = runTest(dispatcher) {
         server.enqueue(confirmed)
         val vm = trackingAs()
         arrive()
@@ -111,20 +118,72 @@ class EndAtLastStopTest {
         vm.onEndTrip()
         dispatcher.scheduler.advanceUntilIdle()
         assertFalse("while the server is asked", vm.uiState.value.asksToEnd)
-        vm.await("the end") { it.ended }
+        val ended = vm.await("the end") { it.ended }
+
+        assertEquals(driven, ended.finishedRun)
         vm.onNavigated()
         // The service can stop after the screen has gone on.
         arrive()
         assertFalse(vm.uiState.value.asksToEnd)
+        assertNull(vm.uiState.value.finishedRun)
     }
 
-    @Test fun `an end that fails asks again`() = runTest(dispatcher) {
+    @Test fun `kept going, it still hands on its run`() = runTest(dispatcher) {
+        server.enqueue(confirmed)
+        val vm = trackingAs()
+        arrive()
+        vm.onKeepGoing()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        vm.onEndTrip()
+
+        assertEquals(driven, vm.await("the end") { it.ended }.finishedRun)
+    }
+
+    @Test fun `a trip ended before its last stop hands on none`() = runTest(dispatcher) {
+        server.enqueue(confirmed)
+        val vm = trackingAs()
+
+        vm.onEndTrip()
+
+        assertNull(vm.await("the end") { it.ended }.finishedRun)
+    }
+
+    @Test fun `another driver's trip hands on none, wherever it ended`() = runTest(dispatcher) {
+        val vm = trackingAs(driverId = "2")
+        arrive()
+
+        vm.onEndTrip()
+
+        val ended = vm.await("the end") { it.ended }
+        assertTrue(ended.endedAnotherDriversTrip)
+        assertNull(ended.finishedRun)
+    }
+
+    @Test fun `an end that fails asks again, and hands on the run once it is through`() = runTest(dispatcher) {
         server.enqueue(refused)
+        server.enqueue(confirmed)
         val vm = trackingAs()
         arrive()
 
         vm.onEndTrip()
         val failed = vm.await("the failure") { it.endTripError }
+        assertNull(failed.finishedRun)
         assertTrue("the card comes back with the dialog", failed.asksToEnd)
+
+        vm.onEndTrip()
+        assertEquals(driven, vm.await("the end") { it.ended }.finishedRun)
+    }
+
+    @Test fun `ended on this phone after a failure, it hands on the run too`() = runTest(dispatcher) {
+        server.enqueue(refused)
+        val vm = trackingAs()
+        arrive()
+        vm.onEndTrip()
+        vm.await("the failure") { it.endTripError }
+
+        vm.onEndTripLocally()
+
+        assertEquals(driven, vm.await("the end") { it.ended }.finishedRun)
     }
 }

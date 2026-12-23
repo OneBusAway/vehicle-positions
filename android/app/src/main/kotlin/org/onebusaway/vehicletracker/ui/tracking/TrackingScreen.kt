@@ -82,11 +82,12 @@ private val RowsFadeDistance = 48.dp
  * [tripSettings] is what the driver chose for it, or null until it is read: the map then holds the vehicle back and a
  * problem doesn't vibrate. Every caller says which, so a test of the rest of the screen passes the choices it reads.
  * [sentCountTip] is the tip on the sent count, for a driver's first trip, null where the screen is shown without the
- * app's own dependencies, as in a test.
+ * app's own dependencies, as in a test. [onTripEnded] is handed the run just driven to its last stop, or null after any
+ * other end.
  */
 @Composable
 fun TrackingScreen(
-    onTripEnded: () -> Unit,
+    onTripEnded: (FinishedRun?) -> Unit,
     onReauthRequired: () -> Unit,
     viewModel: TrackingViewModel = hiltViewModel(),
     tripSettings: TripSettings?,
@@ -103,7 +104,7 @@ fun TrackingScreen(
     LaunchedEffect(state.ended) {
         if (state.ended) {
             sentCountTip?.onTripEnded(ownTrip = !state.endedAnotherDriversTrip)
-            onTripEnded()
+            onTripEnded(state.finishedRun)
             viewModel.onNavigated()
         }
     }

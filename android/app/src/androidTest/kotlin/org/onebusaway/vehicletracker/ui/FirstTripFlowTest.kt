@@ -102,6 +102,9 @@ private const val RUNS_JSON =
         """{"id":"T1","headsign":"North","direction_id":0,"starts_at":"2026-09-22T08:00:00-07:00",""" +
         """"ends_at":"2026-09-22T08:10:00-07:00","first_stop":"Stop ST1","last_stop":"Stop ST3"}]}"""
 
+/** The run step after a trip that came to its last stop. */
+private const val RUNS_AFTER = "runs-after"
+
 private const val T1_JSON =
     """{"id":"T1","route_id":"R1","headsign":"North","direction_id":0,"service_date":"20260922",""" +
         """"timezone":"America/Los_Angeles","route":{"short_name":"1","long_name":"Straight","color":"0077C0",""" +
@@ -208,35 +211,35 @@ class FirstTripFlowTest {
         queueFile.delete()
     }
 
+    /** The run step, as it opens to start a trip and, after one that came to its last stop, for the next. */
+    @Composable
+    private fun RunStep(onTripStarted: () -> Unit) = RunsScreen(
+        onTripStarted = onTripStarted,
+        onBack = {},
+        onBusClick = null,
+        onRouteClick = {},
+        onChangeBus = {},
+        onChooseAnotherRoute = {},
+        onSessionEnded = {},
+        viewModel = viewModel(factory = runsFactory),
+        tipViewModel = viewModel { RunBoardTipViewModel(tips) },
+    )
+
     /** The run step, Tracking and the step after, wired as AppNav wires them, with "First trip done" over them. */
     @Composable
     private fun FirstTrip() {
         val navController = rememberNavController()
+        val ofR1 = listOf(navArgument(ARG_VEHICLE_ID) { defaultValue = "4317" }, navArgument(ARG_ROUTE_ID) { defaultValue = "R1" })
+        val afterT1 = listOf(navArgument(ARG_FINISHED_RUN_ID) { defaultValue = "T1" }, navArgument(ARG_FINISHED_RUN_DAY) { defaultValue = "20260922" })
+        fun onTo(step: String) = navController.navigate(step) { popUpTo(0) { inclusive = true } }
         AppTheme {
             Surface(Modifier.fillMaxSize()) {
                 NavHost(navController, startDestination = "runs") {
-                    composable(
-                        "runs",
-                        arguments = listOf(
-                            navArgument(ARG_VEHICLE_ID) { defaultValue = "4317" },
-                            navArgument(ARG_ROUTE_ID) { defaultValue = "R1" },
-                        ),
-                    ) {
-                        RunsScreen(
-                            onTripStarted = { navController.navigate("tracking") { popUpTo(0) { inclusive = true } } },
-                            onBack = {},
-                            onBusClick = null,
-                            onRouteClick = {},
-                            onChangeBus = {},
-                            onChooseAnotherRoute = {},
-                            onSessionEnded = {},
-                            viewModel = viewModel(factory = runsFactory),
-                            tipViewModel = viewModel { RunBoardTipViewModel(tips) },
-                        )
-                    }
+                    composable("runs", arguments = ofR1) { RunStep(onTripStarted = { onTo("tracking") }) }
+                    composable(RUNS_AFTER, arguments = ofR1 + afterT1) { RunStep(onTripStarted = {}) }
                     composable("tracking") {
                         TrackingScreen(
-                            onTripEnded = { navController.navigate("next") { popUpTo(0) { inclusive = true } } },
+                            onTripEnded = { finished -> onTo(if (finished == null) "next" else RUNS_AFTER) },
                             onReauthRequired = {},
                             viewModel = viewModel {
                                 val ender = TripEnder(tripRepository, trips, geometry, NoReportsService, sessions)
@@ -249,7 +252,7 @@ class FirstTripFlowTest {
                     composable("next") { Text(NEXT_STEP) }
                 }
                 val entry by navController.currentBackStackEntryAsState()
-                FirstTripDoneHost(onASetupStep = entry?.destination?.route in setOf("runs", "next"), viewModel = viewModel { FirstTripDoneViewModel(tips) })
+                FirstTripDoneHost(onASetupStep = entry?.destination?.route in setOf("runs", RUNS_AFTER, "next"), viewModel = viewModel { FirstTripDoneViewModel(tips) })
             }
         }
     }
@@ -279,8 +282,35 @@ class FirstTripFlowTest {
         tracking.update { TrackingState(active = true, fixesSent = sent, adherence = adherence) }
     }
 
-    /** From the run board to the step after the trip. [onTheRunBoard] runs before the run is tapped, [during] on Tracking. */
-    private fun drive(scenario: ActivityScenario<MainActivity>, onTheRunBoard: () -> Unit, during: () -> Unit) {
+    /** From the trip bar, which asks first. */
+    private fun endFromTheTripBar() {
+        tap(string(R.string.tracking_end_trip_button))
+        // The dialog's button has the bar's words.
+        val confirm = hasText(string(R.string.tracking_end_trip_dialog_confirm)) and hasClickAction() and hasAnyAncestor(isDialog())
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(confirm).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(confirm).performClick()
+        waitFor(NEXT_STEP)
+    }
+
+    /** From the card at the last stop, which the tracking service's own fixes would bring up. */
+    private fun endAtTheLastStop() {
+        val trip = runBlocking { geometry.load() }
+        tracking.update { it.copy(geometry = trip, reachedLastStop = true) }
+        waitFor(string(R.string.tracking_last_stop_title))
+        compose.lastStopEndTrip(string(R.string.tracking_end_trip_button)).performClick()
+        waitFor(string(R.string.runs_title))
+    }
+
+    /**
+     * From the run board to the step after the trip, which [end] waits for. [onTheRunBoard] runs before the run is
+     * tapped, [during] on Tracking.
+     */
+    private fun drive(
+        scenario: ActivityScenario<MainActivity>,
+        onTheRunBoard: () -> Unit,
+        end: () -> Unit = ::endFromTheTripBar,
+        during: () -> Unit,
+    ) {
         // A new key for each trip: setContent on the same activity keeps what the last one remembered, its screen too.
         val drive = ++drives
         scenario.onActivity { it.setContent { key(drive) { FirstTrip() } } }
@@ -292,12 +322,7 @@ class FirstTripFlowTest {
         scenario.onActivity { checkNotNull(runs).onStartRun("T1") }
         waitFor(string(R.string.tracking_end_trip_button))
         during()
-        tap(string(R.string.tracking_end_trip_button))
-        // The dialog's button has the bar's words.
-        val confirm = hasText(string(R.string.tracking_end_trip_dialog_confirm)) and hasClickAction() and hasAnyAncestor(isDialog())
-        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(confirm).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(confirm).performClick()
-        waitFor(NEXT_STEP)
+        end()
     }
 
     @Test
@@ -340,6 +365,25 @@ class FirstTripFlowTest {
             compose.mainClock.advanceTimeBy(pastTheTipsDelay)
             assertFalse("nor First trip done", shows(string(R.string.first_trip_done_title)))
             assertEquals(2, starts.get())
+        }
+    }
+
+    @Test
+    fun aFirstTripEndedAtItsLastStop_opensTheRunStepAgain_withFirstTripDoneOverItAndNoTip() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            drive(scenario, onTheRunBoard = { waitFor(string(R.string.tip_run_board_title)) }, end = ::endAtTheLastStop) {
+                aFix(speed = 6.0, sent = 3)
+            }
+
+            waitFor(string(R.string.first_trip_done_title))
+            assertEquals("ended with no second question", 1, ends.get())
+            waitUntilSeen(DriverFlag.FirstTripDoneSeen)
+            tap(string(R.string.first_trip_done_ok))
+            waitForNo(string(R.string.first_trip_done_title))
+            compose.waitUntil(TIMEOUT_MS) { runs?.uiState?.value is RunsUiState.Loaded }
+            compose.mainClock.advanceTimeBy(TIP_DELAY_MILLIS + 600)
+            assertFalse("its tip was seen before the trip", shows(string(R.string.tip_run_board_title)))
+            assertFalse("Tracking has gone", shows(string(R.string.tracking_last_stop_title)))
         }
     }
 }
