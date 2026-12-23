@@ -60,9 +60,11 @@ type FakeTripTrailStore struct {
 	PointsErr     error
 	AfterID       int64
 	ReceivedAfter time.Time
+	Calls         int
 }
 
 func (f *FakeTripTrailStore) GetTripSummary(_ context.Context, _ int64) (*model.TripSummary, error) {
+	f.Calls++
 	return f.Trip, f.TripErr
 }
 

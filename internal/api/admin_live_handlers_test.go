@@ -417,6 +417,22 @@ func TestHandleTripLocations_NonNumericID(t *testing.T) {
 	w := httptest.NewRecorder()
 	HandleTripLocations(fake).ServeHTTP(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Zero(t, fake.Calls)
+}
+
+func TestHandleTripLocations_NonPositiveID(t *testing.T) {
+	for _, id := range []string{"0", "-1"} {
+		t.Run(id, func(t *testing.T) {
+			fake := &apitest.FakeTripTrailStore{}
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/"+id+"/locations", nil)
+			req.SetPathValue("id", id)
+			w := httptest.NewRecorder()
+			HandleTripLocations(fake).ServeHTTP(w, req)
+			assert.Equal(t, http.StatusNotFound, w.Code)
+			assert.Equal(t, "trip not found", apitest.DecodeError(t, w))
+			assert.Zero(t, fake.Calls, "store must not be asked for trip %q", id)
+		})
+	}
 }
 
 // TestHandleTripLocations_HappyPath verifies the trip summary and point
@@ -701,6 +717,22 @@ func TestHandleGetTrip_NonNumericID(t *testing.T) {
 	w := httptest.NewRecorder()
 	HandleGetTrip(fake).ServeHTTP(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Zero(t, fake.Calls)
+}
+
+func TestHandleGetTrip_NonPositiveID(t *testing.T) {
+	for _, id := range []string{"0", "-1"} {
+		t.Run(id, func(t *testing.T) {
+			fake := &apitest.FakeTripTrailStore{}
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips/"+id, nil)
+			req.SetPathValue("id", id)
+			w := httptest.NewRecorder()
+			HandleGetTrip(fake).ServeHTTP(w, req)
+			assert.Equal(t, http.StatusNotFound, w.Code)
+			assert.Equal(t, "trip not found", apitest.DecodeError(t, w))
+			assert.Zero(t, fake.Calls, "store must not be asked for trip %q", id)
+		})
+	}
 }
 
 // TestHandleGetTrip_NilTripWithoutError verifies the defensive nil guard
