@@ -87,6 +87,15 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 			return
 		}
 
+		// Rate-limit per driver from JWT claims before reading, decoding, or
+		// validating up to 500 points.
+		driverID := strconv.FormatInt(userID, 10)
+		if !rl.Allow(driverID) {
+			httpx.SetRetryAfter(w, rl.RetryAfter())
+			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: too many history uploads"})
+			return
+		}
+
 		// Not httpx.DecodeJSONBody: that answers 413 for a body over the cap,
 		// and both apps keep a batch the server turns down with anything but
 		// 400 and send it again, so one too large to take would come back for
@@ -113,7 +122,6 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 			return
 		}
 
-		driverID := strconv.FormatInt(userID, 10)
 		reports := make([]*model.LocationReport, 0, len(req.Points))
 		var firstInvalid error
 		ignored := 0
@@ -135,12 +143,6 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 				continue
 			}
 			reports = append(reports, loc)
-		}
-
-		if !rl.Allow(driverID) {
-			httpx.SetRetryAfter(w, rl.RetryAfter())
-			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: too many history uploads"})
-			return
 		}
 		invalid := len(req.Points) - len(reports) - ignored
 		if invalid > 0 {
