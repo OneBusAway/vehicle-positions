@@ -1100,10 +1100,13 @@ import VehiclePositionsKit
         #expect(s.phase == .idle)
         #expect(try store.load() == nil)
         #expect(locations.handles.isEmpty)
-        #expect(settings.lastRouteID == nil)
-        #expect(settings.lastVehicleID == nil)
+        #expect(settings.recentRouteIDs.isEmpty)
+        #expect(settings.recentVehicleIDs.isEmpty)
         #expect(oldAPI.ends.isEmpty)
         #expect(newAPI.ends.isEmpty)
+        #expect(try store.loadPendingEnds() == [
+            PendingTripEnd(serverTripID: 42, driverEmail: "first@test.com", serverURL: server.absoluteString, endedAt: clock.now),
+        ])
     }
 
     /// A sign-out whose deadline expires while another pending-end flush holds
