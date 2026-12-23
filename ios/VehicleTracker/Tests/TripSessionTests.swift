@@ -1075,6 +1075,40 @@ import VehiclePositionsKit
         #expect(try store.loadPendingEnds() == [otherOwed])
     }
 
+    /// If another sign-in replaces the session while `api.startTrip` is in
+    /// flight, `start` aborts before saving the old trip under the new driver
+    /// or server, updating remembered selections, or starting tracking.
+    @Test func startSupersededBySignInAfterStartTripAbortsWithoutTracking() async throws {
+        let otherServer = URL(string: "https://other.example.org")!
+        let oldAPI = FakeTrackerAPI()
+        let newAPI = FakeTrackerAPI()
+        let gate = ManualSleep()
+        oldAPI.whileStarting = { try await gate.sleep(for: .zero) }
+        let settings = AppSettings(defaults: defaults)
+        let s = TripSession(settings: settings, tokens: tokens, store: store, locations: locations,
+                            access: access, makeAPI: { url, _ in url == server ? oldAPI : newAPI }, now: { clock.now })
+        try await s.signIn(serverURL: server, email: "first@test.com", password: "pw")
+
+        let starting = Task { try await s.start(vehicle: bus, tripID: "T1") }
+        #expect(await eventually { gate.asked.count == 1 })
+
+        try await s.signIn(serverURL: otherServer, email: "second@test.com", password: "pw")
+
+        gate.fire()
+        await #expect(throws: TripSessionError.notSignedIn) { try await starting.value }
+
+        #expect(s.phase == .idle)
+        #expect(try store.load() == nil)
+        #expect(locations.handles.isEmpty)
+        #expect(settings.recentRouteIDs.isEmpty)
+        #expect(settings.recentVehicleIDs.isEmpty)
+        #expect(oldAPI.ends.isEmpty)
+        #expect(newAPI.ends.isEmpty)
+        #expect(try store.loadPendingEnds() == [
+            PendingTripEnd(serverTripID: 42, driverEmail: "first@test.com", serverURL: server.absoluteString, endedAt: clock.now),
+        ])
+    }
+
     /// A sign-out whose deadline expires while another pending-end flush holds
     /// the turn aborts its wait instead of hanging past the deadline.
     @Test func cancellingAWaitingPendingEndCallerUnblocksPromptly() async throws {

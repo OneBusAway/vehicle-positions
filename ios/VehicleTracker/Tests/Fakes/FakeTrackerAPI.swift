@@ -18,6 +18,9 @@ import Foundation
     /// Awaited, before recording the call, so tests can exercise a request
     /// that is still in flight.
     nonisolated(unsafe) var endDelay: Duration?
+    /// Awaited inside `startTrip(vehicleID:routeID:gtfsTripID:)` before
+    /// returning the started trip id, so a test can act while a start is out.
+    nonisolated(unsafe) var whileStarting: (() async throws -> Void)?
     /// Awaited inside `endTrip(id:endedAt:)`, before recording the call, so a test
     /// can act while an end is out, or hold it until it is cancelled: what it
     /// throws then is the end's error, as a cancelled request's is.
@@ -98,6 +101,7 @@ import Foundation
         starts.append((vehicleID, routeID, gtfsTripID))
         calls.append("start \(gtfsTripID)")
         if let startError { throw startError }
+        try await whileStarting?()
         return startedID
     }
     func endTrip(id: Int64, endedAt: Date?) async throws {

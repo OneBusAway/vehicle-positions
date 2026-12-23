@@ -550,6 +550,8 @@ final class TripSession {
         guard !isSigningOut else { throw TripSessionError.notSignedIn }
         guard case .idle = phase else { throw TripSessionError.busy }
         let generation = sessionGeneration
+        let driverEmail = settings.email
+        let serverURL = settings.serverURL
         let api = try requireAPI()
         phase = .starting
         do {
@@ -569,7 +571,14 @@ final class TripSession {
             }
             let serverID = try await api.startTrip(vehicleID: vehicle.id, routeID: trip.routeID, gtfsTripID: trip.id)
             let active = ActiveTrip(serverTripID: serverID, vehicle: vehicle, trip: trip,
-                                    startedAt: now(), driverEmail: settings.email, serverURL: settings.serverURL)
+                                    startedAt: now(), driverEmail: driverEmail, serverURL: serverURL)
+            guard generation == sessionGeneration else {
+                // The server already started this trip under the old session;
+                // remember its end for that driver and server so the next start
+                // is not refused as already active.
+                rememberEnd(of: active)
+                throw TripSessionError.notSignedIn
+            }
             do {
                 try store.save(active)
             } catch {
