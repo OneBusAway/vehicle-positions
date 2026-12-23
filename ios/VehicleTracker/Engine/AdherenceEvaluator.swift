@@ -45,19 +45,25 @@ nonisolated struct AdherenceEvaluator: Sendable {
 
     let trip: TripGeometry
     let shape: ShapeGeometry
+    /// Whether the driver has just started the trip, rather than taken it up
+    /// again part of the way round.
+    let justStarted: Bool
 
     /// Nil for a trip with no usable shape or no stops: nothing to judge against.
-    init?(trip: TripGeometry) {
+    init?(trip: TripGeometry, justStarted: Bool = false) {
         guard let shape = ShapeGeometry(points: trip.shapePoints), !trip.stops.isEmpty else { return nil }
         self.trip = trip
         self.shape = shape
+        self.justStarted = justStarted
     }
 
     func evaluate(_ fix: LocationFix, previous: Adherence?) -> Adherence {
         // The previous match keeps loops and out-and-backs from snapping to
         // the wrong pass; an off-route fix says nothing about where on the
-        // shape the vehicle is, so it does not advance the hint.
-        let hint = (previous?.isOnRoute == true) ? previous?.projection.alongShape : nil
+        // shape the vehicle is, so it does not advance the hint. A trip just
+        // started is matched from the start of its shape, as the server does:
+        // a loop passes its first stop again at the end.
+        let hint = (previous?.isOnRoute == true) ? previous?.projection.alongShape : (justStarted ? 0 : nil)
         let projection = shape.project(GeoPoint(fix.latitude, fix.longitude), hint: hint)
 
         // A shape drawn through the stops says nothing about how far from it
