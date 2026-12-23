@@ -259,6 +259,13 @@ class FakeServiceController : ServiceController {
         startCount++
         startFailure?.let { throw it }
     }
+
+    /** How many of [startCount] were for a trip just started. */
+    var newTripStartCount = 0
+    override fun startTrackingNewTrip() {
+        newTripStartCount++
+        startTracking()
+    }
     override fun stopTracking() { stopCount++ }
 
     var askCount = 0

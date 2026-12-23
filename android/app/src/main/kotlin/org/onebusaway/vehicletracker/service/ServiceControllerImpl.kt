@@ -19,6 +19,14 @@ class ServiceControllerImpl(
         ContextCompat.startForegroundService(context, Intent(context, LocationTrackingService::class.java))
     }
 
+    override fun startTrackingNewTrip() {
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, LocationTrackingService::class.java)
+                .putExtra(EXTRA_TRIP_JUST_STARTED, true),
+        )
+    }
+
     override fun stopTracking() {
         // Every end of a trip comes here, and the service's stop does not take "Reports paused" down: RestartTracking
         // posts it with no service running, and the degraded path removes the ongoing notification with the foreground

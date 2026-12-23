@@ -39,6 +39,32 @@ class AdherenceTrackerTest {
         assertEquals(AdherenceStatus.ON_TIME, rejoined.status)
     }
 
+    /** At the terminal, 3 m from the loop's last leg and 7 m from its first. */
+    private val nearerLastLeg = fix(47.60003, -122.3299, at(9, 0))
+
+    @Test fun `a trip just started is placed from the start of a loop`() {
+        val first = requireNotNull(AdherenceTracker(TripFixtures.loop, justStarted = true).onFix(nearerLastLeg))
+
+        assertTrue("the first leg, not the nearer last one", first.projection.alongShape < 60)
+        assertEquals(AdherenceStatus.ON_TIME, first.status)
+    }
+
+    @Test fun `a trip just started off its route is still placed from the start`() {
+        val tracker = AdherenceTracker(TripFixtures.loop, justStarted = true)
+        val detour = requireNotNull(tracker.onFix(fix(47.6040, -122.3315, at(8, 58))))
+        assertEquals(AdherenceStatus.OFF_ROUTE, detour.status)
+
+        val joined = requireNotNull(tracker.onFix(nearerLastLeg))
+
+        assertTrue(joined.projection.alongShape < 60)
+    }
+
+    @Test fun `a resumed trip's first fix goes to the nearest leg`() {
+        val first = requireNotNull(AdherenceTracker(TripFixtures.loop).onFix(nearerLastLeg))
+
+        assertTrue(first.projection.alongShape > loopLength - 60)
+    }
+
     @Test fun `a trip with nothing to judge against is judged not at all`() {
         assertNull(AdherenceTracker(null).onFix(shared))
         assertNull(AdherenceTracker(TripFixtures.loop.copy(stops = emptyList())).onFix(shared))
