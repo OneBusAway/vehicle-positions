@@ -3,6 +3,7 @@ package org.onebusaway.vehicletracker.ui
 import android.content.Intent
 import android.net.Uri
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -1555,6 +1556,37 @@ class ScreenFlowTest {
         ).assertIsDisplayed()
         compose.onNode(hasText("7:15") and hasClickAction()).assertIsNotEnabled().performClick()
         assertEquals(null, calls.tapped)
+    }
+
+    @Test
+    fun runsScreen_cannotBeLeftWhileAStartIsInFlight() {
+        var state by mutableStateOf(board(startingRunId = "in8"))
+        val left = mutableListOf<String>()
+        compose.setContent {
+            // In place of the nav host's Back, which leaves the step.
+            BackHandler { left += "system Back" }
+            RunsScreenContent(
+                state, badge7, "4317", onBack = { left += "Back" }, onBusClick = { left += "bus" },
+                onRouteClick = { left += "route" }, onRunClick = {}, onReload = {}, onTryAgain = {}, onChangeBus = {},
+                onChooseAnotherRoute = {}, onSessionEnded = {}, account = {},
+            )
+        }
+        fun tryEveryWayOut() {
+            // A key press does not wait for the screen to be redrawn, as a click does.
+            compose.waitForIdle()
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            compose.onNodeWithContentDescription(getString(R.string.setup_navigate_up)).performClick()
+            compose.onNode(hasText("4317") and hasClickAction()).performClick()
+            compose.onNodeWithContentDescription(getString(R.string.setup_route, "7")).performClick()
+            compose.waitForIdle()
+        }
+
+        tryEveryWayOut()
+        assertEquals("while the start is out", emptyList<String>(), left)
+
+        state = board(error = TripError.NETWORK)
+        tryEveryWayOut()
+        assertEquals("once it is refused", listOf("system Back", "Back", "bus", "route"), left)
     }
 
     @Test
