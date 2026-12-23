@@ -43,8 +43,9 @@ func postLocationWithBody(handler http.HandlerFunc, body []byte, contentType str
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "driver-1"})
 	w := httptest.NewRecorder()
-	handler(w, req)
+	handler(w, req.WithContext(ctx))
 	return w
 }
 
@@ -135,9 +136,8 @@ func TestGetFeed_StaleExcluded(t *testing.T) {
 func TestHandlePostLocation_Validation(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	// Every row but the last fails Validate() before the store or claims are
-	// ever touched, so a real store and driver claims are harmless for those
-	// rows and required for the one row that reaches 201.
+	// Each row gets its own driver ID in claims so validation cases don't exhaust
+	// the per-driver rate limit before reaching body validation.
 	mStore := &apitest.MockStore{}
 	handler := HandlePostLocation(mStore, tracker, auth.NewVehicleRateLimiter())
 
@@ -305,7 +305,7 @@ func TestHandlePostLocation_Validation(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			w := postLocationWithClaims(handler, tc.loc, jwt.MapClaims{"sub": "driver-1"})
+			w := postLocationWithClaims(handler, tc.loc, jwt.MapClaims{"sub": "driver-" + tc.name})
 
 			assert.Equal(t, tc.wantStatus, w.Code, w.Body.String())
 
@@ -962,6 +962,62 @@ func TestHandlePostLocation_RateLimitDifferentVehiclesAreIndependent(t *testing.
 
 	assert.Equal(t, http.StatusTooManyRequests, postLocationWithClaims(handler, locA, claimsA).Code)
 	assert.Equal(t, http.StatusTooManyRequests, postLocationWithClaims(handler, locB, claimsB).Code)
+}
+
+func TestHandlePostLocation_RateLimitsBeforeDecodingBody(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	mStore := &apitest.MockStore{}
+	rl := auth.NewVehicleRateLimiter()
+	handler := HandlePostLocation(mStore, tracker, rl)
+
+	loc := model.LocationReport{VehicleID: "bus-rl", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	claims := jwt.MapClaims{"sub": "driver-rl"}
+
+	// Consume the rate limit burst (burst of 2).
+	require.Equal(t, http.StatusCreated, postLocationWithClaims(handler, loc, claims).Code)
+	require.Equal(t, http.StatusCreated, postLocationWithClaims(handler, loc, claims).Code)
+
+	// A third request is rate-limited; verify body is never read or decoded.
+	body := &unreadBodyReader{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/locations", body)
+	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, claims)
+	w := httptest.NewRecorder()
+	handler(w, req.WithContext(ctx))
+
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "5", w.Header().Get("Retry-After"))
+	assert.False(t, body.readCalled, "rate-limited request must not read or decode request body")
+}
+
+func TestHandlePostLocation_RateLimitedReturns429OnInvalidPayload(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	mStore := &apitest.MockStore{}
+	rl := auth.NewVehicleRateLimiter()
+	handler := HandlePostLocation(mStore, tracker, rl)
+
+	loc := model.LocationReport{VehicleID: "bus-rl", Latitude: 1, Longitude: 2, Timestamp: time.Now().Unix()}
+	claims := jwt.MapClaims{"sub": "driver-rl"}
+
+	// Consume the rate limit burst.
+	require.Equal(t, http.StatusCreated, postLocationWithClaims(handler, loc, claims).Code)
+	require.Equal(t, http.StatusCreated, postLocationWithClaims(handler, loc, claims).Code)
+
+	// An over-limit caller sending invalid JSON must get 429, not 400.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/locations", bytes.NewReader([]byte("{malformed json")))
+	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(req.Context(), auth.ClaimsKey, claims)
+	w := httptest.NewRecorder()
+	handler(w, req.WithContext(ctx))
+
+	assert.Equal(t, http.StatusTooManyRequests, w.Code, "rate-limited request with invalid JSON must return 429")
+
+	// An over-limit caller failing validation (e.g. invalid latitude) must get 429, not 400.
+	badLoc := model.LocationReport{VehicleID: "bus-rl", Latitude: 999, Longitude: 2, Timestamp: time.Now().Unix()}
+	w2 := postLocationWithClaims(handler, badLoc, claims)
+	assert.Equal(t, http.StatusTooManyRequests, w2.Code, "rate-limited request with invalid fields must return 429")
 }
 
 func TestHandlePostLocation_ExplicitZeroOptionalFieldsPreserved(t *testing.T) {
