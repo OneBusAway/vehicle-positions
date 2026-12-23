@@ -54,10 +54,17 @@ public struct LocationSample: Sendable, Equatable {
         self.diagnostic = diagnostic
     }
 
+    /// The coarsest fix, in metres, the server's rider engine looks at
+    /// (`rider.Thresholds.MaxAccuracy`).
+    static let maxFixAccuracy = 100.0
+
     /// Approximate fixes delivered under `.accuracyLimited` are obfuscated to
-    /// kilometres and must neither upload nor drive arrival/stationary decisions.
+    /// kilometres, and with no view of the sky Core Location sends fixes as
+    /// coarse with no diagnostic at all. Neither may upload nor drive
+    /// arrival/stationary decisions. A fix with no accuracy (negative) is used.
     var usableFix: LocationFix? {
-        diagnostic == .accuracyLimited ? nil : fix
+        guard diagnostic != .accuracyLimited, let fix, fix.horizontalAccuracy <= Self.maxFixAccuracy else { return nil }
+        return fix
     }
 }
 
