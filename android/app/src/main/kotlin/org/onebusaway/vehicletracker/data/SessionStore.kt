@@ -196,12 +196,11 @@ class EncryptedSessionStore(
         migrateLegacyToken()
         emitAll(
             dataStore.data
-                // An unreadable session file reads as logged out, for the same reason an
-                // undecryptable token does: this flow is collected by ApiHolder and
-                // AppNavViewModel, and letting the read failure through would cancel those
-                // collectors rather than send the driver to login. Anything that is not an IO
-                // failure still propagates.
-                .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+                // An unreadable session file reads as logged out, retrying so later sign-ins
+                // still come through to ApiHolder and AppNavViewModel rather than terminating
+                // the flow (#1258). Corruption is read as signed out without propagating,
+                // matching the uncorrupted empty session behavior.
+                .retryWithEmptyOnIoFailure(LOG_TAG, "the session", retriesCorruption = true)
                 .map { prefs ->
                     Session(
                         serverUrl = prefs[Keys.SERVER_URL],
