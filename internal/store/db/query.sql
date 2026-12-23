@@ -1061,6 +1061,9 @@ ORDER BY ah.id;
 -- Finds alerts that were cleared in alert_history but whose cleared webhook
 -- event was never queued in alert_webhook_outbox (e.g. due to a crash between
 -- AlertRecorder.ClearAlert and alertWebhook.enqueue).
+-- The cleared post is looked for by history id and by payload in two separate
+-- NOT EXISTS: joined by an OR they can't be hashed, and Postgres then compares
+-- every cleared alert with every cleared post.
 SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
        ah.raised_at, ah.cleared_at,
        COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
@@ -1090,15 +1093,17 @@ WHERE ah.cleared_at IS NOT NULL
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
         AND c.id > awo.id
-        AND (
-            c.alert_history_id = ah.id
-            OR (
-                c.alert_history_id IS NULL
-                AND c.payload->>'kind' = ah.kind
-                AND (c.payload->>'trip_id')::bigint = ah.trip_id
-                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-            )
-        )
+        AND c.alert_history_id = ah.id
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM alert_webhook_outbox c
+      WHERE c.event_type = 'cleared'
+        AND c.id > awo.id
+        AND c.alert_history_id IS NULL
+        AND c.payload->>'kind' = ah.kind
+        AND (c.payload->>'trip_id')::bigint = ah.trip_id
+        AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
   )
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
