@@ -135,6 +135,11 @@ final class TripSession {
     /// against. Keeping it apart from `latest` is what stops a bus rejoining the
     /// route after a detour from snapping to the wrong pass of a loop.
     private var latestOnRoute: Adherence?
+    /// Whether the trip has come to its last stop, for good once it has, even
+    /// if the location stream ends and is resumed after that.
+    private var reachedLastStop = false
+    /// The driver has a reason to drive on from the last stop.
+    private var keepsGoing = false
     private(set) var reporting: ReportingStatus = .connected
     /// Fixes accepted by the server on this trip. The banner carries the
     /// status, so the footer's counter must survive a problem rather than be
@@ -182,6 +187,7 @@ final class TripSession {
     private var api: (any TrackerAPI)?
     private var reporter: LocationReporter?
     private var evaluator: AdherenceEvaluator?
+    private var arrival: LastStopArrival?
     private var streamTask: Task<Void, Never>?
     /// Bumped by every `beginTracking`, so a superseded stream task that
     /// notices its cancellation afterwards cannot report the new stream lost.
@@ -280,6 +286,18 @@ final class TripSession {
         case .active(let t), .paused(let t), .ending(let t): t
         default: nil
         }
+    }
+
+    /// Whether Tracking asks to end the trip, which has come to its last stop.
+    /// Not while an end is on its way.
+    var asksToEnd: Bool {
+        guard case .active = phase else { return false }
+        return reachedLastStop && !keepsGoing
+    }
+
+    /// Keep going, at the last stop: the driver is not asked again on this trip.
+    func keepGoing() {
+        keepsGoing = true
     }
 
     /// The server the trip in hand is open on, or without one, the session's.
@@ -868,6 +886,7 @@ final class TripSession {
         needsForeground = false
         accessProblem = nil
         streamEnded = false
+        arrival = LastStopArrival(evaluator: evaluator)
         // Resuming a trip whose stream died leaves the previous session open;
         // Core Location keeps it alive until it is invalidated.
         backgroundHandle?.invalidate()
@@ -909,6 +928,8 @@ final class TripSession {
     }
 
     private func stopTracking() {
+        reachedLastStop = false
+        keepsGoing = false
         streamTask?.cancel()
         streamTask = nil
         stillTask?.cancel()
@@ -920,6 +941,7 @@ final class TripSession {
         reporter?.stop()
         reporter = nil
         evaluator = nil
+        arrival = nil
         latest = nil
         latestOnRoute = nil
         gpsAvailable = true
@@ -977,6 +999,8 @@ final class TripSession {
             let judged = evaluator.evaluate(fix, previous: latestOnRoute)
             latest = judged
             if judged.isOnRoute { latestOnRoute = judged }
+            arrival?.onFix(judged)
+            if !reachedLastStop, arrival?.reached == true { reachedLastStop = true }
             // Not awaited: the send runs on its own so the fixes behind it
             // keep reaching the map (spec §8).
             reporter.report(fix, vehicleID: active.vehicle.id, gtfsTripID: active.trip.id,
