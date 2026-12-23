@@ -23,23 +23,6 @@ func HandlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *a
 			return
 		}
 
-		var loc model.LocationReport
-		if !httpx.DecodeJSONBody(w, r, &loc, 1<<20) {
-			return
-		}
-
-		// Drivers type these ids. A stray space publishes an id no GTFS
-		// consumer can match, and a whitespace-only one would publish an
-		// empty-looking TripDescriptor and satisfy start_date's "requires
-		// trip_id or route_id" check without either.
-		loc.TripID = strings.TrimSpace(loc.TripID)
-		loc.RouteID = strings.TrimSpace(loc.RouteID)
-
-		if err := loc.Validate(); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-
 		claims, ok := r.Context().Value(auth.ClaimsKey).(jwt.MapClaims)
 		if !ok {
 			slog.Warn("handlePostLocation: JWT claims missing from context")
@@ -52,10 +35,27 @@ func HandlePostLocation(st model.LocationStore, tracker *tracking.Tracker, rl *a
 			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token: missing subject"})
 			return
 		}
-		loc.DriverID = sub
-		if !rl.Allow(loc.DriverID) {
+		if !rl.Allow(sub) {
 			httpx.SetRetryAfter(w, rl.RetryAfter())
 			httpx.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded: at most one location report per 5 seconds per driver, on average"})
+			return
+		}
+
+		var loc model.LocationReport
+		if !httpx.DecodeJSONBody(w, r, &loc, 1<<20) {
+			return
+		}
+		loc.DriverID = sub
+
+		// Drivers type these ids. A stray space publishes an id no GTFS
+		// consumer can match, and a whitespace-only one would publish an
+		// empty-looking TripDescriptor and satisfy start_date's "requires
+		// trip_id or route_id" check without either.
+		loc.TripID = strings.TrimSpace(loc.TripID)
+		loc.RouteID = strings.TrimSpace(loc.RouteID)
+
+		if err := loc.Validate(); err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
