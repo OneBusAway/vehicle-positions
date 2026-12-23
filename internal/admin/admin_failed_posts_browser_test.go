@@ -12,6 +12,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // TestAlertsPage_AFailedPostKeepsToItsColumns: in the table of failed webhook
@@ -19,7 +20,10 @@ import (
 func TestAlertsPage_AFailedPostKeepsToItsColumns(t *testing.T) {
 	b := admintest.OpenBrowser(t)
 	ui := newTestAdminUI(t)
+	cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
 	ui.alerts = alertingtest.QuietWatcher()
+	stop := alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming())
+	t.Cleanup(stop)
 	_, err := ui.alertWebhooks.(*admintest.NoopStore).EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
 		EventType: "raised",
 		Payload:   []byte(`{"event":"raised","kind":"quiet","vehicle_id":"v-7","vehicle_label":"Vehicle 7"}`),

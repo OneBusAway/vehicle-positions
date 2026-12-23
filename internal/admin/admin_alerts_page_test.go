@@ -266,13 +266,46 @@ func TestNewWebhookView(t *testing.T) {
 	assert.Equal(t, "500 Internal Server Error", v.Failed[0].Error)
 }
 
-func TestAlertWebhook_RetryEndpoints(t *testing.T) {
-	watcher := alertingtest.QuietWatcher()
+// With ALERT_WEBHOOK_URL unset nothing sends a post, so a retry must not take
+// the failed ones off the page.
+func TestAlertWebhook_RetryRefusedWithoutWebhook(t *testing.T) {
 	ui := newTestAdminUI(t)
-	ui.alerts = watcher
+	ui.alerts = alertingtest.QuietWatcher()
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
 	store := ui.alertWebhooks.(*admintest.NoopStore)
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		LastError: "500 Internal Server Error",
+	})
+
+	for _, path := range []string{"/admin/alerts/webhooks/1/retry", "/admin/alerts/webhooks/retry-all"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusSeeOther, w.Code, path)
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_off", path)
+
+		count, err := store.CountFailedAlertWebhooks(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, 1, count, "%s must leave the post failed", path)
+	}
+
+	body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
+	assert.Contains(t, body, "Failed Deliveries")
+	assert.NotContains(t, body, "/admin/alerts/webhooks/")
+}
+
+func TestAlertWebhook_RetryEndpoints(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
+	ui.alerts = alertingtest.QuietWatcher()
+	stop := alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming())
+	t.Cleanup(stop)
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
 
 	// Add a failed outbox entry to the store
 	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
