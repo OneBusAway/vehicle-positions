@@ -203,3 +203,36 @@ func TestHandlePostLocationHistory_CountsNegativeAccuracyAsInvalid(t *testing.T)
 	require.Len(t, store.saved, 1)
 	assert.Equal(t, good.Timestamp, store.saved[0].Timestamp)
 }
+
+type unreadBodyReader struct {
+	readCalled bool
+}
+
+func (u *unreadBodyReader) Read([]byte) (int, error) {
+	u.readCalled = true
+	return 0, context.Canceled
+}
+
+func TestHandlePostLocationHistory_RateLimitsBeforeDecodingBody(t *testing.T) {
+	handler := HandlePostLocationHistory(&fakeHistorySaver{}, auth.NewKeyedRateLimiter(HistoryUploadInterval, 1, false))
+
+	data, err := json.Marshal(LocationHistoryRequest{VehicleID: "bus-1", Points: []HistoryPoint{historyPoint(time.Hour)}})
+	require.NoError(t, err)
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/locations/history", bytes.NewReader(data))
+	req1.Header.Set("Content-Type", "application/json")
+	req1 = req1.WithContext(context.WithValue(req1.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "42"}))
+	w1 := httptest.NewRecorder()
+	handler(w1, req1)
+	require.Equal(t, http.StatusCreated, w1.Code)
+
+	body := &unreadBodyReader{}
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/locations/history", body)
+	req2.Header.Set("Content-Type", "application/json")
+	req2 = req2.WithContext(context.WithValue(req2.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "42"}))
+	w2 := httptest.NewRecorder()
+	handler(w2, req2)
+
+	assert.Equal(t, http.StatusTooManyRequests, w2.Code)
+	assert.Equal(t, "5", w2.Header().Get("Retry-After"))
+	assert.False(t, body.readCalled, "rate-limited upload must not read or decode request body")
+}
