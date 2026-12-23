@@ -454,6 +454,24 @@ final class TripSession {
 
     // MARK: Catalog
 
+    /// Asks `api`, the client of the driver signed in now. Nothing stops a
+    /// load when its driver signs out, from the car or from Try again on the
+    /// phone, so it can be answered once the next driver has signed in. That
+    /// answer is not theirs: neither its list nor its 401, which would sign
+    /// them out, is passed on, and ``TripSessionError/notSignedIn`` is thrown
+    /// instead.
+    private func load<Answer>(from api: any TrackerAPI, _ request: (any TrackerAPI) async throws -> Answer) async throws -> Answer {
+        let generation = sessionGeneration
+        do {
+            let answer = try await request(api)
+            guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
+            return answer
+        } catch {
+            guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
+            throw error
+        }
+    }
+
     // The pickers show a fixed sentence when a load fails, so each failure
     // is logged here, once, with its cause.
 
@@ -465,7 +483,7 @@ final class TripSession {
     /// logout, and ``TripSessionError/viewerAccount`` is thrown.
     func loadVehicles() async throws {
         do {
-            vehicles = try await requireAPI().myVehicles()
+            vehicles = try await load(from: requireAPI()) { try await $0.myVehicles() }
         } catch {
             log.error("could not load the vehicles: \(String(describing: error), privacy: .public)")
             if case APIError.status(403, _) = error, (try? tokens.load())?.isViewer == true {
@@ -480,7 +498,7 @@ final class TripSession {
 
     func routes() async throws -> [RouteInfo] {
         do {
-            return try await requireAPI().routes()
+            return try await load(from: requireAPI()) { try await $0.routes() }
         } catch {
             log.error("could not load the routes: \(String(describing: error), privacy: .public)")
             throw error
@@ -489,7 +507,7 @@ final class TripSession {
 
     func trips(routeID: String) async throws -> RouteTripsPage {
         do {
-            return try await requireAPI().trips(routeID: routeID)
+            return try await load(from: requireAPI()) { try await $0.trips(routeID: routeID) }
         } catch {
             log.error("could not load the runs of route \(routeID): \(String(describing: error), privacy: .public)")
             throw error
@@ -513,7 +531,7 @@ final class TripSession {
                 await sendKeptEnds(api)
                 guard generation == sessionGeneration else { throw TripSessionError.notSignedIn }
             }
-            return try await api.myTrips(limit: limit, offset: offset)
+            return try await load(from: api) { try await $0.myTrips(limit: limit, offset: offset) }
         } catch {
             if !Task.isCancelled {
                 log.error("could not load the driver's trips from \(offset): \(String(describing: error), privacy: .public)")
