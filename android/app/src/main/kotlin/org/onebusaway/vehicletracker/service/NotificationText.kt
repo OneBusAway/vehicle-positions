@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.service
 
+import android.os.Build
 import org.onebusaway.vehicletracker.data.ActiveTrip
 import org.onebusaway.vehicletracker.data.ReportsWaiting
 import org.onebusaway.vehicletracker.data.TrackingProblem
@@ -54,8 +55,9 @@ internal data class RouteProgress(val vehicle: Int, val nextStop: Int?)
  * "Route 7 · On time" over "Next 3rd Ave & Seneca St · 7:18 AM · Reporting", or over the problem in place of the
  * reporting line. [route] is null before the stored trip has been read. [waiting] is the reports waiting on the phone,
  * said in place of that line, and is null when there are none or a problem needs saying instead. [progress] is null
- * with nothing to place the vehicle on. [headsign] is where the trip goes, null when the feed doesn't say. Two of these
- * are equal exactly when the notification would look the same, so the service posts only when it changes.
+ * with nothing to place the vehicle on, and below Android 16, which has no bar to show it on. [headsign] is where the
+ * trip goes, null when the feed doesn't say. Two of these are equal exactly when the notification would look the same,
+ * so the service posts only when it changes.
  */
 internal data class NotificationText(
     val route: String?,
@@ -87,7 +89,12 @@ internal data class NotificationText(
  */
 private val WAITING_LINE_PROBLEMS = setOf(TrackingProblem.NONE, TrackingProblem.NO_NETWORK)
 
-internal fun notificationText(tracking: TrackingState, trip: ActiveTrip?, waiting: ReportsWaiting?): NotificationText {
+internal fun notificationText(
+    tracking: TrackingState,
+    trip: ActiveTrip?,
+    waiting: ReportsWaiting?,
+    sdk: Int = Build.VERSION.SDK_INT,
+): NotificationText {
     val model = statusCardModel(tracking, trip?.vehicleId)
     val status = when (model) {
         is StatusCardModel.Adherence -> NotificationStatus.Minutes(model.answerMinutes)
@@ -105,13 +112,13 @@ internal fun notificationText(tracking: TrackingState, trip: ActiveTrip?, waitin
         else -> null to null
     }
     return NotificationText(
-        route = tracking.geometry?.routeShortName?.ifEmpty { null } ?: trip?.routeId,
+        route = tracking.geometry?.routeShortName?.takeIf { it.isNotBlank() } ?: trip?.routeId,
         status = status,
         nextStop = nextStop,
         zone = zone,
         problem = tracking.problem,
         waiting = waiting.takeIf { tracking.problem in WAITING_LINE_PROBLEMS },
-        progress = routeProgress(tracking),
+        progress = if (sdk >= Build.VERSION_CODES.BAKLAVA) routeProgress(tracking) else null,
         headsign = tracking.geometry?.headsign?.takeIf { it.isNotBlank() },
     )
 }

@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.service
 
+import android.os.Build.VERSION_CODES.BAKLAVA
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -38,7 +39,7 @@ class NotificationTextTest {
             assertEquals(
                 "$secondsLate s late",
                 NotificationText("7", NotificationStatus.Minutes(minutes), t1.stops[1], t1.timezone, TrackingProblem.NONE, waiting = null, atStart),
-                notificationText(atStop1(secondsLate), trip, waiting = null),
+                notificationText(atStop1(secondsLate), trip, waiting = null, BAKLAVA),
             )
         }
     }
@@ -47,11 +48,11 @@ class NotificationTextTest {
         val near = evaluator.evaluate(fix(47.6045, -122.3200, at(8, 5)), previous = null)
         val far = evaluator.evaluate(fix(47.6045, -122.3100, at(8, 5)), previous = null)
 
-        val text = notificationText(TrackingState(active = true, geometry = t1, adherence = near), trip, waiting = null)
+        val text = notificationText(TrackingState(active = true, geometry = t1, adherence = near), trip, waiting = null, BAKLAVA)
 
         assertEquals(NotificationStatus.OffRoute, text.status)
         assertEquals(near.nextStop, text.nextStop)
-        assertEquals(text, notificationText(TrackingState(active = true, geometry = t1, adherence = far), trip, waiting = null))
+        assertEquals(text, notificationText(TrackingState(active = true, geometry = t1, adherence = far), trip, waiting = null, BAKLAVA))
     }
 
     @Test fun `before the first fix, and with no schedule, there is no next stop to name`() {
@@ -69,7 +70,7 @@ class NotificationTextTest {
         val frequent = t1.copy(fromFrequencies = true)
         val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6000, -122.3300, at(12, 0)), previous = null)
 
-        val text = notificationText(TrackingState(active = true, geometry = frequent, adherence = adherence), trip, waiting = null)
+        val text = notificationText(TrackingState(active = true, geometry = frequent, adherence = adherence), trip, waiting = null, BAKLAVA)
 
         assertEquals(NotificationText("7", NotificationStatus.NoSchedule, null, null, TrackingProblem.NONE, waiting = null, atStart), text)
     }
@@ -78,7 +79,7 @@ class NotificationTextTest {
         val frequent = t1.copy(fromFrequencies = true)
         val adherence = requireNotNull(AdherenceEvaluator.of(frequent)).evaluate(fix(47.6045, -122.3200, at(12, 5)), previous = null)
 
-        val text = notificationText(TrackingState(active = true, geometry = frequent, adherence = adherence), trip, waiting = null)
+        val text = notificationText(TrackingState(active = true, geometry = frequent, adherence = adherence), trip, waiting = null, BAKLAVA)
 
         assertEquals(NotificationText("7", NotificationStatus.OffRoute, null, null, TrackingProblem.NONE, waiting = null, RouteProgress(49, 100)), text)
     }
@@ -94,6 +95,8 @@ class NotificationTextTest {
         assertEquals("100263", notificationText(TrackingState(active = true, geometry = TripFixtures.t1), trip, waiting = null).route)
         assertEquals("100263", notificationText(TrackingState(active = true, geometry = null), trip, waiting = null).route)
         assertNull(notificationText(TrackingState(), null, waiting = null).route)
+        val blank = TrackingState(active = true, geometry = t1.copy(routeShortName = "  "))
+        assertEquals("a name with nothing to read", "100263", notificationText(blank, trip, waiting = null).route)
     }
 
     @Test fun `a report sent, or the trip clock, does not change what it says`() {
@@ -104,9 +107,15 @@ class NotificationTextTest {
     }
 
     /** What the notification shows with the vehicle at [lat], [lon] on [geometry], timed so that it is on time on t1. */
-    private fun at(lat: Double, lon: Double = -122.3300, geometry: TripGeometry = t1, startHint: Double? = null): NotificationText {
+    private fun at(
+        lat: Double,
+        lon: Double = -122.3300,
+        geometry: TripGeometry = t1,
+        startHint: Double? = null,
+        sdk: Int = BAKLAVA,
+    ): NotificationText {
         val adherence = requireNotNull(AdherenceEvaluator.of(geometry)).evaluate(fix(lat, lon, at(8, 5)), previous = null, startHint)
-        return notificationText(TrackingState(active = true, geometry = geometry, adherence = adherence), trip, waiting = null)
+        return notificationText(TrackingState(active = true, geometry = geometry, adherence = adherence), trip, waiting = null, sdk)
     }
 
     @Test fun `the bar goes from the start of the route to its last stop, with the next stop ahead of the vehicle`() {
@@ -127,6 +136,11 @@ class NotificationTextTest {
         assertNotEquals(at(47.60010), at(47.60020))
     }
 
+    @Test fun `below Android 16, which has no bar, the vehicle moving along the route changes nothing`() {
+        assertNotEquals(at(47.60010), at(47.60200))
+        assertEquals(at(47.60010, sdk = BAKLAVA - 1), at(47.60200, sdk = BAKLAVA - 1))
+    }
+
     @Test fun `off the route the bar stays where the vehicle was matched`() {
         val text = at(47.60675, lon = -122.3200)
         assertEquals(NotificationStatus.OffRoute, text.status)
@@ -144,13 +158,13 @@ class NotificationTextTest {
     }
 
     @Test fun `there is no bar with nothing to place the vehicle on`() {
-        assertNull("before the first fix", notificationText(TrackingState(active = true, geometry = t1), trip, waiting = null).progress)
-        assertNull("no schedule", notificationText(TrackingState(active = true, geometry = null), trip, waiting = null).progress)
+        assertNull("before the first fix", notificationText(TrackingState(active = true, geometry = t1), trip, null, BAKLAVA).progress)
+        assertNull("no schedule", notificationText(TrackingState(active = true, geometry = null), trip, null, BAKLAVA).progress)
         assertNull("one stop, at the start", at(47.6000, geometry = t1.copy(stops = t1.stops.take(1))).progress)
         val still = t1.copy(shapePoints = List(2) { GeoPoint(47.6000, -122.3300) }, stops = t1.stops.map { it.copy(alongShapeM = 0.0) })
         assertNull("a route of no length", at(47.6000, geometry = still).progress)
         val noStops = TrackingState(active = true, geometry = t1.copy(stops = emptyList()), adherence = atStop1(0).adherence)
-        assertNull("no stops", notificationText(noStops, trip, waiting = null).progress)
+        assertNull("no stops", notificationText(noStops, trip, null, BAKLAVA).progress)
     }
 
     @Test fun `the chip has the title's minutes, and none when on time`() {
