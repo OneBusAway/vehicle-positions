@@ -282,7 +282,7 @@ class LocationTrackingService : Service() {
     }
 
     private fun observeTrackingState() {
-        // Posted when what it says changes, at most once a fix or a change in the queue: not for each report sent.
+        // Posted when what it shows changes, at most once a fix or a change in the queue: not for each report sent.
         // Fixes too old to send post it again with the same words as they leave the queue, since the waiting reports
         // count them too. On the main thread, like every other post: one built off it just before a change of language
         // could otherwise be posted after onConfigurationChanged's, and stay in the old language until the text next
@@ -317,7 +317,8 @@ class LocationTrackingService : Service() {
     private fun activeNotification(): Notification {
         val state = trackingRepository.state.value
         val routeColor = state.geometry?.routeColor?.let(::routeColorArgb)?.toInt()
-        return notification.buildActiveNotification(notificationText(state, activeTrip, waiting), routeColor)
+        val routeTextColor = state.geometry?.routeTextColor?.let(::routeColorArgb)?.toInt()
+        return notification.buildActiveNotification(notificationText(state, activeTrip, waiting), routeColor, routeTextColor)
     }
 
     private fun stopTrackingWork() {
