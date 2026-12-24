@@ -13,9 +13,9 @@ import Testing
         var arrival: LastStopArrival?
         var latestOnRoute: Adherence?
 
-        init(_ trip: TripGeometry, justStarted: Bool) throws {
+        init(_ trip: TripGeometry, justStarted: Bool = false, marksBefore: TripMarks = []) throws {
             evaluator = try #require(AdherenceEvaluator(trip: trip, justStarted: justStarted))
-            arrival = LastStopArrival(evaluator: evaluator)
+            arrival = LastStopArrival(evaluator: evaluator, marksBefore: marksBefore)
         }
 
         /// `north` and `east` metres from where both fixtures start. T1 runs
@@ -26,7 +26,7 @@ import Testing
             let judged = evaluator.evaluate(TripFixtures.fix(lat: lat, lon: lon, at: TripFixtures.at(8, 10)), previous: latestOnRoute)
             if judged.isOnRoute { latestOnRoute = judged }
             arrival?.onFix(judged)
-            return arrival?.reached == true
+            return arrival?.marks.contains(.reachedLastStop) == true
         }
 
         /// The loop's corners, driven in order from 100 metres out, and back
@@ -36,7 +36,7 @@ import Testing
         }
     }
 
-    private func resumed(_ trip: TripGeometry) throws -> Drive { try Drive(trip, justStarted: false) }
+    private func resumed(_ trip: TripGeometry) throws -> Drive { try Drive(trip, marksBefore: .driven) }
     private func justStarted(_ trip: TripGeometry) throws -> Drive { try Drive(trip, justStarted: true) }
 
     /// Whether one fix there, on a resumed trip, is at the last stop.
@@ -156,5 +156,22 @@ import Testing
         var unplaced = t1
         for index in unplaced.stops.indices { unplaced.stops[index].alongShapeM = 0 }
         #expect(try !isThere(unplaced, 1000), "stops with no place along the route")
+    }
+
+    @Test func aTripResumedBeforeItWasDrivenHasStillToBeDriven() throws {
+        let drive = try Drive(t1)
+        #expect(!drive.at(1000), "beside its last stop, where it was started")
+        #expect(drive.arrival?.marks == [])
+        #expect(!drive.at(500))
+        #expect(drive.arrival?.marks == .driven)
+        #expect(drive.at(1000))
+    }
+
+    @Test func aTripResumedAfterItsLastStopStaysThereWhereverTheVehicleIs() throws {
+        let before: TripMarks = [.driven, .reachedLastStop, .keepGoing]
+        let drive = try Drive(t1, marksBefore: before)
+        #expect(drive.at(1500, east: 800), "off the route")
+        #expect(drive.at(300))
+        #expect(drive.arrival?.marks == before)
     }
 }

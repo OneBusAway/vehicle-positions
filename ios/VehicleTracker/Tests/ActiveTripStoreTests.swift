@@ -49,6 +49,41 @@ import Testing
         #expect(try store.load() == active)
     }
 
+    /// Read by a store made afresh, as the next launch's is.
+    @Test func theMarksAreKeptForTheirOwnTripAndGoWithIt() throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileActiveTripStore(directory: directory)
+        #expect(store.loadMarks(for: 7) == [], "no file yet, as for a trip stored by an older build")
+
+        try store.saveMarks(.driven, for: 7)
+        try store.saveMarks([.driven, .reachedLastStop], for: 7)
+        #expect(FileActiveTripStore(directory: directory).loadMarks(for: 7) == [.driven, .reachedLastStop])
+        #expect(store.loadMarks(for: 8) == [], "another trip's marks are not this one's")
+
+        try store.clear()
+        #expect(store.loadMarks(for: 7) == [])
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "active-trip-marks.json").path(percentEncoded: false)))
+    }
+
+    @Test func unreadableMarksStartAgainWithNone() throws {
+        let directory = URL.temporaryDirectory.appending(path: "Application Support \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: directory.appending(path: "active-trip-marks.json"))
+        #expect(FileActiveTripStore(directory: directory).loadMarks(for: 7) == [])
+    }
+
+    @Test func theInMemoryStoreKeepsTheMarksTheSameWay() throws {
+        let store = InMemoryActiveTripStore()
+        #expect(store.loadMarks(for: 7) == [])
+        try store.saveMarks(.keepGoing, for: 7)
+        #expect(store.loadMarks(for: 7) == .keepGoing)
+        #expect(store.loadMarks(for: 8) == [])
+        try store.clear()
+        #expect(store.loadMarks(for: 7) == [])
+    }
+
     /// P44: Tracking's count carries on after a relaunch, read by a store
     /// made afresh, as the next launch's is.
     @Test func theSentCountIsKeptForItsOwnTripAndGoesWithIt() throws {

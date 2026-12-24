@@ -722,7 +722,16 @@ signs out. This check starts trips of its own.
 
    **Expected outcome:** the card closes, and it stays closed.
 
-4. Tap **End trip** on the trip bar and confirm.
+4. Close the app as iOS does when the phone runs short of memory, open it again
+   and tap **Resume trip**:
+
+   ```bash
+   xcrun simctl terminate "$UDID" org.onebusaway.vehicletracker
+   ```
+
+   **Expected outcome:** Tracking is back on **T1**, and the card stays closed.
+
+5. Tap **End trip** on the trip bar and confirm.
 
    **Expected outcome:** **Choose a run** opens for route 1 and the same vehicle.
    Until 10:10 AM in Los Angeles **Next**, or **Now** from 10:00, is on the
@@ -730,7 +739,7 @@ signs out. This check starts trips of its own.
    Back opens the routes, and Back again **Choose your vehicle**, which stays
    open with its one vehicle on it.
 
-5. Start **T1** again, play the route to ST3, stop the server (`kill %1`), and
+6. Start **T1** again, play the route to ST3, stop the server (`kill %1`), and
    tap **End trip** on the card.
 
    **Expected outcome:** nothing is asked first. **Trip not ended yet** comes up
