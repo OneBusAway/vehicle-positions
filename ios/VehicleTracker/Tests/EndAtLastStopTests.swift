@@ -9,12 +9,26 @@ import Testing
     let locations = FakeLocationSource()
     let clock = ManualClock(start: TripFixtures.at(8, 0))
     let vehicle = Vehicle(id: "4317", label: "Bus 4317")
+    let settings = AppSettings(defaults: UserDefaults(suiteName: "EndAtLastStopTests-\(UUID().uuidString)")!)
+    let tokens = InMemoryTokenStore()
+    let store = InMemoryActiveTripStore()
     let session: TripSession
 
     init() {
-        let defaults = UserDefaults(suiteName: "EndAtLastStopTests-\(UUID().uuidString)")!
-        session = TripSession(settings: AppSettings(defaults: defaults), tokens: InMemoryTokenStore(), store: InMemoryActiveTripStore(),
-                              locations: locations, access: FakeLocationAccess(), makeAPI: { [api] _, _ in api }, now: { [clock] in clock.now })
+        session = Self.makeSession(settings, tokens, store, locations, api, clock)
+    }
+
+    private static func makeSession(_ settings: AppSettings, _ tokens: InMemoryTokenStore, _ store: any ActiveTripStoring,
+                                    _ locations: FakeLocationSource, _ api: FakeTrackerAPI, _ clock: ManualClock) -> TripSession {
+        TripSession(settings: settings, tokens: tokens, store: store, locations: locations, access: FakeLocationAccess(),
+                    makeAPI: { _, _ in api }, now: { clock.now })
+    }
+
+    /// The session of the next launch, after iOS closed the app mid-trip, with
+    /// a location stream of its own.
+    private func relaunched() -> (session: TripSession, locations: FakeLocationSource) {
+        let locations = FakeLocationSource()
+        return (Self.makeSession(settings, tokens, store, locations, api, clock), locations)
     }
 
     private func startT1() async throws {
@@ -70,6 +84,77 @@ import Testing
         #expect(session.asksToEnd)
         session.resume()
         #expect(session.asksToEnd)
+    }
+
+    /// The stream ended and resumed on a phone with no room to write the marks,
+    /// then the next trip, which has none of them.
+    @Test func marksThatCouldNotBeWrittenHoldWhileTheAppRuns() async throws {
+        let session = Self.makeSession(settings, tokens, UnwritableMarksStore(), locations, api, clock)
+        try await session.signIn(serverURL: URL(string: "https://positions.example.org")!, email: "d@test.com", password: "pw")
+        try await session.start(vehicle: vehicle, tripID: "T1")
+        for lat in [47.6045, 47.6090] {
+            locations.emitFix(lat: lat, lon: -122.3300, at: clock.now)
+            #expect(await eventually { session.latest?.fix.latitude == lat })
+        }
+        #expect(session.asksToEnd)
+
+        locations.finish()
+        #expect(await eventually { session.reporting == .locationLost })
+        session.resume()
+        #expect(session.asksToEnd)
+        session.keepGoing()
+        locations.finish()
+        #expect(await eventually { session.reporting == .locationLost })
+        session.resume()
+        #expect(!session.asksToEnd)
+
+        try await session.end()
+        #expect(session.finishedRun?.runID == "T1")
+        try await session.start(vehicle: vehicle, tripID: "T1")
+        #expect(!session.asksToEnd)
+        try await session.end()
+        #expect(session.finishedRun == nil)
+    }
+
+    @Test func afterARelaunchATripStartedBesideItsLastStopHasStillToBeDriven() async throws {
+        try await startT1()
+        await drive(to: 47.6090)
+        #expect(!session.asksToEnd)
+
+        let next = relaunched()
+        next.session.resume()
+        next.locations.emitFix(lat: 47.6090, lon: -122.3300, at: clock.now)
+        #expect(await eventually { next.session.latest != nil })
+        #expect(!next.session.asksToEnd)
+    }
+
+    @Test func keepGoingHoldsAfterARelaunch() async throws {
+        try await driveToTheLastStop()
+        session.keepGoing()
+
+        let next = relaunched()
+        #expect(!next.session.asksToEnd, "still to be resumed")
+        next.session.resume()
+        #expect(!next.session.asksToEnd)
+        next.locations.emitFix(lat: 47.6090, lon: -122.3300, at: clock.now)
+        #expect(await eventually { next.session.latest != nil })
+        #expect(!next.session.asksToEnd)
+    }
+
+    @Test func atItsLastStopBeforeARelaunchItsRunIsFinishedWhereverItEnds() async throws {
+        try await driveToTheLastStop()
+
+        let next = relaunched()
+        next.session.resume()
+        #expect(next.session.asksToEnd)
+        next.locations.emitFix(lat: 47.6130, lon: -122.3200, at: clock.now)
+        #expect(await eventually { next.session.latest?.isOnRoute == false })
+        try await next.session.end()
+        #expect(next.session.finishedRun?.runID == "T1")
+
+        try await next.session.start(vehicle: vehicle, tripID: "T1")
+        #expect(!next.session.asksToEnd, "a new trip has none of its marks")
+        #expect(store.loadMarks(for: api.startedID) == [])
     }
 
     @Test func anEndOnItsWayIsNotAskedForAgainAndAFailedOneIs() async throws {

@@ -2156,10 +2156,27 @@ nonisolated final class UnwritablePendingEndsStore: ActiveTripStoring, @unchecke
     func load() throws -> ActiveTrip? { try trips.load() }
     func save(_ trip: ActiveTrip) throws { try trips.save(trip) }
     func clear() throws { try trips.clear() }
+    func loadMarks(for serverTripID: Int64) -> TripMarks { trips.loadMarks(for: serverTripID) }
+    func saveMarks(_ marks: TripMarks, for serverTripID: Int64) throws { try trips.saveMarks(marks, for: serverTripID) }
     func loadSent(for serverTripID: Int64) -> Int { trips.loadSent(for: serverTripID) }
     func saveSent(_ count: Int, for serverTripID: Int64) throws { try trips.saveSent(count, for: serverTripID) }
     func loadPendingEnds() throws -> [PendingTripEnd] { [] }
     func savePendingEnds(_ ends: [PendingTripEnd]) throws { throw CocoaError(.fileWriteOutOfSpace) }
+}
+
+/// Holds the active trip but cannot write its marks, as a full disk would.
+nonisolated final class UnwritableMarksStore: ActiveTripStoring, @unchecked Sendable {
+    private let trips = InMemoryActiveTripStore()
+
+    func load() throws -> ActiveTrip? { try trips.load() }
+    func save(_ trip: ActiveTrip) throws { try trips.save(trip) }
+    func clear() throws { try trips.clear() }
+    func loadMarks(for serverTripID: Int64) -> TripMarks { trips.loadMarks(for: serverTripID) }
+    func saveMarks(_ marks: TripMarks, for serverTripID: Int64) throws { throw CocoaError(.fileWriteOutOfSpace) }
+    func loadSent(for serverTripID: Int64) -> Int { trips.loadSent(for: serverTripID) }
+    func saveSent(_ count: Int, for serverTripID: Int64) throws { try trips.saveSent(count, for: serverTripID) }
+    func loadPendingEnds() throws -> [PendingTripEnd] { try trips.loadPendingEnds() }
+    func savePendingEnds(_ ends: [PendingTripEnd]) throws { try trips.savePendingEnds(ends) }
 }
 
 /// Holds a trip that can't be removed, as a file the app can't delete.
@@ -2171,6 +2188,8 @@ nonisolated final class UnclearableTripStore: ActiveTripStoring, @unchecked Send
     func load() throws -> ActiveTrip? { try trips.load() }
     func save(_ trip: ActiveTrip) throws { try trips.save(trip) }
     func clear() throws { throw CocoaError(.fileWriteNoPermission) }
+    func loadMarks(for serverTripID: Int64) -> TripMarks { trips.loadMarks(for: serverTripID) }
+    func saveMarks(_ marks: TripMarks, for serverTripID: Int64) throws { try trips.saveMarks(marks, for: serverTripID) }
     func loadSent(for serverTripID: Int64) -> Int { trips.loadSent(for: serverTripID) }
     func saveSent(_ count: Int, for serverTripID: Int64) throws { try trips.saveSent(count, for: serverTripID) }
     func loadPendingEnds() throws -> [PendingTripEnd] { try trips.loadPendingEnds() }

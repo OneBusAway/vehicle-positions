@@ -135,11 +135,9 @@ final class TripSession {
     /// against. Keeping it apart from `latest` is what stops a bus rejoining the
     /// route after a detour from snapping to the wrong pass of a loop.
     private var latestOnRoute: Adherence?
-    /// Whether the trip has come to its last stop, for good once it has, even
-    /// if the location stream ends and is resumed after that.
-    private var reachedLastStop = false
-    /// The driver has a reason to drive on from the last stop.
-    private var keepsGoing = false
+    /// What the trip in hand has come to by its last stop, for good, even if
+    /// the location stream ends or iOS closes the app after that.
+    private var marks: TripMarks = []
     /// The run just driven to its last stop and ended, until the pickers have
     /// opened at the one after it.
     private(set) var finishedRun: FinishedRun?
@@ -295,12 +293,12 @@ final class TripSession {
     /// Not while an end is on its way.
     var asksToEnd: Bool {
         guard case .active = phase else { return false }
-        return reachedLastStop && !keepsGoing
+        return marks.contains(.reachedLastStop) && !marks.contains(.keepGoing)
     }
 
     /// Keep going, at the last stop: the driver is not asked again on this trip.
     func keepGoing() {
-        keepsGoing = true
+        gain(.keepGoing)
     }
 
     /// The pickers have opened at the run after `finishedRun`; the next time
@@ -896,7 +894,10 @@ final class TripSession {
         needsForeground = false
         accessProblem = nil
         streamEnded = false
-        arrival = LastStopArrival(evaluator: evaluator)
+        // Added to those in hand: one that could not be written holds for as
+        // long as the app runs.
+        marks.formUnion(store.loadMarks(for: active.serverTripID))
+        arrival = LastStopArrival(evaluator: evaluator, marksBefore: marks)
         finishedRun = nil
         // Resuming a trip whose stream died leaves the previous session open;
         // Core Location keeps it alive until it is invalidated.
@@ -939,9 +940,8 @@ final class TripSession {
     }
 
     private func stopTracking() {
-        if reachedLastStop, let activeTrip { finishedRun = FinishedRun(activeTrip) }
-        reachedLastStop = false
-        keepsGoing = false
+        if marks.contains(.reachedLastStop), let activeTrip { finishedRun = FinishedRun(activeTrip) }
+        marks = []
         streamTask?.cancel()
         streamTask = nil
         stillTask?.cancel()
@@ -1012,7 +1012,7 @@ final class TripSession {
             latest = judged
             if judged.isOnRoute { latestOnRoute = judged }
             arrival?.onFix(judged)
-            if !reachedLastStop, arrival?.reached == true { reachedLastStop = true }
+            gain(arrival?.marks ?? [])
             // Not awaited: the send runs on its own so the fixes behind it
             // keep reaching the map (spec §8).
             reporter.report(fix, vehicleID: active.vehicle.id, gtfsTripID: active.trip.id,
@@ -1076,6 +1076,18 @@ final class TripSession {
             reporting = .noGPS
         } else {
             reporting = sent
+        }
+    }
+
+    /// Writes the trip's marks down when it gains one, so a relaunch still has
+    /// them. A failed write costs only the mark, never the trip.
+    private func gain(_ gained: TripMarks) {
+        guard !marks.isSuperset(of: gained), let active = activeTrip else { return }
+        marks.formUnion(gained)
+        do {
+            try store.saveMarks(marks, for: active.serverTripID)
+        } catch {
+            log.error("could not keep the marks of trip \(active.serverTripID): \(String(describing: error), privacy: .public)")
         }
     }
 

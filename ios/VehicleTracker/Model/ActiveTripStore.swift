@@ -1,14 +1,34 @@
 import Foundation
 import OSLog
 
-/// Where the active trip survives a relaunch (spec §5.6), along with how many
-/// of its reports the server accepted, and the ends of trips that were ended
-/// on this phone only and have not reached the server.
+/// What a trip has come to by its last stop, kept beside the stored trip so
+/// that it holds when iOS closes the app mid-trip. A trip only ever gains
+/// them.
+nonisolated struct TripMarks: OptionSet, Codable, Sendable {
+    let rawValue: Int
+
+    /// The vehicle has been on a part of the route that is nowhere near its
+    /// end.
+    static let driven = TripMarks(rawValue: 1 << 0)
+    /// The trip has come to its last stop, wherever the vehicle goes from
+    /// there.
+    static let reachedLastStop = TripMarks(rawValue: 1 << 1)
+    /// The driver chose to keep going there, so Tracking doesn't ask about
+    /// ending this trip again.
+    static let keepGoing = TripMarks(rawValue: 1 << 2)
+}
+
+/// Where the active trip survives a relaunch (spec §5.6), along with its
+/// marks, how many of its reports the server accepted, and the ends of trips
+/// that were ended on this phone only and have not reached the server.
 nonisolated protocol ActiveTripStoring: Sendable {
     func load() throws -> ActiveTrip?
     func save(_ trip: ActiveTrip) throws
-    /// Removes the trip and its sent count.
+    /// Removes the trip, its marks and its sent count.
     func clear() throws
+    /// The marks of trip `serverTripID`; none when none were kept for it.
+    func loadMarks(for serverTripID: Int64) -> TripMarks
+    func saveMarks(_ marks: TripMarks, for serverTripID: Int64) throws
     /// The reports the server accepted on trip `serverTripID`; 0 when none
     /// were kept for it.
     func loadSent(for serverTripID: Int64) -> Int
@@ -24,6 +44,8 @@ nonisolated protocol ActiveTripStoring: Sendable {
 /// file carries the whole route, too much to write again for one number.
 nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
     private let url: URL
+    /// `active-trip-marks.json`, a file of its own as the sent count's is.
+    private let marksURL: URL
     private let sentURL: URL
     private let pendingEndsURL: URL
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "active-trip-store")
@@ -31,6 +53,7 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
     init(directory: URL? = nil) {
         let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         url = base.appending(path: "active-trip.json")
+        marksURL = base.appending(path: "active-trip-marks.json")
         sentURL = base.appending(path: "active-trip-sent.json")
         pendingEndsURL = base.appending(path: "pending-trip-ends.json")
     }
@@ -39,6 +62,7 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
     /// Support directory has a space in its name — so the encoded path never
     /// names a file that exists. Every path check here goes through these.
     private var filePath: String { url.path(percentEncoded: false) }
+    private var marksPath: String { marksURL.path(percentEncoded: false) }
     private var sentPath: String { sentURL.path(percentEncoded: false) }
     private var pendingEndsPath: String { pendingEndsURL.path(percentEncoded: false) }
 
@@ -63,9 +87,30 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
         if FileManager.default.fileExists(atPath: filePath) {
             try FileManager.default.removeItem(at: url)
         }
+        if FileManager.default.fileExists(atPath: marksPath) {
+            try FileManager.default.removeItem(at: marksURL)
+        }
         if FileManager.default.fileExists(atPath: sentPath) {
             try FileManager.default.removeItem(at: sentURL)
         }
+    }
+
+    // A trip stored by a build before marks were kept has no file, and reads
+    // none, as a fresh trip does.
+    func loadMarks(for serverTripID: Int64) -> TripMarks {
+        guard FileManager.default.fileExists(atPath: marksPath) else { return [] }
+        do {
+            let kept = try JSONCoding.decoder.decode(KeptMarks.self, from: Data(contentsOf: marksURL))
+            return kept.serverTripID == serverTripID ? kept.marks : []
+        } catch {
+            log.error("could not read the trip's marks; it starts again with none: \(String(describing: error), privacy: .public)")
+            return []
+        }
+    }
+
+    func saveMarks(_ marks: TripMarks, for serverTripID: Int64) throws {
+        try FileManager.default.createDirectory(at: marksURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONCoding.encoder.encode(KeptMarks(serverTripID: serverTripID, marks: marks)).write(to: marksURL, options: .atomic)
     }
 
     // A trip stored by a build before counts were kept has no file, and
@@ -110,6 +155,17 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
     }
 }
 
+/// The marks as `active-trip-marks.json` holds them: for one trip only.
+private nonisolated struct KeptMarks: Codable {
+    var serverTripID: Int64
+    var marks: TripMarks
+
+    private enum CodingKeys: String, CodingKey {
+        case marks
+        case serverTripID = "server_trip_id"
+    }
+}
+
 /// The sent count as `active-trip-sent.json` holds it: for one trip only.
 private nonisolated struct SentCount: Codable {
     var serverTripID: Int64
@@ -124,6 +180,7 @@ private nonisolated struct SentCount: Codable {
 nonisolated final class InMemoryActiveTripStore: ActiveTripStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var trip: ActiveTrip?
+    private var kept: KeptMarks?
     private var sent: SentCount?
     private var pendingEnds: [PendingTripEnd] = []
 
@@ -134,8 +191,15 @@ nonisolated final class InMemoryActiveTripStore: ActiveTripStoring, @unchecked S
     func clear() throws {
         lock.withLock {
             trip = nil
+            kept = nil
             sent = nil
         }
+    }
+    func loadMarks(for serverTripID: Int64) -> TripMarks {
+        lock.withLock { kept?.serverTripID == serverTripID ? kept?.marks ?? [] : [] }
+    }
+    func saveMarks(_ marks: TripMarks, for serverTripID: Int64) throws {
+        lock.withLock { kept = KeptMarks(serverTripID: serverTripID, marks: marks) }
     }
     func loadSent(for serverTripID: Int64) -> Int {
         lock.withLock { sent?.serverTripID == serverTripID ? sent?.count ?? 0 : 0 }
