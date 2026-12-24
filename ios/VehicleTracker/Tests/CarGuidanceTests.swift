@@ -44,10 +44,31 @@ import Testing
         }
     }
 
-    @Test func modalsAreDismissedAutomaticallyOnlyWhenSignedOut() {
-        #expect(CarGuidance.dismissesModal(for: .signedOut))
+    @Test func otherAlertsAreDismissedOnlyWhenSignedOut() {
+        #expect(CarGuidance.dismissesModal(for: .signedOut, askedTripID: nil))
         for phase: TripSession.Phase in [.idle, .starting, .paused(active), .active(active), .ending(active)] {
-            #expect(!CarGuidance.dismissesModal(for: phase), "\(phase)")
+            #expect(!CarGuidance.dismissesModal(for: phase, askedTripID: nil), "\(phase)")
+        }
+    }
+
+    @Test func anEndQuestionStaysWhileItsTripIsTheActiveOne() {
+        for phase: TripSession.Phase in [.paused(active), .active(active), .ending(active)] {
+            #expect(!CarGuidance.dismissesModal(for: phase, askedTripID: 7), "\(phase)")
+        }
+    }
+
+    @Test func anEndQuestionGoesOnceItsTripIsOver() {
+        for phase: TripSession.Phase in [.signedOut, .idle, .starting] {
+            #expect(CarGuidance.dismissesModal(for: phase, askedTripID: 7), "\(phase)")
+        }
+    }
+
+    /// The same run started again has a new number from the server.
+    @Test func anEndQuestionGoesWhenAnotherTripIsActive() {
+        var next = active
+        next.serverTripID = 8
+        for phase: TripSession.Phase in [.paused(next), .active(next), .ending(next)] {
+            #expect(CarGuidance.dismissesModal(for: phase, askedTripID: 7), "\(phase)")
         }
     }
 

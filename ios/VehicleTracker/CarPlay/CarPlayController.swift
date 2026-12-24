@@ -152,7 +152,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     private func syncPickerNavigation() {
         let phase = session.phase
         let shouldPop = CarGuidance.popsPickers(phase: phase) && hasPushedPickers
-        if CarGuidance.dismissesModal(for: phase), interface.presentedTemplate != nil {
+        if let presented = interface.presentedTemplate,
+           CarGuidance.dismissesModal(for: phase, askedTripID: presented.userInfo as? Int64) {
             guard !isDismissingModal else { return }
             isDismissingModal = true
             interface.dismissTemplate(animated: true) { [weak self] done, _ in
@@ -613,19 +614,34 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     // MARK: End
 
     private func confirmEnd() {
+        guard let tripID = session.activeTrip?.serverTripID else { return }
         let alert = CarPlayTemplates.endTripAlert(onEnd: { [weak self] in
-            self?.dismissAlert { [weak self] in self?.endTrip() }
+            self?.dismissAlert { [weak self] in self?.endTrip(tripID) }
         }, onKeepGoing: { [weak self] in
             self?.dismissAlert()
         })
-        interface.presentTemplate(alert, animated: true, completion: nil)
+        present(alert, asking: tripID)
     }
 
-    private func endTrip() {
+    /// Presents a question about ending trip `tripID`. The number goes with
+    /// the alert, so `syncPickerNavigation` can take it down once that trip
+    /// is over.
+    private func present(_ alert: CPAlertTemplate, asking tripID: Int64) {
+        alert.userInfo = tripID
+        interface.presentTemplate(alert, animated: true) { [weak self] _, _ in
+            // The trip may have ended while the alert was going up, with
+            // nothing left to change and bring on another render.
+            guard let self, connected else { return }
+            syncPickerNavigation()
+        }
+    }
+
+    /// Ends trip `tripID`, and no other: a tap that lands after it is over
+    /// must not end the one started since.
+    private func endTrip(_ tripID: Int64) {
         let generation = session.sessionGeneration
-        let trip = session.activeTrip
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, let trip = session.activeTrip, trip.serverTripID == tripID else { return }
             do {
                 try await DriverTips.shared.end(session)
             } catch {
@@ -636,15 +652,15 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
                     log.error("the server did not confirm the end of the trip: \(String(describing: error), privacy: .public)")
                     guard connected else { return }
                     let alert = CarPlayTemplates.notEndedAlert(onTryAgain: { [weak self] in
-                        self?.dismissAlert { [weak self] in self?.endTrip() }
+                        self?.dismissAlert { [weak self] in self?.endTrip(tripID) }
                     }, onEndOnThisPhone: { [weak self] in
                         self?.dismissAlert()
-                        guard let self else { return }
-                        DriverTips.shared.endLocally(self.session)
+                        guard let self, session.activeTrip?.serverTripID == tripID else { return }
+                        DriverTips.shared.endLocally(session)
                     }, onKeepGoing: { [weak self] in
                         self?.dismissAlert()
                     })
-                    interface.presentTemplate(alert, animated: true, completion: nil)
+                    present(alert, asking: tripID)
                 }
             }
         }
