@@ -1205,6 +1205,8 @@ type AlertWebhookStatus struct {
 	// Waiting is the posts queued, Sending whether one is being sent.
 	Waiting int
 	Sending bool
+	// RetryAt is the earliest future retry deadline in the durable outbox.
+	RetryAt time.Time
 	// Last is the most recent post sent or given up on, nil when none has
 	// been since the server started.
 	Last *AlertWebhookDelivery
@@ -1213,11 +1215,15 @@ type AlertWebhookStatus struct {
 func (h *alertWebhook) status() AlertWebhookStatus {
 	var dbCount int
 	var hasDBCount bool
+	var retries []WebhookRetrySchedule
 	if h.store != nil {
 		countCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		if count, err := h.store.CountPendingAlertWebhooks(countCtx); err == nil {
 			dbCount = count
 			hasDBCount = true
+		}
+		if rows, err := h.store.ListScheduledAlertWebhookRetries(countCtx, 20); err == nil {
+			retries = rows
 		}
 		cancel()
 	}
@@ -1236,7 +1242,23 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 			}
 		}
 	}
-	return AlertWebhookStatus{Host: h.cfg.Host, Started: h.started, Waiting: waiting, Sending: h.sending, Last: h.last}
+
+	var retryAt time.Time
+	for _, retry := range retries {
+		if _, claimed := h.claimedIDs[retry.ID]; claimed {
+			continue
+		}
+		if retryAt.IsZero() || retry.NextAttemptAt.Before(retryAt) {
+			retryAt = retry.NextAttemptAt
+		}
+	}
+	if retryAt.IsZero() && h.last != nil {
+		retryAt = h.last.RetryAt
+	}
+	return AlertWebhookStatus{
+		Host: h.cfg.Host, Started: h.started, Waiting: waiting,
+		Sending: h.sending, RetryAt: retryAt, Last: h.last,
+	}
 }
 
 // AlertWebhookStats holds cumulative delivery counters and current outbox queue depth

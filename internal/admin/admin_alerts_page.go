@@ -174,6 +174,8 @@ type webhookView struct {
 	Started string
 	// Waiting is how many posts are queued, in words.
 	Waiting string
+	// NextRetryAt is the earliest receiver-requested retry, if one is scheduled.
+	NextRetryAt string
 	// Last is the most recent post, nil when none has been made.
 	Last *webhookPostView
 
@@ -185,10 +187,12 @@ type webhookView struct {
 
 // webhookPostView is one post as the card shows it.
 type webhookPostView struct {
-	Sent bool
-	// When is on the page's clock; What says which alert it was about.
-	When string
-	What string
+	Sent     bool
+	Retrying bool
+	// When and RetryAt are on the page's clock; What says which alert it was about.
+	When    string
+	RetryAt string
+	What    string
 	// Problem says why it failed, in plain words.
 	Problem string
 }
@@ -204,6 +208,9 @@ func newWebhookView(s *alerting.AlertWebhookStatus, failed []alerting.WebhookOut
 	if s != nil {
 		v.Host = s.Host
 		v.Started = at(s.Started)
+		if !s.RetryAt.IsZero() {
+			v.NextRetryAt = at(s.RetryAt)
+		}
 		v.Waiting = "None"
 		switch {
 		case s.Sending && s.Waiting > 0:
@@ -219,10 +226,12 @@ func newWebhookView(s *alerting.AlertWebhookStatus, failed []alerting.WebhookOut
 				title = last.Kind
 			}
 			v.Last = &webhookPostView{
-				Sent:    last.Sent,
-				When:    at(last.At),
-				What:    fmt.Sprintf("%s for %s, %s", title, last.VehicleID, last.Event),
-				Problem: last.Problem,
+				Sent:     last.Sent,
+				Retrying: !last.RetryAt.IsZero(),
+				When:     at(last.At),
+				RetryAt:  at(last.RetryAt),
+				What:     fmt.Sprintf("%s for %s, %s", title, last.VehicleID, last.Event),
+				Problem:  last.Problem,
 			}
 		}
 	}

@@ -64,12 +64,18 @@ func TestStore_AlertWebhookOutbox_RoundTrip(t *testing.T) {
 	assert.Equal(t, 0, claimed[0].Attempts)
 
 	// Fail attempt and backoff
-	retryAt := historyTime.Add(5 * time.Minute)
+	retryAt := time.Now().Add(5 * time.Minute)
 	err = store.FailAlertWebhookAttempt(ctx, outboxID, retryAt, 1, 3, "connection refused")
 	require.NoError(t, err)
 
+	scheduled, err := store.ListScheduledAlertWebhookRetries(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, scheduled, 1)
+	assert.Equal(t, outboxID, scheduled[0].ID)
+	assert.WithinDuration(t, retryAt, scheduled[0].NextAttemptAt, time.Second)
+
 	// Should not be claimable before retryAt
-	claimed, err = store.ClaimPendingAlertWebhooks(ctx, historyTime.Add(2*time.Minute), 10)
+	claimed, err = store.ClaimPendingAlertWebhooks(ctx, time.Now().Add(2*time.Minute), 10)
 	require.NoError(t, err)
 	assert.Empty(t, claimed)
 

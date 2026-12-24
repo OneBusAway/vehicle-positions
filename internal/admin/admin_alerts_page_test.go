@@ -246,6 +246,9 @@ func TestNewWebhookView(t *testing.T) {
 	assert.Equal(t, "3 posts waiting", waiting(false, 3))
 	assert.Equal(t, "1 being sent", waiting(true, 0))
 	assert.Equal(t, "1 being sent, 2 waiting", waiting(true, 2))
+	retryAt := alertingtest.AlertT0.Add(time.Minute)
+	retrying := newWebhookView(&alerting.AlertWebhookStatus{Host: "h", RetryAt: retryAt}, nil, 0, time.UTC, alertingtest.AlertT0)
+	assert.Contains(t, retrying.NextRetryAt, "09:01", "the page exposes the scheduled retry time")
 
 	failed := []alerting.WebhookOutboxEntry{
 		{
