@@ -58,6 +58,9 @@ type AlertWebhookTiming struct {
 	// Backoff is the wait before each retry; there are as many retries as
 	// waits.
 	Backoff []time.Duration
+	// MaxRetryAfter caps a receiver-requested Retry-After delay. Non-positive
+	// values use the 24-hour default.
+	MaxRetryAfter time.Duration
 	// QueueSize is how many posts may wait to be sent.
 	QueueSize int
 }
@@ -79,10 +82,11 @@ type AlertWebhookTiming struct {
 // newest posts are the ones worth keeping.
 func DefaultAlertWebhookTiming() AlertWebhookTiming {
 	return AlertWebhookTiming{
-		Interval:  30 * time.Second,
-		Timeout:   5 * time.Second,
-		Backoff:   []time.Duration{time.Second, 2 * time.Second, 4 * time.Second},
-		QueueSize: 100,
+		Interval:      30 * time.Second,
+		Timeout:       5 * time.Second,
+		Backoff:       []time.Duration{time.Second, 2 * time.Second, 4 * time.Second},
+		MaxRetryAfter: 24 * time.Hour,
+		QueueSize:     100,
 	}
 }
 
@@ -220,6 +224,12 @@ type WebhookOutboxEntry struct {
 	DeliveredAt    *time.Time
 }
 
+// WebhookRetrySchedule is a pending outbox event scheduled for a future retry.
+type WebhookRetrySchedule struct {
+	ID            int64
+	NextAttemptAt time.Time
+}
+
 // AlertWebhookStore is where the alert webhook persists outbox deliveries
 // and reconciles active alerts across restarts.
 type AlertWebhookStore interface {
@@ -229,6 +239,7 @@ type AlertWebhookStore interface {
 	ListUnsentClearedAlertHistory(ctx context.Context) ([]ClearedAlertRecord, error)
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
+	ListScheduledAlertWebhookRetries(ctx context.Context, limit int) ([]WebhookRetrySchedule, error)
 	ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error
 	CountPendingAlertWebhooks(ctx context.Context) (int, error)
 	MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time, attempts int) error
@@ -276,12 +287,18 @@ type alertWebhookPayload struct {
 	Text   string    `json:"text"`
 }
 
-// alertWebhookEvent is one post waiting to be sent.
 type alertWebhookEvent struct {
 	key            alertKey
 	payload        alertWebhookPayload
 	outboxID       int64
 	alertHistoryID *int64
+	attempts       int
+}
+
+type webhookDeliveryResult struct {
+	attempts int
+	err      error
+	retryAt  time.Time
 }
 
 // alertWebhook posts each alert to ALERT_WEBHOOK_URL once when it is raised and
@@ -847,12 +864,12 @@ func (h *alertWebhook) sendQueued() {
 				return
 			}
 		}
-		attempts, err := h.deliver(ev.payload)
+		result := h.deliver(ev.payload, ev.attempts, ev.outboxID != 0)
 		// A post cut short by Stop did not fail.
 		if h.ctx.Err() != nil {
 			return
 		}
-		h.settle(ev, attempts, err)
+		h.settle(ev, result)
 	}
 }
 
@@ -885,6 +902,7 @@ func (h *alertWebhook) claimPending() bool {
 			outboxID: entry.ID,
 			payload:  p,
 			key:      key,
+			attempts: entry.Attempts,
 		})
 	}
 	return true
@@ -898,69 +916,89 @@ func (h *alertWebhook) next() (alertWebhookEvent, bool) {
 	}
 	ev := h.queue[0]
 	h.queue = h.queue[1:]
+	if h.last != nil && h.last.EventID == ev.payload.ID {
+		h.last.RetryAt = time.Time{}
+	}
 	h.sending = true
 	h.sendingFromOutbox = ev.outboxID != 0
 	return ev, true
 }
 
-// settle logs a failed post, once per alert, and forgets the alert once its
-// clear has been tried.
-func (h *alertWebhook) settle(ev alertWebhookEvent, attempts int, err error) {
-	if err == nil {
+// settle records the outcome of a post. A Retry-After response with attempts
+// remaining is returned to the durable outbox for a later claim, leaving this
+// sender free to work on another alert.
+func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult) {
+	deferred := !result.retryAt.IsZero() && result.err != nil
+	if result.err == nil {
 		h.deliveredCount.Add(1)
-	} else {
+	} else if !deferred {
 		h.failedCount.Add(1)
 	}
-	// sending stays set until the outbox row has been marked delivered or failed.
-	// A status or stats read taken while that store write is in flight then still
-	// pairs Sending=true with a row CountPendingAlertWebhooks counts, so the row
-	// that has already been posted is subtracted instead of reported as waiting.
 	defer func() {
 		h.mu.Lock()
 		h.sending = false
 		h.sendingFromOutbox = false
 		h.mu.Unlock()
 	}()
+
 	h.mu.Lock()
-	h.last = newAlertWebhookDelivery(ev, err, time.Now())
+	h.last = newAlertWebhookDelivery(ev, result.err, time.Now(), result.retryAt)
 	_, logged := h.failed[ev.key]
 	switch {
 	case ev.payload.Event == alertCleared:
 		delete(h.failed, ev.key)
-	case err != nil:
+	case result.err != nil && !deferred:
 		h.failed[ev.key] = struct{}{}
 	}
 	h.mu.Unlock()
 
-	if err != nil && !logged {
+	if deferred {
+		slog.Warn("alert webhook: retry scheduled", "host", h.cfg.Host,
+			"event", ev.payload.Event, "kind", ev.payload.Kind, "vehicle_id", ev.payload.VehicleID,
+			"next_attempt_at", result.retryAt, "error", result.err)
+	} else if result.err != nil && !logged {
 		slog.Error("alert webhook: post failed", "host", h.cfg.Host,
-			"event", ev.payload.Event, "kind", ev.payload.Kind, "vehicle_id", ev.payload.VehicleID, "error", err)
+			"event", ev.payload.Event, "kind", ev.payload.Kind, "vehicle_id", ev.payload.VehicleID, "error", result.err)
 	}
 
-	if h.store != nil && ev.outboxID != 0 {
-		h.mu.Lock()
-		delete(h.claimedIDs, ev.outboxID)
-		h.mu.Unlock()
+	if h.store == nil || ev.outboxID == 0 {
+		return
+	}
+	h.mu.Lock()
+	delete(h.claimedIDs, ev.outboxID)
+	h.mu.Unlock()
 
-		storeCtx, storeCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer storeCancel()
-		if err == nil {
-			if storeErr := h.store.MarkAlertWebhookDelivered(storeCtx, ev.outboxID, time.Now(), attempts); storeErr != nil {
-				slog.Error("alert webhook: mark delivered", "id", ev.outboxID, "error", storeErr)
-			}
+	storeCtx, storeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer storeCancel()
+	switch {
+	case result.err == nil:
+		if storeErr := h.store.MarkAlertWebhookDelivered(storeCtx, ev.outboxID, time.Now(), result.attempts); storeErr != nil {
+			slog.Error("alert webhook: mark delivered", "id", ev.outboxID, "error", storeErr)
+		}
+	case deferred:
+		if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, result.retryAt, result.attempts, h.maxWebhookAttempts(), result.err.Error()); storeErr != nil {
+			slog.Error("alert webhook: schedule retry", "id", ev.outboxID, "error", storeErr)
 		} else {
-			if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), attempts, attempts, err.Error()); storeErr != nil {
-				slog.Error("alert webhook: mark failed attempt", "id", ev.outboxID, "error", storeErr)
+			delay := time.Until(result.retryAt)
+			if delay > 0 {
+				time.AfterFunc(delay, h.Wake)
 			}
+		}
+	default:
+		if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), result.attempts, result.attempts, result.err.Error()); storeErr != nil {
+			slog.Error("alert webhook: mark failed attempt", "id", ev.outboxID, "error", storeErr)
 		}
 	}
 }
 
-// deliver posts p, retrying after each wait in timing.Backoff when the
-// receiver could not be reached or timed out, or answered 5xx or 429 Too Many
-// Requests. Any other answer is final: a 4xx says the post itself is wrong, and
-// sending it again gets the same answer.
-func (h *alertWebhook) deliver(p alertWebhookPayload) (int, error) {
+func (h *alertWebhook) maxWebhookAttempts() int {
+	return 1 + len(h.timing.Backoff)
+}
+
+// deliver posts p, retrying after each configured backoff. For a durable
+// outbox event, a valid Retry-After response defers the next attempt instead of
+// sleeping in the sender goroutine.
+func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, durable bool) webhookDeliveryResult {
 	var body []byte
 	var err error
 	if h.cfg.TextOnly {
@@ -971,30 +1009,41 @@ func (h *alertWebhook) deliver(p alertWebhookPayload) (int, error) {
 		body, err = json.Marshal(p)
 	}
 	if err != nil {
-		return 0, &webhookFailure{plain: "The post could not be encoded", err: fmt.Errorf("encode the post: %w", err)}
+		return webhookDeliveryResult{attempts: previousAttempts, err: &webhookFailure{plain: "The post could not be encoded", err: fmt.Errorf("encode the post: %w", err)}}
 	}
 
-	for attempt := 0; ; attempt++ {
+	maxAttempts := h.maxWebhookAttempts()
+	attempts := previousAttempts
+	for attempts < maxAttempts {
+		retry, retryAfter, postErr := h.post(body)
+		attempts++
 		h.attemptCount.Add(1)
-		retry, err := h.post(body)
-		if err == nil || !retry || attempt == len(h.timing.Backoff) {
-			return attempt + 1, err
+		if postErr == nil || !retry {
+			return webhookDeliveryResult{attempts: attempts, err: postErr}
+		}
+		if retryAfter > 0 && attempts < maxAttempts && durable {
+			backoff := h.timing.Backoff[attempts-1]
+			delay := max(retryAfter, backoff)
+			return webhookDeliveryResult{attempts: attempts, err: postErr, retryAt: time.Now().Add(delay)}
+		}
+		if attempts == maxAttempts {
+			return webhookDeliveryResult{attempts: attempts, err: postErr}
 		}
 		select {
-		case <-time.After(h.timing.Backoff[attempt]):
+		case <-time.After(h.timing.Backoff[attempts-1]):
 		case <-h.ctx.Done():
-			return attempt + 1, h.ctx.Err()
+			return webhookDeliveryResult{attempts: attempts, err: h.ctx.Err()}
 		}
 	}
+	return webhookDeliveryResult{attempts: attempts, err: errors.New("webhook retry limit reached")}
 }
 
-// post makes one attempt at sending body. retry says whether a failure is
-// worth another.
-func (h *alertWebhook) post(body []byte) (retry bool, err error) {
+// post makes one HTTP attempt. retryAfter is non-zero when a 429 or 503
+// response supplies a valid Retry-After value.
+func (h *alertWebhook) post(body []byte) (retry bool, retryAfter time.Duration, err error) {
 	req, err := http.NewRequestWithContext(h.ctx, http.MethodPost, h.cfg.url, bytes.NewReader(body))
 	if err != nil {
-		// Not wrapped: the error repeats the URL.
-		return false, &webhookFailure{plain: "The URL could not be used", err: errors.New("could not build the request")}
+		return false, 0, &webhookFailure{plain: "The URL could not be used", err: errors.New("could not build the request")}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if h.cfg.Secret != nil {
@@ -1005,31 +1054,73 @@ func (h *alertWebhook) post(body []byte) (retry bool, err error) {
 
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return true, h.noAnswer(err)
+		return true, 0, h.noAnswer(err)
 	}
 	defer resp.Body.Close()
-	// Drained so the connection can be used again, and never read: a receiver
-	// can quote the path back, credential and all.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 
 	code := resp.StatusCode
 	switch {
 	case code >= 200 && code < 300:
-		return false, nil
+		return false, 0, nil
 	case code >= 300 && code < 400:
-		return false, &webhookFailure{
+		return false, 0, &webhookFailure{
 			status: code,
 			plain:  fmt.Sprintf("Answered %d, a redirect, which is not followed. Set ALERT_WEBHOOK_URL to where it leads.", code),
 			err:    fmt.Errorf("answered %d, a redirect, which is not followed: set ALERT_WEBHOOK_URL to where it leads", code),
 		}
 	}
-	// http.StatusText has no name for a code it does not know.
 	plain := fmt.Sprintf("Answered %d", code)
 	if name := http.StatusText(code); name != "" {
 		plain += " " + name
 	}
 	err = &webhookFailure{status: code, plain: plain, err: fmt.Errorf("answered %d", code)}
-	return code >= 500 || code == http.StatusTooManyRequests, err
+	retry = code >= 500 || code == http.StatusTooManyRequests
+	if code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable {
+		retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now(), h.maxRetryAfter())
+	}
+	return retry, retryAfter, err
+}
+
+const defaultMaxWebhookRetryAfter = 24 * time.Hour
+
+func (h *alertWebhook) maxRetryAfter() time.Duration {
+	if h.timing.MaxRetryAfter > 0 {
+		return h.timing.MaxRetryAfter
+	}
+	return defaultMaxWebhookRetryAfter
+}
+
+// parseRetryAfter accepts delay-seconds and HTTP dates. Missing, malformed,
+// past, and negative values return zero so normal backoff remains in effect.
+func parseRetryAfter(value string, now time.Time, maxDelay time.Duration) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" || maxDelay <= 0 {
+		return 0
+	}
+	digitsOnly := true
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			digitsOnly = false
+			break
+		}
+	}
+	if digitsOnly {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > uint64(maxDelay/time.Second) {
+			return maxDelay
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	when, err := http.ParseTime(value)
+	if err != nil || !when.After(now) {
+		return 0
+	}
+	delay := when.Sub(now)
+	if delay > maxDelay {
+		return maxDelay
+	}
+	return delay
 }
 
 // noAnswer says, for the log, why a post got no answer, in words that carry
@@ -1070,6 +1161,7 @@ func (f *webhookFailure) Unwrap() error { return f.err }
 // its retries.
 type AlertWebhookDelivery struct {
 	At        time.Time
+	EventID   string
 	Event     string
 	Kind      string
 	VehicleID string
@@ -1078,10 +1170,20 @@ type AlertWebhookDelivery struct {
 	Status int
 	// Problem says in plain words why a post failed; "" when it was sent.
 	Problem string
+	// RetryAt is when a deferred durable retry is due; zero when not deferred.
+	RetryAt time.Time
 }
 
-func newAlertWebhookDelivery(ev alertWebhookEvent, err error, at time.Time) *AlertWebhookDelivery {
-	d := &AlertWebhookDelivery{At: at, Event: ev.payload.Event, Kind: ev.payload.Kind, VehicleID: ev.payload.VehicleID, Sent: err == nil}
+func newAlertWebhookDelivery(ev alertWebhookEvent, err error, at, retryAt time.Time) *AlertWebhookDelivery {
+	d := &AlertWebhookDelivery{
+		At:        at,
+		EventID:   ev.payload.ID,
+		Event:     ev.payload.Event,
+		Kind:      ev.payload.Kind,
+		VehicleID: ev.payload.VehicleID,
+		Sent:      err == nil,
+		RetryAt:   retryAt,
+	}
 	if err == nil {
 		return d
 	}

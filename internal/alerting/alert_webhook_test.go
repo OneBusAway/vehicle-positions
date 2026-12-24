@@ -1185,6 +1185,35 @@ func (s *fakeWebhookStore) ClaimPendingAlertWebhooks(_ context.Context, now time
 	return res, nil
 }
 
+func (s *fakeWebhookStore) ListScheduledAlertWebhookRetries(_ context.Context, limit int) ([]alerting.WebhookRetrySchedule, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delivered := make(map[int64]bool)
+	for _, id := range s.deliveredIDs {
+		delivered[id] = true
+	}
+	failed := make(map[int64]bool)
+	for _, id := range s.failedIDs {
+		failed[id] = true
+	}
+
+	var out []alerting.WebhookRetrySchedule
+	for _, entry := range s.enqueued {
+		if delivered[entry.ID] || failed[entry.ID] || entry.Attempts == 0 || !entry.NextAttemptAt.After(time.Now()) {
+			continue
+		}
+		out = append(out, alerting.WebhookRetrySchedule{
+			ID:            entry.ID,
+			NextAttemptAt: entry.NextAttemptAt,
+		})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (s *fakeWebhookStore) MarkAlertWebhookDelivered(_ context.Context, id int64, _ time.Time, _ int) error {
 	s.mu.Lock()
 	hook := s.onMarkDelivered
