@@ -6,11 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -26,7 +26,9 @@ type FeedHealth struct {
 	URL         string
 	LastSuccess time.Time
 	LastError   string
-	Entities    int
+	// Entities counts the distinct vehicles the feed reported, not the
+	// entities it sent: a vehicle that appears twice counts once.
+	Entities int
 }
 
 // feedState is the poller's private state for a single URL.
@@ -183,9 +185,10 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 // vehiclesByTrip indexes the usable vehicle positions in a feed by trip.
 // Entities without a trip id, without a position, or without a timestamp say
 // nothing about where a trip is, so they are dropped. A trip keeps every
-// vehicle the feed has on it. Two entities are one vehicle only when they
-// carry the same vehicle id, and then the later one in the feed stands; with
-// no id to tell by, each is taken for a vehicle of its own.
+// vehicle the feed has on it, and every entity the feed carries for that
+// vehicle is kept here: duplicates of a vehicle id are resolved at lookup by
+// eligibleVehicles, after the freshness filter. With no id to tell by, each
+// entity is taken for a vehicle of its own.
 func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 	out := make(map[TripKey][]TrustedVehicle, len(msg.GetEntity()))
 	for _, ent := range msg.GetEntity() {
@@ -205,14 +208,6 @@ func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 				Lon: float64(vp.GetPosition().GetLongitude()),
 			},
 			Timestamp: time.Unix(int64(vp.GetTimestamp()), 0),
-		}
-		same := -1
-		if v.VehicleID != "" {
-			same = slices.IndexFunc(out[key], func(o TrustedVehicle) bool { return o.VehicleID == v.VehicleID })
-		}
-		if same >= 0 {
-			out[key][same] = v
-			continue
 		}
 		out[key] = append(out[key], v)
 	}
@@ -257,19 +252,61 @@ func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, 
 	var found TrustedVehicle
 	most := 0
 	for _, feed := range f.feeds {
-		fresh := 0
-		for _, v := range feed.entities[key] {
-			if now.Sub(v.Timestamp) > f.maxAge {
-				continue
-			}
-			fresh++
-			if fresh == 1 {
-				found = v
-			}
+		eligible := eligibleVehicles(feed.entities[key], now, f.maxAge)
+		if len(eligible) > 0 {
+			found = eligible[len(eligible)-1]
 		}
-		most = max(most, fresh)
+		most = max(most, len(eligible))
 	}
 	return found, most
+}
+
+// eligibleVehicles returns the vehicles on a key that may be used right now, one
+// per vehicle id. A position older than maxAge, or dated more than
+// model.MaxTimestampSkew ahead of now, is not usable, and where a feed repeats
+// a vehicle id the last usable position in feed order stands. Filtering before
+// the duplicate is resolved is what keeps a bad copy from hiding a good one.
+func eligibleVehicles(candidates []TrustedVehicle, now time.Time, maxAge time.Duration) []TrustedVehicle {
+	out := make([]TrustedVehicle, 0, len(candidates))
+	index := make(map[string]int, len(candidates))
+	for _, v := range candidates {
+		if now.Sub(v.Timestamp) > maxAge {
+			continue
+		}
+		if v.Timestamp.After(now.Add(model.MaxTimestampSkew)) {
+			continue
+		}
+		if v.VehicleID == "" {
+			out = append(out, v)
+			continue
+		}
+		if at, ok := index[v.VehicleID]; ok {
+			out[at] = v
+			continue
+		}
+		index[v.VehicleID] = len(out)
+		out = append(out, v)
+	}
+	return out
+}
+
+// distinctVehicles counts the vehicles in one key's entities, a repeated
+// vehicle id counting once. Entities that name no vehicle count each.
+func distinctVehicles(candidates []TrustedVehicle) int {
+	seen := make(map[string]struct{}, len(candidates))
+	vehicles := 0
+	for _, v := range candidates {
+		if v.VehicleID == "" {
+			vehicles++
+			continue
+		}
+		if _, ok := seen[v.VehicleID]; ok {
+			continue
+		}
+		seen[v.VehicleID] = struct{}{}
+		vehicles++
+	}
+	return vehicles
 }
 
 // Covers reports whether the feeds have key's trip right now, however many
@@ -288,7 +325,7 @@ func (f *TrustedFeed) Health() []FeedHealth {
 	for _, feed := range f.feeds {
 		vehicles := 0
 		for _, on := range feed.entities {
-			vehicles += len(on)
+			vehicles += distinctVehicles(on)
 		}
 		out = append(out, FeedHealth{
 			URL:         feed.url,
