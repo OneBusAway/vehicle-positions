@@ -212,7 +212,9 @@ back. An admin can send failed posts again with **Retry** or **Retry all** on
 the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
 attempts. **Retry** refuses a post, and **Retry all** skips it, when there is a
 newer one for the same alert. This keeps a late `raised` from following its
-`cleared`. A bad setting is refused by name, without its value. When the server
+`cleared`. The buttons also leave a `raised` post alone once its alert is over.
+Both refuse when `ALERT_WEBHOOK_URL` is not set.
+A bad setting is refused by name, without its value. When the server
 shuts down, queued posts are drained gracefully before the database pool closes.
 If it crashes or is killed with `kill -9`, the posts it had claimed are sent
 once their 5 minute claim runs out, with the same `id`. A receiver that already

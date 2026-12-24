@@ -244,6 +244,7 @@ func (s *Store) ListFailedAlertWebhooks(ctx context.Context, limit, offset int) 
 			Attempts:  int(r.Attempts),
 			LastError: r.LastError,
 			CreatedAt: r.CreatedAt.Time,
+			AlertOver: r.AlertOver,
 		}
 		if r.AlertHistoryID.Valid {
 			entries[i].AlertHistoryID = &r.AlertHistoryID.Int64
