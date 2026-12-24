@@ -390,3 +390,41 @@ func TestAlertsPage_FailedWebhookDeliveries(t *testing.T) {
 	assert.Contains(t, body, `action="/admin/alerts/webhooks/1/retry"`)
 	assert.Contains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
 }
+
+func TestAlertsPage_EndedAlertHasNoRetry(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	cfg := alertingtest.ConfigFor(t, receiver)
+	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+	stop := alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming())
+	t.Cleanup(stop)
+	ui.alerts = watcher
+
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		EventType: "raised",
+		Payload:   []byte(`{"event":"raised","kind":"quiet","vehicle_id":"bus-99","vehicle_label":"Bus 99"}`),
+		Attempts:  4,
+		LastError: "500 Internal Server Error",
+		CreatedAt: time.Now(),
+		AlertOver: true,
+	})
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		EventType: "raised",
+		Payload:   []byte(`{"event":"raised","kind":"quiet","vehicle_id":"bus-99","vehicle_label":"Bus 99"}`),
+		Attempts:  4,
+		LastError: "500 Internal Server Error",
+		CreatedAt: time.Now(),
+		AlertOver: false,
+	})
+
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
+	assert.NotContains(t, body, `action="/admin/alerts/webhooks/1/retry"`)
+	assert.Contains(t, body, `action="/admin/alerts/webhooks/2/retry"`)
+	assert.Contains(t, body, "Alert Ended!")
+}

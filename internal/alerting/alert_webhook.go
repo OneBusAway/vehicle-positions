@@ -217,6 +217,7 @@ type WebhookOutboxEntry struct {
 	NextAttemptAt  time.Time
 	LastError      string
 	CreatedAt      time.Time
+	AlertOver      bool
 	DeliveredAt    *time.Time
 }
 

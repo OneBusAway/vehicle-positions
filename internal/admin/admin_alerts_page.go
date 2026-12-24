@@ -163,6 +163,7 @@ type failedWebhookRow struct {
 	VehicleID string
 	Attempts  int
 	Error     string
+	AlertOver bool
 }
 
 // webhookView is the Alerts page's webhook card: where alerts are posted and
@@ -253,6 +254,7 @@ func newWebhookView(s *alerting.AlertWebhookStatus, failed []alerting.WebhookOut
 			Attempts:  f.Attempts,
 			Error:     f.LastError,
 			When:      at(f.CreatedAt),
+			AlertOver: f.AlertOver,
 		})
 	}
 	return v
