@@ -298,6 +298,7 @@ final class TripSession {
 
     /// Keep going, at the last stop: the driver is not asked again on this trip.
     func keepGoing() {
+        guard case .active = phase else { return }
         gain(.keepGoing)
     }
 
