@@ -917,7 +917,9 @@ func (h *alertWebhook) next() (alertWebhookEvent, bool) {
 	ev := h.queue[0]
 	h.queue = h.queue[1:]
 	if h.last != nil && h.last.EventID == ev.payload.ID {
-		h.last.RetryAt = time.Time{}
+		last := *h.last
+		last.RetryAt = time.Time{}
+		h.last = &last
 	}
 	h.sending = true
 	h.sendingFromOutbox = ev.outboxID != 0
@@ -976,7 +978,26 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 			slog.Error("alert webhook: mark delivered", "id", ev.outboxID, "error", storeErr)
 		}
 	case deferred:
-		if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, result.retryAt, result.attempts, h.maxWebhookAttempts(), result.err.Error()); storeErr != nil {
+		var storeErr error
+		for attempt := 0; attempt < 3; attempt++ {
+			storeErr = h.store.FailAlertWebhookAttempt(
+				storeCtx,
+				ev.outboxID,
+				result.retryAt,
+				result.attempts,
+				h.maxWebhookAttempts(),
+				result.err.Error(),
+			)
+			if storeErr == nil || attempt == 2 {
+				break
+			}
+			select {
+			case <-time.After(time.Duration(attempt+1) * 100 * time.Millisecond):
+			case <-storeCtx.Done():
+				attempt = 2
+			}
+		}
+		if storeErr != nil {
 			slog.Error("alert webhook: schedule retry", "id", ev.outboxID, "error", storeErr)
 		} else {
 			delay := time.Until(result.retryAt)

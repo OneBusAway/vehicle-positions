@@ -349,6 +349,107 @@ func TestAlertWebhook_Signature(t *testing.T) {
 	assert.NotEqual(t, "sha256="+hex.EncodeToString(other.Sum(nil)), got)
 }
 
+func TestAlertWebhook_RetryAfterDefersDurablePostAndContinuesQueue(t *testing.T) {
+	for _, statusCode := range []int{
+		http.StatusTooManyRequests,
+		http.StatusServiceUnavailable,
+	} {
+		statusCode := statusCode
+		t.Run(http.StatusText(statusCode), func(t *testing.T) {
+			alertingtest.CaptureWebhookLogs(t)
+
+			var mu sync.Mutex
+			var received []string
+			var receivedAt []time.Time
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decode webhook payload: %v", err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				vehicleID, ok := payload["vehicle_id"].(string)
+				if !ok {
+					t.Errorf("webhook payload has no vehicle_id: %#v", payload)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				mu.Lock()
+				received = append(received, vehicleID)
+				receivedAt = append(receivedAt, time.Now())
+				count := len(received)
+				mu.Unlock()
+
+				if count == 1 {
+					w.Header().Set("Retry-After", "2")
+					w.WriteHeader(statusCode)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(server.Close)
+
+			store := &fakeWebhookStore{}
+			timing := idleWebhookTiming()
+			timing.Backoff = []time.Duration{
+				time.Millisecond,
+				time.Millisecond,
+				time.Millisecond,
+			}
+			h := alerting.NewAlertWebhookWithStore(
+				alertingtest.WebhookConfigAt(t, server.URL),
+				&alertingtest.ScriptedAlerts{},
+				alertingtest.OffRouteSettings,
+				nil,
+				timing,
+				store,
+			)
+			t.Cleanup(h.Stop)
+
+			h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-1", 1)))
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(received) == 1
+			}, 2*time.Second, time.Millisecond)
+
+			// The first event is deferred. Its clear must stay behind it,
+			// while a different alert can still be delivered.
+			h.Enqueue(h.Event(alerting.AlertCleared, alertOn("bus-1", 1)))
+			h.Enqueue(h.Event(alerting.AlertRaised, alertOn("bus-2", 2)))
+
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(received) >= 2
+			}, time.Second, time.Millisecond)
+
+			mu.Lock()
+			firstTwo := append([]string(nil), received[:2]...)
+			mu.Unlock()
+			assert.Equal(t, []string{"bus-1", "bus-2"}, firstTwo)
+
+			require.Eventually(t, func() bool {
+				store.mu.Lock()
+				defer store.mu.Unlock()
+				return len(store.deliveredIDs) == 3
+			}, 5*time.Second, time.Millisecond)
+
+			mu.Lock()
+			got := append([]string(nil), received...)
+			times := append([]time.Time(nil), receivedAt...)
+			mu.Unlock()
+
+			require.Len(t, got, 4)
+			assert.Equal(t, []string{"bus-1", "bus-2", "bus-1", "bus-1"}, got)
+			assert.GreaterOrEqual(t, times[2].Sub(times[0]), 1900*time.Millisecond,
+				"the retry must respect Retry-After")
+		})
+	}
+}
+
 // TestAlertWebhook_Retries posts one alert and then its clear, which the
 // receiver always takes. The clear is sent only once the alert's post has
 // settled, so its arrival says every retry has been made.
