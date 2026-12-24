@@ -300,6 +300,14 @@ func TestBuildIndex_ErrorsWithoutTimezone(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// TestBuildIndex_TimezoneTrimmed: a feed that pads its columns with spaces
+// still loads.
+func TestBuildIndex_TimezoneTrimmed(t *testing.T) {
+	ix, err := BuildIndex(fixtureStatic(t, " America/Los_Angeles  "), "x", time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, "America/Los_Angeles", ix.Timezone().String())
+}
+
 // shapeDistScale recovers the unit of shape_dist_traveled from its last value.
 // The case that matters is a feed already in metres whose last stop falls short
 // of the end of the shape: GTFS permits that, and reading the shortfall as a
