@@ -33,12 +33,23 @@ nonisolated enum CarGuidance {
         }
     }
 
-    /// Whether an open modal alert should be dismissed during `render()`. Only
-    /// `.signedOut` clears stale picker/start alerts automatically; active/paused
-    /// phases may be showing an end confirmation or start-refusal alert.
-    static func dismissesModal(for phase: TripSession.Phase) -> Bool {
-        if case .signedOut = phase { return true }
-        return false
+    /// Whether an open modal alert should be dismissed during `render()`.
+    /// `askedTripID` is the server's number for the trip the alert asks to
+    /// end, nil for any other alert. `.signedOut` clears every alert. An end
+    /// question also goes once its trip is no longer the active one: ended on
+    /// the phone, or replaced by another, even a second run of the same trip.
+    static func dismissesModal(for phase: TripSession.Phase, askedTripID: Int64?) -> Bool {
+        let activeTripID: Int64?
+        switch phase {
+        case .signedOut:
+            return true
+        case .active(let active), .paused(let active), .ending(let active):
+            activeTripID = active.serverTripID
+        case .idle, .starting:
+            activeTripID = nil
+        }
+        guard let askedTripID else { return false }
+        return askedTripID != activeTripID
     }
 
     /// Whether a CarPlay picker/start load failure means the driver is no
