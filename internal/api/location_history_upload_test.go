@@ -236,3 +236,55 @@ func TestHandlePostLocationHistory_RateLimitsBeforeDecodingBody(t *testing.T) {
 	assert.Equal(t, "5", w2.Header().Get("Retry-After"))
 	assert.False(t, body.readCalled, "rate-limited upload must not read or decode request body")
 }
+
+func TestHandlePostLocationHistory_RejectsNullAndTrailingErrors(t *testing.T) {
+	validPrefix := `{"vehicle_id":"bus-1","points":[]}`
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "top-level null",
+			body: `null`,
+			want: "invalid JSON: request body must contain a single JSON object",
+		},
+		{
+			name: "top-level null with whitespace",
+			body: " null \n\t",
+			want: "invalid JSON: request body must contain a single JSON object",
+		},
+		{
+			name: "trailing malformed token",
+			body: validPrefix + ` x`,
+			want: "invalid JSON: invalid character 'x' looking for beginning of value",
+		},
+		{
+			name: "trailing bytes over 1 MiB cap",
+			body: validPrefix + strings.Repeat(" ", 1<<20),
+			want: "request body too large",
+		},
+		{
+			name: "second JSON object",
+			body: validPrefix + validPrefix,
+			want: "invalid JSON: request body must contain a single JSON object and no trailing data",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeHistorySaver{}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/locations/history", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(context.WithValue(req.Context(), auth.ClaimsKey, jwt.MapClaims{"sub": "42"}))
+			w := httptest.NewRecorder()
+
+			HandlePostLocationHistory(store, auth.NewKeyedRateLimiter(HistoryUploadInterval, HistoryUploadBurst, false))(w, req)
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			var reply map[string]string
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+			assert.Equal(t, tc.want, reply["error"])
+			assert.Nil(t, store.saved)
+		})
+	}
+}

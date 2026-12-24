@@ -2,10 +2,8 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -96,20 +94,11 @@ func HandlePostLocationHistory(st LocationHistorySaver, rl *auth.VehicleRateLimi
 			return
 		}
 
-		// Not httpx.DecodeJSONBody: that answers 413 for a body over the cap,
-		// and both apps keep a batch the server turns down with anything but
-		// 400 and send it again, so one too large to take would come back for
-		// good.
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		// Answer 400 (not 413) for a body over the cap: both mobile apps keep a
+		// batch the server turns down with anything but 400 and send it again,
+		// so one too large to take would come back for good.
 		var req LocationHistoryRequest
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + httpx.SanitizeJSONError(err)})
-			return
-		}
-		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: request body must contain a single JSON object and no trailing data"})
+		if !httpx.DecodeJSONBodyWithTooLargeStatus(w, r, &req, 1<<20, http.StatusBadRequest) {
 			return
 		}
 		if len(req.Points) == 0 || len(req.Points) > maxHistoryBatch {

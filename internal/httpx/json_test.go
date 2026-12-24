@@ -91,3 +91,21 @@ func TestDecodeJSONBody(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeJSONBodyWithTooLargeStatus(t *testing.T) {
+	const maxBytes = 64
+	for _, body := range []string{
+		`{"name":"` + strings.Repeat("a", maxBytes) + `"}`,
+		`{"name":"a"}` + strings.Repeat(" ", maxBytes),
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		var got decoded
+
+		require.False(t, httpx.DecodeJSONBodyWithTooLargeStatus(w, r, &got, maxBytes, http.StatusBadRequest))
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		var reply map[string]string
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+		assert.Equal(t, "request body too large", reply["error"])
+	}
+}
