@@ -335,7 +335,7 @@ paths:
                     type: integer
                     description: Fixes coarser than 100 metres, which were skipped.
         '400':
-          description: Invalid JSON, an empty or oversized batch, or an invalid `vehicle_id`.
+          description: Invalid JSON, a body over 1 MiB, an empty or oversized batch, or an invalid `vehicle_id`.
           content:
             application/json:
               schema:
