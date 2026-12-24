@@ -22,6 +22,7 @@ import org.onebusaway.vehicletracker.data.FakeTripStateStore
 import org.onebusaway.vehicletracker.data.FakeVehiclePrefsStore
 import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.TripRepository
 import org.onebusaway.vehicletracker.data.WaitingReports
 import org.onebusaway.vehicletracker.data.api.ApiFactory
@@ -79,7 +80,7 @@ class EndAtLastStopTest {
     }
 
     private fun arrive() {
-        tracking.update { it.copy(reachedLastStop = true) }
+        tracking.update { it.copy(marks = it.marks + TripMark.REACHED_LAST_STOP) }
         dispatcher.scheduler.advanceUntilIdle()
     }
 
@@ -134,6 +135,31 @@ class EndAtLastStopTest {
         arrive()
         vm.onKeepGoing()
         dispatcher.scheduler.advanceUntilIdle()
+
+        vm.onEndTrip()
+
+        assertEquals(driven, vm.await("the end") { it.ended }.finishedRun)
+    }
+
+    /** The tracking service as it starts again after Android closed the app: with the marks kept with the trip. */
+    private fun restartedWith(vararg marks: TripMark) = tracking.update { TrackingState(active = true, geometry = t1, marks = marks.toSet()) }
+
+    @Test fun `kept going before the app was closed, it is not asked about again`() = runTest(dispatcher) {
+        tracking.update { TrackingState() }
+        val vm = trackingAs()
+        assertFalse("before the marks are read", vm.uiState.value.asksToEnd)
+
+        restartedWith(TripMark.DRIVEN, TripMark.REACHED_LAST_STOP, TripMark.KEEP_GOING)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.asksToEnd)
+    }
+
+    @Test fun `at its last stop before the app was closed, it is asked about, and hands on its run`() = runTest(dispatcher) {
+        server.enqueue(confirmed)
+        restartedWith(TripMark.DRIVEN, TripMark.REACHED_LAST_STOP)
+        val vm = trackingAs()
+        assertTrue(vm.uiState.value.asksToEnd)
 
         vm.onEndTrip()
 

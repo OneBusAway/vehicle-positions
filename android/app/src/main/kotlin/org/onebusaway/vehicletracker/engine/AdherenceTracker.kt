@@ -1,5 +1,6 @@
 package org.onebusaway.vehicletracker.engine
 
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.service.LocationFix
 
 /**
@@ -12,16 +13,16 @@ import org.onebusaway.vehicletracker.service.LocationFix
  *
  * A trip the driver has [justStarted] is placed from the start of its shape until a fix is on route, as the server
  * places it: at a loop's terminal the last leg can be nearer than the first. A trip resumed partway could be anywhere
- * along its shape, so its first fix gets no hint.
+ * along its shape, so its first fix gets no hint. [marksBefore] are the marks kept with a resumed trip.
  */
-class AdherenceTracker(geometry: TripGeometry?, justStarted: Boolean = false) {
+class AdherenceTracker(geometry: TripGeometry?, justStarted: Boolean = false, marksBefore: Set<TripMark> = emptySet()) {
     private val evaluator = geometry?.let(AdherenceEvaluator::of)
     private val startHint = if (justStarted) 0.0 else null
-    private val lastStopArrival = evaluator?.let { LastStopArrival.of(it, justStarted) }
+    private val lastStopArrival = evaluator?.let { LastStopArrival.of(it, marksBefore) }
     private var latestOnRoute: Adherence? = null
 
-    /** Whether the trip has come to its last stop, as [LastStopArrival] judges it. */
-    val reachedLastStop: Boolean get() = lastStopArrival?.reached == true
+    /** The trip's marks, as [LastStopArrival] judges them. None on a trip it can't judge. */
+    val marks: Set<TripMark> get() = lastStopArrival?.marks.orEmpty()
 
     fun onFix(fix: LocationFix): Adherence? =
         evaluator?.evaluate(fix, latestOnRoute, startHint)?.also {

@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onEach
@@ -36,6 +37,7 @@ import org.onebusaway.vehicletracker.data.ReportsWaiting
 import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.TrackingState
 import org.onebusaway.vehicletracker.data.TripGeometryStore
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.WaitingReports
 import org.onebusaway.vehicletracker.data.loadFor
@@ -103,12 +105,31 @@ internal suspend fun activeTripOrAskDriver(
 }
 
 /**
+ * Keeps each mark that trip [tripDbId] gains with the stored trip, beyond those [kept] there already, once each as it
+ * comes. One that can't be written still holds until Android closes the app.
+ */
+internal suspend fun keepMarks(states: Flow<TrackingState>, tripDbId: Long, kept: Set<TripMark>, tripStateStore: TripStateStore) {
+    val seen = kept.toMutableSet()
+    states.collect { state ->
+        for (mark in state.marks - seen) {
+            seen += mark
+            try {
+                tripStateStore.addMark(tripDbId, mark)
+            } catch (e: IOException) {
+                AppLog.w(TAG, "Could not keep $mark with trip $tripDbId", e)
+            }
+        }
+    }
+}
+
+/**
  * Foreground service that owns the fused-location request and hands each fix to [TripReporter]
  * and [AdherenceTracker]. Framework-glue shell only: the send loop / status machine lives in
  * [TripReporter] (Task 6), the per-fix judgement in [AdherenceTracker], the answer to a refused
  * foreground start in [startForegroundOrAskDriver], to a restart without location in
- * [restartWithoutLocation], and to an unreadable trip store in [activeTripOrAskDriver], all
- * covered by JVM tests; nothing else here is separately unit tested.
+ * [restartWithoutLocation], and to an unreadable trip store in [activeTripOrAskDriver], and the
+ * writing down of the trip's marks in [keepMarks], all covered by JVM tests; nothing else here is
+ * separately unit tested.
  *
  * It asks for a fix every second while the tracking screen is open, so the map and the panel
  * move with the vehicle, and every [REPORT_INTERVAL_MS] otherwise.
@@ -157,7 +178,7 @@ class LocationTrackingService : Service() {
             // the server, and adherence holds with no network at all.
             adherenceTracker?.let { tracker ->
                 val adherence = tracker.onFix(fix) ?: return@let
-                trackingRepository.update { it.copy(adherence = adherence, reachedLastStop = tracker.reachedLastStop) }
+                trackingRepository.update { it.copy(adherence = adherence, marks = it.marks + tracker.marks) }
             }
             scope.launch { tripReporter.report(trip, fix) }
         }
@@ -227,13 +248,15 @@ class LocationTrackingService : Service() {
             val geometry = runBlocking { tripGeometryStore.loadFor(trip) }
             // Only the start of a new trip carries the extra: Resume, a reboot and Android's own restart do not.
             val justStarted = intent?.getBooleanExtra(EXTRA_TRIP_JUST_STARTED, false) == true
-            adherenceTracker = AdherenceTracker(geometry, justStarted)
+            val marks = runBlocking { tripStateStore.marks(trip.tripDbId) }
+            adherenceTracker = AdherenceTracker(geometry, justStarted, marks)
             // Before the trip shows as active, so a trip resumed after the app was killed never shows "0 sent".
             runBlocking { tripReporter.carryOnCount(trip) }
             initialized = true
             trackingRepository.update {
-                it.copy(active = true, tripStartedAtEpochSec = trip.startedAtEpochSec, geometry = geometry)
+                it.copy(active = true, tripStartedAtEpochSec = trip.startedAtEpochSec, geometry = geometry, marks = marks)
             }
+            scope.launch { keepMarks(trackingRepository.state, trip.tripDbId, marks, tripStateStore) }
             observeTrackingState()
         }
 

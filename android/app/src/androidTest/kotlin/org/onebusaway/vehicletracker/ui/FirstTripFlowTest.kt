@@ -60,6 +60,7 @@ import org.onebusaway.vehicletracker.data.IssuedTokens
 import org.onebusaway.vehicletracker.data.KeystoreCryptor
 import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.TripRepository
 import org.onebusaway.vehicletracker.data.TripSettings
 import org.onebusaway.vehicletracker.data.WaitingReports
@@ -295,7 +296,7 @@ class FirstTripFlowTest {
     /** From the card at the last stop, which the tracking service's own fixes would bring up. */
     private fun endAtTheLastStop() {
         val trip = runBlocking { geometry.load() }
-        tracking.update { it.copy(geometry = trip, reachedLastStop = true) }
+        tracking.update { it.copy(geometry = trip, marks = setOf(TripMark.REACHED_LAST_STOP)) }
         waitFor(string(R.string.tracking_last_stop_title))
         compose.lastStopEndTrip(string(R.string.tracking_end_trip_button)).performClick()
         waitFor(string(R.string.runs_title))

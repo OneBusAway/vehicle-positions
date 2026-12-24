@@ -1137,14 +1137,24 @@ sed -i.bak -e "s/^T4,10:00:00,10:00:00,/T4,$N1,$N1,/" \
    **Expected outcome:** the card is there both ways up, with its buttons beside
    the title when sideways. **Keep going** closes it, and it stays closed.
 
-4. Tap **End trip** on the trip bar and confirm.
+4. Close the app as Android does when the phone runs short of memory, open it
+   again, and tap **Resume trip** if it asks:
+
+   ```bash
+   adb shell 'run-as org.onebusaway.vehicletracker kill -9 $(pidof org.onebusaway.vehicletracker)'
+   ```
+
+   **Expected outcome:** Tracking is back on `T1`, and the card stays closed.
+
+5. Send `47.6000`, away from the last stop, tap **End trip** on the trip bar and
+   confirm.
 
    **Expected outcome:** **End this trip?** asks as in Check 5. Then **Choose a
    run** opens for route 1 and the same vehicle, with **Next** on `T4`'s time and
    not on `T1`. Back opens **Choose a route**, and Back again **Choose your
    vehicle**, which stays open with its one vehicle on it.
 
-5. Go back to **Choose a run** and start `T4`. Send `47.6000`, then `47.6090`, and
+6. Go back to **Choose a run** and start `T4`. Send `47.6000`, then `47.6090`, and
    tap **End trip** on the card.
 
    **Expected outcome:** the trip ends with no question, and **Choose a run**

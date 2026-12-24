@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -43,6 +44,21 @@ data class ActiveTrip(
      * one the phone last signed in to, as the builds before did; null when the phone knows neither.
      */
     fun server(sessionServer: String?): String? = serverUrl ?: sessionServer
+}
+
+/**
+ * What a trip has come to by its last stop, kept with the stored trip so that it holds when Android closes the app
+ * mid-trip. A trip only ever gains them.
+ */
+enum class TripMark {
+    /** The vehicle has been on a part of the route that is nowhere near its end. */
+    DRIVEN,
+
+    /** The trip has come to its last stop, wherever the vehicle goes from there. */
+    REACHED_LAST_STOP,
+
+    /** The driver chose to keep going there, so Tracking doesn't ask about ending this trip again. */
+    KEEP_GOING,
 }
 
 /**
@@ -94,6 +110,12 @@ interface TripStateStore {
      * that trip is no longer the active one: a tap that lands as the trip ends must not bring it back.
      */
     suspend fun setOccupancy(tripDbId: Long, occupancy: OccupancyStatus?)
+
+    /** The marks kept for trip [tripDbId]: none when that trip is no longer the stored one. */
+    suspend fun marks(tripDbId: Long): Set<TripMark>
+
+    /** Keeps [mark] with trip [tripDbId] until the trip goes. Nothing is written once that trip is no longer the stored one. */
+    suspend fun addMark(tripDbId: Long, mark: TripMark)
 
     /**
      * How many of trip [tripDbId]'s reports the server took, as last kept: 0 when none were, and when that trip is no
@@ -189,6 +211,9 @@ class DataStoreTripStateStore(
 
         /** An [OccupancyStatus] name. */
         val TRIP_OCCUPANCY = stringPreferencesKey("trip_occupancy")
+
+        /** [TripMark] names. */
+        val TRIP_MARKS = stringSetPreferencesKey("trip_marks")
         val TRIP_SENT_COUNT = intPreferencesKey("trip_sent_count")
 
         /** A JSON list of [UnconfirmedEnd], oldest first. */
@@ -265,6 +290,7 @@ class DataStoreTripStateStore(
                 prefs.remove(Keys.TRIP_SERVER_URL)
             }
             prefs.writeOccupancy(trip.occupancy)
+            prefs.remove(Keys.TRIP_MARKS)
             prefs.remove(Keys.TRIP_SENT_COUNT)
         }
     }
@@ -284,6 +310,18 @@ class DataStoreTripStateStore(
             this[Keys.TRIP_OCCUPANCY] = occupancy.name
         } else {
             remove(Keys.TRIP_OCCUPANCY)
+        }
+    }
+
+    override suspend fun marks(tripDbId: Long): Set<TripMark> {
+        val prefs = safeData.first()
+        val names = prefs[Keys.TRIP_MARKS]?.takeIf { prefs[Keys.TRIP_DB_ID] == tripDbId }.orEmpty()
+        return TripMark.entries.filterTo(mutableSetOf()) { it.name in names }
+    }
+
+    override suspend fun addMark(tripDbId: Long, mark: TripMark) {
+        dataStore.edit { prefs ->
+            if (prefs[Keys.TRIP_DB_ID] == tripDbId) prefs[Keys.TRIP_MARKS] = prefs[Keys.TRIP_MARKS].orEmpty() + mark.name
         }
     }
 
@@ -360,6 +398,7 @@ class DataStoreTripStateStore(
         remove(Keys.TRIP_DRIVER_ID)
         remove(Keys.TRIP_SERVER_URL)
         remove(Keys.TRIP_OCCUPANCY)
+        remove(Keys.TRIP_MARKS)
         remove(Keys.TRIP_SENT_COUNT)
         remove(Keys.LEGACY_LOCATION_TRIP_ID)
     }

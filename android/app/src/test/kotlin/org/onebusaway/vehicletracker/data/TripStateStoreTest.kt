@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -394,6 +395,57 @@ class TripStateStoreTest {
         val restored = DataStoreTripStateStore(PreferenceDataStoreFactory.create(scope = after, produceFile = { file }), nairobi)
 
         assertEquals(trip7.copy(occupancy = OccupancyStatus.STANDING_ROOM_ONLY), restored.activeTrip.first())
+    }
+
+    // --- What the trip has come to by its last stop, which belongs to it too ---
+
+    private val marksKey = stringSetPreferencesKey("trip_marks")
+
+    @Test fun `the marks are still there after the process is killed`() = runTest {
+        val file = File(tempFolder.newFolder(), "trip_state.preferences_pb")
+        val before = CoroutineScope(Job() + Dispatchers.IO)
+        val store = DataStoreTripStateStore(PreferenceDataStoreFactory.create(scope = before, produceFile = { file }), nairobi)
+        store.saveActiveTrip(trip7)
+        assertEquals("none when a trip starts, nor on one stored by a build before marks", emptySet<TripMark>(), store.marks(7L))
+        store.addMark(7L, TripMark.DRIVEN)
+        store.addMark(7L, TripMark.REACHED_LAST_STOP)
+        before.coroutineContext[Job]!!.cancelAndJoin()
+
+        val after = CoroutineScope(Job() + Dispatchers.IO).also { scopes += it }
+        val restored = DataStoreTripStateStore(PreferenceDataStoreFactory.create(scope = after, produceFile = { file }), nairobi)
+
+        assertEquals(setOf(TripMark.DRIVEN, TripMark.REACHED_LAST_STOP), restored.marks(7L))
+        assertEquals("the trip itself reads back as it was", trip7, restored.activeTrip.first())
+    }
+
+    @Test fun `the marks go with the trip, however it ends`() = runTest {
+        val dataStore = newDataStore()
+        val store = DataStoreTripStateStore(dataStore, nairobi)
+
+        store.saveActiveTrip(trip7)
+        store.addMark(7L, TripMark.KEEP_GOING)
+        store.clearActiveTrip()
+        assertFalse("ended on the server", dataStore.data.first().contains(marksKey))
+
+        store.saveActiveTrip(trip7)
+        store.addMark(7L, TripMark.KEEP_GOING)
+        store.endActiveTripLocally(signedInDriverId = "1")
+        assertFalse("ended on this phone", dataStore.data.first().contains(marksKey))
+    }
+
+    @Test fun `marks kept for another trip are never used`() = runTest {
+        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+        store.saveActiveTrip(trip7)
+        store.addMark(7L, TripMark.KEEP_GOING)
+
+        store.saveActiveTrip(ActiveTrip(8L, "trip-0900", "bus-1", "5", "20260804", 200L))
+        assertEquals("the next trip starts with none", emptySet<TripMark>(), store.marks(8L))
+
+        store.addMark(7L, TripMark.REACHED_LAST_STOP)
+        assertEquals("one of the trip before that lands late", emptySet<TripMark>(), store.marks(8L))
+
+        store.addMark(8L, TripMark.DRIVEN)
+        assertEquals("nor are the next trip's read for the one before", emptySet<TripMark>(), store.marks(7L))
     }
 
     // --- How many reports the server took, which belongs to the trip too ---

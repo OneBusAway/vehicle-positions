@@ -36,6 +36,7 @@ import org.onebusaway.vehicletracker.R
 import org.onebusaway.vehicletracker.data.ActiveTrip
 import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.ui.theme.AppTheme
 import org.onebusaway.vehicletracker.ui.tracking.LastStopActions
 import org.onebusaway.vehicletracker.ui.tracking.LastStopCard
@@ -63,7 +64,7 @@ class LastStopCardTest {
 
     private val trip = ActiveTrip(7L, "T1", "4317", "R1", "20260902", 100L)
     private val driving = TrackingUiState(tracking = TrackingState(active = true), activeTrip = trip)
-    private val arrived = driving.copy(tracking = driving.tracking.copy(reachedLastStop = true))
+    private val arrived = driving.copy(tracking = driving.tracking.copy(marks = setOf(TripMark.REACHED_LAST_STOP)))
 
     private var state by mutableStateOf(driving)
     private var mapPadding: PaddingValues? = null
@@ -136,7 +137,7 @@ class LastStopCardTest {
     fun itGoesOnceTheDriverHasAnswered_andWhileSignedOut() {
         showTracking()
         for ((why, gone) in listOf(
-            "kept going" to arrived.copy(tracking = arrived.tracking.copy(keepGoing = true)),
+            "kept going" to arrived.copy(tracking = arrived.tracking.copy(marks = arrived.tracking.marks + TripMark.KEEP_GOING)),
             "ending" to arrived.copy(ending = true),
             "ended" to arrived.copy(activeTrip = null, ended = true),
             "signed out, when no end would reach the server" to

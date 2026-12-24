@@ -27,11 +27,12 @@ data class TrackingState(
     val geometry: TripGeometry? = null,
     /** The judgement of the latest fix, kept through a GPS outage as iOS keeps its last one. */
     val adherence: Adherence? = null,
-    /** The trip has come to its last stop. It stays true wherever the vehicle goes from there. */
-    val reachedLastStop: Boolean = false,
-    /** The driver chose to keep going there, so Tracking doesn't ask about ending this trip again. */
-    val keepGoing: Boolean = false,
-)
+    /** What the trip has come to by its last stop, as the stored trip has it too. */
+    val marks: Set<TripMark> = emptySet(),
+) {
+    val reachedLastStop: Boolean get() = TripMark.REACHED_LAST_STOP in marks
+    val keepGoing: Boolean get() = TripMark.KEEP_GOING in marks
+}
 
 @Singleton
 class TrackingRepository @Inject constructor() {

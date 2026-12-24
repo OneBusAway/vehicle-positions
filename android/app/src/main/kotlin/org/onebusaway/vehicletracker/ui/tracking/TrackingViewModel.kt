@@ -16,6 +16,7 @@ import org.onebusaway.vehicletracker.data.OccupancyStatus
 import org.onebusaway.vehicletracker.data.ReportsWaiting
 import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.TrackingState
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.WaitingReports
 import org.onebusaway.vehicletracker.data.map.MapFileSource
@@ -99,7 +100,7 @@ class TrackingViewModel @Inject constructor(
     }
 
     /** The driver has a reason to drive on from the last stop. They are not asked again on this trip. */
-    fun onKeepGoing() = trackingRepository.update { it.copy(keepGoing = true) }
+    fun onKeepGoing() = trackingRepository.update { it.copy(marks = it.marks + TripMark.KEEP_GOING) }
 
     fun dismissEndTripError() = tripEnder.dismissError()
 

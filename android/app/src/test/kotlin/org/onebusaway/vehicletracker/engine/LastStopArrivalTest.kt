@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.engine.TripFixtures.at
 import org.onebusaway.vehicletracker.engine.TripFixtures.fix
 import kotlin.math.cos
@@ -17,10 +18,10 @@ class LastStopArrivalTest {
     private fun AdherenceTracker.at(northM: Double, eastM: Double = 0.0): Boolean {
         val lat = 47.6000 + northM / Geo.distance(GeoPoint(47.0, 0.0), GeoPoint(48.0, 0.0))
         onFix(fix(lat, -122.3300 + eastM / (Geo.METRES_PER_DEGREE * cos(Geo.rad(47.6))), at(8, 10)))
-        return reachedLastStop
+        return TripMark.REACHED_LAST_STOP in marks
     }
 
-    private fun resumed(trip: TripGeometry?) = AdherenceTracker(trip)
+    private fun resumed(trip: TripGeometry?) = AdherenceTracker(trip, marksBefore = setOf(TripMark.DRIVEN))
     private fun justStarted(trip: TripGeometry) = AdherenceTracker(trip, justStarted = true)
 
     @Test fun `from 50 metres before the last stop`() {
@@ -124,6 +125,23 @@ class LastStopArrivalTest {
 
     @Test fun `each trip starts at no`() {
         assertTrue(resumed(t1).at(northM = 1000.0))
-        assertFalse(AdherenceTracker(t1).reachedLastStop)
+        assertEquals(emptySet<TripMark>(), AdherenceTracker(t1).marks)
+    }
+
+    @Test fun `a trip resumed before it was driven has still to be driven`() {
+        val tracker = AdherenceTracker(t1)
+        assertFalse("beside its last stop, where it was started", tracker.at(northM = 1000.0))
+        assertEquals(emptySet<TripMark>(), tracker.marks)
+        assertFalse(tracker.at(northM = 500.0))
+        assertEquals(setOf(TripMark.DRIVEN), tracker.marks)
+        assertTrue(tracker.at(northM = 1000.0))
+    }
+
+    @Test fun `a trip resumed after its last stop stays there, wherever the vehicle is`() {
+        val before = setOf(TripMark.DRIVEN, TripMark.REACHED_LAST_STOP, TripMark.KEEP_GOING)
+        val tracker = AdherenceTracker(t1, marksBefore = before)
+        assertTrue("off the route", tracker.at(northM = 1500.0, eastM = 800.0))
+        assertTrue(tracker.at(northM = 300.0))
+        assertEquals(before, tracker.marks)
     }
 }
