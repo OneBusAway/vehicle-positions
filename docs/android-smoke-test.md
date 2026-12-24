@@ -1105,7 +1105,8 @@ Run this after Check 5, so the driver has ended a trip or two.
 
 Restart the server on the fixture copy from Check 2b, made again so that `T1`
 starts 15 minutes from now, with route 1's other run, `T4`, moved to leave 15
-minutes after `T1` ends:
+minutes after `T1` ends. Do this before 23:00 Pacific, so that `T4` does not wrap
+past midnight either:
 
 ```bash
 read N1 N2 < <(python3 -c 'from datetime import datetime, timedelta

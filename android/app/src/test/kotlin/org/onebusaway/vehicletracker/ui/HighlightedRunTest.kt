@@ -139,6 +139,11 @@ class HighlightedRunTest {
             "elsewhere",
             afterFinished(back("near", at(8, 31)), run("elsewhere", at(8, 50), at(9, 20)).copy(label = RunLabel("", "7"))),
         )
+        assertEquals(
+            "not one that is over by now",
+            "mine",
+            afterFinished(back("missed", at(8, 35), block = "7"), back("mine", at(9, 40), block = "7"), back("near", at(9, 10)), now = at(9, 6)),
+        )
     }
 
     @Test fun `without a next on its block, picks the nearest run from where it ended`() {
@@ -147,6 +152,14 @@ class HighlightedRunTest {
         assertEquals("the block's last run", "back", afterFinished(same, back("back", at(8, 40), block = "9")))
         val before = back("before", at(7, 50), block = "7").copy(endsAt = at(9, 0))
         assertEquals("a run of the block from before it is not its next", "back", afterFinished(before, same, back("back", at(8, 40))))
+    }
+
+    @Test fun `follows its block no further than a run frequencies txt runs`() {
+        val frequent = back("frequent", at(8, 40), block = "7").copy(fromFrequencies = true)
+        val noon = back("noon", at(12, 0), block = "7")
+        assertEquals("near", afterFinished(back("near", at(8, 35)), frequent, noon))
+        assertEquals("its pattern being over says nothing", "near", afterFinished(back("near", at(9, 15)), frequent, noon, now = at(9, 11)))
+        assertEquals("one before it is still the next", "mine", afterFinished(back("near", at(8, 35)), back("mine", at(8, 39), block = "7"), frequent, noon))
     }
 
     @Test fun `without a next on its block, never picks a run that left before the finished one was due in`() {
@@ -179,6 +192,7 @@ class HighlightedRunTest {
 
     @Test fun `after the day's last run there is none to pick`() {
         assertNull(afterFinished(run("over", at(7, 0), at(7, 30)), now = at(8, 25)))
+        assertNull("nor the finished run itself, due in the minute it left", afterFinished(after = finished.copy(endsAt = finished.startsAt), now = at(8, 0)))
     }
 
     @Test fun `the badge says Now once a run has started and Next before that`() {
