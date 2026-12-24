@@ -26,7 +26,7 @@ import org.onebusaway.vehicletracker.service.ServiceController
 import org.onebusaway.vehicletracker.service.rearmWhenActive
 import org.onebusaway.vehicletracker.ui.AppNav
 import org.onebusaway.vehicletracker.ui.AppNavViewModel
-import org.onebusaway.vehicletracker.ui.map.preloadMapEngine
+import org.onebusaway.vehicletracker.ui.map.loadMapEngine
 import org.onebusaway.vehicletracker.ui.setup.ServerSetupPrompt
 import org.onebusaway.vehicletracker.ui.theme.AppTheme
 import org.onebusaway.vehicletracker.ui.theme.themeController
@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
         // Every trip opens the map, so its engine loads in the background once the first screen has its content:
         // early enough to be ready for Tracking, late enough not to slow the app's start.
         fullyDrawnReporter.addOnReportDrawnListener {
-            lifecycleScope.launch(Dispatchers.Default) { preloadMapEngine() }
+            lifecycleScope.launch(Dispatchers.Default) { loadMapEngine() }
         }
         setContent {
             AppTheme {
