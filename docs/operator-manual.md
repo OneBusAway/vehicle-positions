@@ -622,7 +622,7 @@ on this phone**. **End on this phone** stops the phone at once, but the trip sta
 driver next opens **My trips**, starts a trip or signs out. The end says when
 the driver ended the trip, so that is the end time the trip shows.
 
-**At the last stop.** On Android, once the vehicle is within 50 metres of the
+**At the last stop.** Once the vehicle is within 50 metres of the
 run's last stop, a card comes up under the status card: **You've reached the
 last stop**. **End trip** on it ends the trip at once, without asking again.
 **Keep going** closes it for the rest of the trip, for a driver whose run is not
