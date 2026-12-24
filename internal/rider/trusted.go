@@ -26,7 +26,9 @@ type FeedHealth struct {
 	URL         string
 	LastSuccess time.Time
 	LastError   string
-	Entities    int
+	// Entities counts the distinct vehicles the feed reported, not the
+	// entities it sent: a vehicle that appears twice counts once.
+	Entities int
 }
 
 // feedState is the poller's private state for a single URL.
@@ -174,7 +176,7 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
 	}
 	return fetchResult{
-		entities:     vehiclesByTrip(&msg, time.Now()),
+		entities:     vehiclesByTrip(&msg),
 		etag:         resp.Header.Get("ETag"),
 		lastModified: resp.Header.Get("Last-Modified"),
 	}, nil
@@ -183,10 +185,11 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 // vehiclesByTrip indexes the usable vehicle positions in a feed by trip.
 // Entities without a trip id, without a position, or without a timestamp say
 // nothing about where a trip is, so they are dropped. A trip keeps every
-// vehicle the feed has on it. Two entities are one vehicle only when they
-// carry the same vehicle id, and then the later one in the feed stands; with
-// no id to tell by, each is taken for a vehicle of its own.
-func vehiclesByTrip(msg *gtfsrt.FeedMessage, now time.Time) map[TripKey][]TrustedVehicle {
+// vehicle the feed has on it, and every entity the feed carries for that
+// vehicle is kept here: duplicates of a vehicle id are resolved at lookup by
+// eligibleVehicles, after the freshness filter. With no id to tell by, each
+// entity is taken for a vehicle of its own.
+func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 	out := make(map[TripKey][]TrustedVehicle, len(msg.GetEntity()))
 	for _, ent := range msg.GetEntity() {
 		vp := ent.GetVehicle()

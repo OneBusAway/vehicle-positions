@@ -380,7 +380,7 @@ func TestTrustedFeed_FutureDuplicateDoesNotHideAFreshVehicle(t *testing.T) {
 	assert.False(t, ok, "two fresh vehicles on the trip stay ambiguous")
 	assert.Empty(t, v.VehicleID, "neither vehicle is offered as the only match")
 	assert.True(t, f.Covers(key, now))
-	assert.Equal(t, 2, f.Health()[0].Entities, "the out-of-skew duplicate is dropped at ingest")
+	assert.Equal(t, 2, f.Health()[0].Entities, "vehicle b counts once in Health")
 }
 
 // The ingest clock and the lookup clock are not the same one, so a duplicate
