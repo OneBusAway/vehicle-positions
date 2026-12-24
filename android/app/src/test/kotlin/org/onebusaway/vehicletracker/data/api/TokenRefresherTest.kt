@@ -650,6 +650,7 @@ class TokenRefresherTest {
             }
             request.headers["Authorization"] != "Bearer $accepted" -> unauthorized("invalid or expired token").also { onUnauthorized() }
             request.target == "/api/v1/auth/logout" -> MockResponse.Builder().code(204).build()
+            request.target == "/api/v1/locations/history" -> MockResponse.Builder().code(201).body("""{"saved":0,"invalid":0,"ignored":0}""").build()
             else -> MockResponse.Builder().body("[]").build()
         }
 

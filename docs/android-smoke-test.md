@@ -647,13 +647,14 @@ force-stop the app, open it again and resume the trip.
 
 **Expected outcome:** within ~10 seconds of the network dropping, a dark
 "No connection · Riders can't see you" line appears under the status card.
-Within ~10 seconds of the network returning, the line goes away. The counter
-resumes climbing from wherever it left off, not "catch up": fixes captured
+Within ~10 seconds of the network returning, the line goes away. Fixes captured
 while offline never reach the realtime feed. They are kept on the phone and
 uploaded for location history once reports go through again, so the trip's
 trail in the admin UI (Trips → the trip) has no gap for the dead zone. The
-server log shows a `POST /api/v1/locations/history` right after the first
-report that succeeds.
+server log shows a `POST /api/v1/locations/history` around the first report that
+succeeds, and the counter goes up by as many as the server took: it ends at the
+number of positions the server holds for the trip. Reports left over from an
+earlier trip are uploaded too, but don't change this trip's counter.
 
 ### Check 3b: The sign-in renews itself during a trip
 

@@ -45,6 +45,17 @@ class FileOfflineFixQueueTest {
         assertEquals(listOf(OccupancyStatus.FULL, null), reopened.oldest(10).map { it.occupancyStatus })
     }
 
+    // The upload may come after the app was killed, and counts for the trip the fix was taken on.
+    @Test fun `a queued fix keeps its trip through a reopen`() = runTest {
+        val file = tmp.newFile("offline.jsonl")
+        val queue = FileOfflineFixQueue(file)
+        queue.add(report(1).copy(tripDbId = 7L))
+        queue.add(report(2))
+
+        val reopened = FileOfflineFixQueue(file)
+        assertEquals(listOf(7L, null), reopened.oldest(10).map { it.tripDbId })
+    }
+
     @Test fun `over capacity the oldest fixes go first`() = runTest {
         val queue = FileOfflineFixQueue(tmp.newFile("offline.jsonl"), capacity = 3)
         (1L..5L).forEach { queue.add(report(it)) }

@@ -327,6 +327,7 @@ class LocationTrackingService : Service() {
             fusedClient.removeLocationUpdates(locationCallback)
             locationUpdatesActive = false
         }
+        tripReporter.stopShowingCount()
         trackingRepository.update { TrackingState() }
     }
 

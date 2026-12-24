@@ -99,11 +99,18 @@ import org.onebusaway.vehicletracker.data.OccupancyStatus
      * what the latest report says, so a report without it clears it there.
      */
     @SerialName("occupancy_status") val occupancyStatus: OccupancyStatus? = null,
+    /**
+     * The server's id of the trip the fix was taken on, which the phone keeps with a queued fix so it counts for that
+     * trip once uploaded: the same GTFS trip can be run twice. Only ever in the queue's file, never on the wire, as the
+     * server refuses a field it does not know. Null for a fix queued before this was kept.
+     */
+    @SerialName("local_trip_db_id") val tripDbId: Long? = null,
 )
 
 /**
  * One fix in a history upload: a [LocationReportDto] without the vehicle, which the batch names once, and without its
- * occupancy, which the history endpoint does not take: it refuses a field it does not know with a 400.
+ * occupancy or the phone's own trip id, which the history endpoint does not take: it refuses a field it does not know
+ * with a 400.
  */
 @Serializable data class HistoryPointDto(
     @SerialName("trip_id") val tripId: String? = null,
@@ -122,6 +129,13 @@ import org.onebusaway.vehicletracker.data.OccupancyStatus
     @SerialName("vehicle_id") val vehicleId: String,
     val points: List<HistoryPointDto>,
 )
+
+/**
+ * The answer to a history upload: how many of the batch's fixes the server skipped, as [invalid] or as too coarse
+ * ([ignored]). It has the rest. Its `saved` is left out here, as that is only those newly stored: a fix whose report or
+ * upload got through before, with the answer lost on the way back, is not in it.
+ */
+@Serializable data class HistoryUploadedDto(val invalid: Int = 0, val ignored: Int = 0)
 
 fun LocationReportDto.toHistoryPoint() = HistoryPointDto(
     tripId = tripId, routeId = routeId, startDate = startDate,

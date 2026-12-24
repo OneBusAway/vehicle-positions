@@ -2,9 +2,12 @@ package org.onebusaway.vehicletracker.service
 
 import kotlinx.coroutines.CompletableDeferred
 import org.onebusaway.vehicletracker.data.FakeSessionStore
+import org.onebusaway.vehicletracker.data.FakeTripStateStore
 import org.onebusaway.vehicletracker.data.OfflineFixQueue
 import org.onebusaway.vehicletracker.data.Session
+import org.onebusaway.vehicletracker.data.TrackingRepository
 import org.onebusaway.vehicletracker.data.api.ApiFactory
+import org.onebusaway.vehicletracker.data.api.HistoryUploadedDto
 import org.onebusaway.vehicletracker.data.api.LocationHistoryDto
 import org.onebusaway.vehicletracker.data.api.LocationReportDto
 import org.onebusaway.vehicletracker.data.api.TrackerApi
@@ -24,10 +27,14 @@ suspend fun uploaderFor(
     api: TrackerApi,
     queue: OfflineFixQueue,
     sessions: FakeSessionStore = FakeSessionStore().apply { state.value = signedInDriver },
+    counter: SentCounter = uncounted(),
 ): HistoryUploader {
     queue.claimIfUnowned(signedInAccount)
-    return HistoryUploader(TrackerApiProvider { api }, sessions, queue)
+    return HistoryUploader(TrackerApiProvider { api }, sessions, queue, counter)
 }
+
+/** A counter for a test that looks at no count: no trip is stored. */
+fun uncounted() = SentCounter(TrackingRepository(), FakeTripStateStore())
 
 /** Counts what was asked of the backlog job. */
 class FakeBacklogUploadScheduler : BacklogUploadScheduler {
@@ -39,13 +46,15 @@ class FakeBacklogUploadScheduler : BacklogUploadScheduler {
 
 /**
  * Takes each live report at once, and holds each history upload until [finishUploads] completes. [historyFailure]
- * picks what the upload with that index (from 0) throws once it is let through, or null when it goes through.
+ * picks what the upload with that index (from 0) throws once it is let through, or null when it goes through. One that
+ * goes through takes every fix in it, but for the [skipped].
  */
 class SlowHistoryApi(
     unused: TrackerApi = ApiFactory { "jwt" }.create("http://127.0.0.1/"),
 ) : TrackerApi by unused {
     var liveFailure: Exception? = null
     var historyFailure: (upload: Int) -> Exception? = { null }
+    var skipped = 0
     var liveReports = 0
     val uploads = mutableListOf<String>()
     val finishUploads = CompletableDeferred<Unit>()
@@ -55,11 +64,12 @@ class SlowHistoryApi(
         liveReports++
     }
 
-    override suspend fun postLocationHistory(body: LocationHistoryDto) {
+    override suspend fun postLocationHistory(body: LocationHistoryDto): HistoryUploadedDto {
         val upload = uploads.size
         uploads += body.vehicleId
         finishUploads.await()
         historyFailure(upload)?.let { throw it }
+        return HistoryUploadedDto(invalid = skipped)
     }
 }
 
