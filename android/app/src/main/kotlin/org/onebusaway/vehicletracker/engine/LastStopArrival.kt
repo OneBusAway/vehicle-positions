@@ -14,7 +14,7 @@ internal class LastStopArrival private constructor(
     private val evaluator: AdherenceEvaluator,
     private val lastStopM: Double,
     private val earlierPart: ShapeGeometry,
-    private val endPart: ShapeGeometry,
+    private val lastPart: ShapeGeometry,
     private val justStarted: Boolean,
 ) {
     var reached = false
@@ -26,13 +26,16 @@ internal class LastStopArrival private constructor(
         if (reached) return
         val point = GeoPoint(adherence.fix.latitude, adherence.fix.longitude)
         val toleranceM = evaluator.toleranceM(adherence.fix)
+        val nearEarlierPart = earlierPart.project(point, hint = null).distanceToShape <= toleranceM
+        val nearLastPart = lastPart.project(point, hint = null).distanceToShape <= toleranceM
+        // A shape can run on past the last stop, and back over the earlier part: a vehicle placed there has not driven it.
+        val alongShapeM = adherence.projection.alongShape
+        if (nearEarlierPart && !nearLastPart && alongShapeM < lastStopM - LAST_PART_M) hasDriven = true
+
         // Its own test for being on the route: on a shape drawn through the stops the evaluator's passes every fix, but
         // those lines do meet the road at the stops.
-        val nearEnd = endPart.project(point, hint = null).distanceToShape <= toleranceM
-        val nearEarlierPart = earlierPart.project(point, hint = null).distanceToShape <= toleranceM
-        if (nearEarlierPart && !nearEnd) hasDriven = true
-
-        val isAtLastStop = nearEnd && adherence.projection.alongShape >= lastStopM - ARRIVAL_M
+        val isOnRoute = adherence.projection.distanceToShape <= toleranceM
+        val isAtLastStop = isOnRoute && alongShapeM >= lastStopM - ARRIVAL_M
         reached = isAtLastStop && (hasDriven || !justStarted && !nearEarlierPart)
     }
 
@@ -40,24 +43,24 @@ internal class LastStopArrival private constructor(
         /** How far short of the last stop still counts as at it: room for a queue at the terminal and for GPS error. */
         const val ARRIVAL_M = 50.0
 
-        /** How much of the route before the last stop is its end. Longer than a parked vehicle's fixes wander. */
-        private const val END_PART_M = 200.0
+        /** How much of the route up to the last stop is its last part. Longer than a parked vehicle's fixes wander. */
+        private const val LAST_PART_M = 200.0
 
-        /** Null on a trip with a single stop, or one too short to tell its end from the rest of it. */
+        /** Null on a trip with a single stop, or one too short to tell its last part from the rest of it. */
         fun of(evaluator: AdherenceEvaluator, justStarted: Boolean): LastStopArrival? {
             val lastStopM = evaluator.trip.stops.last().alongShapeM
-            val endFromM = lastStopM - END_PART_M
-            if (endFromM <= evaluator.trip.stops.first().alongShapeM) return null
-            val shape = evaluator.shape
-            val cut = shape.pointAt(endFromM)
-            val (before, after) = shape.points.withIndex().partition { (i, _) -> shape.cumulative[i] < endFromM }
+            val lastPartFromM = lastStopM - LAST_PART_M
+            if (lastPartFromM <= evaluator.trip.stops.first().alongShapeM) return null
             return LastStopArrival(
                 evaluator = evaluator,
                 lastStopM = lastStopM,
-                earlierPart = ShapeGeometry.of(before.map { it.value } + cut) ?: return null,
-                endPart = ShapeGeometry.of(listOf(cut) + after.map { it.value }) ?: return null,
+                earlierPart = evaluator.shape.part(0.0, lastPartFromM) ?: return null,
+                lastPart = evaluator.shape.part(lastPartFromM, lastStopM) ?: return null,
                 justStarted = justStarted,
             )
         }
+
+        private fun ShapeGeometry.part(fromM: Double, toM: Double): ShapeGeometry? =
+            ShapeGeometry.of(listOf(pointAt(fromM)) + points.filterIndexed { i, _ -> cumulative[i] > fromM && cumulative[i] < toM } + pointAt(toM))
     }
 }
