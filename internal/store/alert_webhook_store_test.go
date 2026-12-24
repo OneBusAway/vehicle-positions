@@ -960,6 +960,58 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedSkipsWhenNewerRaisedExists(t 
 	assert.Empty(t, unsent, "must skip cleared alert when a newer raised exists for the same alert")
 }
 
+func TestStore_AlertWebhookOutbox_ListUnsentClearedRecoversWhenNewerRaisedPending(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	// Alert 1 is raised and delivered.
+	alert1ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+	require.NoError(t, err)
+
+	entry1 := alerting.WebhookOutboxEntry{
+		EventID:        "evt-pending-1",
+		AlertHistoryID: &alert1ID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-pending-1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt:  historyTime,
+		CreatedAt:      historyTime,
+	}
+	outbox1ID, err := store.EnqueueAlertWebhook(ctx, entry1)
+	require.NoError(t, err)
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox1ID, historyTime, 1))
+
+	// Alert 1 is cleared, but its cleared webhook wasn't queued.
+	require.NoError(t, store.ClearAlert(ctx, alert1ID, historyTime.Add(2*time.Minute)))
+
+	// The same alert is raised again, but this newer raise remains pending.
+	t2 := historyTime.Add(5 * time.Minute)
+	alert2ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, t2, trip, t2))
+	require.NoError(t, err)
+	require.NotEqual(t, alert1ID, alert2ID)
+
+	entry2 := alerting.WebhookOutboxEntry{
+		EventID:        "evt-pending-2",
+		AlertHistoryID: &alert2ID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-pending-2","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt:  t2,
+		CreatedAt:      t2,
+	}
+	_, err = store.EnqueueAlertWebhook(ctx, entry2)
+	require.NoError(t, err)
+
+	// The missing clear for alert 1 must be recovered while the newer raise is pending.
+	unsent, err := store.ListUnsentClearedAlertHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, unsent, 1)
+	assert.Equal(t, alert1ID, unsent[0].ID)
+}
+
 func TestStore_AlertWebhookOutbox_ListUnsentClearedIgnoresPriorCleared(t *testing.T) {
 	t.Run("legacy cleared from prior episode does not suppress newer episode", func(t *testing.T) {
 		store := storetest.New(t)

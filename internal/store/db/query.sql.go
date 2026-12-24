@@ -177,12 +177,12 @@ WHERE id IN (
           SELECT 1
           FROM alert_webhook_outbox r
           WHERE r.status = 'pending'
-            AND r.id < pending.id
+            AND (r.created_at, r.id) < (pending.created_at, pending.id)
             AND r.payload->>'kind' = pending.payload->>'kind'
             AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
             AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
       )
-    ORDER BY pending.id
+    ORDER BY pending.created_at, pending.id
     LIMIT $3
     FOR UPDATE SKIP LOCKED
 )
@@ -3253,6 +3253,8 @@ WHERE ah.cleared_at IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
       WHERE later.event_type = 'raised'
+        AND later.status = 'delivered'
+        AND later.id > awo.id
         AND later.id > awo.id
         AND later.payload->>'kind' = ah.kind
         AND (later.payload->>'trip_id')::bigint = ah.trip_id

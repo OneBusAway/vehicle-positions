@@ -493,7 +493,9 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 				}
 			}
 		}
-		h.enqueue(h.eventWithHistory(alertCleared, a, &id))
+		ev := h.eventWithHistory(alertCleared, a, &id)
+		ev.createdAt = r.ClearedAt
+		h.enqueue(ev)
 	}
 }
 
@@ -548,6 +550,7 @@ func (h *alertWebhook) Stop() {
 		h.cancel()
 	})
 	h.wg.Wait()
+	h.persistQueuedFallbacks()
 	h.releaseClaimed()
 }
 
@@ -568,6 +571,50 @@ func (h *alertWebhook) releaseClaimed() {
 	defer cancel()
 	if err := h.store.ReleaseClaimedAlertWebhooks(ctx, ids, time.Now()); err != nil {
 		slog.Error("alert webhook: release claimed outbox on stop", "error", err)
+	}
+}
+
+func (h *alertWebhook) persistQueuedFallbacks() {
+	if h.store == nil {
+		return
+	}
+
+	h.mu.Lock()
+	queued := append([]alertWebhookEvent(nil), h.queue...)
+	h.mu.Unlock()
+
+	for _, ev := range queued {
+		if ev.outboxID != 0 {
+			continue
+		}
+
+		body, err := json.Marshal(ev.payload)
+		if err != nil {
+			slog.Error("alert webhook: encode queued fallback for shutdown",
+				"id", ev.payload.ID, "error", err)
+			continue
+		}
+
+		createdAt := ev.createdAt
+		if createdAt.IsZero() {
+			createdAt = time.Now()
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err = h.store.EnqueueAlertWebhook(ctx, WebhookOutboxEntry{
+			EventID:        ev.payload.ID,
+			AlertHistoryID: ev.alertHistoryID,
+			EventType:      ev.payload.Event,
+			Payload:        body,
+			NextAttemptAt:  time.Now(),
+			CreatedAt:      createdAt,
+		})
+		cancel()
+
+		if err != nil {
+			slog.Error("alert webhook: persist queued fallback on shutdown",
+				"id", ev.payload.ID, "error", err)
+		}
 	}
 }
 
@@ -794,6 +841,9 @@ func AheadWords(a *AlertAhead) string {
 // enqueue adds ev to the queue without waiting, so a slow receiver never holds
 // up a check. A full queue drops its oldest post.
 func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
+	if ev.createdAt.IsZero() {
+		ev.createdAt = time.Now()
+	}
 	if h.store != nil {
 		body, err := json.Marshal(ev.payload)
 		if err == nil {
@@ -803,7 +853,7 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 				EventType:      ev.payload.Event,
 				Payload:        body,
 				NextAttemptAt:  time.Now(),
-				CreatedAt:      time.Now(),
+				CreatedAt:      ev.createdAt,
 			})
 			if err == nil {
 				if id == 0 {
@@ -854,8 +904,11 @@ func (h *alertWebhook) sendQueued() {
 	}
 
 	for {
-		ev, ok := h.next()
-		if !ok {
+		h.mu.Lock()
+		candidates := len(h.queue)
+		h.mu.Unlock()
+
+		if candidates == 0 {
 			if h.store != nil && h.claimPending() {
 				continue
 			}
@@ -868,31 +921,74 @@ func (h *alertWebhook) sendQueued() {
 				return
 			}
 		}
-		if h.store != nil && ev.outboxID == 0 && h.hasPendingDurable(ev) {
-			// An in-memory post that fell back when its outbox write failed
-			// waits behind an older durable row for the same alert, so a clear
-			// cannot overtake its own raise (#1297).
-			h.requeue(ev)
-			_ = h.claimPending()
-			select {
-			case <-h.wake:
-			case <-ticker.C:
-			case <-h.ctx.Done():
+
+		blockedForAlert := make(map[alertKey]time.Time)
+		held := 0
+		progress := false
+
+		// Scan the queue snapshot before waiting. A held event for one alert
+		// must not stop ready events for other alerts from being sent.
+		for i := 0; i < candidates; i++ {
+			ev, ok := h.next()
+			if !ok {
+				break
+			}
+
+			if cutoff, blocked := blockedForAlert[ev.key]; blocked &&
+				!ev.createdAt.Before(cutoff) {
+				h.requeue(ev)
+				held++
+				continue
+			}
+
+			if ev.outboxID == 0 && h.store != nil {
+				pending, err := h.hasPendingDurable(ev)
+				if err != nil || pending {
+					if cutoff, exists := blockedForAlert[ev.key]; !exists ||
+						ev.createdAt.Before(cutoff) {
+						blockedForAlert[ev.key] = ev.createdAt
+					}
+					h.requeue(ev)
+					held++
+					continue
+				}
+			}
+
+			result := h.deliver(ev.payload, ev.attempts, ev.outboxID != 0)
+			if h.ctx.Err() != nil {
+				if !result.retryAt.IsZero() && result.err != nil {
+					h.settle(ev, result)
+				}
 				return
 			}
+
+			h.settle(ev, result)
+			progress = true
+		}
+
+		if held == 0 {
 			continue
 		}
-		result := h.deliver(ev.payload, ev.attempts, ev.outboxID != 0)
-		// A post cut short by Stop did not fail. A receiver-requested deadline
-		// is persisted first, so the shutdown release cannot make the row due
-		// before it (#1297).
-		if h.ctx.Err() != nil {
-			if !result.retryAt.IsZero() && result.err != nil {
-				h.settle(ev, result)
-			}
+
+		if h.store != nil && h.claimPending() {
+			continue
+		}
+
+		h.mu.Lock()
+		queued := len(h.queue)
+		h.mu.Unlock()
+
+		// Scan newly enqueued work, or recheck after progress, before sleeping.
+		if progress || queued > held {
+			continue
+		}
+
+		select {
+		case <-h.wake:
+		case <-ticker.C:
+		case <-h.ctx.Done():
 			return
 		}
-		h.settle(ev, result)
 	}
 }
 
@@ -922,10 +1018,11 @@ func (h *alertWebhook) claimPending() bool {
 		}
 		key := keyFromOpenRow(p.Kind, p.TripID, p.GtfsTripID)
 		h.queue = append(h.queue, alertWebhookEvent{
-			outboxID: entry.ID,
-			payload:  p,
-			key:      key,
-			attempts: entry.Attempts,
+			outboxID:  entry.ID,
+			payload:   p,
+			key:       key,
+			attempts:  entry.Attempts,
+			createdAt: entry.CreatedAt,
 		})
 	}
 	return true
@@ -934,18 +1031,28 @@ func (h *alertWebhook) claimPending() bool {
 // hasPendingDurable reports whether the outbox still holds an older pending
 // row for ev's alert, so an in-memory post that fell back when its own
 // enqueue failed cannot overtake a durable one for the same alert (#1297).
-func (h *alertWebhook) hasPendingDurable(ev alertWebhookEvent) bool {
+func (h *alertWebhook) hasPendingDurable(ev alertWebhookEvent) (bool, error) {
 	ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 	defer cancel()
-	pending, err := h.store.HasPendingAlertWebhook(ctx, ev.payload.Kind, ev.payload.TripID, ev.payload.GtfsTripID, ev.createdAt)
+
+	pending, err := h.store.HasPendingAlertWebhook(
+		ctx,
+		ev.payload.Kind,
+		ev.payload.TripID,
+		ev.payload.GtfsTripID,
+		ev.createdAt,
+	)
 	if err != nil {
 		if h.ctx.Err() == nil {
-			slog.Error("alert webhook: check pending outbox for alert", "error", err, "id", ev.payload.ID)
+			slog.Error(
+				"alert webhook: check pending outbox for alert",
+				"error", err,
+				"id", ev.payload.ID,
+			)
 		}
-		// An unreadable outbox must not stall the queue forever.
-		return false
+		return false, err
 	}
-	return pending
+	return pending, nil
 }
 
 // requeue puts ev back at the end of the queue and clears the sending state
@@ -1054,7 +1161,9 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 		} else {
 			h.mu.Lock()
 			if h.last != nil && h.last.EventID == ev.payload.ID {
-				h.last.RetryAt = result.retryAt
+				last := *h.last
+				last.RetryAt = result.retryAt
+				h.last = &last
 			}
 			h.mu.Unlock()
 			delay := time.Until(result.retryAt)
