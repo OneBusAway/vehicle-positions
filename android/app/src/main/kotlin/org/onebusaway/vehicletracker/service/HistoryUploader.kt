@@ -1,8 +1,10 @@
 package org.onebusaway.vehicletracker.service
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.OFFLINE_QUEUE_CAPACITY
@@ -167,9 +169,12 @@ class HistoryUploader private constructor(
         if (offlineQueue.owner() != account) {
             return HistoryUpload.BATCH_SENT
         }
-        offlineQueue.remove(points)
-        // Only once they have left the queue, so fixes that can't leave it, and go again, are not counted twice.
-        oldest.tripDbId?.let { sentCounter.add(it, taken) }
+        // Android can stop the job between the two, and the fixes would be gone without being counted.
+        withContext(NonCancellable) {
+            offlineQueue.remove(points)
+            // Only once they have left the queue, so fixes that can't leave it, and go again, are not counted twice.
+            oldest.tripDbId?.let { sentCounter.add(it, taken) }
+        }
         return HistoryUpload.BATCH_SENT
     }
 

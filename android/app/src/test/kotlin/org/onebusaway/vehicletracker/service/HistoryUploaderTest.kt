@@ -4,8 +4,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -377,6 +379,27 @@ class HistoryUploaderTest {
 
         diskFull = false
         uploader.upload(nowEpochSec = 1020L)
+        assertEquals(trip.tripDbId to 28, trips.sentState)
+    }
+
+    // Android can stop the backlog job at any moment, which cancels its upload.
+    @Test fun `an upload cancelled as its fixes leave the queue still counts them`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val inner = queuedOnTrip(1001L, 1002L)
+        lateinit var upload: Job
+        val queue = object : OfflineFixQueue by inner {
+            override suspend fun remove(fixes: List<LocationReportDto>) {
+                inner.remove(fixes)
+                upload.cancel()
+                yield()
+            }
+        }
+        val trips = storing(trip, sent = 26)
+        val uploader = uploaderFor(api, queue, counter = SentCounter(TrackingRepository(), trips))
+
+        upload = launch { uploader.upload(nowEpochSec = 1020L) }
+        upload.join()
+
         assertEquals(trip.tripDbId to 28, trips.sentState)
     }
 

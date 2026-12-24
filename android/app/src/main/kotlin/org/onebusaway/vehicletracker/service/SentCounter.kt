@@ -26,8 +26,11 @@ class SentCounter @Inject constructor(
     /** A live report and an upload can be counted at once. Under it, no count is lost and no two writes swap places. */
     private val lock = Mutex()
 
-    /** The trip being tracked, whose count is shown; null while none is. */
-    @Volatile private var trackedTripDbId: Long? = null
+    /** Held to show a count, so one is never shown after [stopShowing], over the state the service then empties. */
+    private val showing = Any()
+
+    /** The trip being tracked, whose count is shown; null while none is. Guarded by [showing]. */
+    private var trackedTripDbId: Long? = null
     private var count = 0
 
     /**
@@ -42,14 +45,14 @@ class SentCounter @Inject constructor(
             AppLog.w(TAG, "Could not read the sent count of trip $tripDbId", e)
             0
         }
-        trackedTripDbId = tripDbId
-        tracking.update { it.copy(fixesSent = count) }
+        synchronized(showing) {
+            trackedTripDbId = tripDbId
+            tracking.update { it.copy(fixesSent = count) }
+        }
     }
 
     /** The trip is no longer tracked. What is still counted for it goes to the phone's record only, not on screen. */
-    fun stopShowing() {
-        trackedTripDbId = null
-    }
+    fun stopShowing() = synchronized(showing) { trackedTripDbId = null }
 
     /**
      * Counts [reports] more of trip [tripDbId]'s that the server took, and writes the count down each time, as iOS
@@ -60,9 +63,15 @@ class SentCounter @Inject constructor(
         if (reports <= 0) return
         lock.withLock {
             try {
-                if (tripDbId == trackedTripDbId) {
-                    count += reports
-                    tracking.update { it.copy(fixesSent = count) }
+                val shown = synchronized(showing) {
+                    (tripDbId == trackedTripDbId).also { tracked ->
+                        if (tracked) {
+                            count += reports
+                            tracking.update { it.copy(fixesSent = count) }
+                        }
+                    }
+                }
+                if (shown) {
                     tripStateStore.saveSentCount(tripDbId, count)
                 } else {
                     tripStateStore.addToSentCount(tripDbId, reports)
