@@ -630,11 +630,11 @@ over yet; the trip bar still has **End trip**. Nothing ends by itself: a driver
 who taps neither is still reporting. Once such a trip has ended, the app opens
 **Choose a run** for the same vehicle and route, with the driver's next run
 marked **Next**, or **Now** when it should already have left. That is the next run
-on the same block. In a schedule without blocks it is one that leaves once the
-finished run was due in, from the stop where it ended if any does; with none left
-that day, no run is marked. Back leads to the other routes and vehicles. After a
-trip ended before its last stop the app starts from the vehicle, as after
-signing in.
+on the same block. In a schedule without blocks, or when the block goes on with a
+run from the GTFS frequencies, it is one that leaves once the finished run was
+due in, from the stop where it ended if any does; with none left that day, no run
+is marked. Back leads to the other routes and vehicles. After a trip ended
+before its last stop the app starts from the vehicle, as after signing in.
 
 Teach every driver the same three habits: start the trip before pulling out,
 check there is no dark line under the status card, and end the trip when the
