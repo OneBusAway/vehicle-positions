@@ -353,3 +353,21 @@ func TestTrustedFeed_FutureTimestampIsNotFresh(t *testing.T) {
 	_, ok = f.Lookup(TripKey{"T3", "20260902"}, now)
 	assert.False(t, ok, "ordinary stale is still filtered")
 }
+func TestTrustedFeed_FutureDuplicateDoesNotHideAFreshVehicle(t *testing.T) {
+	now := time.Now()
+	body := feedBytes(t,
+		onTrip("1", "a", "T1", "20260902", now),
+		onTrip("2", "b", "T1", "20260902", now),
+		onTrip("3", "b", "T1", "20260902", now.Add(10*time.Minute)),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(context.Background())
+	key := TripKey{TripID: "T1", StartDate: "20260902"}
+	v, ok := f.Lookup(key, now)
+	assert.False(t, ok, "two fresh vehicles on the trip stay ambiguous")
+	assert.Empty(t, v.VehicleID, "neither vehicle is offered as the only match")
+	assert.True(t, f.Covers(key, now))
+	assert.Equal(t, 2, f.Health()[0].Entities, "the out-of-skew duplicate is dropped at ingest")
+}

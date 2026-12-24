@@ -175,7 +175,7 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
 	}
 	return fetchResult{
-		entities:     vehiclesByTrip(&msg),
+		entities:     vehiclesByTrip(&msg, time.Now()),
 		etag:         resp.Header.Get("ETag"),
 		lastModified: resp.Header.Get("Last-Modified"),
 	}, nil
@@ -187,7 +187,7 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 // vehicle the feed has on it. Two entities are one vehicle only when they
 // carry the same vehicle id, and then the later one in the feed stands; with
 // no id to tell by, each is taken for a vehicle of its own.
-func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
+func vehiclesByTrip(msg *gtfsrt.FeedMessage, now time.Time) map[TripKey][]TrustedVehicle {
 	out := make(map[TripKey][]TrustedVehicle, len(msg.GetEntity()))
 	for _, ent := range msg.GetEntity() {
 		vp := ent.GetVehicle()
@@ -199,6 +199,12 @@ func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 			continue
 		}
 		key := TripKey{TripID: tripID, StartDate: vp.GetTrip().GetStartDate()}
+		if ts := time.Unix(int64(vp.GetTimestamp()), 0); ts.After(now.Add(model.MaxTimestampSkew)) {
+			// A timestamp this far ahead is the feed's error, not the vehicle's
+			// position. Dropping it here keeps it from replacing a good position
+			// for the same vehicle further down, which would hide that vehicle.
+			continue
+		}
 		v := TrustedVehicle{
 			VehicleID: vp.GetVehicle().GetId(),
 			Pos: LatLon{
