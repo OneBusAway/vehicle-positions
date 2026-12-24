@@ -49,12 +49,22 @@ func RequireJSON(w http.ResponseWriter, r *http.Request) bool {
 // reports whether it did, having answered when it didn't: 413 for a body over
 // maxBytes, and 400 for anything else.
 func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	return decodeJSONBody(w, r, dst, maxBytes, http.StatusRequestEntityTooLarge)
+}
+
+// DecodeJSONBodyWithTooLargeStatus is like DecodeJSONBody, except a body over
+// maxBytes is answered with tooLargeStatus instead of 413.
+func DecodeJSONBodyWithTooLargeStatus(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64, tooLargeStatus int) bool {
+	return decodeJSONBody(w, r, dst, maxBytes, tooLargeStatus)
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64, tooLargeStatus int) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	var firstValue bytes.Buffer
 	decoder := json.NewDecoder(io.TeeReader(r.Body, &firstValue))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
-		writeDecodeError(w, err)
+		writeDecodeError(w, err, tooLargeStatus)
 		return false
 	}
 	firstJSON := bytes.Clone(bytes.TrimSpace(firstValue.Bytes()))
@@ -63,8 +73,8 @@ func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes in
 		return false
 	} else if err != io.EOF {
 		// A body whose object fits but whose trailing bytes pass the cap is
-		// still too large, so it gets 413 here too, not 400.
-		writeDecodeError(w, err)
+		// still too large, so it gets tooLargeStatus here too, not a trailing-data error.
+		writeDecodeError(w, err, tooLargeStatus)
 		return false
 	}
 	if bytes.Equal(firstJSON, []byte("null")) {
@@ -74,12 +84,12 @@ func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes in
 	return true
 }
 
-// writeDecodeError answers a failed decode: 413 when the body passed its
-// cap, which the client fixes by sending less, and 400 for JSON it fixes.
-func writeDecodeError(w http.ResponseWriter, err error) {
+// writeDecodeError answers a failed decode: tooLargeStatus when the body passed
+// its cap, and 400 for JSON the client fixes.
+func writeDecodeError(w http.ResponseWriter, err error, tooLargeStatus int) {
 	var maxBytesErr *http.MaxBytesError
 	if errors.As(err, &maxBytesErr) {
-		WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+		WriteJSON(w, tooLargeStatus, map[string]string{"error": "request body too large"})
 		return
 	}
 	WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + SanitizeJSONError(err)})
