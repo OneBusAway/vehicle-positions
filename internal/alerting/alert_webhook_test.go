@@ -1315,6 +1315,10 @@ func (s *fakeWebhookStore) ListScheduledAlertWebhookRetries(_ context.Context, l
 	return out, nil
 }
 
+func (f *fakeWebhookStore) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
+	return false, nil
+}
+
 func (s *fakeWebhookStore) MarkAlertWebhookDelivered(_ context.Context, id int64, _ time.Time, _ int) error {
 	s.mu.Lock()
 	hook := s.onMarkDelivered

@@ -240,6 +240,7 @@ type AlertWebhookStore interface {
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
 	ListScheduledAlertWebhookRetries(ctx context.Context, limit int) ([]WebhookRetrySchedule, error)
+	HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error)
 	ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error
 	CountPendingAlertWebhooks(ctx context.Context) (int, error)
 	MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time, attempts int) error
@@ -293,6 +294,9 @@ type alertWebhookEvent struct {
 	outboxID       int64
 	alertHistoryID *int64
 	attempts       int
+	// createdAt is when the event was built, so an in-memory fallback waits
+	// only behind durable rows for the same alert that are older than it.
+	createdAt time.Time
 }
 
 type webhookDeliveryResult struct {
@@ -717,7 +721,7 @@ func (h *alertWebhook) eventWithHistory(event string, a AlertEntry, histID *int6
 		p.Link = h.cfg.PublicURL + "/admin/trips/" + strconv.FormatInt(a.Trip.ID, 10)
 		p.Text += " " + p.Link
 	}
-	return alertWebhookEvent{key: key, alertHistoryID: histID, payload: p}
+	return alertWebhookEvent{key: key, alertHistoryID: histID, payload: p, createdAt: time.Now()}
 }
 
 // alertText is one sentence on a, for a chat service to show as it is. at is
@@ -864,9 +868,28 @@ func (h *alertWebhook) sendQueued() {
 				return
 			}
 		}
+		if h.store != nil && ev.outboxID == 0 && h.hasPendingDurable(ev) {
+			// An in-memory post that fell back when its outbox write failed
+			// waits behind an older durable row for the same alert, so a clear
+			// cannot overtake its own raise (#1297).
+			h.requeue(ev)
+			_ = h.claimPending()
+			select {
+			case <-h.wake:
+			case <-ticker.C:
+			case <-h.ctx.Done():
+				return
+			}
+			continue
+		}
 		result := h.deliver(ev.payload, ev.attempts, ev.outboxID != 0)
-		// A post cut short by Stop did not fail.
+		// A post cut short by Stop did not fail. A receiver-requested deadline
+		// is persisted first, so the shutdown release cannot make the row due
+		// before it (#1297).
 		if h.ctx.Err() != nil {
+			if !result.retryAt.IsZero() && result.err != nil {
+				h.settle(ev, result)
+			}
 			return
 		}
 		h.settle(ev, result)
@@ -908,6 +931,33 @@ func (h *alertWebhook) claimPending() bool {
 	return true
 }
 
+// hasPendingDurable reports whether the outbox still holds an older pending
+// row for ev's alert, so an in-memory post that fell back when its own
+// enqueue failed cannot overtake a durable one for the same alert (#1297).
+func (h *alertWebhook) hasPendingDurable(ev alertWebhookEvent) bool {
+	ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
+	defer cancel()
+	pending, err := h.store.HasPendingAlertWebhook(ctx, ev.payload.Kind, ev.payload.TripID, ev.payload.GtfsTripID, ev.createdAt)
+	if err != nil {
+		if h.ctx.Err() == nil {
+			slog.Error("alert webhook: check pending outbox for alert", "error", err, "id", ev.payload.ID)
+		}
+		// An unreadable outbox must not stall the queue forever.
+		return false
+	}
+	return pending
+}
+
+// requeue puts ev back at the end of the queue and clears the sending state
+// next() set, so the sender can wait for the durable row it is held behind.
+func (h *alertWebhook) requeue(ev alertWebhookEvent) {
+	h.mu.Lock()
+	h.queue = append(h.queue, ev)
+	h.sending = false
+	h.sendingFromOutbox = false
+	h.mu.Unlock()
+}
+
 func (h *alertWebhook) next() (alertWebhookEvent, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -944,7 +994,9 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 	}()
 
 	h.mu.Lock()
-	h.last = newAlertWebhookDelivery(ev, result.err, time.Now(), result.retryAt)
+	// RetryAt reaches the status only once the outbox write below has
+	// committed: a deadline the store refused must not be shown as scheduled.
+	h.last = newAlertWebhookDelivery(ev, result.err, time.Now(), time.Time{})
 	_, logged := h.failed[ev.key]
 	switch {
 	case ev.payload.Event == alertCleared:
@@ -1000,6 +1052,11 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 		if storeErr != nil {
 			slog.Error("alert webhook: schedule retry", "id", ev.outboxID, "error", storeErr)
 		} else {
+			h.mu.Lock()
+			if h.last != nil && h.last.EventID == ev.payload.ID {
+				h.last.RetryAt = result.retryAt
+			}
+			h.mu.Unlock()
 			delay := time.Until(result.retryAt)
 			if delay > 0 {
 				time.AfterFunc(delay, h.Wake)
@@ -1245,6 +1302,8 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 		}
 		if rows, err := h.store.ListScheduledAlertWebhookRetries(countCtx, 20); err == nil {
 			retries = rows
+		} else if h.ctx.Err() == nil {
+			slog.Error("alert webhook: list scheduled retries", "error", err)
 		}
 		cancel()
 	}
@@ -1265,15 +1324,21 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 	}
 
 	var retryAt time.Time
+	now := time.Now()
 	for _, retry := range retries {
 		if _, claimed := h.claimedIDs[retry.ID]; claimed {
+			continue
+		}
+		// A deadline that has already passed is not a scheduled retry: the
+		// row is due and simply not claimed yet (#1297).
+		if !retry.NextAttemptAt.After(now) {
 			continue
 		}
 		if retryAt.IsZero() || retry.NextAttemptAt.Before(retryAt) {
 			retryAt = retry.NextAttemptAt
 		}
 	}
-	if retryAt.IsZero() && h.last != nil {
+	if retryAt.IsZero() && h.last != nil && h.last.RetryAt.After(now) {
 		retryAt = h.last.RetryAt
 	}
 	return AlertWebhookStatus{

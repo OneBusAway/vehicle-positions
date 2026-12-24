@@ -387,6 +387,10 @@ func (n *NoopStore) ListScheduledAlertWebhookRetries(
 	return nil, nil
 }
 
+func (f *NoopStore) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
+	return false, nil
+}
+
 func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, limit int) ([]alerting.WebhookOutboxEntry, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
