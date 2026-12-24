@@ -1,7 +1,9 @@
 package alerting
 
 import (
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,6 +84,28 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name  string
+		value string
+		want  time.Duration
+	}{
+		{name: "delay seconds", value: "30", want: 30 * time.Second},
+		{name: "HTTP date", value: now.Add(2 * time.Minute).Format(http.TimeFormat), want: 2 * time.Minute},
+		{name: "caps at 24 hours", value: "90000", want: 24 * time.Hour},
+		{name: "past date falls back", value: now.Add(-time.Minute).Format(http.TimeFormat)},
+		{name: "negative falls back", value: "-2"},
+		{name: "malformed falls back", value: "soon"},
+		{name: "missing falls back", value: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, parseRetryAfter(tc.value, now, 24*time.Hour))
 		})
 	}
 }

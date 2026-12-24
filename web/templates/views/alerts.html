@@ -61,8 +61,9 @@
   {{if .Host}}
   <div class="table-wrap"><table class="table table-dense" id="webhook-status">
     <tbody>
-      <tr><td>Last post</td><td>{{with .Last}}{{if .Sent}}<span class="pill pill-ok">Sent</span>{{else}}<span class="pill pill-warn">Failed</span>{{end}} {{.When}}, {{.What}}{{with .Problem}}<span class="sub">{{.}}</span>{{end}}{{else}}<span class="muted">None since the server started</span>{{end}}</td></tr>
+      <tr><td>Last post</td><td>{{with .Last}}{{if .Retrying}}<span class="pill pill-warn">Retry scheduled</span>{{else if .Sent}}<span class="pill pill-ok">Sent</span>{{else}}<span class="pill pill-warn">Failed</span>{{end}} {{.When}}, {{.What}}{{with .Problem}}<span class="sub">{{.}}</span>{{end}}{{if .Retrying}}<span class="sub">Next attempt {{.RetryAt}}</span>{{end}}{{else}}<span class="muted">None since the server started</span>{{end}}</td></tr>
       <tr><td>Waiting to post</td><td>{{.Waiting}}</td></tr>
+      {{if .NextRetryAt}}<tr><td>Next scheduled retry</td><td>{{.NextRetryAt}}</td></tr>{{end}}
       {{if gt .FailedCount 0}}
       <tr><td>Failed outbox deliveries</td><td><span class="pill pill-warn">{{.FailedCount}} failed</span></td></tr>
       {{end}}

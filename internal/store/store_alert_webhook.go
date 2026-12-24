@@ -87,6 +87,32 @@ func (s *Store) EnqueueAlertWebhook(ctx context.Context, entry alerting.WebhookO
 	return id, nil
 }
 
+func (s *Store) ListScheduledAlertWebhookRetries(ctx context.Context, limit int) ([]alerting.WebhookRetrySchedule, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, next_attempt_at
+		FROM alert_webhook_outbox
+		WHERE status = 'pending' AND attempts > 0 AND next_attempt_at > now()
+		ORDER BY next_attempt_at
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list scheduled alert webhook retries: %w", err)
+	}
+	defer rows.Close()
+
+	var out []alerting.WebhookRetrySchedule
+	for rows.Next() {
+		var retry alerting.WebhookRetrySchedule
+		if err := rows.Scan(&retry.ID, &retry.NextAttemptAt); err != nil {
+			return nil, fmt.Errorf("scan scheduled alert webhook retry: %w", err)
+		}
+		out = append(out, retry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read scheduled alert webhook retries: %w", err)
+	}
+	return out, nil
+}
+
 // ClaimPendingAlertWebhooks claims up to limit pending outbox items ready to send.
 func (s *Store) ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]alerting.WebhookOutboxEntry, error) {
 	claimedUntil := now.Add(5 * time.Minute)

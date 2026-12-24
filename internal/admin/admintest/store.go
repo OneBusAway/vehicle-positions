@@ -380,6 +380,13 @@ func (n *NoopStore) EnqueueAlertWebhook(_ context.Context, e alerting.WebhookOut
 	return e.ID, nil
 }
 
+func (n *NoopStore) ListScheduledAlertWebhookRetries(
+	_ context.Context,
+	_ int,
+) ([]alerting.WebhookRetrySchedule, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, limit int) ([]alerting.WebhookOutboxEntry, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()

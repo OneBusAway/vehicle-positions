@@ -199,8 +199,11 @@ few minutes old so a captured post cannot be replayed.
 
 Each attempt times out after 5 seconds. One that cannot connect, times out, or
 is answered `5xx` or `429` is tried again after 1, 2 and 4 seconds; any other
-answer is final, and a redirect is not followed. Posts go out one at a time, in
-order, without holding up the alerts or any request. Deliveries are
+answer is final, and a redirect is not followed. For `429` and `503`, a valid
+`Retry-After` header schedules the next attempt no earlier than the requested
+time (capped at 24 hours) in the durable outbox, so another alert can be sent
+while this one waits. Missing or invalid headers use the normal backoff. Posts
+go out one at a time, in order, without holding up the alerts or any request. Deliveries are
 persisted in the PostgreSQL `alert_webhook_outbox` table and claimed by the
 sender. A post that still fails after all retries is marked `failed` and
 logs one `ERROR` per alert, naming the alert, the host and the status code or
