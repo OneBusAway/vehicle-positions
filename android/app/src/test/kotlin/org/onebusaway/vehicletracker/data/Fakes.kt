@@ -203,6 +203,14 @@ class FakeTripStateStore : TripStateStore {
         tripState.value?.takeIf { it.tripDbId == tripDbId }?.let { tripState.value = it.copy(occupancy = occupancy) }
     }
 
+    /** The trip id and its marks. Read and written for the stored trip only, as [DataStoreTripStateStore] does. */
+    var marksState: Pair<Long, Set<TripMark>>? = null
+    override suspend fun marks(tripDbId: Long): Set<TripMark> =
+        marksState?.takeIf { (id, _) -> id == tripDbId && tripState.value?.tripDbId == tripDbId }?.second.orEmpty()
+    override suspend fun addMark(tripDbId: Long, mark: TripMark) {
+        if (tripState.value?.tripDbId == tripDbId) marksState = tripDbId to marks(tripDbId) + mark
+    }
+
     /** The trip id and its count. Read and written for the stored trip only, as [DataStoreTripStateStore] does. */
     var sentState: Pair<Long, Int>? = null
     override suspend fun sentCount(tripDbId: Long): Int =
