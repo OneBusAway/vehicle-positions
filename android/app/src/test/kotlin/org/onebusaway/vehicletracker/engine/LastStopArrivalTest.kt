@@ -88,6 +88,20 @@ class LastStopArrivalTest {
         assertFalse("resumed there, it could be on its way out", resumed(outAndBack).at(northM = 500.0))
     }
 
+    /** Out for a kilometre and back beside itself, on a trip that ends halfway out. */
+    private val runsBack = t1.copy(
+        shapePoints = listOf(GeoPoint(47.6000, -122.3300), GeoPoint(47.6090, -122.3300), GeoPoint(47.6000, -122.32987)),
+        stops = t1.stops.take(1) + t1.stops.last().copy(alongShapeM = 500.0),
+    )
+
+    @Test fun `on a shape that runs on past the last stop and back over the route`() {
+        val started = justStarted(runsBack)
+        assertEquals(listOf(false, false, false, true), listOf(0.0, 100.0, 400.0, 460.0).map { started.at(it) })
+        val resumed = resumed(runsBack)
+        assertFalse("on its way out, but nearer the way back", resumed.at(northM = 100.0, eastM = 9.0))
+        assertTrue(resumed.at(northM = 480.0))
+    }
+
     @Test fun `on a shape drawn through the stops, only near those lines`() {
         val drawn = t1.copy(shapeFromStops = true)
         assertTrue(resumed(drawn).at(northM = 1000.0))

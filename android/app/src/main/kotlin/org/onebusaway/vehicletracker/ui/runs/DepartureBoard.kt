@@ -69,7 +69,7 @@ private fun boardOf(
     // A run frequencies.txt runs has only its pattern's start, so like an all-day entry in a calendar it belongs to no
     // hour: it is listed first, and the line at now and the Now or Next tag are the timetabled runs' alone.
     val (frequent, timetabled) = runs.partition { it.fromFrequencies }
-    val highlighted = highlightedRun(timetabled, now, finished)
+    val highlighted = highlightedRun(timetabled, now, finished, route = page.runs)
     val nearest = nearestRun(timetabled, now, finished)
     fun placeOf(run: TripRun?) = if (run == null) timetabled.size else timetabled.indexOf(run)
     // The runs come in first-departure order, so every run before the one starting nearest now has gone. After a

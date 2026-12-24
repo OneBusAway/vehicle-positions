@@ -117,6 +117,21 @@ class DepartureBoardTest {
         assertEquals(RunHighlight.NEXT, boards.boards[1].runs.single().highlight)
     }
 
+    @Test fun `a block that goes on with a run frequencies txt runs is not followed past it on any board`() {
+        val boards = boardsAfter(
+            "in1",
+            at(6, 40),
+            run("in1", 6, 28, direction = 0).onBlock("7"),
+            run("in2", 6, 43, direction = 0),
+            run("in3", 9, 0, direction = 0).onBlock("7"),
+            run("out1", 6, 41, direction = 1).onBlock("7").copy(firstStop = "B", lastStop = "A", fromFrequencies = true),
+            run("out2", 6, 50, direction = 1).copy(firstStop = "B", lastStop = "A"),
+        )
+        assertEquals(1, boards.start)
+        assertEquals(listOf(null, RunHighlight.NEXT, null), boards.boards[0].runs.map { it.highlight })
+        assertEquals(listOf(null, RunHighlight.NEXT), boards.boards[1].runs.map { it.highlight })
+    }
+
     @Test fun `with no run left to tag, the board still opens at now, on the direction of the run nearest now`() {
         // The 6:58, due in at 7:08, ended early at 6:50. Every run that leaves once it was due in has been and gone.
         val runs = arrayOf(
