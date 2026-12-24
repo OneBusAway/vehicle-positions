@@ -75,6 +75,31 @@ import Testing
         #expect(session.asksToEnd)
     }
 
+    @Test func keepGoingIsIgnoredWhilePausedOrEnding() async throws {
+        // While paused (after a relaunch), keepGoing must not persist .keepGoing.
+        try await driveToTheLastStop()
+        let paused = relaunched().session
+        #expect(!paused.asksToEnd)
+        paused.keepGoing()
+        #expect(!store.loadMarks(for: 42).contains(.keepGoing))
+
+        // While ending, keepGoing must not persist .keepGoing or suppress asksToEnd
+        // if the end request fails and returns the session to .active.
+        let gate = ManualSleep()
+        api.whileEnding = { try await gate.sleep(for: .zero) }
+        api.endError = APIError.transport("offline")
+        let ending = Task { try await session.end() }
+        #expect(await eventually { gate.asked.count == 1 })
+        #expect(!session.asksToEnd)
+
+        session.keepGoing()
+        #expect(!store.loadMarks(for: 42).contains(.keepGoing))
+
+        gate.fire()
+        await #expect(throws: APIError.self) { try await ending.value }
+        #expect(session.asksToEnd)
+    }
+
     /// Core Location's stream ended, and Resume on the problem line opened a
     /// new one: the trip has still come to its last stop.
     @Test func stillAsksAfterTheStreamIsResumed() async throws {
