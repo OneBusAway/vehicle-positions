@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -51,7 +52,7 @@ type TrustedFeed struct {
 	feeds []*feedState
 }
 
-// NewTrustedFeed builds a poller over urls. maxAge is how old a vehicle
+// NewTrustedFeed builds a poller over URLs. maxAge is how old a vehicle
 // position may be before Lookup ignores it.
 func NewTrustedFeed(urls []string, client *http.Client, maxAge time.Duration) *TrustedFeed {
 	if client == nil {
@@ -262,10 +263,17 @@ func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, 
 			if now.Sub(v.Timestamp) > f.maxAge {
 				continue
 			}
+
+			if v.Timestamp.After(now.Add(model.MaxTimestampSkew)) {
+				continue
+			}
+
 			fresh++
+
 			if fresh == 1 {
 				found = v
 			}
+
 		}
 		most = max(most, fresh)
 	}

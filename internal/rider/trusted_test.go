@@ -332,3 +332,24 @@ func TestTrustedFeed_SeveralVehiclesOnATrip(t *testing.T) {
 		})
 	}
 }
+
+func TestTrustedFeed_FutureTimestampIsNotFresh(t *testing.T) {
+	now := time.Now()
+	body := feedBytes(t,
+		vpEntity("1", "T1", "20260902", 47.60, -122.33, now.Add(2*time.Minute)),
+		vpEntity("2", "T2", "20260902", 47.61, -122.32, now.Add(10*time.Minute)),
+		vpEntity("3", "T3", "20260902", 47.62, -122.31, now.Add(-10*time.Minute)),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(context.Background())
+	_, ok := f.Lookup(TripKey{"T1", "20260902"}, now)
+	assert.True(t, ok, "inside the skew is fresh")
+	assert.True(t, f.Covers(TripKey{"T1", "20260902"}, now))
+	_, ok = f.Lookup(TripKey{"T2", "20260902"}, now)
+	assert.False(t, ok, "beyond the skew in the future is not fresh")
+	assert.False(t, f.Covers(TripKey{"T2", "20260902"}, now))
+	_, ok = f.Lookup(TripKey{"T3", "20260902"}, now)
+	assert.False(t, ok, "ordinary stale is still filtered")
+}
