@@ -336,23 +336,32 @@ func TestTrustedFeed_SeveralVehiclesOnATrip(t *testing.T) {
 func TestTrustedFeed_FutureTimestampIsNotFresh(t *testing.T) {
 	now := time.Now()
 	body := feedBytes(t,
-		vpEntity("1", "T1", "20260902", 47.60, -122.33, now.Add(2*time.Minute)),
-		vpEntity("2", "T2", "20260902", 47.61, -122.32, now.Add(10*time.Minute)),
-		vpEntity("3", "T3", "20260902", 47.62, -122.31, now.Add(-10*time.Minute)),
+		vpEntity("1", "T1", "20260902", 47.60, -122.33, now.Add(2*time.Minute)),   // inside the skew
+		vpEntity("2", "T2", "20260902", 47.61, -122.32, now.Add(10*time.Minute)),  // beyond it
+		vpEntity("3", "T3", "20260902", 47.62, -122.31, now.Add(-10*time.Minute)), // ordinary stale
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
 	defer srv.Close()
+
 	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
 	f.Poll(context.Background())
+
 	_, ok := f.Lookup(TripKey{"T1", "20260902"}, now)
-	assert.True(t, ok, "inside the skew is fresh")
+	assert.True(t, ok, "a timestamp inside MaxTimestampSkew of now is still fresh")
 	assert.True(t, f.Covers(TripKey{"T1", "20260902"}, now))
+
 	_, ok = f.Lookup(TripKey{"T2", "20260902"}, now)
-	assert.False(t, ok, "beyond the skew in the future is not fresh")
+	assert.False(t, ok, "a timestamp beyond MaxTimestampSkew in the future is not fresh")
 	assert.False(t, f.Covers(TripKey{"T2", "20260902"}, now))
+
 	_, ok = f.Lookup(TripKey{"T3", "20260902"}, now)
-	assert.False(t, ok, "ordinary stale is still filtered")
+	assert.False(t, ok, "an ordinary stale timestamp is still filtered")
 }
+
+// A duplicate of a vehicle whose later copy is dated too far ahead must not
+// replace the good copy: doing so drops that vehicle from the count and leaves
+// another vehicle as the only match, which would contradict a rider who is
+// right. Both vehicles stay counted, so the trip is covered but ambiguous.
 func TestTrustedFeed_FutureDuplicateDoesNotHideAFreshVehicle(t *testing.T) {
 	now := time.Now()
 	body := feedBytes(t,
@@ -362,12 +371,40 @@ func TestTrustedFeed_FutureDuplicateDoesNotHideAFreshVehicle(t *testing.T) {
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
 	defer srv.Close()
+
 	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
 	f.Poll(context.Background())
+
 	key := TripKey{TripID: "T1", StartDate: "20260902"}
 	v, ok := f.Lookup(key, now)
 	assert.False(t, ok, "two fresh vehicles on the trip stay ambiguous")
 	assert.Empty(t, v.VehicleID, "neither vehicle is offered as the only match")
 	assert.True(t, f.Covers(key, now))
 	assert.Equal(t, 2, f.Health()[0].Entities, "the out-of-skew duplicate is dropped at ingest")
+}
+
+// The ingest clock and the lookup clock are not the same one, so a duplicate
+// dated between the two bounds must not cost the good copy its place: with the
+// duplicate kept as a separate candidate and filtered at lookup, the vehicle it
+// duplicates stays counted and the trip stays ambiguous.
+func TestTrustedFeed_FutureDuplicateAcrossClocks(t *testing.T) {
+	now := time.Now()
+	lookupAt := now.Add(-2 * time.Minute)
+	body := feedBytes(t,
+		onTrip("1", "a", "T1", "20260902", now),
+		onTrip("2", "b", "T1", "20260902", now),
+		onTrip("3", "b", "T1", "20260902", now.Add(4*time.Minute)),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(context.Background())
+
+	key := TripKey{TripID: "T1", StartDate: "20260902"}
+	v, ok := f.Lookup(key, lookupAt)
+	assert.False(t, ok, "both vehicles stay counted, so neither is offered alone")
+	assert.Empty(t, v.VehicleID)
+	assert.True(t, f.Covers(key, lookupAt))
+	assert.Equal(t, 2, f.Health()[0].Entities, "the duplicate does not add a vehicle")
 }
