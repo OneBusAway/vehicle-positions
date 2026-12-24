@@ -109,6 +109,13 @@ interface TripStateStore {
     suspend fun saveSentCount(tripDbId: Long, count: Int)
 
     /**
+     * Adds [reports] to the count kept for trip [tripDbId], for when nothing holds the count in memory: the app was
+     * killed, and the trip's queued reports are uploaded before the driver resumes it. As [saveSentCount] does, it
+     * writes nothing once that trip is no longer the stored one.
+     */
+    suspend fun addToSentCount(tripDbId: Long, reports: Int)
+
+    /**
      * Clears the active trip but keeps its server id in [unconfirmedEnds], under the driver who
      * started it, in one write so a crash between the two cannot lose it: the server keeps the
      * trip open until it hears the end, and refuses that driver's every start until then.
@@ -288,6 +295,12 @@ class DataStoreTripStateStore(
     override suspend fun saveSentCount(tripDbId: Long, count: Int) {
         dataStore.edit { prefs ->
             if (prefs[Keys.TRIP_DB_ID] == tripDbId) prefs[Keys.TRIP_SENT_COUNT] = count
+        }
+    }
+
+    override suspend fun addToSentCount(tripDbId: Long, reports: Int) {
+        dataStore.edit { prefs ->
+            if (prefs[Keys.TRIP_DB_ID] == tripDbId) prefs[Keys.TRIP_SENT_COUNT] = (prefs[Keys.TRIP_SENT_COUNT] ?: 0) + reports
         }
     }
 

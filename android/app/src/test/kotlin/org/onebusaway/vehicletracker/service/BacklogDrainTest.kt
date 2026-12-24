@@ -48,9 +48,12 @@ class BacklogDrainTest {
         queue: OfflineFixQueue,
         uploader: HistoryUploader,
         scheduler: BacklogUploadScheduler = FakeBacklogUploadScheduler(),
+        tracking: TrackingRepository = TrackingRepository(),
+        trips: FakeTripStateStore = FakeTripStateStore(),
+        counter: SentCounter = SentCounter(tracking, trips),
     ): TripReporter {
         var now = 0L
-        return TripReporter(TrackerApiProvider { api }, TrackingRepository(), { now += REPORT_INTERVAL_MS; now }, queue, uploader, scheduler, FakeTripStateStore())
+        return TripReporter(TrackerApiProvider { api }, tracking, { now += REPORT_INTERVAL_MS; now }, queue, uploader, scheduler, trips, counter)
     }
 
     private fun fix(ts: Long) = LocationFix(-1.29, 36.82, bearing = 180.0, speed = 8.5, accuracy = 12.0, timeEpochSec = ts)
@@ -284,6 +287,31 @@ class BacklogDrainTest {
         queue.claimFor(offlineQueueAccount("http://localhost/", "next@example.com"))
         assertFalse(drain.run())
         assertEquals(emptyList<String>(), api.uploads)
+    }
+
+    // Most of a backlog goes this way: the job starts as soon as the phone has a connection again.
+    @Test fun `the fixes the job uploads during the trip count beside the live reports`() = runTest {
+        val api = SlowHistoryApi()
+        val queue = FakeOfflineFixQueue()
+        (1001L..1100L).forEach { queue.add(queuedFix("van-1", timestamp = it).copy(tripDbId = trip.tripDbId)) }
+        val tracking = TrackingRepository()
+        val trips = FakeTripStateStore().apply { tripState.value = trip; sentState = trip.tripDbId to 26 }
+        val counter = SentCounter(tracking, trips)
+        val uploader = uploaderFor(api, queue, counter = counter)
+        val reporter = reporterSharing(api, queue, uploader, tracking = tracking, trips = trips, counter = counter)
+        reporter.carryOnCount(trip)
+
+        val job = async { drainWith(uploader).run() }
+        runCurrent()
+        reporter.report(trip, fix(ts = 1120L))
+        assertEquals("only the live report has gone", 27, tracking.state.value.fixesSent)
+
+        api.finishUploads.complete(Unit)
+        assertFalse(job.await())
+
+        assertEquals("two batches", 2, api.uploads.size)
+        assertEquals(127, tracking.state.value.fixesSent)
+        assertEquals(trip.tripDbId to 127, trips.sentState)
     }
 
     /** A queue whose file fails: the calls switched on throw. */

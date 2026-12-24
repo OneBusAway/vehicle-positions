@@ -49,6 +49,7 @@ import org.onebusaway.vehicletracker.service.BacklogUploadScheduler
 import org.onebusaway.vehicletracker.service.HistoryUploader
 import org.onebusaway.vehicletracker.service.LocationFix
 import org.onebusaway.vehicletracker.service.REPORT_INTERVAL_MS
+import org.onebusaway.vehicletracker.service.SentCounter
 import org.onebusaway.vehicletracker.service.ServiceController
 import org.onebusaway.vehicletracker.service.TripReporter
 import org.onebusaway.vehicletracker.ui.tracking.TrackingScreen
@@ -102,8 +103,11 @@ class OccupancyReportTest {
         val sessions = EncryptedSessionStore(context.sessionDataStore, KeystoreCryptor())
         val queue = FileOfflineFixQueue(File(context.cacheDir, "occupancy-test-queue").apply { delete() })
         var elapsedMs = 0L
+        val tracking = TrackingRepository()
+        val counter = SentCounter(tracking, trips)
+        val uploader = HistoryUploader(api, sessions, queue, counter)
         val reporter = TripReporter(
-            api, TrackingRepository(), { elapsedMs += REPORT_INTERVAL_MS; elapsedMs }, queue, HistoryUploader(api, sessions, queue), NoBacklogJob, trips,
+            api, tracking, { elapsedMs += REPORT_INTERVAL_MS; elapsedMs }, queue, uploader, NoBacklogJob, trips, counter,
         )
         val tripRepository = TripRepository(api, trips, DataStoreVehiclePrefsStore(context.vehiclePrefsDataStore), sessions, clock = { 0L })
         val geometry = FileTripGeometryStore(File(context.cacheDir, "occupancy-test-geometry"))

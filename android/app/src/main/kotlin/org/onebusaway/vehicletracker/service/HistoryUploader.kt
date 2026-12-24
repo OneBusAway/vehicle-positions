@@ -3,6 +3,7 @@ package org.onebusaway.vehicletracker.service
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
 import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.OFFLINE_QUEUE_CAPACITY
 import org.onebusaway.vehicletracker.data.OfflineFixQueue
@@ -57,19 +58,22 @@ class HistoryUploader private constructor(
     private val boundApiProvider: (expectedServerUrl: String, expectedAccount: String) -> BoundApi?,
     private val sessionStore: SessionStore,
     private val offlineQueue: OfflineFixQueue,
+    private val sentCounter: SentCounter,
 ) {
     @Inject
     constructor(
         boundApiProvider: BoundApiProvider,
         sessionStore: SessionStore,
         offlineQueue: OfflineFixQueue,
-    ) : this({ _, expectedAccount -> boundApiProvider.forAccount(expectedAccount) }, sessionStore, offlineQueue)
+        sentCounter: SentCounter,
+    ) : this({ _, expectedAccount -> boundApiProvider.forAccount(expectedAccount) }, sessionStore, offlineQueue, sentCounter)
 
     constructor(
         apiProvider: TrackerApiProvider,
         sessionStore: SessionStore,
         offlineQueue: OfflineFixQueue,
-    ) : this({ expectedServerUrl, _ -> BoundApi(expectedServerUrl, apiProvider.get()) }, sessionStore, offlineQueue)
+        sentCounter: SentCounter,
+    ) : this({ expectedServerUrl, _ -> BoundApi(expectedServerUrl, apiProvider.get()) }, sessionStore, offlineQueue, sentCounter)
     private val lock = Mutex()
 
     /** How many [BacklogDrain]s are working through the queue: see [jobRunning]. */
@@ -106,10 +110,12 @@ class HistoryUploader private constructor(
     suspend fun upload(nowEpochSec: Long): HistoryUpload = lock.withLock { uploadOneBatch(nowEpochSec) }
 
     /**
-     * Uploads the oldest queued fixes for one vehicle. A batch the server refuses for good (bad
-     * data, a vehicle no longer assigned, a server without the endpoint) is dropped; one that
-     * fails for now (no connection, an expired sign-in, the rate limit, a server error) stays for
-     * the next try.
+     * Uploads the oldest queued fixes for one trip, and adds those the server took to that trip's sent count. The
+     * server says only how many of a batch it skipped, not which, so a batch never mixes two trips.
+     *
+     * A batch the server refuses for good (bad data, a vehicle no longer assigned, a server without the endpoint) is
+     * dropped; one that fails for now (no connection, an expired sign-in, the rate limit, a server error) stays for the
+     * next try.
      *
      * @throws IOException when the queue's file can't be read or updated.
      */
@@ -131,8 +137,9 @@ class HistoryUploader private constructor(
             offlineQueue.remove(expired)
             queued = offlineQueue.oldest(HISTORY_BATCH)
         }
-        val vehicleId = queued.firstOrNull()?.vehicleId ?: return HistoryUpload.NOTHING_QUEUED
-        val points = queued.take(HISTORY_BATCH).takeWhile { it.vehicleId == vehicleId }
+        val oldest = queued.firstOrNull() ?: return HistoryUpload.NOTHING_QUEUED
+        val vehicleId = oldest.vehicleId
+        val points = queued.take(HISTORY_BATCH).takeWhile { it.vehicleId == vehicleId && it.tripDbId == oldest.tripDbId }
         // Re-check before talking to the server so an interleaved sign-in or sign-out while reading
         // the queue never uploads these fixes under another driver or to another server.
         if (!hasSession(account)) return HistoryUpload.NOT_SIGNED_IN
@@ -140,14 +147,19 @@ class HistoryUploader private constructor(
         if (bound == null || !sameServer(bound.serverUrl, serverUrl)) {
             return if (hasSession(account)) HistoryUpload.KEPT else HistoryUpload.NOT_SIGNED_IN
         }
+        var taken = 0
         try {
-            bound.api.postLocationHistory(LocationHistoryDto(vehicleId, points.map { it.toHistoryPoint() }))
+            val answer = bound.api.postLocationHistory(LocationHistoryDto(vehicleId, points.map { it.toHistoryPoint() }))
+            taken = points.size - answer.invalid - answer.ignored
         } catch (e: HttpException) {
             if (e.code() !in PERMANENT_HISTORY_REFUSALS) {
                 AppLog.w(TAG, "Keeping queued fixes after HTTP ${e.code()}", e)
                 return HistoryUpload.KEPT
             }
             AppLog.w(TAG, "Dropping ${points.size} queued fixes after HTTP ${e.code()}", e)
+        } catch (e: SerializationException) {
+            // Taken, but the answer can't be read, so how many were skipped is not known: none are counted.
+            AppLog.w(TAG, "Could not read the answer to a history upload", e)
         } catch (e: IOException) {
             AppLog.w(TAG, "Keeping queued fixes after network failure", e)
             return if (hasSession(account)) HistoryUpload.KEPT else HistoryUpload.NOT_SIGNED_IN
@@ -156,6 +168,8 @@ class HistoryUploader private constructor(
             return HistoryUpload.BATCH_SENT
         }
         offlineQueue.remove(points)
+        // Only once they have left the queue, so fixes that can't leave it, and go again, are not counted twice.
+        oldest.tripDbId?.let { sentCounter.add(it, taken) }
         return HistoryUpload.BATCH_SENT
     }
 

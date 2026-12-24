@@ -210,6 +210,7 @@ class FakeTripStateStore : TripStateStore {
     override suspend fun saveSentCount(tripDbId: Long, count: Int) {
         if (tripState.value?.tripDbId == tripDbId) sentState = tripDbId to count
     }
+    override suspend fun addToSentCount(tripDbId: Long, reports: Int) = saveSentCount(tripDbId, sentCount(tripDbId) + reports)
 
     /** Keeps the end under the trip's own driver and server, as [DataStoreTripStateStore] does. */
     override suspend fun endActiveTripLocally(signedInDriverId: String?) {

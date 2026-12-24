@@ -65,7 +65,12 @@ class TripReporterTest {
         queue: OfflineFixQueue = FakeOfflineFixQueue(),
         scheduler: BacklogUploadScheduler = FakeBacklogUploadScheduler(),
         trips: TripStateStore = FakeTripStateStore(),
-    ) = TripReporter(TrackerApiProvider { api }, tracking, elapsedMs, queue, uploaderFor(api, queue), scheduler, trips)
+    ): TripReporter {
+        val counter = SentCounter(tracking, trips)
+        val uploader = uploaderFor(api, queue, counter = counter)
+        // As the service does before the first report.
+        return TripReporter(TrackerApiProvider { api }, tracking, elapsedMs, queue, uploader, scheduler, trips, counter).apply { carryOnCount(trip) }
+    }
 
     private suspend fun reporterWith(
         server: MockWebServer,
@@ -108,7 +113,7 @@ class TripReporterTest {
     }
 
     /** A reporter whose client refreshes the token as the app's does, for [session] on [server]. */
-    private fun refreshingReporterWith(
+    private suspend fun refreshingReporterWith(
         server: MockWebServer,
         session: (serverUrl: String) -> Session,
     ): Pair<TripReporter, TrackingRepository> {
@@ -117,7 +122,12 @@ class TripReporterTest {
         val holder = ApiHolder(sessions, CoroutineScope(Job().apply { cancel() }), clock = { 1000L })
         val api = TrackerApiProvider(holder::api)
         val queue = FakeOfflineFixQueue()
-        return TripReporter(api, tracking, steppingClock(), queue, HistoryUploader(api, sessions, queue), FakeBacklogUploadScheduler(), FakeTripStateStore()) to tracking
+        val trips = FakeTripStateStore()
+        val counter = SentCounter(tracking, trips)
+        val uploader = HistoryUploader(api, sessions, queue, counter)
+        val reporter = TripReporter(api, tracking, steppingClock(), queue, uploader, FakeBacklogUploadScheduler(), trips, counter)
+        reporter.carryOnCount(trip)
+        return reporter to tracking
     }
 
     @Test fun `401 with no refresh token sets AUTH_EXPIRED`() = runTest {
@@ -1079,11 +1089,79 @@ class TripReporterTest {
         val (reporter, tracking) = reporterWith(server, trips = trips)
         reporter.carryOnCount(trip)
 
+        reporter.stopShowingCount()
         tracking.update { TrackingState() }
         reporter.report(trip, fix())
 
         assertEquals("not 1 over the trip's 141", trip.tripDbId to 142, trips.sentState)
+        assertEquals("nothing shows it once the service has stopped", 0, tracking.state.value.fixesSent)
         server.close()
+    }
+
+    // Reports kept through an outage reach the server too, just later, so the driver's number has them (#1255).
+    @Test fun `reports kept through an outage are counted once they are uploaded`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val tracking = TrackingRepository()
+        val trips = storing(trip)
+        val reporter = reporterFor(api, tracking, trips = trips)
+
+        reporter.report(trip, fix(1000))
+        api.liveFailure = IOException("unreachable")
+        (1010L..1030L step 10).forEach { reporter.report(trip, fix(it)) }
+        assertEquals("none of the three has gone yet", 1, tracking.state.value.fixesSent)
+
+        api.liveFailure = null
+        reporter.report(trip, fix(1040))
+        assertEquals(5, tracking.state.value.fixesSent)
+        assertEquals(trip.tripDbId to 5, trips.sentState)
+    }
+
+    // The driver ran the same GTFS trip twice on one vehicle, so only the server's trip id tells the two apart.
+    @Test fun `reports kept on an earlier trip are uploaded apart and not counted for this one`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val queue = FakeOfflineFixQueue().apply {
+            add(queuedFix(trip.vehicleId, timestamp = 900L).copy(tripDbId = 6L))
+            add(queuedFix(trip.vehicleId, timestamp = 910L).copy(tripDbId = 6L))
+            add(queuedFix(trip.vehicleId, timestamp = 1000L).copy(tripDbId = trip.tripDbId))
+        }
+        val tracking = TrackingRepository()
+        val trips = storing(trip)
+        val reporter = reporterFor(api, tracking, queue = queue, trips = trips)
+
+        reporter.report(trip, fix(1010))
+        assertEquals("the earlier trip's two went, and stay out of the count", 1, tracking.state.value.fixesSent)
+        assertEquals("this trip's waits for a batch of its own", listOf(1000L), queue.queued.map { it.timestamp })
+
+        reporter.report(trip, fix(1020))
+        assertEquals("two live and one uploaded", 3, tracking.state.value.fixesSent)
+        assertEquals(trip.tripDbId to 3, trips.sentState)
+    }
+
+    @Test fun `a fix queued by a build that did not keep its trip is uploaded and not counted`() = runTest {
+        val api = SlowHistoryApi().apply { finishUploads.complete(Unit) }
+        val queue = FakeOfflineFixQueue().apply { add(queuedFix(trip.vehicleId, timestamp = 1000L)) }
+        val tracking = TrackingRepository()
+        val reporter = reporterFor(api, tracking, queue = queue, trips = storing(trip))
+
+        reporter.report(trip, fix(1010))
+
+        assertEquals(0, queue.queued.size)
+        assertEquals(1, tracking.state.value.fixesSent)
+    }
+
+    @Test fun `a batch refused for good adds nothing to the count`() = runTest {
+        val api = SlowHistoryApi().apply {
+            finishUploads.complete(Unit)
+            historyFailure = { HttpException(Response.error<Unit>(403, "{}".toResponseBody())) }
+        }
+        val queue = FakeOfflineFixQueue().apply { add(queuedFix(trip.vehicleId, timestamp = 1000L).copy(tripDbId = trip.tripDbId)) }
+        val tracking = TrackingRepository()
+        val reporter = reporterFor(api, tracking, queue = queue, trips = storing(trip))
+
+        reporter.report(trip, fix(1010))
+
+        assertEquals("dropped", 0, queue.queued.size)
+        assertEquals(1, tracking.state.value.fixesSent)
     }
 
     @Test fun `a count that cannot be kept leaves the trip reporting`() = runTest {

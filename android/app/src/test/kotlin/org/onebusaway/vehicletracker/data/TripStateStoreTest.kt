@@ -452,6 +452,18 @@ class TripStateStoreTest {
         assertEquals("the same id from another driver on another server is another trip", 0, store.sentCount(8L))
     }
 
+    @Test fun `uploaded reports are added to the stored trip's count, and to no other's`() = runTest {
+        val store = DataStoreTripStateStore(newDataStore(), nairobi)
+        store.saveActiveTrip(trip7)
+
+        store.addToSentCount(7L, 4)
+        store.addToSentCount(7L, 2)
+        assertEquals(6, store.sentCount(7L))
+
+        store.addToSentCount(6L, 80)
+        assertEquals("the trip before this one", 6, store.sentCount(7L))
+    }
+
     @Test fun `an IO failure when reading trip state falls back to empty instead of throwing`() = runTest {
         val store = DataStoreTripStateStore(FailingDataStore(IOException("disk error")), nairobi)
 
