@@ -392,6 +392,7 @@ private class RouteMapController(
     }
 
     init {
+        loadMapEngine()
         MapLibre.getInstance(context)
         mapView = MapView(context)
         // MapLibre's own description ("Showing a Map created with MapLibre...") is English in most of the app's
