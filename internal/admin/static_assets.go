@@ -50,6 +50,24 @@ var embeddedStatic = sync.OnceValues(func() (*staticAssets, error) {
 	return newStaticAssets(web.Files, "static")
 })
 
+// Host /etc/mime.types varies across distributions (for example, RHEL/Rocky
+// maps .woff2 to font/woff), while Go's built-in table omits .woff2.
+var staticContentTypes = map[string]string{
+	".woff2": "font/woff2",
+}
+
+// staticContentType resolves the MIME type for an embedded static asset.
+func staticContentType(name string, body []byte) string {
+	ext := strings.ToLower(path.Ext(name))
+	if contentType, ok := staticContentTypes[ext]; ok {
+		return contentType
+	}
+	if contentType := mime.TypeByExtension(ext); contentType != "" {
+		return contentType
+	}
+	return http.DetectContentType(body)
+}
+
 // newStaticAssets reads every file under root in fsys, and knows each by its
 // path below root.
 func newStaticAssets(fsys fs.FS, root string) (*staticAssets, error) {
@@ -69,10 +87,7 @@ func newStaticAssets(fsys fs.FS, root string) (*staticAssets, error) {
 		sum := sha256.Sum256(body)
 		fmt.Fprintf(set, "%s %x\n", name, sum)
 
-		contentType := mime.TypeByExtension(path.Ext(name))
-		if contentType == "" {
-			contentType = http.DetectContentType(body)
-		}
+		contentType := staticContentType(name, body)
 		file := &staticFile{contentType: contentType, etag: `"` + hex.EncodeToString(sum[:8]) + `"`, body: body}
 		if gzipped := gzipBytes(body); len(gzipped) < len(body)*9/10 {
 			file.gzipped = gzipped

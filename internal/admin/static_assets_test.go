@@ -86,6 +86,16 @@ func TestNewStaticAssets_ReadsATypeTheExtensionDoesNotGive(t *testing.T) {
 	assert.Equal(t, "font/woff2", assets.files["font.webfont-2"].contentType)
 }
 
+func TestNewStaticAssets_ForcesFontWoff2RegardlessOfHostMimeTypes(t *testing.T) {
+	assets, err := newStaticAssets(fstest.MapFS{
+		"static/fonts/font.woff2": {Data: []byte("non-woff2-magic-bytes")},
+	}, "static")
+	require.NoError(t, err)
+
+	require.NotNil(t, assets.files["fonts/font.woff2"])
+	assert.Equal(t, "font/woff2", assets.files["fonts/font.woff2"].contentType)
+}
+
 func TestNewStaticAssets_CompressesOnlyWhatShrinks(t *testing.T) {
 	text := strings.Repeat("body { color: red } ", 200)
 	// Bytes with no pattern to them, as a compressed font's are.
