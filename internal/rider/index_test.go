@@ -260,6 +260,28 @@ func TestServiceDateFor_PicksTheNearestRun(t *testing.T) {
 	}
 }
 
+func TestServiceDateFor_SpringForwardAnchorAlreadyPassed(t *testing.T) {
+	ix := fixtureIndexEditedFiles(t, map[string]string{
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SUN,0,0,0,0,0,0,1,20260101,20261231\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n",
+		"trips.txt": "route_id,service_id,trip_id,shape_id,trip_headsign,direction_id\n" +
+			"R1,SUN,T_SUN,S1,North,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+			stopTimeRow("T_SUN", "00:20:00", "ST1", 1, "0") +
+			stopTimeRow("T_SUN", "00:40:00", "ST3", 2, "1001"),
+	})
+	la := ix.Timezone()
+	trip, ok := ix.Trip("T_SUN")
+	require.True(t, ok)
+
+	// On 2026-03-07 at 23:30 PST, Sunday 2026-03-08's ServiceDayStart (23:00 PST)
+	// has already begun because clocks spring forward at 02:00.
+	assert.Equal(t, "20260308", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 23, 30, 0, 0, la)))
+	// Before 23:00 PST Sunday's service anchor has not started yet.
+	assert.Equal(t, "20260307", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 22, 55, 0, 0, la)))
+}
+
 // TestWithLateGrace: the day before's run counts for as long after its last
 // arrival as the index is told a run may be late, and the index it was made
 // from keeps its own. T3 runs on weekdays from 25:00 to 25:20, so on Saturday
