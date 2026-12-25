@@ -115,7 +115,7 @@ func (s *Store) ListScheduledAlertWebhookRetries(ctx context.Context, limit int)
 }
 
 // HasPendingAlertWebhook reports whether the outbox still holds a pending row
-// for the same alert that was created before createdBefore, so an in-memory
+// for the same alert that was created at or before createdBefore, so an in-memory
 // fallback post can wait behind it (#1297).
 func (s *Store) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
 	var pending bool

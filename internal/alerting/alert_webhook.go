@@ -1094,6 +1094,7 @@ func (h *alertWebhook) claimPending() bool {
 	}
 	claimCtx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 	defer cancel()
+
 	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, time.Now(), 10)
 	if err != nil {
 		if h.ctx.Err() == nil {
@@ -1104,15 +1105,30 @@ func (h *alertWebhook) claimPending() bool {
 	if len(entries) == 0 {
 		return false
 	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	if h.claimedIDs == nil {
+		h.claimedIDs = make(map[int64]struct{})
+	}
+
+	added := false
+	now := time.Now()
 	for _, entry := range entries {
-		h.claimedIDs[entry.ID] = struct{}{}
+		if _, alreadyClaimed := h.claimedIDs[entry.ID]; alreadyClaimed {
+			continue
+		}
+		if deadline, guarded := h.retryDeadlines[entry.ID]; guarded && deadline.After(now) {
+			continue
+		}
+
 		var p alertWebhookPayload
 		if err := json.Unmarshal(entry.Payload, &p); err != nil {
 			continue
 		}
 		key := keyFromOpenRow(p.Kind, p.TripID, p.GtfsTripID)
+		h.claimedIDs[entry.ID] = struct{}{}
 		h.queue = append(h.queue, alertWebhookEvent{
 			outboxID:  entry.ID,
 			payload:   p,
@@ -1120,8 +1136,9 @@ func (h *alertWebhook) claimPending() bool {
 			attempts:  entry.Attempts,
 			createdAt: entry.CreatedAt,
 		})
+		added = true
 	}
-	return true
+	return added
 }
 
 // hasPendingDurable reports whether the outbox still holds an older pending
