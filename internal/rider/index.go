@@ -445,10 +445,11 @@ func (ix *Index) ActiveOn(trip *TripInfo, serviceDate string) bool {
 	return ix.activeOn(trip, day, key)
 }
 
-// serviceDay parses a "YYYYMMDD" service date into the day it names in the
-// feed's timezone and that day's calendar key; ok is false for anything else.
+// serviceDay parses a "YYYYMMDD" service date as a UTC civil date and its
+// calendar key so timezones that skip local midnight on DST boundaries cannot
+// shift the date back a day; ok is false for anything else.
 func (ix *Index) serviceDay(serviceDate string) (day time.Time, key int, ok bool) {
-	day, err := time.ParseInLocation(serviceDateLayout, serviceDate, ix.tz)
+	day, err := time.Parse(serviceDateLayout, serviceDate)
 	if err != nil {
 		return time.Time{}, 0, false
 	}
@@ -607,9 +608,10 @@ func runGap(first, last, now time.Time) time.Duration {
 }
 
 // ServiceDayStart returns the instant a "YYYYMMDD" service day starts: noon
-// local time minus twelve hours, which is midnight except on DST boundaries.
+// local time on that civil date minus twelve hours, which is midnight except
+// on DST boundaries.
 func ServiceDayStart(serviceDate string, loc *time.Location) (time.Time, error) {
-	day, err := time.ParseInLocation(serviceDateLayout, serviceDate, loc)
+	day, err := time.Parse(serviceDateLayout, serviceDate)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("rider: invalid service date %q: %w", serviceDate, err)
 	}
@@ -808,7 +810,13 @@ func cloneInt32(p *int32) *int32 {
 
 // dateKey reduces an instant to a comparable YYYYMMDD integer in its own
 // location, so dates parsed in different zones still compare by calendar day.
+// go-gtfs parses calendar dates with time.ParseInLocation; when local midnight
+// is skipped by DST (leaving the instant at 23:xx the evening before), adding
+// 12 hours lands back on the intended civil date.
 func dateKey(t time.Time) int {
+	if t.Hour() >= 12 {
+		t = t.Add(12 * time.Hour)
+	}
 	y, m, d := t.Date()
 	return y*10000 + int(m)*100 + d
 }
