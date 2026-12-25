@@ -212,9 +212,15 @@ func (s *retryAfterStopStore) FailAlertWebhookAttempt(
 }
 
 func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	responseFlushed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		close(responseFlushed)
+		<-r.Context().Done()
 	}))
 	defer server.Close()
 
@@ -254,10 +260,10 @@ func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
 	}()
 
 	select {
-	case <-store.writeStarted:
+	case <-responseFlushed:
 	case <-time.After(3 * time.Second):
 		cancel()
-		t.Fatal("retry schedule write did not start")
+		t.Fatal("server did not flush the 429 response")
 	}
 
 	stopDone := make(chan struct{})
@@ -271,6 +277,12 @@ func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
 	case <-time.After(time.Second):
 		cancel()
 		t.Fatal("Stop did not cancel the webhook")
+	}
+
+	select {
+	case <-store.writeStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("retry schedule write did not start after Stop")
 	}
 
 	close(store.releaseWrite)

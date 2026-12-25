@@ -127,7 +127,7 @@ func (s *Store) HasPendingAlertWebhook(ctx context.Context, kind string, tripID 
 			  AND payload->>'kind' = $1
 			  AND (payload->>'trip_id')::bigint = $2
 			  AND payload->>'gtfs_trip_id' = $3
-			  AND created_at < $4
+			  AND created_at <= $4
 		)`, kind, tripID, gtfsTripID, createdBefore).Scan(&pending)
 	if err != nil {
 		return false, fmt.Errorf("has pending alert webhook: %w", err)

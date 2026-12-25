@@ -345,7 +345,8 @@ type alertWebhook struct {
 	queue []alertWebhookEvent
 	// heldCount is the number temporarily removed from queue while the sender
 	// checks whether an older durable post must go first.
-	heldCount int
+	heldCount         int
+	heldFallbackCount int
 	// sending is set while a post taken off the queue is being sent, its
 	// retries included. sendingFromOutbox records whether that post came from
 	// the durable outbox (outboxID != 0).
@@ -597,6 +598,14 @@ func (h *alertWebhook) persistQueuedFallbacks() {
 
 	for _, ev := range queued {
 		if ev.outboxID != 0 {
+			continue
+		}
+
+		if ev.alertHistoryID == nil {
+			slog.Warn(
+				"alert webhook: skip shutdown persistence for fallback without alert history",
+				"id", ev.payload.ID,
+			)
 			continue
 		}
 
@@ -881,22 +890,42 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 	}
 
 	h.mu.Lock()
+
 	var dropped alertWebhookEvent
-	full := len(h.queue) >= h.timing.QueueSize
+	dropNew := false
+
+	full := len(h.queue)+h.heldCount >= h.timing.QueueSize
 	if full {
-		dropped = h.queue[0]
-		h.queue = h.queue[1:]
-		// The alert is over for the webhook, as if its clear had been sent.
-		if dropped.payload.Event == alertCleared {
-			delete(h.failed, dropped.key)
+		if len(h.queue) == 0 {
+			// All capacity is held or in flight, so there is no queued item to
+			// evict safely. Drop this incoming post instead.
+			dropped = ev
+			dropNew = true
+			if ev.payload.Event == alertCleared {
+				delete(h.failed, ev.key)
+			}
+		} else {
+			dropped = h.queue[0]
+			h.queue = h.queue[1:]
+			if dropped.payload.Event == alertCleared {
+				delete(h.failed, dropped.key)
+			}
 		}
 	}
-	h.queue = append(h.queue, ev)
+
+	if !dropNew {
+		h.queue = append(h.queue, ev)
+	}
 	h.mu.Unlock()
 
 	if full {
-		slog.Warn("alert webhook: queue full, dropped the oldest post",
-			"event", dropped.payload.Event, "kind", dropped.payload.Kind, "vehicle_id", dropped.payload.VehicleID)
+		slog.Warn("alert webhook: queue full, dropped a post",
+			"event", dropped.payload.Event,
+			"kind", dropped.payload.Kind,
+			"vehicle_id", dropped.payload.VehicleID)
+	}
+	if dropNew {
+		return
 	}
 	select {
 	case h.wake <- struct{}{}:
@@ -940,6 +969,9 @@ func (h *alertWebhook) sendQueued() {
 			heldEvents = append(heldEvents, ev)
 			h.mu.Lock()
 			h.heldCount++
+			if ev.outboxID == 0 {
+				h.heldFallbackCount++
+			}
 			h.sending = false
 			h.sendingFromOutbox = false
 			h.mu.Unlock()
@@ -957,6 +989,11 @@ func (h *alertWebhook) sendQueued() {
 			queue = append(queue, h.queue...)
 			h.queue = queue
 			h.heldCount -= len(heldEvents)
+			for _, ev := range heldEvents {
+				if ev.outboxID == 0 {
+					h.heldFallbackCount--
+				}
+			}
 			h.mu.Unlock()
 
 			heldEvents = nil
@@ -1446,7 +1483,7 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	waiting := len(h.queue)
+	waiting := len(h.queue) + h.heldCount
 	if hasDBCount {
 		waiting = dbCount
 		if h.sending && h.sendingFromOutbox && waiting > 0 {
@@ -1457,6 +1494,7 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 				waiting++
 			}
 		}
+		waiting += h.heldFallbackCount
 	}
 
 	var retryAt time.Time
@@ -1515,7 +1553,7 @@ func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	pending := len(h.queue)
+	pending := len(h.queue) + h.heldCount
 	if h.store != nil {
 		if hasDBCount {
 			pending = dbCount
@@ -1527,6 +1565,7 @@ func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
 					pending++
 				}
 			}
+			pending += h.heldFallbackCount
 		} else {
 			pending = -1
 		}

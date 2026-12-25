@@ -2063,6 +2063,29 @@ func TestAlertWebhook_HeldFallbackRemainsAheadOfNewFallback(t *testing.T) {
 	assert.Equal(t, "cleared", payloads[1]["event"])
 }
 
+func TestAlertWebhook_HeldFallbackCountsWaitingAndPending(t *testing.T) {
+	ctx := context.Background()
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	// A held in-memory fallback is counted when the database count succeeds.
+	h.SetHeldCountsForTest(1, 1)
+
+	assert.Equal(t, 1, h.Status().Waiting)
+	assert.Equal(t, 1, h.Stats(ctx).Pending)
+}
+
 func TestAlertWebhook_PendingFallbackDoesNotBlockOtherAlert(t *testing.T) {
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
 	source := &alertingtest.ScriptedAlerts{}

@@ -473,7 +473,9 @@ func (n *NoopStore) isWebhookSuperseded(entry alerting.WebhookOutboxEntry) bool 
 		return false
 	}
 	for _, other := range n.outbox {
-		if other.ID > entry.ID {
+		isLater := other.CreatedAt.After(entry.CreatedAt) ||
+			(other.CreatedAt.Equal(entry.CreatedAt) && other.ID > entry.ID)
+		if isLater {
 			var op struct {
 				Kind       string `json:"kind"`
 				TripID     int64  `json:"trip_id"`
