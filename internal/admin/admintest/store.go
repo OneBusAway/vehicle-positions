@@ -39,7 +39,7 @@ func (n *NoopStore) ClearAlertsLeftOpen(_ context.Context, _ []int64, _ time.Tim
 	return 0, nil
 }
 
-func (n *NoopStore) ListClearedAlerts(_ context.Context, _ string, _, _ int) ([]alerting.ClearedAlert, error) {
+func (n *NoopStore) ListClearedAlerts(_ context.Context, _, _ string, _, _ int) ([]alerting.ClearedAlert, error) {
 	return make([]alerting.ClearedAlert, 0), nil
 }
 
