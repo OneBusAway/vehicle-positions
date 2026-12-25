@@ -454,21 +454,14 @@ func CheckRevoked(ctx context.Context, claims jwt.MapClaims, checker store.Token
 }
 
 // checkJTIRevoked reports whether the token's jti is on the revocation list.
-// Every staff token this server issues carries a jti, so a staff token
-// without one could never be revoked and is rejected as if it had been.
+// Every token this server issues carries a jti, so a token without one could
+// never be revoked and is rejected as if it had been.
 func checkJTIRevoked(ctx context.Context, claims jwt.MapClaims, checker store.TokenChecker) (bool, error) {
 	jti, _ := claims["jti"].(string)
 	if jti != "" {
 		return checker.IsTokenRevoked(ctx, jti)
 	}
-	// GenerateRiderJWT issues no jti, so rider sessions are not revocable;
-	// there is no rider logout to revoke through today.
-	// TODO: give rider tokens a jti and drop this exemption when the
-	// rider API grows a sign-out.
-	if role, _ := claims["role"].(string); role == model.RoleRider {
-		return false, nil
-	}
-	slog.Warn("rejected staff token without jti", "sub", claims["sub"])
+	slog.Warn("rejected token without jti", "sub", claims["sub"], "role", claims["role"])
 	return true, nil
 }
 

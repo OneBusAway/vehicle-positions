@@ -138,9 +138,25 @@ func (f *FakeRevocations) RevokeToken(ctx context.Context, jti string, userID in
 	return nil
 }
 
+func (f *FakeRevocations) RevokeRiderToken(_ context.Context, jti string, expiresAt time.Time) error {
+	if f.Err != nil {
+		return f.Err
+	}
+	if f.RevokeErr != nil {
+		return f.RevokeErr
+	}
+	f.RevokeCalls++
+	f.LastUserID = 0
+	f.LastExpiresAt = expiresAt
+	f.Revoked[jti] = struct{}{}
+	return nil
+}
+
 var _ store.TokenChecker = (*FakeRevocations)(nil)
 
 var _ store.TokenRevoker = (*FakeRevocations)(nil)
+
+var _ store.RiderTokenRevoker = (*FakeRevocations)(nil)
 
 // JtiOf extracts the jti claim from a signed token.
 func JtiOf(t *testing.T, tokenStr string) string {

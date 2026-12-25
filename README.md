@@ -166,6 +166,7 @@ fields are rejected.
 | Method + path | Purpose |
 |---|---|
 | `POST /api/v1/rider/register` | Issue or re-issue a rider token for an installation id. |
+| `POST /api/v1/rider/logout` | Revoke the caller's rider token. |
 | `POST /api/v1/rider/rides` | Start a ride on a trip. |
 | `POST /api/v1/rider/rides/{id}/positions` | Upload a batch of positions; returns the verdict summary. |
 | `POST /api/v1/rider/rides/{id}/end` | End a ride with a reason. |

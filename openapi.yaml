@@ -578,6 +578,27 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/rider/logout:
+    post:
+      tags: [rider]
+      summary: Revoke the caller's rider token
+      description: |
+        Adds the caller's own `jti` to the revocation list, ending the rider
+        session before the token would otherwise expire. A caller can only
+        revoke the token it presents. A rider token without a `jti` is rejected
+        with `401` before it gets here.
+      security:
+        - riderAuth: []
+      responses:
+        '204':
+          description: Rider token revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/rider/rides:
     post:
       tags: [rider]

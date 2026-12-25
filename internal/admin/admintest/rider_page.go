@@ -29,7 +29,8 @@ func NewServerRiderEnv(t *testing.T, ix *rider.Index) *ServerRiderEnv {
 	env.Svc = api.NewRiderService(env.Store, agg, func() *rider.Index { return ix }, env.Trusted, authtest.TestSecret, time.Hour, false)
 	env.Svc.SetClock(func() time.Time { return env.Now })
 	t.Cleanup(env.Svc.Stop)
-	api.RegisterRiderRoutes(env.Mux, env.Svc, authtest.NewFakeRevocations())
+	rev := authtest.NewFakeRevocations()
+	api.RegisterRiderRoutes(env.Mux, env.Svc, rev, rev)
 	return env
 }
 

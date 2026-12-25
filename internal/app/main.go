@@ -88,6 +88,7 @@ type appStore interface {
 	store.NoticeReader
 	notices.Writer
 	store.TokenRevoker
+	store.RiderTokenRevoker
 	store.TokenChecker
 	store.RefreshTokenCreator
 	store.RefreshTokenGetter
@@ -244,7 +245,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	mux.Handle("GET /api/v1/admin/rider/status", authMiddleware(adminMiddleware(api.HandleRiderAdminStatus(riderStatus))))
 	mux.Handle("GET /api/v1/admin/rider/rides", authMiddleware(adminMiddleware(api.HandleRiderAdminRides(store))))
 	if riderSvc != nil {
-		api.RegisterRiderRoutes(mux, riderSvc, store)
+		api.RegisterRiderRoutes(mux, riderSvc, store, store)
 	}
 
 	// The GTFS catalog is served whether or not rider mode is on. newMux
