@@ -218,9 +218,24 @@
     });
   }
 
-  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server). */
+  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server).
+     On the Alerts page, defer reloading while the search field is focused or holds an
+     unsubmitted draft so auto-refresh does not drop text the operator is editing. */
   var reloads = $("main[data-reload]");
-  if (reloads) setTimeout(function () { location.reload(); }, reloads.dataset.reload * 1000);
+  if (reloads) {
+    var reloadMs = reloads.dataset.reload * 1000;
+    var alertsSearch = $("#alerts-q");
+    var scheduleReload = function () {
+      setTimeout(function () {
+        if (alertsSearch && (document.activeElement === alertsSearch || alertsSearch.value !== alertsSearch.defaultValue)) {
+          scheduleReload();
+          return;
+        }
+        location.reload();
+      }, reloadMs);
+    };
+    scheduleReload();
+  }
 
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
      is kept for the tab. A kind with no open alert says so, and one kept from before the reload goes back
