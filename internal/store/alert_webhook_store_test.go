@@ -960,7 +960,7 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedSkipsWhenNewerRaisedExists(t 
 	assert.Empty(t, unsent, "must skip cleared alert when a newer raised exists for the same alert")
 }
 
-func TestStore_AlertWebhookOutbox_ListUnsentClearedRecoversWhenNewerRaisedPending(t *testing.T) {
+func TestStore_AlertWebhookOutbox_ListUnsentClearedSkipsWhenNewerRaisedPendingOrFailed(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()
 	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
@@ -1002,14 +1002,20 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedRecoversWhenNewerRaisedPendin
 		NextAttemptAt:  t2,
 		CreatedAt:      t2,
 	}
-	_, err = store.EnqueueAlertWebhook(ctx, entry2)
+	outbox2ID, err := store.EnqueueAlertWebhook(ctx, entry2)
 	require.NoError(t, err)
 
-	// The missing clear for alert 1 must be recovered while the newer raise is pending.
+	// Do not replay an old clear over a newer raise, even while that raise is pending.
 	unsent, err := store.ListUnsentClearedAlertHistory(ctx)
 	require.NoError(t, err)
-	require.Len(t, unsent, 1)
-	assert.Equal(t, alert1ID, unsent[0].ID)
+	assert.Empty(t, unsent)
+	// A failed newer raise must also prevent replaying the old clear.
+	require.NoError(t, store.FailAlertWebhookAttempt(
+		ctx, outbox2ID, t2.Add(time.Minute), 1, 1, "permanent failure",
+	))
+	unsent, err = store.ListUnsentClearedAlertHistory(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsent, "do not replay an old clear over a newer failed raise")
 }
 
 func TestStore_AlertWebhookOutbox_ListUnsentClearedIgnoresPriorCleared(t *testing.T) {
@@ -1110,4 +1116,52 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedIgnoresPriorCleared(t *testin
 		require.Len(t, unsent, 1)
 		assert.Equal(t, alertID, unsent[0].ID, "cleared #1 preceding raised #2 on a reused history ID must not suppress cleared #2")
 	})
+}
+
+func TestStore_AlertWebhookOutbox_HasPendingAlertWebhook(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	trip := storetest.StartAlertTrip(t, store)
+	createdAt := historyTime
+
+	outboxID, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:   "evt-has-pending",
+		EventType: "raised",
+		Payload: []byte(fmt.Sprintf(
+			`{"kind":%q,"trip_id":%d,"gtfs_trip_id":%q}`,
+			string(alerting.AlertQuiet), trip.ID, trip.GtfsTripID,
+		)),
+		NextAttemptAt: createdAt,
+		CreatedAt:     createdAt,
+	})
+	require.NoError(t, err)
+	require.Positive(t, outboxID)
+
+	pending, err := store.HasPendingAlertWebhook(
+		ctx,
+		string(alerting.AlertQuiet),
+		trip.ID,
+		trip.GtfsTripID,
+		createdAt.Add(time.Second),
+	)
+	require.NoError(t, err)
+	assert.True(t, pending, "matching pending outbox row should be found")
+
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outboxID, createdAt.Add(time.Second), 1))
+
+	pending, err = store.HasPendingAlertWebhook(
+		ctx,
+		string(alerting.AlertQuiet),
+		trip.ID,
+		trip.GtfsTripID,
+		createdAt.Add(time.Second),
+	)
+	require.NoError(t, err)
+	assert.False(t, pending, "delivered row should not count as pending")
 }

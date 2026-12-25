@@ -2001,6 +2001,68 @@ func TestAlertWebhook_TransientClearClosesHistoryAndPreventsDuplicateClearedOnRe
 	store.mu.Unlock()
 }
 
+func TestAlertWebhook_HeldFallbackRemainsAheadOfNewFallback(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+
+	lookupStarted := make(chan struct{})
+	releaseLookup := make(chan struct{})
+	var lookupMu sync.Mutex
+	lookupCalls := 0
+
+	store := &fakeWebhookStore{
+		failEnqueue: true,
+		hasPendingFn: func(ctx context.Context, _ string, _ int64, _ string, _ time.Time) (bool, error) {
+			lookupMu.Lock()
+			lookupCalls++
+			call := lookupCalls
+			lookupMu.Unlock()
+
+			if call == 1 {
+				close(lookupStarted)
+				select {
+				case <-releaseLookup:
+					return true, nil
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+			}
+			return false, nil
+		},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	// The raise becomes an in-memory fallback and pauses during its pending-row lookup.
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the first pending-row lookup")
+	}
+
+	// Add a later fallback for the same alert while the earlier one is held.
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0.Add(time.Minute))
+	close(releaseLookup)
+
+	receiver.WaitFor(t, 2)
+	payloads := receiver.Payloads(t)
+	require.Len(t, payloads, 2)
+	assert.Equal(t, "raised", payloads[0]["event"], "the held event must stay ahead")
+	assert.Equal(t, "cleared", payloads[1]["event"])
+}
+
 func TestAlertWebhook_PendingFallbackDoesNotBlockOtherAlert(t *testing.T) {
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
 	source := &alertingtest.ScriptedAlerts{}
@@ -2122,4 +2184,52 @@ func TestAlertWebhook_StopPersistsHeldFallback(t *testing.T) {
 	require.Len(t, cleared, 1)
 	assert.NotEmpty(t, cleared[0].EventID)
 	assert.NotNil(t, cleared[0].AlertHistoryID)
+}
+
+func TestAlertWebhookRecoveredClearDoesNotPrecedeRaisedEvent(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+
+	raisedAt := alertingtest.AlertT0
+	clearedAt := raisedAt.Add(time.Minute)
+	raisedEventCreatedAt := clearedAt.Add(time.Second)
+
+	store := &fakeWebhookStore{
+		unsentCleared: []alerting.ClearedAlertRecord{{
+			ID:                   7,
+			Kind:                 string(alerting.AlertQuiet),
+			VehicleID:            "bus-1",
+			VehicleLabel:         "Bus 1",
+			TripID:               1,
+			GtfsTripID:           "trip-1",
+			RouteID:              "route-1",
+			RaisedAt:             raisedAt,
+			ClearedAt:            clearedAt,
+			RaisedEventCreatedAt: raisedEventCreatedAt,
+		}},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	require.Eventually(t, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.enqueued) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	store.mu.Lock()
+	entry := store.enqueued[0]
+	store.mu.Unlock()
+
+	assert.Equal(t, "cleared", entry.EventType)
+	assert.Equal(t, raisedEventCreatedAt, entry.CreatedAt,
+		"recovered clear must not be ordered before its raised webhook")
 }

@@ -198,15 +198,16 @@ type OpenAlertRecord struct {
 // ClearedAlertRecord is an alert cleared in alert_history whose clear may need
 // reconciliation if not yet recorded in the outbox.
 type ClearedAlertRecord struct {
-	ID           int64
-	Kind         string
-	VehicleID    string
-	VehicleLabel string
-	TripID       int64
-	GtfsTripID   string
-	RouteID      string
-	RaisedAt     time.Time
-	ClearedAt    time.Time
+	ID                   int64
+	Kind                 string
+	VehicleID            string
+	VehicleLabel         string
+	TripID               int64
+	GtfsTripID           string
+	RouteID              string
+	RaisedAt             time.Time
+	ClearedAt            time.Time
+	RaisedEventCreatedAt time.Time
 }
 
 // WebhookOutboxEntry is a durable alert webhook delivery record.
@@ -495,6 +496,9 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 		}
 		ev := h.eventWithHistory(alertCleared, a, &id)
 		ev.createdAt = r.ClearedAt
+		if ev.createdAt.Before(r.RaisedEventCreatedAt) {
+			ev.createdAt = r.RaisedEventCreatedAt
+		}
 		h.enqueue(ev)
 	}
 }
@@ -579,6 +583,10 @@ func (h *alertWebhook) persistQueuedFallbacks() {
 		return
 	}
 
+	// Bound the entire shutdown flush, not each individual write.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
 	h.mu.Lock()
 	queued := append([]alertWebhookEvent(nil), h.queue...)
 	h.mu.Unlock()
@@ -600,7 +608,6 @@ func (h *alertWebhook) persistQueuedFallbacks() {
 			createdAt = time.Now()
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, err = h.store.EnqueueAlertWebhook(ctx, WebhookOutboxEntry{
 			EventID:        ev.payload.ID,
 			AlertHistoryID: ev.alertHistoryID,
@@ -609,8 +616,6 @@ func (h *alertWebhook) persistQueuedFallbacks() {
 			NextAttemptAt:  time.Now(),
 			CreatedAt:      createdAt,
 		})
-		cancel()
-
 		if err != nil {
 			slog.Error("alert webhook: persist queued fallback on shutdown",
 				"id", ev.payload.ID, "error", err)
@@ -923,11 +928,36 @@ func (h *alertWebhook) sendQueued() {
 		}
 
 		blockedForAlert := make(map[alertKey]time.Time)
+		heldEvents := make([]alertWebhookEvent, 0)
 		held := 0
 		progress := false
 
-		// Scan the queue snapshot before waiting. A held event for one alert
-		// must not stop ready events for other alerts from being sent.
+		hold := func(ev alertWebhookEvent) {
+			heldEvents = append(heldEvents, ev)
+			h.mu.Lock()
+			h.sending = false
+			h.sendingFromOutbox = false
+			h.mu.Unlock()
+			held++
+		}
+
+		restoreHeld := func() {
+			if len(heldEvents) == 0 {
+				return
+			}
+
+			h.mu.Lock()
+			queue := make([]alertWebhookEvent, 0, len(heldEvents)+len(h.queue))
+			queue = append(queue, heldEvents...)
+			queue = append(queue, h.queue...)
+			h.queue = queue
+			h.mu.Unlock()
+
+			heldEvents = nil
+		}
+
+		// Scan only this queue snapshot. Keep held events aside until the scan
+		// finishes, then restore them ahead of posts enqueued during the scan.
 		for i := 0; i < candidates; i++ {
 			ev, ok := h.next()
 			if !ok {
@@ -936,8 +966,7 @@ func (h *alertWebhook) sendQueued() {
 
 			if cutoff, blocked := blockedForAlert[ev.key]; blocked &&
 				!ev.createdAt.Before(cutoff) {
-				h.requeue(ev)
-				held++
+				hold(ev)
 				continue
 			}
 
@@ -948,8 +977,7 @@ func (h *alertWebhook) sendQueued() {
 						ev.createdAt.Before(cutoff) {
 						blockedForAlert[ev.key] = ev.createdAt
 					}
-					h.requeue(ev)
-					held++
+					hold(ev)
 					continue
 				}
 			}
@@ -959,12 +987,15 @@ func (h *alertWebhook) sendQueued() {
 				if !result.retryAt.IsZero() && result.err != nil {
 					h.settle(ev, result)
 				}
+				restoreHeld()
 				return
 			}
 
 			h.settle(ev, result)
 			progress = true
 		}
+
+		restoreHeld()
 
 		if held == 0 {
 			continue
@@ -1053,16 +1084,6 @@ func (h *alertWebhook) hasPendingDurable(ev alertWebhookEvent) (bool, error) {
 		return false, err
 	}
 	return pending, nil
-}
-
-// requeue puts ev back at the end of the queue and clears the sending state
-// next() set, so the sender can wait for the durable row it is held behind.
-func (h *alertWebhook) requeue(ev alertWebhookEvent) {
-	h.mu.Lock()
-	h.queue = append(h.queue, ev)
-	h.sending = false
-	h.sendingFromOutbox = false
-	h.mu.Unlock()
 }
 
 func (h *alertWebhook) next() (alertWebhookEvent, bool) {

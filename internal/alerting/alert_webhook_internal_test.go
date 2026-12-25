@@ -1,7 +1,10 @@
 package alerting
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -108,4 +111,176 @@ func TestParseRetryAfter(t *testing.T) {
 			assert.Equal(t, tc.want, parseRetryAfter(tc.value, now, 24*time.Hour))
 		})
 	}
+}
+
+type retryScheduleFailureStore struct {
+	AlertWebhookStore
+}
+
+func (retryScheduleFailureStore) FailAlertWebhookAttempt(
+	context.Context,
+	int64,
+	time.Time,
+	int,
+	int,
+	string,
+) error {
+	return errors.New("retry schedule write failed")
+}
+
+func (retryScheduleFailureStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	return 0, nil
+}
+
+func (retryScheduleFailureStore) ListScheduledAlertWebhookRetries(
+	context.Context,
+	int,
+) ([]WebhookRetrySchedule, error) {
+	return nil, nil
+}
+
+func TestAlertWebhookRetryScheduleWriteFailureDoesNotExposeRetryAt(t *testing.T) {
+	h := &alertWebhook{
+		cfg:    AlertWebhookConfig{Host: "test"},
+		store:  retryScheduleFailureStore{},
+		timing: AlertWebhookTiming{Backoff: []time.Duration{time.Second}},
+		failed: make(map[alertKey]struct{}),
+	}
+
+	ev := alertWebhookEvent{
+		outboxID: 1,
+		payload: alertWebhookPayload{
+			ID:    "evt-retry-write-fail",
+			Event: alertRaised,
+		},
+	}
+	result := webhookDeliveryResult{
+		err:      errors.New("HTTP 503"),
+		retryAt:  time.Now().Add(time.Minute),
+		attempts: 1,
+	}
+
+	h.settle(ev, result)
+
+	status := h.status()
+	require.NotNil(t, status.Last)
+	assert.True(t, status.RetryAt.IsZero(), "failed schedule write must not expose a retry deadline")
+	assert.True(t, status.Last.RetryAt.IsZero(), "last delivery must not claim the retry was scheduled")
+}
+
+type retryAfterStopStore struct {
+	AlertWebhookStore
+	writeStarted chan struct{}
+	releaseWrite chan struct{}
+	retryAt      time.Time
+}
+
+func (s *retryAfterStopStore) ClaimPendingAlertWebhooks(
+	context.Context, time.Time, int,
+) ([]WebhookOutboxEntry, error) {
+	return nil, nil
+}
+
+func (s *retryAfterStopStore) FailAlertWebhookAttempt(
+	ctx context.Context,
+	_ int64,
+	nextAttempt time.Time,
+	_ int,
+	_ int,
+	_ string,
+) error {
+	select {
+	case <-s.writeStarted:
+	default:
+		close(s.writeStarted)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.releaseWrite:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	s.retryAt = nextAttempt
+	return nil
+}
+
+func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	store := &retryAfterStopStore{
+		writeStarted: make(chan struct{}),
+		releaseWrite: make(chan struct{}),
+	}
+	h := &alertWebhook{
+		cfg:        AlertWebhookConfig{url: server.URL, Host: "test"},
+		store:      store,
+		timing:     AlertWebhookTiming{Interval: time.Hour, Backoff: []time.Duration{time.Second}},
+		client:     server.Client(),
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+		queue: []alertWebhookEvent{{
+			outboxID: 1,
+			payload: alertWebhookPayload{
+				ID:        "evt-stop-retry-after",
+				Event:     alertRaised,
+				Kind:      "quiet",
+				VehicleID: "bus-1",
+			},
+			key:       alertKey{kind: "quiet", tripID: 1},
+			createdAt: time.Now(),
+		}},
+	}
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.sendQueued()
+	}()
+
+	select {
+	case <-store.writeStarted:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("retry schedule write did not start")
+	}
+
+	stopDone := make(chan struct{})
+	go func() {
+		h.Stop()
+		close(stopDone)
+	}()
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("Stop did not cancel the webhook")
+	}
+
+	close(store.releaseWrite)
+
+	select {
+	case <-stopDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not finish")
+	}
+
+	assert.True(t, store.retryAt.After(time.Now().Add(20*time.Second)),
+		"the Retry-After deadline must remain scheduled after Stop")
 }

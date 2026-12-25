@@ -49,15 +49,16 @@ func (s *Store) ListUnsentClearedAlertHistory(ctx context.Context) ([]alerting.C
 	records := make([]alerting.ClearedAlertRecord, len(rows))
 	for i, r := range rows {
 		records[i] = alerting.ClearedAlertRecord{
-			ID:           r.ID,
-			Kind:         r.Kind,
-			VehicleID:    r.VehicleID,
-			VehicleLabel: r.VehicleLabel,
-			TripID:       r.TripID,
-			GtfsTripID:   r.GtfsTripID,
-			RouteID:      r.RouteID,
-			RaisedAt:     r.RaisedAt.Time,
-			ClearedAt:    r.ClearedAt.Time,
+			ID:                   r.ID,
+			Kind:                 r.Kind,
+			VehicleID:            r.VehicleID,
+			VehicleLabel:         r.VehicleLabel,
+			TripID:               r.TripID,
+			GtfsTripID:           r.GtfsTripID,
+			RouteID:              r.RouteID,
+			RaisedAt:             r.RaisedAt.Time,
+			ClearedAt:            r.ClearedAt.Time,
+			RaisedEventCreatedAt: r.RaisedEventCreatedAt.Time,
 		}
 	}
 	return records, nil
