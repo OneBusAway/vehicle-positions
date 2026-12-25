@@ -79,9 +79,9 @@ func DummyHandler() http.Handler {
 	})
 }
 
-// FakeRevocations is an in-memory TokenChecker/TokenRevoker for middleware and
-// handler tests. Setting err makes both methods fail, which exercises the
-// fail-closed paths.
+// FakeRevocations is an in-memory TokenChecker, TokenRevoker, and
+// RiderTokenRevoker for middleware and handler tests. Setting Err makes every
+// method fail, which exercises the fail-closed paths.
 type FakeRevocations struct {
 	Revoked       map[string]struct{}
 	Err           error
@@ -90,7 +90,7 @@ type FakeRevocations struct {
 	RevokeCalls   int
 	Inactive      map[int64]bool
 	UserErr       error // fails only IsUserActiveInRole
-	RevokeErr     error // fails only RevokeToken
+	RevokeErr     error // fails only RevokeToken and RevokeRiderToken
 	// SignOuts are the accounts RevokeToken was told to record signing out,
 	// as the store would for a jti not revoked before.
 	SignOuts []audit.AuditActor

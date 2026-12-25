@@ -637,9 +637,12 @@ curl -i http://localhost:8080/api/v1/admin/status \
   -H "Authorization: Bearer $TOKEN"          # -> 401 {"error":"invalid token"}
 ```
 
-Every staff token carries a `jti`, and a staff token without one is rejected
-with `401`, since it could never be revoked. Rider tokens carry no `jti` and
-are accepted; there is no rider sign-out to revoke them through yet.
+Every token carries a `jti`, and a token without one — staff or rider — is
+rejected with `401`, since it could never be revoked; riders sign out with
+`POST /api/v1/rider/logout`. On rollout, rider tokens issued before this change
+carry no `jti` and receive `401` after the upgrade: the rider SDK re-registers
+once after a `401`, so clients recover automatically, though any ride in
+progress at deploy time will end.
 
 Each logout adds a row to `revoked_tokens`. A row is deleted an hour after its
 token expired, when that token is refused anyway, by the pass that deletes
