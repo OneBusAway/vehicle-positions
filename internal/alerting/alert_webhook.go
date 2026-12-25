@@ -910,6 +910,9 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 		} else {
 			dropped = h.queue[0]
 			h.queue = h.queue[1:]
+			if dropped.outboxID != 0 {
+				delete(h.claimedIDs, dropped.outboxID)
+			}
 			if dropped.payload.Event == alertCleared {
 				delete(h.failed, dropped.key)
 			}

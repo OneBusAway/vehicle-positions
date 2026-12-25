@@ -577,3 +577,184 @@ func TestAlertWebhookStatusClearsExpiredLastRetryAt(t *testing.T) {
 		t.Error("status changed the stored Last delivery; it should return a cleared copy")
 	}
 }
+
+type evictedOutboxStore struct {
+	AlertWebhookStore
+
+	mu         sync.Mutex
+	entry      WebhookOutboxEntry
+	leaseUntil time.Time
+	delivered  bool
+	claimCount int
+	delivCount int
+	enqueueErr error
+}
+
+func (s *evictedOutboxStore) EnqueueAlertWebhook(
+	context.Context,
+	WebhookOutboxEntry,
+) (int64, error) {
+	return 0, s.enqueueErr
+}
+
+func (s *evictedOutboxStore) ClaimPendingAlertWebhooks(
+	_ context.Context,
+	now time.Time,
+	_ int,
+) ([]WebhookOutboxEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.delivered || (!s.leaseUntil.IsZero() && now.Before(s.leaseUntil)) {
+		return nil, nil
+	}
+	s.claimCount++
+	s.leaseUntil = now.Add(time.Hour)
+	return []WebhookOutboxEntry{s.entry}, nil
+}
+
+func (s *evictedOutboxStore) HasPendingAlertWebhook(
+	context.Context,
+	string,
+	int64,
+	string,
+	time.Time,
+) (bool, error) {
+	return false, nil
+}
+
+func (s *evictedOutboxStore) MarkAlertWebhookDelivered(
+	_ context.Context,
+	id int64,
+	_ time.Time,
+	_ int,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if id == s.entry.ID {
+		s.delivered = true
+		s.delivCount++
+	}
+	return nil
+}
+
+func (s *evictedOutboxStore) expireLease() {
+	s.mu.Lock()
+	s.leaseUntil = time.Time{}
+	s.mu.Unlock()
+}
+
+func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		received = make(map[string]int)
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p alertWebhookPayload
+		if err := json.NewDecoder(r.Body).Decode(&p); err == nil {
+			mu.Lock()
+			received[p.ID]++
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	const outboxID int64 = 42
+	durablePayload := alertWebhookPayload{
+		ID:        "evt-durable-evicted",
+		Event:     alertRaised,
+		Kind:      "quiet",
+		VehicleID: "bus-1",
+		TripID:    1,
+		Text:      "durable alert",
+	}
+	body, err := json.Marshal(durablePayload)
+	require.NoError(t, err)
+
+	store := &evictedOutboxStore{
+		entry: WebhookOutboxEntry{
+			ID:        outboxID,
+			Payload:   body,
+			CreatedAt: time.Now(),
+		},
+		enqueueErr: errors.New("outbox unavailable"),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	h := &alertWebhook{
+		cfg:    AlertWebhookConfig{url: server.URL, Host: "test"},
+		store:  store,
+		client: server.Client(),
+		timing: AlertWebhookTiming{
+			Interval:  time.Hour,
+			Timeout:   time.Second,
+			Backoff:   []time.Duration{time.Second},
+			QueueSize: 2,
+		},
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+	}
+
+	// Claim the durable outbox row so it sits at the head of the queue.
+	require.True(t, h.claimPending())
+
+	// Fill the queue to QueueSize (2), then enqueue one more item to evict it.
+	h.enqueue(alertWebhookEvent{
+		payload: alertWebhookPayload{ID: "evt-fallback-1", Event: alertRaised, Kind: "quiet", TripID: 2},
+		key:     alertKey{kind: "quiet", tripID: 2},
+	})
+	h.enqueue(alertWebhookEvent{
+		payload: alertWebhookPayload{ID: "evt-fallback-2", Event: alertRaised, Kind: "quiet", TripID: 3},
+		key:     alertKey{kind: "quiet", tripID: 3},
+	})
+
+	h.mu.Lock()
+	_, stillClaimed := h.claimedIDs[outboxID]
+	queueLen := len(h.queue)
+	h.mu.Unlock()
+	assert.Equal(t, 2, queueLen)
+	assert.False(t, stillClaimed, "evicting a durable outbox row must remove its ID from claimedIDs")
+
+	// While the lease is still active, claimPending does not reclaim it.
+	assert.False(t, h.claimPending())
+
+	// Once the lease expires, claimPending reclaims the durable row.
+	store.expireLease()
+	require.True(t, h.claimPending())
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.sendQueued()
+	}()
+
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer drainCancel()
+	require.NoError(t, h.Drain(drainCtx))
+
+	cancel()
+	h.wg.Wait()
+
+	mu.Lock()
+	durableDeliveries := received[durablePayload.ID]
+	mu.Unlock()
+	assert.Equal(t, 1, durableDeliveries, "reclaimed durable row must be delivered exactly once")
+
+	store.mu.Lock()
+	delivered := store.delivered
+	delivCount := store.delivCount
+	claimCount := store.claimCount
+	store.mu.Unlock()
+	assert.True(t, delivered)
+	assert.Equal(t, 1, delivCount)
+	assert.Equal(t, 2, claimCount)
+	assert.False(t, h.claimPending())
+}
