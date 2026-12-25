@@ -3,12 +3,6 @@ package org.onebusaway.vehicletracker.data
 import app.cash.turbine.test
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.CorruptionException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -393,7 +387,7 @@ class SessionStoreTest {
         assertEquals(Session(null, null, null), store.session.first())
     }
 
-           @Test fun `the session flow recovers after a read failure and receives subsequent sign-ins`() = runTest {
+    @Test fun `the session flow recovers after a read failure and receives subsequent sign-ins`() = runTest {
         val disk = FlakyDataStore(failures = 2)
         val store = EncryptedSessionStore(disk, FakeCryptor())
 

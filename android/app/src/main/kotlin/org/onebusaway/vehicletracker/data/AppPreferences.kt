@@ -57,15 +57,13 @@ internal fun Flow<Preferences>.retryWithEmptyOnIoFailure(
     what: String,
     initialDelay: Duration = PREFS_RETRY_INITIAL_DELAY,
     maxDelay: Duration = PREFS_RETRY_MAX_DELAY,
-    retriesCorruption: Boolean = false,
 ): Flow<Preferences> = flow {
     var failures = 0
     emitAll(
         this@retryWithEmptyOnIoFailure
             .onEach { failures = 0 }
             .retryWhen { e, _ ->
-                val isRetryable = if (retriesCorruption) e is IOException else (e is IOException && e !is CorruptionException)
-                if (!isRetryable) return@retryWhen false
+                if (e !is IOException || e is CorruptionException) return@retryWhen false
                 if (failures == 0) AppLog.w(tag, "Could not read $what", e)
                 emit(emptyPreferences())
                 val multiplier = 1 shl failures.coerceAtMost(4)
