@@ -117,8 +117,8 @@ func (t TrustedSources) Lookup(key rider.TripKey, now time.Time) (rider.TrustedV
 	// vehicles on the trip, as on a route run from frequencies.txt, it isn't
 	// known which one the rider is on, and the wrong one would contradict a
 	// rider who is right, so none is given.
-	v, ok := t.Tracker.OnlyVehicleOnTrip(key.TripID)
-	if !ok {
+	v, vehicles := t.Tracker.ResolveTrip(key.TripID, key.StartDate)
+	if vehicles != 1 {
 		return rider.TrustedVehicle{}, false
 	}
 	return rider.TrustedVehicle{
@@ -137,8 +137,8 @@ func (t TrustedSources) Covers(key rider.TripKey, now time.Time) bool {
 	if t.Tracker == nil {
 		return false
 	}
-	_, ok := t.Tracker.VehicleOnTrip(key.TripID)
-	return ok
+	_, vehicles := t.Tracker.ResolveTrip(key.TripID, key.StartDate)
+	return vehicles > 0
 }
 
 // registrationLimiter is what the service asks of the limiter on rider

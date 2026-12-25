@@ -81,3 +81,40 @@ func TestTrustedSources_LocalDriverCoversItsTrip(t *testing.T) {
 	assert.False(t, src.Covers(rider.TripKey{TripID: "T2"}, now))
 	assert.False(t, TrustedSources{Feed: feed}.Covers(rider.TripKey{TripID: "T1"}, now), "nothing to consult without a tracker")
 }
+
+func TestTrustedSources_ServiceDateFiltering(t *testing.T) {
+	now := time.Now()
+	tracker := tracking.NewTracker(time.Minute)
+	defer tracker.Stop()
+	tracker.SetClock(func() time.Time { return now })
+
+	feed := rider.NewTrustedFeed(nil, http.DefaultClient, 5*time.Minute)
+	src := TrustedSources{Feed: feed, Tracker: tracker}
+	keyToday := rider.TripKey{TripID: "T1", StartDate: "20260302"}
+
+	// Driver tracked on previous service date must neither cover nor satisfy today.
+	tracker.Update(&model.LocationReport{VehicleID: "bus-prev", TripID: "T1", StartDate: "20260301", Latitude: 47.6, Longitude: -122.33, Timestamp: now.Unix()})
+	_, ok := src.Lookup(keyToday, now)
+	assert.False(t, ok)
+	assert.False(t, src.Covers(keyToday, now))
+
+	// Adding an undated vehicle falls back when no exact-date match exists.
+	tracker.Update(&model.LocationReport{VehicleID: "bus-undated", TripID: "T1", Latitude: 47.61, Longitude: -122.33, Timestamp: now.Unix()})
+	v, ok := src.Lookup(keyToday, now)
+	require.True(t, ok)
+	assert.Equal(t, "bus-undated", v.VehicleID)
+	assert.True(t, src.Covers(keyToday, now))
+
+	// Adding an exact-date vehicle prefers exact match without ambiguity against yesterday or undated.
+	tracker.Update(&model.LocationReport{VehicleID: "bus-today-1", TripID: "T1", StartDate: "20260302", Latitude: 47.62, Longitude: -122.33, Timestamp: now.Unix()})
+	v, ok = src.Lookup(keyToday, now)
+	require.True(t, ok)
+	assert.Equal(t, "bus-today-1", v.VehicleID)
+	assert.True(t, src.Covers(keyToday, now))
+
+	// Adding a second vehicle on the requested date triggers #838 same-day ambiguity.
+	tracker.Update(&model.LocationReport{VehicleID: "bus-today-2", TripID: "T1", StartDate: "20260302", Latitude: 47.63, Longitude: -122.33, Timestamp: now.Unix() + 1})
+	_, ok = src.Lookup(keyToday, now)
+	assert.False(t, ok, "two drivers on the requested service date must be ambiguous for Lookup")
+	assert.True(t, src.Covers(keyToday, now), "trip on requested service date remains covered")
+}

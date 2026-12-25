@@ -4,6 +4,7 @@
 package tracking
 
 import (
+	"cmp"
 	"sync"
 	"time"
 
@@ -344,27 +345,8 @@ func (t *Tracker) ActiveVehicles() []*VehicleState {
 // staleness threshold, if any. It is how the rider engine learns that the
 // agency's own driver half already speaks for a trip.
 func (t *Tracker) VehicleOnTrip(tripID string) (VehicleState, bool) {
-	if tripID == "" {
-		return VehicleState{}, false
-	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	cutoff := t.now().Add(-t.maxAge)
-	var found *VehicleState
-	for _, v := range t.vehicles {
-		if v.TripID != tripID || !v.UpdatedAt.After(cutoff) {
-			continue
-		}
-		if found == nil || v.Timestamp > found.Timestamp {
-			found = v
-		}
-	}
-	if found == nil {
-		return VehicleState{}, false
-	}
-	// Update replaces the whole entry rather than mutating it, so the copy's
-	// pointer fields stay valid.
-	return *found, true
+	v, count := t.scanTrip(tripID, "", true)
+	return v, count > 0
 }
 
 // OnlyVehicleOnTrip is VehicleOnTrip when exactly one vehicle reports tripID
@@ -372,26 +354,66 @@ func (t *Tracker) VehicleOnTrip(tripID string) (VehicleState, bool) {
 // vehicles run one trip_id at once, and nothing says which of them a rider is
 // on, so with two or more it reports false.
 func (t *Tracker) OnlyVehicleOnTrip(tripID string) (VehicleState, bool) {
-	if tripID == "" {
+	v, count := t.scanTrip(tripID, "", true)
+	if count != 1 {
 		return VehicleState{}, false
+	}
+	return v, true
+}
+
+// ResolveTrip returns the freshest active vehicle running tripID on startDate
+// and how many active vehicles match it. Exact service-date matches (on
+// StartDate, or StartTimeDate when a placed frequency run omitted it) take
+// precedence over undated vehicles; vehicles running another service date are
+// ignored. When startDate is empty, only undated vehicles match.
+func (t *Tracker) ResolveTrip(tripID, startDate string) (VehicleState, int) {
+	return t.scanTrip(tripID, startDate, false)
+}
+
+func (t *Tracker) scanTrip(tripID, startDate string, anyDate bool) (VehicleState, int) {
+	if tripID == "" {
+		return VehicleState{}, 0
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	cutoff := t.now().Add(-t.maxAge)
-	var found *VehicleState
+	var exact, undated *VehicleState
+	exactCount, undatedCount := 0, 0
 	for _, v := range t.vehicles {
 		if v.TripID != tripID || !v.UpdatedAt.After(cutoff) {
 			continue
 		}
-		if found != nil {
-			return VehicleState{}, false
+		if anyDate {
+			exactCount++
+			if exact == nil || v.Timestamp > exact.Timestamp {
+				exact = v
+			}
+			continue
 		}
-		found = v
+		switch cmp.Or(v.StartDate, v.StartTimeDate) {
+		case startDate:
+			exactCount++
+			if exact == nil || v.Timestamp > exact.Timestamp {
+				exact = v
+			}
+		case "":
+			if startDate != "" {
+				undatedCount++
+				if undated == nil || v.Timestamp > undated.Timestamp {
+					undated = v
+				}
+			}
+		}
 	}
-	if found == nil {
-		return VehicleState{}, false
+	if exactCount > 0 {
+		// Update replaces the whole entry rather than mutating it, so the
+		// copy's pointer fields stay valid.
+		return *exact, exactCount
 	}
-	return *found, true
+	if undatedCount > 0 {
+		return *undated, undatedCount
+	}
+	return VehicleState{}, 0
 }
 
 // TrackerStatus holds aggregate statistics about tracked vehicles.
