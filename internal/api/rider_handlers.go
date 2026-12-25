@@ -613,8 +613,8 @@ func (s *RiderService) handleStartRide() http.HandlerFunc {
 				return
 			}
 		}
-		if req.StartDate != "" && !model.ServiceDatePattern.MatchString(req.StartDate) {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
+		if req.StartDate != "" && !model.ValidServiceDate(req.StartDate) {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be a valid date in YYYYMMDD format"})
 			return
 		}
 
@@ -1051,8 +1051,8 @@ func (s *RiderService) handleTripStatus() http.HandlerFunc {
 
 		now := s.now()
 		startDate := r.URL.Query().Get("start_date")
-		if startDate != "" && !model.ServiceDatePattern.MatchString(startDate) {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be YYYYMMDD"})
+		if startDate != "" && !model.ValidServiceDate(startDate) {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_date must be a valid date in YYYYMMDD format"})
 			return
 		}
 

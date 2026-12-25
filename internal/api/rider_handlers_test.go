@@ -187,10 +187,15 @@ func TestStartRide(t *testing.T) {
 		{map[string]any{"trip_id": "T1", "route_id": "R2"}, http.StatusUnprocessableEntity},
 		{map[string]any{"trip_id": ""}, http.StatusBadRequest},
 		{map[string]any{"trip_id": "T1", "start_date": "2026-09-02"}, http.StatusBadRequest},
+		{map[string]any{"trip_id": "T1", "start_date": "20261399"}, http.StatusBadRequest},
+		{map[string]any{"trip_id": "T1", "start_date": "20260230"}, http.StatusBadRequest},
 	}
 	for i, tc := range cases {
 		w := env.Do(t, "POST", "/api/v1/rider/rides", tok, tc.body)
 		assert.Equal(t, tc.want, w.Code, "case %d: %s", i, w.Body.String())
+		if sd, _ := tc.body["start_date"].(string); tc.want == http.StatusBadRequest && sd != "" {
+			assert.Contains(t, w.Body.String(), "start_date must be a valid date in YYYYMMDD format", "case %d: %s", i, w.Body.String())
+		}
 	}
 
 	w := env.Do(t, "POST", "/api/v1/rider/rides", "", map[string]any{"trip_id": "T1"})
@@ -798,6 +803,18 @@ func TestTripStatus(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, env.Do(t, "GET", "/api/v1/rider/trips/NOPE/status", tok, nil).Code)
 	assert.Equal(t, http.StatusBadRequest, env.Do(t, "GET", "/api/v1/rider/trips/T1/status?start_date=x", tok, nil).Code)
+	for _, bad := range []string{"20261399", "20260230"} {
+		w = env.Do(t, "GET", "/api/v1/rider/trips/T1/status?start_date="+bad, tok, nil)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "start_date=%s", bad)
+		assert.Contains(t, w.Body.String(), "start_date must be a valid date in YYYYMMDD format")
+	}
+	// An undated trusted vehicle must not make an impossible start_date report
+	// trusted: true via fallback.
+	env.Trusted.Set(rider.TripKey{TripID: "T1"}, rider.TrustedVehicle{VehicleID: "undated", Timestamp: env.Now})
+	w = env.Do(t, "GET", "/api/v1/rider/trips/T1/status?start_date=20261399", tok, nil)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "start_date must be a valid date in YYYYMMDD format")
+	env.Trusted.Clear(rider.TripKey{TripID: "T1"})
 	assert.Equal(t, http.StatusUnauthorized, env.Do(t, "GET", "/api/v1/rider/trips/T1/status", "", nil).Code)
 
 	// A trusted rider riding the trip is enough to publish a position on their

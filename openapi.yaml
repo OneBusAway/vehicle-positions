@@ -796,8 +796,8 @@ paths:
             type: string
             pattern: '^[0-9]{8}$'
           description: |
-            GTFS service date as `YYYYMMDD`. Defaults to the service date the
-            loaded schedule considers current.
+            GTFS service date as `YYYYMMDD`, and a real calendar date. Defaults
+            to the service date the loaded schedule considers current.
       responses:
         '200':
           description: Coverage for this trip.
@@ -4310,8 +4310,8 @@ components:
           type: string
           pattern: '^([0-9]{8})?$'
           description: |
-            GTFS service date as `YYYYMMDD`. Defaults to the trip's current
-            service date when omitted or empty.
+            GTFS service date as `YYYYMMDD`, and a real calendar date. Defaults
+            to the trip's current service date when omitted or empty.
         route_id:
           type: string
           maxLength: 100

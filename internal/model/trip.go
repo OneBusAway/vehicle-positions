@@ -47,3 +47,13 @@ var ServiceDatePattern = regexp.MustCompile(`^[0-9]{8}$`)
 // GtfsDateLayout is the GTFS calendar date format the schedule index
 // takes.
 const GtfsDateLayout = "20060102"
+
+// ValidServiceDate reports whether s matches ServiceDatePattern and names a
+// real calendar date in GtfsDateLayout.
+func ValidServiceDate(s string) bool {
+	if !ServiceDatePattern.MatchString(s) {
+		return false
+	}
+	_, err := time.Parse(GtfsDateLayout, s)
+	return err == nil
+}
