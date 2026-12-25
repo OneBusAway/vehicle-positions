@@ -506,30 +506,33 @@ func (ix *Index) ServiceDateBegins(serviceDate string) (time.Time, error) {
 	return time.Date(day.Year(), day.Month(), day.Day(), serviceDayCutoffHour, 0, 0, 0, ix.tz), nil
 }
 
-// ServiceDateFor is ServiceDate narrowed to one trip: of the calendar day and
-// the day before, the one the trip runs on whose run, from first departure to
-// last arrival, is nearest now, with ties going to the day before. The 03:00
-// cutoff alone cannot say: a trip on a daily calendar runs on both days, and
-// its run in progress at 00:32 is today's if it is scheduled at 00:30 but
-// yesterday's if at 24:30, while one scheduled at 27:30 is still yesterday's
-// at 03:32.
+// ServiceDateFor is ServiceDate narrowed to one trip: of the day before, the
+// calendar day, and (once its service anchor has started) the next day, the one
+// the trip runs on whose run, from first departure to last arrival, is nearest
+// now, with ties going to the earlier day. The 03:00 cutoff alone cannot say:
+// a trip on a daily calendar runs on both days, and its run in progress at
+// 00:32 is today's if it is scheduled at 00:30 but yesterday's if at 24:30,
+// while one scheduled at 27:30 is still yesterday's at 03:32; on a
+// spring-forward weekend, tomorrow's service day begins at 23:00 today.
 //
 // The day before only counts until runningLateGrace after its run's last
 // arrival, whatever the hour: a weekday trip looked up on Saturday morning
-// must not reach back to Friday's run, which ended a day ago. When neither
+// must not reach back to Friday's run, which ended a day ago. When no candidate
 // day counts, the calendar day is returned; the trip does not run on it, so
 // the caller refuses the start.
 func (ix *Index) ServiceDateFor(trip *TripInfo, now time.Time) string {
-	calendarDay := now.In(ix.tz)
-	dayBefore := calendarDay.AddDate(0, 0, -1)
+	dayBefore, calendarDay, nextDay := ix.candidateDays(now)
 	best, bestGap := "", time.Duration(0)
-	for _, day := range []time.Time{dayBefore, calendarDay} {
+	for _, day := range []time.Time{dayBefore, calendarDay, nextDay} {
 		date := day.Format(serviceDateLayout)
 		if !ix.ActiveOn(trip, date) {
 			continue
 		}
 		dayStart, err := ServiceDayStart(date, ix.tz)
 		if err != nil {
+			continue
+		}
+		if day.Equal(nextDay) && now.Before(dayStart) {
 			continue
 		}
 		first, last := runSpan(trip, dayStart)
@@ -547,35 +550,49 @@ func (ix *Index) ServiceDateFor(trip *TripInfo, now time.Time) string {
 }
 
 // RunServiceDate is the service date a run of trip that started at startedAt
-// counts its start_time from: of the day before and the calendar day, one the
-// trip runs on whose frequencies.txt window holds the start, the day before
-// on a tie, or else ServiceDateFor's choice. ServiceDateFor goes by the trip's
-// stop times, which on a trip in frequencies.txt are only the pattern of one
-// run: a window from 06:00 to 26:00 runs past midnight while the pattern
-// ends at 07:00, so a run started at 00:30 belongs to the day before.
+// counts its start_time from: of the day before, the calendar day, and (once
+// its service anchor has started) the next day, one the trip runs on whose
+// frequencies.txt window holds the start, the earlier day on a tie, or else
+// ServiceDateFor's choice. ServiceDateFor goes by the trip's stop times, which
+// on a trip in frequencies.txt are only the pattern of one run: a window from
+// 06:00 to 26:00 runs past midnight while the pattern ends at 07:00, so a run
+// started at 00:30 belongs to the day before, while on a spring-forward weekend
+// Sunday's 00:00 window is already open at Saturday 23:00.
 //
 // A start in no window is a late run of the day before's when a window there
 // ended less than runningLateGrace before it: the 24:25 run of a window to
 // 24:30 that leaves at 00:31 is still that day's, as Verify judges it.
 func (ix *Index) RunServiceDate(trip *TripInfo, startedAt time.Time) string {
-	calendarDay := startedAt.In(ix.tz)
-	days := []time.Time{calendarDay.AddDate(0, 0, -1), calendarDay}
-	if date, ok := ix.windowDate(trip, startedAt, days, 0); ok {
+	dayBefore, calendarDay, nextDay := ix.candidateDays(startedAt)
+	days := []time.Time{dayBefore, calendarDay, nextDay}
+	if date, ok := ix.windowDate(trip, startedAt, days, nextDay, 0); ok {
 		return date
 	}
-	if date, ok := ix.windowDate(trip, startedAt, days[:1], ix.runningLateGrace); ok {
+	if date, ok := ix.windowDate(trip, startedAt, days[:1], nextDay, ix.runningLateGrace); ok {
 		return date
 	}
 	return ix.ServiceDateFor(trip, startedAt)
 }
 
+// candidateDays returns the day before, the calendar day of, and the day after
+// t in ix's timezone as UTC dates so arithmetic never drifts on midnight DST.
+func (ix *Index) candidateDays(t time.Time) (dayBefore, calendarDay, nextDay time.Time) {
+	y, m, d := t.In(ix.tz).Date()
+	calendarDay = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	return calendarDay.AddDate(0, 0, -1), calendarDay, calendarDay.AddDate(0, 0, 1)
+}
+
 // windowDate is the first of days the trip runs on with a frequencies.txt
 // window that holds startedAt, or that ended less than late before it.
-func (ix *Index) windowDate(trip *TripInfo, startedAt time.Time, days []time.Time, late time.Duration) (string, bool) {
+// nextDay is considered only once its ServiceDayStart anchor has passed.
+func (ix *Index) windowDate(trip *TripInfo, startedAt time.Time, days []time.Time, nextDay time.Time, late time.Duration) (string, bool) {
 	for _, day := range days {
 		date := day.Format(serviceDateLayout)
 		dayStart, err := ServiceDayStart(date, ix.tz)
 		if err != nil || !ix.ActiveOn(trip, date) {
+			continue
+		}
+		if day.Equal(nextDay) && startedAt.Before(dayStart) {
 			continue
 		}
 		since := startedAt.Sub(dayStart)
@@ -623,8 +640,9 @@ func ServiceDayStart(serviceDate string, loc *time.Location) (time.Time, error) 
 func (t *TripInfo) InFrequencies() bool { return len(t.frequencies) > 0 }
 
 // InWindow reports whether one of the trip's frequencies.txt windows holds at
-// on a day the trip runs, the day before at's or its own: the windows
-// RunServiceDate dates a run's start by. It is false for a timetabled trip.
+// on a day the trip runs — the day before at's, its own, or (once its
+// service anchor has started) the next day — matching the windows RunServiceDate
+// dates a run's start by. It is false for a timetabled trip.
 func (ix *Index) InWindow(trip *TripInfo, at time.Time) bool {
 	date := ix.RunServiceDate(trip, at)
 	dayStart, err := ServiceDayStart(date, ix.tz)
