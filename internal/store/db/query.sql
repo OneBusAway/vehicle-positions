@@ -1224,7 +1224,13 @@ FROM alert_webhook_outbox
 WHERE status = 'failed';
 
 -- name: ListFailedAlertWebhooks :many
-SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at
+SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over
 FROM alert_webhook_outbox
 WHERE status = 'failed'
 ORDER BY id DESC
@@ -1234,6 +1240,7 @@ LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 -- A raised post is left failed once its alert is over with no cleared post to
 -- follow it: the server restarted in between, and the receiver would show the
 -- alert as active until the next restart.
+-- A post whose history row was pruned can still be retried, which is rare.
 UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,

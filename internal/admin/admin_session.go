@@ -52,7 +52,7 @@ var flashMessages = map[string]flash{
 	"webhook_retried":      {Text: "Alert webhook re-queued for delivery."},
 	"webhooks_retried":     {Text: "All failed alert webhooks re-queued for delivery."},
 	"webhook_off":          {Text: "ALERT_WEBHOOK_URL is not set, so nothing would be sent. The failed posts were left as they are.", Warn: true},
-	"webhook_already_gone": {Text: "That webhook delivery is no longer failed, was superseded by a newer post, or was already pruned.", Warn: true},
+	"webhook_already_gone": {Text: "That webhook delivery is no longer failed, was superseded by a newer post, was already pruned, or is for an alert that is already over.", Warn: true},
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, trustProxy bool) {

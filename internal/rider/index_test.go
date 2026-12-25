@@ -148,6 +148,51 @@ func TestActiveOn(t *testing.T) {
 	assert.False(t, ix.ActiveOn(t1, "garbage"))
 }
 
+// TestActiveOn_MidnightSkippedDST verifies calendar exceptions and weekly
+// schedules keep the requested civil date when local 00:00 does not exist
+// (America/Santiago springs forward from 00:00 -04 to 01:00 -03 on 2026-09-06).
+func TestActiveOn_MidnightSkippedDST(t *testing.T) {
+	files := fixtureFiles("America/Santiago", 1)
+	for i := range files {
+		switch files[i].name {
+		case "calendar.txt":
+			files[i].body = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"SUN,0,0,0,0,0,0,1,20260101,20261231\n"
+		case "calendar_dates.txt":
+			files[i].body = "service_id,date,exception_type\n" +
+				"ADDED_ONLY,20260906,1\n"
+		case "trips.txt":
+			files[i].body = "route_id,service_id,trip_id,shape_id,trip_headsign,direction_id\n" +
+				"R1,ADDED_ONLY,T1,S1,North,0\n" +
+				"R1,SUN,T2,S1,North,0\n"
+		case "stop_times.txt":
+			files[i].body = "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+				stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
+				stopTimeRow("T1", "08:10:00", "ST3", 2, "1001") +
+				stopTimeRow("T2", "08:00:00", "ST1", 1, "0") +
+				stopTimeRow("T2", "08:10:00", "ST3", 2, "1001")
+		}
+	}
+	static, err := parseStatic(zipFixtureFiles(t, files), "santiago")
+	require.NoError(t, err)
+	ix, err := BuildIndex(static, "santiago", fixtureLoadedAt)
+	require.NoError(t, err)
+
+	t1, ok := ix.Trip("T1")
+	require.True(t, ok)
+	t2, ok := ix.Trip("T2")
+	require.True(t, ok)
+
+	assert.True(t, ix.ActiveOn(t1, "20260906"), "added exception on midnight-DST date must be active")
+	assert.False(t, ix.ActiveOn(t1, "20260905"))
+	assert.True(t, ix.ActiveOn(t2, "20260906"), "Sunday weekday bit must match 2026-09-06 even when midnight is skipped")
+	assert.False(t, ix.ActiveOn(t2, "20260905"))
+
+	begins, err := ix.ServiceDateBegins("20260906")
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 9, 6, 3, 0, 0, 0, ix.Timezone()), begins)
+}
+
 func TestServiceDate_ThreeAMBoundary(t *testing.T) {
 	ix := fixtureIndex(t)
 	la := ix.Timezone()
@@ -215,6 +260,28 @@ func TestServiceDateFor_PicksTheNearestRun(t *testing.T) {
 	}
 }
 
+func TestServiceDateFor_SpringForwardAnchorAlreadyPassed(t *testing.T) {
+	ix := fixtureIndexEditedFiles(t, map[string]string{
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+			"SUN,0,0,0,0,0,0,1,20260101,20261231\n",
+		"calendar_dates.txt": "service_id,date,exception_type\n",
+		"trips.txt": "route_id,service_id,trip_id,shape_id,trip_headsign,direction_id\n" +
+			"R1,SUN,T_SUN,S1,North,0\n",
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+			stopTimeRow("T_SUN", "00:20:00", "ST1", 1, "0") +
+			stopTimeRow("T_SUN", "00:40:00", "ST3", 2, "1001"),
+	})
+	la := ix.Timezone()
+	trip, ok := ix.Trip("T_SUN")
+	require.True(t, ok)
+
+	// On 2026-03-07 at 23:30 PST, Sunday 2026-03-08's ServiceDayStart (23:00 PST)
+	// has already begun because clocks spring forward at 02:00.
+	assert.Equal(t, "20260308", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 23, 30, 0, 0, la)))
+	// Before 23:00 PST Sunday's service anchor has not started yet.
+	assert.Equal(t, "20260307", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 22, 55, 0, 0, la)))
+}
+
 // TestWithLateGrace: the day before's run counts for as long after its last
 // arrival as the index is told a run may be late, and the index it was made
 // from keeps its own. T3 runs on weekdays from 25:00 to 25:20, so on Saturday
@@ -258,10 +325,22 @@ func TestWithLateGrace(t *testing.T) {
 }
 
 func TestServiceDayStart(t *testing.T) {
-	la, _ := time.LoadLocation("America/Los_Angeles")
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
 	start, err := ServiceDayStart("20260902", la)
 	require.NoError(t, err)
 	assert.Equal(t, time.Date(2026, 9, 2, 0, 0, 0, 0, la), start)
+
+	santiago, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+	santiagoStart, err := ServiceDayStart("20260906", santiago)
+	require.NoError(t, err)
+	want := time.Date(2026, 9, 5, 23, 0, 0, 0, santiago)
+	assert.Equal(t, want, santiagoStart)
+	_, offset := santiagoStart.Zone()
+	assert.Equal(t, -4*3600, offset)
+	assert.Equal(t, time.Date(2026, 9, 6, 12, 0, 0, 0, santiago), santiagoStart.Add(12*time.Hour))
+
 	_, err = ServiceDayStart("2026-09-02", la)
 	assert.Error(t, err)
 }

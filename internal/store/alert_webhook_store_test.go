@@ -1165,3 +1165,73 @@ func TestStore_AlertWebhookOutbox_HasPendingAlertWebhook(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, pending, "delivered row should not count as pending")
 }
+
+// The Alerts page hides Retry where AlertOver is true, so it has to be true for
+// the raised posts RetryFailedAlertWebhook refuses as ended, and no others.
+func TestStore_AlertWebhook_ListFailed_AlertOver(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, err := store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	raise := func(kind string) int64 {
+		t.Helper()
+		id, err := store.RaiseAlert(ctx, alertingtest.Alert(kind, historyTime, trip, historyTime))
+		require.NoError(t, err)
+		return id
+	}
+	end := func(alertID int64) {
+		t.Helper()
+		require.NoError(t, store.ClearAlert(ctx, alertID, historyTime.Add(time.Minute)))
+	}
+	failedPost := func(eventType string, alertID int64) int64 {
+		t.Helper()
+		id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:        uuid.NewString(),
+			AlertHistoryID: &alertID,
+			EventType:      eventType,
+			Payload:        fmt.Appendf(nil, `{"event":%q}`, eventType),
+			NextAttemptAt:  historyTime,
+			CreatedAt:      historyTime,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.FailAlertWebhookAttempt(ctx, id, historyTime, 4, 4, "answered 500"))
+		return id
+	}
+
+	ended := raise(alerting.AlertQuiet)
+	endedRaised := failedPost("raised", ended)
+	end(ended)
+	endedCleared := failedPost("cleared", ended)
+
+	openRaised := failedPost("raised", raise(alerting.AlertNotMoving))
+
+	// The first quiet alert has ended, so this one gets a new history row.
+	// Deleting it sets the post's alert_history_id to NULL, as pruning does.
+	pruned := raise(alerting.AlertQuiet)
+	prunedRaised := failedPost("raised", pruned)
+	end(pruned)
+	_, err = store.Pool().Exec(ctx, "DELETE FROM alert_history WHERE id = $1", pruned)
+	require.NoError(t, err)
+
+	failed, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+
+	alertOver := make(map[int64]bool, len(failed))
+	for _, entry := range failed {
+		alertOver[entry.ID] = entry.AlertOver
+		if entry.ID == prunedRaised {
+			assert.Nil(t, entry.AlertHistoryID, "the history row must be gone")
+		}
+	}
+	assert.Equal(t, map[int64]bool{
+		endedRaised:  true,
+		openRaised:   false,
+		endedCleared: false,
+		prunedRaised: false,
+	}, alertOver)
+}

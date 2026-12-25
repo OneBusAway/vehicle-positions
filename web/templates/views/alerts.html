@@ -99,9 +99,13 @@
         <td class="nowrap muted">{{.When}}</td>
         {{if $canRetry}}
         <td class="c-actions">
-          <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
-            <button class="btn btn-sm" type="submit">Retry</button>
-          </form>
+          {{if .AlertOver}}
+              <span class="muted">Alert Ended!</span>
+          {{else}}
+            <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
+              <button class="btn btn-sm" type="submit">Retry</button>
+            </form>
+          {{end}}
         </td>
         {{end}}
       </tr>

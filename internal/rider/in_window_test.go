@@ -36,3 +36,66 @@ func TestIndex_InWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestIndex_InWindow_SpringForwardSundayBeforeMidnight(t *testing.T) {
+	ix := fixtureIndex(t)
+	cal := serviceCalendar{
+		start: dateKey(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
+		end:   dateKey(time.Date(2035, 12, 31, 0, 0, 0, 0, time.UTC)),
+	}
+	sunCal := cal
+	sunCal.days[time.Sunday] = true
+	ix.services["SUN_ONLY"] = sunCal
+	dailyCal := cal
+	for d := time.Sunday; d <= time.Saturday; d++ {
+		dailyCal.days[d] = true
+	}
+	ix.services["DAILY"] = dailyCal
+
+	la := ix.Timezone() // America/Los_Angeles springs forward 2026-03-08 02:00 -> 03:00
+	stopTimes := []StopTimeInfo{{Arrival: 0, Departure: 0}, {Arrival: 10 * time.Minute, Departure: 10 * time.Minute}}
+	sunFreq := &TripInfo{
+		ID:        "SUN_FREQ",
+		ServiceID: "SUN_ONLY",
+		StopTimes: stopTimes,
+		frequencies: []gtfs.Frequency{{
+			StartTime: clock(0, 0, 0),
+			EndTime:   clock(2, 0, 0),
+			Headway:   10 * time.Minute,
+		}},
+	}
+
+	at := time.Date(2026, 3, 7, 23, 30, 0, 0, la)
+	assert.Equal(t, "20260308", ix.RunServiceDate(sunFreq, at))
+	assert.True(t, ix.InWindow(sunFreq, at))
+
+	beforeAnchor := time.Date(2026, 3, 7, 22, 59, 0, 0, la)
+	assert.False(t, ix.InWindow(sunFreq, beforeAnchor))
+
+	// Daily early-morning window also transitions to 20260308 once 23:00 PST arrives.
+	dailyEarly := &TripInfo{
+		ID:          "DAILY_EARLY",
+		ServiceID:   "DAILY",
+		StopTimes:   stopTimes,
+		frequencies: sunFreq.frequencies,
+	}
+	assert.Equal(t, "20260308", ix.RunServiceDate(dailyEarly, at))
+	assert.True(t, ix.InWindow(dailyEarly, at))
+
+	// Overnight service from Saturday must still keep Saturday's service date.
+	dailyOvernight := &TripInfo{
+		ID:        "DAILY_OVERNIGHT",
+		ServiceID: "DAILY",
+		StopTimes: stopTimes,
+		frequencies: []gtfs.Frequency{{
+			StartTime: clock(6, 0, 0),
+			EndTime:   clock(26, 0, 0),
+			Headway:   10 * time.Minute,
+		}},
+	}
+	assert.Equal(t, "20260307", ix.RunServiceDate(dailyOvernight, at))
+	assert.True(t, ix.InWindow(dailyOvernight, at))
+	sunEarly := time.Date(2026, 3, 8, 0, 30, 0, 0, la)
+	assert.Equal(t, "20260307", ix.RunServiceDate(dailyOvernight, sunEarly))
+	assert.True(t, ix.InWindow(dailyOvernight, sunEarly))
+}
