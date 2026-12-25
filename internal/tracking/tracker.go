@@ -179,9 +179,12 @@ func (t *Tracker) UpdateAuthorized(loc *model.LocationReport, authorizedAt time.
 		return false
 	}
 	// An older report that finishes after a newer one lost the race: storing
-	// it would move the vehicle back. The startup seed also keeps the latest
-	// report by its own timestamp.
-	if prev, ok := t.vehicles[loc.VehicleID]; ok && loc.Timestamp < prev.Timestamp {
+	// it would move the vehicle back. Ignore an already-expired cached report so
+	// an expired future-dated position cannot block a fresh corrected report
+	// before cleanup runs. The startup seed also keeps the latest report by its
+	// own timestamp.
+	cutoff := t.now().Add(-t.maxAge)
+	if prev, ok := t.vehicles[loc.VehicleID]; ok && prev.UpdatedAt.After(cutoff) && loc.Timestamp < prev.Timestamp {
 		return true
 	}
 	t.update(loc, place)

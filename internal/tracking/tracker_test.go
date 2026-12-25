@@ -473,6 +473,45 @@ func TestTracker_UpdateAuthorized_KeepsTheNewerReport(t *testing.T) {
 	assert.Equal(t, 4.0, active[0].Longitude)
 }
 
+func TestTracker_UpdateAuthorized_ExpiredFutureReportDoesNotBlockCorrected(t *testing.T) {
+	tr := NewTracker(60 * time.Second)
+	defer tr.Stop()
+	now := time.Unix(1_700_000_000, 0)
+	tr.SetClock(func() time.Time { return now })
+
+	future := &model.LocationReport{VehicleID: "bus-1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix() + 90}
+	require.True(t, tr.UpdateAuthorized(future, now))
+
+	now = now.Add(61 * time.Second)
+	require.Empty(t, tr.ActiveVehicles(), "future-dated report has expired before cleanup runs")
+
+	corrected := &model.LocationReport{VehicleID: "bus-1", Latitude: 47.61, Longitude: -122.31, Timestamp: now.Unix()}
+	require.True(t, tr.UpdateAuthorized(corrected, now))
+
+	active := tr.ActiveVehicles()
+	require.Len(t, active, 1, "expired cached entry must not block a fresh corrected report")
+	assert.Equal(t, corrected.Timestamp, active[0].Timestamp)
+	assert.Equal(t, corrected.Latitude, active[0].Latitude)
+	assert.Equal(t, corrected.Longitude, active[0].Longitude)
+
+	// While active, an older out-of-order report is still dropped (#837).
+	older := &model.LocationReport{VehicleID: "bus-1", Latitude: 47.59, Longitude: -122.29, Timestamp: now.Unix() - 5}
+	require.True(t, tr.UpdateAuthorized(older, now))
+	active = tr.ActiveVehicles()
+	require.Len(t, active, 1)
+	assert.Equal(t, corrected.Timestamp, active[0].Timestamp)
+
+	// After expiration and explicit cleanup, a subsequent report also publishes.
+	now = now.Add(61 * time.Second)
+	tr.cleanup()
+	require.Empty(t, tr.ActiveVehicles())
+	next := &model.LocationReport{VehicleID: "bus-1", Latitude: 47.62, Longitude: -122.32, Timestamp: now.Unix()}
+	require.True(t, tr.UpdateAuthorized(next, now))
+	active = tr.ActiveVehicles()
+	require.Len(t, active, 1)
+	assert.Equal(t, next.Timestamp, active[0].Timestamp)
+}
+
 // TestTracker_OnlyVehicleOnTrip: one vehicle reporting a trip is the trip's;
 // two at once, as on a headway route, are neither, and one gone stale leaves
 // the other the only one.
