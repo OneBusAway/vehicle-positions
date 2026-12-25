@@ -1134,6 +1134,8 @@ INSERT INTO alert_webhook_outbox (
             WHERE kind = (sqlc.arg(payload)::jsonb)->>'kind'
               AND trip_id = ((sqlc.arg(payload)::jsonb)->>'trip_id')::bigint
               AND gtfs_trip_id = (sqlc.arg(payload)::jsonb)->>'gtfs_trip_id'
+              AND date_trunc('microsecond', raised_at) =
+                  date_trunc('microsecond', ((sqlc.arg(payload)::jsonb)->>'since')::timestamptz)
               AND cleared_at IS NULL
             ORDER BY id DESC
             LIMIT 1

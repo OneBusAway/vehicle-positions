@@ -2191,8 +2191,9 @@ func TestAlertWebhookRecoveredClearDoesNotPrecedeRaisedEvent(t *testing.T) {
 	source := &alertingtest.ScriptedAlerts{}
 
 	raisedAt := alertingtest.AlertT0
-	clearedAt := raisedAt.Add(time.Minute)
-	raisedEventCreatedAt := clearedAt.Add(time.Second)
+	clearedAt := raisedAt
+	raisedEventCreatedAt := raisedAt
+	wantCreatedAt := raisedEventCreatedAt.Add(time.Microsecond)
 
 	store := &fakeWebhookStore{
 		unsentCleared: []alerting.ClearedAlertRecord{{
@@ -2230,6 +2231,55 @@ func TestAlertWebhookRecoveredClearDoesNotPrecedeRaisedEvent(t *testing.T) {
 	store.mu.Unlock()
 
 	assert.Equal(t, "cleared", entry.EventType)
-	assert.Equal(t, raisedEventCreatedAt, entry.CreatedAt,
+	assert.Equal(t, wantCreatedAt, entry.CreatedAt,
 		"recovered clear must not be ordered before its raised webhook")
+}
+
+func TestAlertWebhook_DrainWaitsForHeldFallback(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	lookupStarted := make(chan struct{}, 1)
+
+	store := &fakeWebhookStore{
+		failEnqueue: true,
+		hasPendingFn: func(
+			_ context.Context,
+			_ string,
+			_ int64,
+			_ string,
+			_ time.Time,
+		) (bool, error) {
+			select {
+			case lookupStarted <- struct{}{}:
+			default:
+			}
+			return true, nil
+		},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the pending-row lookup")
+	}
+
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer drainCancel()
+
+	err := h.Drain(drainCtx)
+	require.ErrorIs(t, err, context.DeadlineExceeded,
+		"Drain must keep waiting while a fallback is held")
 }

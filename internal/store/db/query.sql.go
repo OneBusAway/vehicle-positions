@@ -1008,6 +1008,8 @@ INSERT INTO alert_webhook_outbox (
             WHERE kind = ($3::jsonb)->>'kind'
               AND trip_id = (($3::jsonb)->>'trip_id')::bigint
               AND gtfs_trip_id = ($3::jsonb)->>'gtfs_trip_id'
+              AND date_trunc('microsecond', raised_at) =
+                  date_trunc('microsecond', (($3::jsonb)->>'since')::timestamptz)
               AND cleared_at IS NULL
             ORDER BY id DESC
             LIMIT 1

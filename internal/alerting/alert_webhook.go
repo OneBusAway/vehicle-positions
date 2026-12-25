@@ -342,6 +342,9 @@ type alertWebhook struct {
 	mu sync.Mutex
 	// queue is the posts waiting, oldest first.
 	queue []alertWebhookEvent
+	// heldCount is the number temporarily removed from queue while the sender
+	// checks whether an older durable post must go first.
+	heldCount int
 	// sending is set while a post taken off the queue is being sent, its
 	// retries included. sendingFromOutbox records whether that post came from
 	// the durable outbox (outboxID != 0).
@@ -496,8 +499,8 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 		}
 		ev := h.eventWithHistory(alertCleared, a, &id)
 		ev.createdAt = r.ClearedAt
-		if ev.createdAt.Before(r.RaisedEventCreatedAt) {
-			ev.createdAt = r.RaisedEventCreatedAt
+		if !ev.createdAt.After(r.RaisedEventCreatedAt) {
+			ev.createdAt = r.RaisedEventCreatedAt.Add(time.Microsecond)
 		}
 		h.enqueue(ev)
 	}
@@ -521,7 +524,7 @@ func (h *alertWebhook) Drain(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		h.mu.Lock()
-		empty := len(h.queue) == 0 && !h.sending
+		empty := len(h.queue) == 0 && h.heldCount == 0 && !h.sending
 		h.mu.Unlock()
 		if empty {
 			return nil
@@ -935,6 +938,7 @@ func (h *alertWebhook) sendQueued() {
 		hold := func(ev alertWebhookEvent) {
 			heldEvents = append(heldEvents, ev)
 			h.mu.Lock()
+			h.heldCount++
 			h.sending = false
 			h.sendingFromOutbox = false
 			h.mu.Unlock()
@@ -951,6 +955,7 @@ func (h *alertWebhook) sendQueued() {
 			queue = append(queue, heldEvents...)
 			queue = append(queue, h.queue...)
 			h.queue = queue
+			h.heldCount -= len(heldEvents)
 			h.mu.Unlock()
 
 			heldEvents = nil
@@ -1471,9 +1476,18 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 	if retryAt.IsZero() && h.last != nil && h.last.RetryAt.After(now) {
 		retryAt = h.last.RetryAt
 	}
+	last := h.last
+	if last != nil {
+		lastCopy := *last
+		if !lastCopy.RetryAt.After(now) {
+			lastCopy.RetryAt = time.Time{}
+		}
+		last = &lastCopy
+	}
+
 	return AlertWebhookStatus{
 		Host: h.cfg.Host, Started: h.started, Waiting: waiting,
-		Sending: h.sending, RetryAt: retryAt, Last: h.last,
+		Sending: h.sending, RetryAt: retryAt, Last: last,
 	}
 }
 

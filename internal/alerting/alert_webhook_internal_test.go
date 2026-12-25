@@ -284,3 +284,21 @@ func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
 	assert.True(t, store.retryAt.After(time.Now().Add(20*time.Second)),
 		"the Retry-After deadline must remain scheduled after Stop")
 }
+
+func TestAlertWebhookStatusClearsExpiredLastRetryAt(t *testing.T) {
+	retryAt := time.Now().Add(-time.Second)
+	storedLast := &AlertWebhookDelivery{RetryAt: retryAt}
+
+	h := &alertWebhook{last: storedLast}
+	status := h.status()
+
+	if status.Last == nil {
+		t.Fatal("expected Last delivery in status")
+	}
+	if !status.Last.RetryAt.IsZero() {
+		t.Errorf("status Last.RetryAt = %v; want zero for expired deadline", status.Last.RetryAt)
+	}
+	if h.last != storedLast || !h.last.RetryAt.Equal(retryAt) {
+		t.Error("status changed the stored Last delivery; it should return a cleared copy")
+	}
+}
