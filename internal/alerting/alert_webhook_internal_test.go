@@ -3,8 +3,10 @@ package alerting
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,10 +164,106 @@ func TestAlertWebhookRetryScheduleWriteFailureDoesNotExposeRetryAt(t *testing.T)
 
 	h.settle(ev, result)
 
+	h.mu.Lock()
+	deadline, retained := h.retryDeadlines[ev.outboxID]
+	h.mu.Unlock()
+
+	require.True(t, retained, "failed schedule write should retain the in-memory deadline")
+	assert.Equal(t, result.retryAt, deadline)
+
 	status := h.status()
 	require.NotNil(t, status.Last)
 	assert.True(t, status.RetryAt.IsZero(), "failed schedule write must not expose a retry deadline")
 	assert.True(t, status.Last.RetryAt.IsZero(), "last delivery must not claim the retry was scheduled")
+}
+
+func TestAlertWebhookRetryDeadlineGuardHoldsQueuedOutboxEvent(t *testing.T) {
+	requests := make(chan time.Time, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case requests <- time.Now():
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	deadline := time.Now().Add(350 * time.Millisecond)
+
+	h := &alertWebhook{
+		cfg:    AlertWebhookConfig{url: server.URL, Host: "test"},
+		client: server.Client(),
+		timing: AlertWebhookTiming{
+			Interval: 5 * time.Millisecond,
+			Backoff:  []time.Duration{time.Second},
+		},
+		ctx:            ctx,
+		cancel:         cancel,
+		wake:           make(chan struct{}, 1),
+		checkDone:      make(chan struct{}),
+		failed:         make(map[alertKey]struct{}),
+		retryDeadlines: map[int64]time.Time{1: deadline},
+		queue: []alertWebhookEvent{{
+			outboxID: 1,
+			payload: alertWebhookPayload{
+				ID:    "evt-retry-deadline-guard",
+				Event: alertRaised,
+			},
+			key:       alertKey{kind: "quiet", tripID: 1},
+			createdAt: time.Now(),
+		}},
+	}
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.sendQueued()
+	}()
+	defer func() {
+		cancel()
+		h.wg.Wait()
+	}()
+
+	select {
+	case sentAt := <-requests:
+		t.Fatalf("outbox event was sent before its Retry-After deadline: %v", sentAt)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	select {
+	case sentAt := <-requests:
+		assert.False(t, sentAt.Before(deadline), "event must not be sent before its Retry-After deadline")
+	case <-time.After(2 * time.Second):
+		t.Fatal("outbox event was not sent after its Retry-After deadline")
+	}
+}
+
+type retryAfterSignalBody struct {
+	io.ReadCloser
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *retryAfterSignalBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.started) })
+	return b.ReadCloser.Read(p)
+}
+
+type retryAfterSignalTransport struct {
+	next     http.RoundTripper
+	bodyRead chan struct{}
+}
+
+func (t retryAfterSignalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err == nil {
+		resp.Body = &retryAfterSignalBody{
+			ReadCloser: resp.Body,
+			started:    t.bodyRead,
+		}
+	}
+	return resp, err
 }
 
 type retryAfterStopStore struct {
@@ -229,11 +327,19 @@ func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
 		writeStarted: make(chan struct{}),
 		releaseWrite: make(chan struct{}),
 	}
+
+	bodyRead := make(chan struct{})
+	client := server.Client()
+	client.Transport = retryAfterSignalTransport{
+		next:     client.Transport,
+		bodyRead: bodyRead,
+	}
+
 	h := &alertWebhook{
 		cfg:        AlertWebhookConfig{url: server.URL, Host: "test"},
 		store:      store,
 		timing:     AlertWebhookTiming{Interval: time.Hour, Backoff: []time.Duration{time.Second}},
-		client:     server.Client(),
+		client:     client,
 		ctx:        ctx,
 		cancel:     cancel,
 		wake:       make(chan struct{}, 1),
@@ -264,6 +370,13 @@ func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		cancel()
 		t.Fatal("server did not flush the 429 response")
+	}
+
+	select {
+	case <-bodyRead:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("client did not start reading the flushed 429 response")
 	}
 
 	stopDone := make(chan struct{})

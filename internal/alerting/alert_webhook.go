@@ -347,6 +347,9 @@ type alertWebhook struct {
 	// checks whether an older durable post must go first.
 	heldCount         int
 	heldFallbackCount int
+	// retryDeadlines keeps Retry-After deadlines when all outbox schedule writes fail.
+	// It is process-local and protected by mu.
+	retryDeadlines map[int64]time.Time
 	// sending is set while a post taken off the queue is being sent, its
 	// retries included. sendingFromOutbox records whether that post came from
 	// the durable outbox (outboxID != 0).
@@ -1007,6 +1010,25 @@ func (h *alertWebhook) sendQueued() {
 				break
 			}
 
+			if ev.outboxID != 0 {
+				now := time.Now()
+				h.mu.Lock()
+				deadline, guarded := h.retryDeadlines[ev.outboxID]
+				if guarded && !deadline.After(now) {
+					delete(h.retryDeadlines, ev.outboxID)
+					guarded = false
+				}
+				h.mu.Unlock()
+
+				if guarded {
+					if cutoff, exists := blockedForAlert[ev.key]; !exists || ev.createdAt.Before(cutoff) {
+						blockedForAlert[ev.key] = ev.createdAt
+					}
+					hold(ev)
+					continue
+				}
+			}
+
 			if cutoff, blocked := blockedForAlert[ev.key]; blocked &&
 				!ev.createdAt.Before(cutoff) {
 				hold(ev)
@@ -1221,19 +1243,28 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 			}
 		}
 		if storeErr != nil {
+			h.mu.Lock()
+			if h.retryDeadlines == nil {
+				h.retryDeadlines = make(map[int64]time.Time)
+			}
+			h.retryDeadlines[ev.outboxID] = result.retryAt
+			h.mu.Unlock()
+
 			slog.Error("alert webhook: schedule retry", "id", ev.outboxID, "error", storeErr)
 		} else {
 			h.mu.Lock()
+			delete(h.retryDeadlines, ev.outboxID)
 			if h.last != nil && h.last.EventID == ev.payload.ID {
 				last := *h.last
 				last.RetryAt = result.retryAt
 				h.last = &last
 			}
 			h.mu.Unlock()
-			delay := time.Until(result.retryAt)
-			if delay > 0 {
-				time.AfterFunc(delay, h.Wake)
-			}
+		}
+
+		delay := time.Until(result.retryAt)
+		if delay > 0 {
+			time.AfterFunc(delay, h.Wake)
 		}
 	default:
 		if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), result.attempts, result.attempts, result.err.Error()); storeErr != nil {
