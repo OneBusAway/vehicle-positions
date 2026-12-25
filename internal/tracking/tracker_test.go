@@ -542,6 +542,31 @@ func TestTracker_OnlyVehicleOnTrip(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestTracker_ResolveTrip_ServiceDates(t *testing.T) {
+	tracker := NewTracker(5 * time.Minute)
+	defer tracker.Stop()
+	now := time.Now()
+	tracker.SetClock(func() time.Time { return now })
+
+	tracker.Update(&model.LocationReport{VehicleID: "bus-prev", TripID: "T1", StartDate: "20260301", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix()})
+	_, n := tracker.ResolveTrip("T1", "20260302")
+	assert.Zero(t, n, "driver on another service date must not match requested date")
+
+	tracker.Update(&model.LocationReport{VehicleID: "bus-undated", TripID: "T1", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix() + 1})
+	v, n := tracker.ResolveTrip("T1", "20260302")
+	require.Equal(t, 1, n, "undated driver serves as fallback when no exact date exists")
+	assert.Equal(t, "bus-undated", v.VehicleID)
+
+	tracker.Update(&model.LocationReport{VehicleID: "bus-cur-1", TripID: "T1", StartDate: "20260302", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix() + 2})
+	v, n = tracker.ResolveTrip("T1", "20260302")
+	require.Equal(t, 1, n, "exact service date must win over undated and previous-date drivers")
+	assert.Equal(t, "bus-cur-1", v.VehicleID)
+
+	tracker.Update(&model.LocationReport{VehicleID: "bus-cur-2", TripID: "T1", StartDate: "20260302", Latitude: 47.6, Longitude: -122.3, Timestamp: now.Unix() + 3})
+	_, n = tracker.ResolveTrip("T1", "20260302")
+	assert.Equal(t, 2, n, "two vehicles on the same service date must both count")
+}
+
 func float64ptr(v float64) *float64 {
 	return &v
 }
