@@ -488,7 +488,7 @@ func (n *NoopStore) RetryFailedAlertWebhook(_ context.Context, id int64) (int64,
 	defer n.outboxMu.Unlock()
 	for i := range n.outbox {
 		if n.outbox[i].ID == id && n.outbox[i].Status == "failed" {
-			if n.isWebhookSuperseded(n.outbox[i]) {
+			if n.outbox[i].AlertOver || n.isWebhookSuperseded(n.outbox[i]) {
 				return 0, nil
 			}
 			n.outbox[i].Status = "pending"
@@ -506,7 +506,7 @@ func (n *NoopStore) RetryAllFailedAlertWebhooks(_ context.Context) (int64, error
 	var retried int64
 	for i := range n.outbox {
 		if n.outbox[i].Status == "failed" {
-			if n.isWebhookSuperseded(n.outbox[i]) {
+			if n.outbox[i].AlertOver || n.isWebhookSuperseded(n.outbox[i]) {
 				continue
 			}
 			n.outbox[i].Status = "pending"
