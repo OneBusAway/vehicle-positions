@@ -373,7 +373,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	// each cleared, so the page costs the same however long the history.
 	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, q, adminPageSize+1, adminPageOffset(page))
 	if err != nil {
-		slog.Error("alerts: list cleared alerts", "kind", kind, "q", q, "error", err)
+		slog.Error("alerts: list cleared alerts", "kind", kind, "error", err)
 		alertsUnavailable(w, r)
 		return
 	}

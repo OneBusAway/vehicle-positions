@@ -264,17 +264,27 @@ func TestStore_ListClearedAlerts_Search(t *testing.T) {
 	_, err = store.UpsertVehicle(ctx, "veh-beta", "Downtown Shuttle", "")
 	require.NoError(t, err)
 
+	_, err = store.Pool().Exec(ctx,
+		`INSERT INTO user_vehicles (user_id, vehicle_id)
+		 VALUES ($1, 'veh-alpha'), ($1, 'veh-beta')`,
+		userID,
+	)
+	require.NoError(t, err)
+
 	ta, err := store.StartTrip(ctx, userID, "veh-alpha", "R-100", "GTFS-ALPHA")
 	require.NoError(t, err)
 	tripAlpha := model.TripSummary{ID: ta.ID, VehicleID: "veh-alpha", VehicleLabel: "Express Coach", RouteID: "R-100", GtfsTripID: "GTFS-ALPHA", StartTime: ta.StartTime}
-	tb, err := store.StartTrip(ctx, userID, "veh-beta", "R-200", "GTFS-BETA")
-	require.NoError(t, err)
-	tripBeta := model.TripSummary{ID: tb.ID, VehicleID: "veh-beta", VehicleLabel: "Downtown Shuttle", RouteID: "R-200", GtfsTripID: "GTFS-BETA", StartTime: tb.StartTime}
 
 	alpha := alertingtest.Alert(alerting.AlertQuiet, historyTime, tripAlpha, historyTime)
 	alphaID, err := store.RaiseAlert(ctx, alpha)
 	require.NoError(t, err)
 	require.NoError(t, store.ClearAlert(ctx, alphaID, historyTime.Add(5*time.Minute)))
+
+	storetest.MustEndTrip(t, store, ctx, ta.ID, userID)
+
+	tb, err := store.StartTrip(ctx, userID, "veh-beta", "ROUTE-BETA", "GTFS-BETA")
+	require.NoError(t, err)
+	tripBeta := model.TripSummary{ID: tb.ID, VehicleID: "veh-beta", VehicleLabel: "Downtown Shuttle", RouteID: "ROUTE-BETA", GtfsTripID: "GTFS-BETA", StartTime: tb.StartTime}
 
 	// Raise newer beta alerts so alpha falls beyond page 1 when limit=1.
 	betaQuiet := alertingtest.Alert(alerting.AlertQuiet, historyTime.Add(10*time.Minute), tripBeta, historyTime.Add(10*time.Minute))
