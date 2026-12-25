@@ -3,11 +3,13 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,14 +102,14 @@ func TestStore_AlertHistory_RoundTrip(t *testing.T) {
 
 	id, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime.Add(4*time.Minute)))
 	require.NoError(t, err)
-	listed, err := store.ListClearedAlerts(ctx, "", 10, 0)
+	listed, err := store.ListClearedAlerts(ctx, "", "", 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, listed, "an open alert is not listed as cleared")
 
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(20*time.Minute)))
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(40*time.Minute)), "a second clear of the row")
 
-	listed, err = store.ListClearedAlerts(ctx, "", 10, 0)
+	listed, err = store.ListClearedAlerts(ctx, "", "", 10, 0)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	got := listed[0]
@@ -133,7 +135,7 @@ func TestStore_RaiseAlert_NotStartedNamesTheTripNotStarted(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(15*time.Minute)))
 
-	listed, err := store.ListClearedAlerts(ctx, alerting.AlertNotStarted, 10, 0)
+	listed, err := store.ListClearedAlerts(ctx, alerting.AlertNotStarted, "", 10, 0)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	assert.Equal(t, trip.ID, listed[0].TripID, "the vehicle's last trip")
@@ -155,7 +157,7 @@ func TestStore_RaiseAlert_Bunched(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(10*time.Minute)))
 
-	listed, err := store.ListClearedAlerts(ctx, alerting.AlertBunched, 10, 0)
+	listed, err := store.ListClearedAlerts(ctx, alerting.AlertBunched, "", 10, 0)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	assert.Equal(t, alerting.AlertBunched, listed[0].Kind)
@@ -165,7 +167,7 @@ func TestStore_RaiseAlert_Bunched(t *testing.T) {
 	assert.Equal(t, "R1", listed[0].RouteID)
 	assert.Equal(t, historyTime, listed[0].RaisedAt.UTC())
 
-	others, err := store.ListClearedAlerts(ctx, alerting.AlertQuiet, 10, 0)
+	others, err := store.ListClearedAlerts(ctx, alerting.AlertQuiet, "", 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, others)
 }
@@ -237,7 +239,7 @@ func TestStore_ListClearedAlerts_NewestFirstOfAKind(t *testing.T) {
 	}
 	cleared := func(kind string, limit, offset int) []string {
 		t.Helper()
-		listed, err := store.ListClearedAlerts(ctx, kind, limit, offset)
+		listed, err := store.ListClearedAlerts(ctx, kind, "", limit, offset)
 		require.NoError(t, err)
 		var got []string
 		for _, a := range listed {
@@ -250,6 +252,63 @@ func TestStore_ListClearedAlerts_NewestFirstOfAKind(t *testing.T) {
 	assert.Equal(t, []string{"quiet 11:10", "quiet 09:10"}, cleared(alerting.AlertQuiet, 10, 0))
 	assert.Equal(t, []string{"quiet 11:10", "off_route 10:10"}, cleared("", 2, 1))
 	assert.Equal(t, []string{"quiet 09:10"}, cleared(alerting.AlertQuiet, 1, 1))
+}
+
+func TestStore_ListClearedAlerts_Search(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	userID := storetest.SetupTripTestData(t, store)
+
+	_, err := store.UpsertVehicle(ctx, "veh-alpha", "Express Coach", "")
+	require.NoError(t, err)
+	_, err = store.UpsertVehicle(ctx, "veh-beta", "Downtown Shuttle", "")
+	require.NoError(t, err)
+
+	ta, err := store.StartTrip(ctx, userID, "veh-alpha", "R-100", "GTFS-ALPHA")
+	require.NoError(t, err)
+	tripAlpha := model.TripSummary{ID: ta.ID, VehicleID: "veh-alpha", VehicleLabel: "Express Coach", RouteID: "R-100", GtfsTripID: "GTFS-ALPHA", StartTime: ta.StartTime}
+	tb, err := store.StartTrip(ctx, userID, "veh-beta", "R-200", "GTFS-BETA")
+	require.NoError(t, err)
+	tripBeta := model.TripSummary{ID: tb.ID, VehicleID: "veh-beta", VehicleLabel: "Downtown Shuttle", RouteID: "R-200", GtfsTripID: "GTFS-BETA", StartTime: tb.StartTime}
+
+	alpha := alertingtest.Alert(alerting.AlertQuiet, historyTime, tripAlpha, historyTime)
+	alphaID, err := store.RaiseAlert(ctx, alpha)
+	require.NoError(t, err)
+	require.NoError(t, store.ClearAlert(ctx, alphaID, historyTime.Add(5*time.Minute)))
+
+	// Raise newer beta alerts so alpha falls beyond page 1 when limit=1.
+	betaQuiet := alertingtest.Alert(alerting.AlertQuiet, historyTime.Add(10*time.Minute), tripBeta, historyTime.Add(10*time.Minute))
+	betaQuietID, err := store.RaiseAlert(ctx, betaQuiet)
+	require.NoError(t, err)
+	require.NoError(t, store.ClearAlert(ctx, betaQuietID, historyTime.Add(15*time.Minute)))
+
+	betaOffRoute := alertingtest.Alert(alerting.AlertOffRoute, historyTime.Add(20*time.Minute), tripBeta, historyTime.Add(20*time.Minute))
+	betaOffRouteID, err := store.RaiseAlert(ctx, betaOffRoute)
+	require.NoError(t, err)
+	require.NoError(t, store.ClearAlert(ctx, betaOffRouteID, historyTime.Add(25*time.Minute)))
+
+	ids := func(kind, q string, limit, offset int) []int64 {
+		t.Helper()
+		listed, err := store.ListClearedAlerts(ctx, kind, q, limit, offset)
+		require.NoError(t, err)
+		got := make([]int64, 0, len(listed))
+		for _, a := range listed {
+			got = append(got, a.ID)
+		}
+		return got
+	}
+
+	// Each supported field, case-insensitive substring, and trimmed whitespace.
+	assert.Equal(t, []int64{alphaID}, ids("", "  ALPHA  ", 1, 0), "vehicle ID matched beyond page 1")
+	assert.Equal(t, []int64{alphaID}, ids("", "express coach", 10, 0), "vehicle label")
+	assert.Equal(t, []int64{alphaID}, ids("", strconv.FormatInt(tripAlpha.ID, 10), 10, 0), "trip ID")
+	assert.Equal(t, []int64{alphaID}, ids("", "gtfs-alpha", 10, 0), "GTFS trip ID")
+	assert.Equal(t, []int64{alphaID}, ids("", "r-100", 10, 0), "route ID")
+	assert.Equal(t, []int64{betaOffRouteID, betaQuietID}, ids("", "beta", 10, 0), "newest cleared first preserved")
+	assert.Equal(t, []int64{betaQuietID}, ids(alerting.AlertQuiet, "beta", 10, 0), "kind filter combines with search")
+	assert.Empty(t, ids("", "no-such-match", 10, 0))
+	assert.Empty(t, ids("", "%", 10, 0), "LIKE wildcards are escaped")
+	assert.Empty(t, ids("", "_", 10, 0), "LIKE wildcards are escaped")
 }
 
 func TestStore_PruneClearedAlerts(t *testing.T) {

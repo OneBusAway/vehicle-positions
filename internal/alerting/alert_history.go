@@ -25,8 +25,10 @@ type AlertHistoryStore interface {
 // ClearedAlertLister reads the cleared alerts the Alerts page lists.
 type ClearedAlertLister interface {
 	// ListClearedAlerts lists the cleared alerts of kind, or of every kind
-	// for "", newest cleared first.
-	ListClearedAlerts(ctx context.Context, kind string, limit, offset int) ([]ClearedAlert, error)
+	// for "", matching q (when non-empty) case-insensitively by substring on
+	// vehicle ID or label, trip ID, GTFS trip ID, and route ID, newest cleared
+	// first.
+	ListClearedAlerts(ctx context.Context, kind, q string, limit, offset int) ([]ClearedAlert, error)
 }
 
 // ClearedAlert is one alert that has cleared, as alert_history has it.

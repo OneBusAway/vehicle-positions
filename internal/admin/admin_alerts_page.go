@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
@@ -279,12 +281,40 @@ func alertKindTitle(kind string) (string, bool) {
 	return "", false
 }
 
+// alertRowMatches reports whether an open alert row matches the lowercased
+// search term q by vehicle ID or label, trip ID, GTFS trip ID, route ID, or
+// route name (short or long).
+func alertRowMatches(row alertRow, tripID int64, lowerQ string) bool {
+	if lowerQ == "" {
+		return true
+	}
+	tripIDStr := strconv.FormatInt(tripID, 10)
+	for _, field := range []string{
+		row.VehicleID,
+		row.VehicleLabel,
+		tripIDStr,
+		row.GtfsTripID,
+		row.Route.ID,
+		row.Route.Name,
+		row.Route.LongName,
+	} {
+		if strings.Contains(strings.ToLower(field), lowerQ) {
+			return true
+		}
+	}
+	return false
+}
+
 // clearedAlertsURL is an /admin/alerts link that shows the cleared alerts of
-// kind, "" for every kind, from page, at the list.
-func clearedAlertsURL(kind string, page int) string {
+// kind, "" for every kind, filtered by q (when non-empty), from page, at the
+// list.
+func clearedAlertsURL(kind, q string, page int) string {
 	v := url.Values{}
 	if kind != "" {
 		v.Set("kind", kind)
+	}
+	if q != "" {
+		v.Set("q", q)
 	}
 	if page > 1 {
 		v.Set("page", strconv.Itoa(page))
@@ -325,6 +355,11 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kind must be quiet, not_moving, off_route, not_started or bunched", http.StatusBadRequest)
 		return
 	}
+	q := strings.TrimSpace(query.Get("q"))
+	if err := httpx.ValidateListQuery(q); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	page := adminPageNumber(query)
 
 	now := time.Now()
@@ -336,9 +371,9 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// A page of rows at a time, read newest first through an index on when
 	// each cleared, so the page costs the same however long the history.
-	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, adminPageSize+1, adminPageOffset(page))
+	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, q, adminPageSize+1, adminPageOffset(page))
 	if err != nil {
-		slog.Error("alerts: list cleared alerts", "kind", kind, "error", err)
+		slog.Error("alerts: list cleared alerts", "kind", kind, "q", q, "error", err)
 		alertsUnavailable(w, r)
 		return
 	}
@@ -349,10 +384,15 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 
 	ix := ui.reports.Index()
 	loc := pageLocation(ix)
+	lowerQ := strings.ToLower(q)
 	rows := make([]alertRow, 0, len(alerts))
 	byKind := make(map[string]int, len(alertKinds))
 	for _, a := range alerts {
-		rows = append(rows, newAlertRow(a, ui.alerts.Settings(), ix, loc))
+		row := newAlertRow(a, ui.alerts.Settings(), ix, loc)
+		if !alertRowMatches(row, a.Trip.ID, lowerQ) {
+			continue
+		}
+		rows = append(rows, row)
 		byKind[a.Kind]++
 	}
 	kinds := make([]alertKindCount, 0, len(alertKinds)+1)
@@ -366,9 +406,13 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		clearedRows = append(clearedRows, newClearedAlertRow(a, ix, loc, now))
 	}
 	clearedKinds := make([]statusLink, 0, len(alertKinds)+1)
-	clearedKinds = append(clearedKinds, statusLink{Label: "All", URL: clearedAlertsURL("", 1), Current: kind == ""})
+	clearedKinds = append(clearedKinds, statusLink{Label: "All", URL: clearedAlertsURL("", q, 1), Current: kind == ""})
 	for _, k := range alertKinds {
-		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURL(k.kind, 1), Current: kind == k.kind})
+		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURL(k.kind, q, 1), Current: kind == k.kind})
+	}
+	clearSearchURL := "/admin/alerts"
+	if kind != "" {
+		clearSearchURL = "/admin/alerts?kind=" + url.QueryEscape(kind)
 	}
 
 	var failedEntries []alerting.WebhookOutboxEntry
@@ -393,7 +437,9 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{
 		"Title":            "Alerts",
 		"Page":             "alerts",
-		"Headline":         alertsHeadline(len(rows)),
+		"Headline":         alertsHeadline(len(alerts)),
+		"Q":                q,
+		"ClearSearchURL":   clearSearchURL,
 		"Alerts":           rows,
 		"Kinds":            kinds,
 		"Cleared":          clearedRows,
@@ -403,8 +449,8 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"Shown":            newPagerCount(len(clearedRows), "cleared alert", "cleared alerts"),
 		"PageNum":          page,
 		"HasMore":          hasMore,
-		"PrevURL":          clearedAlertsURL(kind, page-1),
-		"NextURL":          clearedAlertsURL(kind, page+1),
+		"PrevURL":          clearedAlertsURL(kind, q, page-1),
+		"NextURL":          clearedAlertsURL(kind, q, page+1),
 		"QuietAfter":       humanizeDuration(ui.alerts.Settings().QuietAfter),
 		"StoppedAfter":     humanizeDuration(ui.alerts.Settings().StoppedAfter),
 		"StoppedRadius":    fmt.Sprintf("%.0f m", alerting.StoppedRadius),

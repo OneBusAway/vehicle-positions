@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
@@ -46,35 +47,53 @@ func (s *Store) ClearAlertsLeftOpen(ctx context.Context, keep []int64, at time.T
 	return n, nil
 }
 
-func (s *Store) ListClearedAlerts(ctx context.Context, kind string, limit, offset int) ([]alerting.ClearedAlert, error) {
-	var rows []db.ListClearedAlertsRow
-	var err error
-	if kind == "" {
-		rows, err = s.queries.ListClearedAlerts(ctx, db.ListClearedAlertsParams{Limit: int32(limit), Offset: int32(offset)})
-	} else {
-		var ofKind []db.ListClearedAlertsOfKindRow
-		ofKind, err = s.queries.ListClearedAlertsOfKind(ctx, db.ListClearedAlertsOfKindParams{Kind: kind, Limit: int32(limit), Offset: int32(offset)})
-		for _, row := range ofKind {
-			rows = append(rows, db.ListClearedAlertsRow(row))
-		}
+// ListClearedAlerts lists cleared alerts newest cleared first, optionally
+// filtered by kind and by a trimmed case-insensitive substring q across
+// vehicle ID, vehicle label, trip ID, GTFS trip ID, and route ID. Route names
+// are not stored on alert_history rows and are intentionally not searched.
+func (s *Store) ListClearedAlerts(ctx context.Context, kind, q string, limit, offset int) ([]alerting.ClearedAlert, error) {
+	q = strings.TrimSpace(q)
+
+	query := `
+		SELECT a.id, a.kind, a.vehicle_id, COALESCE(v.label, '')::TEXT AS vehicle_label, a.trip_id,
+		       a.gtfs_trip_id, a.route_id, a.raised_at, a.cleared_at
+		FROM alert_history a
+		LEFT JOIN vehicles v ON v.id = a.vehicle_id`
+	conds := []string{"a.cleared_at IS NOT NULL"}
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
 	}
+	if kind != "" {
+		conds = append(conds, "a.kind = "+arg(kind))
+	}
+	if q != "" {
+		p := arg(likeSubstringPattern(q))
+		conds = append(conds, fmt.Sprintf("(a.vehicle_id ILIKE %s OR COALESCE(v.label, '') ILIKE %s OR a.trip_id::TEXT ILIKE %s OR a.gtfs_trip_id ILIKE %s OR a.route_id ILIKE %s)", p, p, p, p, p))
+	}
+	query += " WHERE " + strings.Join(conds, " AND ")
+	query += " ORDER BY a.cleared_at DESC, a.id DESC LIMIT " + arg(int32(limit)) + " OFFSET " + arg(int32(offset))
+
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list cleared alerts: %w", err)
 	}
+	defer rows.Close()
 
-	alerts := make([]alerting.ClearedAlert, 0, len(rows))
-	for _, row := range rows {
-		alerts = append(alerts, alerting.ClearedAlert{
-			ID:           row.ID,
-			Kind:         row.Kind,
-			VehicleID:    row.VehicleID,
-			VehicleLabel: row.VehicleLabel,
-			TripID:       row.TripID,
-			GtfsTripID:   row.GtfsTripID,
-			RouteID:      row.RouteID,
-			RaisedAt:     row.RaisedAt.Time,
-			ClearedAt:    row.ClearedAt.Time,
-		})
+	alerts := make([]alerting.ClearedAlert, 0)
+	for rows.Next() {
+		var a alerting.ClearedAlert
+		var raisedAt, clearedAt pgtype.Timestamptz
+		if err := rows.Scan(&a.ID, &a.Kind, &a.VehicleID, &a.VehicleLabel, &a.TripID, &a.GtfsTripID, &a.RouteID, &raisedAt, &clearedAt); err != nil {
+			return nil, fmt.Errorf("scan cleared alert: %w", err)
+		}
+		a.RaisedAt = raisedAt.Time
+		a.ClearedAt = clearedAt.Time
+		alerts = append(alerts, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list cleared alerts: %w", err)
 	}
 	return alerts, nil
 }

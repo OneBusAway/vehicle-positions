@@ -6,6 +6,13 @@
   </div>
   <div class="page-actions"><span class="age"><span class="dot"></span>Updates every 30 seconds</span></div>
 </div>
+<form class="card-head filters" method="get" action="/admin/alerts" role="search" aria-label="Search alerts" style="padding:0 0 12px;min-height:0">
+  {{if .ClearedKind}}<input type="hidden" name="kind" value="{{.ClearedKind}}">{{end}}
+  <label class="sr-only" for="alerts-q">Search open and cleared alerts</label>
+  <input class="input input-sm" id="alerts-q" type="search" name="q" placeholder="Search vehicle, trip, or route" value="{{.Q}}" style="flex:1 1 220px;max-width:340px">
+  <button class="btn btn-sm btn-tonal" type="submit">Search</button>
+  {{if .Q}}<a class="btn btn-sm btn-outline" href="{{.ClearSearchURL}}">Clear search</a>{{end}}
+</form>
 <div class="alert-kinds js-only" role="group" aria-label="Show alerts by kind">
   {{range $i, $k := .Kinds}}<button class="chip" type="button" data-filter="{{.Kind}}" aria-pressed="{{if $i}}false{{else}}true{{end}}">{{.Label}} <span class="n">{{.Count}}</span></button>
   {{end}}
@@ -28,6 +35,8 @@
   {{end}}
 </div>
 <div class="card" id="alert-none" hidden><div class="empty"><div class="empty-title">No open alerts of this kind</div><p>Pick All to see the open alerts of the other kinds.</p></div></div>
+{{else if .Q}}
+<div class="card"><div class="empty"><div class="empty-title">No open alerts match "{{.Q}}"</div><p>Clear the search to see all open alerts.</p><a class="btn btn-tonal" href="{{.ClearSearchURL}}">Clear search</a></div></div>
 {{else}}
 <div class="card empty-ok"><div class="empty"><span class="step-icon">{{template "icon-lg" "check_circle"}}</span><div class="empty-title">All clear</div><p>No vehicle on a running trip has gone quiet, left its route, stopped moving or bunched behind the one ahead, and no block's next trip is late to start.</p></div></div>
 {{end}}
@@ -50,6 +59,8 @@
       {{end}}
     </tbody>
   </table></div>
+  {{else if .Q}}
+  <div class="empty"><div class="empty-title">No cleared alerts match "{{.Q}}"</div><p>Cleared alerts are searched by vehicle ID or label, trip ID, GTFS trip ID, and route ID. Clear the search to see more history.</p><a class="btn btn-tonal" href="{{.ClearSearchURL}}#cleared">Clear search</a></div>
   {{else}}
   <div class="empty"><div class="empty-title">{{if or .ClearedKind (gt .PageNum 1)}}No cleared alerts here{{else}}No alert has cleared yet{{end}}</div><p>An alert shows here once it clears, with when it was raised and how long it lasted.</p></div>
   {{end}}
