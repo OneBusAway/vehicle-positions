@@ -853,6 +853,9 @@ func shapeFor(cache map[string]*ShapeGeom, shape *gtfs.Shape) *ShapeGeom {
 		points[i] = LatLon{Lat: p.Latitude, Lon: p.Longitude}
 	}
 	geom := NewShapeGeom(points)
+	if geom.Length == 0 {
+		return nil
+	}
 	cache[shape.ID] = geom
 	return geom
 }

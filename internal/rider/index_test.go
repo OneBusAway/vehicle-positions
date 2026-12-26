@@ -779,3 +779,12 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 	})
 	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
 }
+
+func TestIndexReplacesZeroLengthShape(t *testing.T) {
+	ix := fixtureIndexEdited(t, "shapes.txt",
+		"shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nS1,47.6,-122.33,1\nS1,47.6,-122.33,2\n")
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	assert.True(t, trip.ShapeFromStops)
+	assert.InDelta(t, 1001, trip.Shape.Length, 5)
+}
