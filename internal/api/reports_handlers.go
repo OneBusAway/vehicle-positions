@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -44,8 +45,8 @@ func reportFormat(w http.ResponseWriter, q url.Values) (string, bool) {
 	return format, true
 }
 
-// HandleServiceReport serves one service day's report: as JSON, or with
-// format=csv its route rows as a CSV download.
+// HandleServiceReport serves one service day's report as JSON or CSV, or a
+// longer Analytics period as a route-by-day CSV download.
 func HandleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -54,17 +55,27 @@ func HandleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 			return
 		}
 
-		rep, err := reports.Report(r.Context(), q.Get("date"))
-		switch {
-		case errors.Is(err, reporting.ErrBadReportDate):
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		date := q.Get("date")
+		days := 1
+		if raw := q.Get("days"); raw != "" {
+			var err error
+			days, err = strconv.Atoi(raw)
+			if err != nil || days != 1 && !slices.Contains(reporting.AnalyticsPeriods, days) {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": reporting.ErrBadReportDays.Error()})
+				return
+			}
+		}
+		if days != 1 {
+			if format != "csv" {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "a multi-day report requires format=csv"})
+				return
+			}
+			serveServicePeriodCSV(w, r, reports, date, days)
 			return
-		case errors.Is(err, reporting.ErrNoSchedule), errors.Is(err, reporting.ErrReporterStopped):
-			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-			return
-		case err != nil:
-			slog.Error("reports: work out a service report", "date", q.Get("date"), "error", err)
-			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+		}
+
+		rep, err := reports.Report(r.Context(), date)
+		if serviceReportFailed(w, date, err) {
 			return
 		}
 
@@ -74,6 +85,21 @@ func HandleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 		}
 		httpx.WriteJSON(w, http.StatusOK, rep)
 	}
+}
+
+func serviceReportFailed(w http.ResponseWriter, date string, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, reporting.ErrBadReportDate):
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case errors.Is(err, reporting.ErrNoSchedule), errors.Is(err, reporting.ErrReporterStopped):
+		httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+	default:
+		slog.Error("reports: work out a service report", "date", date, "error", err)
+		httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+	}
+	return true
 }
 
 // HandleDriverReport serves the drivers of a period: who ran which trips

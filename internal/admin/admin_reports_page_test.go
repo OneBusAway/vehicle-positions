@@ -161,7 +161,7 @@ func TestReportsPage_Period(t *testing.T) {
 	assert.Equal(t, "On time was 78% over the 7 days to Wednesday 2 September", data["Headline"])
 	assert.Equal(t, "/admin/reports?date=2026-08-26", data["PrevURL"], "a period at a time")
 	assert.Equal(t, "/admin/reports?date=2026-09-04", data["NextURL"], "and no further than today")
-	assert.Nil(t, data["CSVURL"], "the API has a day's report, not a period's")
+	assert.Equal(t, "/api/v1/admin/reports/service?date=2026-09-02&days=7&format=csv", data["CSVURL"])
 	assert.Equal(t, analyticsLink{Label: "Compare with the 7 days before", URL: "/admin/reports?compare=off&date=2026-09-02", Current: true}, data["Compare"])
 	assert.Nil(t, data["Tiles"])
 
@@ -201,7 +201,7 @@ func TestReportsPage_Period(t *testing.T) {
 	assert.Contains(t, html, `<tr><td>Wed 2 Sep</td><td class="num right">78%</td><td class="num right muted">no figure</td></tr>`)
 	assert.Contains(t, html, `name="date" value="2026-09-02" aria-label="Last day shown"`)
 	assert.NotContains(t, html, `name="range"`)
-	assert.NotContains(t, html, "Download CSV")
+	assert.Contains(t, html, `href="/api/v1/admin/reports/service?date=2026-09-02&amp;days=7&amp;format=csv"`)
 	assert.Equal(t, 3, strings.Count(html, "Show these numbers as a table"))
 
 	// Another measure, with nothing drawn behind it.
