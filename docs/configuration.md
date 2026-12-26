@@ -213,6 +213,7 @@ the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
 attempts. **Retry** refuses a post, and **Retry all** skips it, when there is a
 newer one for the same alert. This keeps a late `raised` from following its
 `cleared`. The buttons also leave a `raised` post alone once its alert is over.
+**Retry all** is hidden when it would send nothing.
 Both refuse when `ALERT_WEBHOOK_URL` is not set.
 A bad setting is refused by name, without its value. When the server
 shuts down, queued posts are drained gracefully before the database pool closes.
