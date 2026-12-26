@@ -270,6 +270,16 @@ func TestAlertsPage_SearchPreservedInLinksAndReload(t *testing.T) {
 	assert.Contains(t, body, `<noscript><meta http-equiv="refresh" content="30; url=/admin/alerts?kind=quiet&amp;page=2&amp;q=&#43;bus&#43;7&#43;"></noscript>`)
 }
 
+func TestAlertsPage_SearchDropsLineBreaks(t *testing.T) {
+	cleared := &fakeClearedAlerts{}
+	mux := newClearedAlertsMux(t, cleared)
+
+	body := getAdminPage(t, mux, "/admin/alerts?q=%0Abus%0D%0A42%0A")
+
+	assert.Equal(t, "bus42", cleared.q, "the search is the one the box shows")
+	assert.Contains(t, body, `value="bus42"`)
+}
+
 func TestAlertsPage_ClearedRouteNameNotSearched(t *testing.T) {
 	store := storetest.New(t)
 	trip := storetest.StartAlertTrip(t, store)

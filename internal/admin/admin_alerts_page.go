@@ -345,6 +345,11 @@ func alertsUnavailable(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
 
+// withoutLineBreaks takes line breaks out of a search, as the browser does for
+// the search box. One left in q would make the box look edited for good, and
+// the page would never reload itself (app.js).
+var withoutLineBreaks = strings.NewReplacer("\r", "", "\n", "")
+
 // alertsPage renders the current alerts, longest-running first, and below
 // them a page of the cleared ones, newest first, of every kind or of the one
 // ?kind= names.
@@ -355,7 +360,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kind must be quiet, not_moving, off_route, not_started or bunched", http.StatusBadRequest)
 		return
 	}
-	q := strings.TrimSpace(query.Get("q"))
+	q := strings.TrimSpace(withoutLineBreaks.Replace(query.Get("q")))
 	if err := httpx.ValidateListQuery(q); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
