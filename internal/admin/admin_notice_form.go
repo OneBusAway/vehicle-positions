@@ -245,7 +245,7 @@ func (f noticeFormData) outlook(ix *rider.Index, now time.Time) noticeOutlook {
 	}
 	if d.Effect == notices.NoService && ix != nil {
 		for _, t := range d.Targets {
-			switch stop, ok := ix.Stop(t.StopID); {
+			switch stop, ok := ix.StopOrStation(t.StopID); {
 			case t.Network():
 				out.Hints = append(out.Hints, "This tells riders that nothing runs anywhere on the network.")
 			case ok && t.RouteID == "" && len(stop.Routes) > 1:
@@ -344,10 +344,13 @@ func noticeFormTargets(ix *rider.Index, chosen []notices.Target) (routes []notic
 			choice.TripID = lines[route.ID]
 			routes = append(routes, choice)
 		}
-		for _, stop := range ix.Stops() {
+		for _, stop := range append(ix.Stations(), ix.Stops()...) {
 			name := stop.Name
 			if name == "" {
 				name = "Stop " + stop.ID
+			}
+			if len(ix.StationPlatforms(stop.ID)) > 0 {
+				name += " (station platforms)"
 			}
 			s := noticeFormStop{Name: name, Choices: make([]noticeFormTarget, 0, len(stop.Routes)+1)}
 			s.Choices = append(s.Choices, offer(notices.Target{StopID: stop.ID}, name+", every route", tripRoute{}))

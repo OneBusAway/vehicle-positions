@@ -90,7 +90,7 @@ type RouteInfo struct {
 	SortOrder *int32 // route_sort_order, nil when the feed gives none
 }
 
-// StopInfo is one stop that an indexed trip calls at.
+// StopInfo describes a served stop or a station containing served platforms.
 type StopInfo struct {
 	ID string
 	// Code is the stop's stop_code, the number riders see on its sign, or ""
@@ -125,6 +125,7 @@ type Index struct {
 	routeList    []RouteInfo            // Routes() order
 	tripsByRoute map[string][]*TripInfo // first-departure order
 	stops        map[string]StopInfo
+	stations     map[string]indexedStation
 	stopList     []StopInfo // Stops() order
 	agencyIDs    []string
 	routeAgency  map[string]string // route id to its agency's agency_id, when the feed gives one
@@ -258,6 +259,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 	}
 	slices.SortStableFunc(ix.routeList, compareRoutes)
 	ix.indexStops(stopCodes(static.Stops))
+	ix.indexStations(static.Stops)
 	for i := range static.Agencies {
 		if id := feedAgencyID(&static.Agencies[i]); id != "" {
 			ix.agencyIDs = append(ix.agencyIDs, id)

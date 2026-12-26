@@ -925,7 +925,10 @@ To write one, click **New notice**:
 2. **What it covers.** **Whole network**, or **Routes and stops**: click each
    route, and add stops by name or by clicking them on the map. Where several
    routes call at a stop, the stop's row lets you choose every route or only
-   one. The map draws exactly what you have chosen.
+   one. A station with active platforms also appears as one choice. A station
+   notice reaches each platform with scheduled trips and can be limited to
+   platforms a single route serves. The map marks the selected stops and
+   stations.
 3. **When service is affected.** Leave **From** empty to start now. Give
    **Until**, or tick **Until further notice** if you do not know the end: a
    wrong end is worse than none. Times are in your schedule's timezone.
