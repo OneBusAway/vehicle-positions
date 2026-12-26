@@ -408,3 +408,34 @@ func TestTrustedFeed_FutureDuplicateAcrossClocks(t *testing.T) {
 	assert.True(t, f.Covers(key, lookupAt))
 	assert.Equal(t, 2, f.Health()[0].Entities, "the duplicate does not add a vehicle")
 }
+
+func TestTrustedFeedKeepsSnapshotAfterDifferentialUpdate(t *testing.T) {
+	now := time.Now()
+	full := feedBytes(t, onTrip("1", "bus-1", "T1", "20260902", now))
+	partial, err := proto.Marshal(&gtfsrt.FeedMessage{Header: &gtfsrt.FeedHeader{
+		GtfsRealtimeVersion: proto.String("2.0"), Incrementality: gtfsrt.FeedHeader_DIFFERENTIAL.Enum(),
+	}})
+	require.NoError(t, err)
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch polls.Add(1) {
+		case 1:
+			w.Header().Set("ETag", `"full"`)
+			_, _ = w.Write(full)
+		case 2:
+			w.Header().Set("ETag", `"diff"`)
+			_, _ = w.Write(partial)
+		default:
+			assert.Equal(t, `"full"`, r.Header.Get("If-None-Match"))
+			_, _ = w.Write(full)
+		}
+	}))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(context.Background())
+	f.Poll(context.Background())
+	assert.True(t, f.Covers(TripKey{"T1", "20260902"}, now))
+	assert.Contains(t, f.Health()[0].LastError, "DIFFERENTIAL")
+	f.Poll(context.Background())
+	assert.Empty(t, f.Health()[0].LastError)
+}
