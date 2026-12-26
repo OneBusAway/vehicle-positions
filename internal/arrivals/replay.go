@@ -76,7 +76,7 @@ func (s *Scores) add(timetable, delay, learned time.Duration) {
 // each stop a run reached, what would have been predicted for every stop
 // still ahead of it against when the vehicle got there. A run is predicted
 // with what the runs of the days before its own taught, so a day's runs teach
-// only once the day is over, and then teaches in its turn.
+// only once the day is over and their final observations are available.
 //
 // runs must come a service day at a time, the earliest day first. Runs of a
 // day before scoreFrom teach and are not scored. tz is the agency's clock.
@@ -89,13 +89,25 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 	table := NewTable(nil)
 	var report Report
 	var first, day time.Time
-	var taught []Stretch
+	type completedRun struct {
+		lastObservation time.Time
+		stretches       []Stretch
+	}
+	var pending []completedRun
 	for run := range runs {
 		if !run.DayStart.Equal(day) {
-			for _, st := range taught {
-				table.learn(st)
+			later := pending[:0]
+			for _, past := range pending {
+				if past.lastObservation.After(run.DayStart) {
+					later = append(later, past)
+					continue
+				}
+				for _, st := range past.stretches {
+					table.learn(st)
+				}
 			}
-			taught, day = taught[:0], run.DayStart
+			clear(pending[len(later):])
+			pending, day = later, run.DayStart
 		}
 		if first.IsZero() {
 			first = day
@@ -110,7 +122,13 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 		}
 		stretches := stretchesBetween(run.Trip, run.Reached, tz)
 		report.Stretches += len(stretches)
-		taught = append(taught, stretches...)
+		if len(stretches) > 0 {
+			var last time.Time
+			for _, at := range run.Reached {
+				last = laterOf(last, at)
+			}
+			pending = append(pending, completedRun{last, stretches})
+		}
 	}
 	return report
 }
