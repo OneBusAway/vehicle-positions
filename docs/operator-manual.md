@@ -932,7 +932,12 @@ To write one, click **New notice**:
 4. **Header.** One line that says what and where, up to 120 characters. It is
    all a rider sees in a notification.
 5. **Description.** What riders should do instead, up to 1,200 characters.
-6. **Cause** and, if you have a page about it, a **Link**.
+6. **Notice languages** lets you add up to three translations of the header
+   and description. Use language tags such as `en` or `es-MX`. The main
+   language comes from your schedule unless you enter it on the form. It
+   must be set when adding translations to a schedule that names none.
+   The preview shows the main text. Rider apps can select a translation.
+7. **Cause** and, if you have a page about it, a **Link**.
 
 Beside the fields, **What riders will see** shows the notice as you type, and
 **Reach** counts the routes, stops and scheduled trips it touches, for up to

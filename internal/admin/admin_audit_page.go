@@ -76,6 +76,8 @@ var auditFieldLabels = []struct{ field, label string }{
 	{"starts_at", "From"},
 	{"ends_at", "Until"},
 	{"description", "Description"},
+	{"language", "Main language"},
+	{"translations", "Translations"},
 	{"cause", "Cause"},
 	{"url", "Link"},
 	{"ended_at", "Ended"},

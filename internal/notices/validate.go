@@ -86,15 +86,11 @@ func Validate(d Draft, ix *rider.Index, now time.Time) (Draft, error) {
 		d.EndsAt = &end
 	}
 
-	d.Header = strings.TrimSpace(d.Header)
-	if strings.ContainsAny(d.Header, "\r\n") {
-		return d, fieldError("header", "header must be one line")
-	}
-	if err := validText("header", d.Header, MaxHeaderLength); err != nil {
+	d.Header, d.Description, err = normalizeNoticeText(d.Header, d.Description)
+	if err != nil {
 		return d, err
 	}
-	d.Description = strings.TrimSpace(strings.ReplaceAll(d.Description, "\r\n", "\n"))
-	if err := validText("description", d.Description, MaxDescriptionLength); err != nil {
+	if err := normalizeTranslations(&d, ix.Language()); err != nil {
 		return d, err
 	}
 
@@ -156,6 +152,18 @@ func checkTarget(t Target, ix *rider.Index) error {
 		return fieldError("targets", "route %s does not call at stop %s", t.RouteID, t.StopID)
 	}
 	return nil
+}
+
+func normalizeNoticeText(header, description string) (string, string, error) {
+	header = strings.TrimSpace(header)
+	if strings.ContainsAny(header, "\r\n") {
+		return header, description, fieldError("header", "header must be one line")
+	}
+	if err := validText("header", header, MaxHeaderLength); err != nil {
+		return header, description, err
+	}
+	description = strings.TrimSpace(strings.ReplaceAll(description, "\r\n", "\n"))
+	return header, description, validText("description", description, MaxDescriptionLength)
 }
 
 // validText checks a required plain text of at most limit characters. A line
