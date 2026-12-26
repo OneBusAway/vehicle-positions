@@ -892,6 +892,7 @@ scrape_configs:
 | `..._reports_last_hour`, `..._feed_fetches_last_hour` | The same over the last hour, the Health page's numbers. |
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |
 | `vehicle_positions_gtfs_loaded_timestamp_seconds`, `_gtfs_routes`, `_gtfs_trips` | When the schedule was downloaded, and its size. |
+| `vehicle_positions_gtfs_service_ends_timestamp_seconds` | When the loaded timetable’s last scheduled trip finishes, including overnight and frequency runs. Omitted when there is no scheduled service. |
 | `vehicle_positions_alerts{kind}` | Open alerts by kind, as the Alerts page lists them. `vehicle_positions_alerts_listed` is 0 when the database could not be read and the alerts are missing. |
 | `vehicle_positions_build_info{goversion,revision}` | Always 1. The published image is built without git, so its `revision` is `unknown`. |
 | `vehicle_positions_db_pool_connections{state}`, `vehicle_positions_db_pool_max_connections` | Current acquired, idle, total and constructing connections, and the configured maximum. |
