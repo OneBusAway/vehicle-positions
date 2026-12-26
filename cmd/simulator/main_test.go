@@ -20,15 +20,17 @@ import (
 func TestLocationReportJSONRoundTrip(t *testing.T) {
 	report := locationReport{
 		VehicleID: "sim-vehicle-001",
-		TripID:    "sim-trip-1",
-		RouteID:   "sim-route-1",
-		StartDate: "20261113",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Bearing:   327.5,
-		Speed:     8.0,
-		Accuracy:  5.0,
-		Timestamp: 1752566400,
+		positionFix: positionFix{
+			TripID:    "sim-trip-1",
+			RouteID:   "sim-route-1",
+			StartDate: "20261113",
+			Latitude:  -1.2864,
+			Longitude: 36.8172,
+			Bearing:   327.5,
+			Speed:     8.0,
+			Accuracy:  5.0,
+			Timestamp: 1752566400,
+		},
 	}
 
 	data, err := json.Marshal(report)
@@ -64,12 +66,14 @@ func TestSendReport_Success(t *testing.T) {
 	s := &stats{}
 	report := &locationReport{
 		VehicleID: "test-vehicle",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Bearing:   90.0,
-		Speed:     8.0,
-		Accuracy:  5.0,
-		Timestamp: time.Now().Unix(),
+		positionFix: positionFix{
+			Latitude:  -1.2864,
+			Longitude: 36.8172,
+			Bearing:   90.0,
+			Speed:     8.0,
+			Accuracy:  5.0,
+			Timestamp: time.Now().Unix(),
+		},
 	}
 
 	sendReport(context.Background(), server.Client(), server.URL, "test-vehicle", report, s)
@@ -88,10 +92,8 @@ func TestSendReport_ServerError(t *testing.T) {
 
 	s := &stats{}
 	report := &locationReport{
-		VehicleID: "test-vehicle",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Timestamp: time.Now().Unix(),
+		VehicleID:   "test-vehicle",
+		positionFix: positionFix{Latitude: -1.2864, Longitude: 36.8172, Timestamp: time.Now().Unix()},
 	}
 
 	sendReport(context.Background(), server.Client(), server.URL, "test-vehicle", report, s)
@@ -106,10 +108,8 @@ func TestSendReport_CancelledContext(t *testing.T) {
 
 	s := &stats{}
 	report := &locationReport{
-		VehicleID: "test-vehicle",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Timestamp: time.Now().Unix(),
+		VehicleID:   "test-vehicle",
+		positionFix: positionFix{Latitude: -1.2864, Longitude: 36.8172, Timestamp: time.Now().Unix()},
 	}
 
 	sendReport(ctx, http.DefaultClient, "http://localhost:99999", "test-vehicle", report, s)

@@ -285,10 +285,12 @@ type fakeServer struct {
 	// with no answer at all, or -1 for the usual answer.
 	failing map[string][]int
 	// asked is when each request for a trip start arrived, answered or not.
-	asked   []time.Time
-	started []map[string]string
-	ended   []int64
-	reports []locationReport
+	asked        []time.Time
+	started      []map[string]string
+	ended        []int64
+	reports      []locationReport
+	history      []historyUpload
+	liveAtUpload []int
 }
 
 func newFakeServer(t *testing.T, trips []scheduledTrip, details map[string]tripDetail) *fakeServer {
@@ -340,6 +342,15 @@ func newFakeServer(t *testing.T, trips []scheduledTrip, details map[string]tripD
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&report))
 			f.reports = append(f.reports, report)
 			w.WriteHeader(http.StatusCreated)
+		case r.URL.Path == "/api/v1/locations/history":
+			var body historyUpload
+			decoder := json.NewDecoder(r.Body)
+			decoder.DisallowUnknownFields()
+			assert.NoError(t, decoder.Decode(&body))
+			f.history = append(f.history, body)
+			f.liveAtUpload = append(f.liveAtUpload, len(f.reports))
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]int{"saved": len(body.Points), "invalid": 0, "ignored": 0})
 		case r.URL.Path == "/api/v1/trips/end":
 			var body map[string]int64
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
@@ -372,6 +383,71 @@ func (f *fakeServer) reportsOn(tripID string) []locationReport {
 		}
 	}
 	return out
+}
+
+func TestVehicleReconnectsAndUploadsOfflineFixes(t *testing.T) {
+	now := time.Now()
+	trip := scheduledTrip{ID: "out", StartsAt: now, EndsAt: now.Add(2 * time.Minute)}
+	r, err := newRun(trip, "20261113", 0, straightTrip(now))
+	require.NoError(t, err)
+	f := newFakeServer(t, nil, nil)
+	v := f.vehicle(time.Second)
+	v.offlineReports = 2
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- v.driveRun(ctx, r) }()
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.history) == 1
+	}, 6*time.Second, 20*time.Millisecond)
+	cancel()
+	require.NoError(t, <-done)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	require.Len(t, f.history, 1)
+	batch := f.history[0]
+	assert.Equal(t, v.id, batch.VehicleID)
+	require.Len(t, batch.Points, 2)
+	assert.Equal(t, []int{2}, f.liveAtUpload, "the current position is sent before uploading history")
+	assert.Equal(t, []int64{1}, f.ended)
+	assert.Equal(t, int64(2), v.stats.history.Load())
+	assert.Equal(t, "out", batch.Points[0].TripID)
+	assert.Equal(t, "20261113", batch.Points[1].StartDate)
+	assert.Less(t, f.reports[0].Timestamp, batch.Points[0].Timestamp)
+	assert.Less(t, batch.Points[0].Timestamp, batch.Points[1].Timestamp)
+	assert.Less(t, batch.Points[1].Timestamp, f.reports[1].Timestamp)
+}
+
+func TestOfflineUploadChecksStoredCountAfterShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name  string
+		saved int
+	}{{"full upload", 2}, {"partial upload", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/v1/locations/history", r.URL.Path)
+				assert.Equal(t, "Bearer driver-token", r.Header.Get("Authorization"))
+				w.WriteHeader(http.StatusCreated)
+				json.NewEncoder(w).Encode(map[string]int{"saved": tc.saved})
+			}))
+			t.Cleanup(srv.Close)
+			v := &vehicle{id: "sim-test-001", baseURL: srv.URL, client: srv.Client(), token: "driver-token", stats: &stats{}}
+			err := v.flushOffline(ctx, []positionFix{{Timestamp: 10}, {Timestamp: 11}})
+			if tc.saved == 2 {
+				require.NoError(t, err)
+				assert.Equal(t, int64(2), v.stats.history.Load())
+			} else {
+				require.ErrorContains(t, err, "stored 1 of 2 fixes")
+				assert.Zero(t, v.stats.history.Load())
+			}
+		})
+	}
 }
 
 // TestVehicleDrivesOneTripAfterAnother runs a vehicle through a trip that is

@@ -385,6 +385,15 @@ Custom example:
 go run ./cmd/simulator -url http://localhost:8080 -vehicles 5 -interval 6s -duration 2m
 ```
 
+Exercise a driver coming back into coverage with
+`go run ./cmd/simulator -vehicles 1 -offline-reports 3 -interval 10s -duration 2m`.
+After each trip's first live fix, the simulator keeps the next three reports
+locally with their original timestamps. It resumes live reporting and uploads
+the kept fixes to the history endpoint, so they fill the gap in replay.
+It drains any pending fixes before ending a trip, including at shutdown.
+Choose between 1 and 500 fixes per outage. A failed or partial upload fails
+the scenario.
+
 For how the server held up with 50, 100 and 200 simulated vehicles, and how to
 repeat that run, see [load-test.md](load-test.md).
 
