@@ -388,7 +388,7 @@ func (r *riderRun) walk(ctx context.Context) (string, error) {
 		case <-deadline.C:
 			clientReason = rider.EndMaxDuration
 		case <-sample.C:
-			if !r.advance(started) {
+			if !r.advance(started, time.Now()) {
 				continue
 			}
 			clientReason = rider.EndArrived
@@ -419,10 +419,12 @@ func (r *riderRun) walk(ctx context.Context) (string, error) {
 	}
 }
 
-// advance moves the rider along the shape by one interval and buffers the fix.
+// advance samples the distance travelled since the ride started. A slow
+// upload can skip sampling ticks without changing the simulated speed.
 // It reports whether the shape has run out.
-func (r *riderRun) advance(started time.Time) bool {
-	r.along += r.cfg.speed * r.cfg.interval.Seconds()
+func (r *riderRun) advance(started, now time.Time) bool {
+	elapsed := now.Sub(started)
+	r.along = r.cfg.speed * elapsed.Seconds()
 	arrived := r.along >= r.trip.Shape.Length
 	if arrived {
 		r.along = r.trip.Shape.Length
@@ -431,7 +433,7 @@ func (r *riderRun) advance(started time.Time) bool {
 	// Timestamps go over the wire as whole seconds, and the server ignores a
 	// point that is not newer than the one before it. Two fixes inside one
 	// second are one fix as far as the API is concerned.
-	stamp := time.Now().Unix()
+	stamp := now.Unix()
 	if stamp <= r.lastStamp {
 		if !r.warnedSub {
 			log.Printf("%s: two fixes landed in the same second; the wire carries whole seconds, so the extra ones are skipped", r.tag)
@@ -442,7 +444,7 @@ func (r *riderRun) advance(started time.Time) bool {
 	r.lastStamp = stamp
 
 	pos := jitter(r.trip.Shape.PointAt(r.along), r.cfg.noise, r.rng)
-	if r.cfg.offRouteAfter > 0 && time.Since(started) >= r.cfg.offRouteAfter {
+	if r.cfg.offRouteAfter > 0 && elapsed >= r.cfg.offRouteAfter {
 		pos = offsetEast(pos, offRouteMetres)
 	}
 	r.buf = append(r.buf, position{
