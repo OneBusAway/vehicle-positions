@@ -408,3 +408,23 @@ func TestTrustedFeed_FutureDuplicateAcrossClocks(t *testing.T) {
 	assert.True(t, f.Covers(key, lookupAt))
 	assert.Equal(t, 2, f.Health()[0].Entities, "the duplicate does not add a vehicle")
 }
+
+func TestTrustedFeedUsesCurrentTripAssignment(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	body := feedBytes(t,
+		onTrip("new", "bus", "T2", "20260902", now),
+		onTrip("old", "bus", "T1", "20260902", now.Add(-time.Minute)),
+		onTrip("future", "bus", "T3", "20260902", now.Add(10*time.Minute)),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(context.Background())
+
+	assert.False(t, f.Covers(TripKey{"T1", "20260902"}, now))
+	vehicle, ok := f.Lookup(TripKey{"T2", "20260902"}, now)
+	require.True(t, ok)
+	assert.Equal(t, "bus", vehicle.VehicleID)
+	assert.False(t, f.Covers(TripKey{"T3", "20260902"}, now))
+	assert.Equal(t, 1, f.Health()[0].Entities)
+}
