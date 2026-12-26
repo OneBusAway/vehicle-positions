@@ -936,6 +936,11 @@ Watch both levels, not just `ERROR`. Several failures that matter are logged at
 `rider: trusted feed poll failed, keeping the previous vehicles` (rider mode is
 running on stale data). `location retention prune failed` is logged at `ERROR`.
 
+The **Schedule** row on **Overview** shows when a static GTFS refresh failed.
+A server that starts on its saved copy shows **Cached copy** until it loads
+the source again. The system continues to use the last valid schedule while
+the latest refresh is failing.
+
 ### What to alert on
 
 - `/ready` returning 503 for more than a minute — the database is unreachable,

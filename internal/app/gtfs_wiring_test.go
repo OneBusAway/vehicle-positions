@@ -101,6 +101,10 @@ func TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown(t *testing.T) {
 	assert.Equal(t, 4, rt.Index().Stats().Trips)
 	assert.Equal(t, cachedAt, rt.Index().Stats().LoadedAt, "the index says how old the schedule is")
 	assert.Zero(t, cache.saves, "a failed download must not overwrite the cache")
+	status := rt.RefreshStatus()
+	assert.True(t, status.Failed)
+	assert.True(t, status.FromCache)
+	assert.True(t, status.CheckedAt.After(cachedAt))
 }
 
 // TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack: a server that
@@ -136,6 +140,10 @@ func TestNewGTFSRuntime_LeavesTheCacheSoonAfterTheFeedIsBack(t *testing.T) {
 	up.Store(true)
 	assert.Eventually(t, func() bool { return rt.Index().Stats().LoadedAt.After(cachedAt) },
 		time.Second, 5*time.Millisecond, "the live feed replaces the copy at the next try")
+
+	status := rt.RefreshStatus()
+	assert.False(t, status.Failed)
+	assert.False(t, status.FromCache)
 
 	// Loaded: the next try is an hour away, so the host is asked no more.
 	after := asked.Load()
