@@ -1370,3 +1370,52 @@ func TestStore_AlertWebhookOutbox_RetryUsesCreatedAtThenID(t *testing.T) {
 		})
 	}
 }
+
+func TestStore_AlertWebhook_ListFailed_Superseded(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, err := store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	trip := storetest.StartAlertTrip(t, store)
+	enqueueFailed := func(kind, eventType string, createdAt time.Time) int64 {
+		t.Helper()
+		eventID := uuid.NewString()
+		payload := []byte(fmt.Sprintf(
+			`{"event":%q,"id":%q,"kind":%q,"trip_id":%d,"gtfs_trip_id":%q}`,
+			eventType, eventID, kind, trip.ID, trip.GtfsTripID,
+		))
+		id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:       eventID,
+			EventType:     eventType,
+			Payload:       payload,
+			NextAttemptAt: createdAt,
+			CreatedAt:     createdAt,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.FailAlertWebhookAttempt(ctx, id, createdAt, 4, 4, "answered 500"))
+		return id
+	}
+
+	// Insert the newer post first so it has the smaller DB id, verifying
+	// superseded follows (created_at, id) order just like RetryFailedAlertWebhook.
+	secondRaised := enqueueFailed(alerting.AlertQuiet, "raised", historyTime.Add(2*time.Minute))
+	cleared := enqueueFailed(alerting.AlertQuiet, "cleared", historyTime.Add(time.Minute))
+	otherKind := enqueueFailed(alerting.AlertNotMoving, "raised", historyTime)
+
+	failed, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+
+	superseded := make(map[int64]bool, len(failed))
+	for _, entry := range failed {
+		superseded[entry.ID] = entry.Superseded
+	}
+	assert.Equal(t, map[int64]bool{
+		secondRaised: false,
+		cleared:      true,
+		otherKind:    false,
+	}, superseded)
+}

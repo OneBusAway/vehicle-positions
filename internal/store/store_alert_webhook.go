@@ -258,15 +258,16 @@ func (s *Store) ListFailedAlertWebhooks(ctx context.Context, limit, offset int) 
 	entries := make([]alerting.WebhookOutboxEntry, len(rows))
 	for i, r := range rows {
 		entries[i] = alerting.WebhookOutboxEntry{
-			ID:        r.ID,
-			EventID:   r.EventID,
-			EventType: r.EventType,
-			Payload:   r.Payload,
-			Status:    "failed",
-			Attempts:  int(r.Attempts),
-			LastError: r.LastError,
-			CreatedAt: r.CreatedAt.Time,
-			AlertOver: r.AlertOver,
+			ID:         r.ID,
+			EventID:    r.EventID,
+			EventType:  r.EventType,
+			Payload:    r.Payload,
+			Status:     "failed",
+			Attempts:   int(r.Attempts),
+			LastError:  r.LastError,
+			CreatedAt:  r.CreatedAt.Time,
+			AlertOver:  r.AlertOver,
+			Superseded: r.Superseded,
 		}
 		if r.AlertHistoryID.Valid {
 			entries[i].AlertHistoryID = &r.AlertHistoryID.Int64

@@ -1212,7 +1212,15 @@ SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error
       WHERE alert_webhook_outbox.event_type = 'raised'
         AND ended.id = alert_webhook_outbox.alert_history_id
         AND ended.cleared_at IS NOT NULL
-  ) AS alert_over
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
 FROM alert_webhook_outbox
 WHERE status = 'failed'
 ORDER BY id DESC
