@@ -141,3 +141,17 @@ func TestParseClock(t *testing.T) {
 		assert.Error(t, err, in)
 	}
 }
+
+func TestReadEventsSeparatesInstancesOfOneTrip(t *testing.T) {
+	file := "service_date,trip_id,run_id,stop_sequence,stop_id,scheduled,actual\n" +
+		"2026-09-03,T,early,1,A,8:00:00,8:01:00\n" +
+		"2026-09-03,T,late,1,A,9:00:00,9:01:00\n" +
+		"2026-09-03,T,early,2,B,8:15:00,8:17:00\n" +
+		"2026-09-03,T,late,2,B,9:15:00,9:20:00\n" +
+		"2026-09-03,T,late,2,B,9:15:00,9:20:00\n"
+	runs, ev := runsOf(t, file, time.UTC)
+	require.Len(t, runs, 2)
+	assert.Equal(t, 1, ev.skipped)
+	assert.Equal(t, 8, runs[0].Reached[1].Hour())
+	assert.Equal(t, 9, runs[1].Reached[1].Hour())
+}
