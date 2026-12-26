@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -143,6 +144,8 @@ type TripTrailStore interface {
 		after *store.TripLocationCursor,
 		limit int,
 	) (store.TripLocationPage, error)
+
+	ListTripLocationExport(ctx context.Context, tripID, from, to int64, limit int) ([]model.LocationPoint, error)
 
 	ListTripLocationTimestampCounts(
 		ctx context.Context,
@@ -391,7 +394,8 @@ func AdminSub(r *http.Request) string {
 }
 
 // HandleTripLocations returns a single trip's summary joined with its
-// location trail, for the admin trip detail/map view. A non-numeric,
+// location trail, for the admin trip detail/map view. The CSV format exports
+// the same eligible points inside an optional timestamp window. A non-numeric,
 // non-positive, or unknown {id} produces 404, since none identifies a real
 // trip.
 func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
@@ -412,7 +416,22 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 		}
 
 		query := r.URL.Query()
+		csvDownload := query.Get("format") == "csv"
 		var cursor *store.TripLocationCursor
+		var from, to int64
+		if csvDownload {
+			var fromErr, toErr error
+			from, fromErr = parseOptionalInt64(query.Get("from"), 0)
+			to, toErr = parseOptionalInt64(query.Get("to"), math.MaxInt64)
+			if fromErr != nil || toErr != nil || from < 0 || to < from {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "from and to must be ordered non-negative Unix timestamps"})
+				return
+			}
+			if query.Has("after_id") || query.Get("cursor") != "" {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "CSV downloads use from and to instead of cursor or after_id"})
+				return
+			}
+		}
 		var err error
 		updateMode := query.Has("after_id")
 		afterID := int64(0)
@@ -455,6 +474,17 @@ func HandleTripLocations(st TripTrailStore) http.HandlerFunc {
 		}
 		if trip == nil {
 			httpx.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "trip not found"})
+			return
+		}
+
+		if csvDownload {
+			points, err := st.ListTripLocationExport(r.Context(), id, from, to, limit+1)
+			if err != nil {
+				slog.Error("failed to get trip location export", "trip_id", id, "error", err)
+				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+				return
+			}
+			writeCSV(w, trip.VehicleID, points[:min(limit, len(points))], len(points) > limit)
 			return
 		}
 

@@ -2027,9 +2027,38 @@ paths:
         `cursor` and `after_id` cannot be used together. `limit` applies to
         each page and defaults to 1,000.
 
+        With `format=csv`, the response contains only eligible reports for
+        this trip, newest first, in the inclusive `from` and `to` timestamp
+        window. The download is limited to `limit` reports. CSV mode does
+        not accept `cursor` or `after_id`.
+
         A non-numeric `id` returns `404` rather than `400` — the handler
         treats an unparseable id as a trip that does not exist.
       parameters:
+        - in: query
+          name: format
+          required: false
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+          description: Response encoding. CSV is sent as an attachment.
+        - in: query
+          name: from
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Inclusive Unix timestamp for the start of the CSV window. Defaults to the start of the trip's history. Must not exceed `to`.
+        - in: query
+          name: to
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Inclusive Unix timestamp for the end of the CSV window. Defaults to the end of the trip's available history.
         - in: query
           name: limit
           required: false
@@ -2067,11 +2096,22 @@ paths:
           description: |
             One bounded page of the trip's reports. `points` is empty when
             no reports match this page, including when the trip has no recorded
-            fixes; the `trip` summary is still returned.
+            fixes; the `trip` summary is still returned. The CSV variant
+            contains the report rows with the header
+            `timestamp,latitude,longitude,bearing,speed,accuracy,trip_id,received_at`.
+          headers:
+            X-Has-More:
+              description: Sent with CSV. `true` means the selected window has more reports than the download limit allowed.
+              schema:
+                type: string
+                enum: ['true', 'false']
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TripTrail'
+            text/csv:
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

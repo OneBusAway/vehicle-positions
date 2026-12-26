@@ -424,6 +424,30 @@ WHERE t.id = sqlc.arg('trip_id')
 ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
 LIMIT sqlc.arg('page_limit');
 
+-- name: ListTripLocationExport :many
+-- A bounded CSV export of a single trip, newest reports first. Use the same
+-- vehicle, driver and live/backlog time window as ListTripLocationPage.
+SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = sqlc.arg('trip_id')
+  AND lp.timestamp BETWEEN sqlc.arg('from_timestamp')::bigint AND sqlc.arg('to_timestamp')::bigint
+ORDER BY lp.timestamp DESC, lp.received_at DESC, lp.id DESC
+LIMIT sqlc.arg('page_limit');
+
 -- name: ListTripLocationTimestampCounts :many
 -- Counts eligible location reports per timestamp second for a single trip,
 -- ordered chronologically, so long trips can be partitioned into bounded CSV
