@@ -156,6 +156,20 @@ func (f noticeFormData) keepTimes(d *notices.Draft, stored notices.Notice, loc *
 	}
 }
 
+// parseNoticeTime parses a datetime-local string in loc and rejects nonexistent
+// wall times skipped forward by DST (which ParseInLocation silently shifts an
+// hour earlier).
+func parseNoticeTime(raw, field string, loc *time.Location) (time.Time, error) {
+	parsed, err := time.ParseInLocation(noticeFormTime, raw, loc)
+	if err != nil {
+		return time.Time{}, &notices.FieldError{Field: field, Message: field + " is not a date and time"}
+	}
+	if parsed.In(loc).Format(noticeFormTime) != raw {
+		return time.Time{}, &notices.FieldError{Field: field, Message: field + " does not occur on that date"}
+	}
+	return parsed, nil
+}
+
 // draft is the form as the draft the rules check. Its error is a
 // *notices.FieldError.
 func (f noticeFormData) draft(loc *time.Location, now time.Time) (notices.Draft, error) {
@@ -169,9 +183,9 @@ func (f noticeFormData) draft(loc *time.Location, now time.Time) (notices.Draft,
 		}
 	}
 	if f.StartsAt != "" {
-		start, err := time.ParseInLocation(noticeFormTime, f.StartsAt, loc)
+		start, err := parseNoticeTime(f.StartsAt, "starts_at", loc)
 		if err != nil {
-			return notices.Draft{}, &notices.FieldError{Field: "starts_at", Message: "starts_at is not a date and time"}
+			return notices.Draft{}, err
 		}
 		req.StartsAt = &start
 	}
@@ -179,9 +193,9 @@ func (f noticeFormData) draft(loc *time.Location, now time.Time) (notices.Draft,
 		if f.EndsAt == "" {
 			return notices.Draft{}, &notices.FieldError{Field: "ends_at", Message: "ends_at is required, unless the notice runs until further notice"}
 		}
-		end, err := time.ParseInLocation(noticeFormTime, f.EndsAt, loc)
+		end, err := parseNoticeTime(f.EndsAt, "ends_at", loc)
 		if err != nil {
-			return notices.Draft{}, &notices.FieldError{Field: "ends_at", Message: "ends_at is not a date and time"}
+			return notices.Draft{}, err
 		}
 		req.EndsAt = &end
 	}
