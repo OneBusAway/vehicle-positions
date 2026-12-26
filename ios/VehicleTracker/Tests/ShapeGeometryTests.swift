@@ -18,6 +18,14 @@ private let loop = ShapeGeometry(points: [
 private func near(_ a: Double, _ b: Double, _ delta: Double) -> Bool { abs(a - b) <= delta }
 
 @Suite struct ShapeGeometryTests {
+    @Test func antimeridianCrossing() throws {
+        let shape = try #require(ShapeGeometry(points: [GeoPoint(0, 179.999), GeoPoint(0, -179.999)]))
+        #expect(near(abs(shape.point(at: shape.length / 2).lon), 180, 0.00001))
+        let fix = shape.project(GeoPoint(0, -179.9995), hint: nil)
+        #expect(near(fix.distanceToShape, 0, 1))
+        #expect(near(fix.alongShape, shape.length * 0.75, 1))
+    }
+
     @Test func haversineDistance() {
         #expect(near(Geo.distance(GeoPoint(47.6000, -122.3300), GeoPoint(47.6090, -122.3300)), 1001, 5))
         #expect(Geo.distance(GeoPoint(1, 1), GeoPoint(1, 1)) == 0)
