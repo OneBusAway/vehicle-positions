@@ -137,7 +137,7 @@ func (n *NoopStore) Ping(_ context.Context) error {
 	return nil
 }
 
-func (n *NoopStore) GetLocationHistory(_ context.Context, _ string, _, _ int64, _ int) ([]model.LocationPoint, error) {
+func (n *NoopStore) GetLocationHistory(_ context.Context, _ string, _, _, _ int64, _ int) ([]model.LocationPoint, error) {
 	return make([]model.LocationPoint, 0), nil
 }
 

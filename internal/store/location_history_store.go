@@ -10,7 +10,7 @@ import (
 
 // LocationHistoryLister retrieves historical location points for a vehicle.
 type LocationHistoryLister interface {
-	GetLocationHistory(ctx context.Context, vehicleID string, from, to int64, limit int) ([]model.LocationPoint, error)
+	GetLocationHistory(ctx context.Context, vehicleID string, from, to, beforeID int64, limit int) ([]model.LocationPoint, error)
 }
 
 // VehicleChecker checks whether a vehicle exists.
@@ -20,12 +20,13 @@ type VehicleChecker interface {
 
 // GetLocationHistory returns location points for a vehicle within the given
 // timestamp range, ordered by most recent first.
-func (s *Store) GetLocationHistory(ctx context.Context, vehicleID string, from, to int64, limit int) ([]model.LocationPoint, error) {
+func (s *Store) GetLocationHistory(ctx context.Context, vehicleID string, from, to, beforeID int64, limit int) ([]model.LocationPoint, error) {
 	rows, err := s.queries.GetLocationHistory(ctx, db.GetLocationHistoryParams{
 		VehicleID:   vehicleID,
-		Timestamp:   from,
-		Timestamp_2: to,
-		Limit:       int32(limit),
+		WindowStart: from,
+		WindowEnd:   to,
+		BeforeID:    beforeID,
+		PageSize:    int32(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("query location history: %w", err)
@@ -34,6 +35,7 @@ func (s *Store) GetLocationHistory(ctx context.Context, vehicleID string, from, 
 	points := make([]model.LocationPoint, 0, len(rows))
 	for _, row := range rows {
 		p := model.LocationPoint{
+			ID:         row.ID,
 			Latitude:   row.Latitude,
 			Longitude:  row.Longitude,
 			Timestamp:  row.Timestamp,
