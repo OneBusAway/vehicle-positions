@@ -85,6 +85,7 @@ func loadProject(root, lang, xliffPath string) (*project, error) {
 		if p.xliff, err = readXLIFF(xliffFile(xliffPath, lang)); err != nil {
 			return nil, err
 		}
+		p.xliff.units = slices.DeleteFunc(p.xliff.units, isWidgetName)
 		for _, u := range p.xliff.units {
 			if _, dup := p.byID[u.id]; dup {
 				return nil, fmt.Errorf("%s: two strings have the id %q", p.xliff.path, u.id)
@@ -96,6 +97,15 @@ func loadProject(root, lang, xliffPath string) (*project, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// isWidgetName is true for the widget extension's two names, which Xcode
+// exports from its WidgetsInfo.plist with the same ids as the app's own. They
+// are left out of the sheet, and the import leaves them as Xcode wrote them:
+// nobody sees the extension's names, and with them in, two strings would have
+// one id.
+func isWidgetName(u *xliffUnit) bool {
+	return filepath.Base(u.file) == "WidgetsInfoPlist.strings" && (u.id == "CFBundleDisplayName" || u.id == "CFBundleName")
 }
 
 // An iosString is the XLIFF units of one iOS string, in file order: one for a

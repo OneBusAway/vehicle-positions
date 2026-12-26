@@ -346,6 +346,46 @@ func TestExport_AnXLIFFWithTheSameIDTwiceIsAnError(t *testing.T) {
 	assert.Contains(t, stderr.String(), `two strings have the id "Sign in"`)
 }
 
+// widgetBlock is the <file> Xcode exports for the widget extension's
+// Info.plist, as it writes it for the app on main.
+const widgetBlock = `  <file original="en.lproj/WidgetsInfoPlist.strings" datatype="plaintext" source-language="en" target-language="hi">
+    <header>
+      <tool tool-id="com.apple.dt.xcode" tool-name="Xcode" tool-version="27.1" build-num="27A9275"/>
+    </header>
+    <body>
+      <trans-unit id="CFBundleDisplayName" xml:space="preserve">
+        <source>OBA Vehicle Tracker</source>
+        <note>Bundle display name</note>
+      </trans-unit>
+      <trans-unit id="CFBundleName" xml:space="preserve">
+        <source>VehicleTrackerWidgets</source>
+        <note>Bundle name</note>
+      </trans-unit>
+    </body>
+  </file>
+`
+
+func TestExportAndImport_LeaveTheWidgetExtensionsNamesOut(t *testing.T) {
+	p := newSheetProject(t)
+	appBlock := `  <file original="en.lproj/InfoPlist.strings"`
+	p.editXLIFF(t, appBlock, widgetBlock+appBlock)
+
+	sheet := p.export(t, "hi", "-xliff", p.xliff, "-matches", matchesFolder)
+	got, err := os.ReadFile(sheet)
+	require.NoError(t, err)
+	want, err := os.ReadFile(wantSheet)
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got), "the sheet is the one the XLIFF gives without the widget's names")
+
+	translate(t, sheet, map[string]string{"OBA Vehicle Tracker": "OBA Vehicle Tracker"})
+	code, out := p.importSheet(t, "hi", sheet, "-xliff", p.xliff)
+
+	require.Equal(t, 0, code, out)
+	xliff := p.xliffText(t)
+	assert.Contains(t, xliff, widgetBlock, "the widget's names stay as Xcode wrote them")
+	assert.Equal(t, 1, strings.Count(xliff, `<target state="translated">OBA Vehicle Tracker</target>`), "the app's own name is filled in")
+}
+
 func TestImport_AnEditToTheCurrentCellIsWrittenToo(t *testing.T) {
 	p := newSheetProject(t)
 	sheet := p.export(t, "hi", "-xliff", p.xliff)
