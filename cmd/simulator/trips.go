@@ -204,14 +204,15 @@ func (c *tripClaims) release(tripID string) {
 
 // vehicle is one simulated vehicle and the driver signed in on it.
 type vehicle struct {
-	id       string
-	routeID  string
-	baseURL  string
-	token    string
-	client   *http.Client // carries the driver's token
-	interval time.Duration
-	claims   *tripClaims
-	stats    *stats
+	id             string
+	routeID        string
+	baseURL        string
+	token          string
+	client         *http.Client // carries the driver's token
+	interval       time.Duration
+	offlineReports int
+	claims         *tripClaims
+	stats          *stats
 	// wait pauses the vehicle before it tries again to start a trip. It is
 	// sleepCtx unless a test sets its own.
 	wait func(ctx context.Context, d time.Duration) bool
@@ -233,6 +234,10 @@ func (v *vehicle) drive(ctx context.Context) error {
 		if err == nil {
 			err = v.driveRun(ctx, r)
 			v.claims.release(r.trip.ID)
+			var uploadErr *offlineUploadError
+			if errors.As(err, &uploadErr) {
+				return err
+			}
 		}
 		switch {
 		case err == nil:
@@ -326,15 +331,17 @@ func (v *vehicle) driveRun(ctx context.Context, r *run) error {
 
 	ticker := time.NewTicker(v.interval)
 	defer ticker.Stop()
+	offlineRemaining := v.offlineReports
+	var pending []positionFix
+	sentInitial := false
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return v.flushOffline(ctx, pending)
 		case now := <-ticker.C:
 			along, speed := r.position(now)
 			pos := r.shape.PointAt(along)
-			sendReport(ctx, v.client, v.baseURL, v.id, &locationReport{
-				VehicleID: v.id,
+			fix := positionFix{
 				TripID:    r.trip.ID,
 				RouteID:   v.routeID,
 				StartDate: r.serviceDate,
@@ -344,8 +351,20 @@ func (v *vehicle) driveRun(ctx context.Context, r *run) error {
 				Speed:     speed,
 				Accuracy:  5.0, // assume ~5m GPS accuracy for simulated reports
 				Timestamp: now.Unix(),
-			}, v.stats)
-			if r.finished(now) {
+			}
+			finished := r.finished(now)
+			if sentInitial && offlineRemaining > 0 && !finished {
+				pending = append(pending, fix)
+				offlineRemaining--
+				continue
+			}
+			sendReport(ctx, v.client, v.baseURL, v.id, &locationReport{VehicleID: v.id, positionFix: fix}, v.stats)
+			sentInitial = true
+			if err := v.flushOffline(ctx, pending); err != nil {
+				return err
+			}
+			pending = nil
+			if finished {
 				return nil
 			}
 		}

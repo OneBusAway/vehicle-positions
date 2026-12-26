@@ -24,7 +24,12 @@ import (
 )
 
 type locationReport struct {
-	VehicleID string  `json:"vehicle_id"`
+	VehicleID string `json:"vehicle_id"`
+	positionFix
+}
+
+// positionFix is the portion common to live reports and offline uploads.
+type positionFix struct {
 	TripID    string  `json:"trip_id"`
 	RouteID   string  `json:"route_id"`
 	StartDate string  `json:"start_date"`
@@ -40,6 +45,7 @@ type stats struct {
 	succeeded atomic.Int64
 	failed    atomic.Int64
 	totalMS   atomic.Int64
+	history   atomic.Int64
 }
 
 // perDriverReportInterval mirrors rateInterval in internal/auth/ratelimit.go:
@@ -117,6 +123,7 @@ func main() {
 	numVehicles := flag.Int("vehicles", 10, "Number of simulated vehicles")
 	interval := flag.Duration("interval", 10*time.Second, "Time between location reports per vehicle")
 	duration := flag.Duration("duration", 5*time.Minute, "Total simulation duration (0 = run until Ctrl+C)")
+	offlineReports := flag.Int("offline-reports", 0, "Record this many fixes offline per trip, then upload them after reconnecting")
 	email := flag.String("email", "", "Account email for login (default $ADMIN_BOOTSTRAP_EMAIL)")
 	password := flag.String("password", "", "Account password for login (default $ADMIN_BOOTSTRAP_PASSWORD)")
 	flag.Parse()
@@ -132,6 +139,12 @@ func main() {
 	}
 	if *interval <= 0 {
 		log.Fatal("interval must be positive")
+	}
+	if *offlineReports < 0 || *offlineReports > maxOfflineReports {
+		log.Fatalf("offline-reports must be between 0 and %d", maxOfflineReports)
+	}
+	if *offlineReports > 0 && *interval < time.Second {
+		log.Fatal("interval must be at least one second to give offline fixes distinct timestamps")
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -216,6 +229,7 @@ func main() {
 			id: simVehicleID(runID, i), routeID: scheduleRoutes[i%len(scheduleRoutes)],
 			baseURL: *baseURL, token: sessions[i].access, client: clients[i],
 			interval: *interval, claims: claims, stats: s,
+			offlineReports: *offlineReports,
 		}
 		go func() {
 			defer wg.Done()
@@ -234,6 +248,9 @@ func main() {
 		avgMS = s.totalMS.Load() / ok
 	}
 	log.Printf("simulation complete: %d requests, %d ok, %d failed, avg=%dms", ok+fail, ok, fail, avgMS)
+	if *offlineReports > 0 {
+		log.Printf("simulation uploaded %d offline fixes", s.history.Load())
+	}
 	if n := stopped.Load(); n > 0 {
 		log.Fatalf("%d of %d vehicles stopped before the run ended", n, *numVehicles)
 	}
