@@ -145,37 +145,31 @@ func unixMinute(t time.Time) int64 { return t.Unix() / 60 }
 
 // record counts a response to endpoint with status, in its minute and hour.
 func (h *FeedHealth) record(endpoint HealthEndpoint, status int) {
-	h.recordOutcome(endpoint, classifyStatus(status))
+	h.recordOutcome(endpoint, classifyStatus(status), "")
 }
 
 // recordOutcome counts one response to endpoint, in its minute and hour.
-func (h *FeedHealth) recordOutcome(endpoint HealthEndpoint, outcome healthOutcome) {
+func (h *FeedHealth) recordOutcome(endpoint HealthEndpoint, outcome healthOutcome, vehicleID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// The minute is read under the lock, as in recordVehicle, so two answers
-	// cannot reach the buckets out of order.
+	// Attribute the outcome and its vehicle to one observation, even when
+	// accepting the report spans a minute or hour boundary.
 	minute := unixMinute(h.now())
-	h.bucket(minute).counts[endpoint][outcome]++
-	h.tally(minute / 60).counts[endpoint][outcome]++
+	bucket, hour := h.bucket(minute), h.tally(minute/60)
+	bucket.counts[endpoint][outcome]++
+	hour.counts[endpoint][outcome]++
 	h.totals[endpoint][outcome]++
-}
-
-// recordVehicle counts vehicleID in the minute its live report was accepted
-// in, unless it already counts there.
-func (h *FeedHealth) recordVehicle(vehicleID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	// The minute is read under the lock, so two reports cannot reach the map
-	// out of order and count a vehicle twice in a minute.
-	minute := unixMinute(h.now())
+	if vehicleID == "" {
+		return
+	}
 	last, seen := h.lastMinute[vehicleID]
 	if seen && last >= minute {
 		return
 	}
 	h.lastMinute[vehicleID] = minute
-	h.bucket(minute).vehicles++
+	bucket.vehicles++
 	if !seen || last/60 < minute/60 {
-		h.tally(minute/60).vehicles++
+		hour.vehicles++
 	}
 }
 
@@ -216,15 +210,16 @@ func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Hand
 			if endpoint == HealthReports {
 				outcome = reportOutcome(live, rec.Status)
 			}
-			h.recordOutcome(endpoint, outcome)
+			var vehicleID string
 			if live && outcome == outcomeOK {
 				var report struct {
 					VehicleID string `json:"vehicle_id"`
 				}
-				if json.Unmarshal(body.Bytes(), &report) == nil && report.VehicleID != "" {
-					h.recordVehicle(report.VehicleID)
+				if json.Unmarshal(body.Bytes(), &report) == nil {
+					vehicleID = report.VehicleID
 				}
 			}
+			h.recordOutcome(endpoint, outcome, vehicleID)
 		})
 	}
 }
