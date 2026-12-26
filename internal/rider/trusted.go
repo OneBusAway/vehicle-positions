@@ -200,13 +200,14 @@ func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 		if tripID == "" {
 			continue
 		}
+		pos := LatLon{Lat: float64(vp.Position.GetLatitude()), Lon: float64(vp.Position.GetLongitude())}
+		if !plausiblePos(pos) {
+			continue
+		}
 		key := TripKey{TripID: tripID, StartDate: vp.GetTrip().GetStartDate()}
 		v := TrustedVehicle{
 			VehicleID: vp.GetVehicle().GetId(),
-			Pos: LatLon{
-				Lat: float64(vp.GetPosition().GetLatitude()),
-				Lon: float64(vp.GetPosition().GetLongitude()),
-			},
+			Pos:       pos,
 			Timestamp: time.Unix(int64(vp.GetTimestamp()), 0),
 		}
 		out[key] = append(out[key], v)
