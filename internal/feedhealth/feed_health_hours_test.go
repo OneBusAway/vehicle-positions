@@ -245,6 +245,31 @@ func TestFeedHealthHours_WriterSavesOnItsTick(t *testing.T) {
 	assert.Equal(t, healthTestHour, store.saved()[0].Hour)
 }
 
+func TestFeedHealthHours_CheckpointSurvivesUnplannedRestart(t *testing.T) {
+	clock := newHealthTestClock(healthTestStart)
+	store := newFakeHourStore()
+	ctx := context.Background()
+	before := NewFeedHealth(clock.now)
+	before.record(HealthReports, http.StatusCreated)
+	writer := StartHealthHours(ctx, before, store, time.Millisecond)
+	t.Cleanup(writer.Stop)
+
+	assert.Eventually(t, func() bool {
+		rows := store.saved()
+		return len(rows) > 0 && rows[0].Hour.Equal(healthTestHour) && rows[0].Reports.Accepted == 1
+	}, 300*time.Millisecond, time.Millisecond, "the live hour must be saved before shutdown")
+	// Cancel the background writer without the graceful Stop flush, as a killed
+	// process would, then restore a new server from the same persisted data.
+	writer.cancel()
+	writer.wg.Wait()
+	clock.advance(time.Minute)
+	after := newStoredFeedHealth(t, clock, store)
+	after.record(HealthReports, http.StatusCreated)
+	hours, err := after.hourly(ctx, 1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, hours[len(hours)-1].Reports.Accepted)
+}
+
 // TestFeedHealthHours_ARestartCarriesOnFromTheSavedHour: the hour in progress
 // at a stop is saved, and a server started again in that hour adds to it, so
 // the row written at the hour's close has both. A vehicle seen before and
@@ -463,7 +488,7 @@ func TestFeedHealthHours_NilStoreKeepsHoursInMemory(t *testing.T) {
 	h.record(HealthReports, http.StatusCreated)
 
 	h.saveClosedHours(ctx)
-	h.saveHourInProgress(ctx)
+	h.saveHourInProgress(ctx, nil)
 
 	hours, err := h.hourly(ctx, 1)
 	require.NoError(t, err)
