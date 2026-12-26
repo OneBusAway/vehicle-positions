@@ -169,3 +169,30 @@ func TestBearingAt_RepeatedEndPoint(t *testing.T) {
 	assert.InDelta(t, 90, s.BearingAt(s.Length/2), 1, "midway")
 	assert.InDelta(t, 90, s.BearingAt(s.Length), 1, "at the end")
 }
+
+func TestShape_Antimeridian(t *testing.T) {
+	s := NewShapeGeom([]LatLon{{0, 179.999}, {0, -179.999}})
+	assert.InDelta(t, 222.39, s.Length, 1)
+
+	mid := s.PointAt(s.Length / 2)
+	assert.InDelta(t, 0, mid.Lat, 1e-6)
+	assert.Greater(t, math.Abs(mid.Lon), 179.999, "midpoint must sit on the antimeridian, not near Greenwich: %v", mid)
+
+	q3 := s.PointAt(s.Length * 0.75)
+	assert.InDelta(t, -179.9995, q3.Lon, 1e-5)
+
+	greenwich := s.Project(LatLon{0, 0}, nil)
+	assert.Greater(t, greenwich.DistanceToShape, 19_000_000.0)
+
+	onSegment := s.Project(LatLon{0, -179.9995}, nil)
+	assert.Less(t, onSegment.DistanceToShape, 1.0)
+	assert.InDelta(t, s.Length*0.75, onSegment.AlongShape, 1.0)
+
+	movedEast := OffsetMetres(LatLon{0, 179.9999}, 0, 50)
+	assert.InDelta(t, -179.99965, movedEast.Lon, 1e-4)
+	assert.GreaterOrEqual(t, movedEast.Lon, -180.0)
+	assert.LessOrEqual(t, movedEast.Lon, 180.0)
+
+	movedWest := OffsetMetres(LatLon{0, -179.9999}, 0, -50)
+	assert.InDelta(t, 179.99965, movedWest.Lon, 1e-4)
+}
