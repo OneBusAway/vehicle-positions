@@ -385,7 +385,7 @@
     if (document.querySelector("dialog[open]")) return false;
     const focused = document.activeElement;
     let refocus = null;
-    ["trip-header", "trip-facts", "trip-stops", "trip-gaps"].forEach(id => {
+    ["trip-header", "trip-facts", "trip-stops", "trip-gaps", "trip-alerts"].forEach(id => {
       const fresh = doc.getElementById(id);
       const old = document.getElementById(id);
       if (!fresh || !old) return;

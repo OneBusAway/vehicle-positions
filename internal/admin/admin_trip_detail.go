@@ -77,10 +77,12 @@ type tripDetail struct {
 	Note  string
 	Stops []tripStopRow
 	// Expected is set when a stop ahead has a predicted arrival.
-	Expected bool
-	Gaps     []tripGap
-	CSV      []tripCSVPart
-	Map      tripMap
+	Expected    bool
+	Gaps        []tripGap
+	Alerts      []tripAlertRow
+	AlertsError bool
+	CSV         []tripCSVPart
+	Map         tripMap
 
 	GapAfter    string
 	OnTimeEarly string
@@ -144,6 +146,13 @@ type tripGap struct {
 	Index int
 }
 
+type tripAlertRow struct {
+	Title   string
+	Raised  string
+	Cleared string
+	Lasted  string
+}
+
 // tripCSVPart is a link to download some of the trip's reports.
 type tripCSVPart struct {
 	URL   string
@@ -170,7 +179,7 @@ type tripMapStop struct {
 
 // tripDetailPage renders one driver trip: who drove it and when, its trail
 // over the trip's shape, when it passed each stop against the timetable, the
-// gaps in its reports, and links to download them.
+// gaps in its reports, recorded alerts on completed trips and download links.
 func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -195,7 +204,8 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ix := ui.reports.Index()
-	detail := newTripDetail(*trip, page.Points, ix, ui.reports.Settings(), ui.cfg.StalenessThreshold, time.Now())
+	now := time.Now()
+	detail := newTripDetail(*trip, page.Points, ix, ui.reports.Settings(), ui.cfg.StalenessThreshold, now)
 	detail.TrailTruncated = page.HasMore
 	if page.HasMore {
 		counts, err := ui.tripTrails.ListTripLocationTimestampCounts(r.Context(), id)
@@ -211,12 +221,38 @@ func (ui *AdminUI) tripDetailPage(w http.ResponseWriter, r *http.Request) {
 		detail.CSV = tripCSVPartsFromCounts(trip.VehicleID, counts, loc)
 	}
 	detail.expect(ui.predictedArrivals(*trip))
+	if trip.EndTime != nil {
+		alerts, err := ui.tripAlerts.ListTripAlerts(r.Context(), id, trip.StartTime, *trip.EndTime)
+		if err != nil {
+			slog.Error("trip page: list recorded alerts", "trip_id", id, "error", err)
+			detail.AlertsError = true
+		} else {
+			detail.Alerts = newTripAlertRows(alerts, pageLocation(ix), now)
+		}
+	}
 	ui.renderAdmin(w, r, http.StatusOK, "trip_detail.html", map[string]interface{}{
 		"Title":   "Trip " + strconv.FormatInt(id, 10),
 		"Page":    "trips",
 		"Trip":    detail,
 		"MapFile": ui.mapFile,
 	})
+}
+
+func newTripAlertRows(alerts []store.RaisedAlert, loc *time.Location, now time.Time) []tripAlertRow {
+	clock := func(at time.Time) string {
+		return formatDay(at, loc, now) + " " + at.In(loc).Format("15:04:05")
+	}
+	rows := make([]tripAlertRow, 0, len(alerts))
+	for _, alert := range alerts {
+		title, _ := alertKindTitle(alert.Kind)
+		row := tripAlertRow{Title: cmp.Or(title, alert.Kind), Raised: clock(alert.RaisedAt)}
+		if alert.ClearedAt != nil {
+			row.Cleared = clock(*alert.ClearedAt)
+			row.Lasted = formatClearTime(alert.ClearedAt.Sub(alert.RaisedAt))
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // newTripDetail is the page for trip, whose reports are points in the order

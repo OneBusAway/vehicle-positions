@@ -2860,6 +2860,55 @@ func (q *Queries) ListTrails(ctx context.Context, tripIds []int64) ([]ListTrails
 	return items, nil
 }
 
+const listTripAlerts = `-- name: ListTripAlerts :many
+SELECT kind, route_id, raised_at, cleared_at
+FROM alert_history
+WHERE trip_id = $1
+  AND raised_at BETWEEN $2 AND $3
+  AND kind <> 'not_started'
+ORDER BY raised_at, id
+`
+
+type ListTripAlertsParams struct {
+	TripID    int64
+	StartedAt pgtype.Timestamptz
+	EndedAt   pgtype.Timestamptz
+}
+
+type ListTripAlertsRow struct {
+	Kind      string
+	RouteID   string
+	RaisedAt  pgtype.Timestamptz
+	ClearedAt pgtype.Timestamptz
+}
+
+// A not_started alert names the vehicle's preceding trip even though it
+// concerns the next scheduled trip.
+func (q *Queries) ListTripAlerts(ctx context.Context, arg ListTripAlertsParams) ([]ListTripAlertsRow, error) {
+	rows, err := q.db.Query(ctx, listTripAlerts, arg.TripID, arg.StartedAt, arg.EndedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripAlertsRow
+	for rows.Next() {
+		var i ListTripAlertsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.RouteID,
+			&i.RaisedAt,
+			&i.ClearedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTripLocationPage = `-- name: ListTripLocationPage :many
 SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
        lp.timestamp, lp.trip_id, lp.received_at
