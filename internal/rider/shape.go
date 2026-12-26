@@ -60,7 +60,7 @@ func OffsetMetres(p LatLon, north, east float64) LatLon {
 	}
 	return LatLon{
 		Lat: p.Lat + north/metresPerDegree,
-		Lon: p.Lon + east/(metresPerDegree*cosLat),
+		Lon: wrapLon(p.Lon + east/(metresPerDegree*cosLat)),
 	}
 }
 
@@ -187,7 +187,7 @@ func (s *ShapeGeom) PointAt(along float64) LatLon {
 	a, b := s.Points[i], s.Points[i+1]
 	return LatLon{
 		Lat: a.Lat + t*(b.Lat-a.Lat),
-		Lon: a.Lon + t*(b.Lon-a.Lon),
+		Lon: wrapLon(a.Lon + t*shortLonDelta(a.Lon, b.Lon)),
 	}
 }
 
@@ -234,8 +234,22 @@ func (s *ShapeGeom) segmentAt(along float64) (int, float64) {
 
 // local converts p to metres in the shape's equirectangular projection.
 func (s *ShapeGeom) local(p LatLon) (x, y float64) {
-	return (p.Lon - s.origin.Lon) * s.cosLat * metresPerDegree,
+	return shortLonDelta(s.origin.Lon, p.Lon) * s.cosLat * metresPerDegree,
 		(p.Lat - s.origin.Lat) * metresPerDegree
+}
+
+// shortLonDelta returns the signed shortest longitude difference from a to b in
+// [-180, 180] degrees so date-line shapes do not wrap around Greenwich.
+func shortLonDelta(a, b float64) float64 {
+	return math.Remainder(b-a, 360)
+}
+
+// wrapLon normalizes lon into [-180, 180].
+func wrapLon(lon float64) float64 {
+	if lon >= -180 && lon <= 180 {
+		return lon
+	}
+	return math.Remainder(lon, 360)
 }
 
 // isLocalMin reports whether dists[i] is no greater than its neighbours.
