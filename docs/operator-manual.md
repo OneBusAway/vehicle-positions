@@ -871,7 +871,9 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
   last, with a tick for each stop, a hatched stretch for each gap and the
   vehicle's speed above it. **Play** replays the trip at **1x**, **10x** or
   **60x**. Drag along the line, or use the arrow keys, to step through the
-  reports one at a time. The replay needs JavaScript; the rest of the page
+  reports one at a time. **Replay** beside a passed stop pauses playback and
+  shows the recorded position closest to when the vehicle passed that stop.
+  The replay needs JavaScript; the rest of the page
   does not.
 - **Stops** starts with the trip's scheduled times and, once the trip is over,
   how it left the first stop and reached the last. Then it lists each stop

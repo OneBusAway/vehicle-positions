@@ -569,6 +569,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.Contains(t, body, `<span class="pill pill-ok">On time</span> <span class="muted">&#43;3:16</span>`, "inside the window a stop is on time, with the difference beside it")
 	assert.NotContains(t, body, "3:16 late", "a green pill never says late")
 	assert.Contains(t, body, `data-passed="`+strconv.FormatInt(reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 16)).Unix(), 10)+`" data-stop="Stop ST2"`, "the timeline places a stop by when it was passed")
+	assert.True(t, strings.Contains(body, `data-replay-stop="2"`), "the passed stop has a replay action")
 	assert.Contains(t, body, "No gap of over 5 min between reports.")
 	assert.NotContains(t, body, `action="/admin/trips/1/end"`, "a finished trip can't be ended")
 	assert.NotContains(t, body, "New reports are added")
