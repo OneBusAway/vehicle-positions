@@ -1101,9 +1101,11 @@ If you configure it with `GTFS_RT_FEEDS` instead, put both URLs in one object,
 `[{"tripUpdatesUrl":"…/gtfs-rt/trip-updates","vehiclePositionsUrl":"…/gtfs-rt/vehicle-positions","agencyIds":["YOUR_AGENCY"]}]`:
 two objects are two sources, and the one with positions alone shows nothing.
 
-The trip updates feed has one `TripUpdate` per driver vehicle whose delay the
-server measured from its latest report: where it is along its trip's shape
-against the timetable's time for that point. It carries the trip as the
+The trip updates feed has one `TripUpdate` per scheduled trip instance with a
+measured delay. If several vehicles report the same trip ID, service date,
+and start time, the freshest eligible report supplies the delay: where the
+vehicle is along the shape against the timetable's time for that point.
+The update carries the trip as the
 positions feed describes it, the same `vehicle.id`, which is how the Java
 server pairs the two, `delay` in seconds (positive late), and one
 `stop_time_update` for the stop the vehicle is at or heading to, with the same
