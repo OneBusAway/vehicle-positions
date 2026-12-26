@@ -235,6 +235,8 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 			stats := ix.Stats()
 			writeMetric(&out, "vehicle_positions_gtfs_loaded_timestamp_seconds", "gauge",
 				"When the GTFS schedule in use was downloaded, in Unix seconds.", metricSample{value: uint64(stats.LoadedAt.Unix())})
+			writeMetric(&out, "vehicle_positions_gtfs_checked_timestamp_seconds", "gauge",
+				"When the schedule in use was last loaded or confirmed unchanged, in Unix seconds.", metricSample{value: uint64(stats.CheckedAt.Unix())})
 			writeMetric(&out, "vehicle_positions_gtfs_routes", "gauge",
 				"Routes in the GTFS schedule in use.", metricSample{value: uint64(stats.Routes)})
 			writeMetric(&out, "vehicle_positions_gtfs_trips", "gauge",

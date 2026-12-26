@@ -89,12 +89,12 @@ func (w *ReportWarmer) run() {
 	}
 }
 
-// warmMark is what the days to warm depend on: the schedule loaded and today's
-// service date. A new one of either is a reason to warm again.
+// warmMark changes on the next successful schedule refresh or the start of
+// a service date. Either is a reason to warm again.
 type warmMark struct {
-	source   string
-	loadedAt int64
-	today    string
+	source    string
+	checkedAt int64
+	today     string
 }
 
 func (r *ServiceReporter) warmMark() (warmMark, bool) {
@@ -103,7 +103,7 @@ func (r *ServiceReporter) warmMark() (warmMark, bool) {
 		return warmMark{}, false
 	}
 	load := LoadOf(ix)
-	return warmMark{source: load.source, loadedAt: load.loadedAt.UnixNano(), today: ix.ServiceDate(r.now())}, true
+	return warmMark{source: load.source, checkedAt: load.checkedAt.UnixNano(), today: ix.ServiceDate(r.now())}, true
 }
 
 // warm works out, newest first and one at a time, the days the Analytics page

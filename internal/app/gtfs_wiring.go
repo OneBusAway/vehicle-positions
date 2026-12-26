@@ -60,12 +60,17 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 	// for a short one.
 	client := http.DefaultClient
 
+	var accepted *rider.Index
+	var validators rider.FeedValidators
 	load := func(ctx context.Context) (*rider.Index, error) {
-		body, err := rider.FetchFeed(ctx, source, client)
+		download, err := rider.FetchFeedConditionally(ctx, source, client, validators)
 		if err != nil {
 			return nil, err
 		}
-		index, err := rider.IndexFromBytes(body, source, time.Now())
+		if download.NotModified {
+			return accepted.Revalidated(time.Now()), nil
+		}
+		index, err := rider.IndexFromBytes(download.Body, source, time.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -73,10 +78,11 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 		if cache != nil {
 			// The schedule is already loaded; a cache that cannot be
 			// written only costs the fallback, not this load.
-			if err := cache.SaveGTFSFeed(ctx, source, body); err != nil {
+			if err := cache.SaveGTFSFeed(ctx, source, download.Body); err != nil {
 				slog.Warn("gtfs: could not cache the schedule for a later outage", "error", err)
 			}
 		}
+		accepted, validators = index, download.Validators
 		return index, nil
 	}
 

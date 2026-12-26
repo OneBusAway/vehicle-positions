@@ -112,6 +112,7 @@ type IndexStats struct {
 	// drawn through their stops instead.
 	StopShapes int
 	LoadedAt   time.Time
+	CheckedAt  time.Time // most recent load or successful revalidation
 	Source     string
 }
 
@@ -270,6 +271,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		Shapes:     len(shapes),
 		StopShapes: stopShapes,
 		LoadedAt:   loadedAt,
+		CheckedAt:  loadedAt,
 		Source:     source,
 	}
 	if skippedShapeless > 0 || skippedNoStopTimes > 0 {
@@ -484,6 +486,14 @@ func (ix *Index) activeOn(trip *TripInfo, day time.Time, key int) bool {
 func (ix *Index) WithLateGrace(late time.Duration) *Index {
 	with := *ix
 	with.runningLateGrace = max(late, 0)
+	return &with
+}
+
+// Revalidated records when the remote feed confirmed the schedule was
+// unchanged. The new index shares the same schedule data with ix.
+func (ix *Index) Revalidated(at time.Time) *Index {
+	with := *ix
+	with.stats.CheckedAt = at
 	return &with
 }
 

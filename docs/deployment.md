@@ -99,7 +99,7 @@ Rules that apply to the whole table:
 | Variable | Default | Purpose |
 |---|---|---|
 | `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup and the database holds no copy of it from an earlier start. With a copy, it starts on that and logs a warning. |
-| `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
+| `GTFS_STATIC_REFRESH` | `24h` | How often to check for a new schedule. HTTP feeds with `ETag` or `Last-Modified` are revalidated before downloading again. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
 
 ### Driver app map
 
@@ -891,6 +891,7 @@ scrape_configs:
 | `vehicle_positions_feed_fetches_total{outcome}` | Counter of GTFS-RT feed fetches: `served`, `refused`, `invalid`, `server_error`. |
 | `..._reports_last_hour`, `..._feed_fetches_last_hour` | The same over the last hour, the Health page's numbers. |
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |
+| `vehicle_positions_gtfs_checked_timestamp_seconds` | When the schedule was last loaded or confirmed unchanged. |
 | `vehicle_positions_gtfs_loaded_timestamp_seconds`, `_gtfs_routes`, `_gtfs_trips` | When the schedule was downloaded, and its size. |
 | `vehicle_positions_alerts{kind}` | Open alerts by kind, as the Alerts page lists them. `vehicle_positions_alerts_listed` is 0 when the database could not be read and the alerts are missing. |
 | `vehicle_positions_build_info{goversion,revision}` | Always 1. The published image is built without git, so its `revision` is `unknown`. |
@@ -906,7 +907,7 @@ scrape_configs:
 The counts are kept in memory, so a restart starts them again from zero;
 Prometheus's `rate()` and `increase()` handle that. For example, alert on
 `increase(vehicle_positions_reports_total{outcome="server_error"}[10m]) > 0`, or
-on `time() - vehicle_positions_gtfs_loaded_timestamp_seconds > 2 * 86400` when
+on `time() - vehicle_positions_gtfs_checked_timestamp_seconds > 2 * 86400` when
 the daily schedule refresh has stopped working.
 
 ### Logs
