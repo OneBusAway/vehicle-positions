@@ -779,3 +779,21 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 	})
 	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
 }
+
+func TestIndexDiscardsBacktrackingStopDistances(t *testing.T) {
+	ix := fixtureIndexEditedFiles(t, map[string]string{
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+			stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
+			stopTimeRow("T1", "08:05:00", "ST2", 2, "900") +
+			stopTimeRow("T1", "08:10:00", "ST3", 3, "800"),
+	})
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	require.Len(t, trip.StopTimes, 3)
+	for _, st := range trip.StopTimes {
+		assert.InDelta(t, trip.Shape.Project(st.Pos, nil).AlongShape, st.AlongShape, 1, st.StopID)
+	}
+	next, ok := NextStop(trip, 700)
+	require.True(t, ok)
+	assert.Equal(t, "ST3", next.StopID)
+}
