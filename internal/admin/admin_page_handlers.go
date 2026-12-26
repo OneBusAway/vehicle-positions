@@ -90,6 +90,7 @@ type apiKeyPageStore interface {
 // AlertWebhookAdminStore provides listing and retry operations for failed alert webhooks.
 type AlertWebhookAdminStore interface {
 	CountFailedAlertWebhooks(ctx context.Context) (int, error)
+	CountRetryableAlertWebhooks(ctx context.Context) (int, error)
 	ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error)
 	RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error)
 	RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error)

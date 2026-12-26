@@ -247,6 +247,16 @@ func (s *Store) CountFailedAlertWebhooks(ctx context.Context) (int, error) {
 	return int(count), nil
 }
 
+// CountRetryableAlertWebhooks returns the number of failed outbox items that
+// RetryAllFailedAlertWebhooks would requeue.
+func (s *Store) CountRetryableAlertWebhooks(ctx context.Context) (int, error) {
+	count, err := s.queries.CountRetryableAlertWebhooks(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count retryable alert webhooks: %w", err)
+	}
+	return int(count), nil
+}
+
 func (s *Store) ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error) {
 	rows, err := s.queries.ListFailedAlertWebhooks(ctx, db.ListFailedAlertWebhooksParams{
 		LimitCount:  int32(limit),

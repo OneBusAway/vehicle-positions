@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -485,6 +486,128 @@ func TestAlertsPage_SupersededAlertHasNoRetry(t *testing.T) {
 	assert.NotContains(t, body, `action="/admin/alerts/webhooks/1/retry"`)
 	assert.NotContains(t, body, `action="/admin/alerts/webhooks/2/retry"`)
 	assert.Contains(t, body, `action="/admin/alerts/webhooks/3/retry"`)
+	assert.Contains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
 	assert.Contains(t, body, "Alert Ended!")
 	assert.Contains(t, body, "Superseded")
+}
+
+// Retry all acts on every failed post in the outbox, so it is shown whenever
+// any of them can be requeued, including one older than the 10-row page.
+func TestAlertsPage_RetryAllNeedsAPostToRetry(t *testing.T) {
+	ended := alerting.WebhookOutboxEntry{Status: "failed", EventType: "raised", AlertOver: true}
+	about := func(event, status string) alerting.WebhookOutboxEntry {
+		return alerting.WebhookOutboxEntry{
+			Status:    status,
+			EventType: event,
+			Payload:   []byte(`{"event":"` + event + `","kind":"quiet","trip_id":7,"gtfs_trip_id":"T1"}`),
+		}
+	}
+	type posts = []alerting.WebhookOutboxEntry
+	cases := []struct {
+		name  string
+		posts posts
+		shows []string
+		want  bool
+	}{
+		{name: "the alert is over", posts: posts{ended}, shows: []string{"Alert Ended!"}},
+		{name: "a newer post follows", posts: posts{about("cleared", "failed"), about("raised", "delivered")}, shows: []string{"Superseded"}},
+		{name: "one of each", posts: posts{ended, about("cleared", "failed"), about("raised", "delivered")}, shows: []string{"Alert Ended!", "Superseded"}},
+		{name: "one can be retried", posts: posts{ended, about("raised", "failed")}, want: true},
+		{name: "one the page leaves out can be retried", posts: append(posts{about("raised", "failed")}, slices.Repeat(posts{ended}, 10)...), want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := newTestAdminUI(t)
+			cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
+			ui.alerts = alertingtest.QuietWatcher()
+			t.Cleanup(alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+			store := ui.alertWebhooks.(*admintest.NoopStore)
+			for i, post := range tc.posts {
+				post.CreatedAt = alertingtest.AlertT0.Add(time.Duration(i) * time.Minute)
+				_, err := store.EnqueueAlertWebhook(context.Background(), post)
+				require.NoError(t, err)
+			}
+			mux := http.NewServeMux()
+			RegisterAdminUI(mux, ui)
+
+			body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
+			assert.Contains(t, body, "Failed Deliveries", "the failed posts stay on the page")
+			for _, label := range tc.shows {
+				assert.Contains(t, body, label, "the per-row status stays on the page")
+			}
+			assert.Equal(t, tc.want, strings.Contains(body, `action="/admin/alerts/webhooks/retry-all"`))
+			if len(tc.posts) > 10 {
+				assert.NotContains(t, body, `action="/admin/alerts/webhooks/1/retry"`, "the retryable post is outside the page")
+			}
+		})
+	}
+}
+
+type failingWebhookAdminStore struct {
+	*admintest.NoopStore
+	listErr            error
+	retryableErr       error
+	retryableCallCount int
+}
+
+func (f *failingWebhookAdminStore) ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.NoopStore.ListFailedAlertWebhooks(ctx, limit, offset)
+}
+
+func (f *failingWebhookAdminStore) CountRetryableAlertWebhooks(ctx context.Context) (int, error) {
+	f.retryableCallCount++
+	if f.retryableErr != nil {
+		return 0, f.retryableErr
+	}
+	return f.NoopStore.CountRetryableAlertWebhooks(ctx)
+}
+
+func TestAlertsPage_RetryAllErrors(t *testing.T) {
+	newUI := func(t *testing.T, listErr, retryableErr error) (*failingWebhookAdminStore, *http.ServeMux) {
+		t.Helper()
+		ui := newTestAdminUI(t)
+		base := ui.alertWebhooks.(*admintest.NoopStore)
+		_, err := base.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:    "failed",
+			EventType: "raised",
+			Payload:   []byte(`{"event":"raised","kind":"quiet","trip_id":7,"gtfs_trip_id":"T1"}`),
+			CreatedAt: alertingtest.AlertT0,
+		})
+		require.NoError(t, err)
+		stub := &failingWebhookAdminStore{
+			NoopStore:    base,
+			listErr:      listErr,
+			retryableErr: retryableErr,
+		}
+		ui.alertWebhooks = stub
+		cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
+		ui.alerts = alertingtest.QuietWatcher()
+		t.Cleanup(alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+		return stub, mux
+	}
+
+	t.Run("count error hides retry all", func(t *testing.T) {
+		stub, mux := newUI(t, nil, errors.New("boom"))
+		w := requestAdminPage(t, mux, "/admin/alerts")
+		require.Equal(t, http.StatusOK, w.Code)
+		body := w.Body.String()
+		assert.Contains(t, body, "Failed Deliveries")
+		assert.NotContains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
+		assert.Equal(t, 1, stub.retryableCallCount)
+	})
+
+	t.Run("list error skips retryable count", func(t *testing.T) {
+		stub, mux := newUI(t, errors.New("boom"), nil)
+		w := requestAdminPage(t, mux, "/admin/alerts")
+		require.Equal(t, http.StatusOK, w.Code)
+		body := w.Body.String()
+		assert.NotContains(t, body, "Failed Deliveries")
+		assert.NotContains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
+		assert.Equal(t, 0, stub.retryableCallCount)
+	})
 }
