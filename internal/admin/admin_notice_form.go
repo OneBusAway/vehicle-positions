@@ -62,6 +62,8 @@ type noticeFormStop struct {
 type noticeFormData struct {
 	// ID is the notice being changed or shown, 0 for a new one.
 	ID int64
+	// stored supplies the exact times of an existing notice during editing.
+	stored *notices.Notice
 	// Ended is set for a notice that has ended, which is shown and not
 	// changed. EndedHow says how and when an admin ended one by hand, as
 	// the list does, and is empty for one that ran to its end.
@@ -141,18 +143,20 @@ func noticeFormFromRequest(r *http.Request) noticeFormData {
 	return form
 }
 
-// keepTimes gives d the stored notice's times where the form posts them as
-// its page showed them. An input holds a time to the minute, and a notice
-// starts on the second it was published, or on any second through the API:
-// read back from the input, a change to the header alone would move both
-// times by up to 59 seconds.
-func (f noticeFormData) keepTimes(d *notices.Draft, stored notices.Notice, loc *time.Location) {
-	if f.StartsAt == stored.StartsAt.In(loc).Format(noticeFormTime) {
-		d.StartsAt = stored.StartsAt
+// keepTimes gives req the stored notice's times where they match the fields
+// shown by the form. A datetime-local input loses seconds and cannot tell
+// the two occurrences of an hour apart when clocks go back.
+func (f noticeFormData) keepTimes(req *api.NoticeRequest, loc *time.Location) {
+	if f.stored == nil {
+		return
 	}
-	if !f.Open && stored.EndsAt != nil && f.EndsAt == stored.EndsAt.In(loc).Format(noticeFormTime) {
-		end := *stored.EndsAt
-		d.EndsAt = &end
+	if f.StartsAt == f.stored.StartsAt.In(loc).Format(noticeFormTime) {
+		start := f.stored.StartsAt
+		req.StartsAt = &start
+	}
+	if !f.Open && f.stored.EndsAt != nil && f.EndsAt == f.stored.EndsAt.In(loc).Format(noticeFormTime) {
+		end := *f.stored.EndsAt
+		req.EndsAt = &end
 	}
 }
 
@@ -199,6 +203,7 @@ func (f noticeFormData) draft(loc *time.Location, now time.Time) (notices.Draft,
 		}
 		req.EndsAt = &end
 	}
+	f.keepTimes(&req, loc)
 	return req.Draft(now)
 }
 
@@ -293,7 +298,19 @@ func (ui *AdminUI) noticeReach(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, noticeFormFromRequest(r).outlook(ui.notices.Schedule(), time.Now()))
+	form := noticeFormFromRequest(r)
+	form.ID, _ = strconv.ParseInt(r.PostFormValue("notice_id"), 10, 64)
+	now := time.Now()
+	ui.loadNoticeFormTimes(&form, now)
+	httpx.WriteJSON(w, http.StatusOK, form.outlook(ui.notices.Schedule(), now))
+}
+
+func (ui *AdminUI) loadNoticeFormTimes(form *noticeFormData, now time.Time) {
+	if form.ID > 0 {
+		if p, ok := ui.notices.Snapshot(now).Posting(form.ID); ok {
+			form.stored = &p.Notice
+		}
+	}
 }
 
 // noticeFieldLabels is each field of a notice the rules name at the start of
@@ -491,6 +508,9 @@ func (ui *AdminUI) noticeEditPage(w http.ResponseWriter, r *http.Request) {
 	loc := pageLocation(ix)
 	form := noticeFormFromNotice(*n, loc)
 	form.Ended = n.Over(now)
+	if !form.Ended {
+		form.stored = n
+	}
 	if n.EndedAt != nil {
 		// It ended when the admin ended it, whatever end it was given: one
 		// with none would read as still open, and one with a later end as
@@ -515,16 +535,14 @@ func (ui *AdminUI) noticeSave(w http.ResponseWriter, r *http.Request, id int64) 
 	}
 	form := noticeFormFromRequest(r)
 	form.ID = id
+	now := time.Now()
+	ui.loadNoticeFormTimes(&form, now)
 	if form.Error != "" {
 		ui.renderNoticeForm(w, r, http.StatusUnprocessableEntity, form)
 		return
 	}
-	now := time.Now()
 	loc := pageLocation(ui.notices.Schedule())
 	draft, err := form.draft(loc, now)
-	if p, onBoard := ui.notices.Snapshot(now).Posting(id); err == nil && onBoard {
-		form.keepTimes(&draft, p.Notice, loc)
-	}
 	var n *notices.Notice
 	if err == nil {
 		if id == 0 {

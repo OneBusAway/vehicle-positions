@@ -11,6 +11,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
 	"github.com/OneBusAway/vehicle-positions/internal/notices"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,6 +168,74 @@ func TestNoticeReach(t *testing.T) {
 	refused := httptest.NewRecorder()
 	mux.ServeHTTP(refused, req)
 	assert.Equal(t, http.StatusForbidden, refused.Code)
+}
+
+func TestNoticeEditOutlook_UsesStoredFallBackTimes(t *testing.T) {
+	november := time.Date(time.Now().Year()+1, time.November, 1, 0, 0, 0, 0, noticeLoc)
+	fallBack := november.AddDate(0, 0, (7-int(november.Weekday()))%7)
+	// The second 01:00 hour is UTC−08:00. GTFS trip offsets start an
+	// hour before it on this service day, so the trip also runs in that hour.
+	secondHour := time.Date(fallBack.Year(), time.November, fallBack.Day(), 9, 0, 0, 0, time.UTC)
+	end := secondHour.Add(15*time.Minute + 35*time.Second)
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		switch name {
+		case "calendar_dates.txt":
+			return append(body, []byte("WEEKDAY,"+fallBack.Format("20060102")+",1\n")...)
+		case "trips.txt":
+			return append(body, []byte("R1,WEEKDAY,T7,S1,North,0\n")...)
+		case "stop_times.txt":
+			return append(body, []byte("T7,01:10:00,01:10:00,ST1,1,0\nT7,01:11:00,01:11:00,ST2,2,500\nT7,01:12:00,01:12:00,ST3,3,1001\n")...)
+		}
+		return body
+	})
+	cases := []struct {
+		name  string
+		start time.Time
+	}{
+		{"both endpoints in the second hour", secondHour.Add(2*time.Minute + 20*time.Second)},
+		{"end before start on the wall clock", secondHour.Add(-10 * time.Minute)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			live := aNotice(1, "DETOUR", "A detour when clocks change", tc.start, &end, notices.Target{RouteID: "R1"})
+			st := &fakeNoticeStore{kept: []notices.Notice{live}}
+			ui := newTestAdminUI(t)
+			ui.noticeStore = st
+			ui.SetNotices(notices.NewBoard([]notices.Notice{live}, func() *rider.Index { return ix }))
+			mux := http.NewServeMux()
+			RegisterAdminUI(mux, ui)
+
+			want := "1 route, 3 stops and about 1 scheduled trip before it ends."
+			page := getAdminPage(t, mux, "/admin/notices/1/edit")
+			assert.True(t, strings.Contains(page, `<p id="notice-reach">`+want+`</p>`), "initial edit page counts the stored window")
+			assert.True(t, strings.Contains(page, `name="notice_id" value="1"`), "the browser can identify the notice when refreshing reach")
+
+			form := aNoticeForm()
+			form.Set("notice_id", "1")
+			form.Set("starts_at", tc.start.In(noticeLoc).Format(noticeFormTime))
+			form.Set("ends_at", end.In(noticeLoc).Format(noticeFormTime))
+			form.Set("target", `{"route_id":"R1"}`)
+			form.Del("open")
+			preview := func() noticeOutlook {
+				w := postNoticeForm(t, mux, "/admin/notices/reach", form)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				var outlook noticeOutlook
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &outlook))
+				return outlook
+			}
+			assert.Equal(t, want, preview().Reach)
+
+			saved := postNoticeForm(t, mux, "/admin/notices/1", form)
+			require.Equal(t, http.StatusSeeOther, saved.Code)
+			updated := st.updated[1]
+			require.NotNil(t, updated.EndsAt)
+			assert.True(t, tc.start.Equal(updated.StartsAt))
+			assert.True(t, end.Equal(*updated.EndsAt))
+
+			form.Set("starts_at", fallBack.Add(3*time.Hour).Format(noticeFormTime))
+			assert.Equal(t, "1 route, 3 stops and no scheduled trip before it ends.", preview().Reach, "a changed time uses the submitted value")
+		})
+	}
 }
 
 // TestNoticeForm_SaysWhatRidersWillSee: the page comes with the preview and
