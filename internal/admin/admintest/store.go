@@ -364,6 +364,10 @@ func (n *NoopStore) ListTripLocationUpdates(
 	return store.TripLocationPage{}, nil
 }
 
+func (n *NoopStore) ListTripAlerts(_ context.Context, _ int64, _, _ time.Time) ([]store.RaisedAlert, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
 	return nil, nil
 }

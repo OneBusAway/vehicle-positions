@@ -114,6 +114,7 @@ type AdminUI struct {
 	trips          model.TripLister
 	tripEnder      store.TripByIDEnder
 	tripTrails     api.TripTrailStore
+	tripAlerts     store.TripAlertLister
 	vehicles       store.VehicleManager
 	vehiclePager   store.VehiclePager
 	userPager      store.UserPager
@@ -153,6 +154,7 @@ type SiteStore interface {
 	model.TripLister
 	store.TripByIDEnder
 	api.TripTrailStore
+	store.TripAlertLister
 	store.VehicleManager
 	store.VehiclePager
 	store.UserPager
@@ -201,6 +203,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		trips:          store,
 		tripEnder:      store,
 		tripTrails:     store,
+		tripAlerts:     store,
 		vehicles:       store,
 		vehiclePager:   store,
 		userPager:      store,
