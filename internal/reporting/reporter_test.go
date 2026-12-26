@@ -441,3 +441,17 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Cleanup(func() { slog.SetDefault(original) })
 	return &logs
 }
+
+func TestReportDayAfterSkippedMidnight(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name == "agency.txt" {
+			return bytes.ReplaceAll(body, []byte("America/Los_Angeles"), []byte("America/Santiago"))
+		}
+		return body
+	})
+	r := reporting.NewServiceReporter(nil, func() *rider.Index { return ix }, reportertest.Settings)
+	r.SetClock(func() time.Time { return time.Date(2026, 9, 7, 0, 30, 0, 0, ix.Timezone()) })
+	day, err := r.ReportDay(ix, "")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-09-06", day.Format(reporting.ReportDateLayout))
+}

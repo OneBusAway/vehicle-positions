@@ -492,7 +492,8 @@ func (ix *Index) WithLateGrace(late time.Duration) *Index {
 func (ix *Index) ServiceDate(now time.Time) string {
 	local := now.In(ix.tz)
 	if local.Hour() < serviceDayCutoffHour {
-		local = local.AddDate(0, 0, -1)
+		y, m, d := local.Date()
+		local = time.Date(y, m, d-1, 0, 0, 0, 0, time.UTC)
 	}
 	return local.Format(serviceDateLayout)
 }
