@@ -506,11 +506,12 @@ func TestAlertsPage_RetryAllNeedsAPostToRetry(t *testing.T) {
 	cases := []struct {
 		name  string
 		posts posts
+		shows []string
 		want  bool
 	}{
-		{name: "the alert is over", posts: posts{ended}},
-		{name: "a newer post follows", posts: posts{about("cleared", "failed"), about("raised", "delivered")}},
-		{name: "one of each", posts: posts{ended, about("cleared", "failed"), about("raised", "delivered")}},
+		{name: "the alert is over", posts: posts{ended}, shows: []string{"Alert Ended!"}},
+		{name: "a newer post follows", posts: posts{about("cleared", "failed"), about("raised", "delivered")}, shows: []string{"Superseded"}},
+		{name: "one of each", posts: posts{ended, about("cleared", "failed"), about("raised", "delivered")}, shows: []string{"Alert Ended!", "Superseded"}},
 		{name: "one can be retried", posts: posts{ended, about("raised", "failed")}, want: true},
 		{name: "one the page leaves out can be retried", posts: append(posts{about("raised", "failed")}, slices.Repeat(posts{ended}, 10)...), want: true},
 	}
@@ -531,6 +532,9 @@ func TestAlertsPage_RetryAllNeedsAPostToRetry(t *testing.T) {
 
 			body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
 			assert.Contains(t, body, "Failed Deliveries", "the failed posts stay on the page")
+			for _, label := range tc.shows {
+				assert.Contains(t, body, label, "the per-row status stays on the page")
+			}
 			assert.Equal(t, tc.want, strings.Contains(body, `action="/admin/alerts/webhooks/retry-all"`))
 			if len(tc.posts) > 10 {
 				assert.NotContains(t, body, `action="/admin/alerts/webhooks/1/retry"`, "the retryable post is outside the page")
