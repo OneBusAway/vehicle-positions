@@ -31,6 +31,7 @@ type AlertWebhookOutbox struct {
 	LastError      string
 	CreatedAt      pgtype.Timestamptz
 	DeliveredAt    pgtype.Timestamptz
+	ClaimedUntil   pgtype.Timestamptz
 }
 
 type ApiKey struct {

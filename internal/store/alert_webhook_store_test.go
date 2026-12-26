@@ -368,7 +368,7 @@ func TestStore_AlertWebhookOutbox_ReleaseClaimedOnStopAndNoClearedBeforeRaised(t
 	require.Len(t, claimed, 1)
 	assert.Equal(t, raisedID, claimed[0].ID)
 
-	// While raised is in flight (next_attempt_at in future), cleared must NOT be claimed
+	// While raised is in flight (claimed_until in future), cleared must NOT be claimed
 	claimedNext, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 1)
 	require.NoError(t, err)
 	assert.Empty(t, claimedNext, "cleared must not be claimed while raised is in flight")
@@ -484,7 +484,7 @@ func TestStore_AlertWebhookOutbox_RecurringAlertHeldWhileEarlierEventsPending(t 
 	r3ID, err := store.EnqueueAlertWebhook(ctx, raised3)
 	require.NoError(t, err)
 
-	// While raised 1 is claimed (next_attempt_at in future), neither cleared 2 nor raised 3 can be claimed
+	// While raised 1 is claimed (claimed_until in future), neither cleared 2 nor raised 3 can be claimed
 	claimedWhileInFlight, err := store.ClaimPendingAlertWebhooks(ctx, historyTime, 10)
 	require.NoError(t, err)
 	assert.Empty(t, claimedWhileInFlight, "neither cleared 2 nor raised 3 can be claimed while raised 1 is claimed")
@@ -1418,4 +1418,92 @@ func TestStore_AlertWebhook_ListFailed_Superseded(t *testing.T) {
 		cleared:      true,
 		otherKind:    false,
 	}, superseded)
+}
+
+func TestStore_AlertWebhookOutbox_ClaimLeaseSeparateFromRetrySchedule(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, err := store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	readLease := func(id int64) (nextAttemptAt time.Time, claimedUntil *time.Time) {
+		t.Helper()
+		err := store.Pool().QueryRow(ctx,
+			"SELECT next_attempt_at, claimed_until FROM alert_webhook_outbox WHERE id = $1",
+			id,
+		).Scan(&nextAttemptAt, &claimedUntil)
+		require.NoError(t, err)
+		return nextAttemptAt, claimedUntil
+	}
+
+	id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:       uuid.NewString(),
+		EventType:     "raised",
+		Payload:       []byte(`{"event":"raised","kind":"quiet","trip_id":3001,"gtfs_trip_id":"T-LEASE-1"}`),
+		NextAttemptAt: base,
+		CreatedAt:     base,
+	})
+	require.NoError(t, err)
+
+	// 1. Claiming sets claimed_until without moving next_attempt_at.
+	claimed, err := store.ClaimPendingAlertWebhooks(ctx, base, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+	assert.Equal(t, id, claimed[0].ID)
+
+	nextAt, claimedUntil := readLease(id)
+	assert.True(t, nextAt.Equal(base), "claiming must not move next_attempt_at")
+	require.NotNil(t, claimedUntil)
+	assert.True(t, claimedUntil.Equal(base.Add(5*time.Minute)), "claimed_until must hold the 5m lease")
+
+	// 2. Leased row is not claimable before expiry, and is claimable at/after expiry.
+	notYet, err := store.ClaimPendingAlertWebhooks(ctx, base.Add(4*time.Minute), 10)
+	require.NoError(t, err)
+	assert.Empty(t, notYet, "leased row must not be claimable before claimed_until")
+
+	reclaimed, err := store.ClaimPendingAlertWebhooks(ctx, base.Add(5*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, reclaimed, 1)
+	assert.Equal(t, id, reclaimed[0].ID)
+
+	// 3. A lease-only row with attempts > 0 must NOT appear in ListScheduledAlertWebhookRetries.
+	_, err = store.Pool().Exec(ctx, "UPDATE alert_webhook_outbox SET attempts = 1 WHERE id = $1", id)
+	require.NoError(t, err)
+
+	scheduled, err := store.ListScheduledAlertWebhookRetries(ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, scheduled, "claim lease with attempts > 0 must not be listed as a scheduled retry")
+
+	// 4. Releasing a claim clears claimed_until and makes the row claimable without listing it as scheduled.
+	require.NoError(t, store.ReleaseClaimedAlertWebhooks(ctx, []int64{id}, base.Add(6*time.Minute)))
+	nextAt, claimedUntil = readLease(id)
+	assert.Nil(t, claimedUntil, "releasing a claim must clear claimed_until")
+	assert.True(t, nextAt.Equal(base), "releasing a claim must leave next_attempt_at unchanged")
+
+	scheduled, err = store.ListScheduledAlertWebhookRetries(ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, scheduled)
+
+	reclaimed, err = store.ClaimPendingAlertWebhooks(ctx, base.Add(time.Second), 10)
+	require.NoError(t, err)
+	require.Len(t, reclaimed, 1)
+	assert.Equal(t, id, reclaimed[0].ID)
+
+	// 5. Failing an attempt with a future Retry-After schedule clears claimed_until and still lists as scheduled.
+	retryAt := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Microsecond)
+	require.NoError(t, store.FailAlertWebhookAttempt(ctx, id, retryAt, 2, 5, "answered 429"))
+
+	nextAt, claimedUntil = readLease(id)
+	assert.Nil(t, claimedUntil, "FailAlertWebhookAttempt must clear claimed_until")
+	assert.True(t, nextAt.Equal(retryAt), "FailAlertWebhookAttempt must store the real retry schedule in next_attempt_at")
+
+	scheduled, err = store.ListScheduledAlertWebhookRetries(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, scheduled, 1)
+	assert.Equal(t, id, scheduled[0].ID)
+	assert.True(t, scheduled[0].NextAttemptAt.Equal(retryAt))
 }
