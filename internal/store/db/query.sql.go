@@ -3820,6 +3820,69 @@ func (q *Queries) SaveServiceDayTotals(ctx context.Context, arg SaveServiceDayTo
 	return err
 }
 
+const searchRideHistory = `-- name: SearchRideHistory :many
+SELECT id, rider_id, trip_id, start_date, route_id, vehicle_id, boarding_stop_id, destination_stop_id, status, state, corroborated, end_reason, points_total, points_matched, points_corroborated, points_contradicted, started_at, ended_at, updated_at FROM rides
+WHERE ($1::text = '' OR status = $1)
+  AND ($2::text = '' OR route_id = $2)
+  AND ($3::text = '' OR end_reason = $3)
+ORDER BY started_at DESC, id DESC
+LIMIT $5 OFFSET $4
+`
+
+type SearchRideHistoryParams struct {
+	Status    string
+	RouteID   string
+	EndReason string
+	RowOffset int32
+	RowLimit  int32
+}
+
+func (q *Queries) SearchRideHistory(ctx context.Context, arg SearchRideHistoryParams) ([]Ride, error) {
+	rows, err := q.db.Query(ctx, searchRideHistory,
+		arg.Status,
+		arg.RouteID,
+		arg.EndReason,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Ride
+	for rows.Next() {
+		var i Ride
+		if err := rows.Scan(
+			&i.ID,
+			&i.RiderID,
+			&i.TripID,
+			&i.StartDate,
+			&i.RouteID,
+			&i.VehicleID,
+			&i.BoardingStopID,
+			&i.DestinationStopID,
+			&i.Status,
+			&i.State,
+			&i.Corroborated,
+			&i.EndReason,
+			&i.PointsTotal,
+			&i.PointsMatched,
+			&i.PointsCorroborated,
+			&i.PointsContradicted,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setRiderTier = `-- name: SetRiderTier :exec
 UPDATE riders SET tier = $2 WHERE id = $1
 `

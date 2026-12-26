@@ -368,3 +368,51 @@ func TestStore_RidesStartDateIndexExists(t *testing.T) {
 	require.NoError(t, err, "migrations must create idx_rides_start_date on rides")
 	assert.Contains(t, indexDef, "USING btree (start_date)")
 }
+
+func TestRiderStore_SearchRideHistoryFiltersBeforePaging(t *testing.T) {
+	db := storetest.New(t)
+	ctx := context.Background()
+	rider := registerTestRider(t, db)
+	t.Cleanup(func() {
+		_, err := db.Pool().Exec(ctx, "DELETE FROM rides WHERE rider_id = $1", rider.ID)
+		require.NoError(t, err)
+		_, err = db.Pool().Exec(ctx, "DELETE FROM riders WHERE id = $1", rider.ID)
+		require.NoError(t, err)
+	})
+
+	r1, r2 := "route_"+uuid.NewString(), "route_"+uuid.NewString()
+	now := time.Now()
+	add := func(routeID, endReason string, started time.Time) string {
+		t.Helper()
+		f := Ride{ID: uuid.NewString(), RiderID: rider.ID, TripID: "T1", StartDate: "20260902", RouteID: routeID}
+		require.NoError(t, db.StartRide(ctx, &f))
+		if endReason != "" {
+			_, err := db.FinishRide(ctx, f.ID, RideOutcome{EndReason: endReason, Progress: RideProgress{State: "pending"}})
+			require.NoError(t, err)
+		}
+		_, err := db.Pool().Exec(ctx, "UPDATE rides SET started_at = $1 WHERE id = $2", started, f.ID)
+		require.NoError(t, err)
+		return f.ID
+	}
+	older := add(r1, "off_route", now.Add(-5*time.Minute))
+	newer := add(r1, "off_route", now.Add(-4*time.Minute))
+	add(r2, "off_route", now.Add(-3*time.Minute))
+	add(r1, "arrived", now.Add(-2*time.Minute))
+	active := add(r1, "", now.Add(-time.Minute))
+
+	filter := RideHistoryFilter{RouteID: r1, EndReason: "off_route", Limit: 1}
+	results, err := db.SearchRideHistory(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, newer, results[0].ID)
+	filter.Offset = 1
+	results, err = db.SearchRideHistory(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, older, results[0].ID)
+
+	results, err = db.SearchRideHistory(ctx, RideHistoryFilter{RouteID: r1, Status: "active", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, active, results[0].ID)
+}

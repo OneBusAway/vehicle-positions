@@ -79,6 +79,7 @@ type appStore interface {
 	store.RidePointRecorder
 	store.RideFinisher
 	store.RideLister
+	store.RideHistorySearcher
 	store.RideDayCounter
 	store.RiderStatsReader
 	store.RidePointPruner

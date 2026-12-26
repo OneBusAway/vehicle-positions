@@ -571,6 +571,14 @@ SELECT * FROM rides WHERE status = $1 ORDER BY started_at DESC, id DESC LIMIT $2
 -- name: ListRidesOfAnyStatus :many
 SELECT * FROM rides ORDER BY started_at DESC, id DESC LIMIT $1 OFFSET $2;
 
+-- name: SearchRideHistory :many
+SELECT * FROM rides
+WHERE (sqlc.arg(status)::text = '' OR status = sqlc.arg(status))
+  AND (sqlc.arg(route_id)::text = '' OR route_id = sqlc.arg(route_id))
+  AND (sqlc.arg(end_reason)::text = '' OR end_reason = sqlc.arg(end_reason))
+ORDER BY started_at DESC, id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
 -- A day's trips are its distinct trip_ids: two riders on one trip cover it
 -- once. Ranged on start_date, so idx_rides_start_date reads only the period.
 -- name: CountRidesByServiceDay :many

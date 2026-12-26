@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -94,9 +95,28 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "status must be active or ended", http.StatusBadRequest)
 		return
 	}
+	routeID := query.Get("route_id")
+	if err := httpx.ValidateListQuery(routeID); err != nil {
+		http.Error(w, "route_id is too long", http.StatusBadRequest)
+		return
+	}
+	endReason := query.Get("end_reason")
+	if endReason != "" {
+		if _, ok := rider.ParseEndReason(endReason); !ok {
+			http.Error(w, "invalid ride end reason", http.StatusBadRequest)
+			return
+		}
+	}
 	page := adminPageNumber(query)
-
-	rides, err := ui.rides.ListRides(ctx, rideStatus, adminPageSize+1, adminPageOffset(page))
+	limit, offset := adminPageSize+1, adminPageOffset(page)
+	var rides []store.Ride
+	if routeID != "" || endReason != "" {
+		rides, err = ui.rideHistory.SearchRideHistory(ctx, store.RideHistoryFilter{
+			Status: rideStatus, RouteID: routeID, EndReason: endReason, Limit: limit, Offset: offset,
+		})
+	} else {
+		rides, err = ui.rides.ListRides(ctx, rideStatus, limit, offset)
+	}
 	if err != nil {
 		slog.Error("rider page: list rides", "status", rideStatus, "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -154,17 +174,29 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	data["Rides"] = status.Rides
 	data["Timezone"] = loc.String()
 	data["Status"] = rideStatus
+	data["RouteID"] = routeID
+	data["EndReason"] = endReason
+	if ix != nil {
+		data["Routes"] = ix.Routes()
+	}
+	endReasons := rider.EndReasons()
+	reasons := make([]riderEndReasonOption, 0, len(endReasons))
+	for _, reason := range endReasons {
+		value := string(reason)
+		reasons = append(reasons, riderEndReasonOption{Value: value, Label: strings.ReplaceAll(value, "_", " ")})
+	}
+	data["EndReasons"] = reasons
 	data["Statuses"] = []statusLink{
-		{Label: "All", URL: "/admin/rider", Current: rideStatus == ""},
-		{Label: "In progress", URL: "/admin/rider?status=active", Current: rideStatus == "active"},
-		{Label: "Ended", URL: "/admin/rider?status=ended", Current: rideStatus == "ended"},
+		{Label: "All", URL: riderPageURL("", routeID, endReason, 0), Current: rideStatus == ""},
+		{Label: "In progress", URL: riderPageURL("active", routeID, endReason, 0), Current: rideStatus == "active"},
+		{Label: "Ended", URL: riderPageURL("ended", routeID, endReason, 0), Current: rideStatus == "ended"},
 	}
 	data["List"] = rows
 	data["Shown"] = newPagerCount(len(rows), "ride", "rides")
 	data["PageNum"] = page
 	data["HasMore"] = hasMore
-	data["PrevURL"] = riderPageURL(rideStatus, page-1)
-	data["NextURL"] = riderPageURL(rideStatus, page+1)
+	data["PrevURL"] = riderPageURL(rideStatus, routeID, endReason, page-1)
+	data["NextURL"] = riderPageURL(rideStatus, routeID, endReason, page+1)
 	ui.renderAdmin(w, r, http.StatusOK, "rider.html", data)
 }
 
@@ -347,13 +379,24 @@ func riderPageTime(rfc3339 string, loc *time.Location) string {
 	return formatTripTime(t, loc) + ", " + humanizeAge(t)
 }
 
-// riderPageURL is a /admin/rider link with the status filter kept and page
-// set, for the prev/next links.
-func riderPageURL(status string, page int) string {
+type riderEndReasonOption struct {
+	Value string
+	Label string
+}
+
+// riderPageURL keeps the selected filters when paging or changing status.
+func riderPageURL(status, routeID, endReason string, page int) string {
 	v := url.Values{}
-	if status != "" {
-		v.Set("status", status)
+	for key, value := range map[string]string{"status": status, "route_id": routeID, "end_reason": endReason} {
+		if value != "" {
+			v.Set(key, value)
+		}
 	}
-	v.Set("page", strconv.Itoa(page))
+	if page > 0 {
+		v.Set("page", strconv.Itoa(page))
+	}
+	if len(v) == 0 {
+		return "/admin/rider"
+	}
 	return "/admin/rider?" + v.Encode()
 }
