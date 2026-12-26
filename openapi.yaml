@@ -1818,6 +1818,8 @@ paths:
         cap to set `has_more`, so a truncated response is distinguishable
         from an exact fit. A CSV body has no field to carry that in, so the
         CSV variant reports it in the `X-Has-More` response header.
+        Follow the `Link` header to continue within the original window.
+        Ties in the device timestamp are ordered by descending row ID.
       parameters:
         - in: query
           name: from
@@ -1835,6 +1837,13 @@ paths:
             type: integer
             format: int64
           description: End of the window, Unix seconds, inclusive. Defaults to the current server time.
+        - in: query
+          name: before_id
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          description: Exclusive row ID at the upper timestamp. Supplied with `to` in continuation links.
         - in: query
           name: limit
           required: false
@@ -1861,6 +1870,10 @@ paths:
             `trip_id` is prefixed with `'` when it starts with a character a
             spreadsheet would treat as a formula.
           headers:
+            Link:
+              description: Relative next-page link when more fixes remain, for either format.
+              schema:
+                type: string
             X-Has-More:
               description: |
                 Sent with the CSV variant, where it stands in for the JSON

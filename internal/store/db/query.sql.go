@@ -1295,23 +1295,26 @@ func (q *Queries) GetLocationAuthorization(ctx context.Context, arg GetLocationA
 }
 
 const getLocationHistory = `-- name: GetLocationHistory :many
-SELECT latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
+SELECT id, latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
 FROM location_points
 WHERE vehicle_id = $1
-  AND timestamp >= $2
-  AND timestamp <= $3
-ORDER BY timestamp DESC
-LIMIT $4
+  AND timestamp >= $2::bigint
+  AND timestamp <= $3::bigint
+  AND ($4::bigint = 0 OR timestamp < $3 OR id < $4)
+ORDER BY timestamp DESC, id DESC
+LIMIT $5::int
 `
 
 type GetLocationHistoryParams struct {
 	VehicleID   string
-	Timestamp   int64
-	Timestamp_2 int64
-	Limit       int32
+	WindowStart int64
+	WindowEnd   int64
+	BeforeID    int64
+	PageSize    int32
 }
 
 type GetLocationHistoryRow struct {
+	ID         int64
 	Latitude   float64
 	Longitude  float64
 	Bearing    pgtype.Float8
@@ -1325,9 +1328,10 @@ type GetLocationHistoryRow struct {
 func (q *Queries) GetLocationHistory(ctx context.Context, arg GetLocationHistoryParams) ([]GetLocationHistoryRow, error) {
 	rows, err := q.db.Query(ctx, getLocationHistory,
 		arg.VehicleID,
-		arg.Timestamp,
-		arg.Timestamp_2,
-		arg.Limit,
+		arg.WindowStart,
+		arg.WindowEnd,
+		arg.BeforeID,
+		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
@@ -1337,6 +1341,7 @@ func (q *Queries) GetLocationHistory(ctx context.Context, arg GetLocationHistory
 	for rows.Next() {
 		var i GetLocationHistoryRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.Latitude,
 			&i.Longitude,
 			&i.Bearing,

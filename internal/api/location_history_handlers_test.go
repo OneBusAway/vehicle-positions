@@ -19,14 +19,16 @@ import (
 )
 
 type mockLocationHistoryLister struct {
-	points        []model.LocationPoint
-	err           error
-	capturedFrom  int64
-	capturedTo    int64
-	capturedLimit int
+	points           []model.LocationPoint
+	err              error
+	capturedBeforeID int64
+	capturedFrom     int64
+	capturedTo       int64
+	capturedLimit    int
 }
 
-func (m *mockLocationHistoryLister) GetLocationHistory(_ context.Context, _ string, from, to int64, limit int) ([]model.LocationPoint, error) {
+func (m *mockLocationHistoryLister) GetLocationHistory(_ context.Context, _ string, from, to, beforeID int64, limit int) ([]model.LocationPoint, error) {
+	m.capturedBeforeID = beforeID
 	m.capturedFrom = from
 	m.capturedTo = to
 	m.capturedLimit = limit
@@ -569,4 +571,32 @@ func TestParseLimit_IgnoresOffset(t *testing.T) {
 	limit, err := parseLimit(url.Values{"limit": {"5"}, "offset": {"-1"}}, 10, 100)
 	require.NoError(t, err)
 	assert.Equal(t, 5, limit)
+}
+
+func TestHistoryContinuationForEqualTimestamps(t *testing.T) {
+	for _, format := range []string{"json", "csv"} {
+		t.Run(format, func(t *testing.T) {
+			lister := &mockLocationHistoryLister{points: []model.LocationPoint{{ID: 9, Timestamp: 150}, {ID: 8, Timestamp: 150}}}
+			handler := HandleGetLocationHistory(lister, &mockVehicleChecker{exists: true})
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, newHistoryRequest("bus-1", "from=100&to=200&limit=1&format="+format))
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, "</api/v1/admin/vehicles/placeholder/locations?before_id=9&format="+format+"&from=100&limit=1&to=150>; rel=\"next\"", w.Header().Get("Link"))
+		})
+	}
+}
+
+func TestHistoryContinuationRequiresUpperTimestampAndPositiveID(t *testing.T) {
+	handler := HandleGetLocationHistory(&mockLocationHistoryLister{}, &mockVehicleChecker{exists: true})
+	for _, query := range []string{"before_id=7", "to=150&before_id=0", "to=150&before_id=x"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, newHistoryRequest("bus-1", query))
+		assert.Equal(t, http.StatusBadRequest, w.Code, query)
+	}
+	lister := &mockLocationHistoryLister{points: []model.LocationPoint{{ID: 8, Timestamp: 150}}}
+	w := httptest.NewRecorder()
+	HandleGetLocationHistory(lister, &mockVehicleChecker{exists: true}).ServeHTTP(w, newHistoryRequest("bus-1", "from=100&to=150&before_id=9&limit=1"))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, int64(9), lister.capturedBeforeID)
+	assert.Empty(t, w.Header().Get("Link"))
 }
