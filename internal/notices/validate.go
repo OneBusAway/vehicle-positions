@@ -148,7 +148,7 @@ func checkTarget(t Target, ix *rider.Index) error {
 	if t.StopID == "" {
 		return nil
 	}
-	stop, ok := ix.Stop(t.StopID)
+	stop, ok := ix.StopOrStation(t.StopID)
 	if !ok {
 		return fieldError("targets", "stop %s is not in the schedule", t.StopID)
 	}

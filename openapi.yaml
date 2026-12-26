@@ -1239,9 +1239,10 @@ paths:
 
         The texts are trimmed and must be plain: one with an HTML tag or a
         control character is refused, since apps show a notice's text as it
-        is written. Each route and stop must be in the loaded schedule, and
-        a route named with a stop must call there. A notice whose `ends_at`
-        has already passed is refused.
+        is written. Each route and stop must be in the loaded schedule. A
+        stop target can also name a station with served platforms. A route
+        named with a stop or station must call there. A notice whose
+        `ends_at` has already passed is refused.
 
         `400` means the notice breaks one of these rules; `503` means no
         schedule is loaded, so there is no route or stop for a notice to
@@ -3926,8 +3927,10 @@ components:
     NoticeTarget:
       type: object
       description: |
-        A route (`route_id`), a stop (`stop_id`), or a route at one stop
-        (both). The ids are the schedule's.
+        A route (`route_id`), a stop or station (`stop_id`), or a route at
+        one stop or station (both). The ids are the schedule's. A station
+        resolves to its served platform stops in the service alerts feed,
+        limited to platforms the named route serves when `route_id` is set.
       properties:
         route_id:
           type: string

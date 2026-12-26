@@ -71,3 +71,25 @@ func UntimedFixtureIndex(t *testing.T) *rider.Index {
 		return body
 	})
 }
+
+const stationFixtureStops = "stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n" +
+	"ST1,Stop ST1,47.600000,-122.330000,0,TERM\n" +
+	"ST2,Stop ST2,47.604500,-122.330000,0,\n" +
+	"ST3,Stop ST3,47.609000,-122.330000,0,\n" +
+	"LP1,Stop LP1,47.600000,-122.330000,0,TERM\n" +
+	"LP2,Stop LP2,47.604500,-122.323400,0,\n" +
+	"LP3,Stop LP3,47.600000,-122.323400,0,\n" +
+	"TERM,Union Terminal,47.600000,-122.330000,1,\n" +
+	"UNUSED,Unused platform,47.602000,-122.330000,0,TERM\n"
+
+// StationFixtureIndex places ST1 and LP1 from different routes at Union
+// Terminal. A third platform at the station has no scheduled trips.
+func StationFixtureIndex(t *testing.T) *rider.Index {
+	t.Helper()
+	return FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name == "stops.txt" {
+			return []byte(stationFixtureStops)
+		}
+		return body
+	})
+}
