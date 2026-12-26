@@ -134,3 +134,19 @@ func TestFlush_CancelledDuringBackoffIsNotAFailure(t *testing.T) {
 	assert.Equal(t, 1, calls, "the retry must not run after cancellation")
 	assert.Len(t, r.buf, 1, "the batch stays buffered for the final flush")
 }
+
+func TestInterruptedRideFlushesBufferedFixBeforeEnding(t *testing.T) {
+	var paths []string
+	r := newFlushRun(t, func(w http.ResponseWriter, req *http.Request) {
+		paths = append(paths, req.URL.Path)
+		_, _ = w.Write([]byte(`{"state":"verified","accepted":1}`))
+	})
+	r.report, r.cfg.interval = time.Hour, time.Hour
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	reason, err := r.walk(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, string(rider.EndUserRequested), reason)
+	assert.Equal(t, []string{"/api/v1/rider/rides/ride-1/positions", "/api/v1/rider/rides/ride-1/end"}, paths)
+	assert.Equal(t, 1, r.sent)
+}
