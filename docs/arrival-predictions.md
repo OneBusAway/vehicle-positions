@@ -168,7 +168,11 @@ setting off.
 order:
 
 - `service_date`: the run's service day, YYYY-MM-DD or YYYYMMDD
-- `trip_id`: the run's trip; with `service_date` it names the run
+- `trip_id`: the run's trip
+- `run_id` (optional): an identifier for one run of that trip on the service
+  day. Include it when several vehicles or departures share a `trip_id`, and
+  repeat it on every row of the same run. Without it, rows for a trip and
+  service date describe one run.
 - `stop_sequence`: the stop's place in the trip, a whole number
 - `stop_id`: the stop
 - `scheduled`: when the timetable has the vehicle at the stop, H:MM:SS from

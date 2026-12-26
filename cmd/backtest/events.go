@@ -38,10 +38,15 @@ var eventColumns = []string{"service_date", "trip_id", "stop_sequence", "stop_id
 type event struct {
 	day       int32 // days since 1970-01-01
 	trip      uint32
+	run       uint32 // optional run_id within a trip and day; zero when absent
 	sequence  int32
 	stop      uint32
 	scheduled int32
 	actual    int32 // unknownClock when blank
+}
+
+func (a event) sameRun(b event) bool {
+	return a.day == b.day && a.trip == b.trip && a.run == b.run
 }
 
 const unknownClock = -1
@@ -64,9 +69,13 @@ func readEvents(r io.Reader) (*events, error) {
 		return nil, fmt.Errorf("read the header: %w", err)
 	}
 	columns := make([]int, len(eventColumns))
+	// A file saved from a spreadsheet may start with a byte order mark.
+	for i, h := range header {
+		header[i] = strings.TrimPrefix(strings.TrimSpace(h), "\ufeff")
+	}
+	runColumn := slices.Index(header, "run_id")
 	for i, name := range eventColumns {
-		// A file saved from a spreadsheet may start with a byte order mark.
-		columns[i] = slices.IndexFunc(header, func(h string) bool { return strings.TrimPrefix(strings.TrimSpace(h), "\ufeff") == name })
+		columns[i] = slices.Index(header, name)
 		if columns[i] < 0 {
 			return nil, fmt.Errorf("no %s column: the header must name %s", name, strings.Join(eventColumns, ", "))
 		}
@@ -98,15 +107,20 @@ func readEvents(r io.Reader) (*events, error) {
 			return nil, fmt.Errorf("line %d: %w", line, err)
 		}
 		row.trip, row.stop = id(field(1)), id(field(3))
+		if runColumn >= 0 {
+			if run := strings.TrimSpace(record[runColumn]); run != "" {
+				row.run = id(run) + 1
+			}
+		}
 		ev.rows = append(ev.rows, row)
 	}
 
 	slices.SortStableFunc(ev.rows, func(a, b event) int {
-		return cmp.Or(cmp.Compare(a.day, b.day), cmp.Compare(a.trip, b.trip), cmp.Compare(a.sequence, b.sequence))
+		return cmp.Or(cmp.Compare(a.day, b.day), cmp.Compare(a.trip, b.trip), cmp.Compare(a.run, b.run), cmp.Compare(a.sequence, b.sequence))
 	})
 	kept := ev.rows[:0]
 	for _, row := range ev.rows {
-		if n := len(kept); n > 0 && kept[n-1].day == row.day && kept[n-1].trip == row.trip && kept[n-1].sequence == row.sequence {
+		if n := len(kept); n > 0 && kept[n-1].sameRun(row) && kept[n-1].sequence == row.sequence {
 			ev.skipped++
 			continue
 		}
@@ -178,7 +192,7 @@ func (ev *events) runs(tz *time.Location) iter.Seq[arrivals.Run] {
 	return func(yield func(arrivals.Run) bool) {
 		for start := 0; start < len(ev.rows); {
 			end := start + 1
-			for end < len(ev.rows) && ev.rows[end].day == ev.rows[start].day && ev.rows[end].trip == ev.rows[start].trip {
+			for end < len(ev.rows) && ev.rows[end].sameRun(ev.rows[start]) {
 				end++
 			}
 			if !yield(ev.run(ev.rows[start:end], tz)) {
