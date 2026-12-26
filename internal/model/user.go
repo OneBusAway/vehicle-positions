@@ -13,3 +13,19 @@ type User struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
+
+const (
+	UserSeenNever  = "never"
+	UserSeenRecent = "recent"
+	UserSeenOlder  = "older"
+)
+
+// ValidUserSeenFilter validates the list filter used by both admin interfaces.
+func ValidUserSeenFilter(seen string) bool {
+	switch seen {
+	case "", UserSeenNever, UserSeenRecent, UserSeenOlder:
+		return true
+	default:
+		return false
+	}
+}

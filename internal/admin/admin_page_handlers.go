@@ -986,6 +986,9 @@ func usersPageURL(f store.UserFilter, page int) string {
 	if f.Q != "" {
 		v.Set("q", f.Q)
 	}
+	if f.Seen != "" {
+		v.Set("seen", f.Seen)
+	}
 	if f.ActiveOnly {
 		v.Set("active", "1")
 	}
@@ -1014,11 +1017,17 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "role must be driver, admin or viewer", http.StatusBadRequest)
 		return
 	}
+	seen := query.Get("seen")
+	if !model.ValidUserSeenFilter(seen) {
+		http.Error(w, "seen must be never, recent or older", http.StatusBadRequest)
+		return
+	}
 	page := adminPageNumber(query)
 
 	filter := store.UserFilter{
 		Role:       role,
 		Q:          q,
+		Seen:       seen,
 		ActiveOnly: query.Get("active") == "1",
 		Limit:      adminPageSize + 1,
 		Offset:     int32(adminPageOffset(page)),
@@ -1099,8 +1108,9 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		"Role":            filter.Role,
 		"Roles":           roles,
 		"Q":               filter.Q,
+		"Seen":            filter.Seen,
 		"ActiveOnly":      filter.ActiveOnly,
-		"Filtered":        filter.Role != "" || filter.Q != "" || filter.ActiveOnly,
+		"Filtered":        filter.Role != "" || filter.Q != "" || filter.Seen != "" || filter.ActiveOnly,
 		"Shown":           newPagerCount(len(rows), "account", "accounts"),
 		"PageNum":         page,
 		"HasMore":         hasMore,

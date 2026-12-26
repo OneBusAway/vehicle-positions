@@ -12,12 +12,18 @@
   {{end}}
 </div>
 <section class="card">
-  {{/* No page param: a new search starts over at page 1. active and role ride along so the search survives them. */}}
+  {{/* A new search starts at page 1 and carries the active and role filters. */}}
   <form class="card-head filters" method="get" action="/admin/users">
     {{if .ActiveOnly}}<input type="hidden" name="active" value="1">{{end}}
     {{if .Role}}<input type="hidden" name="role" value="{{.Role}}">{{end}}
     <div class="seg" role="group" aria-label="Role">{{range .Roles}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>
     <input class="input input-sm" type="search" name="q" placeholder="Search name or email" value="{{.Q}}" aria-label="Search users" style="max-width:280px">
+    <select class="select input-sm" name="seen" aria-label="Sign-in activity" style="width:auto">
+      <option value="">Any sign-in activity</option>
+      <option value="never"{{if eq .Seen "never"}} selected{{end}}>No sign-in recorded</option>
+      <option value="recent"{{if eq .Seen "recent"}} selected{{end}}>Seen in the last 30 days</option>
+      <option value="older"{{if eq .Seen "older"}} selected{{end}}>Seen more than 30 days ago</option>
+    </select>
     <button class="btn btn-sm btn-tonal" type="submit">Apply</button>
     <span style="flex:1"></span>
     <a class="chip" href="{{.ToggleActiveURL}}"{{if not .ActiveOnly}} aria-current="true"{{end}}>{{if .ActiveOnly}}Show deactivated{{else}}{{template "icon-sm" "check"}}Showing deactivated{{end}}</a>
