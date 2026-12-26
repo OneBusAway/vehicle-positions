@@ -341,7 +341,11 @@ func TestMetrics_Output(t *testing.T) {
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK, http.StatusInternalServerError, http.StatusOK)
 	cfg := alertingtest.ConfigFor(t, receiver)
 	timing := alertingtest.WebhookTiming()
+	// One burst attempt and a durable cap of one: the receiver's 500 is
+	// terminal, keeping delivered/failed/attempt counts deterministic
+	// for the scrape below. Durable rescheduling is covered in alerting.
 	timing.Backoff = nil
+	timing.MaxAttempts = 1
 	stop := alerting.StartAlertJobs(&metricsTestStore{}, alerts, func() *rider.Index { return ix }, &cfg, timing)
 	t.Cleanup(stop)
 
