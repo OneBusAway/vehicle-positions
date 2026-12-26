@@ -49,6 +49,7 @@ type appStore interface {
 	store.OwnPasswordChanger
 	store.UserRoleCounter
 	store.VehicleManager
+	store.VehicleIdentityLister
 	store.VehiclePager
 	store.VehicleInfoUpdater
 	store.VehicleActivator

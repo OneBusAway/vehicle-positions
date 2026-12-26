@@ -164,6 +164,11 @@ FROM vehicles
 ORDER BY created_at DESC, id DESC
 LIMIT 1000;
 
+-- name: ListVehicleIdentities :many
+SELECT id, label, agency_tag
+FROM vehicles
+WHERE id = ANY(sqlc.arg(ids)::TEXT[]);
+
 -- name: GetVehicleByID :one
 SELECT id, label, agency_tag, active, created_at, updated_at
 FROM vehicles

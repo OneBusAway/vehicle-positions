@@ -75,6 +75,10 @@ func (n *NoopStore) ListVehicles(_ context.Context) ([]store.VehicleResponse, er
 	return make([]store.VehicleResponse, 0), nil
 }
 
+func (n *NoopStore) ListVehicleIdentities(_ context.Context, _ []string) (map[string]store.VehicleIdentity, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) ListVehiclesPage(_ context.Context, _ store.VehicleFilter) ([]store.VehicleResponse, error) {
 	return make([]store.VehicleResponse, 0), nil
 }

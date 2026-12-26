@@ -7,7 +7,10 @@
 <div class="page-map" id="map-root">
   <div id="main-map" class="map" data-live-url="/api/v1/admin/vehicles/live" data-alerts-url="/api/v1/admin/alerts" data-gtfs-url="/api/v1/gtfs" data-quiet-after="{{.QuietAfter}}" data-window-early="{{.OnTimeEarly}}" data-window-late="{{.OnTimeLate}}"{{template "map-file" .MapFile}}></div>
   <noscript><div class="float" style="position:absolute;left:16px;top:16px;z-index:600;padding:16px;max-width:360px">The live map needs JavaScript. <a href="/admin/trips">Trips</a> and <a href="/admin/alerts">Alerts</a> work without it.</div></noscript>
-  <div class="map-chips js-only" id="map-chips" role="group" aria-label="Show vehicles by route"></div>
+  <div class="map-chips js-only" id="map-filters">
+    <select class="select input-sm" id="map-agency" aria-label="Filter by agency tag" style="width:auto;max-width:200px" hidden></select>
+    <div id="map-chips" role="group" aria-label="Show vehicles by route" style="display:flex;flex-wrap:inherit;gap:inherit"></div>
+  </div>
   <aside class="map-list float js-only" id="map-list" aria-label="Vehicles">
     <div class="list-head"><span>Vehicles</span><span class="muted" id="map-count" style="font-weight:400;font-size:14px"></span><span style="flex:1"></span><button class="icon-btn" type="button" id="map-list-close" aria-label="Close the vehicle list">{{template "icon" "close"}}</button></div>
     <div class="list-body" id="fleet-list"><div class="skeletons"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div></div>
@@ -20,6 +23,7 @@
     <p class="muted" style="margin:6px 0 14px">A vehicle appears here within seconds of its driver starting a trip.</p>
     <a class="btn btn-tonal" href="/admin/driver-setup">{{template "icon" "qr_code_2"}}Set up a driver</a>
   </div>
+  <p class="float" id="map-agency-empty" style="position:absolute;left:50%;bottom:40px;transform:translateX(-50%);z-index:500;padding:12px 16px;text-align:center" role="status" hidden>No vehicles are reporting for this agency tag.</p>
   <div class="problem map-stale" id="map-stale" role="status" hidden>{{template "icon" "signal_disconnected"}}<span id="map-stale-text">No answer from the server. Showing the last positions.</span><a href="/admin/map" id="map-retry">Try again</a></div>
   <div class="map-ctl js-only">
     <button class="map-btn" type="button" id="map-list-open" aria-label="Open the vehicle list" title="Vehicle list">{{template "icon" "table_rows"}}</button>
