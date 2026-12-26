@@ -783,7 +783,11 @@ func feedTimezone(static *gtfs.Static) (*time.Location, error) {
 	if len(static.Agencies) == 0 {
 		return nil, errors.New("rider: GTFS feed has no agency")
 	}
-	name := static.Agencies[0].Timezone
+	name := strings.TrimSpace(static.Agencies[0].Timezone)
+	if name == "" {
+		// LoadLocation reads an empty name as UTC.
+		return nil, errors.New("rider: agency timezone is blank")
+	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil, fmt.Errorf("rider: agency timezone %q: %w", name, err)
