@@ -1288,7 +1288,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 				ev.outboxID,
 				result.retryAt,
 				result.attempts,
-				h.maxWebhookAttempts(),
+				h.maxAttempts(),
 				result.err.Error(),
 			)
 			if storeErr == nil || attempt == 2 {
@@ -1382,21 +1382,36 @@ func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, dura
 		return webhookDeliveryResult{attempts: previousAttempts, err: &webhookFailure{plain: "The post could not be encoded", err: fmt.Errorf("encode the post: %w", err)}}
 	}
 
-	maxAttempts := h.maxWebhookAttempts()
+	var maxAttempts, roundLimit int
+	if durable {
+		maxAttempts = h.maxAttempts()
+		if previousAttempts == 0 {
+			roundLimit = min(h.maxWebhookAttempts(), maxAttempts)
+		} else {
+			roundLimit = previousAttempts + 1
+		}
+	} else {
+		maxAttempts = h.maxWebhookAttempts()
+		roundLimit = maxAttempts
+	}
 	attempts := previousAttempts
-	for attempts < maxAttempts {
+	for attempts < roundLimit {
 		retry, retryAfter, postErr := h.post(body)
 		attempts++
 		h.attemptCount.Add(1)
 		if postErr == nil || !retry {
 			return webhookDeliveryResult{attempts: attempts, err: postErr}
 		}
-		if retryAfter > 0 && attempts < maxAttempts && durable {
+		if durable && retryAfter > 0 && attempts < roundLimit {
 			backoff := h.timing.Backoff[attempts-1]
 			delay := max(retryAfter, backoff)
 			return webhookDeliveryResult{attempts: attempts, err: postErr, retryAt: time.Now().Add(delay)}
 		}
-		if attempts == maxAttempts {
+		if attempts == roundLimit {
+			if durable && attempts < maxAttempts {
+				delay := max(retryAfter, h.retryDelay(attempts))
+				return webhookDeliveryResult{attempts: attempts, err: postErr, retryAt: time.Now().Add(delay)}
+			}
 			return webhookDeliveryResult{attempts: attempts, err: postErr}
 		}
 		select {
