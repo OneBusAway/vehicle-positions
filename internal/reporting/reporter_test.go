@@ -441,3 +441,20 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Cleanup(func() { slog.SetDefault(original) })
 	return &logs
 }
+
+func TestReportCountsMultiDayRun(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name == "stop_times.txt" {
+			return []byte("trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT2,47:30:00,47:30:00,ST1,1\nT2,49:30:00,49:30:00,ST3,2\n")
+		}
+		return body
+	})
+	start := time.Date(2026, 12, 7, 1, 0, 0, 0, ix.Timezone())
+	store := &reportertest.Store{Trips: []model.TripSummary{{ID: 1, GtfsTripID: "T2", StartTime: start}}}
+	r := reporting.NewServiceReporter(store, func() *rider.Index { return ix }, reportertest.Settings)
+	r.SetClock(func() time.Time { return start })
+	rep, err := r.Report(context.Background(), "2026-12-05")
+	require.NoError(t, err)
+	require.Len(t, rep.Routes, 1)
+	assert.Equal(t, 1, rep.Routes[0].TripsRun)
+}

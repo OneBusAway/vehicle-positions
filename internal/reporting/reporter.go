@@ -556,6 +556,15 @@ func (r *ServiceReporter) compute(ctx context.Context, ix *rider.Index, day time
 	if err != nil {
 		return nil, err
 	}
+	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
+	if err != nil {
+		return nil, err
+	}
+	// The store's upper bound is exclusive. Include the last allowed start
+	// even for a trip scheduled two or more days after its service date.
+	if latest := dayStart.Add(ix.LatestServiceTime() + tracking.MaxRunGap + time.Nanosecond); latest.After(to) {
+		to = latest
+	}
 	started, err := r.store.ListTripsStartedBetween(ctx, from, to)
 	if err != nil {
 		return nil, err

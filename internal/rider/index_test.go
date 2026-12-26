@@ -779,3 +779,15 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 	})
 	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
 }
+
+func TestServiceDateForMultiDayTrip(t *testing.T) {
+	ix := fixtureIndexEdited(t, "stop_times.txt",
+		"trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n"+
+			stopTimeRow("T2", "47:30:00", "ST1", 1, "0")+
+			stopTimeRow("T2", "49:30:00", "ST3", 2, "1001"))
+	trip, ok := ix.Trip("T2")
+	require.True(t, ok)
+	// The Saturday train is still running at 01:00 Monday.
+	now := time.Date(2026, 12, 7, 1, 0, 0, 0, ix.Timezone())
+	assert.Equal(t, "20261205", ix.ServiceDateFor(trip, now))
+}

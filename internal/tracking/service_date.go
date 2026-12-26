@@ -35,12 +35,12 @@ func RunServiceDate(ix *rider.Index, trip *rider.TripInfo, start time.Time) (str
 		}
 		return date, true
 	}
-	y, m, d := start.In(ix.Timezone()).Date()
-	calendarDay := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	last := trip.StopTimes[len(trip.StopTimes)-1].Arrival
+	first, _, next := ix.ServiceDateRange(start, last+MaxRunGap)
 
 	best, bestGap := "", time.Duration(0)
-	for _, offset := range []int{-1, 0, 1} {
-		date := calendarDay.AddDate(0, 0, offset).Format(model.GtfsDateLayout)
+	for day := first; !day.After(next); day = day.AddDate(0, 0, 1) {
+		date := day.Format(model.GtfsDateLayout)
 		if !ix.ActiveOn(trip, date) {
 			continue
 		}
