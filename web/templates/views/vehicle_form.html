@@ -9,6 +9,7 @@
     </div>
     {{if .Active}}
     <div class="page-actions">
+      <a class="btn btn-outline" href="/admin/map?vehicle_id={{.ID}}">{{template "icon" "map"}}Live map</a>
       <a class="btn btn-outline" href="/api/v1/admin/vehicles/{{.ID}}/locations?format=csv&amp;limit=1000" title="Up to 1000 reports from the last 24 hours, as a CSV file">{{template "icon" "download"}}Reports</a>
       {{if $.Shell.ReadOnly}}{{else if .IsActive}}
       <form method="post" action="/admin/vehicles/{{.ID}}/deactivate" data-confirm="Deactivate this vehicle?" data-confirm-text="{{.Name}} leaves the map at once and drivers can no longer pick it. You can turn it back on." data-confirm-ok="Deactivate"><button class="btn btn-outline" type="submit">Deactivate</button></form>

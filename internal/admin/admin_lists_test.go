@@ -198,6 +198,7 @@ func TestVehicleEditPage_Actions(t *testing.T) {
 	assert.Contains(t, active, `value="bus-1" readonly`)
 	assert.Contains(t, active, `<form method="post" action="/admin/vehicles/bus-1/deactivate" data-confirm="Deactivate this vehicle?" data-confirm-text="Bus One leaves the map at once`)
 	assert.Contains(t, active, `href="/api/v1/admin/vehicles/bus-1/locations?format=csv&amp;limit=1000"`)
+	assert.Contains(t, active, `href="/admin/map?vehicle_id=bus-1"`)
 	assert.NotContains(t, active, "/activate")
 
 	inactive := getAdminPage(t, mux, "/admin/vehicles/bus-2/edit")

@@ -23,11 +23,12 @@
   map.on("zoomend", function () { requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.remove("is-zooming"); }); }); });
 
   var routes = {}, routesOk = false, heads = {}, askedHeads = {}, trips = {};
-  var markers = {}, last = null, filter = "all", picked = null, follow = false, listOpen = !phone.matches, lastOk = 0;
+  var markers = Object.create(null), last = null, filter = "all", picked = null, follow = false, listOpen = !phone.matches, lastOk = 0;
+  var linkedVehicle = box.dataset.focusVehicle || null;
   // emptyShut: the list was closed because nothing was reporting, not by the dispatcher.
   var emptyShut = false;
   var routeLayer = L.layerGroup().addTo(map);
-  var rows = {}, listSig = "", chipSig = "", card = null;
+  var rows = Object.create(null), listSig = "", chipSig = "", card = null;
 
   function h(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
   function icon(name) { var s = h("span"); s.innerHTML = '<svg class="icon" aria-hidden="true"><use href="' + VT.icon(name) + '"/></svg>'; return s.firstChild; }
@@ -184,7 +185,7 @@
   }
   function after(live, firstPaint) {
     if (last !== live) return;
-    var ids = {};
+    var ids = Object.create(null);
     live.vehicles.forEach(function (v) { ids[v.vehicle_id] = true; });
     Object.keys(markers).forEach(function (id) {
       if (ids[id]) return;
@@ -198,10 +199,23 @@
     }
     // A jump ends here, also when a newer answer took over from the one that started it.
     if (box.classList.contains("no-glide")) requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.remove("no-glide"); }); });
-    $("map-empty").hidden = live.count > 0;
     $("map-stale").hidden = true; box.classList.remove("stale");
     dense();
     list(live);
+    if (!picked && linkedVehicle && markers[linkedVehicle]) {
+      if (!shown(markers[linkedVehicle].v)) {
+        filter = "all";
+        restyle(); chips(live); list(live);
+      }
+      pick(linkedVehicle, true);
+    }
+    var waitingForLink = !!linkedVehicle && !picked;
+    $("map-empty").hidden = live.count > 0 || waitingForLink;
+    $("map-target-missing").hidden = !waitingForLink;
+    if (waitingForLink) {
+      var status = $("map-target-status"), message = "Waiting for " + linkedVehicle + " to report.";
+      if (status.textContent !== message) status.textContent = message;
+    }
     if (picked && markers[picked]) {
       cardUpdate(markers[picked].v);
       if (follow) map.panTo(markers[picked].mk.getLatLng(), { animate: !reduce, duration: POLL / 1000, easeLinearity: 1 });
@@ -290,7 +304,7 @@
     }
     listSig = sig;
     keepFocus(host, function () {
-      rows = {};
+      rows = Object.create(null);
       host.textContent = "";
       if (!live.count) { var e = h("div", "empty"); e.appendChild(h("b", "", "No vehicles are reporting")); host.appendChild(e); }
       Object.keys(groups).sort().forEach(function (id) {
@@ -330,7 +344,17 @@
 
   /* The picked vehicle: its card, its trip's line and stops. */
   var picks = 0, tripAsks = 0;
-  function pick(id) {
+  function linkVehicle(id) {
+    if (linkedVehicle === id) return;
+    linkedVehicle = id;
+    var address = new URL(location.href);
+    if (id) address.searchParams.set("vehicle_id", id);
+    else address.searchParams.delete("vehicle_id");
+    history.replaceState(history.state, "", address);
+  }
+  function pick(id, keepLink) {
+    if (!keepLink) linkVehicle(id);
+    $("map-target-missing").hidden = true;
     var mine = ++picks, ask = ++tripAsks;
     if (picked && markers[picked]) { markers[picked].el.classList.remove("selected"); markers[picked].mk.setZIndexOffset(markers[picked].attn ? 1000 : 0); }
     if (picked && rows[picked]) rows[picked].row.removeAttribute("aria-current");
@@ -505,7 +529,7 @@
   function setList(open) { listOpen = open; $("map-list").hidden = !open; $("map-list-open").hidden = open; }
   setList(listOpen);
   $("map-list-close").addEventListener("click", function () { emptyShut = false; setList(false); $("map-list-open").focus(); });
-  $("map-list-open").addEventListener("click", function () { emptyShut = false; if (phone.matches) pick(null); setList(true); $("map-list-close").focus(); });
+  $("map-list-open").addEventListener("click", function () { emptyShut = false; if (phone.matches && picked) pick(null); setList(true); $("map-list-close").focus(); });
   $("map-in").addEventListener("click", function () { map.zoomIn(); });
   $("map-out").addEventListener("click", function () { map.zoomOut(); });
   $("map-fit").addEventListener("click", function () { follow = false; followShown(); fit(true); });
@@ -517,7 +541,7 @@
   // gone, to the list button or the first chip.
   function closeCard(gone) {
     var inCard = $("map-detail").contains(document.activeElement), row = rows[picked] && rows[picked].row;
-    pick(null);
+    pick(null, gone);
     if (!inCard) return;
     var to = row && !gone && !$("map-list").hidden ? row : !$("map-list-open").hidden ? $("map-list-open") : $("map-chips").querySelector("button");
     (to || box).focus();

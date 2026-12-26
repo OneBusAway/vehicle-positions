@@ -684,6 +684,11 @@ on it.
   passed. It also draws its trip's route
   and stops, with a larger, bolder ring on the stop the card names. **Esc**
   closes it.
+- A vehicle's details page has a **Live map** link. Picking a vehicle also
+  puts its ID in the map's address, which you can share with another staff
+  member. If the linked vehicle has dropped off the map, it opens when the
+  next report arrives. Close its card or use **Show all vehicles** to return
+  to the fleet.
 - The buttons on the right open the list, make the map full screen, fit every
   vehicle in view, and zoom in and out.
 - If nothing is reporting the map says **No vehicles are reporting**, with
