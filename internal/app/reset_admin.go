@@ -153,7 +153,14 @@ func warnIfNoActiveAdmin(ctx context.Context, store interface {
 
 // subcommand runs a named subcommand and exits, if os.Args names one.
 func subcommand() {
-	if len(os.Args) > 1 && os.Args[1] == "reset-admin" {
+	if len(os.Args) < 2 {
+		return
+	}
+	switch os.Args[1] {
+	case "reset-admin":
 		os.Exit(runResetAdmin(os.Args[2:], os.Stdin, os.Stderr))
+	case "check-gtfs":
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+		os.Exit(runCheckGTFS(os.Args[2:], os.Stdout, os.Stderr))
 	}
 }
