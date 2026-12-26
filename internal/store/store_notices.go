@@ -29,9 +29,15 @@ type NoticeReader interface {
 	ListEndedNotices(ctx context.Context, now time.Time, limit, offset int) ([]notices.Notice, error)
 }
 
+// EndedNoticeSearcher searches the archive from the admin notice page.
+type EndedNoticeSearcher interface {
+	SearchEndedNotices(ctx context.Context, now time.Time, search string, limit, offset int) ([]notices.Notice, error)
+}
+
 var (
-	_ NoticeReader   = (*Store)(nil)
-	_ notices.Writer = (*Store)(nil)
+	_ NoticeReader        = (*Store)(nil)
+	_ EndedNoticeSearcher = (*Store)(nil)
+	_ notices.Writer      = (*Store)(nil)
 )
 
 // CreateNotice stores a new notice. d is a draft notices.Validate returned.
@@ -148,8 +154,14 @@ func (s *Store) GetNotice(ctx context.Context, id int64) (*notices.Notice, error
 // ListEndedNotices returns up to limit of the notices that have ended at
 // now, the latest to end first, skipping the first offset.
 func (s *Store) ListEndedNotices(ctx context.Context, now time.Time, limit, offset int) ([]notices.Notice, error) {
+	return s.SearchEndedNotices(ctx, now, "", limit, offset)
+}
+
+// SearchEndedNotices matches a literal, case-insensitive phrase in the header
+// or description before applying the archive's pagination.
+func (s *Store) SearchEndedNotices(ctx context.Context, now time.Time, search string, limit, offset int) ([]notices.Notice, error) {
 	rows, err := s.queries.ListEndedRiderNotices(ctx, db.ListEndedRiderNoticesParams{
-		Now: timestamptz(&now), RowLimit: int32(limit), RowOffset: int32(offset),
+		Now: timestamptz(&now), Search: search, RowLimit: int32(limit), RowOffset: int32(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list ended notices: %w", err)

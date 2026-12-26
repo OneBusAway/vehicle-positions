@@ -30,7 +30,7 @@ func (s *ViewerPagesStore) GetNotice(_ context.Context, id int64) (*notices.Noti
 	}}, nil
 }
 
-func (s *ViewerPagesStore) ListEndedNotices(_ context.Context, now time.Time, _, _ int) ([]notices.Notice, error) {
+func (s *ViewerPagesStore) SearchEndedNotices(_ context.Context, now time.Time, _ string, _, _ int) ([]notices.Notice, error) {
 	end := now.Add(-time.Hour)
 	return []notices.Notice{{ID: 2, Draft: notices.Draft{
 		Effect: "STOP_MOVED", Cause: notices.UnknownCause, Header: "Stop ST1 has moved", Description: "It is 50 m on.",

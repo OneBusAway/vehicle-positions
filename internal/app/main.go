@@ -86,6 +86,7 @@ type appStore interface {
 	store.APIKeyManager
 	store.APIKeyCounter
 	store.NoticeReader
+	store.EndedNoticeSearcher
 	notices.Writer
 	store.TokenRevoker
 	store.RiderTokenRevoker

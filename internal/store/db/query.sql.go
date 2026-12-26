@@ -2199,13 +2199,17 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 const listEndedRiderNotices = `-- name: ListEndedRiderNotices :many
 SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
 FROM rider_notices
-WHERE ended_at IS NOT NULL OR ends_at <= $1
+WHERE (ended_at IS NOT NULL OR ends_at <= $1)
+  AND ($2::text = ''
+       OR strpos(lower(header), lower($2::text)) > 0
+       OR strpos(lower(description), lower($2::text)) > 0)
 ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
-LIMIT $3 OFFSET $2
+LIMIT $4 OFFSET $3
 `
 
 type ListEndedRiderNoticesParams struct {
 	Now       pgtype.Timestamptz
+	Search    string
 	RowOffset int32
 	RowLimit  int32
 }
@@ -2214,7 +2218,12 @@ type ListEndedRiderNoticesParams struct {
 // passed, the latest to end first. A notice ended by hand ended then, whatever
 // its planned end. The id tiebreaker makes the order total.
 func (q *Queries) ListEndedRiderNotices(ctx context.Context, arg ListEndedRiderNoticesParams) ([]RiderNotice, error) {
-	rows, err := q.db.Query(ctx, listEndedRiderNotices, arg.Now, arg.RowOffset, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listEndedRiderNotices,
+		arg.Now,
+		arg.Search,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

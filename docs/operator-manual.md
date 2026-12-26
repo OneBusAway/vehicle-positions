@@ -951,7 +951,9 @@ takes it out of the feed whatever its planned end, after asking **End this
 notice now?** An ended notice cannot be changed or started again. It moves to
 **Ended**, which says how each one ended, **Ran to its end** or **Ended by an
 admin**, and **Use again** starts a new notice from it with the times left
-empty. **History** lists who wrote, changed and ended a notice.
+empty. **History** lists who wrote, changed and ended a notice. Search in
+**Ended** to find words in archived titles or descriptions across all
+pages. The search leaves current and upcoming notices visible.
 
 #### Printing it for the stops
 
