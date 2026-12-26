@@ -111,9 +111,12 @@
   function drawTimeline() {
     ticks.textContent = "";
     document.querySelectorAll("#trip-stops tr[data-passed]").forEach(row => {
+      const at = Number(row.dataset.passed);
+      const button = row.querySelector("button[data-replay-stop]");
+      if (button) button.disabled = at < points[0].reported_at || at > points[points.length - 1].reported_at;
       const tick = document.createElement("span");
       tick.className = "stop";
-      tick.style.left = along(Number(row.dataset.passed)) + "%";
+      tick.style.left = along(at) + "%";
       tick.title = row.dataset.stop;
       ticks.appendChild(tick);
     });
@@ -249,18 +252,22 @@
     goTo(Number(slider.value));
   });
 
+  function nearestReport(at) {
+    let nearest = 0;
+    points.forEach((p, i) => {
+      if (Math.abs(p.reported_at - at) < Math.abs(points[nearest].reported_at - at)) nearest = i;
+    });
+    return nearest;
+  }
+
   // The line is spaced by time and the range input by report, so a pointer
   // on the line goes to the report nearest the time under it.
   function seek(e) {
     const box = line.getBoundingClientRect();
     const first = points[0].reported_at;
     const at = first + Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * (points[points.length - 1].reported_at - first);
-    let nearest = 0;
-    points.forEach((p, i) => {
-      if (Math.abs(p.reported_at - at) < Math.abs(points[nearest].reported_at - at)) nearest = i;
-    });
     setPlaying(false);
-    goTo(nearest);
+    goTo(nearestReport(at));
   }
   line.addEventListener("pointerdown", e => {
     if (!points.length) return;
@@ -271,16 +278,21 @@
     if (line.hasPointerCapture(e.pointerId)) seek(e);
   });
 
-  // The gap list is drawn by the server and replaced on each refresh of an
-  // active trip, so its buttons are handled where they are clicked.
+  // Stop and gap controls are replaced when an active trip refreshes.
   document.addEventListener("click", e => {
-    const button = e.target.closest("[data-gap]");
-    if (!button || !points.length) return;
-    const i = Math.min(Number(button.dataset.gap), points.length - 1);
+    const button = e.target.closest("button[data-gap], button[data-replay-stop]");
+    if (!button || button.disabled || !points.length) return;
     setPlaying(false);
-    goTo(i);
-    const next = points[Math.min(i + 1, points.length - 1)];
-    VT.fly(map, [latLng(points[i]), latLng(next)], { padding: [60, 60], maxZoom: 17 });
+    if (button.hasAttribute("data-replay-stop")) {
+      const at = Number(button.closest("tr").dataset.passed);
+      goTo(nearestReport(at));
+      slider.focus({ preventScroll: true });
+    } else {
+      const i = Math.min(Number(button.dataset.gap), points.length - 1);
+      goTo(i);
+      const next = points[Math.min(i + 1, points.length - 1)];
+      VT.fly(map, [latLng(points[i]), latLng(next)], { padding: [60, 60], maxZoom: 17 });
+    }
     el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
   });
 
@@ -294,7 +306,10 @@
     byId("trip-empty").hidden = !empty;
     slider.disabled = empty;
     playButton.disabled = empty;
-    if (empty) return;
+    if (empty) {
+      document.querySelectorAll("button[data-replay-stop]").forEach(button => { button.disabled = true; });
+      return;
+    }
     if (!fitted) fitView();
     drawTimeline();
     slider.max = String(points.length - 1);
@@ -393,14 +408,14 @@
       old.replaceWith(fresh);
     });
     // The keyboard stays on the control it was on, not dropped to the page.
-    if (refocus) refocus.focus({ preventScroll: true });
     if (points.length) drawTimeline();
+    if (refocus) refocus.focus({ preventScroll: true });
     return true;
   }
 
   // Find the corresponding control in a refreshed section to restore focus.
   function twin(el, old, fresh) {
-    const key = e => [e.tagName, e.dataset.gap, e.form && e.form.getAttribute("action"), e.textContent.trim()].join("\n");
+    const key = e => [e.tagName, e.dataset.gap, e.dataset.replayStop, e.form && e.form.getAttribute("action"), e.textContent.trim()].join("\n");
     const want = key(el);
     const alike = root => [...root.querySelectorAll("a[href], button, input, select, textarea")].filter(e => key(e) === want);
     return alike(fresh)[alike(old).indexOf(el)] || null;

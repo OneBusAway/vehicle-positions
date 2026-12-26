@@ -76,7 +76,7 @@
               <td class="num muted hide-phone">{{.Sequence}}</td>
               <td class="strong">{{.Name}}{{if $timetable}}<span class="sub only-phone">Due {{.Scheduled}}</span>{{end}}</td>
               {{if $timetable}}<td class="num hide-phone">{{.Scheduled}}</td>{{end}}
-              <td class="num">{{if .Passed}}{{.Passed}}{{else if .Expected}}<span class="muted">expected {{.Expected}}</span>{{else if .Ahead}}<span class="muted">not yet</span>{{else}}<span class="muted">no report</span>{{end}}</td>
+              <td class="num">{{if .Passed}}{{.Passed}}{{if .PassedAt}} <button class="btn btn-sm btn-plain js-only" type="button" data-replay-stop="{{.Sequence}}" aria-label="Replay at stop {{.Sequence}}, {{.Name}}" disabled>Replay</button>{{end}}{{else if .Expected}}<span class="muted">expected {{.Expected}}</span>{{else if .Ahead}}<span class="muted">not yet</span>{{else}}<span class="muted">no report</span>{{end}}</td>
               {{if $timetable}}<td class="nowrap">{{if .Passed}}{{if .Timed}}{{template "deviation" .Deviation}}{{else}}<span class="muted">{{.Deviation.Text}}, not a timepoint</span>{{end}}{{else if .Expected}}<span class="muted">{{.ExpectedDelay.Text}}</span>{{end}}</td>{{end}}
             </tr>
             {{end}}
