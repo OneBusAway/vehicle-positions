@@ -24,13 +24,24 @@ type fakeAlertsRaised struct {
 	alerts   []store.RaisedAlert
 	err      error
 	from, to time.Time
+	routeID  string
 	calls    int
 }
 
-func (f *fakeAlertsRaised) ListAlertsRaisedBetween(_ context.Context, from, to time.Time) ([]store.RaisedAlert, error) {
+func (f *fakeAlertsRaised) ListAlertsRaisedBetween(_ context.Context, from, to time.Time, routeID string) ([]store.RaisedAlert, error) {
 	f.calls++
 	f.from, f.to = from, to
-	return f.alerts, f.err
+	f.routeID = routeID
+	if routeID == "" {
+		return f.alerts, f.err
+	}
+	var selected []store.RaisedAlert
+	for _, alert := range f.alerts {
+		if alert.RouteID == routeID {
+			selected = append(selected, alert)
+		}
+	}
+	return selected, f.err
 }
 
 // laTime is a time on the report fixture's clock, America/Los_Angeles.
@@ -263,13 +274,14 @@ func TestAddAnalyticsAlerts_ReadsThePeriod(t *testing.T) {
 	}
 }
 
-func TestAddAnalyticsAlerts_NotForARoute(t *testing.T) {
+func TestAddAnalyticsAlerts_FiltersARouteAndServiceDay(t *testing.T) {
 	ix := reportingtest.ReportFixtureIndex(t)
 	store := &fakeAlertsRaised{}
 	data := map[string]interface{}{}
 	require.NoError(t, addAnalyticsAlerts(context.Background(), store, ix, analyticsQuery{Date: "2026-09-02", Days: 1, RouteID: "R1"}, data))
-	assert.Zero(t, store.calls, "a route's day lists its trips, not alerts")
-	assert.NotContains(t, data, "AlertsRaised")
+	assert.Equal(t, "R1", store.routeID)
+	assert.Equal(t, laTime(t, ix, 9, 2, 3, 0), store.from)
+	assert.Equal(t, laTime(t, ix, 9, 3, 3, 0), store.to)
 }
 
 // TestNewAnalyticsAlerts_LeavesOutAnUnknownKind: a kind this server does not
@@ -341,7 +353,10 @@ func TestReportsPage_ShowsAlerts(t *testing.T) {
 	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	ui := newTestAdminUI(t)
 	ui.reports = r
-	store := &fakeAlertsRaised{alerts: []store.RaisedAlert{raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute)}}
+	store := &fakeAlertsRaised{alerts: []store.RaisedAlert{
+		raised(alerting.AlertQuiet, "R1", laTime(t, ix, 9, 2, 10, 0), 12*time.Minute),
+		raised(alerting.AlertOffRoute, "R2", laTime(t, ix, 9, 2, 10, 0), 48*time.Minute),
+	}}
 	ui.alertsRaised = store
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
@@ -354,8 +369,12 @@ func TestReportsPage_ShowsAlerts(t *testing.T) {
 
 	rec = admintest.Serve(mux, "/admin/reports?date=2026-09-02&route_id=R1", admin)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, 1, store.calls, "not read for a route's day")
-	assert.NotContains(t, rec.Body.String(), `id="an-alerts"`)
+	assert.Equal(t, 2, store.calls, "the route page reads the alerts for its service day")
+	assert.Contains(t, rec.Body.String(), `id="an-alerts"`)
+	assert.Contains(t, rec.Body.String(), "12 min")
+	assert.NotContains(t, rec.Body.String(), "48 min")
+	assert.NotContains(t, rec.Body.String(), "Routes with the most alerts")
+	assert.Contains(t, rec.Body.String(), `href="/admin/alerts?kind=quiet&amp;q=R1#cleared"`)
 
 	store.err = errors.New("boom")
 	rec = admintest.Serve(mux, "/admin/reports?date=2026-09-02", admin)

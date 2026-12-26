@@ -1074,7 +1074,8 @@ func (ui *AdminUI) reportsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	if status == http.StatusOK {
+	noRoute, _ := data["NoRoute"].(bool)
+	if status == http.StatusOK && !noRoute {
 		// The view settles on the day shown, which the query may leave out.
 		query := parseAnalyticsQuery(r.URL.Query())
 		query.Date, _ = data["Date"].(string)
