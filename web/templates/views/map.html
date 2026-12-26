@@ -5,7 +5,7 @@
 {{end}}
 {{define "content"}}
 <div class="page-map" id="map-root">
-  <div id="main-map" class="map" data-live-url="/api/v1/admin/vehicles/live" data-alerts-url="/api/v1/admin/alerts" data-gtfs-url="/api/v1/gtfs" data-quiet-after="{{.QuietAfter}}" data-window-early="{{.OnTimeEarly}}" data-window-late="{{.OnTimeLate}}"{{template "map-file" .MapFile}}></div>
+  <div id="main-map" class="map" data-live-url="/api/v1/admin/vehicles/live" data-alerts-url="/api/v1/admin/alerts" data-gtfs-url="/api/v1/gtfs" data-quiet-after="{{.QuietAfter}}"{{if .FocusVehicle}} data-focus-vehicle="{{.FocusVehicle}}"{{end}} data-window-early="{{.OnTimeEarly}}" data-window-late="{{.OnTimeLate}}"{{template "map-file" .MapFile}}></div>
   <noscript><div class="float" style="position:absolute;left:16px;top:16px;z-index:600;padding:16px;max-width:360px">The live map needs JavaScript. <a href="/admin/trips">Trips</a> and <a href="/admin/alerts">Alerts</a> work without it.</div></noscript>
   <div class="map-chips js-only" id="map-chips" role="group" aria-label="Show vehicles by route"></div>
   <aside class="map-list float js-only" id="map-list" aria-label="Vehicles">
@@ -14,6 +14,10 @@
   </aside>
   <aside class="map-detail float" id="map-detail" aria-label="Picked vehicle" hidden></aside>
   <p class="sr-only" id="map-said" role="status"></p>
+  <aside class="map-detail float" id="map-target-missing" hidden>
+    <p id="map-target-status" role="status"></p>
+    <a class="btn btn-outline" href="/admin/map">Show all vehicles</a>
+  </aside>
   <div class="float" id="map-empty" style="position:absolute;left:50%;bottom:40px;transform:translateX(-50%);z-index:500;padding:20px 24px;width:min(420px,calc(100% - 32px));text-align:center" hidden>
     <div style="display:grid;place-items:center;margin-bottom:10px"><span class="veh-marker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 19.5 21 12 17.2 4.5 21Z"/></svg></span></div>
     <div class="empty-title">No vehicles are reporting</div>

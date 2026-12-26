@@ -505,10 +505,15 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/trips/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 		return
 	}
+	vehicleID := r.URL.Query().Get("vehicle_id")
+	if len(vehicleID) > model.MaxVehicleIDLength || !model.VehicleIDPattern.MatchString(vehicleID) {
+		vehicleID = ""
+	}
 	ui.renderAdmin(w, r, http.StatusOK, "map.html", map[string]interface{}{
-		"Title":      "Live map",
-		"Page":       "map",
-		"QuietAfter": int(ui.alerts.Settings().QuietAfter / time.Second),
+		"Title":        "Live map",
+		"FocusVehicle": vehicleID,
+		"Page":         "map",
+		"QuietAfter":   int(ui.alerts.Settings().QuietAfter / time.Second),
 		// The on-time window, so the card calls a vehicle early, late or on
 		// time as the trip page and the Trips list do
 		// (reporting.ReportSettings.Verdict). The page names them
