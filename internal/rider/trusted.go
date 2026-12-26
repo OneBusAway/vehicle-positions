@@ -175,6 +175,9 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 	if err := proto.Unmarshal(body, &msg); err != nil {
 		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
 	}
+	if mode := msg.GetHeader().GetIncrementality(); mode != gtfsrt.FeedHeader_FULL_DATASET {
+		return fetchResult{}, fmt.Errorf("unsupported GTFS-RT incrementality %s: expected FULL_DATASET", mode)
+	}
 	return fetchResult{
 		entities:     vehiclesByTrip(&msg),
 		etag:         resp.Header.Get("ETag"),
