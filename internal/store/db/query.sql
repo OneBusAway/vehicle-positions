@@ -1134,13 +1134,17 @@ ON CONFLICT (event_id) DO NOTHING
 RETURNING id;
 
 -- name: ClaimPendingAlertWebhooks :many
+-- claimed_until holds the claim lease separately from next_attempt_at so a
+-- claim lease is never confused with a scheduled Retry-After deadline in
+-- ListScheduledAlertWebhookRetries.
 UPDATE alert_webhook_outbox
-SET next_attempt_at = sqlc.arg(claimed_until)
+SET claimed_until = sqlc.arg(claimed_until)
 WHERE id IN (
     SELECT pending.id
     FROM alert_webhook_outbox pending
     WHERE pending.status = 'pending'
       AND pending.next_attempt_at <= sqlc.arg(now)
+      AND (pending.claimed_until IS NULL OR pending.claimed_until <= sqlc.arg(now))
       AND NOT EXISTS (
           SELECT 1
           FROM alert_webhook_outbox r
@@ -1160,13 +1164,15 @@ RETURNING id, event_id, alert_history_id, event_type, payload, status, attempts,
 UPDATE alert_webhook_outbox
 SET status = 'delivered',
     delivered_at = sqlc.arg(delivered_at),
-    attempts = sqlc.arg(attempts)
+    attempts = sqlc.arg(attempts),
+    claimed_until = NULL
 WHERE id = sqlc.arg(id);
 
 -- name: FailAlertWebhookAttempt :exec
 UPDATE alert_webhook_outbox
 SET attempts = sqlc.arg(attempts),
     next_attempt_at = sqlc.arg(next_attempt_at),
+    claimed_until = NULL,
     status = CASE WHEN sqlc.arg(attempts)::int >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
     last_error = sqlc.arg(last_error)
 WHERE id = sqlc.arg(id);
@@ -1191,7 +1197,7 @@ WHERE status IN ('delivered', 'failed')
 
 -- name: ReleaseClaimedAlertWebhooks :exec
 UPDATE alert_webhook_outbox
-SET next_attempt_at = sqlc.arg(now)
+SET claimed_until = NULL
 WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
 
 -- name: CountPendingAlertWebhooks :one
@@ -1235,6 +1241,7 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.id = $2
   AND alert_webhook_outbox.status = 'failed'
@@ -1259,6 +1266,7 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (

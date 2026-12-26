@@ -215,15 +215,14 @@ func (s *Store) PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Tim
 	return n, nil
 }
 
-// ReleaseClaimedAlertWebhooks resets next_attempt_at to now for pending claimed rows on shutdown.
-func (s *Store) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error {
+// ReleaseClaimedAlertWebhooks clears claimed_until for pending claimed rows so
+// another instance (or a later tick) can claim them immediately without
+// altering next_attempt_at.
+func (s *Store) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, _ time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	err := s.queries.ReleaseClaimedAlertWebhooks(ctx, db.ReleaseClaimedAlertWebhooksParams{
-		Now: pgtype.Timestamptz{Time: now, Valid: true},
-		Ids: ids,
-	})
+	err := s.queries.ReleaseClaimedAlertWebhooks(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("release claimed alert webhooks: %w", err)
 	}
