@@ -32,5 +32,7 @@ func TestDefaultAlertWebhookTiming(t *testing.T) {
 	assert.Equal(t, alertsPageRefresh, strconv.Itoa(int(timing.Interval.Seconds())))
 	assert.Equal(t, 5*time.Second, timing.Timeout)
 	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}, timing.Backoff)
+	assert.Equal(t, []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}, timing.RetrySchedule)
+	assert.Equal(t, 10, timing.MaxAttempts)
 	assert.Equal(t, 100, timing.QueueSize)
 }
