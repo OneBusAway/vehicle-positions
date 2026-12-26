@@ -223,6 +223,63 @@ func TestTripPageLoadsMoreThan10000Reports(t *testing.T) {
 	assert.Contains(t, meta, "report 10005 of 10005")
 }
 
+func TestTripPage_ShowsEachReportsGPSAccuracy(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	now := time.Now()
+	fine, coarse := 8.0, 65.0
+	received := now.Add(-time.Minute)
+	trail := &growingTrail{trip: model.TripSummary{ID: 1, VehicleID: "v-1", VehicleLabel: "KCA 001", DriverName: "Asha", RouteID: "46",
+		StartTime: now.Add(-2 * time.Minute), EndTime: &now, Status: "completed"}, points: []model.LocationPoint{
+		{ID: 1, Latitude: -1.2921, Longitude: 36.8219, Accuracy: &fine, Timestamp: received.Unix() - 20, ReceivedAt: received},
+		{ID: 2, Latitude: -1.2924, Longitude: 36.8220, Accuracy: &coarse, Timestamp: received.Unix() - 10, ReceivedAt: received},
+		{ID: 3, Latitude: -1.2925, Longitude: 36.8221, Timestamp: received.Unix(), ReceivedAt: received},
+	}}
+	ui := newTestAdminUI(t)
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	t.Cleanup(site.Close)
+
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	b.Until("the reports are loaded", `document.getElementById("trip-slider").max === "2"`)
+	type accuracyCircle struct{ Radius, Lat, Lon float64 }
+	read := func(i int) (string, []accuracyCircle) {
+		t.Helper()
+		script := `(() => {
+			const slider = document.getElementById("trip-slider");
+			slider.value = ` + strconv.Itoa(i) + `;
+			slider.dispatchEvent(new Event("input"));
+			const circles = [];
+			maps[0].eachLayer(layer => {
+				if (layer instanceof L.Circle) {
+					const {lat, lng} = layer.getLatLng();
+					circles.push({Radius: layer.getRadius(), Lat: lat, Lon: lng});
+				}
+			});
+			return {Text: document.getElementById("trip-meta").textContent, Circles: circles};
+		})()`
+		var got struct {
+			Text    string
+			Circles []accuracyCircle
+		}
+		b.Eval(script, &got)
+		return got.Text, got.Circles
+	}
+
+	text, circles := read(0)
+	assert.Contains(t, text, "GPS accuracy ±8 m")
+	assert.Equal(t, []accuracyCircle{{Radius: 8, Lat: -1.2921, Lon: 36.8219}}, circles)
+	text, circles = read(1)
+	assert.Contains(t, text, "GPS accuracy ±65 m")
+	assert.Equal(t, []accuracyCircle{{Radius: 65, Lat: -1.2924, Lon: 36.8220}}, circles)
+	text, circles = read(2)
+	assert.Contains(t, text, "GPS accuracy unavailable")
+	assert.Empty(t, circles)
+}
+
 func TestTripPageRetriesIncompleteInitialHistory(t *testing.T) {
 	b := admintest.OpenBrowser(t)
 	end := time.Now()

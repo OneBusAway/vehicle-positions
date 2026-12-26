@@ -1,5 +1,4 @@
-// Trip replay: map trail and timeline, with stop ticks, gaps and speed.
-// The server renders the page; this script fetches and replays its locations.
+// Trip replay loads and displays the recorded vehicle locations.
 (function () {
   const el = document.getElementById("trip-map");
   const dataEl = document.getElementById("trip-data");
@@ -39,6 +38,14 @@
     }),
     keyboard: false,
     zIndexOffset: 1000,
+  });
+  const accuracyCircle = L.circle([0, 0], {
+    radius: 0,
+    color: "#2C63A8",
+    weight: 2,
+    dashArray: "4 3",
+    fillOpacity: 0.14,
+    interactive: false,
   });
 
   const slider = byId("trip-slider");
@@ -86,9 +93,13 @@
     return Math.min(100, Math.max(0, ((seconds - first) / span) * 100));
   }
 
-  // Draw the route-coloured trail with a dark casing and dashed gaps.
   function drawTrail() {
     trailLayer.clearLayers();
+    if (!points.length) {
+      accuracyCircle.remove();
+      metaLabel.textContent = "";
+      return;
+    }
     let run = [];
     const flush = () => {
       if (run.length > 1) {
@@ -107,7 +118,6 @@
     flush();
   }
 
-  // Draw stop ticks, report gaps and speed on the time-based replay line.
   function drawTimeline() {
     ticks.textContent = "";
     document.querySelectorAll("#trip-stops tr[data-passed]").forEach(row => {
@@ -166,6 +176,15 @@
     const time = clock.format(new Date(p.reported_at * 1000));
     let meta = "report " + (i + 1) + " of " + points.length;
     if (p.speed != null) meta += ", " + Math.round(p.speed * 3.6) + " km/h";
+    const hasAccuracy = Number.isFinite(p.accuracy) && p.accuracy >= 0;
+    const metres = Math.round(p.accuracy * 10) / 10;
+    meta += hasAccuracy ? ", GPS accuracy ±" + metres + " m" : ", GPS accuracy unavailable";
+    if (hasAccuracy && p.accuracy > 0) {
+      accuracyCircle.setLatLng(latLng(p)).setRadius(p.accuracy);
+      if (!map.hasLayer(accuracyCircle)) accuracyCircle.addTo(map);
+    } else {
+      accuracyCircle.remove();
+    }
     timeLabel.textContent = time;
     metaLabel.textContent = meta;
     slider.setAttribute("aria-valuetext", time + ", " + meta);
@@ -181,7 +200,6 @@
     if (!map.getBounds().contains(ll)) map.panTo(ll, { animate: !reduceMotion });
   }
 
-  // goTo moves the marker to report i and the playback time with it.
   function goTo(i) {
     playClock = points[i].reported_at;
     marker.setLatLng(latLng(points[i]));
