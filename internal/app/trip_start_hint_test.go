@@ -62,10 +62,16 @@ func TestTripRoutes_NewTripStartsAtItsFirstStop(t *testing.T) {
 	trackingtest.ReportOn(t, tracker, "T3", "20260902", t3.Shape.PointAt(t3.Shape.Length-30))
 	require.Equal(t, 4, trackingtest.ReportOn(t, tracker, "T3", "20260902", ridertest.LoopClosingCorner(t3)).StopSequence)
 
+	// End/start the trip strictly before HandlePostLocation's time.Now()
+	// authorization timestamp so coarse system clocks cannot tie removedAt
+	// with authorizedAt.
+	removed := time.Now().Add(-time.Second)
+	tracker.SetClock(func() time.Time { return removed })
 	rec := post("/api/v1/trips/end", api.EndTripRequest{TripID: 1})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	rec = post("/api/v1/trips/start", api.StartTripRequest{VehicleID: "bus-1", RouteID: "R2", GtfsTripID: "T5"})
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	tracker.SetClock(time.Now)
 	pos := ridertest.LoopOpeningCorner(t3)
 	rec = post("/api/v1/locations", map[string]any{
 		"vehicle_id": "bus-1", "trip_id": "T5", "start_date": "20260902",
