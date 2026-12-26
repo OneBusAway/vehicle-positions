@@ -111,7 +111,10 @@ interface TripStateStore {
      */
     suspend fun setOccupancy(tripDbId: Long, occupancy: OccupancyStatus?)
 
-    /** The marks kept for trip [tripDbId]: none when that trip is no longer the stored one. */
+    /**
+     * The marks kept for trip [tripDbId]: none when that trip is no longer the stored one. As [readActiveTrip] does, it
+     * throws when the file can't be read, so a failed read isn't taken for a trip with no marks.
+     */
     suspend fun marks(tripDbId: Long): Set<TripMark>
 
     /** Keeps [mark] with trip [tripDbId] until the trip goes. Nothing is written once that trip is no longer the stored one. */
@@ -314,7 +317,7 @@ class DataStoreTripStateStore(
     }
 
     override suspend fun marks(tripDbId: Long): Set<TripMark> {
-        val prefs = safeData.first()
+        val prefs = dataStore.data.first()
         val names = prefs[Keys.TRIP_MARKS]?.takeIf { prefs[Keys.TRIP_DB_ID] == tripDbId }.orEmpty()
         return TripMark.entries.filterTo(mutableSetOf()) { it.name in names }
     }
