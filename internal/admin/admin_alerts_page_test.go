@@ -431,3 +431,60 @@ func TestAlertsPage_EndedAlertHasNoRetry(t *testing.T) {
 	assert.Contains(t, body, `action="/admin/alerts/webhooks/2/retry"`)
 	assert.Contains(t, body, "Alert Ended!")
 }
+
+func TestAlertsPage_SupersededAlertHasNoRetry(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	cfg := alertingtest.ConfigFor(t, receiver)
+	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+	stop := alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming())
+	t.Cleanup(stop)
+	ui.alerts = watcher
+
+	now := time.Now()
+	payload := func(event string) []byte {
+		return []byte(`{"event":"` + event + `","kind":"quiet","trip_id":7,"gtfs_trip_id":"T1","vehicle_id":"bus-99","vehicle_label":"Bus 99"}`)
+	}
+
+	// 1. First raised post (alert ended)
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		EventType: "raised",
+		Payload:   payload("raised"),
+		Attempts:  4,
+		LastError: "500 Internal Server Error",
+		CreatedAt: now.Add(-2 * time.Minute),
+		AlertOver: true,
+	})
+	// 2. Cleared post (alert_over is false, but superseded by #3 below)
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		EventType: "cleared",
+		Payload:   payload("cleared"),
+		Attempts:  4,
+		LastError: "500 Internal Server Error",
+		CreatedAt: now.Add(-time.Minute),
+		AlertOver: false,
+	})
+	// 3. Newer raised post for the same alert (still retryable)
+	store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+		Status:    "failed",
+		EventType: "raised",
+		Payload:   payload("raised"),
+		Attempts:  4,
+		LastError: "500 Internal Server Error",
+		CreatedAt: now,
+		AlertOver: false,
+	})
+
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
+	assert.NotContains(t, body, `action="/admin/alerts/webhooks/1/retry"`)
+	assert.NotContains(t, body, `action="/admin/alerts/webhooks/2/retry"`)
+	assert.Contains(t, body, `action="/admin/alerts/webhooks/3/retry"`)
+	assert.Contains(t, body, "Alert Ended!")
+	assert.Contains(t, body, "Superseded")
+}

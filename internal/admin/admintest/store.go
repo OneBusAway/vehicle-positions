@@ -457,7 +457,9 @@ func (n *NoopStore) ListFailedAlertWebhooks(_ context.Context, limit, offset int
 	var failed []alerting.WebhookOutboxEntry
 	for i := len(n.outbox) - 1; i >= 0; i-- {
 		if n.outbox[i].Status == "failed" {
-			failed = append(failed, n.outbox[i])
+			entry := n.outbox[i]
+			entry.Superseded = entry.Superseded || n.isWebhookSuperseded(entry)
+			failed = append(failed, entry)
 		}
 	}
 	if offset >= len(failed) {

@@ -159,13 +159,14 @@ func newClearedAlertRow(a alerting.ClearedAlert, ix *rider.Index, loc *time.Loca
 
 // failedWebhookRow is one failed outbox post on the Alerts page.
 type failedWebhookRow struct {
-	ID        int64
-	When      string
-	What      string
-	VehicleID string
-	Attempts  int
-	Error     string
-	AlertOver bool
+	ID         int64
+	When       string
+	What       string
+	VehicleID  string
+	Attempts   int
+	Error      string
+	AlertOver  bool
+	Superseded bool
 }
 
 // webhookView is the Alerts page's webhook card: where alerts are posted and
@@ -259,13 +260,14 @@ func newWebhookView(s *alerting.AlertWebhookStatus, failed []alerting.WebhookOut
 			what = title
 		}
 		v.Failed = append(v.Failed, failedWebhookRow{
-			ID:        f.ID,
-			What:      what,
-			VehicleID: vehicle,
-			Attempts:  f.Attempts,
-			Error:     f.LastError,
-			When:      at(f.CreatedAt),
-			AlertOver: f.AlertOver,
+			ID:         f.ID,
+			What:       what,
+			VehicleID:  vehicle,
+			Attempts:   f.Attempts,
+			Error:      f.LastError,
+			When:       at(f.CreatedAt),
+			AlertOver:  f.AlertOver,
+			Superseded: f.Superseded,
 		})
 	}
 	return v
