@@ -369,8 +369,10 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		alertsUnavailable(w, r)
 		return
 	}
-	// A page of rows at a time, read newest first through an index on when
-	// each cleared, so the page costs the same however long the history.
+	// A page of rows at a time, newest first. Without q, this reads through
+	// an index on when each alert cleared so the page cost stays bounded; a
+	// nonblank q filters retained history (bounded by pruning) before
+	// pagination.
 	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, q, adminPageSize+1, adminPageOffset(page))
 	if err != nil {
 		slog.Error("alerts: list cleared alerts", "kind", kind, "error", err)

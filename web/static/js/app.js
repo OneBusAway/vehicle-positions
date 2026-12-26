@@ -218,9 +218,12 @@
     });
   }
 
-  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server). */
-  var reloads = $("main[data-reload]");
-  if (reloads) setTimeout(function () { location.reload(); }, reloads.dataset.reload * 1000);
+  /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server);
+     Alerts waits while #alerts-q is focused or edited. */
+  var reloads = $("main[data-reload]"), aq = $("#alerts-q");
+  if (reloads) setInterval(function () {
+    if (!aq || (document.activeElement !== aq && aq.value === aq.defaultValue)) location.reload();
+  }, reloads.dataset.reload * 1000);
 
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
      is kept for the tab. A kind with no open alert says so, and one kept from before the reload goes back

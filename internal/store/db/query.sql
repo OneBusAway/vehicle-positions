@@ -744,24 +744,6 @@ WHERE id = sqlc.arg(id) AND cleared_at IS NULL;
 UPDATE alert_history SET cleared_at = sqlc.arg(cleared_at)
 WHERE cleared_at IS NULL AND NOT (id = ANY(sqlc.arg(keep)::BIGINT[]));
 
--- name: ListClearedAlerts :many
-SELECT a.id, a.kind, a.vehicle_id, COALESCE(v.label, '')::TEXT AS vehicle_label, a.trip_id,
-       a.gtfs_trip_id, a.route_id, a.raised_at, a.cleared_at
-FROM alert_history a
-LEFT JOIN vehicles v ON v.id = a.vehicle_id
-WHERE a.cleared_at IS NOT NULL
-ORDER BY a.cleared_at DESC, a.id DESC
-LIMIT $1 OFFSET $2;
-
--- name: ListClearedAlertsOfKind :many
-SELECT a.id, a.kind, a.vehicle_id, COALESCE(v.label, '')::TEXT AS vehicle_label, a.trip_id,
-       a.gtfs_trip_id, a.route_id, a.raised_at, a.cleared_at
-FROM alert_history a
-LEFT JOIN vehicles v ON v.id = a.vehicle_id
-WHERE a.cleared_at IS NOT NULL AND a.kind = $1
-ORDER BY a.cleared_at DESC, a.id DESC
-LIMIT $2 OFFSET $3;
-
 -- name: DeleteClearedAlertsBefore :execrows
 -- An open alert is kept, however old: the server is still watching it.
 DELETE FROM alert_history WHERE cleared_at < sqlc.arg(cutoff);
