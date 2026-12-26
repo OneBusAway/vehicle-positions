@@ -591,20 +591,21 @@ func TestAlertWebhookStatusClearsExpiredLastRetryAt(t *testing.T) {
 type evictedOutboxStore struct {
 	AlertWebhookStore
 
-	mu          sync.Mutex
-	entry       WebhookOutboxEntry
-	leaseUntil  time.Time
-	delivered   bool
-	claimCount  int
-	delivCount  int
-	releasedIDs []int64
-	enqueueErr  error
+	mu            sync.Mutex
+	entry         WebhookOutboxEntry
+	nextAttemptAt time.Time
+	leaseUntil    time.Time
+	delivered     bool
+	claimCount    int
+	delivCount    int
+	releasedIDs   []int64
+	enqueueErr    error
 }
 
 func (s *evictedOutboxStore) ReleaseClaimedAlertWebhooks(
 	_ context.Context,
 	ids []int64,
-	now time.Time,
+	_ time.Time,
 ) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -612,7 +613,7 @@ func (s *evictedOutboxStore) ReleaseClaimedAlertWebhooks(
 	for _, id := range ids {
 		s.releasedIDs = append(s.releasedIDs, id)
 		if id == s.entry.ID {
-			s.leaseUntil = now
+			s.leaseUntil = time.Time{}
 		}
 	}
 	return nil
@@ -633,8 +634,8 @@ func (s *evictedOutboxStore) ListScheduledAlertWebhookRetries(
 ) ([]WebhookRetrySchedule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.delivered && s.entry.Attempts > 0 && s.leaseUntil.After(time.Now()) {
-		return []WebhookRetrySchedule{{ID: s.entry.ID, NextAttemptAt: s.leaseUntil}}, nil
+	if !s.delivered && s.entry.Attempts > 0 && s.nextAttemptAt.After(time.Now()) {
+		return []WebhookRetrySchedule{{ID: s.entry.ID, NextAttemptAt: s.nextAttemptAt}}, nil
 	}
 	return nil, nil
 }
@@ -654,7 +655,7 @@ func (s *evictedOutboxStore) ClaimPendingAlertWebhooks(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.delivered || (!s.leaseUntil.IsZero() && now.Before(s.leaseUntil)) {
+	if s.delivered || (!s.nextAttemptAt.IsZero() && now.Before(s.nextAttemptAt)) || (!s.leaseUntil.IsZero() && now.Before(s.leaseUntil)) {
 		return nil, nil
 	}
 	s.claimCount++
@@ -683,6 +684,7 @@ func (s *evictedOutboxStore) MarkAlertWebhookDelivered(
 
 	if id == s.entry.ID {
 		s.delivered = true
+		s.leaseUntil = time.Time{}
 		s.delivCount++
 	}
 	return nil
@@ -1141,4 +1143,35 @@ func TestAlertWebhookDurableRetrySchedule(t *testing.T) {
 		assert.Equal(t, defaultWebhookRetrySchedule, h.retrySchedule())
 		assert.Equal(t, defaultMaxWebhookAttempts, h.maxAttempts())
 	})
+}
+
+func TestAlertWebhookStatusIgnoresOtherInstanceClaimLease(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Row is claimed by another instance (leaseUntil in the future, ID not in
+	// h.claimedIDs), has already had a failed attempt, and is due now.
+	store := &evictedOutboxStore{
+		entry: WebhookOutboxEntry{
+			ID:       99,
+			Attempts: 1,
+		},
+		leaseUntil: time.Now().Add(5 * time.Minute),
+	}
+	h := &alertWebhook{
+		store:      store,
+		ctx:        ctx,
+		cancel:     cancel,
+		claimedIDs: make(map[int64]struct{}),
+	}
+
+	assert.True(t, h.status().RetryAt.IsZero(), "another instance's claim lease must not be reported as RetryAt")
+
+	// Once a real Retry-After schedule is set in next_attempt_at, status reports it.
+	retryAt := time.Now().Add(10 * time.Minute)
+	store.mu.Lock()
+	store.nextAttemptAt = retryAt
+	store.mu.Unlock()
+
+	assert.Equal(t, retryAt, h.status().RetryAt)
 }
