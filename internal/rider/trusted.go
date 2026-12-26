@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -38,7 +40,7 @@ type feedState struct {
 	lastModified string
 	// entities is the vehicles the feed has on each trip: more than one on a
 	// route run by headway, where every vehicle out reports the one trip id.
-	entities    map[TripKey][]TrustedVehicle
+	trustedSnapshot
 	lastSuccess time.Time
 	lastError   string
 }
@@ -61,7 +63,7 @@ func NewTrustedFeed(urls []string, client *http.Client, maxAge time.Duration) *T
 	}
 	f := &TrustedFeed{client: client, maxAge: maxAge}
 	for _, u := range urls {
-		f.feeds = append(f.feeds, &feedState{url: u, entities: map[TripKey][]TrustedVehicle{}})
+		f.feeds = append(f.feeds, &feedState{url: u})
 	}
 	return f
 }
@@ -119,7 +121,7 @@ func (f *TrustedFeed) pollOne(ctx context.Context, feed *feedState) {
 	if got.notModified {
 		return
 	}
-	feed.entities = got.entities
+	feed.trustedSnapshot = got.trustedSnapshot
 	feed.etag = got.etag
 	feed.lastModified = got.lastModified
 }
@@ -127,7 +129,7 @@ func (f *TrustedFeed) pollOne(ctx context.Context, feed *feedState) {
 // fetchResult is one conditional GET's answer: either the feed was unchanged,
 // or these are its vehicles and the validators to send next time.
 type fetchResult struct {
-	entities     map[TripKey][]TrustedVehicle
+	trustedSnapshot
 	etag         string
 	lastModified string
 	notModified  bool
@@ -176,10 +178,47 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
 	}
 	return fetchResult{
-		entities:     vehiclesByTrip(&msg),
-		etag:         resp.Header.Get("ETag"),
-		lastModified: resp.Header.Get("Last-Modified"),
+		trustedSnapshot: newTrustedSnapshot(vehiclesByTrip(&msg)),
+		etag:            resp.Header.Get("ETag"),
+		lastModified:    resp.Header.Get("Last-Modified"),
 	}, nil
+}
+
+// trustedSnapshot also indexes repeated observations of a named vehicle
+// across trip assignments. Clocks are checked at lookup, so a future fix
+// cannot mask the vehicle's most recent usable assignment.
+type trustedSnapshot struct {
+	entities map[TripKey][]TrustedVehicle
+	repeated map[string][]time.Time
+	vehicles int
+}
+
+func newTrustedSnapshot(entities map[TripKey][]TrustedVehicle) trustedSnapshot {
+	s := trustedSnapshot{entities: entities, repeated: make(map[string][]time.Time)}
+	first := make(map[string]time.Time)
+	for _, positions := range entities {
+		for _, v := range positions {
+			if v.VehicleID == "" {
+				s.vehicles++
+				continue
+			}
+			at, seen := first[v.VehicleID]
+			if !seen {
+				first[v.VehicleID] = v.Timestamp
+				continue
+			}
+			times := s.repeated[v.VehicleID]
+			if len(times) == 0 {
+				times = append(times, at)
+			}
+			s.repeated[v.VehicleID] = append(times, v.Timestamp)
+		}
+	}
+	s.vehicles += len(first)
+	for _, times := range s.repeated {
+		slices.SortFunc(times, time.Time.Compare)
+	}
+	return s
 }
 
 // vehiclesByTrip indexes the usable vehicle positions in a feed by trip.
@@ -252,7 +291,7 @@ func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, 
 	var found TrustedVehicle
 	most := 0
 	for _, feed := range f.feeds {
-		eligible := eligibleVehicles(feed.entities[key], now, f.maxAge)
+		eligible := feed.eligibleVehicles(key, now, f.maxAge)
 		if len(eligible) > 0 {
 			found = eligible[len(eligible)-1]
 		}
@@ -264,21 +303,29 @@ func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, 
 // eligibleVehicles returns the vehicles on a key that may be used right now, one
 // per vehicle id. A position older than maxAge, or dated more than
 // model.MaxTimestampSkew ahead of now, is not usable, and where a feed repeats
-// a vehicle id the last usable position in feed order stands. Filtering before
+// a vehicle id the freshest usable position stands, with feed order breaking ties. Filtering before
 // the duplicate is resolved is what keeps a bad copy from hiding a good one.
-func eligibleVehicles(candidates []TrustedVehicle, now time.Time, maxAge time.Duration) []TrustedVehicle {
+func (s trustedSnapshot) eligibleVehicles(key TripKey, now time.Time, maxAge time.Duration) []TrustedVehicle {
+	candidates := s.entities[key]
+	latest := now.Add(model.MaxTimestampSkew)
 	out := make([]TrustedVehicle, 0, len(candidates))
 	index := make(map[string]int, len(candidates))
 	for _, v := range candidates {
 		if now.Sub(v.Timestamp) > maxAge {
 			continue
 		}
-		if v.Timestamp.After(now.Add(model.MaxTimestampSkew)) {
+		if v.Timestamp.After(latest) {
 			continue
 		}
 		if v.VehicleID == "" {
 			out = append(out, v)
 			continue
+		}
+		if times := s.repeated[v.VehicleID]; len(times) != 0 {
+			after := sort.Search(len(times), func(i int) bool { return times[i].After(latest) })
+			if after > 0 && v.Timestamp.Before(times[after-1]) {
+				continue
+			}
 		}
 		if at, ok := index[v.VehicleID]; ok {
 			out[at] = v
@@ -288,25 +335,6 @@ func eligibleVehicles(candidates []TrustedVehicle, now time.Time, maxAge time.Du
 		out = append(out, v)
 	}
 	return out
-}
-
-// distinctVehicles counts the vehicles in one key's entities, a repeated
-// vehicle id counting once. Entities that name no vehicle count each.
-func distinctVehicles(candidates []TrustedVehicle) int {
-	seen := make(map[string]struct{}, len(candidates))
-	vehicles := 0
-	for _, v := range candidates {
-		if v.VehicleID == "" {
-			vehicles++
-			continue
-		}
-		if _, ok := seen[v.VehicleID]; ok {
-			continue
-		}
-		seen[v.VehicleID] = struct{}{}
-		vehicles++
-	}
-	return vehicles
 }
 
 // Covers reports whether the feeds have key's trip right now, however many
@@ -323,15 +351,11 @@ func (f *TrustedFeed) Health() []FeedHealth {
 
 	out := make([]FeedHealth, 0, len(f.feeds))
 	for _, feed := range f.feeds {
-		vehicles := 0
-		for _, on := range feed.entities {
-			vehicles += distinctVehicles(on)
-		}
 		out = append(out, FeedHealth{
 			URL:         feed.url,
 			LastSuccess: feed.lastSuccess,
 			LastError:   feed.lastError,
-			Entities:    vehicles,
+			Entities:    feed.vehicles,
 		})
 	}
 	return out
