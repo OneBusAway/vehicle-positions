@@ -356,6 +356,9 @@ or an account from **Active** to **Deactivated**.
 
 - The chips above the list show one kind of row: **Vehicles**, **Accounts**,
   **Trips**, **API keys** or **Sign-ins**.
+- **From** and **Through** filter to dates in the schedule's timezone, or UTC
+  when no schedule is loaded. Both dates are included, and either one can stand
+  alone. **Clear dates** returns to the current object or account's full history.
 - Click the object in a row to see its whole history, or an email to see
   everything that account did.
 - **Sign-in by** and **Sign-out by** name the account; click the name to see

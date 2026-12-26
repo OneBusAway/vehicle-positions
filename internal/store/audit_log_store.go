@@ -101,6 +101,16 @@ var _ audit.AuditLogLister = (*Store)(nil)
 // selects, newest first, skipping the first f.Offset.
 func (s *Store) ListAuditEntries(ctx context.Context, f audit.AuditFilter) ([]audit.AuditEntry, error) {
 	params := db.ListAuditEntriesParams{RowLimit: int32(f.Limit), RowOffset: int32(f.Offset)}
+	params.Timezone = f.Timezone
+	if params.Timezone == "" {
+		params.Timezone = "UTC"
+	}
+	if f.FromDate != nil {
+		params.FromDate = pgtype.Date{Time: *f.FromDate, Valid: true}
+	}
+	if f.ThroughDate != nil {
+		params.ThroughDate = pgtype.Date{Time: *f.ThroughDate, Valid: true}
+	}
 	if f.ObjectType != "" {
 		params.ObjectType = pgtype.Text{String: f.ObjectType, Valid: true}
 	}

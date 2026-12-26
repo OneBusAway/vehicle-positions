@@ -185,12 +185,25 @@ func TestAuditPage_Filters(t *testing.T) {
 		assert.Equal(t, audit.AuditFilter{Limit: adminPageSize + 1}, log.Asked[0])
 	})
 
+	t.Run("dates carried between pages and chips", func(t *testing.T) {
+		log := &apitest.FakeAuditLog{Entries: make([]audit.AuditEntry, adminPageSize+1)}
+		body := getAdminPage(t, newAuditMux(t, log), "/admin/audit?actor=7&from=2025-11-20&through=2025-11-22")
+		require.Len(t, log.Asked, 1)
+		assert.Equal(t, "UTC", log.Asked[0].Timezone)
+		assert.Contains(t, body, `name="from" value="2025-11-20"`)
+		assert.Contains(t, body, `name="through" value="2025-11-22"`)
+		assert.Contains(t, body, `href="/admin/audit?actor=7&amp;from=2025-11-20&amp;page=2&amp;through=2025-11-22"`)
+		assert.Contains(t, body, `href="/admin/audit?from=2025-11-20&amp;through=2025-11-22&amp;type=session"`)
+		assert.Contains(t, body, `href="/admin/audit?actor=7">Clear dates`)
+	})
+
 	for query, want := range map[string]string{
 		"type=driver": "type must be vehicle, user, trip, api_key, session, notice or alert_webhook",
 		"id=v-12":     "id needs a type",
 		"actor=ops":   "actor must be a user id",
 		"actor=0":     "actor must be a user id",
 		"actor=-7":    "actor must be a user id",
+		"from=bad":    "from must be a date in YYYY-MM-DD form",
 	} {
 		t.Run("refuses "+query, func(t *testing.T) {
 			log := &apitest.FakeAuditLog{}
