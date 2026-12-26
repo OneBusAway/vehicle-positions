@@ -350,6 +350,26 @@ func TestStore_Notices_ListEnded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ran out an hour ago", "ended by hand two hours ago"}, headersOf(page))
 
+	create("20% fewer trips", hours(-5))
+	bodyMatch := noticeDraft()
+	bodyMatch.Header = "Westbound diversion"
+	bodyMatch.Description = "Service will be running at 20% capacity"
+	bodyMatch.StartsAt, bodyMatch.EndsAt = *hours(-5), hours(-2)
+	_, err = store.CreateNotice(ctx, bodyMatch)
+	require.NoError(t, err)
+	create("200 fewer trips", hours(-1))
+	create("20% fewer trips tomorrow", hours(24))
+
+	matching, err := store.SearchEndedNotices(ctx, noticeNow, "20%", 1, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Westbound diversion"}, headersOf(matching))
+	matching, err = store.SearchEndedNotices(ctx, noticeNow, "20%", 1, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"20% fewer trips"}, headersOf(matching))
+	matching, err = store.SearchEndedNotices(ctx, noticeNow, "RUNNING AT 20%", 10, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Westbound diversion"}, headersOf(matching))
+
 	storetest.ClearNotices(t, store)
 	none, err := store.ListEndedNotices(ctx, noticeNow, 10, 0)
 	require.NoError(t, err)

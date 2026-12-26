@@ -243,6 +243,10 @@ func (n *NoopStore) ListEndedNotices(_ context.Context, _ time.Time, _, _ int) (
 	return make([]notices.Notice, 0), nil
 }
 
+func (n *NoopStore) SearchEndedNotices(_ context.Context, _ time.Time, _ string, _, _ int) ([]notices.Notice, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) CountActiveAPIKeys(_ context.Context) (int, error) {
 	return 0, nil
 }

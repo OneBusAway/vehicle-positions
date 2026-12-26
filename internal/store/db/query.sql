@@ -901,7 +901,10 @@ WHERE id = $1;
 -- its planned end. The id tiebreaker makes the order total.
 SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
 FROM rider_notices
-WHERE ended_at IS NOT NULL OR ends_at <= sqlc.arg(now)
+WHERE (ended_at IS NOT NULL OR ends_at <= sqlc.arg(now))
+  AND (sqlc.arg(search)::text = ''
+       OR strpos(lower(header), lower(sqlc.arg(search)::text)) > 0
+       OR strpos(lower(description), lower(sqlc.arg(search)::text)) > 0)
 ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
