@@ -2,6 +2,7 @@ package arrivals
 
 import (
 	"iter"
+	"math"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -184,14 +185,14 @@ const (
 
 // Tally is how far a set of predictions missed by.
 type Tally struct {
-	count int
-	sum   time.Duration
-	bins  [tallyBins + 1]int32
+	count      int
+	sumSeconds float64
+	bins       [tallyBins + 1]int
 }
 
 func (t *Tally) add(miss time.Duration) {
 	t.count++
-	t.sum += miss
+	t.sumSeconds += miss.Seconds()
 	t.bins[min(int(miss/tallyStep), tallyBins)]++
 }
 
@@ -203,14 +204,14 @@ func (t *Tally) Mean() time.Duration {
 	if t.count == 0 {
 		return 0
 	}
-	return t.sum / time.Duration(t.count)
+	return time.Duration(t.sumSeconds / float64(t.count) * float64(time.Second))
 }
 
 // Within is the miss that share of the predictions, from 0 to 1, were under:
 // Within(0.9) is the 90th percentile. It is to five seconds, an hour for any
 // miss longer than that, and 0 with nothing scored.
 func (t *Tally) Within(share float64) time.Duration {
-	need := int(share * float64(t.count))
+	need := int(math.Ceil(share * float64(t.count)))
 	seen := 0
 	for i, n := range t.bins {
 		seen += int(n)
