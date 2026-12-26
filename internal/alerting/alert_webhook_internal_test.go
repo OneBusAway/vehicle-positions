@@ -581,13 +581,52 @@ func TestAlertWebhookStatusClearsExpiredLastRetryAt(t *testing.T) {
 type evictedOutboxStore struct {
 	AlertWebhookStore
 
-	mu         sync.Mutex
-	entry      WebhookOutboxEntry
-	leaseUntil time.Time
-	delivered  bool
-	claimCount int
-	delivCount int
-	enqueueErr error
+	mu          sync.Mutex
+	entry       WebhookOutboxEntry
+	leaseUntil  time.Time
+	delivered   bool
+	claimCount  int
+	delivCount  int
+	releasedIDs []int64
+	enqueueErr  error
+}
+
+func (s *evictedOutboxStore) ReleaseClaimedAlertWebhooks(
+	_ context.Context,
+	ids []int64,
+	now time.Time,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, id := range ids {
+		s.releasedIDs = append(s.releasedIDs, id)
+		if id == s.entry.ID {
+			s.leaseUntil = now
+		}
+	}
+	return nil
+}
+
+func (s *evictedOutboxStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.delivered {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+func (s *evictedOutboxStore) ListScheduledAlertWebhookRetries(
+	context.Context,
+	int,
+) ([]WebhookRetrySchedule, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.delivered && s.entry.Attempts > 0 && s.leaseUntil.After(time.Now()) {
+		return []WebhookRetrySchedule{{ID: s.entry.ID, NextAttemptAt: s.leaseUntil}}, nil
+	}
+	return nil, nil
 }
 
 func (s *evictedOutboxStore) EnqueueAlertWebhook(
@@ -677,6 +716,7 @@ func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
 		entry: WebhookOutboxEntry{
 			ID:        outboxID,
 			Payload:   body,
+			Attempts:  1,
 			CreatedAt: time.Now(),
 		},
 		enqueueErr: errors.New("outbox unavailable"),
@@ -723,11 +763,15 @@ func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
 	assert.Equal(t, 2, queueLen)
 	assert.False(t, stillClaimed, "evicting a durable outbox row must remove its ID from claimedIDs")
 
-	// While the lease is still active, claimPending does not reclaim it.
-	assert.False(t, h.claimPending())
+	store.mu.Lock()
+	released := append([]int64(nil), store.releasedIDs...)
+	store.mu.Unlock()
+	assert.Equal(t, []int64{outboxID}, released, "evicting a durable outbox row must release its outbox claim")
 
-	// Once the lease expires, claimPending reclaims the durable row.
-	store.expireLease()
+	status := h.status()
+	assert.True(t, status.RetryAt.IsZero(), "evicted lease-only row must not be reported as a scheduled retry")
+
+	// Because eviction released the claim lease, claimPending reclaims the row immediately.
 	require.True(t, h.claimPending())
 
 	h.wg.Add(1)
@@ -757,4 +801,38 @@ func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
 	assert.Equal(t, 1, delivCount)
 	assert.Equal(t, 2, claimCount)
 	assert.False(t, h.claimPending())
+}
+
+func TestAlertWebhookClaimPendingPrunesExpiredRetryDeadlines(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	future := time.Now().Add(time.Minute)
+	h := &alertWebhook{
+		store:      &retryAfterStopStore{},
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+		retryDeadlines: map[int64]time.Time{
+			1: time.Now().Add(-time.Second),
+			2: time.Now(),
+			3: future,
+		},
+	}
+
+	assert.False(t, h.claimPending())
+
+	h.mu.Lock()
+	_, hasExpired := h.retryDeadlines[1]
+	_, hasDue := h.retryDeadlines[2]
+	kept, hasFuture := h.retryDeadlines[3]
+	h.mu.Unlock()
+
+	assert.False(t, hasExpired, "expired retry deadline must be pruned")
+	assert.False(t, hasDue, "deadline at or before now must be pruned")
+	assert.True(t, hasFuture, "unexpired retry deadline guard must be kept")
+	assert.Equal(t, future, kept)
 }

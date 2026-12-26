@@ -2407,22 +2407,22 @@ WHERE ah.cleared_at IS NULL
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
         AND (
-    (
-        c.alert_history_id = ah.id
-        AND (
-            awo.id IS NULL
-            OR (c.created_at, c.id) > (awo.created_at, awo.id)
+            (
+                c.alert_history_id = ah.id
+                AND (
+                    awo.id IS NULL
+                    OR (c.created_at, c.id) > (awo.created_at, awo.id)
+                )
+            )
+            OR (
+                c.alert_history_id IS NULL
+                AND awo.id IS NOT NULL
+                AND (c.created_at, c.id) > (awo.created_at, awo.id)
+                AND c.payload->>'kind' = ah.kind
+                AND (c.payload->>'trip_id')::bigint = ah.trip_id
+                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+            )
         )
-    )
-    OR (
-        c.alert_history_id IS NULL
-        AND awo.id IS NOT NULL
-        AND (c.created_at, c.id) > (awo.created_at, awo.id)
-        AND c.payload->>'kind' = ah.kind
-        AND (c.payload->>'trip_id')::bigint = ah.trip_id
-        AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-    )
-)
   )
 ORDER BY ah.id
 `
@@ -3122,8 +3122,8 @@ func (q *Queries) ListTripSpans(ctx context.Context, arg ListTripSpansParams) ([
 const listUnsentClearedAlertHistory = `-- name: ListUnsentClearedAlertHistory :many
 SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
        ah.raised_at, ah.cleared_at,
-awo.created_at AS raised_event_created_at,
-COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
+       awo.created_at AS raised_event_created_at,
+       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
 FROM alert_history ah
 LEFT JOIN vehicles v ON v.id = ah.vehicle_id
 JOIN LATERAL (
@@ -3162,7 +3162,7 @@ WHERE ah.cleared_at IS NOT NULL
         AND (c.payload->>'trip_id')::bigint = ah.trip_id
         AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
   )
-   AND NOT EXISTS (
+  AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
       WHERE later.event_type = 'raised'
         AND (later.created_at, later.id) > (awo.created_at, awo.id)
