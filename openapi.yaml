@@ -2207,7 +2207,7 @@ paths:
   /api/v1/admin/reports/service:
     get:
       tags: [admin]
-      summary: One service day's report of trips run and on-time performance
+      summary: Service report of trips run and on-time performance
       description: |
         The same report the admin UI's Reports page shows: for each route with
         service that day, the trips the GTFS calendar and calendar_dates
@@ -2300,7 +2300,15 @@ paths:
           schema:
             type: string
             format: date
-          description: The service day, `YYYY-MM-DD`. Defaults to yesterday in the agency's timezone.
+          description: The last service day, `YYYY-MM-DD`. Defaults to yesterday in the agency's timezone.
+        - in: query
+          name: days
+          required: false
+          schema:
+            type: integer
+            enum: [1, 7, 28]
+            default: 1
+          description: Number of service days ending at `date`. A 7- or 28-day period requires `format=csv`.
         - in: query
           name: format
           required: false
@@ -2311,7 +2319,8 @@ paths:
           description: |
             Response encoding. `csv` returns `text/csv` with a
             `Content-Disposition: attachment` header naming the file
-            `service-report-<date>.csv`.
+            `service-report-<date>.csv` for one day and
+            `service-report-<first-date>-to-<date>.csv` for a period.
       responses:
         '200':
           description: |
@@ -2320,6 +2329,9 @@ paths:
             the percentages to one decimal place and empty where the JSON has
             null. A route id or name starting with a character a spreadsheet
             would treat as a formula is prefixed with `'`.
+            A period CSV lists one row per route and service day with scheduled
+            service, oldest day first. The period adds `gaps_judged`, `bunched`,
+            `long_gaps`, `gaps_unknown`, and `extra_wait_s`.
           content:
             application/json:
               schema:

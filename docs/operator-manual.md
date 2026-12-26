@@ -1087,8 +1087,10 @@ runs ran, such as **every 10 min, 06:00 to 22:00: 41 of 96 runs**. A
 timetabled trip is listed in both places when it is part of the frequent
 service.
 
-**Download CSV**, on a single day, saves that day's route rows as a
-spreadsheet. Today's figures are worked out afresh at most once a minute, so
+**Download CSV** saves the selected day or the selected 7- or 28-day period.
+Period downloads contain one row per route and service day with scheduled
+service, including gap counts and excess wait time. Today's figures are
+worked out afresh at most once a minute, so
 they fill in as the day goes on. A past day is worked out once its service has
 ended and then kept in memory until the server next reloads the schedule,
 daily by default, so points a phone uploads late from its offline queue count
