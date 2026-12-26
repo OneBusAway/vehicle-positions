@@ -824,7 +824,7 @@ VALUES (sqlc.narg(actor_id),
 
 -- name: ListAuditEntries :many
 -- One page of the audit log, newest first, narrowed to one kind of object, one
--- object of that kind, or what one account did, by whichever are given.
+-- object of that kind, what one account did, or inclusive dates.
 -- account_name is the name the account a row is about, or the session it
 -- records, has now: '' for a row about something else, or about an account
 -- since deleted.
@@ -835,6 +835,8 @@ LEFT JOIN users u ON a.object_type IN ('user', 'session') AND u.id::TEXT = a.obj
 WHERE (sqlc.narg(object_type)::TEXT IS NULL OR a.object_type = sqlc.narg(object_type))
   AND (sqlc.narg(object_id)::TEXT IS NULL OR a.object_id = sqlc.narg(object_id))
   AND (sqlc.narg(actor_id)::BIGINT IS NULL OR a.actor_id = sqlc.narg(actor_id))
+  AND (sqlc.narg(from_date)::DATE IS NULL OR (a.at AT TIME ZONE sqlc.arg(timezone)::TEXT)::DATE >= sqlc.narg(from_date))
+  AND (sqlc.narg(through_date)::DATE IS NULL OR (a.at AT TIME ZONE sqlc.arg(timezone)::TEXT)::DATE <= sqlc.narg(through_date))
 ORDER BY a.id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 

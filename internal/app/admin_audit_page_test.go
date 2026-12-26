@@ -86,6 +86,31 @@ func TestAuditLog_ThroughTheServer(t *testing.T) {
 	assert.Contains(t, body, "What aud-ops@example.org did")
 	assert.Contains(t, body, `Added vehicle <a href="/admin/audit?id=aud-page&amp;type=vehicle">From the page</a>`)
 	assert.Contains(t, body, `Added vehicle <a href="/admin/audit?id=aud-api&amp;type=vehicle">From the API</a>`)
+
+	_, err = store.Pool().Exec(ctx, `
+		INSERT INTO audit_log (at, actor_id, actor_email, actor_ip, object_type, object_id, action)
+		VALUES ('2025-11-20T00:00:00Z', $1, 'aud-ops@example.org', '', 'vehicle', 'in-range', 'update'),
+		       ('2025-11-21T00:00:00Z', $1, 'aud-ops@example.org', '', 'vehicle', 'out-of-range', 'update')
+	`, actor)
+	require.NoError(t, err)
+
+	query := "?type=vehicle&actor=" + storetest.IDText(actor) + "&from=2025-11-20&through=2025-11-20"
+	req = httptest.NewRequest(http.MethodGet, "/admin/audit"+query, nil)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: session})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "in-range")
+	assert.NotContains(t, w.Body.String(), "out-of-range")
+	assert.NotContains(t, w.Body.String(), "aud-page")
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin/audit"+query, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"object_id":"in-range"`)
+	assert.NotContains(t, w.Body.String(), `"object_id":"out-of-range"`)
 }
 
 // TestAuditLog_AnAdminsNewEmail: an admin who changes their own email stays

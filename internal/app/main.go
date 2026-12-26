@@ -187,7 +187,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	mux.Handle("GET /api/v1/admin/reports/service", authMiddleware(adminMiddleware(api.HandleServiceReport(reports))))
 	mux.Handle("GET /api/v1/admin/reports/drivers", authMiddleware(adminMiddleware(api.HandleDriverReport(reports))))
 	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(feedhealth.HandleFeedHealth(health))))
-	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store))))
+	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store, reports.Index))))
 	mux.Handle("GET /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleListNotices(store, board))))
 	mux.Handle("GET /api/v1/admin/notices/{id}", authMiddleware(adminMiddleware(api.HandleGetNotice(store, board))))
 	mux.Handle("POST /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleCreateNotice(store, board))))

@@ -7,6 +7,15 @@
 </div>
 <section class="card">
   <div class="card-head filters"><div role="group" aria-label="Entries shown" style="display:flex;flex-wrap:wrap;gap:8px">{{range .Chips}}<a class="chip" href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div></div>
+  <form class="card-head filters" method="get" action="/admin/audit" aria-label="Filter audit log by date">
+    {{with .Filter.ObjectType}}<input type="hidden" name="type" value="{{.}}">{{end}}
+    {{with .Filter.ObjectID}}<input type="hidden" name="id" value="{{.}}">{{end}}
+    {{with .Filter.ActorID}}<input type="hidden" name="actor" value="{{.}}">{{end}}
+    <label class="range-date">From <input class="input input-sm" type="date" name="from" value="{{with .Filter.FromDate}}{{.Format "2006-01-02"}}{{end}}"></label>
+    <label class="range-date">Through <input class="input input-sm" type="date" name="through" value="{{with .Filter.ThroughDate}}{{.Format "2006-01-02"}}{{end}}"></label>
+    <button class="btn btn-sm btn-outline" type="submit">Show dates</button>
+    {{with .ClearDatesURL}}<a class="btn btn-sm btn-outline" href="{{.}}">Clear dates</a>{{end}}
+  </form>
   {{if .Rows}}
   <div class="table-wrap"><table class="table cards">
     <thead><tr><th>What</th><th>When</th><th>By</th><th>Details</th></tr></thead>
@@ -22,7 +31,7 @@
     </tbody>
   </table></div>
   {{else}}
-  <div class="empty"><span class="step-icon">{{template "icon-lg" "history"}}</span><div class="empty-title">{{if or .Filtered (gt .PageNum 1)}}Nothing here{{else}}Nothing yet{{end}}</div><p>A change shows here as soon as it is made, with the fields it changed, and so does a sign-in or sign-out by an admin or a viewer.</p></div>
+  <div class="empty"><span class="step-icon">{{template "icon-lg" "history"}}</span><div class="empty-title">{{if or .Filtered (gt .PageNum 1)}}Nothing here{{else}}Nothing yet{{end}}</div><p>{{if .Filtered}}No entries match these filters.{{else}}A change shows here as soon as it is made, with the fields it changed, and so does a sign-in or sign-out by an admin or a viewer.{{end}}</p></div>
   {{end}}
   {{template "pagination" .}}
 </section>

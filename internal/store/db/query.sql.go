@@ -2127,16 +2127,21 @@ LEFT JOIN users u ON a.object_type IN ('user', 'session') AND u.id::TEXT = a.obj
 WHERE ($1::TEXT IS NULL OR a.object_type = $1)
   AND ($2::TEXT IS NULL OR a.object_id = $2)
   AND ($3::BIGINT IS NULL OR a.actor_id = $3)
+  AND ($4::DATE IS NULL OR (a.at AT TIME ZONE $5::TEXT)::DATE >= $4)
+  AND ($6::DATE IS NULL OR (a.at AT TIME ZONE $5::TEXT)::DATE <= $6)
 ORDER BY a.id DESC
-LIMIT $5 OFFSET $4
+LIMIT $8 OFFSET $7
 `
 
 type ListAuditEntriesParams struct {
-	ObjectType pgtype.Text
-	ObjectID   pgtype.Text
-	ActorID    pgtype.Int8
-	RowOffset  int32
-	RowLimit   int32
+	ObjectType  pgtype.Text
+	ObjectID    pgtype.Text
+	ActorID     pgtype.Int8
+	FromDate    pgtype.Date
+	Timezone    string
+	ThroughDate pgtype.Date
+	RowOffset   int32
+	RowLimit    int32
 }
 
 type ListAuditEntriesRow struct {
@@ -2154,7 +2159,7 @@ type ListAuditEntriesRow struct {
 }
 
 // One page of the audit log, newest first, narrowed to one kind of object, one
-// object of that kind, or what one account did, by whichever are given.
+// object of that kind, what one account did, or inclusive dates.
 // account_name is the name the account a row is about, or the session it
 // records, has now: ” for a row about something else, or about an account
 // since deleted.
@@ -2163,6 +2168,9 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 		arg.ObjectType,
 		arg.ObjectID,
 		arg.ActorID,
+		arg.FromDate,
+		arg.Timezone,
+		arg.ThroughDate,
 		arg.RowOffset,
 		arg.RowLimit,
 	)

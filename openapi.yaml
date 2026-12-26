@@ -1439,6 +1439,18 @@ paths:
             Only what the account with this user id did: the changes it made,
             and its sign-ins and sign-outs. Failed sign-ins to it are left out,
             since who was at them is unknown.
+        - in: query
+          name: from
+          schema:
+            type: string
+            format: date
+          description: First date to include, using the schedule timezone or UTC if no schedule is loaded.
+        - in: query
+          name: through
+          schema:
+            type: string
+            format: date
+          description: Last date to include, using the same timezone. It must be on or after `from` when both are given.
         - $ref: '#/components/parameters/ListLimitQuery'
         - $ref: '#/components/parameters/ListOffsetQuery'
       responses:

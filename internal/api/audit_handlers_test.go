@@ -26,7 +26,7 @@ func getAuditAPI(t *testing.T, log audit.AuditLogLister, role, query string) *ht
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/audit"+query, nil)
 	req = req.WithContext(auth.ContextWithClaims(req.Context(), jwt.MapClaims{"sub": "9", "role": role}))
 	w := httptest.NewRecorder()
-	HandleListAuditEntries(log)(w, req)
+	HandleListAuditEntries(log, nil)(w, req)
 	return w
 }
 
@@ -178,6 +178,9 @@ func TestListAuditEntries_BadQuery(t *testing.T) {
 		{"?id=bus-1", "id needs a type"},
 		{"?actor=ops", "actor must be a user id"},
 		{"?actor=0", "actor must be a user id"},
+		{"?from=2025-02-29", "from must be a date in YYYY-MM-DD form"},
+		{"?through=20/11/2025", "through must be a date in YYYY-MM-DD form"},
+		{"?from=2025-11-21&through=2025-11-20", "from must be on or before through"},
 		{"?limit=0", "limit must be between 1 and 200"},
 		{"?limit=201", "limit must be between 1 and 200"},
 		{"?offset=-1", "offset must be between 0 and 2147483647"},
