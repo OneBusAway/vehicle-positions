@@ -30,8 +30,8 @@ const MaxScheduleDeviation = 90 * time.Minute
 //
 // along is where TripLocator looks for the vehicle's stop
 // (stopSearchPosition), and the stop it is at is the one TripLocator names.
-// ok is false, nothing being known, for a trip in frequencies.txt, whose stop
-// times are only the pattern of its runs; for a trip whose shape was drawn
+// The caller supplies the timetable origin for this run. ok is false
+// for a trip whose shape was drawn
 // through its stops, where no place is good enough to judge; before the
 // vehicle has left its first stop, the moment reporting.EvaluateRuns counts
 // as departing it, so a driver waiting to leave is not counted early;
@@ -40,7 +40,7 @@ const MaxScheduleDeviation = 90 * time.Minute
 // timed stops; and when it is further than MaxScheduleDeviation from the
 // timetable.
 func scheduleDeviation(trip *rider.TripInfo, dayStart time.Time, along float64, at time.Time) (time.Duration, bool) {
-	if trip.InFrequencies() || trip.ShapeFromStops || len(trip.StopTimes) == 0 {
+	if trip.ShapeFromStops || len(trip.StopTimes) == 0 {
 		return 0, false
 	}
 	if along <= trip.StopTimes[0].AlongShape+StoppedAtDistance {
@@ -80,19 +80,22 @@ func DeviationAtStop(stop rider.StopTimeInfo, dayStart, at time.Time) time.Durat
 	return 0
 }
 
-// runDayStart is when the service day of the run loc's vehicle is on began:
+// runTimetableOrigin is the anchor for the timetable of the driver's run on
 // the report's start_date, which the GTFS-RT feed names the run by, or when it
 // gave none, the day RunServiceDate matches the trip's start to, as the trip
 // page and the Trips list judge the trip by. ok is false when neither is
 // known, and when the trip does not run on the start_date given: there is no
 // timetable to be early or late against.
-func runDayStart(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (time.Time, bool) {
+func runTimetableOrigin(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (time.Time, bool) {
 	date, ok := RunDate(ix, trip, loc.StartDate, loc.TripStartedAt)
 	if !ok {
 		return time.Time{}, false
 	}
 	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
-	return dayStart, err == nil
+	if err != nil {
+		return time.Time{}, false
+	}
+	return trip.TimetableOrigin(dayStart, loc.TripStartedAt)
 }
 
 // RunDate is the service date of a run of trip that started at startedAt:

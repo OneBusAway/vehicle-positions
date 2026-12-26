@@ -1113,8 +1113,8 @@ time the server interpolates for it between the timed stops either side, so a
 consumer always has a time, not a delay with nothing to add it to. The Java
 server adds the delay to the timetable for the trip's later stops. A vehicle
 whose delay is not known is left out rather than sent as on time, so the Java
-server does not show it at that moment: a trip in `frequencies.txt`, which has
-no timetable to be late against; a driver who gave only the route; a vehicle
+server does not show it at that moment: a headway-based trip (`exact_times=0`), which has
+no fixed timetable; a driver who gave only the route; a vehicle
 off its route, not yet left its first stop or past its last; a vehicle the
 server restored at startup, until its next report; every rider-reported trip;
 and a vehicle more than 90 minutes early or late, which is on another run

@@ -711,6 +711,25 @@ func (t *TripInfo) Run(serviceDate string, tz *time.Location, startedAt time.Tim
 	return gtfsClock(since), true
 }
 
+// TimetableOrigin is the instant to add the trip's template stop times to
+// for this run. Ordinary timetables count from the service-day anchor. In
+// exact frequency windows the first template departure moves to the run's
+// scheduled departure. Headway windows have no timetable to predict from.
+func (t *TripInfo) TimetableOrigin(dayStart, startedAt time.Time) (time.Time, bool) {
+	if !t.InFrequencies() {
+		return dayStart, true
+	}
+	if startedAt.IsZero() {
+		return time.Time{}, false
+	}
+	since := startedAt.Sub(dayStart)
+	row := frequencyRow(t.frequencies, since)
+	if row.ExactTimes != gtfs.ScheduleBased {
+		return time.Time{}, false
+	}
+	return dayStart.Add(scheduledDeparture(row, since) - t.StopTimes[0].Departure), true
+}
+
 // frequencyRow is the row whose window holds since, or else the row whose
 // window is nearest it. rows is never empty.
 func frequencyRow(rows []gtfs.Frequency, since time.Duration) gtfs.Frequency {

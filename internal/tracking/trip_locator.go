@@ -119,15 +119,15 @@ func (l *TripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace
 		place.stopID, place.stopSequence = stop.StopID, stop.Sequence
 		place.stoppedAt = stop.AlongShape-along <= StoppedAtDistance
 	}
-	if dayStart, ok := runDayStart(ix, trip, loc); ok {
+	if origin, ok := runTimetableOrigin(ix, trip, loc); ok {
 		// scheduleDeviation judges the vehicle by the same stop, so it is
 		// named whenever the deviation is known.
 		at := time.Unix(loc.Timestamp, 0)
-		if d, ok := scheduleDeviation(trip, dayStart, along, at); ok {
-			arrival := dayStart.Add(stop.Arrival)
+		if d, ok := scheduleDeviation(trip, origin, along, at); ok {
+			arrival := origin.Add(stop.Arrival)
 			place.deviation, place.scheduledArrival = &d, &arrival
 			if l.predict != nil {
-				place.arrivals = l.predict(trip, dayStart, ix.Timezone(), along, at, d)
+				place.arrivals = l.predict(trip, origin, ix.Timezone(), along, at, d)
 			}
 		}
 	}

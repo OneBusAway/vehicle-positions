@@ -109,8 +109,8 @@ func predictedUpdates(arrivals []tracking.PredictedArrival) []*gtfsrt.TripUpdate
 // known, and so whether the trip updates feed publishes it: it needs a
 // measured ScheduleDeviation, and with it
 //   - a trip_id: a route-only report names no trip to be late on;
-//   - a trip run by timetable: a trip in frequencies.txt has stop times that
-//     are only the pattern of its runs, so no timetable to be late against;
+//   - a scheduled run, including an exact frequency departure: a run by
+//     headway alone has no timetable to be late against;
 //   - a stop, and when the timetable has the vehicle reach it, to carry the
 //     delay and the arrival time in the stop_time_update the validator
 //     requires.
