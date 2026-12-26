@@ -2,6 +2,7 @@ package rider
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -407,4 +408,24 @@ func TestTrustedFeed_FutureDuplicateAcrossClocks(t *testing.T) {
 	assert.Empty(t, v.VehicleID)
 	assert.True(t, f.Covers(key, lookupAt))
 	assert.Equal(t, 2, f.Health()[0].Entities, "the duplicate does not add a vehicle")
+}
+
+func TestTrustedFeed_IgnoresUnusableGPSFixes(t *testing.T) {
+	now := time.Now()
+	body := feedBytes(t,
+		vpEntity("valid", "T1", "", 0, -78, now),
+		vpEntity("bad-lat", "T1", "", 91, -78, now),
+		vpEntity("bad-lon", "T2", "", 47, 181, now),
+		vpEntity("zero", "T2", "", 0, 0, now),
+		vpEntity("nan", "T2", "", math.NaN(), -78, now),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), time.Minute)
+	f.Poll(t.Context())
+
+	v, ok := f.Lookup(TripKey{TripID: "T1"}, now)
+	assert.True(t, ok, "the valid vehicle is the only usable report")
+	assert.Equal(t, "veh-valid", v.VehicleID)
+	assert.False(t, f.Covers(TripKey{TripID: "T2"}, now), "invalid coordinates provide no coverage")
 }
