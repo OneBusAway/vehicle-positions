@@ -422,6 +422,35 @@ func (q *Queries) CountPendingAlertWebhooks(ctx context.Context) (int32, error) 
 	return column_1, err
 }
 
+const countRetryableAlertWebhooks = `-- name: CountRetryableAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  )
+`
+
+// The posts RetryAllFailedAlertWebhooks would send again: keep the two WHERE
+// clauses the same.
+func (q *Queries) CountRetryableAlertWebhooks(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countRetryableAlertWebhooks)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countRidePointsForRide = `-- name: CountRidePointsForRide :one
 SELECT COUNT(*) FROM ride_points WHERE ride_id = $1
 `

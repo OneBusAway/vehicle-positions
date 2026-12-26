@@ -1205,6 +1205,27 @@ SELECT COUNT(*)::int
 FROM alert_webhook_outbox
 WHERE status = 'failed';
 
+-- name: CountRetryableAlertWebhooks :one
+-- The posts RetryAllFailedAlertWebhooks would send again: keep the two WHERE
+-- clauses the same.
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  );
+
 -- name: ListFailedAlertWebhooks :many
 SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at,
   EXISTS (

@@ -451,6 +451,18 @@ func (n *NoopStore) CountFailedAlertWebhooks(_ context.Context) (int, error) {
 	return count, nil
 }
 
+func (n *NoopStore) CountRetryableAlertWebhooks(_ context.Context) (int, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	count := 0
+	for _, e := range n.outbox {
+		if e.Status == "failed" && !e.AlertOver && !n.isWebhookSuperseded(e) {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (n *NoopStore) ListFailedAlertWebhooks(_ context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
