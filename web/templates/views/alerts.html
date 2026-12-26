@@ -93,7 +93,7 @@
       <h4 style="font-size:14px;font-weight:600;margin:0">Failed Deliveries</h4>
       <span class="pill pill-warn">{{.FailedCount}} failed</span>
     </div>
-    {{if $canRetry}}
+    {{if and $canRetry .AnyRetryable}}
     <form method="post" action="/admin/alerts/webhooks/retry-all" style="margin:0">
       <button class="btn btn-sm" type="submit">Retry all</button>
     </form>
