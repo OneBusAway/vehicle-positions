@@ -316,6 +316,28 @@ func (s *Store) ListTrips(ctx context.Context, f model.TripFilter) ([]model.Trip
 		p := arg(likeSubstringPattern(f.Q))
 		conds = append(conds, fmt.Sprintf("(u.name ILIKE %s OR t.route_id ILIKE %s OR t.gtfs_trip_id ILIKE %s)", p, p, p))
 	}
+	if f.StartedFrom != nil || f.StartedThrough != nil {
+		loc := f.StartDateLocation
+		if loc == nil {
+			loc = time.UTC
+		}
+		day := "(t.start_time AT TIME ZONE " + arg(loc.String()) + ")::date"
+		// The coarse UTC bounds let the start-time index narrow the scan.
+		// Comparing local calendar dates handles skipped or repeated clock
+		// times, including zones that change offset at midnight.
+		if f.StartedFrom != nil {
+			conds = append(conds,
+				"t.start_time >= "+arg(f.StartedFrom.AddDate(0, 0, -1)),
+				day+" >= "+arg(pgtype.Date{Time: *f.StartedFrom, Valid: true}),
+			)
+		}
+		if f.StartedThrough != nil {
+			conds = append(conds,
+				"t.start_time < "+arg(f.StartedThrough.AddDate(0, 0, 2)),
+				day+" <= "+arg(pgtype.Date{Time: *f.StartedThrough, Valid: true}),
+			)
+		}
+	}
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
