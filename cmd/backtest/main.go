@@ -44,20 +44,23 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	eventsPath := flags.String("events", "", "replay a CSV file of stop events")
 	timezone := flags.String("timezone", "", "the agency's timezone, such as Africa/Nairobi, for -events")
 	scoreFrom := flags.String("score-from", "", "score runs from this service day (YYYY-MM-DD) on; earlier runs only teach")
+	format := flags.String("format", "text", "output format: text or json")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	switch {
+	case *format != "text" && *format != "json":
+		return errors.New("-format must be text or json")
 	case *database == (*eventsPath != ""):
 		return errors.New("give -database, for the ended trips of a server's database, or -events, a file of stop events")
 	case *database:
-		return replayDatabase(ctx, out, *scoreFrom)
+		return replayDatabase(ctx, out, *scoreFrom, *format)
 	default:
-		return replayEvents(out, *eventsPath, *timezone, *scoreFrom)
+		return replayEvents(out, *eventsPath, *timezone, *scoreFrom, *format)
 	}
 }
 
-func replayEvents(out io.Writer, path, timezone, scoreFrom string) error {
+func replayEvents(out io.Writer, path, timezone, scoreFrom, format string) error {
 	if timezone == "" {
 		return errors.New("-events needs -timezone, the agency's: a stretch is learned for the hour on its clock")
 	}
@@ -79,17 +82,21 @@ func replayEvents(out io.Writer, path, timezone, scoreFrom string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	if ev.skipped > 0 {
+	if format == "text" && ev.skipped > 0 {
 		fmt.Fprintf(out, "%d rows repeat a stop_sequence of their run and were left out\n", ev.skipped)
 	}
-	printReport(out, arrivals.Replay(ev.runs(tz), tz, from))
+	report := arrivals.Replay(ev.runs(tz), tz, from)
+	if format == "json" {
+		return writeJSONReport(out, &report, "events", tz.String(), scoreFrom, replayExclusions{DuplicateStopEvents: ev.skipped})
+	}
+	printReport(out, report)
 	return nil
 }
 
 // replayDatabase replays the database the server's own settings name:
 // DATABASE_URL, and RIDER_MAX_SHAPE_DISTANCE for how far off its trip's shape
 // a report may be, so a trail is placed here as the server placed it.
-func replayDatabase(ctx context.Context, out io.Writer, scoreFrom string) error {
+func replayDatabase(ctx context.Context, out io.Writer, scoreFrom, format string) error {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		return errors.New("-database reads DATABASE_URL, which is not set")
@@ -100,10 +107,10 @@ func replayDatabase(ctx context.Context, out io.Writer, scoreFrom string) error 
 	}
 	defer st.Close()
 	maxShapeDistance := config.EnvPositiveFloatOrDefault("RIDER_MAX_SHAPE_DISTANCE", rider.DefaultThresholds().MaxShapeDistance)
-	return replayStore(ctx, out, st, maxShapeDistance, scoreFrom, time.Now())
+	return replayStore(ctx, out, st, maxShapeDistance, scoreFrom, time.Now(), format)
 }
 
-func replayStore(ctx context.Context, out io.Writer, st tripStore, maxShapeDistance float64, scoreFrom string, now time.Time) error {
+func replayStore(ctx context.Context, out io.Writer, st tripStore, maxShapeDistance float64, scoreFrom string, now time.Time, format string) error {
 	ix, err := loadSchedule(ctx, st, now)
 	if err != nil {
 		return err
@@ -116,18 +123,17 @@ func replayStore(ctx context.Context, out io.Writer, st tripStore, maxShapeDista
 	if err != nil {
 		return err
 	}
-	if first, last := ended.span(); !first.IsZero() {
-		fmt.Fprintf(out, "%d ended trips, of service days %s to %s\n", len(ended.runs), first.Format(time.DateOnly), last.Format(time.DateOnly))
-	}
-	if ended.unscheduled > 0 {
-		fmt.Fprintf(out, "%d ended trips are of a trip the schedule no longer has and were left out\n", ended.unscheduled)
-	}
-	if ended.undated > 0 {
-		fmt.Fprintf(out, "%d ended trips started on no day their trip runs and were left out\n", ended.undated)
+	if format == "text" {
+		printRunNotes(out, ended)
 	}
 	report := arrivals.Replay(ended.all(ctx), ix.Timezone(), from)
 	if ended.err != nil {
 		return ended.err
+	}
+	if format == "json" {
+		return writeJSONReport(out, &report, "database", ix.Timezone().String(), scoreFrom, replayExclusions{
+			UnknownScheduleTrips: ended.unscheduled, UnmatchedServiceDays: ended.undated,
+		})
 	}
 	printReport(out, report)
 	return nil

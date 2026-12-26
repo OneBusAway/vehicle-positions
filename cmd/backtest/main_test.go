@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -214,7 +215,7 @@ func TestRun_Database(t *testing.T) {
 	before := storetest.LearnedTrips(t, st)
 
 	var out bytes.Buffer
-	err := replayStore(ctx, &out, st, rider.DefaultThresholds().MaxShapeDistance, "", reportingtest.ReportDayStart.Add(72*time.Hour))
+	err := replayStore(ctx, &out, st, rider.DefaultThresholds().MaxShapeDistance, "", reportingtest.ReportDayStart.Add(72*time.Hour), "text")
 
 	require.NoError(t, err)
 	got := out.String()
@@ -223,6 +224,15 @@ func TestRun_Database(t *testing.T) {
 	assert.Contains(t, got, "1 ended trips started on no day their trip runs and were left out\n")
 	assert.Contains(t, got, "runs replayed 8, stretches learned 17, predictions scored 31\n")
 	assert.Equal(t, "31", lineOf(t, got, "all")[0])
+
+	out.Reset()
+	require.NoError(t, replayStore(ctx, &out, st, rider.DefaultThresholds().MaxShapeDistance, "", reportingtest.ReportDayStart.Add(72*time.Hour), "json"))
+	var result jsonReport
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	assert.Equal(t, "database", result.Source)
+	assert.Equal(t, 8, result.RunsReplayed)
+	assert.Equal(t, 31, result.Overall.Predictions)
+	assert.Equal(t, replayExclusions{UnknownScheduleTrips: 1, UnmatchedServiceDays: 1}, result.Excluded)
 	assert.Equal(t, before, storetest.LearnedTrips(t, st), "a replay marks no trip learned")
 	assert.Empty(t, storetest.SegmentTimes(t, st), "and keeps nothing")
 }
@@ -331,7 +341,7 @@ func TestRun_DatabaseThatCannotBeRead(t *testing.T) {
 	now := reportingtest.ReportDayStart.Add(72 * time.Hour)
 
 	var out bytes.Buffer
-	err = replayStore(ctx, &out, st, 60, "", now)
+	err = replayStore(ctx, &out, st, 60, "", now, "text")
 	require.ErrorIs(t, err, store.ErrNoCachedGTFSFeed)
 
 	_, trips, trails, feed := fixtureDay(t)
@@ -343,10 +353,15 @@ func TestRun_DatabaseThatCannotBeRead(t *testing.T) {
 	})
 
 	out.Reset()
-	err = replayStore(ctx, &out, brokenStore{st}, 60, "", now)
+	err = replayStore(ctx, &out, brokenStore{st}, 60, "", now, "text")
 	require.ErrorContains(t, err, "the database went away")
 	assert.NotContains(t, out.String(), "runs replayed", "half a replay is not printed as a result")
 
-	err = replayStore(ctx, &out, st, 60, "yesterday", now)
+	out.Reset()
+	err = replayStore(ctx, &out, brokenStore{st}, 60, "", now, "json")
+	require.ErrorContains(t, err, "the database went away")
+	assert.Empty(t, out.String(), "a failed replay emits no JSON report")
+
+	err = replayStore(ctx, &out, st, 60, "yesterday", now, "text")
 	require.ErrorContains(t, err, "-score-from")
 }
