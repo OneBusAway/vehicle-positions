@@ -43,6 +43,7 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 		name      string
 		url       string
 		secret    string
+		kinds     string
 		publicURL string
 		want      *AlertWebhookConfig
 		err       string
@@ -51,6 +52,14 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 		{name: "unset is off, secret and all", secret: "s", publicURL: "https://tracker.example.org", want: nil},
 		{name: "slack", url: slack, want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com"}},
 		{name: "spaces trimmed", url: "  " + slack + " ", want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com"}},
+		{name: "blank kinds sends every kind", url: slack, kinds: "  ", want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com"}},
+		{name: "kinds trimmed and deduplicated", url: slack, kinds: "quiet, not_moving, off_route,not_started,bunched, quiet ",
+			want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com", kinds: map[string]struct{}{
+				AlertQuiet: {}, AlertNotMoving: {}, AlertOffRoute: {}, AlertNotStarted: {}, AlertBunched: {},
+			}}},
+		{name: "unknown kind", url: slack, kinds: "quiet,XyZ0webhookToken", err: "ALERT_WEBHOOK_KINDS must contain comma-separated alert kinds: quiet, not_moving, off_route, not_started, bunched"},
+		{name: "empty kind", url: slack, kinds: "quiet,", err: "ALERT_WEBHOOK_KINDS must contain comma-separated alert kinds: quiet, not_moving, off_route, not_started, bunched"},
+		{name: "kinds ignored with the webhook off", kinds: "unknown", want: nil},
 		{name: "plain http with a port", url: "http://10.0.0.5:9000/hook", want: &AlertWebhookConfig{url: "http://10.0.0.5:9000/hook", Host: "10.0.0.5:9000"}},
 		{name: "signed", url: slack, secret: "webhook-signing-secret",
 			want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com", Secret: []byte("webhook-signing-secret")}},
@@ -77,6 +86,7 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ALERT_WEBHOOK_URL", tc.url)
 			t.Setenv("ALERT_WEBHOOK_SECRET", tc.secret)
+			t.Setenv("ALERT_WEBHOOK_KINDS", tc.kinds)
 			t.Setenv("PUBLIC_URL", tc.publicURL)
 
 			got, err := AlertWebhookConfigFromEnv()

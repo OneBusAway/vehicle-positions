@@ -166,11 +166,16 @@ instead of keeping the **Alerts** page open.
 |---|---|---|---|
 | `ALERT_WEBHOOK_URL` | unset | Optional | Where to post: a Slack or Google Chat incoming webhook URL, a Microsoft Teams Workflows webhook URL, or your own endpoint. Unset, empty or only whitespace leaves the webhook off. Anything but an `http` or `https` URL with a host **refuses to start**. A chat service's webhook URL works as its password, so the server logs only its host. |
 | `ALERT_WEBHOOK_SECRET` | unset | Optional | Signs each post, for an endpoint of your own to check (see below). Unset sends posts unsigned. Never logged. |
+| `ALERT_WEBHOOK_KINDS` | all kinds | Optional | Comma-separated list chosen from `quiet`, `not_moving`, `off_route`, `not_started`, and `bunched`. Surrounding spaces are ignored. An unknown or empty name **refuses to start** when the webhook is enabled. Leave the list unset or blank to post every kind. |
 | `PUBLIC_URL` | unset | Optional | The address dispatchers open the admin site at, such as `https://tracker.example.org`. With it set, each alert post links to the trip's page, `/admin/trips/{id}` under this address. Anything but an `http` or `https` URL with a host and no username, password, query or fragment **refuses to start**, whether or not the webhook is on. |
 
+The kind list limits which new alerts the webhook posts. Every kind still appears
+on the **Alerts** page and in alert history. Existing delivery, retry, and clear
+handling continue for alerts queued before a configuration change.
+
 The server works the alerts out every 30 seconds, as often as the **Alerts**
-page reloads, and posts one JSON body for each alert raised and each cleared
-since the last time. An alert that stays is not posted again, and one that
+page reloads, and posts one JSON body for each eligible alert raised and each
+cleared since the last time. An alert that stays is not posted again, and one that
 comes and goes between two checks is not posted at all. Each body is the one
 alert:
 

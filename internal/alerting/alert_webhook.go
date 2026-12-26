@@ -104,13 +104,14 @@ type AlertWebhookConfig struct {
 	// PublicURL is PUBLIC_URL with no trailing slash, "" when posts carry no
 	// link.
 	PublicURL string
+	// kinds limits new raises to ALERT_WEBHOOK_KINDS. Nil includes every kind.
+	kinds map[string]struct{}
 }
 
-// AlertWebhookConfigFromEnv reads ALERT_WEBHOOK_URL, ALERT_WEBHOOK_SECRET and
-// PUBLIC_URL. It returns nil when ALERT_WEBHOOK_URL is unset, which leaves the
-// webhook off. A URL that is not http or https is an error, and so is a bad
-// PUBLIC_URL whether or not the webhook is on, so a typo fails at startup
-// rather than when the first alert goes out.
+// AlertWebhookConfigFromEnv reads ALERT_WEBHOOK_URL, ALERT_WEBHOOK_SECRET,
+// ALERT_WEBHOOK_KINDS and PUBLIC_URL. It returns nil when ALERT_WEBHOOK_URL
+// is unset. Invalid settings fail at startup. PUBLIC_URL is checked even when
+// the webhook is off.
 func AlertWebhookConfigFromEnv() (*AlertWebhookConfig, error) {
 	publicURL, err := parsePublicURL(os.Getenv("PUBLIC_URL"))
 	if err != nil {
@@ -124,16 +125,39 @@ func AlertWebhookConfigFromEnv() (*AlertWebhookConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	kinds, err := parseWebhookKinds(os.Getenv("ALERT_WEBHOOK_KINDS"))
+	if err != nil {
+		return nil, err
+	}
 	cfg := &AlertWebhookConfig{
 		url:       raw,
 		Host:      u.Host,
 		TextOnly:  strings.EqualFold(u.Hostname(), googleChatHost),
 		PublicURL: publicURL,
+		kinds:     kinds,
 	}
 	if secret := os.Getenv("ALERT_WEBHOOK_SECRET"); secret != "" {
 		cfg.Secret = []byte(secret)
 	}
 	return cfg, nil
+}
+
+func parseWebhookKinds(raw string) (map[string]struct{}, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	kinds := make(map[string]struct{})
+	for value := range strings.SplitSeq(raw, ",") {
+		kind := strings.TrimSpace(value)
+		switch kind {
+		case AlertQuiet, AlertNotMoving, AlertOffRoute, AlertNotStarted, AlertBunched:
+			kinds[kind] = struct{}{}
+		default:
+			return nil, fmt.Errorf("ALERT_WEBHOOK_KINDS must contain comma-separated alert kinds: %s, %s, %s, %s, %s",
+				AlertQuiet, AlertNotMoving, AlertOffRoute, AlertNotStarted, AlertBunched)
+		}
+	}
+	return kinds, nil
 }
 
 // parsePublicURL reads PUBLIC_URL, the address dispatchers open the admin site
@@ -726,6 +750,11 @@ func (h *alertWebhook) check(now time.Time) {
 		h.enqueue(h.eventWithHistory(alertCleared, a, histID))
 	}
 	for _, a := range alerts {
+		// Leave tracked alerts eligible for their clear, even if their kind
+		// was deselected after their raise was queued before a restart.
+		if _, allowed := h.cfg.kinds[a.Kind]; h.cfg.kinds != nil && !allowed {
+			continue
+		}
 		key := keyOf(a)
 		if _, ok := h.open[key]; ok {
 			continue
