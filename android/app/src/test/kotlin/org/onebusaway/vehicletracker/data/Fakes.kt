@@ -195,7 +195,12 @@ class FakeTripStateStore : TripStateStore {
     }
     override val unconfirmedEnds = unconfirmedEndsState
     override val recentRoutes = routesState
-    override suspend fun saveActiveTrip(trip: ActiveTrip) { tripState.value = trip }
+    /** A saved trip starts with no marks and no count, even one with the id of the trip before, as in [DataStoreTripStateStore]. */
+    override suspend fun saveActiveTrip(trip: ActiveTrip) {
+        tripState.value = trip
+        marksState = null
+        sentState = null
+    }
     override suspend fun clearActiveTrip() { tripState.value = null }
 
     /** Writes only to the trip that is still active, as [DataStoreTripStateStore] does. */

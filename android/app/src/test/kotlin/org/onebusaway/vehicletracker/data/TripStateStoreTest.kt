@@ -448,6 +448,12 @@ class TripStateStoreTest {
         assertEquals("nor are the next trip's read for the one before", emptySet<TripMark>(), store.marks(7L))
     }
 
+    @Test fun `marks that can't be read are not taken for none`() = runTest {
+        val unreadable = DataStoreTripStateStore(FailingDataStore(IOException("disk error")), nairobi)
+
+        assertTrue(runCatching { unreadable.marks(7L) }.exceptionOrNull() is IOException)
+    }
+
     // --- How many reports the server took, which belongs to the trip too ---
 
     private val sentKey = intPreferencesKey("trip_sent_count")
