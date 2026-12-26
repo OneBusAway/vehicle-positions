@@ -141,6 +141,7 @@ func benchFleet(stops int) []*tracking.VehicleState {
 	fleet := make([]*tracking.VehicleState, 0, 200)
 	for i := range 200 {
 		v := measuredVehicle(fmt.Sprintf("bus-%d", i))
+		v.TripID = fmt.Sprintf("trip-%d", i)
 		for s := range stops {
 			at := v.ScheduledArrival.Add(time.Duration(s)*2*time.Minute + 90*time.Second)
 			v.PredictedArrivals = append(v.PredictedArrivals, tracking.PredictedArrival{StopID: fmt.Sprintf("S%d", s), StopSequence: s + 2, Time: at, Delay: 90 * time.Second})
@@ -165,5 +166,31 @@ func BenchmarkBuildTripUpdates(b *testing.B) {
 				b.SetBytes(int64(len(body)))
 			}
 		})
+	}
+}
+
+func TestTripUpdatesPublishesOnePredictionPerTripInstance(t *testing.T) {
+	previous := measuredVehicle("previous-bus")
+	replacement := measuredVehicle("replacement-bus")
+	previous.Timestamp = replacement.Timestamp - 30
+	replacement.ScheduleDeviation = trackingtest.Dur(4 * time.Minute)
+	otherDate := measuredVehicle("other-date")
+	otherDate.StartDate = "20260901"
+	otherStartTime := measuredVehicle("other-start")
+	otherStartTime.StartTime = "09:00:00"
+
+	for _, vehicles := range [][]*tracking.VehicleState{
+		{previous, replacement, otherDate, otherStartTime},
+		{replacement, previous, otherDate, otherStartTime},
+	} {
+		feed := buildTripUpdates(vehicles)
+		require.Len(t, feed.GetEntity(), 3)
+		updates := make(map[string]*gtfsrt.TripUpdate)
+		for _, entity := range feed.GetEntity() {
+			updates[entity.GetId()] = entity.GetTripUpdate()
+		}
+		assert.Equal(t, int32(240), updates["replacement-bus"].GetDelay())
+		assert.Equal(t, "20260901", updates["other-date"].GetTrip().GetStartDate())
+		assert.Equal(t, "09:00:00", updates["other-start"].GetTrip().GetStartTime())
 	}
 }

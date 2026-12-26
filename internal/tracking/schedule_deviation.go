@@ -80,19 +80,15 @@ func DeviationAtStop(stop rider.StopTimeInfo, dayStart, at time.Time) time.Durat
 	return 0
 }
 
-// runDayStart is when the service day of the run loc's vehicle is on began:
-// the report's start_date, which the GTFS-RT feed names the run by, or when it
-// gave none, the day RunServiceDate matches the trip's start to, as the trip
-// page and the Trips list judge the trip by. ok is false when neither is
-// known, and when the trip does not run on the start_date given: there is no
-// timetable to be early or late against.
-func runDayStart(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (time.Time, bool) {
+// timetableDay returns the service date and when it began for the run the
+// vehicle is on, or false when the run has no known timetable.
+func timetableDay(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (string, time.Time, bool) {
 	date, ok := RunDate(ix, trip, loc.StartDate, loc.TripStartedAt)
 	if !ok {
-		return time.Time{}, false
+		return "", time.Time{}, false
 	}
 	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
-	return dayStart, err == nil
+	return date, dayStart, err == nil
 }
 
 // RunDate is the service date of a run of trip that started at startedAt:

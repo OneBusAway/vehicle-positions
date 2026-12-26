@@ -1,6 +1,7 @@
 package feeds
 
 import (
+	"cmp"
 	"net/http"
 	"time"
 
@@ -20,8 +21,9 @@ func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
 	}
 }
 
-// buildTripUpdates is one TripUpdate per vehicle whose delay was measured
-// (measuredTrip). A OneBusAway server reads a TripUpdate without a delay as
+// buildTripUpdates reports one TripUpdate per trip instance with a measured
+// delay. If multiple vehicles report the same instance, use the newest
+// report. A OneBusAway server reads a TripUpdate without a delay as
 // exactly on time and predicts every later stop from it, so a vehicle whose
 // delay is not known is left out, not published as on time. A vehicle with
 // predicted arrivals has a stop_time_update for each stop ahead
@@ -34,7 +36,13 @@ func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
 func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 	clock := newFeedClock(time.Now())
 
-	var entities []*gtfsrt.FeedEntity
+	type tripInstance struct{ id, date, startTime string }
+	type report struct {
+		vehicle   *tracking.VehicleState
+		timestamp uint64
+	}
+	index := make(map[tripInstance]int, len(vehicles))
+	reports := make([]report, 0, len(vehicles))
 	for _, v := range vehicles {
 		if !measuredTrip(v) {
 			continue
@@ -43,6 +51,22 @@ func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 		if !ok {
 			continue
 		}
+		key := tripInstance{v.TripID, v.ServiceDate(), v.StartTime}
+		if i, found := index[key]; found {
+			prev := reports[i].vehicle
+			if cmp.Or(cmp.Compare(v.Timestamp, prev.Timestamp), v.UpdatedAt.Compare(prev.UpdatedAt),
+				cmp.Compare(v.VehicleID, prev.VehicleID)) > 0 {
+				reports[i] = report{vehicle: v, timestamp: ts}
+			}
+		} else {
+			index[key] = len(reports)
+			reports = append(reports, report{vehicle: v, timestamp: ts})
+		}
+	}
+
+	entities := make([]*gtfsrt.FeedEntity, 0, len(reports))
+	for _, selected := range reports {
+		v := selected.vehicle
 		// In whole seconds, rounded as the admin live answer rounds it.
 		delay := v.ScheduleDeviation.Round(time.Second)
 		seconds := proto.Int32(int32(delay / time.Second))
@@ -71,7 +95,7 @@ func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 			TripUpdate: &gtfsrt.TripUpdate{
 				Trip:           driverTrip(v),
 				Vehicle:        vehicleDescriptor(v),
-				Timestamp:      proto.Uint64(ts),
+				Timestamp:      proto.Uint64(selected.timestamp),
 				Delay:          seconds,
 				StopTimeUpdate: updates,
 			},

@@ -917,12 +917,12 @@ paths:
       tags: [feed]
       summary: GTFS-RT Trip Updates feed
       description: |
-        Returns a standards-compliant GTFS-RT `FeedMessage` with one
-        `TripUpdate` per driver vehicle, among those that have reported
-        within the staleness threshold, whose delay against its trip's
-        timetable the server measured from its latest report. The Java
-        OneBusAway server builds its vehicles from a trip updates feed, so it
-        needs this one alongside the positions feed.
+        Returns a GTFS-RT `FeedMessage` with one `TripUpdate` per scheduled
+        trip instance with a measured delay. When multiple vehicles report the
+        same trip ID, service date and start time, the newest eligible report
+        supplies the delay and vehicle ID. The Java OneBusAway server builds
+        its vehicles from a trip updates feed, so it needs this one alongside
+        the positions feed.
 
         Each `TripUpdate` carries the trip as the positions feed describes it,
         the same `vehicle.id`, the report's timestamp capped as the positions
