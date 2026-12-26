@@ -867,6 +867,9 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
 - The map draws the trail in the route's colour over the trip's route in
   grey, with its stops. A dashed line is a gap: more than 5 minutes (the
   staleness threshold) with no report. The marker starts on the last report.
+  Each selected report shows the phone's GPS accuracy when recorded. The
+  dashed blue circle shows that radius around the recorded position, including
+  while playback moves the vehicle marker between reports.
 - Under the map is the trip drawn as a line from its first report to its
   last, with a tick for each stop, a hatched stretch for each gap and the
   vehicle's speed above it. **Play** replays the trip at **1x**, **10x** or
