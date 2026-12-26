@@ -69,6 +69,7 @@ type UserPager interface {
 type UserFilter struct {
 	Role       string // "" = all roles
 	Q          string // ILIKE substring on name and email
+	Seen       string // "" = all login activity, use model.UserSeen values to narrow
 	ActiveOnly bool   // false = both active and deactivated users
 	Limit      int32  // callers pass limit+1 to detect hasMore
 	Offset     int32
@@ -164,6 +165,14 @@ func (s *Store) ListUsersPage(ctx context.Context, f UserFilter) ([]UserResponse
 	if f.Q != "" {
 		p := arg(likeSubstringPattern(f.Q))
 		conds = append(conds, fmt.Sprintf("(name ILIKE %s OR email ILIKE %s)", p, p))
+	}
+	switch f.Seen {
+	case model.UserSeenNever:
+		conds = append(conds, "last_seen_at IS NULL")
+	case model.UserSeenRecent:
+		conds = append(conds, "last_seen_at >= NOW() - INTERVAL '720 hours'")
+	case model.UserSeenOlder:
+		conds = append(conds, "last_seen_at < NOW() - INTERVAL '720 hours'")
 	}
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
