@@ -135,6 +135,20 @@ type RideLister interface {
 	ListRides(ctx context.Context, status string, limit, offset int) ([]Ride, error)
 }
 
+// RideHistoryFilter narrows the operator's ride history before pagination.
+type RideHistoryFilter struct {
+	Status    string
+	RouteID   string
+	EndReason string
+	Limit     int
+	Offset    int
+}
+
+// RideHistorySearcher lists operator ride history with additional filters.
+type RideHistorySearcher interface {
+	SearchRideHistory(ctx context.Context, filter RideHistoryFilter) ([]Ride, error)
+}
+
 // RideDay is what riders did on one service day: the rides they took, the
 // trips those rides were on, and their points, all and those that matched.
 type RideDay struct {
@@ -376,11 +390,27 @@ func (s *Store) ListRides(ctx context.Context, status string, limit, offset int)
 		return nil, fmt.Errorf("list rides: %w", err)
 	}
 
+	return ridesFromRows(rows), nil
+}
+
+// SearchRideHistory filters rides by status, the saved route and end reason.
+func (s *Store) SearchRideHistory(ctx context.Context, filter RideHistoryFilter) ([]Ride, error) {
+	rows, err := s.queries.SearchRideHistory(ctx, db.SearchRideHistoryParams{
+		Status: filter.Status, RouteID: filter.RouteID, EndReason: filter.EndReason,
+		RowLimit: int32(filter.Limit), RowOffset: int32(filter.Offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("search ride history: %w", err)
+	}
+	return ridesFromRows(rows), nil
+}
+
+func ridesFromRows(rows []db.Ride) []Ride {
 	rides := make([]Ride, 0, len(rows))
 	for _, row := range rows {
 		rides = append(rides, *rideFromRow(row))
 	}
-	return rides, nil
+	return rides
 }
 
 // CountRidesByDay adds up the rides of each service day from first to last,

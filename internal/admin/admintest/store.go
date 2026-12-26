@@ -327,6 +327,10 @@ func (n *NoopStore) ListRides(_ context.Context, _ string, _, _ int) ([]store.Ri
 	return nil, nil
 }
 
+func (n *NoopStore) SearchRideHistory(_ context.Context, _ store.RideHistoryFilter) ([]store.Ride, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) CountRidesByDay(_ context.Context, _, _ string) ([]store.RideDay, error) {
 	return nil, nil
 }

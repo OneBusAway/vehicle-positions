@@ -83,6 +83,20 @@ func (f *recordingRideLister) ListRides(_ context.Context, status string, limit,
 	return out[:min(limit, len(out))], nil
 }
 
+func (f *recordingRideLister) SearchRideHistory(_ context.Context, filters store.RideHistoryFilter) ([]store.Ride, error) {
+	var matching []store.Ride
+	for _, ride := range f.rides {
+		if (filters.Status == "" || filters.Status == ride.Status) &&
+			(filters.RouteID == "" || filters.RouteID == ride.RouteID) &&
+			(filters.EndReason == "" || filters.EndReason == ride.EndReason) {
+			matching = append(matching, ride)
+		}
+	}
+	first := min(filters.Offset, len(matching))
+	last := min(first+filters.Limit, len(matching))
+	return matching[first:last], f.err
+}
+
 // riderRideRows is the page's ride rows, each up to its closing tag.
 func riderRideRows(t *testing.T, body string) []string {
 	t.Helper()
@@ -484,4 +498,29 @@ func TestRiderPage_SidebarEntry(t *testing.T) {
 
 	assert.Equal(t, admintest.RailLinked, admintest.RailLink(getAdminPage(t, mux, "/admin/health"), "/admin/rider"), "every admin page links to Rider mode, on or off")
 	assert.Equal(t, admintest.RailOpen, admintest.RailLink(getAdminPage(t, mux, "/admin/rider"), "/admin/rider"), "the entry is marked on its own page")
+}
+
+func TestRiderPage_FiltersHistoryByRouteAndEndReason(t *testing.T) {
+	var rides []store.Ride
+	for i := 0; i < adminPageSize+3; i++ {
+		rides = append(rides, store.Ride{TripID: fmt.Sprintf("wanted-%d", i), RouteID: "R1", EndReason: "off_route", Status: "ended"})
+		rides = append(rides, store.Ride{TripID: fmt.Sprintf("other-route-%d", i), RouteID: "R2", EndReason: "off_route", Status: "ended"})
+	}
+	rides = append(rides, store.Ride{TripID: "other-reason", RouteID: "R1", EndReason: "arrived", Status: "ended"})
+	lister := &recordingRideLister{rides: rides}
+	mux, ui := newRiderPageMux(t, fakeRiderPageSource{status: enabledRiderStatus()}, lister, ridertest.PlainFixtureIndex(t))
+	ui.rideHistory = lister
+	const filters = "route_id=R1&end_reason=off_route"
+	body := getAdminPage(t, mux, "/admin/rider?"+filters)
+	rows := riderRideRows(t, body)
+	require.Len(t, rows, adminPageSize)
+	for _, row := range rows {
+		assert.True(t, strings.Contains(row, "wanted-"), "only rides matching both filters are shown")
+	}
+	assert.Contains(t, body, `href="/admin/rider?end_reason=off_route&amp;page=2&amp;route_id=R1"`)
+
+	second := getAdminPage(t, mux, "/admin/rider?"+filters+"&page=2")
+	require.Len(t, riderRideRows(t, second), 3, "filtering happens before pagination")
+	assert.Contains(t, second, `href="/admin/rider?end_reason=off_route&amp;route_id=R1&amp;status=ended"`)
+	assert.Equal(t, http.StatusBadRequest, requestAdminPage(t, mux, "/admin/rider?end_reason=unknown").Code)
 }

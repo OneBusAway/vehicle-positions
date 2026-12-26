@@ -1470,7 +1470,8 @@ the page says so and names the setting that turns it on. When it is on:
   rider whose position a trusted feed agrees with is **Confirmed**. Your own
   drivers' positions always count as trusted.
 - **Rides**: every ride, newest first, 50 to a page; **In progress** and
-  **Ended** show only those. Each shows the trip and route the rider picked,
+  **Ended** show only those. Enter a **Route ID** or choose an end reason to
+  narrow the history before paging. Each shows the trip and route the rider picked,
   whether the ride is **Pending** (not enough matching positions yet),
   **Verified** or **Rejected**, and how many of its positions matched. For a ride in progress, **Riders on trip** counts the
   riders whose recent positions count for that trip, **In the feed** marks a

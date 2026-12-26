@@ -129,6 +129,7 @@ type AdminUI struct {
 	noticeStore    noticePageStore
 	rider          RiderPageSource
 	rides          store.RideLister
+	rideHistory    store.RideHistorySearcher
 	rideDays       store.RideDayCounter
 	tokenChecker   store.TokenChecker
 	tokenRevoker   store.TokenRevoker
@@ -166,6 +167,7 @@ type SiteStore interface {
 	AlertWebhookAdminStore
 	noticePageStore
 	store.RideLister
+	store.RideHistorySearcher
 	store.RideDayCounter
 	store.TokenChecker
 	store.TokenRevoker
@@ -216,6 +218,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		noticeStore:    store,
 		rider:          api.RiderOff{},
 		rides:          store,
+		rideHistory:    store,
 		rideDays:       store,
 		tokenChecker:   store,
 		tokenRevoker:   store,
