@@ -779,3 +779,12 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 	})
 	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
 }
+
+func TestServiceDateAfterSkippedMidnight(t *testing.T) {
+	ix, err := BuildIndex(fixtureStatic(t, "America/Santiago"), "fixture", fixtureLoadedAt)
+	require.NoError(t, err)
+	// September 6 starts at 01:00. On September 7, 00:30 is still part of
+	// the September 6 service day even though that day had no 00:30.
+	afterMidnight := time.Date(2026, 9, 7, 0, 30, 0, 0, ix.Timezone())
+	assert.Equal(t, "20260906", ix.ServiceDate(afterMidnight))
+}
