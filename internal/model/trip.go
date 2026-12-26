@@ -28,6 +28,12 @@ type TripFilter struct {
 	Q         string // ILIKE substring on driver name, route_id, gtfs_trip_id
 	Limit     int    // callers pass limit+1 to detect hasMore
 	Offset    int
+	// StartedFrom and StartedThrough are inclusive civil dates stored at
+	// midnight UTC. StartDateLocation selects the clock used to read them
+	// against trip start times and defaults to UTC.
+	StartedFrom       *time.Time
+	StartedThrough    *time.Time
+	StartDateLocation *time.Location
 }
 
 // TripLister lists trip summaries with optional filters, for the admin trips page.
