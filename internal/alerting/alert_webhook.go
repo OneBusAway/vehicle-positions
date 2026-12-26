@@ -861,7 +861,9 @@ func AheadWords(a *AlertAhead) string {
 }
 
 // enqueue adds ev to the queue without waiting, so a slow receiver never holds
-// up a check. A full queue drops its oldest post.
+// up a check. When the queue is full (including held posts), it evicts the
+// oldest queued post, or drops the incoming post if the queue is empty and
+// held or in-flight posts fill capacity.
 func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 	if ev.createdAt.IsZero() {
 		ev.createdAt = time.Now()
@@ -930,6 +932,15 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 			"event", dropped.payload.Event,
 			"kind", dropped.payload.Kind,
 			"vehicle_id", dropped.payload.VehicleID)
+		if !dropNew && h.store != nil && dropped.outboxID != 0 {
+			// Release the lease now so an evicted row is claimable again
+			// immediately instead of waiting out the claim lease after Stop.
+			releaseCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if err := h.store.ReleaseClaimedAlertWebhooks(releaseCtx, []int64{dropped.outboxID}, time.Now()); err != nil {
+				slog.Error("alert webhook: release evicted outbox claim", "id", dropped.outboxID, "error", err)
+			}
+			cancel()
+		}
 	}
 	if dropNew {
 		return
@@ -1096,10 +1107,21 @@ func (h *alertWebhook) claimPending() bool {
 	if h.store == nil || h.ctx.Err() != nil {
 		return false
 	}
+	// Prune expired in-memory Retry-After guards on every claim cycle so rows
+	// delivered by another instance do not linger in retryDeadlines.
+	now := time.Now()
+	h.mu.Lock()
+	for id, deadline := range h.retryDeadlines {
+		if !deadline.After(now) {
+			delete(h.retryDeadlines, id)
+		}
+	}
+	h.mu.Unlock()
+
 	claimCtx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 	defer cancel()
 
-	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, time.Now(), 10)
+	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, now, 10)
 	if err != nil {
 		if h.ctx.Err() == nil {
 			slog.Error("alert webhook: claim pending outbox", "error", err)
@@ -1118,7 +1140,7 @@ func (h *alertWebhook) claimPending() bool {
 	}
 
 	added := false
-	now := time.Now()
+	now = time.Now()
 	for _, entry := range entries {
 		if _, alreadyClaimed := h.claimedIDs[entry.ID]; alreadyClaimed {
 			continue

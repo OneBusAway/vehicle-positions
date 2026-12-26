@@ -391,7 +391,7 @@ func (n *NoopStore) ListScheduledAlertWebhookRetries(
 	return nil, nil
 }
 
-func (f *NoopStore) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
+func (n *NoopStore) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
 	return false, nil
 }
 
