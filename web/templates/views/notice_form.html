@@ -28,6 +28,7 @@
   {{with .Why}}<div class="banner banner-warn" style="margin-bottom:16px">{{template "icon" "warning"}}<div>{{.}}</div></div>{{end}}
   {{if $.NoSchedule}}<div class="banner banner-warn" style="margin-bottom:16px">{{template "icon" "warning"}}<div>No schedule is loaded, so there is no route or stop for a notice to cover.</div></div>{{end}}
   {{if $ro}}<div class="nt-cols" data-notice-form="ro">{{else}}<form class="nt-cols" data-notice-form method="post" action="{{if .ID}}/admin/notices/{{.ID}}{{else}}/admin/notices{{end}}">{{end}}
+  {{if and .ID (not $ro)}}<input type="hidden" name="notice_id" value="{{.ID}}">{{end}}
   <div class="card form-card">
     {{if $.Shell.ReadOnly}}{{template "viewer-note"}}{{end}}
     {{if .Error}}<div class="banner banner-error" role="alert">{{template "icon" "error"}}<div><b style="font-weight:500">The notice was not {{if .ID}}saved{{else}}published{{end}}.</b> {{.Error}}</div></div>{{end}}
