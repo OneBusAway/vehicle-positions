@@ -382,16 +382,18 @@ func TestServiceReporter_LetsAReplacedScheduleGo(t *testing.T) {
 
 // TestServiceReporter_TheLoadNamesTheSchedule: the kept reports belong to one
 // load of the schedule, named by the feed it was loaded from and when. The
-// same load in another index value keeps them, and another feed loaded at the
-// same moment does not.
+// same load in another index value keeps them. A different feed or a more
+// recent successful revalidation invalidates the cached reports.
 func TestServiceReporter_TheLoadNamesTheSchedule(t *testing.T) {
 	cases := []struct {
 		name      string
 		source    string
+		rechecked time.Duration
 		wantReads int
 	}{
-		{"the same load", "edited", 1},
-		{"another feed loaded at the same moment", "other.zip", 2},
+		{"the same load", "edited", 0, 1},
+		{"another feed loaded at the same moment", "other.zip", 0, 2},
+		{"the same timetable confirmed later", "edited", time.Minute, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,6 +402,9 @@ func TestServiceReporter_TheLoadNamesTheSchedule(t *testing.T) {
 			require.NoError(t, err)
 
 			next := reportingtest.LoadReportFixture(t, tc.source, first.Stats().LoadedAt)
+			if tc.rechecked != 0 {
+				next = next.Revalidated(first.Stats().CheckedAt.Add(tc.rechecked))
+			}
 			require.NotSame(t, first, next)
 			r.SetIndex(func() *rider.Index { return next })
 			_, err = r.Report(context.Background(), "2026-09-02")

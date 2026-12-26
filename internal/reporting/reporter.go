@@ -129,23 +129,23 @@ type dayRead struct {
 	cancel  context.CancelFunc
 }
 
-// ScheduleLoad names one load of the schedule: the feed it was loaded from
-// and when. A refresh stamps its index with the time it loaded the feed, so
-// every refresh is a new schedule even when the feed has not changed.
+// ScheduleLoad identifies the schedule source and its most recent successful
+// check. Reports are reconsidered on each refresh so late location history
+// uploads are picked up even when the timetable has not changed.
 type ScheduleLoad struct {
-	source   string
-	loadedAt time.Time
+	source    string
+	checkedAt time.Time
 }
 
 // LoadOf names ix's load of the schedule.
 func LoadOf(ix *rider.Index) ScheduleLoad {
 	stats := ix.Stats()
-	return ScheduleLoad{source: stats.Source, loadedAt: stats.LoadedAt}
+	return ScheduleLoad{source: stats.Source, checkedAt: stats.CheckedAt}
 }
 
 // Same reports whether l and other name one load of the schedule.
 func (l ScheduleLoad) Same(other ScheduleLoad) bool {
-	return l.source == other.source && l.loadedAt.Equal(other.loadedAt)
+	return l.source == other.source && l.checkedAt.Equal(other.checkedAt)
 }
 
 // NewServiceReporter is a reporter that reads store, works its reports out
