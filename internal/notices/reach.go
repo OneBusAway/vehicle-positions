@@ -160,16 +160,12 @@ func callsAtCovered(trip *rider.TripInfo, covered Coverage) bool {
 // at begin, passes what is covered between from and until: anywhere on its
 // run when its whole route is covered, and at a covered stop otherwise.
 func passesDuring(trip *rider.TripInfo, begin, from, until time.Time, whole bool, covered Coverage) bool {
-	during := func(at time.Duration) bool {
-		t := begin.Add(at)
-		return !t.Before(from) && t.Before(until)
-	}
 	if whole {
 		starts, ends := begin.Add(trip.StopTimes[0].Departure), begin.Add(trip.StopTimes[len(trip.StopTimes)-1].Arrival)
 		return starts.Before(until) && !ends.Before(from)
 	}
 	for _, st := range trip.StopTimes {
-		if covered.At(trip.RouteID, st.StopID) && during(st.Arrival) {
+		if covered.At(trip.RouteID, st.StopID) && begin.Add(st.Arrival).Before(until) && !begin.Add(st.Departure).Before(from) {
 			return true
 		}
 	}
