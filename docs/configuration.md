@@ -197,19 +197,23 @@ HMAC-SHA256, keyed with the secret, of the timestamp, a `.` and the raw body.
 Check it with a constant-time comparison, and refuse a timestamp more than a
 few minutes old so a captured post cannot be replayed.
 
-Each attempt times out after 5 seconds. One that cannot connect, times out, or
-is answered `5xx` or `429` is tried again after 1, 2 and 4 seconds; any other
-answer is final, and a redirect is not followed. For `429` and `503`, a valid
-`Retry-After` header schedules the next attempt no earlier than the requested
-time (capped at 24 hours) in the durable outbox, so another alert can be sent
-while this one waits. Missing or invalid headers use the normal backoff. Posts
-go out one at a time, in order, without holding up the alerts or any request. Deliveries are
-persisted in the PostgreSQL `alert_webhook_outbox` table and claimed by the
-sender. A post that still fails after all retries is marked `failed` and
-logs one `ERROR` per alert, naming the alert, the host and the status code or
-why there was no answer; never the rest of the URL or what the receiver sent
-back. An admin can send failed posts again with **Retry** or **Retry all** on
-the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
+Each attempt times out after 5 seconds. On a durable post's first claim, one
+that cannot connect, times out, or is answered `5xx` or `429` is tried again
+inline after 1, 2 and 4 seconds (up to 4 attempts); any other answer is final,
+and a redirect is not followed. If that inline burst still ends in a retryable
+failure, the post is scheduled back in the durable outbox for single-attempt
+rounds after 30s, 1m, 2m, 5m, 15m and 30m, up to 10 total attempts, leaving
+the sender free to deliver other alerts while it waits. For `429` and `503`, a
+valid `Retry-After` header (capped at 24 hours) takes precedence when it is
+longer than the normal backoff or scheduled delay; missing or invalid headers
+use the normal schedule. Posts go out one at a time, in order, without holding
+up the alerts or any request. Deliveries are persisted in the PostgreSQL
+`alert_webhook_outbox` table and claimed by the sender. A post that still
+fails after all 10 attempts (or gets a non-retryable response) is marked
+`failed` and logs one `ERROR` per alert, naming the alert, the host and the
+status code or why there was no answer; never the rest of the URL or what the
+receiver sent back. An admin can send failed posts again with **Retry** or
+**Retry all** on the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
 attempts. **Retry** refuses a post, and **Retry all** skips it, when there is a
 newer one for the same alert. This keeps a late `raised` from following its
 `cleared`. The buttons also leave a `raised` post alone once its alert is over.

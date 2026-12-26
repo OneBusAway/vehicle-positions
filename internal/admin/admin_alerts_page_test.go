@@ -207,7 +207,7 @@ func TestAlertsPage_WebhookFailing(t *testing.T) {
 	alertingtest.CaptureWebhookLogs(t)
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusInternalServerError)
 	cfg := alertingtest.ConfigFor(t, receiver)
-	body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), `<span class="pill pill-warn">Failed</span>`)
+	body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), `<span class="pill pill-warn">Retry scheduled</span>`)
 	assert.Contains(t, body, `Gone quiet for bus-7, raised<span class="sub">Answered 500 Internal Server Error</span>`)
 }
 
@@ -216,7 +216,7 @@ func TestAlertsPage_WebhookCannotConnect(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	cfg := alertingtest.WebhookConfigAt(t, gone.URL+"/hook")
 	gone.Close()
-	body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), `<span class="pill pill-warn">Failed</span>`)
+	body := alertsPageOnce(t, alertsWithWebhook(t, &cfg), `<span class="pill pill-warn">Retry scheduled</span>`)
 	assert.Contains(t, body, `<span class="sub">Could not connect to `+cfg.Host+`</span>`)
 }
 
