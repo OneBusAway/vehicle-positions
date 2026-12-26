@@ -3836,6 +3836,13 @@ components:
         description:
           type: string
           description: The rest of the notice, with its line breaks. Plain text.
+        language:
+          type: string
+          description: The stored BCP 47 language tag for the main text, when one was provided or inferred while writing translations.
+        translations:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoticeTranslation'
         url:
           type: string
           description: A page with more, or empty.
@@ -3895,6 +3902,16 @@ components:
           type: string
           maxLength: 1200
           description: Plain text. Its line breaks are kept.
+        language:
+          type: string
+          maxLength: 63
+          description: BCP 47 language tag for the main text. With translations, this uses the schedule language when omitted and is required if the schedule has none.
+        translations:
+          type: array
+          maxItems: 3
+          description: Additional copies of the header and description. Each language must be unique and differ from the main language.
+          items:
+            $ref: '#/components/schemas/NoticeTranslation'
         url:
           type: string
           maxLength: 500
@@ -3922,6 +3939,24 @@ components:
             `whole_network` is true. One named twice is kept once.
           items:
             $ref: '#/components/schemas/NoticeTarget'
+
+    NoticeTranslation:
+      type: object
+      additionalProperties: false
+      required: [language, header, description]
+      properties:
+        language:
+          type: string
+          maxLength: 63
+          description: BCP 47 language tag.
+        header:
+          type: string
+          maxLength: 120
+          description: One line of plain text.
+        description:
+          type: string
+          maxLength: 1200
+          description: Plain text. Its line breaks are kept.
 
     NoticeTarget:
       type: object

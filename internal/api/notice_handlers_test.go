@@ -507,3 +507,19 @@ func TestHandleEndNotice(t *testing.T) {
 	_, onBoard = board.Snapshot(time.Now()).Posting(2)
 	assert.True(t, onBoard, "still on the board when the end was not stored")
 }
+
+func TestHandleCreateNotice_LocalizedCopyRoundTrips(t *testing.T) {
+	st, board, _ := noticeFixture(t)
+	const body = `{
+		"effect":"DETOUR",
+		"header":"Main Street closed",
+		"description":"Board at Third Street.",
+		"language":"en",
+		"translations":[{"language":"es-mx","header":"Calle Principal cerrada","description":"Suba en la Calle Tercera."}],
+		"targets":[{"route_id":"R1"}]
+	}`
+	var saved map[string]json.RawMessage
+	require.Equal(t, http.StatusCreated, sendNotice(t, HandleCreateNotice(st, board), http.MethodPost, "", "application/json", body, &saved), saved)
+	assert.JSONEq(t, `"en"`, string(saved["language"]))
+	assert.JSONEq(t, `[{"language":"es-MX","header":"Calle Principal cerrada","description":"Suba en la Calle Tercera."}]`, string(saved["translations"]))
+}

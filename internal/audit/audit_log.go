@@ -104,6 +104,9 @@ type NoticeAudit struct {
 	StartsAt    string `json:"starts_at"`
 	EndsAt      string `json:"ends_at,omitempty"`
 	EndedAt     string `json:"ended_at,omitempty"`
+
+	Language     string `json:"language,omitempty"`
+	Translations string `json:"translations,omitempty"`
 }
 
 // AuditActor is who a row is recorded against: the signed-in admin, or the

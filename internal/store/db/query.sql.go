@@ -569,19 +569,21 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 }
 
 const createRiderNotice = `-- name: CreateRiderNotice :one
-INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at, language, translations)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 `
 
 type CreateRiderNoticeParams struct {
-	Effect      string
-	Cause       string
-	Header      string
-	Description string
-	Url         string
-	StartsAt    pgtype.Timestamptz
-	EndsAt      pgtype.Timestamptz
+	Effect       string
+	Cause        string
+	Header       string
+	Description  string
+	Url          string
+	StartsAt     pgtype.Timestamptz
+	EndsAt       pgtype.Timestamptz
+	Language     string
+	Translations []byte
 }
 
 func (q *Queries) CreateRiderNotice(ctx context.Context, arg CreateRiderNoticeParams) (RiderNotice, error) {
@@ -593,6 +595,8 @@ func (q *Queries) CreateRiderNotice(ctx context.Context, arg CreateRiderNoticePa
 		arg.Url,
 		arg.StartsAt,
 		arg.EndsAt,
+		arg.Language,
+		arg.Translations,
 	)
 	var i RiderNotice
 	err := row.Scan(
@@ -607,6 +611,8 @@ func (q *Queries) CreateRiderNotice(ctx context.Context, arg CreateRiderNoticePa
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
@@ -931,7 +937,7 @@ const endRiderNotice = `-- name: EndRiderNotice :one
 UPDATE rider_notices
 SET ended_at = $2, updated_at = NOW()
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 `
 
 type EndRiderNoticeParams struct {
@@ -954,6 +960,8 @@ func (q *Queries) EndRiderNotice(ctx context.Context, arg EndRiderNoticeParams) 
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
@@ -1512,7 +1520,7 @@ func (q *Queries) GetRider(ctx context.Context, id string) (Rider, error) {
 }
 
 const getRiderNotice = `-- name: GetRiderNotice :one
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1
 `
@@ -1532,12 +1540,14 @@ func (q *Queries) GetRiderNotice(ctx context.Context, id int64) (RiderNotice, er
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
 
 const getRiderNoticeForUpdate = `-- name: GetRiderNoticeForUpdate :one
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1
 FOR UPDATE
@@ -1560,6 +1570,8 @@ func (q *Queries) GetRiderNoticeForUpdate(ctx context.Context, id int64) (RiderN
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }
@@ -2197,7 +2209,7 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 }
 
 const listEndedRiderNotices = `-- name: ListEndedRiderNotices :many
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE ended_at IS NOT NULL OR ends_at <= $1
 ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
@@ -2234,6 +2246,8 @@ func (q *Queries) ListEndedRiderNotices(ctx context.Context, arg ListEndedRiderN
 			&i.EndedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Language,
+			&i.Translations,
 		); err != nil {
 			return nil, err
 		}
@@ -2470,7 +2484,7 @@ func (q *Queries) ListOpenAlertHistory(ctx context.Context) ([]ListOpenAlertHist
 }
 
 const listOpenRiderNotices = `-- name: ListOpenRiderNotices :many
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE ended_at IS NULL AND (ends_at IS NULL OR ends_at > $1)
 ORDER BY starts_at, id
@@ -2499,6 +2513,8 @@ func (q *Queries) ListOpenRiderNotices(ctx context.Context, now pgtype.Timestamp
 			&i.EndedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Language,
+			&i.Translations,
 		); err != nil {
 			return nil, err
 		}
@@ -4067,20 +4083,22 @@ func (q *Queries) UpdateRideProgress(ctx context.Context, arg UpdateRideProgress
 const updateRiderNotice = `-- name: UpdateRiderNotice :one
 UPDATE rider_notices
 SET effect = $2, cause = $3, header = $4, description = $5, url = $6, starts_at = $7, ends_at = $8,
-    updated_at = NOW()
+    updated_at = NOW(), language = $9, translations = $10
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 `
 
 type UpdateRiderNoticeParams struct {
-	ID          int64
-	Effect      string
-	Cause       string
-	Header      string
-	Description string
-	Url         string
-	StartsAt    pgtype.Timestamptz
-	EndsAt      pgtype.Timestamptz
+	ID           int64
+	Effect       string
+	Cause        string
+	Header       string
+	Description  string
+	Url          string
+	StartsAt     pgtype.Timestamptz
+	EndsAt       pgtype.Timestamptz
+	Language     string
+	Translations []byte
 }
 
 func (q *Queries) UpdateRiderNotice(ctx context.Context, arg UpdateRiderNoticeParams) (RiderNotice, error) {
@@ -4093,6 +4111,8 @@ func (q *Queries) UpdateRiderNotice(ctx context.Context, arg UpdateRiderNoticePa
 		arg.Url,
 		arg.StartsAt,
 		arg.EndsAt,
+		arg.Language,
+		arg.Translations,
 	)
 	var i RiderNotice
 	err := row.Scan(
@@ -4107,6 +4127,8 @@ func (q *Queries) UpdateRiderNotice(ctx context.Context, arg UpdateRiderNoticePa
 		&i.EndedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Language,
+		&i.Translations,
 	)
 	return i, err
 }

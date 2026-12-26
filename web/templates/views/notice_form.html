@@ -84,6 +84,29 @@
       <div class="help" id="description-help">What riders should do instead. Plain text; line breaks are kept.</div>
     </div>
 
+    {{if or (not $ro) .Language .Translations}}
+    <details class="field"{{if or .Language .Translations (eq .ErrorField "language") (eq .ErrorField "translations")}} open{{end}}>
+      <summary class="label">Notice languages</summary>
+      <div class="field">
+        <label class="label" for="notice-language">Main language</label>
+        <input class="input" id="notice-language" name="language" value="{{.Language}}" maxlength="{{$.MaxLanguage}}" placeholder="{{if $.ScheduleLanguage}}{{$.ScheduleLanguage}}{{else}}en{{end}}"{{if $ro}} readonly{{end}} aria-describedby="notice-language-help"{{if eq .ErrorField "language"}} aria-invalid="true"{{end}}>
+        <p class="help" id="notice-language-help">{{if $.ScheduleLanguage}}Blank uses the schedule language ({{$.ScheduleLanguage}}).{{else}}Enter the main text's language when adding a translation.{{end}} Use a tag such as en or es-MX.</p>
+      </div>
+      {{if or (eq .ErrorField "language") (eq .ErrorField "translations")}}<p class="field-error">{{.Error}}</p>{{end}}
+      {{range $.TranslatedText}}
+      <fieldset class="field">
+        <legend class="label">Translation {{.Number}}</legend>
+        <label class="help" for="notice-language-{{.Number}}">Language</label>
+        <input class="input" id="notice-language-{{.Number}}" name="translation_language" value="{{.Language}}" maxlength="{{$.MaxLanguage}}"{{if $ro}} readonly{{end}}>
+        <label class="help" for="notice-header-{{.Number}}">Header</label>
+        <input class="input" id="notice-header-{{.Number}}" name="translation_header" value="{{.Header}}" maxlength="{{$.MaxHeader}}"{{if $ro}} readonly{{end}}>
+        <label class="help" for="notice-description-{{.Number}}">Description</label>
+        <textarea class="input nt-area" id="notice-description-{{.Number}}" name="translation_description" maxlength="{{$.MaxDescription}}"{{if $ro}} readonly{{end}}>{{.Description}}</textarea>
+      </fieldset>
+      {{end}}
+    </details>
+    {{end}}
+
     <div class="nt-two">
       <div class="field">
         <label class="label" for="cause">Cause</label>
@@ -115,7 +138,7 @@
         <div class="tx" id="pv-text" data-empty="What riders should do instead">{{.Description}}</div>
         <div class="lk" id="pv-link"{{if not .URL}} hidden{{end}}>{{template "icon-sm" "open_in_new"}}<span>{{.URL}}</span></div>
       </div>
-      <p class="card-foot">Each app lays a notice out its own way. The words are these.</p>
+      <p class="card-foot">This previews the main text. Rider apps can choose a matching translation.</p>
     </section>
     <section class="card" aria-labelledby="reach-h">
       <div class="card-head"><h3 id="reach-h">Reach</h3></div>

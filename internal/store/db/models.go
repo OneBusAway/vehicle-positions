@@ -181,17 +181,19 @@ type Rider struct {
 }
 
 type RiderNotice struct {
-	ID          int64
-	Effect      string
-	Cause       string
-	Header      string
-	Description string
-	Url         string
-	StartsAt    pgtype.Timestamptz
-	EndsAt      pgtype.Timestamptz
-	EndedAt     pgtype.Timestamptz
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
+	ID           int64
+	Effect       string
+	Cause        string
+	Header       string
+	Description  string
+	Url          string
+	StartsAt     pgtype.Timestamptz
+	EndsAt       pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+	Language     string
+	Translations []byte
 }
 
 type RiderNoticeTarget struct {
