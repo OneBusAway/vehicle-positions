@@ -22,6 +22,7 @@
   map.on("zoomstart", function () { box.classList.add("is-zooming"); });
   map.on("zoomend", function () { requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.remove("is-zooming"); }); }); });
 
+  var agencyTag = null, tagSig = "";
   var routes = {}, routesOk = false, heads = {}, askedHeads = {}, trips = {};
   var markers = {}, last = null, filter = "all", picked = null, follow = false, listOpen = !phone.matches, lastOk = 0;
   // emptyShut: the list was closed because nothing was reporting, not by the dispatcher.
@@ -63,8 +64,8 @@
   function speed(v) { return Math.round(v.speed * 3.6) + " km/h"; }
   // On a desktop the route chips wrap to more rows when there are many routes. The list starts below the last row,
   // and a fit keeps the vehicles out from under them.
-  function chipsH() { return Math.max(36, $("map-chips").offsetHeight); }
-  new ResizeObserver(function () { root.style.setProperty("--chips", chipsH() + "px"); }).observe($("map-chips"));
+  function chipsH() { return Math.max(36, $("map-filters").offsetHeight); }
+  new ResizeObserver(function () { root.style.setProperty("--chips", chipsH() + "px"); }).observe($("map-filters"));
   function pads() { return { paddingTopLeft: [listOpen && !phone.matches ? 352 : 24, phone.matches ? 84 : chipsH() + 48], paddingBottomRight: [picked && !phone.matches ? 384 : 72, phone.matches ? 220 : 48] }; }
   // A rebuilt list, chip row or card keeps the keyboard where it was, or on the fallback when that control is gone.
   function keepFocus(host, build, fallback) {
@@ -165,7 +166,8 @@
     }
     m.mk.getElement().style.display = shown(v) ? "" : "none";
   }
-  function shown(v) { return filter === "all" || (filter === "attn" ? needs(v) : (v.route_id || "") === filter); }
+  function inAgency(v) { return agencyTag === null || (v.agency_tag || "") === agencyTag; }
+  function shown(v) { return inAgency(v) && (filter === "all" || (filter === "attn" ? needs(v) : (v.route_id || "") === filter)); }
   function restyle() { Object.keys(markers).forEach(function (id) { upsert(markers[id].v, true); }); }
 
   // Markers are updated fifty to a frame, so a poll with 200 vehicles never blocks a frame for long.
@@ -192,6 +194,7 @@
       leave(markers[id]); delete markers[id];
     });
     // The chips come first, so the first fit knows how many rows of them there are.
+    agencyOptions(live);
     chips(live);
     if (firstPaint) {
       if (live.count) fit(false); else placeOnSchedule();
@@ -203,6 +206,10 @@
     dense();
     list(live);
     if (picked && markers[picked]) {
+      if (!inAgency(markers[picked].v)) {
+        closeCard(false);
+        return;
+      }
       cardUpdate(markers[picked].v);
       if (follow) map.panTo(markers[picked].mk.getLatLng(), { animate: !reduce, duration: POLL / 1000, easeLinearity: 1 });
     }
@@ -231,9 +238,25 @@
   map.on("zoomend", function () { requestAnimationFrame(dense); });
 
   /* Filter chips: what needs attention, then every route in the answer. */
+  function agencyOptions(live) {
+    var tags = Array.from(new Set(live.vehicles.map(function (v) { return v.agency_tag || ""; })));
+    if (agencyTag !== null && !tags.includes(agencyTag)) tags.push(agencyTag);
+    tags.sort();
+    var select = $("map-agency");
+    select.hidden = agencyTag === null && !tags.some(Boolean);
+    var sig = JSON.stringify(tags);
+    if (sig === tagSig) return;
+    tagSig = sig;
+    select.replaceChildren(new Option("All agency tags", ""));
+    tags.forEach(function (tag) { select.add(new Option(tag || "Untagged", "tag:" + tag)); });
+    select.value = agencyTag === null ? "" : "tag:" + agencyTag;
+  }
+
   function chips(live) {
-    var host = $("map-chips"), attn = live.vehicles.filter(needs).length, per = {};
-    live.vehicles.forEach(function (v) { var k = v.route_id || ""; per[k] = (per[k] || 0) + 1; });
+    var scoped = live.vehicles.filter(inAgency);
+    var host = $("map-chips"), attn = scoped.filter(needs).length, per = {};
+    scoped.forEach(function (v) { var k = v.route_id || ""; per[k] = (per[k] || 0) + 1; });
+    $("map-agency-empty").hidden = !live.count || scoped.length > 0;
     // A filter that no vehicle matches any more goes back to All, so the map never stands empty with vehicles on it.
     if (filter === "attn" ? !attn : filter !== "all" && !(filter in per)) { filter = "all"; restyle(); }
     var sig = filter + "|" + attn + "|" + JSON.stringify(per);
@@ -253,7 +276,7 @@
         });
         host.appendChild(b);
       }
-      chip("all", "All", live.count);
+      chip("all", "All", scoped.length);
       if (attn) chip("attn", "Needs attention", attn, " chip-warn");
       Object.keys(per).sort().forEach(function (id) { chip(id, routeName(id), per[id]); });
     });
@@ -268,9 +291,10 @@
     return { q: false, sub: where + (v.speed == null ? "" : ", " + speed(v)), age: agoText(ageOf(v)) };
   }
   function list(live) {
-    var host = $("fleet-list"), groups = {}, keys = [], folds = live.count > 40;
-    $("map-count").textContent = String(live.count);
-    live.vehicles.forEach(function (v) {
+    var scoped = live.vehicles.filter(inAgency);
+    var host = $("fleet-list"), groups = {}, keys = [], folds = scoped.length > 40;
+    $("map-count").textContent = String(scoped.length);
+    scoped.forEach(function (v) {
       var n = needs(v), key = v.route_id || "";
       if (!shown(v)) return;
       (groups[key] = groups[key] || []).push(v);
@@ -278,7 +302,7 @@
       // Each vehicle's route and name are in the signature, so one that changes route or is renamed moves.
       keys.push(folds && closed[key] ? [key, n] : [key, v.vehicle_id, v.label, n]);
     });
-    var sig = JSON.stringify([filter, folds, keys]);
+    var sig = JSON.stringify([agencyTag, filter, folds, keys]);
     if (sig === listSig) {
       live.vehicles.forEach(function (v) {
         var r = rows[v.vehicle_id]; if (!r) return;
@@ -332,6 +356,11 @@
   var picks = 0, tripAsks = 0;
   function pick(id) {
     var mine = ++picks, ask = ++tripAsks;
+    if (id && markers[id] && !inAgency(markers[id].v)) {
+      agencyTag = null;
+      $("map-agency").value = "";
+      restyle(); chips(last); list(last);
+    }
     if (picked && markers[picked]) { markers[picked].el.classList.remove("selected"); markers[picked].mk.setZIndexOffset(markers[picked].attn ? 1000 : 0); }
     if (picked && rows[picked]) rows[picked].row.removeAttribute("aria-current");
     picked = id; follow = false; routeLayer.clearLayers();
@@ -502,6 +531,12 @@
   }
 
   /* Controls */
+  $("map-agency").addEventListener("change", function (event) {
+    agencyTag = event.target.value ? event.target.value.slice(4) : null;
+    if (!last) return;
+    if (picked && markers[picked] && !inAgency(markers[picked].v)) closeCard(false);
+    restyle(); chips(last); list(last); fit(true);
+  });
   function setList(open) { listOpen = open; $("map-list").hidden = !open; $("map-list-open").hidden = open; }
   setList(listOpen);
   $("map-list-close").addEventListener("click", function () { emptyShut = false; setList(false); $("map-list-open").focus(); });

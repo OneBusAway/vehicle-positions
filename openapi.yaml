@@ -3631,6 +3631,7 @@ components:
         - schedule_deviation_s
         - reported_at
         - updated_at
+        - agency_tag
       properties:
         vehicle_id:
           $ref: '#/components/schemas/VehicleID'
@@ -3639,6 +3640,9 @@ components:
           description: |
             The vehicle's label, or the vehicle id when the vehicle has no
             row in the vehicles table.
+        agency_tag:
+          type: string
+          description: Registry agency tag, or an empty string when the vehicle has no tag.
         latitude:
           type: number
           format: double

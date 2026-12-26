@@ -3367,6 +3367,38 @@ func (q *Queries) ListUsersByVehicle(ctx context.Context, vehicleID string) ([]U
 	return items, nil
 }
 
+const listVehicleIdentities = `-- name: ListVehicleIdentities :many
+SELECT id, label, agency_tag
+FROM vehicles
+WHERE id = ANY($1::TEXT[])
+`
+
+type ListVehicleIdentitiesRow struct {
+	ID        string
+	Label     string
+	AgencyTag string
+}
+
+func (q *Queries) ListVehicleIdentities(ctx context.Context, ids []string) ([]ListVehicleIdentitiesRow, error) {
+	rows, err := q.db.Query(ctx, listVehicleIdentities, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVehicleIdentitiesRow
+	for rows.Next() {
+		var i ListVehicleIdentitiesRow
+		if err := rows.Scan(&i.ID, &i.Label, &i.AgencyTag); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVehicles = `-- name: ListVehicles :many
 SELECT id, label, agency_tag, active, created_at, updated_at
 FROM vehicles
