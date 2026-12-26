@@ -113,7 +113,7 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 	// counted from twelve hours before its noon, as GTFS has them, which is
 	// midnight except on the days the clocks change.
 	loc := ix.Timezone()
-	first := r.From.In(loc).AddDate(0, 0, -1)
+	first, _, _ := ix.ServiceDateRange(r.From, ix.LatestServiceTime())
 	var days []string
 	var begins []time.Time
 	for noon := time.Date(first.Year(), first.Month(), first.Day(), 12, 0, 0, 0, loc); ; noon = noon.AddDate(0, 0, 1) {
