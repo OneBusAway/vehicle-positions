@@ -1066,7 +1066,8 @@ that ran it (**Not run** if none), how it left the first stop and reached the
 last, and its own on-time share. Inside the on-time window a stop says **On
 time** with the difference beside it; outside it, how early or late.
 **Replay** opens the trip's page, with its time at every stop. **All routes**
-goes back.
+goes back. The route's **Alerts** section shows alerts raised on that service
+day, broken down by kind, with how many are still open and the times to clear.
 
 A route with frequent service also gets **Bunched** and **Long gaps** tiles
 and a card for each direction, such as **Runs to Downtown**, listing its runs

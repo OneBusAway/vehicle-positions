@@ -43,7 +43,7 @@ func (n *NoopStore) ListClearedAlerts(_ context.Context, _, _ string, _, _ int) 
 	return make([]alerting.ClearedAlert, 0), nil
 }
 
-func (n *NoopStore) ListAlertsRaisedBetween(_ context.Context, _, _ time.Time) ([]store.RaisedAlert, error) {
+func (n *NoopStore) ListAlertsRaisedBetween(_ context.Context, _, _ time.Time, _ string) ([]store.RaisedAlert, error) {
 	return make([]store.RaisedAlert, 0), nil
 }
 
