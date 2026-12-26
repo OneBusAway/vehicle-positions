@@ -4,12 +4,13 @@
     <h2 class="h1">{{.Headline}}</h2>
     <p class="lede">Drivers sign in to the app. Admins and viewers sign in here, and a viewer can look but not change anything.</p>
   </div>
-  {{if not .Shell.ReadOnly}}
   <div class="page-actions">
+    <a class="btn btn-outline" href="/admin/users/assignments.csv">{{template "icon" "download"}}Export assignments</a>
+    {{if not .Shell.ReadOnly}}
     <a class="btn btn-outline" href="/admin/import/drivers">{{template "icon" "upload_file"}}Import drivers</a>
     <a class="btn btn-primary" href="/admin/users/new">{{template "icon" "add"}}New user</a>
+    {{end}}
   </div>
-  {{end}}
 </div>
 <section class="card">
   {{/* No page param: a new search starts over at page 1. active and role ride along so the search survives them. */}}
