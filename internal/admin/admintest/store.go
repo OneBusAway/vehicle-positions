@@ -391,6 +391,10 @@ func (n *NoopStore) ListScheduledAlertWebhookRetries(
 	return nil, nil
 }
 
+func (f *NoopStore) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
+	return false, nil
+}
+
 func (n *NoopStore) ClaimPendingAlertWebhooks(_ context.Context, _ time.Time, limit int) ([]alerting.WebhookOutboxEntry, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
@@ -473,7 +477,9 @@ func (n *NoopStore) isWebhookSuperseded(entry alerting.WebhookOutboxEntry) bool 
 		return false
 	}
 	for _, other := range n.outbox {
-		if other.ID > entry.ID {
+		isLater := other.CreatedAt.After(entry.CreatedAt) ||
+			(other.CreatedAt.Equal(entry.CreatedAt) && other.ID > entry.ID)
+		if isLater {
 			var op struct {
 				Kind       string `json:"kind"`
 				TripID     int64  `json:"trip_id"`

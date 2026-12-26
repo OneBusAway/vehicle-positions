@@ -739,6 +739,57 @@ func TestStore_AlertWebhookOutbox_RetryAllSendsAnAlertOnce(t *testing.T) {
 	assert.Equal(t, ids[0], failed[0].ID, "the older post must stay failed")
 }
 
+func TestStore_AlertWebhook_RetryUsesCreatedAtBeforeID(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+
+	_, err := store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	now := time.Now()
+	payload := []byte(`{"event":"raised","kind":"quiet","trip_id":2010,"gtfs_trip_id":"T-ORDER-1"}`)
+
+	enqueueAndFail := func(createdAt time.Time) int64 {
+		t.Helper()
+
+		id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:       uuid.NewString(),
+			EventType:     "raised",
+			Payload:       payload,
+			NextAttemptAt: now,
+			CreatedAt:     createdAt,
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.FailAlertWebhookAttempt(ctx, id, now, 5, 5, "chat endpoint down"))
+		return id
+	}
+
+	// Insert the newer event first, giving it a lower ID, then insert the
+	// older event with a higher ID. ID order therefore disagrees with time.
+	newerID := enqueueAndFail(now.Add(time.Minute))
+	olderID := enqueueAndFail(now)
+	assert.Less(t, newerID, olderID)
+
+	// A single retry must leave the older event failed because it is
+	// superseded by the newer event, despite its higher ID.
+	n, err := store.RetryFailedAlertWebhook(ctx, olderID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), n)
+
+	// Retry All should retry only the chronologically newer event.
+	n, err = store.RetryAllFailedAlertWebhooks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+
+	failed, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, failed, 1)
+	assert.Equal(t, olderID, failed[0].ID)
+}
+
 func TestStore_AlertWebhook_Retry_RaisedOfAnEndedAlert(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()
@@ -960,6 +1011,64 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedSkipsWhenNewerRaisedExists(t 
 	assert.Empty(t, unsent, "must skip cleared alert when a newer raised exists for the same alert")
 }
 
+func TestStore_AlertWebhookOutbox_ListUnsentClearedSkipsWhenNewerRaisedPendingOrFailed(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+	trip := storetest.StartAlertTrip(t, store)
+
+	// Alert 1 is raised and delivered.
+	alert1ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime))
+	require.NoError(t, err)
+
+	entry1 := alerting.WebhookOutboxEntry{
+		EventID:        "evt-pending-1",
+		AlertHistoryID: &alert1ID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-pending-1","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt:  historyTime,
+		CreatedAt:      historyTime,
+	}
+	outbox1ID, err := store.EnqueueAlertWebhook(ctx, entry1)
+	require.NoError(t, err)
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outbox1ID, historyTime, 1))
+
+	// Alert 1 is cleared, but its cleared webhook wasn't queued.
+	require.NoError(t, store.ClearAlert(ctx, alert1ID, historyTime.Add(2*time.Minute)))
+
+	// The same alert is raised again, but this newer raise remains pending.
+	t2 := historyTime.Add(5 * time.Minute)
+	alert2ID, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, t2, trip, t2))
+	require.NoError(t, err)
+	require.NotEqual(t, alert1ID, alert2ID)
+
+	entry2 := alerting.WebhookOutboxEntry{
+		EventID:        "evt-pending-2",
+		AlertHistoryID: &alert2ID,
+		EventType:      "raised",
+		Payload:        []byte(fmt.Sprintf(`{"event":"raised","id":"evt-pending-2","kind":"quiet","trip_id":%d,"gtfs_trip_id":%q}`, trip.ID, trip.GtfsTripID)),
+		NextAttemptAt:  t2,
+		CreatedAt:      t2,
+	}
+	outbox2ID, err := store.EnqueueAlertWebhook(ctx, entry2)
+	require.NoError(t, err)
+
+	// Do not replay an old clear over a newer raise, even while that raise is pending.
+	unsent, err := store.ListUnsentClearedAlertHistory(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsent)
+	// A failed newer raise must also prevent replaying the old clear.
+	require.NoError(t, store.FailAlertWebhookAttempt(
+		ctx, outbox2ID, t2.Add(time.Minute), 1, 1, "permanent failure",
+	))
+	unsent, err = store.ListUnsentClearedAlertHistory(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsent, "do not replay an old clear over a newer failed raise")
+}
+
 func TestStore_AlertWebhookOutbox_ListUnsentClearedIgnoresPriorCleared(t *testing.T) {
 	t.Run("legacy cleared from prior episode does not suppress newer episode", func(t *testing.T) {
 		store := storetest.New(t)
@@ -1060,6 +1169,64 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedIgnoresPriorCleared(t *testin
 	})
 }
 
+func TestStore_AlertWebhookOutbox_HasPendingAlertWebhook(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+
+	_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	trip := storetest.StartAlertTrip(t, store)
+	createdAt := historyTime
+
+	outboxID, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:   "evt-has-pending",
+		EventType: "raised",
+		Payload: []byte(fmt.Sprintf(
+			`{"kind":%q,"trip_id":%d,"gtfs_trip_id":%q}`,
+			string(alerting.AlertQuiet), trip.ID, trip.GtfsTripID,
+		)),
+		NextAttemptAt: createdAt,
+		CreatedAt:     createdAt,
+	})
+	require.NoError(t, err)
+	require.Positive(t, outboxID)
+
+	equalPending, err := store.HasPendingAlertWebhook(
+		ctx,
+		string(alerting.AlertQuiet),
+		trip.ID,
+		trip.GtfsTripID,
+		createdAt,
+	)
+	require.NoError(t, err)
+	assert.True(t, equalPending, "row with the same timestamp must be treated as a predecessor")
+
+	pending, err := store.HasPendingAlertWebhook(
+		ctx,
+		string(alerting.AlertQuiet),
+		trip.ID,
+		trip.GtfsTripID,
+		createdAt.Add(time.Second),
+	)
+	require.NoError(t, err)
+	assert.True(t, pending, "matching pending outbox row should be found")
+
+	require.NoError(t, store.MarkAlertWebhookDelivered(ctx, outboxID, createdAt.Add(time.Second), 1))
+
+	pending, err = store.HasPendingAlertWebhook(
+		ctx,
+		string(alerting.AlertQuiet),
+		trip.ID,
+		trip.GtfsTripID,
+		createdAt.Add(time.Second),
+	)
+	require.NoError(t, err)
+	assert.False(t, pending, "delivered row should not count as pending")
+}
+
 // The Alerts page hides Retry where AlertOver is true, so it has to be true for
 // the raised posts RetryFailedAlertWebhook refuses as ended, and no others.
 func TestStore_AlertWebhook_ListFailed_AlertOver(t *testing.T) {
@@ -1128,4 +1295,78 @@ func TestStore_AlertWebhook_ListFailed_AlertOver(t *testing.T) {
 		endedCleared: false,
 		prunedRaised: false,
 	}, alertOver)
+}
+
+func TestStore_AlertWebhookOutbox_RetryUsesCreatedAtThenID(t *testing.T) {
+	for _, retryAll := range []bool{false, true} {
+		name := "single retry"
+		if retryAll {
+			name = "retry all"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			store := storetest.New(t)
+			ctx := context.Background()
+
+			_, err := store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, _ = store.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+			})
+
+			trip := storetest.StartAlertTrip(t, store)
+
+			enqueueFailed := func(eventID string, createdAt time.Time) int64 {
+				t.Helper()
+
+				payload := []byte(fmt.Sprintf(
+					`{"event":"raised","id":%q,"kind":%q,"trip_id":%d,"gtfs_trip_id":%q}`,
+					eventID,
+					string(alerting.AlertQuiet),
+					trip.ID,
+					trip.GtfsTripID,
+				))
+
+				id, err := store.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+					EventID:       eventID,
+					EventType:     "raised",
+					Payload:       payload,
+					NextAttemptAt: createdAt,
+					CreatedAt:     createdAt,
+				})
+				require.NoError(t, err)
+				require.Positive(t, id)
+
+				require.NoError(t, store.FailAlertWebhookAttempt(
+					ctx, id, createdAt, 1, 1, "test failure",
+				))
+				return id
+			}
+
+			// Insert the newer event first, so it has the lower database ID.
+			newerID := enqueueFailed("evt-newer-lower-id", historyTime.Add(time.Minute))
+			olderID := enqueueFailed("evt-older-higher-id", historyTime)
+			require.Greater(t, olderID, newerID)
+
+			if retryAll {
+				retried, err := store.RetryAllFailedAlertWebhooks(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), retried)
+
+				failed, err := store.ListFailedAlertWebhooks(ctx, 10, 0)
+				require.NoError(t, err)
+				require.Len(t, failed, 1)
+				assert.Equal(t, olderID, failed[0].ID)
+				return
+			}
+
+			retried, err := store.RetryFailedAlertWebhook(ctx, newerID)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), retried, "the newer event should be retryable")
+
+			retried, err = store.RetryFailedAlertWebhook(ctx, olderID)
+			require.NoError(t, err)
+			assert.Zero(t, retried, "the older event should remain superseded")
+		})
+	}
 }

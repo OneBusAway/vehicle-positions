@@ -177,12 +177,12 @@ WHERE id IN (
           SELECT 1
           FROM alert_webhook_outbox r
           WHERE r.status = 'pending'
-            AND r.id < pending.id
+            AND (r.created_at, r.id) < (pending.created_at, pending.id)
             AND r.payload->>'kind' = pending.payload->>'kind'
             AND (r.payload->>'trip_id')::bigint = (pending.payload->>'trip_id')::bigint
             AND r.payload->>'gtfs_trip_id' = pending.payload->>'gtfs_trip_id'
       )
-    ORDER BY pending.id
+    ORDER BY pending.created_at, pending.id
     LIMIT $3
     FOR UPDATE SKIP LOCKED
 )
@@ -1008,6 +1008,8 @@ INSERT INTO alert_webhook_outbox (
             WHERE kind = ($3::jsonb)->>'kind'
               AND trip_id = (($3::jsonb)->>'trip_id')::bigint
               AND gtfs_trip_id = ($3::jsonb)->>'gtfs_trip_id'
+              AND date_trunc('microsecond', raised_at) =
+                  date_trunc('microsecond', (($3::jsonb)->>'since')::timestamptz)
               AND cleared_at IS NULL
             ORDER BY id DESC
             LIMIT 1
@@ -2372,7 +2374,7 @@ SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id, 
 FROM alert_history ah
 LEFT JOIN vehicles v ON v.id = ah.vehicle_id
 LEFT JOIN LATERAL (
-    SELECT id, payload
+    SELECT id, payload, created_at
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
@@ -2386,7 +2388,7 @@ LEFT JOIN LATERAL (
               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
           )
       )
-    ORDER BY id DESC
+    ORDER BY created_at DESC, id DESC
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NULL
@@ -2395,16 +2397,22 @@ WHERE ah.cleared_at IS NULL
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
         AND (
-            (c.alert_history_id = ah.id AND (awo.id IS NULL OR c.id > awo.id))
-            OR (
-                c.alert_history_id IS NULL
-                AND awo.id IS NOT NULL
-                AND c.id > awo.id
-                AND c.payload->>'kind' = ah.kind
-                AND (c.payload->>'trip_id')::bigint = ah.trip_id
-                AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
-            )
+    (
+        c.alert_history_id = ah.id
+        AND (
+            awo.id IS NULL
+            OR (c.created_at, c.id) > (awo.created_at, awo.id)
         )
+    )
+    OR (
+        c.alert_history_id IS NULL
+        AND awo.id IS NOT NULL
+        AND (c.created_at, c.id) > (awo.created_at, awo.id)
+        AND c.payload->>'kind' = ah.kind
+        AND (c.payload->>'trip_id')::bigint = ah.trip_id
+        AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
+    )
+)
   )
 ORDER BY ah.id
 `
@@ -3104,11 +3112,12 @@ func (q *Queries) ListTripSpans(ctx context.Context, arg ListTripSpansParams) ([
 const listUnsentClearedAlertHistory = `-- name: ListUnsentClearedAlertHistory :many
 SELECT ah.id, ah.kind, ah.vehicle_id, ah.trip_id, ah.gtfs_trip_id, ah.route_id,
        ah.raised_at, ah.cleared_at,
-       COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
+awo.created_at AS raised_event_created_at,
+COALESCE(v.label, awo.payload->>'vehicle_label', '')::text AS vehicle_label
 FROM alert_history ah
 LEFT JOIN vehicles v ON v.id = ah.vehicle_id
 JOIN LATERAL (
-    SELECT id, payload
+    SELECT id, payload, created_at
     FROM alert_webhook_outbox
     WHERE event_type = 'raised'
       AND status != 'failed'
@@ -3122,7 +3131,7 @@ JOIN LATERAL (
               AND date_trunc('microsecond', (payload->>'since')::timestamptz) = date_trunc('microsecond', ah.raised_at)
           )
       )
-    ORDER BY id DESC
+    ORDER BY created_at DESC, id DESC
     LIMIT 1
 ) awo ON true
 WHERE ah.cleared_at IS NOT NULL
@@ -3130,23 +3139,23 @@ WHERE ah.cleared_at IS NOT NULL
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
-        AND c.id > awo.id
+        AND (c.created_at, c.id) > (awo.created_at, awo.id)
         AND c.alert_history_id = ah.id
   )
   AND NOT EXISTS (
       SELECT 1
       FROM alert_webhook_outbox c
       WHERE c.event_type = 'cleared'
-        AND c.id > awo.id
+        AND (c.created_at, c.id) > (awo.created_at, awo.id)
         AND c.alert_history_id IS NULL
         AND c.payload->>'kind' = ah.kind
         AND (c.payload->>'trip_id')::bigint = ah.trip_id
         AND c.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
   )
-  AND NOT EXISTS (
+   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
       WHERE later.event_type = 'raised'
-        AND later.id > awo.id
+        AND (later.created_at, later.id) > (awo.created_at, awo.id)
         AND later.payload->>'kind' = ah.kind
         AND (later.payload->>'trip_id')::bigint = ah.trip_id
         AND later.payload->>'gtfs_trip_id' = ah.gtfs_trip_id
@@ -3155,15 +3164,16 @@ ORDER BY ah.cleared_at
 `
 
 type ListUnsentClearedAlertHistoryRow struct {
-	ID           int64
-	Kind         string
-	VehicleID    string
-	TripID       int64
-	GtfsTripID   string
-	RouteID      string
-	RaisedAt     pgtype.Timestamptz
-	ClearedAt    pgtype.Timestamptz
-	VehicleLabel string
+	ID                   int64
+	Kind                 string
+	VehicleID            string
+	TripID               int64
+	GtfsTripID           string
+	RouteID              string
+	RaisedAt             pgtype.Timestamptz
+	ClearedAt            pgtype.Timestamptz
+	RaisedEventCreatedAt pgtype.Timestamptz
+	VehicleLabel         string
 }
 
 // Finds alerts that were cleared in alert_history but whose cleared webhook
@@ -3190,6 +3200,7 @@ func (q *Queries) ListUnsentClearedAlertHistory(ctx context.Context) ([]ListUnse
 			&i.RouteID,
 			&i.RaisedAt,
 			&i.ClearedAt,
+			&i.RaisedEventCreatedAt,
 			&i.VehicleLabel,
 		); err != nil {
 			return nil, err
@@ -3604,7 +3615,8 @@ SET status = 'pending',
 WHERE alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
-      WHERE later.id > alert_webhook_outbox.id
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
@@ -3636,7 +3648,8 @@ WHERE alert_webhook_outbox.id = $2
   AND alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
       SELECT 1 FROM alert_webhook_outbox later
-      WHERE later.id > alert_webhook_outbox.id
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
         AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
         AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
         AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'

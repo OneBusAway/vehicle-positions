@@ -1,7 +1,13 @@
 package alerting
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,4 +114,647 @@ func TestParseRetryAfter(t *testing.T) {
 			assert.Equal(t, tc.want, parseRetryAfter(tc.value, now, 24*time.Hour))
 		})
 	}
+}
+
+type retryDeadlineReclaimStore struct {
+	retryScheduleFailureStore
+
+	mu          sync.Mutex
+	entry       WebhookOutboxEntry
+	deadline    time.Time
+	earlyClaims int
+	delivered   bool
+}
+
+func (s *retryDeadlineReclaimStore) ClaimPendingAlertWebhooks(
+	_ context.Context,
+	now time.Time,
+	_ int,
+) ([]WebhookOutboxEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.delivered {
+		return nil, nil
+	}
+	if now.Before(s.deadline) {
+		s.earlyClaims++
+		if s.earlyClaims > 3 {
+			return nil, nil
+		}
+	}
+	return []WebhookOutboxEntry{s.entry}, nil
+}
+
+func (s *retryDeadlineReclaimStore) MarkAlertWebhookDelivered(
+	context.Context,
+	int64,
+	time.Time,
+	int,
+) error {
+	s.mu.Lock()
+	s.delivered = true
+	s.mu.Unlock()
+	return nil
+}
+
+func TestAlertWebhookRetryDeadlineDoesNotDuplicateReclaimedOutboxRow(t *testing.T) {
+	requests := make(chan time.Time, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case requests <- time.Now():
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	payload := alertWebhookPayload{
+		ID:        "evt-retry-deadline-reclaim",
+		Event:     alertRaised,
+		Kind:      "quiet",
+		VehicleID: "bus-1",
+		TripID:    1,
+		Text:      "test alert",
+	}
+	body, err := json.Marshal(payload)
+	require.NoError(t, err)
+
+	createdAt := time.Now()
+	store := &retryDeadlineReclaimStore{
+		entry: WebhookOutboxEntry{
+			ID:        1,
+			Payload:   body,
+			Attempts:  1,
+			CreatedAt: createdAt,
+		},
+		deadline: deadline,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &alertWebhook{
+		cfg:    AlertWebhookConfig{url: server.URL, Host: "test"},
+		store:  store,
+		client: server.Client(),
+		timing: AlertWebhookTiming{
+			Interval: 5 * time.Millisecond,
+			Timeout:  time.Second,
+			Backoff:  []time.Duration{time.Second},
+		},
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+	}
+
+	ev := alertWebhookEvent{
+		outboxID:  1,
+		payload:   payload,
+		key:       alertKey{kind: "quiet", tripID: 1},
+		attempts:  1,
+		createdAt: createdAt,
+	}
+	h.settle(ev, webhookDeliveryResult{
+		err:      errors.New("HTTP 503"),
+		retryAt:  deadline,
+		attempts: 1,
+	})
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.sendQueued()
+	}()
+	defer func() {
+		cancel()
+		h.wg.Wait()
+	}()
+
+	remaining := time.Until(deadline)
+	require.Greater(t, remaining, time.Duration(0))
+
+	var sentAt time.Time
+	select {
+	case sentAt = <-requests:
+	case <-time.After(remaining):
+	}
+	if sentAt.IsZero() {
+		select {
+		case sentAt = <-requests:
+		case <-time.After(2 * time.Second):
+			t.Fatal("outbox row was not sent after its retry deadline")
+		}
+	}
+	assert.False(t, sentAt.Before(deadline), "row was sent before its retry deadline")
+
+	select {
+	case duplicateAt := <-requests:
+		t.Fatalf("outbox row was sent more than once; duplicate at %v", duplicateAt)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	store.mu.Lock()
+	earlyClaims := store.earlyClaims
+	delivered := store.delivered
+	store.mu.Unlock()
+
+	assert.GreaterOrEqual(t, earlyClaims, 2, "fake store should return the row on repeated claims")
+	assert.True(t, delivered, "the outbox row should be marked delivered")
+}
+
+type retryScheduleFailureStore struct {
+	AlertWebhookStore
+}
+
+func (retryScheduleFailureStore) FailAlertWebhookAttempt(
+	context.Context,
+	int64,
+	time.Time,
+	int,
+	int,
+	string,
+) error {
+	return errors.New("retry schedule write failed")
+}
+
+func (retryScheduleFailureStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	return 0, nil
+}
+
+func (retryScheduleFailureStore) ListScheduledAlertWebhookRetries(
+	context.Context,
+	int,
+) ([]WebhookRetrySchedule, error) {
+	return nil, nil
+}
+
+func TestAlertWebhookRetryScheduleWriteFailureDoesNotExposeRetryAt(t *testing.T) {
+	h := &alertWebhook{
+		cfg:    AlertWebhookConfig{Host: "test"},
+		store:  retryScheduleFailureStore{},
+		timing: AlertWebhookTiming{Backoff: []time.Duration{time.Second}},
+		failed: make(map[alertKey]struct{}),
+	}
+
+	ev := alertWebhookEvent{
+		outboxID: 1,
+		payload: alertWebhookPayload{
+			ID:    "evt-retry-write-fail",
+			Event: alertRaised,
+		},
+	}
+	result := webhookDeliveryResult{
+		err:      errors.New("HTTP 503"),
+		retryAt:  time.Now().Add(time.Minute),
+		attempts: 1,
+	}
+
+	h.settle(ev, result)
+
+	h.mu.Lock()
+	deadline, retained := h.retryDeadlines[ev.outboxID]
+	h.mu.Unlock()
+
+	require.True(t, retained, "failed schedule write should retain the in-memory deadline")
+	assert.Equal(t, result.retryAt, deadline)
+
+	status := h.status()
+	require.NotNil(t, status.Last)
+	assert.True(t, status.RetryAt.IsZero(), "failed schedule write must not expose a retry deadline")
+	assert.True(t, status.Last.RetryAt.IsZero(), "last delivery must not claim the retry was scheduled")
+}
+
+func TestAlertWebhookRetryDeadlineGuardHoldsQueuedOutboxEvent(t *testing.T) {
+	requests := make(chan time.Time, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case requests <- time.Now():
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	deadline := time.Now().Add(350 * time.Millisecond)
+
+	h := &alertWebhook{
+		cfg:    AlertWebhookConfig{url: server.URL, Host: "test"},
+		client: server.Client(),
+		timing: AlertWebhookTiming{
+			Interval: 5 * time.Millisecond,
+			Backoff:  []time.Duration{time.Second},
+		},
+		ctx:            ctx,
+		cancel:         cancel,
+		wake:           make(chan struct{}, 1),
+		checkDone:      make(chan struct{}),
+		failed:         make(map[alertKey]struct{}),
+		retryDeadlines: map[int64]time.Time{1: deadline},
+		queue: []alertWebhookEvent{{
+			outboxID: 1,
+			payload: alertWebhookPayload{
+				ID:    "evt-retry-deadline-guard",
+				Event: alertRaised,
+			},
+			key:       alertKey{kind: "quiet", tripID: 1},
+			createdAt: time.Now(),
+		}},
+	}
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.sendQueued()
+	}()
+	defer func() {
+		cancel()
+		h.wg.Wait()
+	}()
+
+	select {
+	case sentAt := <-requests:
+		t.Fatalf("outbox event was sent before its Retry-After deadline: %v", sentAt)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	select {
+	case sentAt := <-requests:
+		assert.False(t, sentAt.Before(deadline), "event must not be sent before its Retry-After deadline")
+	case <-time.After(2 * time.Second):
+		t.Fatal("outbox event was not sent after its Retry-After deadline")
+	}
+}
+
+type retryAfterSignalBody struct {
+	io.ReadCloser
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *retryAfterSignalBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.started) })
+	return b.ReadCloser.Read(p)
+}
+
+type retryAfterSignalTransport struct {
+	next     http.RoundTripper
+	bodyRead chan struct{}
+}
+
+func (t retryAfterSignalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err == nil {
+		resp.Body = &retryAfterSignalBody{
+			ReadCloser: resp.Body,
+			started:    t.bodyRead,
+		}
+	}
+	return resp, err
+}
+
+type retryAfterStopStore struct {
+	AlertWebhookStore
+	writeStarted chan struct{}
+	releaseWrite chan struct{}
+	retryAt      time.Time
+}
+
+func (s *retryAfterStopStore) ClaimPendingAlertWebhooks(
+	context.Context, time.Time, int,
+) ([]WebhookOutboxEntry, error) {
+	return nil, nil
+}
+
+func (s *retryAfterStopStore) FailAlertWebhookAttempt(
+	ctx context.Context,
+	_ int64,
+	nextAttempt time.Time,
+	_ int,
+	_ int,
+	_ string,
+) error {
+	select {
+	case <-s.writeStarted:
+	default:
+		close(s.writeStarted)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.releaseWrite:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	s.retryAt = nextAttempt
+	return nil
+}
+
+func TestAlertWebhookStopDuringRetryAfterPreservesDeadline(t *testing.T) {
+	responseFlushed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		close(responseFlushed)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	store := &retryAfterStopStore{
+		writeStarted: make(chan struct{}),
+		releaseWrite: make(chan struct{}),
+	}
+
+	bodyRead := make(chan struct{})
+	client := server.Client()
+	client.Transport = retryAfterSignalTransport{
+		next:     client.Transport,
+		bodyRead: bodyRead,
+	}
+
+	h := &alertWebhook{
+		cfg:        AlertWebhookConfig{url: server.URL, Host: "test"},
+		store:      store,
+		timing:     AlertWebhookTiming{Interval: time.Hour, Backoff: []time.Duration{time.Second}},
+		client:     client,
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+		queue: []alertWebhookEvent{{
+			outboxID: 1,
+			payload: alertWebhookPayload{
+				ID:        "evt-stop-retry-after",
+				Event:     alertRaised,
+				Kind:      "quiet",
+				VehicleID: "bus-1",
+			},
+			key:       alertKey{kind: "quiet", tripID: 1},
+			createdAt: time.Now(),
+		}},
+	}
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.sendQueued()
+	}()
+
+	select {
+	case <-responseFlushed:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("server did not flush the 429 response")
+	}
+
+	select {
+	case <-bodyRead:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("client did not start reading the flushed 429 response")
+	}
+
+	stopDone := make(chan struct{})
+	go func() {
+		h.Stop()
+		close(stopDone)
+	}()
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("Stop did not cancel the webhook")
+	}
+
+	select {
+	case <-store.writeStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("retry schedule write did not start after Stop")
+	}
+
+	close(store.releaseWrite)
+
+	select {
+	case <-stopDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not finish")
+	}
+
+	assert.True(t, store.retryAt.After(time.Now().Add(20*time.Second)),
+		"the Retry-After deadline must remain scheduled after Stop")
+}
+
+func TestAlertWebhookStatusClearsExpiredLastRetryAt(t *testing.T) {
+	retryAt := time.Now().Add(-time.Second)
+	storedLast := &AlertWebhookDelivery{RetryAt: retryAt}
+
+	h := &alertWebhook{last: storedLast}
+	status := h.status()
+
+	if status.Last == nil {
+		t.Fatal("expected Last delivery in status")
+	}
+	if !status.Last.RetryAt.IsZero() {
+		t.Errorf("status Last.RetryAt = %v; want zero for expired deadline", status.Last.RetryAt)
+	}
+	if h.last != storedLast || !h.last.RetryAt.Equal(retryAt) {
+		t.Error("status changed the stored Last delivery; it should return a cleared copy")
+	}
+}
+
+type evictedOutboxStore struct {
+	AlertWebhookStore
+
+	mu         sync.Mutex
+	entry      WebhookOutboxEntry
+	leaseUntil time.Time
+	delivered  bool
+	claimCount int
+	delivCount int
+	enqueueErr error
+}
+
+func (s *evictedOutboxStore) EnqueueAlertWebhook(
+	context.Context,
+	WebhookOutboxEntry,
+) (int64, error) {
+	return 0, s.enqueueErr
+}
+
+func (s *evictedOutboxStore) ClaimPendingAlertWebhooks(
+	_ context.Context,
+	now time.Time,
+	_ int,
+) ([]WebhookOutboxEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.delivered || (!s.leaseUntil.IsZero() && now.Before(s.leaseUntil)) {
+		return nil, nil
+	}
+	s.claimCount++
+	s.leaseUntil = now.Add(time.Hour)
+	return []WebhookOutboxEntry{s.entry}, nil
+}
+
+func (s *evictedOutboxStore) HasPendingAlertWebhook(
+	context.Context,
+	string,
+	int64,
+	string,
+	time.Time,
+) (bool, error) {
+	return false, nil
+}
+
+func (s *evictedOutboxStore) MarkAlertWebhookDelivered(
+	_ context.Context,
+	id int64,
+	_ time.Time,
+	_ int,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if id == s.entry.ID {
+		s.delivered = true
+		s.delivCount++
+	}
+	return nil
+}
+
+func (s *evictedOutboxStore) expireLease() {
+	s.mu.Lock()
+	s.leaseUntil = time.Time{}
+	s.mu.Unlock()
+}
+
+func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		received = make(map[string]int)
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p alertWebhookPayload
+		if err := json.NewDecoder(r.Body).Decode(&p); err == nil {
+			mu.Lock()
+			received[p.ID]++
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	const outboxID int64 = 42
+	durablePayload := alertWebhookPayload{
+		ID:        "evt-durable-evicted",
+		Event:     alertRaised,
+		Kind:      "quiet",
+		VehicleID: "bus-1",
+		TripID:    1,
+		Text:      "durable alert",
+	}
+	body, err := json.Marshal(durablePayload)
+	require.NoError(t, err)
+
+	store := &evictedOutboxStore{
+		entry: WebhookOutboxEntry{
+			ID:        outboxID,
+			Payload:   body,
+			CreatedAt: time.Now(),
+		},
+		enqueueErr: errors.New("outbox unavailable"),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	h := &alertWebhook{
+		cfg:    AlertWebhookConfig{url: server.URL, Host: "test"},
+		store:  store,
+		client: server.Client(),
+		timing: AlertWebhookTiming{
+			Interval:  time.Hour,
+			Timeout:   time.Second,
+			Backoff:   []time.Duration{time.Second},
+			QueueSize: 2,
+		},
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+	}
+
+	// Claim the durable outbox row so it sits at the head of the queue.
+	require.True(t, h.claimPending())
+
+	// Fill the queue to QueueSize (2), then enqueue one more item to evict it.
+	h.enqueue(alertWebhookEvent{
+		payload: alertWebhookPayload{ID: "evt-fallback-1", Event: alertRaised, Kind: "quiet", TripID: 2},
+		key:     alertKey{kind: "quiet", tripID: 2},
+	})
+	h.enqueue(alertWebhookEvent{
+		payload: alertWebhookPayload{ID: "evt-fallback-2", Event: alertRaised, Kind: "quiet", TripID: 3},
+		key:     alertKey{kind: "quiet", tripID: 3},
+	})
+
+	h.mu.Lock()
+	_, stillClaimed := h.claimedIDs[outboxID]
+	queueLen := len(h.queue)
+	h.mu.Unlock()
+	assert.Equal(t, 2, queueLen)
+	assert.False(t, stillClaimed, "evicting a durable outbox row must remove its ID from claimedIDs")
+
+	// While the lease is still active, claimPending does not reclaim it.
+	assert.False(t, h.claimPending())
+
+	// Once the lease expires, claimPending reclaims the durable row.
+	store.expireLease()
+	require.True(t, h.claimPending())
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.sendQueued()
+	}()
+
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer drainCancel()
+	require.NoError(t, h.Drain(drainCtx))
+
+	cancel()
+	h.wg.Wait()
+
+	mu.Lock()
+	durableDeliveries := received[durablePayload.ID]
+	mu.Unlock()
+	assert.Equal(t, 1, durableDeliveries, "reclaimed durable row must be delivered exactly once")
+
+	store.mu.Lock()
+	delivered := store.delivered
+	delivCount := store.delivCount
+	claimCount := store.claimCount
+	store.mu.Unlock()
+	assert.True(t, delivered)
+	assert.Equal(t, 1, delivCount)
+	assert.Equal(t, 2, claimCount)
+	assert.False(t, h.claimPending())
 }

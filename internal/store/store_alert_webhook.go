@@ -49,15 +49,16 @@ func (s *Store) ListUnsentClearedAlertHistory(ctx context.Context) ([]alerting.C
 	records := make([]alerting.ClearedAlertRecord, len(rows))
 	for i, r := range rows {
 		records[i] = alerting.ClearedAlertRecord{
-			ID:           r.ID,
-			Kind:         r.Kind,
-			VehicleID:    r.VehicleID,
-			VehicleLabel: r.VehicleLabel,
-			TripID:       r.TripID,
-			GtfsTripID:   r.GtfsTripID,
-			RouteID:      r.RouteID,
-			RaisedAt:     r.RaisedAt.Time,
-			ClearedAt:    r.ClearedAt.Time,
+			ID:                   r.ID,
+			Kind:                 r.Kind,
+			VehicleID:            r.VehicleID,
+			VehicleLabel:         r.VehicleLabel,
+			TripID:               r.TripID,
+			GtfsTripID:           r.GtfsTripID,
+			RouteID:              r.RouteID,
+			RaisedAt:             r.RaisedAt.Time,
+			ClearedAt:            r.ClearedAt.Time,
+			RaisedEventCreatedAt: r.RaisedEventCreatedAt.Time,
 		}
 	}
 	return records, nil
@@ -111,6 +112,27 @@ func (s *Store) ListScheduledAlertWebhookRetries(ctx context.Context, limit int)
 		return nil, fmt.Errorf("read scheduled alert webhook retries: %w", err)
 	}
 	return out, nil
+}
+
+// HasPendingAlertWebhook reports whether the outbox still holds a pending row
+// for the same alert that was created at or before createdBefore, so an in-memory
+// fallback post can wait behind it (#1297).
+func (s *Store) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
+	var pending bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM alert_webhook_outbox
+			WHERE status = 'pending'
+			  AND payload->>'kind' = $1
+			  AND (payload->>'trip_id')::bigint = $2
+			  AND payload->>'gtfs_trip_id' = $3
+			  AND created_at <= $4
+		)`, kind, tripID, gtfsTripID, createdBefore).Scan(&pending)
+	if err != nil {
+		return false, fmt.Errorf("has pending alert webhook: %w", err)
+	}
+	return pending, nil
 }
 
 // ClaimPendingAlertWebhooks claims up to limit pending outbox items ready to send.

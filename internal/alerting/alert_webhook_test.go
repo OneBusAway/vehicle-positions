@@ -1115,6 +1115,7 @@ type fakeWebhookStore struct {
 	nextAlertID         int64
 	failDeliver         bool
 	failEnqueue         bool
+	hasPendingFn        func(context.Context, string, int64, string, time.Time) (bool, error)
 	onCountPending      func()
 	onMarkDelivered     func()
 	onListOpen          func()
@@ -1313,6 +1314,17 @@ func (s *fakeWebhookStore) ListScheduledAlertWebhookRetries(_ context.Context, l
 		}
 	}
 	return out, nil
+}
+
+func (s *fakeWebhookStore) HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error) {
+	s.mu.Lock()
+	fn := s.hasPendingFn
+	s.mu.Unlock()
+
+	if fn == nil {
+		return false, nil
+	}
+	return fn(ctx, kind, tripID, gtfsTripID, createdBefore)
 }
 
 func (s *fakeWebhookStore) MarkAlertWebhookDelivered(_ context.Context, id int64, _ time.Time, _ int) error {
@@ -1987,4 +1999,310 @@ func TestAlertWebhook_TransientClearClosesHistoryAndPreventsDuplicateClearedOnRe
 	require.NotNil(t, store.enqueued[2].AlertHistoryID)
 	assert.Equal(t, int64(2), *store.enqueued[2].AlertHistoryID, "recurrence must create a new history row instead of reusing the cleared one")
 	store.mu.Unlock()
+}
+
+func TestAlertWebhook_HeldFallbackRemainsAheadOfNewFallback(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+
+	lookupStarted := make(chan struct{})
+	releaseLookup := make(chan struct{})
+	var lookupMu sync.Mutex
+	lookupCalls := 0
+
+	store := &fakeWebhookStore{
+		failEnqueue: true,
+		hasPendingFn: func(ctx context.Context, _ string, _ int64, _ string, _ time.Time) (bool, error) {
+			lookupMu.Lock()
+			lookupCalls++
+			call := lookupCalls
+			lookupMu.Unlock()
+
+			if call == 1 {
+				close(lookupStarted)
+				select {
+				case <-releaseLookup:
+					return true, nil
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+			}
+			return false, nil
+		},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	// The raise becomes an in-memory fallback and pauses during its pending-row lookup.
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the first pending-row lookup")
+	}
+
+	// Add a later fallback for the same alert while the earlier one is held.
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0.Add(time.Minute))
+	close(releaseLookup)
+
+	receiver.WaitFor(t, 2)
+	payloads := receiver.Payloads(t)
+	require.Len(t, payloads, 2)
+	assert.Equal(t, "raised", payloads[0]["event"], "the held event must stay ahead")
+	assert.Equal(t, "cleared", payloads[1]["event"])
+}
+
+func TestAlertWebhook_HeldFallbackCountsWaitingAndPending(t *testing.T) {
+	ctx := context.Background()
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	// A held in-memory fallback is counted when the database count succeeds.
+	h.SetHeldCountsForTest(1, 1)
+
+	assert.Equal(t, 1, h.Status().Waiting)
+	assert.Equal(t, 1, h.Stats(ctx).Pending)
+}
+
+func TestAlertWebhook_PendingFallbackDoesNotBlockOtherAlert(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{
+		failEnqueue: true,
+		hasPendingFn: func(_ context.Context, _ string, tripID int64, _ string, _ time.Time) (bool, error) {
+			return tripID == 1, nil
+		},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2))
+	h.Check(alertingtest.AlertT0)
+
+	receiver.WaitFor(t, 1)
+	payloads := receiver.Payloads(t)
+	require.Len(t, payloads, 1)
+	assert.Equal(t, "bus-2", payloads[0]["vehicle_id"])
+}
+
+func TestAlertWebhook_PendingLookupErrorHoldsFallbackButNotOtherAlert(t *testing.T) {
+	alertingtest.CaptureWebhookLogs(t)
+
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{
+		failEnqueue: true,
+		hasPendingFn: func(_ context.Context, _ string, tripID int64, _ string, _ time.Time) (bool, error) {
+			if tripID == 1 {
+				return false, errors.New("lookup unavailable")
+			}
+			return false, nil
+		},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertOn("bus-1", 1), alertOn("bus-2", 2))
+	h.Check(alertingtest.AlertT0)
+
+	receiver.WaitFor(t, 1)
+	payloads := receiver.Payloads(t)
+	require.Len(t, payloads, 1)
+	assert.Equal(t, "bus-2", payloads[0]["vehicle_id"])
+}
+
+func TestAlertWebhook_StopPersistsHeldFallback(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	store := &fakeWebhookStore{
+		hasPendingFn: func(
+			_ context.Context,
+			_ string,
+			tripID int64,
+			_ string,
+			_ time.Time,
+		) (bool, error) {
+			return tripID == 1, nil
+		},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	// Enqueue a durable raise first.
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+
+	// Make the clear fall back to memory and remain held behind that raise.
+	store.mu.Lock()
+	store.failEnqueue = true
+	store.mu.Unlock()
+
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0.Add(time.Minute))
+
+	// Shutdown persistence can now write the held fallback.
+	store.mu.Lock()
+	store.failEnqueue = false
+	store.mu.Unlock()
+
+	h.Stop()
+
+	store.mu.Lock()
+	enqueued := append([]alerting.WebhookOutboxEntry(nil), store.enqueued...)
+	store.mu.Unlock()
+
+	var cleared []alerting.WebhookOutboxEntry
+	for _, entry := range enqueued {
+		if entry.EventType == "cleared" {
+			cleared = append(cleared, entry)
+		}
+	}
+
+	require.Len(t, cleared, 1)
+	assert.NotEmpty(t, cleared[0].EventID)
+	assert.NotNil(t, cleared[0].AlertHistoryID)
+}
+
+func TestAlertWebhookRecoveredClearDoesNotPrecedeRaisedEvent(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+
+	raisedAt := alertingtest.AlertT0
+	clearedAt := raisedAt
+	raisedEventCreatedAt := raisedAt
+	wantCreatedAt := raisedEventCreatedAt.Add(time.Microsecond)
+
+	store := &fakeWebhookStore{
+		unsentCleared: []alerting.ClearedAlertRecord{{
+			ID:                   7,
+			Kind:                 string(alerting.AlertQuiet),
+			VehicleID:            "bus-1",
+			VehicleLabel:         "Bus 1",
+			TripID:               1,
+			GtfsTripID:           "trip-1",
+			RouteID:              "route-1",
+			RaisedAt:             raisedAt,
+			ClearedAt:            clearedAt,
+			RaisedEventCreatedAt: raisedEventCreatedAt,
+		}},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	require.Eventually(t, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.enqueued) == 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	store.mu.Lock()
+	entry := store.enqueued[0]
+	store.mu.Unlock()
+
+	assert.Equal(t, "cleared", entry.EventType)
+	assert.Equal(t, wantCreatedAt, entry.CreatedAt,
+		"recovered clear must not be ordered before its raised webhook")
+}
+
+func TestAlertWebhook_DrainWaitsForHeldFallback(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	source := &alertingtest.ScriptedAlerts{}
+	lookupStarted := make(chan struct{}, 1)
+
+	store := &fakeWebhookStore{
+		failEnqueue: true,
+		hasPendingFn: func(
+			_ context.Context,
+			_ string,
+			_ int64,
+			_ string,
+			_ time.Time,
+		) (bool, error) {
+			select {
+			case lookupStarted <- struct{}{}:
+			default:
+			}
+			return true, nil
+		},
+	}
+
+	h := alerting.NewAlertWebhookWithStore(
+		alertingtest.ConfigFor(t, receiver),
+		source,
+		alertingtest.OffRouteSettings,
+		nil,
+		idleWebhookTiming(),
+		store,
+	)
+	t.Cleanup(h.Stop)
+
+	source.Set(nil, alertOn("bus-1", 1))
+	h.Check(alertingtest.AlertT0)
+
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the pending-row lookup")
+	}
+
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer drainCancel()
+
+	err := h.Drain(drainCtx)
+	require.ErrorIs(t, err, context.DeadlineExceeded,
+		"Drain must keep waiting while a fallback is held")
 }

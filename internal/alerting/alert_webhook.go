@@ -198,15 +198,16 @@ type OpenAlertRecord struct {
 // ClearedAlertRecord is an alert cleared in alert_history whose clear may need
 // reconciliation if not yet recorded in the outbox.
 type ClearedAlertRecord struct {
-	ID           int64
-	Kind         string
-	VehicleID    string
-	VehicleLabel string
-	TripID       int64
-	GtfsTripID   string
-	RouteID      string
-	RaisedAt     time.Time
-	ClearedAt    time.Time
+	ID                   int64
+	Kind                 string
+	VehicleID            string
+	VehicleLabel         string
+	TripID               int64
+	GtfsTripID           string
+	RouteID              string
+	RaisedAt             time.Time
+	ClearedAt            time.Time
+	RaisedEventCreatedAt time.Time
 }
 
 // WebhookOutboxEntry is a durable alert webhook delivery record.
@@ -241,6 +242,7 @@ type AlertWebhookStore interface {
 	EnqueueAlertWebhook(ctx context.Context, entry WebhookOutboxEntry) (int64, error)
 	ClaimPendingAlertWebhooks(ctx context.Context, now time.Time, limit int) ([]WebhookOutboxEntry, error)
 	ListScheduledAlertWebhookRetries(ctx context.Context, limit int) ([]WebhookRetrySchedule, error)
+	HasPendingAlertWebhook(ctx context.Context, kind string, tripID int64, gtfsTripID string, createdBefore time.Time) (bool, error)
 	ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error
 	CountPendingAlertWebhooks(ctx context.Context) (int, error)
 	MarkAlertWebhookDelivered(ctx context.Context, id int64, at time.Time, attempts int) error
@@ -294,6 +296,9 @@ type alertWebhookEvent struct {
 	outboxID       int64
 	alertHistoryID *int64
 	attempts       int
+	// createdAt is when the event was built, so an in-memory fallback waits
+	// only behind durable rows for the same alert that are older than it.
+	createdAt time.Time
 }
 
 type webhookDeliveryResult struct {
@@ -338,6 +343,13 @@ type alertWebhook struct {
 	mu sync.Mutex
 	// queue is the posts waiting, oldest first.
 	queue []alertWebhookEvent
+	// heldCount is the number temporarily removed from queue while the sender
+	// checks whether an older durable post must go first.
+	heldCount         int
+	heldFallbackCount int
+	// retryDeadlines keeps Retry-After deadlines when all outbox schedule writes fail.
+	// It is process-local and protected by mu.
+	retryDeadlines map[int64]time.Time
 	// sending is set while a post taken off the queue is being sent, its
 	// retries included. sendingFromOutbox records whether that post came from
 	// the durable outbox (outboxID != 0).
@@ -490,7 +502,12 @@ func (h *alertWebhook) initFromStore(ctx context.Context) {
 				}
 			}
 		}
-		h.enqueue(h.eventWithHistory(alertCleared, a, &id))
+		ev := h.eventWithHistory(alertCleared, a, &id)
+		ev.createdAt = r.ClearedAt
+		if !ev.createdAt.After(r.RaisedEventCreatedAt) {
+			ev.createdAt = r.RaisedEventCreatedAt.Add(time.Microsecond)
+		}
+		h.enqueue(ev)
 	}
 }
 
@@ -512,7 +529,7 @@ func (h *alertWebhook) Drain(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		h.mu.Lock()
-		empty := len(h.queue) == 0 && !h.sending
+		empty := len(h.queue) == 0 && h.heldCount == 0 && !h.sending
 		h.mu.Unlock()
 		if empty {
 			return nil
@@ -545,6 +562,7 @@ func (h *alertWebhook) Stop() {
 		h.cancel()
 	})
 	h.wg.Wait()
+	h.persistQueuedFallbacks()
 	h.releaseClaimed()
 }
 
@@ -565,6 +583,59 @@ func (h *alertWebhook) releaseClaimed() {
 	defer cancel()
 	if err := h.store.ReleaseClaimedAlertWebhooks(ctx, ids, time.Now()); err != nil {
 		slog.Error("alert webhook: release claimed outbox on stop", "error", err)
+	}
+}
+
+func (h *alertWebhook) persistQueuedFallbacks() {
+	if h.store == nil {
+		return
+	}
+
+	// Bound the entire shutdown flush, not each individual write.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	h.mu.Lock()
+	queued := append([]alertWebhookEvent(nil), h.queue...)
+	h.mu.Unlock()
+
+	for _, ev := range queued {
+		if ev.outboxID != 0 {
+			continue
+		}
+
+		if ev.alertHistoryID == nil {
+			slog.Warn(
+				"alert webhook: skip shutdown persistence for fallback without alert history",
+				"id", ev.payload.ID,
+			)
+			continue
+		}
+
+		body, err := json.Marshal(ev.payload)
+		if err != nil {
+			slog.Error("alert webhook: encode queued fallback for shutdown",
+				"id", ev.payload.ID, "error", err)
+			continue
+		}
+
+		createdAt := ev.createdAt
+		if createdAt.IsZero() {
+			createdAt = time.Now()
+		}
+
+		_, err = h.store.EnqueueAlertWebhook(ctx, WebhookOutboxEntry{
+			EventID:        ev.payload.ID,
+			AlertHistoryID: ev.alertHistoryID,
+			EventType:      ev.payload.Event,
+			Payload:        body,
+			NextAttemptAt:  time.Now(),
+			CreatedAt:      createdAt,
+		})
+		if err != nil {
+			slog.Error("alert webhook: persist queued fallback on shutdown",
+				"id", ev.payload.ID, "error", err)
+		}
 	}
 }
 
@@ -718,7 +789,7 @@ func (h *alertWebhook) eventWithHistory(event string, a AlertEntry, histID *int6
 		p.Link = h.cfg.PublicURL + "/admin/trips/" + strconv.FormatInt(a.Trip.ID, 10)
 		p.Text += " " + p.Link
 	}
-	return alertWebhookEvent{key: key, alertHistoryID: histID, payload: p}
+	return alertWebhookEvent{key: key, alertHistoryID: histID, payload: p, createdAt: time.Now()}
 }
 
 // alertText is one sentence on a, for a chat service to show as it is. at is
@@ -791,6 +862,9 @@ func AheadWords(a *AlertAhead) string {
 // enqueue adds ev to the queue without waiting, so a slow receiver never holds
 // up a check. A full queue drops its oldest post.
 func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
+	if ev.createdAt.IsZero() {
+		ev.createdAt = time.Now()
+	}
 	if h.store != nil {
 		body, err := json.Marshal(ev.payload)
 		if err == nil {
@@ -800,7 +874,7 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 				EventType:      ev.payload.Event,
 				Payload:        body,
 				NextAttemptAt:  time.Now(),
-				CreatedAt:      time.Now(),
+				CreatedAt:      ev.createdAt,
 			})
 			if err == nil {
 				if id == 0 {
@@ -819,22 +893,45 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 	}
 
 	h.mu.Lock()
+
 	var dropped alertWebhookEvent
-	full := len(h.queue) >= h.timing.QueueSize
+	dropNew := false
+
+	full := len(h.queue)+h.heldCount >= h.timing.QueueSize
 	if full {
-		dropped = h.queue[0]
-		h.queue = h.queue[1:]
-		// The alert is over for the webhook, as if its clear had been sent.
-		if dropped.payload.Event == alertCleared {
-			delete(h.failed, dropped.key)
+		if len(h.queue) == 0 {
+			// All capacity is held or in flight, so there is no queued item to
+			// evict safely. Drop this incoming post instead.
+			dropped = ev
+			dropNew = true
+			if ev.payload.Event == alertCleared {
+				delete(h.failed, ev.key)
+			}
+		} else {
+			dropped = h.queue[0]
+			h.queue = h.queue[1:]
+			if dropped.outboxID != 0 {
+				delete(h.claimedIDs, dropped.outboxID)
+			}
+			if dropped.payload.Event == alertCleared {
+				delete(h.failed, dropped.key)
+			}
 		}
 	}
-	h.queue = append(h.queue, ev)
+
+	if !dropNew {
+		h.queue = append(h.queue, ev)
+	}
 	h.mu.Unlock()
 
 	if full {
-		slog.Warn("alert webhook: queue full, dropped the oldest post",
-			"event", dropped.payload.Event, "kind", dropped.payload.Kind, "vehicle_id", dropped.payload.VehicleID)
+		slog.Warn("alert webhook: queue full, dropped a post",
+			"event", dropped.payload.Event,
+			"kind", dropped.payload.Kind,
+			"vehicle_id", dropped.payload.VehicleID)
+	}
+	if dropNew {
+		return
 	}
 	select {
 	case h.wake <- struct{}{}:
@@ -851,8 +948,11 @@ func (h *alertWebhook) sendQueued() {
 	}
 
 	for {
-		ev, ok := h.next()
-		if !ok {
+		h.mu.Lock()
+		candidates := len(h.queue)
+		h.mu.Unlock()
+
+		if candidates == 0 {
 			if h.store != nil && h.claimPending() {
 				continue
 			}
@@ -865,12 +965,129 @@ func (h *alertWebhook) sendQueued() {
 				return
 			}
 		}
-		result := h.deliver(ev.payload, ev.attempts, ev.outboxID != 0)
-		// A post cut short by Stop did not fail.
-		if h.ctx.Err() != nil {
+
+		blockedForAlert := make(map[alertKey]time.Time)
+		heldEvents := make([]alertWebhookEvent, 0)
+		held := 0
+		progress := false
+
+		hold := func(ev alertWebhookEvent) {
+			heldEvents = append(heldEvents, ev)
+			h.mu.Lock()
+			h.heldCount++
+			if ev.outboxID == 0 {
+				h.heldFallbackCount++
+			}
+			h.sending = false
+			h.sendingFromOutbox = false
+			h.mu.Unlock()
+			held++
+		}
+
+		restoreHeld := func() {
+			if len(heldEvents) == 0 {
+				return
+			}
+
+			h.mu.Lock()
+			queue := make([]alertWebhookEvent, 0, len(heldEvents)+len(h.queue))
+			queue = append(queue, heldEvents...)
+			queue = append(queue, h.queue...)
+			h.queue = queue
+			h.heldCount -= len(heldEvents)
+			for _, ev := range heldEvents {
+				if ev.outboxID == 0 {
+					h.heldFallbackCount--
+				}
+			}
+			h.mu.Unlock()
+
+			heldEvents = nil
+		}
+
+		// Scan only this queue snapshot. Keep held events aside until the scan
+		// finishes, then restore them ahead of posts enqueued during the scan.
+		for i := 0; i < candidates; i++ {
+			ev, ok := h.next()
+			if !ok {
+				break
+			}
+
+			if ev.outboxID != 0 {
+				now := time.Now()
+				h.mu.Lock()
+				deadline, guarded := h.retryDeadlines[ev.outboxID]
+				if guarded && !deadline.After(now) {
+					delete(h.retryDeadlines, ev.outboxID)
+					guarded = false
+				}
+				h.mu.Unlock()
+
+				if guarded {
+					if cutoff, exists := blockedForAlert[ev.key]; !exists || ev.createdAt.Before(cutoff) {
+						blockedForAlert[ev.key] = ev.createdAt
+					}
+					hold(ev)
+					continue
+				}
+			}
+
+			if cutoff, blocked := blockedForAlert[ev.key]; blocked &&
+				!ev.createdAt.Before(cutoff) {
+				hold(ev)
+				continue
+			}
+
+			if ev.outboxID == 0 && h.store != nil {
+				pending, err := h.hasPendingDurable(ev)
+				if err != nil || pending {
+					if cutoff, exists := blockedForAlert[ev.key]; !exists ||
+						ev.createdAt.Before(cutoff) {
+						blockedForAlert[ev.key] = ev.createdAt
+					}
+					hold(ev)
+					continue
+				}
+			}
+
+			result := h.deliver(ev.payload, ev.attempts, ev.outboxID != 0)
+			if h.ctx.Err() != nil {
+				if !result.retryAt.IsZero() && result.err != nil {
+					h.settle(ev, result)
+				}
+				restoreHeld()
+				return
+			}
+
+			h.settle(ev, result)
+			progress = true
+		}
+
+		restoreHeld()
+
+		if held == 0 {
+			continue
+		}
+
+		if h.store != nil && h.claimPending() {
+			continue
+		}
+
+		h.mu.Lock()
+		queued := len(h.queue)
+		h.mu.Unlock()
+
+		// Scan newly enqueued work, or recheck after progress, before sleeping.
+		if progress || queued > held {
+			continue
+		}
+
+		select {
+		case <-h.wake:
+		case <-ticker.C:
+		case <-h.ctx.Done():
 			return
 		}
-		h.settle(ev, result)
 	}
 }
 
@@ -880,6 +1097,7 @@ func (h *alertWebhook) claimPending() bool {
 	}
 	claimCtx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 	defer cancel()
+
 	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, time.Now(), 10)
 	if err != nil {
 		if h.ctx.Err() == nil {
@@ -890,23 +1108,67 @@ func (h *alertWebhook) claimPending() bool {
 	if len(entries) == 0 {
 		return false
 	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	if h.claimedIDs == nil {
+		h.claimedIDs = make(map[int64]struct{})
+	}
+
+	added := false
+	now := time.Now()
 	for _, entry := range entries {
-		h.claimedIDs[entry.ID] = struct{}{}
+		if _, alreadyClaimed := h.claimedIDs[entry.ID]; alreadyClaimed {
+			continue
+		}
+		if deadline, guarded := h.retryDeadlines[entry.ID]; guarded && deadline.After(now) {
+			continue
+		}
+
 		var p alertWebhookPayload
 		if err := json.Unmarshal(entry.Payload, &p); err != nil {
 			continue
 		}
 		key := keyFromOpenRow(p.Kind, p.TripID, p.GtfsTripID)
+		h.claimedIDs[entry.ID] = struct{}{}
 		h.queue = append(h.queue, alertWebhookEvent{
-			outboxID: entry.ID,
-			payload:  p,
-			key:      key,
-			attempts: entry.Attempts,
+			outboxID:  entry.ID,
+			payload:   p,
+			key:       key,
+			attempts:  entry.Attempts,
+			createdAt: entry.CreatedAt,
 		})
+		added = true
 	}
-	return true
+	return added
+}
+
+// hasPendingDurable reports whether the outbox still holds an older pending
+// row for ev's alert, so an in-memory post that fell back when its own
+// enqueue failed cannot overtake a durable one for the same alert (#1297).
+func (h *alertWebhook) hasPendingDurable(ev alertWebhookEvent) (bool, error) {
+	ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
+	defer cancel()
+
+	pending, err := h.store.HasPendingAlertWebhook(
+		ctx,
+		ev.payload.Kind,
+		ev.payload.TripID,
+		ev.payload.GtfsTripID,
+		ev.createdAt,
+	)
+	if err != nil {
+		if h.ctx.Err() == nil {
+			slog.Error(
+				"alert webhook: check pending outbox for alert",
+				"error", err,
+				"id", ev.payload.ID,
+			)
+		}
+		return false, err
+	}
+	return pending, nil
 }
 
 func (h *alertWebhook) next() (alertWebhookEvent, bool) {
@@ -945,7 +1207,9 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 	}()
 
 	h.mu.Lock()
-	h.last = newAlertWebhookDelivery(ev, result.err, time.Now(), result.retryAt)
+	// RetryAt reaches the status only once the outbox write below has
+	// committed: a deadline the store refused must not be shown as scheduled.
+	h.last = newAlertWebhookDelivery(ev, result.err, time.Now(), time.Time{})
 	_, logged := h.failed[ev.key]
 	switch {
 	case ev.payload.Event == alertCleared:
@@ -999,12 +1263,28 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 			}
 		}
 		if storeErr != nil {
+			h.mu.Lock()
+			if h.retryDeadlines == nil {
+				h.retryDeadlines = make(map[int64]time.Time)
+			}
+			h.retryDeadlines[ev.outboxID] = result.retryAt
+			h.mu.Unlock()
+
 			slog.Error("alert webhook: schedule retry", "id", ev.outboxID, "error", storeErr)
 		} else {
-			delay := time.Until(result.retryAt)
-			if delay > 0 {
-				time.AfterFunc(delay, h.Wake)
+			h.mu.Lock()
+			delete(h.retryDeadlines, ev.outboxID)
+			if h.last != nil && h.last.EventID == ev.payload.ID {
+				last := *h.last
+				last.RetryAt = result.retryAt
+				h.last = &last
 			}
+			h.mu.Unlock()
+		}
+
+		delay := time.Until(result.retryAt)
+		if delay > 0 {
+			time.AfterFunc(delay, h.Wake)
 		}
 	default:
 		if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), result.attempts, result.attempts, result.err.Error()); storeErr != nil {
@@ -1246,13 +1526,15 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 		}
 		if rows, err := h.store.ListScheduledAlertWebhookRetries(countCtx, 20); err == nil {
 			retries = rows
+		} else if h.ctx.Err() == nil {
+			slog.Error("alert webhook: list scheduled retries", "error", err)
 		}
 		cancel()
 	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	waiting := len(h.queue)
+	waiting := len(h.queue) + h.heldCount
 	if hasDBCount {
 		waiting = dbCount
 		if h.sending && h.sendingFromOutbox && waiting > 0 {
@@ -1263,23 +1545,39 @@ func (h *alertWebhook) status() AlertWebhookStatus {
 				waiting++
 			}
 		}
+		waiting += h.heldFallbackCount
 	}
 
 	var retryAt time.Time
+	now := time.Now()
 	for _, retry := range retries {
 		if _, claimed := h.claimedIDs[retry.ID]; claimed {
+			continue
+		}
+		// A deadline that has already passed is not a scheduled retry: the
+		// row is due and simply not claimed yet (#1297).
+		if !retry.NextAttemptAt.After(now) {
 			continue
 		}
 		if retryAt.IsZero() || retry.NextAttemptAt.Before(retryAt) {
 			retryAt = retry.NextAttemptAt
 		}
 	}
-	if retryAt.IsZero() && h.last != nil {
+	if retryAt.IsZero() && h.last != nil && h.last.RetryAt.After(now) {
 		retryAt = h.last.RetryAt
 	}
+	last := h.last
+	if last != nil {
+		lastCopy := *last
+		if !lastCopy.RetryAt.After(now) {
+			lastCopy.RetryAt = time.Time{}
+		}
+		last = &lastCopy
+	}
+
 	return AlertWebhookStatus{
 		Host: h.cfg.Host, Started: h.started, Waiting: waiting,
-		Sending: h.sending, RetryAt: retryAt, Last: h.last,
+		Sending: h.sending, RetryAt: retryAt, Last: last,
 	}
 }
 
@@ -1306,7 +1604,7 @@ func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	pending := len(h.queue)
+	pending := len(h.queue) + h.heldCount
 	if h.store != nil {
 		if hasDBCount {
 			pending = dbCount
@@ -1318,6 +1616,7 @@ func (h *alertWebhook) stats(ctx context.Context) AlertWebhookStats {
 					pending++
 				}
 			}
+			pending += h.heldFallbackCount
 		} else {
 			pending = -1
 		}
