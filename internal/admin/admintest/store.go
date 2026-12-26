@@ -265,6 +265,10 @@ func (n *NoopStore) RevokeToken(_ context.Context, _ string, _ int64, _ time.Tim
 	return nil
 }
 
+func (n *NoopStore) RevokeRiderToken(_ context.Context, _ string, _ time.Time) error {
+	return nil
+}
+
 func (n *NoopStore) IsTokenRevoked(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }

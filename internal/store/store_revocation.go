@@ -17,6 +17,13 @@ type TokenRevoker interface {
 	RevokeToken(ctx context.Context, jti string, userID int64, expiresAt time.Time) error
 }
 
+// RiderTokenRevoker records a rider token's jti so it is rejected for the rest
+// of its lifetime. Unlike TokenRevoker there is no users row behind a rider
+// subject and no admin session audit entry to record.
+type RiderTokenRevoker interface {
+	RevokeRiderToken(ctx context.Context, jti string, expiresAt time.Time) error
+}
+
 // TokenChecker reports whether a token's jti has been revoked, and whether
 // the user a staff token was issued to may still use it.
 type TokenChecker interface {
@@ -60,6 +67,20 @@ func (s *Store) RevokeToken(ctx context.Context, jti string, userID int64, expir
 	})
 }
 
+// RevokeRiderToken adds a rider token's jti to the revocation list with a NULL
+// user_id. Like RevokeToken it is idempotent.
+func (s *Store) RevokeRiderToken(ctx context.Context, jti string, expiresAt time.Time) error {
+	_, err := s.queries.RevokeToken(ctx, db.RevokeTokenParams{
+		Jti:       jti,
+		UserID:    pgtype.Int8{Valid: false},
+		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("revoke rider token: %w", err)
+	}
+	return nil
+}
+
 // IsTokenRevoked returns true if the jti has been revoked.
 func (s *Store) IsTokenRevoked(ctx context.Context, jti string) (bool, error) {
 	revoked, err := s.queries.IsTokenRevoked(ctx, jti)
@@ -80,6 +101,7 @@ func (s *Store) PruneExpiredRevocations(ctx context.Context, cutoff time.Time) (
 }
 
 var _ TokenRevoker = (*Store)(nil)
+var _ RiderTokenRevoker = (*Store)(nil)
 var _ TokenChecker = (*Store)(nil)
 var _ RevocationPruneStore = (*Store)(nil)
 

@@ -1354,9 +1354,10 @@ func tooLong(v string) bool { return utf8.RuneCountInString(v) > riderMaxFieldLe
 
 // RegisterRiderRoutes mounts the rider API. Registration is the only route
 // open to an unauthenticated caller.
-func RegisterRiderRoutes(mux *http.ServeMux, s *RiderService, checker store.TokenChecker) {
+func RegisterRiderRoutes(mux *http.ServeMux, s *RiderService, checker store.TokenChecker, revoker store.RiderTokenRevoker) {
 	riderAuth := auth.RequireRider(s.jwtSecret, checker)
 	mux.Handle("POST /api/v1/rider/register", s.handleRegister())
+	mux.Handle("POST /api/v1/rider/logout", riderAuth(auth.HandleRiderLogout(revoker)))
 	mux.Handle("POST /api/v1/rider/rides", riderAuth(s.handleStartRide()))
 	mux.Handle("POST /api/v1/rider/rides/{id}/positions", riderAuth(s.handlePositions()))
 	mux.Handle("POST /api/v1/rider/rides/{id}/end", riderAuth(s.handleEndRide()))

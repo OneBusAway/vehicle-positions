@@ -166,6 +166,7 @@ fields are rejected.
 | Method + path | Purpose |
 |---|---|
 | `POST /api/v1/rider/register` | Issue or re-issue a rider token for an installation id. |
+| `POST /api/v1/rider/logout` | Revoke the caller's rider token. |
 | `POST /api/v1/rider/rides` | Start a ride on a trip. |
 | `POST /api/v1/rider/rides/{id}/positions` | Upload a batch of positions; returns the verdict summary. |
 | `POST /api/v1/rider/rides/{id}/end` | End a ride with a reason. |
@@ -636,9 +637,14 @@ curl -i http://localhost:8080/api/v1/admin/status \
   -H "Authorization: Bearer $TOKEN"          # -> 401 {"error":"invalid token"}
 ```
 
-Every staff token carries a `jti`, and a staff token without one is rejected
-with `401`, since it could never be revoked. Rider tokens carry no `jti` and
-are accepted; there is no rider sign-out to revoke them through yet.
+Every token carries a `jti`, and a token without one — staff or rider — is
+rejected with `401`, since it could never be revoked; riders sign out with
+`POST /api/v1/rider/logout`. On rollout, rider tokens issued before this change
+carry no `jti` and receive `401` after the upgrade: `start` and `tripStatus`
+calls re-register once automatically on a `401`, while a mid-ride position
+upload clears the stored token and ends the ride (re-registering on the next
+`start` or `tripStatus`, so the rider must start a new ride to resume
+reporting).
 
 Each logout adds a row to `revoked_tokens`. A row is deleted an hour after its
 token expired, when that token is refused anyway, by the pass that deletes

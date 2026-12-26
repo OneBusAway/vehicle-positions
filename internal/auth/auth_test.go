@@ -691,21 +691,47 @@ func TestRequireAuth_AllowsUnrevokedToken(t *testing.T) {
 	assert.True(t, reached, "the downstream handler must run")
 }
 
-// TestRequireRider_AcceptsTokenWithoutJti: rider tokens carry no jti by
-// design, so the staff rule above must not lock riders out.
-func TestRequireRider_AcceptsTokenWithoutJti(t *testing.T) {
-	tok, err := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
+func TestRequireRider_RejectsTokenWithoutJti(t *testing.T) {
+	claims := jwt.MapClaims{
+		"sub":  "rider-1",
+		"role": model.RoleRider,
+		"exp":  time.Now().Add(time.Hour).Unix(),
+		"iat":  time.Now().Unix(),
+		"iss":  "vehicle-positions-api",
+	}
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(authtest.TestSecret)
 	require.NoError(t, err)
-	claims, err := auth.ParseSessionToken(tok, authtest.TestSecret)
-	require.NoError(t, err)
-	require.NotContains(t, claims, "jti", "the exemption only matters while rider tokens have no jti")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/rider/me", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	w := httptest.NewRecorder()
 	auth.RequireRider(authtest.TestSecret, authtest.NewFakeRevocations())(authtest.DummyHandler()).ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, "invalid token", errorBody(t, w))
+}
+
+func TestRequireRider_RejectsRevokedToken(t *testing.T) {
+	tok, err := auth.GenerateRiderJWT("rider-1", authtest.TestSecret, time.Hour)
+	require.NoError(t, err)
+
+	revocations := authtest.NewFakeRevocations()
+	revocations.Revoked[authtest.JtiOf(t, tok)] = struct{}{}
+
+	reached := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/rider/me", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	auth.RequireRider(authtest.TestSecret, revocations)(next).ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, "invalid token", errorBody(t, w))
+	assert.False(t, reached, "the downstream handler must not run")
 }
 
 func TestRequireAuth_CheckerErrorFailsClosed(t *testing.T) {

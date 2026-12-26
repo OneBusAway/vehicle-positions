@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -35,7 +37,8 @@ func (permissiveRegistrationLimiter) Stop() {}
 // and a fake trusted feed, with a controllable clock.
 type riderTestEnv struct {
 	*apitest.RiderEnv
-	svc *RiderService
+	svc         *RiderService
+	revocations *authtest.FakeRevocations
 }
 
 func newRiderTestEnv(t *testing.T) *riderTestEnv {
@@ -68,7 +71,10 @@ func (env *riderTestEnv) serve(t *testing.T) {
 	env.svc.rideLimiter = auth.NewKeyedRateLimiter(time.Millisecond, 1_000, true)
 	t.Cleanup(env.svc.Stop)
 	env.Mux = http.NewServeMux()
-	RegisterRiderRoutes(env.Mux, env.svc, authtest.NewFakeRevocations())
+	if env.revocations == nil {
+		env.revocations = authtest.NewFakeRevocations()
+	}
+	RegisterRiderRoutes(env.Mux, env.svc, env.revocations, env.revocations)
 }
 
 func (e *riderTestEnv) startRide(t *testing.T, token string, body map[string]any) startRideResponse {
@@ -881,4 +887,31 @@ func TestPositionLocks_ArePerRide(t *testing.T) {
 	svc.positionMu.Unlock()
 	assert.False(t, a, "ride-a's entry is removed when its holder releases")
 	assert.False(t, b, "ride-b's entry is removed when its holder releases")
+}
+
+func TestRiderLogout(t *testing.T) {
+	env := newRiderTestEnv(t)
+	_, tok := env.Register(t)
+
+	// Unauthenticated and staff callers are refused before reaching the handler.
+	w := env.Do(t, "POST", "/api/v1/rider/logout", "", nil)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	driverTok, err := authtest.GenerateJWT(&model.User{ID: 1, Email: "d@test.com", Role: model.RoleDriver}, authtest.TestSecret, auth.DefaultAccessTokenTTL)
+	require.NoError(t, err)
+	w = env.Do(t, "POST", "/api/v1/rider/logout", driverTok, nil)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	// Store failure fails the logout with 500 and keeps the token usable.
+	env.revocations.RevokeErr = errors.New("db down")
+	w = env.Do(t, "POST", "/api/v1/rider/logout", tok, nil)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	env.revocations.RevokeErr = nil
+
+	// Successful sign-out revokes the token for subsequent rider requests.
+	w = env.Do(t, "POST", "/api/v1/rider/logout", tok, nil)
+	require.Equal(t, http.StatusNoContent, w.Code)
+
+	w = env.Do(t, "GET", "/api/v1/rider/trips/T1/status", tok, nil)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }

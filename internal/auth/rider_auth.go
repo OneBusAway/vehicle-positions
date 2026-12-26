@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -15,11 +16,16 @@ import (
 // GenerateRiderJWT signs a rider session token. The subject is the rider's
 // store id; there is no email claim because riders are anonymous.
 func GenerateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string, error) {
+	jti, err := newJTI()
+	if err != nil {
+		return "", err
+	}
 	now := time.Now()
 
 	claims := jwt.MapClaims{
 		"sub":  riderID,
 		"role": model.RoleRider,
+		"jti":  jti,
 		"exp":  now.Add(ttl).Unix(),
 		"iat":  now.Unix(),
 		"iss":  "vehicle-positions-api",
@@ -31,11 +37,46 @@ func GenerateRiderJWT(riderID string, secret []byte, ttl time.Duration) (string,
 // RequireRider is middleware that validates the Bearer rider JWT on the rider
 // API. Unlike RequireAuth there is no cookie fallback — rider tokens belong to
 // a mobile client, never to a browser session, so a cookie is never accepted.
-// checker is threaded through so the rider path cannot diverge from the staff
-// one if rider tokens ever gain a jti; see CheckRevoked for why it is inert
-// for them today.
+// checker is consulted for every validated token so a signed-out one is
+// rejected for the rest of its lifetime.
 func RequireRider(secret []byte, checker store.TokenChecker) func(http.Handler) http.Handler {
 	return requireRoles(secret, checker, false, false, model.RoleRider)
+}
+
+// HandleRiderLogout revokes the caller's own rider JWT so it is rejected for
+// the rest of its lifetime. It must be wrapped in RequireRider, which puts the
+// validated claims on the context.
+func HandleRiderLogout(revoker store.RiderTokenRevoker) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		riderID, ok := RiderIDFromContext(r.Context())
+		if !ok {
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			return
+		}
+		claims, _ := r.Context().Value(ClaimsKey).(jwt.MapClaims)
+
+		jti, _ := claims["jti"].(string)
+		if jti == "" {
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			return
+		}
+
+		expiresAt, err := claims.GetExpirationTime()
+		if err != nil || expiresAt == nil {
+			slog.Warn("rider logout: unreadable exp claim", "rider_id", riderID, "error", err)
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+			return
+		}
+
+		if err := revoker.RevokeRiderToken(r.Context(), jti, expiresAt.Time); err != nil {
+			slog.Error("rider logout: failed to revoke token", "rider_id", riderID, "error", err)
+			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+			return
+		}
+
+		slog.Info("rider token revoked", "rider_id", riderID)
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // RiderIDFromContext returns the rider id from claims stored by RequireRider.
