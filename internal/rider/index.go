@@ -215,7 +215,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 			FrequencyBased: slices.ContainsFunc(trip.Frequencies, func(f gtfs.Frequency) bool {
 				return f.ExactTimes == gtfs.FrequencyBased
 			}),
-			StopTimes:   stopTimesAlong(stopTimes, shape, feedShapeEnd(trip.Shape), !fromStops),
+			StopTimes:   stopTimesAlong(stopTimes, shape, trip.Shape, !fromStops),
 			frequencies: trip.Frequencies,
 		}
 		if fromStops {
@@ -853,6 +853,13 @@ func shapeFor(cache map[string]*ShapeGeom, shape *gtfs.Shape) *ShapeGeom {
 		points[i] = LatLon{Lat: p.Latitude, Lon: p.Longitude}
 	}
 	geom := NewShapeGeom(points)
+	if end := feedShapeEnd(shape); end > 0 && geom.Length > 0 {
+		unit, known := shapeEndUnit(end, geom.Length)
+		if !known {
+			unit, _ = measuredShapeScale(shape, geom)
+		}
+		geom.feedUnit = unit
+	}
 	cache[shape.ID] = geom
 	return geom
 }
@@ -897,12 +904,11 @@ func sortedBySequence(stopTimes []gtfs.ScheduledStopTime) []gtfs.ScheduledStopTi
 // stopTimesAlong positions a trip's stop times along its shape, in stop
 // sequence order. shape_dist_traveled is honoured only when shapeDist is set:
 // it is measured along the feed's shape, so it means nothing on a shape drawn
-// through the stops. shapeEnd is the shape's own last shape_dist_traveled
-// from shapes.txt, 0 when it has none.
-func stopTimesAlong(stopTimes []gtfs.ScheduledStopTime, shape *ShapeGeom, shapeEnd float64, shapeDist bool) []StopTimeInfo {
+// through the stops.
+func stopTimesAlong(stopTimes []gtfs.ScheduledStopTime, shape *ShapeGeom, feedShape *gtfs.Shape, shapeDist bool) []StopTimeInfo {
 	sorted := sortedBySequence(stopTimes)
 
-	scale, useDist := shapeDistScale(sorted, shape.Length, shapeEnd)
+	scale, useDist := shapeDistScale(sorted, shape.Length, feedShapeEnd(feedShape), shape.feedUnit)
 	useDist = useDist && shapeDist
 	out := make([]StopTimeInfo, 0, len(sorted))
 	for i, st := range sorted {
@@ -947,7 +953,7 @@ func stopTimesAlong(stopTimes []gtfs.ScheduledStopTime, shape *ShapeGeom, shapeE
 // shapes.txt gives the shape's own distances, shapeEnd, its last one, is the
 // end of the shape and settles the unit outright; otherwise the last stop's
 // value is compared with the shape length to recover it.
-func shapeDistScale(stopTimes []gtfs.ScheduledStopTime, shapeLength, shapeEnd float64) (float64, bool) {
+func shapeDistScale(stopTimes []gtfs.ScheduledStopTime, shapeLength, shapeEnd, feedUnit float64) (float64, bool) {
 	if len(stopTimes) == 0 {
 		return 0, false
 	}
@@ -966,8 +972,8 @@ func shapeDistScale(stopTimes []gtfs.ScheduledStopTime, shapeLength, shapeEnd fl
 	if shapeLength <= 0 {
 		return 1, true
 	}
-	if unit, ok := shapeEndUnit(shapeEnd, shapeLength); ok && last*unit <= shapeLength*shapeDistMaxFraction {
-		return unit, true
+	if feedUnit > 0 && last <= shapeEnd*shapeDistMaxFraction {
+		return feedUnit, true
 	}
 	// The last stop's distance over the shape length gives the unit only if the
 	// stop is also the end of the shape, and GTFS does not require that: a trip
@@ -1007,6 +1013,27 @@ func shapeEndUnit(shapeEnd, shapeLength float64) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// measuredShapeScale recovers a feed-specific unit when the shape itself
+// supplies matching measurements. Check each vertex against the geometry so
+// an unrelated or malformed final value cannot change every stop's position.
+func measuredShapeScale(feed *gtfs.Shape, shape *ShapeGeom) (float64, bool) {
+	if len(feed.Points) < 2 || len(feed.Points) != len(shape.Cumulative) {
+		return 0, false
+	}
+	unit := shape.Length / feedShapeEnd(feed)
+	for i, point := range feed.Points {
+		if point.Distance == nil {
+			return 0, false
+		}
+		at := *point.Distance * unit
+		metres := shape.Cumulative[i]
+		if !(at >= metres/shapeDistMaxFraction && at <= metres*shapeDistMaxFraction) {
+			return 0, false
+		}
+	}
+	return unit, unit > 0
 }
 
 // feedShapeEnd is the shape_dist_traveled shapes.txt gives the last point of

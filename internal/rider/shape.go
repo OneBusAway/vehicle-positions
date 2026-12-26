@@ -75,6 +75,7 @@ type ShapeGeom struct {
 	Points     []LatLon
 	Cumulative []float64 // Cumulative[i] = metres from Points[0] to Points[i]
 	Length     float64
+	feedUnit   float64 // metres per feed distance unit, when shapes.txt identifies it
 
 	origin LatLon  // local-projection origin, Points[0]
 	cosLat float64 // cosine of the mean latitude

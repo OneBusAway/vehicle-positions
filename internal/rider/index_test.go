@@ -408,7 +408,7 @@ func TestShapeDistScale_RecoversUnit(t *testing.T) {
 		{"past the end of the shape in every unit", 40000, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			scale, ok := shapeDistScale(stopsEndingAt(tc.last), shape, 0)
+			scale, ok := shapeDistScale(stopsEndingAt(tc.last), shape, 0, 0)
 			assert.Equal(t, tc.ok, ok)
 			if tc.ok {
 				assert.InDelta(t, tc.scale, scale, 1e-9)
@@ -438,7 +438,8 @@ func TestShapeDistScale_ShapeEndSettlesUnit(t *testing.T) {
 		{"stops running past the shape end fall back to the last stop", 9800, 10, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			scale, ok := shapeDistScale(stopsEndingAt(tc.last), shape, tc.shapeEnd)
+			unit, _ := shapeEndUnit(tc.shapeEnd, shape)
+			scale, ok := shapeDistScale(stopsEndingAt(tc.last), shape, tc.shapeEnd, unit)
 			require.True(t, ok)
 			assert.InDelta(t, tc.scale, scale, 1e-9)
 		})
@@ -472,10 +473,10 @@ func TestBuildIndex_ShortTurnTripInKilometres(t *testing.T) {
 
 func TestShapeDistScale_RequiresEveryStopTime(t *testing.T) {
 	stops := []gtfs.ScheduledStopTime{{ShapeDistanceTraveled: ptr(0.0)}, {}}
-	_, ok := shapeDistScale(stops, 1000, 0)
+	_, ok := shapeDistScale(stops, 1000, 0, 0)
 	assert.False(t, ok, "a missing value makes the whole column unusable")
 
-	_, ok = shapeDistScale([]gtfs.ScheduledStopTime{{ShapeDistanceTraveled: ptr(0.0)}}, 1000, 0)
+	_, ok = shapeDistScale([]gtfs.ScheduledStopTime{{ShapeDistanceTraveled: ptr(0.0)}}, 1000, 0, 0)
 	assert.False(t, ok, "all-zero values say nothing about the unit")
 }
 
@@ -778,4 +779,21 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 		"routes.txt": "route_id,route_short_name,route_long_name,route_type\nR1,1,Straight,3\nR2,2,Loop,3\n",
 	})
 	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
+}
+
+func TestIndexUsesFeedShapeDistancesInChains(t *testing.T) {
+	// A chain is 20.1168 metres. All distances in this feed use that unit.
+	// The middle stop is between two measured shape vertices.
+	ix := fixtureIndexEditedFiles(t, map[string]string{
+		"shapes.txt": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\n" +
+			shapeRows("S1", straightShape().Points, []string{"0", "25", "50"}),
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+			stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
+			stopTimeRow("T1", "08:05:00", "ST2", 2, "20") +
+			stopTimeRow("T1", "08:10:00", "ST3", 3, "50"),
+	})
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	assert.InDelta(t, 400, trip.StopTimes[1].AlongShape, 2)
+	assert.InDelta(t, trip.Shape.Length, trip.StopTimes[2].AlongShape, 2)
 }
