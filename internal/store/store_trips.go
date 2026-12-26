@@ -100,6 +100,7 @@ type TripTimestampCount struct {
 // TripLocationPageLister exposes bounded trip-history retrieval to the admin API.
 type TripLocationPageLister interface {
 	ListTripLocationPage(ctx context.Context, tripID int64, after *TripLocationCursor, limit int) (TripLocationPage, error)
+	ListTripLocationExport(ctx context.Context, tripID, from, to int64, limit int) ([]model.LocationPoint, error)
 	ListTripLocationTimestampCounts(ctx context.Context, tripID int64) ([]TripTimestampCount, error)
 	ListTripLocationUpdates(ctx context.Context, tripID, afterID int64, receivedAfter time.Time, limit int) (TripLocationPage, error)
 }
@@ -447,6 +448,26 @@ func (s *Store) ListTripLocationPage(ctx context.Context, tripID int64, after *T
 		}
 	}
 	return page, nil
+}
+
+// ListTripLocationExport returns up to limit points from a trip's eligible
+// trail inside the given timestamp window, newest first.
+func (s *Store) ListTripLocationExport(ctx context.Context, tripID, from, to int64, limit int) ([]model.LocationPoint, error) {
+	rows, err := s.queries.ListTripLocationExport(ctx, db.ListTripLocationExportParams{
+		TripID: tripID, FromTimestamp: from, ToTimestamp: to, PageLimit: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list trip location export: %w", err)
+	}
+	points := make([]model.LocationPoint, 0, len(rows))
+	for _, row := range rows {
+		points = append(points, model.LocationPoint{
+			Latitude: row.Latitude, Longitude: row.Longitude, Timestamp: row.Timestamp,
+			TripID: row.TripID, ReceivedAt: row.ReceivedAt.Time,
+			Bearing: nullableFloat(row.Bearing), Speed: nullableFloat(row.Speed), Accuracy: nullableFloat(row.Accuracy),
+		})
+	}
+	return points, nil
 }
 
 // ListTripLocationTimestampCounts returns the chronological per-second report

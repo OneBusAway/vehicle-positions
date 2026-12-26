@@ -348,6 +348,10 @@ func (n *NoopStore) ListTripLocationPage(
 	return store.TripLocationPage{}, nil
 }
 
+func (n *NoopStore) ListTripLocationExport(_ context.Context, _, _, _ int64, _ int) ([]model.LocationPoint, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) ListTripLocationTimestampCounts(
 	_ context.Context,
 	_ int64,

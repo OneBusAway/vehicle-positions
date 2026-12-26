@@ -87,6 +87,10 @@ func (g *growingTrail) ListTripLocationPage(_ context.Context, _ int64, after *s
 	return page, nil
 }
 
+func (g *growingTrail) ListTripLocationExport(_ context.Context, _, _, _ int64, _ int) ([]model.LocationPoint, error) {
+	return nil, nil
+}
+
 func (g *growingTrail) ListTripLocationTimestampCounts(_ context.Context, _ int64) ([]store.TripTimestampCount, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

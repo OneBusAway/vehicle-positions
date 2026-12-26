@@ -433,7 +433,7 @@ func csvWindow(t *testing.T, part tripCSVPart) (from, to int64) {
 	t.Helper()
 	u, err := url.Parse(part.URL)
 	require.NoError(t, err)
-	assert.Equal(t, "/api/v1/admin/vehicles/bus-1/locations", u.Path)
+	assert.Equal(t, "/api/v1/admin/trips/1/locations", u.Path)
 	q := u.Query()
 	assert.Equal(t, "csv", q.Get("format"))
 	assert.Equal(t, strconv.Itoa(api.MaxHistoryLimit), q.Get("limit"))
@@ -455,7 +455,7 @@ func TestTripCSVParts(t *testing.T) {
 	}
 
 	t.Run("one part", func(t *testing.T) {
-		parts := tripCSVParts("bus-1", every(3, func(i int) int64 { return start + int64(5*i) }), time.UTC)
+		parts := tripCSVParts(1, every(3, func(i int) int64 { return start + int64(5*i) }), time.UTC)
 		require.Len(t, parts, 1)
 		from, to := csvWindow(t, parts[0])
 		assert.Equal(t, start, from)
@@ -464,7 +464,7 @@ func TestTripCSVParts(t *testing.T) {
 	})
 
 	t.Run("no reports", func(t *testing.T) {
-		assert.Empty(t, tripCSVParts("bus-1", nil, time.UTC))
+		assert.Empty(t, tripCSVParts(1, nil, time.UTC))
 	})
 
 	// No phone sends 1,500 reports in one second, but if one did, the windows
@@ -475,7 +475,7 @@ func TestTripCSVParts(t *testing.T) {
 		points = append(points, every(1500, func(int) int64 { return start + 10 })...)
 		points = append(points, every(5, func(i int) int64 { return start + 11 + int64(i) })...)
 
-		parts := tripCSVParts("bus-1", points, time.UTC)
+		parts := tripCSVParts(1, points, time.UTC)
 		require.Len(t, parts, 3)
 		var windows [][2]int64
 		for _, part := range parts {
@@ -510,7 +510,7 @@ func TestTripCSVParts(t *testing.T) {
 		}), 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			parts := tripCSVParts("bus-1", tc.points, time.UTC)
+			parts := tripCSVParts(1, tc.points, time.UTC)
 			require.Len(t, parts, tc.wantParts)
 			seen := 0
 			var prevTo int64
@@ -573,7 +573,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.NotContains(t, body, `action="/admin/trips/1/end"`, "a finished trip can't be ended")
 	assert.NotContains(t, body, "New reports are added")
 
-	parts := tripCSVParts(trip.VehicleID, points, ix.Timezone())
+	parts := tripCSVParts(trip.ID, points, ix.Timezone())
 	require.Len(t, parts, 1)
 	assert.Contains(t, body, `href="`+html.EscapeString(parts[0].URL)+`"`)
 	assert.Contains(t, body, "Download CSV")
@@ -697,7 +697,7 @@ func TestTripCSVPartsFromCounts_SameSecondAndOverflow(t *testing.T) {
 		}
 		counts = append(counts, store.TripTimestampCount{Timestamp: int64(1000 + api.MaxHistoryLimit - 1), Count: 3})
 
-		parts := tripCSVPartsFromCounts("bus-1", counts, time.UTC)
+		parts := tripCSVPartsFromCounts(1, counts, time.UTC)
 		require.Len(t, parts, 2)
 		assert.Contains(t, parts[0].URL, "from=1000")
 		assert.Contains(t, parts[0].URL, fmt.Sprintf("to=%d", 1000+api.MaxHistoryLimit-2))
@@ -711,7 +711,7 @@ func TestTripCSVPartsFromCounts_SameSecondAndOverflow(t *testing.T) {
 			{Timestamp: 2001, Count: 5},
 		}
 
-		parts := tripCSVPartsFromCounts("bus-1", counts, time.UTC)
+		parts := tripCSVPartsFromCounts(1, counts, time.UTC)
 		require.Len(t, parts, 2)
 		assert.Contains(t, parts[0].URL, "from=2000")
 		assert.Contains(t, parts[0].URL, "to=2000")

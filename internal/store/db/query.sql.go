@@ -2860,6 +2860,83 @@ func (q *Queries) ListTrails(ctx context.Context, tripIds []int64) ([]ListTrails
 	return items, nil
 }
 
+const listTripLocationExport = `-- name: ListTripLocationExport :many
+SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = $1
+  AND lp.timestamp BETWEEN $2::bigint AND $3::bigint
+ORDER BY lp.timestamp DESC, lp.received_at DESC, lp.id DESC
+LIMIT $4
+`
+
+type ListTripLocationExportParams struct {
+	TripID        int64
+	FromTimestamp int64
+	ToTimestamp   int64
+	PageLimit     int32
+}
+
+type ListTripLocationExportRow struct {
+	Latitude   float64
+	Longitude  float64
+	Bearing    pgtype.Float8
+	Speed      pgtype.Float8
+	Accuracy   pgtype.Float8
+	Timestamp  int64
+	TripID     string
+	ReceivedAt pgtype.Timestamptz
+}
+
+// A bounded CSV export of a single trip, newest reports first. Use the same
+// vehicle, driver and live/backlog time window as ListTripLocationPage.
+func (q *Queries) ListTripLocationExport(ctx context.Context, arg ListTripLocationExportParams) ([]ListTripLocationExportRow, error) {
+	rows, err := q.db.Query(ctx, listTripLocationExport,
+		arg.TripID,
+		arg.FromTimestamp,
+		arg.ToTimestamp,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripLocationExportRow
+	for rows.Next() {
+		var i ListTripLocationExportRow
+		if err := rows.Scan(
+			&i.Latitude,
+			&i.Longitude,
+			&i.Bearing,
+			&i.Speed,
+			&i.Accuracy,
+			&i.Timestamp,
+			&i.TripID,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTripLocationPage = `-- name: ListTripLocationPage :many
 SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
        lp.timestamp, lp.trip_id, lp.received_at
