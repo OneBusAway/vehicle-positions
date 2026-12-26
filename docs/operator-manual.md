@@ -432,6 +432,15 @@ vehicle** button. The server checks the assignment on every location report
 too, which is why **Remove** refuses while the driver is on a trip on that
 vehicle: the trip would keep running with every report refused.
 
+### Export vehicle assignments
+
+Open **Drivers and users** and choose **Export assignments** to download
+one row per saved driver-to-vehicle assignment. The CSV includes names,
+email addresses, vehicle labels and agency tags. The active columns show
+which driver accounts and vehicles are deactivated, so you can reconcile
+dispatch rosters without opening each account separately. Admins and
+viewers can download the same roster.
+
 ### Many at once: import a CSV file
 
 **Import from CSV** on **Vehicles** and **Import drivers** on **Drivers and

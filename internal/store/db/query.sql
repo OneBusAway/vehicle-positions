@@ -192,6 +192,15 @@ FROM trips
 WHERE user_id = sqlc.arg(user_id) AND vehicle_id = sqlc.arg(vehicle_id)
   AND (end_time IS NULL OR end_time >= sqlc.arg(ended_since));
 
+-- name: ListAssignmentRoster :many
+SELECT u.email AS driver_email, u.name AS driver_name, u.active AS driver_active,
+       v.id AS vehicle_id, v.label AS vehicle_label, v.agency_tag, v.active AS vehicle_active
+FROM user_vehicles uv
+JOIN users u ON u.id = uv.user_id
+JOIN vehicles v ON v.id = uv.vehicle_id
+WHERE u.role IN ('admin', 'driver')
+ORDER BY u.email, v.id;
+
 -- name: CheckUserVehicleAssignmentForShare :one
 -- FOR SHARE makes an unassign wait until the caller's transaction commits, so
 -- the unassign sees a trip the caller starts and refuses, rather than leaving

@@ -59,6 +59,24 @@ type AssignmentListerByVehicle interface {
 	ListAssignmentsByVehicle(ctx context.Context, vehicleID string) ([]AssignmentResponse, error)
 }
 
+// AssignmentRosterRow is a stored assignment joined with both records it connects.
+type AssignmentRosterRow = db.ListAssignmentRosterRow
+
+// AssignmentRosterLister reads the roster for the admin CSV download.
+type AssignmentRosterLister interface {
+	ListAssignmentRoster(ctx context.Context) ([]AssignmentRosterRow, error)
+}
+
+// ListAssignmentRoster returns one row per assignment ordered by email and
+// vehicle ID. It includes deactivated drivers and vehicles.
+func (s *Store) ListAssignmentRoster(ctx context.Context) ([]AssignmentRosterRow, error) {
+	rows, err := s.queries.ListAssignmentRoster(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list assignment roster: %w", err)
+	}
+	return rows, nil
+}
+
 // CreateAssignment inserts a user-vehicle assignment and returns the DB-generated created_at.
 func (s *Store) CreateAssignment(ctx context.Context, userID int64, vehicleID string) (*AssignmentResponse, error) {
 	tx, err := s.pool.Begin(ctx)

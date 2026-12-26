@@ -121,6 +121,7 @@ type AdminUI struct {
 	vehicleCreator store.VehicleCreator
 	userManager    userManager
 	assignments    assignmentManager
+	roster         store.AssignmentRosterLister
 	importer       store.CSVImporter
 	apiKeys        apiKeyPageStore
 	auditLog       audit.AuditLogLister
@@ -160,6 +161,7 @@ type SiteStore interface {
 	store.VehicleCreator
 	userManager
 	assignmentManager
+	store.AssignmentRosterLister
 	store.CSVImporter
 	apiKeyPageStore
 	audit.AuditLogLister
@@ -208,6 +210,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		vehicleCreator: store,
 		userManager:    store,
 		assignments:    store,
+		roster:         store,
 		importer:       store,
 		apiKeys:        store,
 		auditLog:       store,
@@ -264,6 +267,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("POST /admin/vehicles/{id}/deactivate", protect(http.HandlerFunc(ui.vehicleDeactivate)))
 	mux.Handle("POST /admin/vehicles/{id}/activate", protect(http.HandlerFunc(ui.vehicleActivate)))
 	mux.Handle("GET /admin/users", protect(http.HandlerFunc(ui.usersPage)))
+	mux.Handle("GET /admin/users/assignments.csv", protect(http.HandlerFunc(ui.assignmentExport)))
 	mux.Handle("GET /admin/users/new", protect(http.HandlerFunc(ui.userNewPage)))
 	mux.Handle("POST /admin/users", protect(http.HandlerFunc(ui.userCreate)))
 	mux.Handle("GET /admin/users/{id}/edit", protect(http.HandlerFunc(ui.userEditPage)))

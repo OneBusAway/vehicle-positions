@@ -166,7 +166,7 @@ func writeCSV(w http.ResponseWriter, vehicleID string, points []model.LocationPo
 			formatOptionalFloat(p.Bearing),
 			formatOptionalFloat(p.Speed),
 			formatOptionalFloat(p.Accuracy),
-			sanitizeCSVCell(p.TripID),
+			httpx.CSVText(p.TripID),
 			p.ReceivedAt.UTC().Format(time.RFC3339),
 		}
 		if err := writer.Write(record); err != nil {
@@ -179,22 +179,6 @@ func writeCSV(w http.ResponseWriter, vehicleID string, points []model.LocationPo
 	if err := writer.Error(); err != nil {
 		slog.Error("failed to flush CSV response", "vehicle_id", vehicleID, "error", err)
 	}
-}
-
-// sanitizeCSVCell prevents CSV formula injection: cells beginning with =, +, -,
-// @, tab, or CR are evaluated as formulas by Excel, LibreOffice, and Google
-// Sheets. Prefixing with a single quote forces text interpretation. Only
-// user-supplied text cells (trip_id) need this — numeric cells are
-// server-formatted floats, and escaping them would corrupt negative values.
-func sanitizeCSVCell(s string) string {
-	if s == "" {
-		return s
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
-	}
-	return s
 }
 
 func formatOptionalFloat(v *float64) string {

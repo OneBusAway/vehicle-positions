@@ -2119,6 +2119,54 @@ func (q *Queries) ListActiveVehiclesByUser(ctx context.Context, userID int64) ([
 	return items, nil
 }
 
+const listAssignmentRoster = `-- name: ListAssignmentRoster :many
+SELECT u.email AS driver_email, u.name AS driver_name, u.active AS driver_active,
+       v.id AS vehicle_id, v.label AS vehicle_label, v.agency_tag, v.active AS vehicle_active
+FROM user_vehicles uv
+JOIN users u ON u.id = uv.user_id
+JOIN vehicles v ON v.id = uv.vehicle_id
+WHERE u.role IN ('admin', 'driver')
+ORDER BY u.email, v.id
+`
+
+type ListAssignmentRosterRow struct {
+	DriverEmail   string
+	DriverName    string
+	DriverActive  bool
+	VehicleID     string
+	VehicleLabel  string
+	AgencyTag     string
+	VehicleActive bool
+}
+
+func (q *Queries) ListAssignmentRoster(ctx context.Context) ([]ListAssignmentRosterRow, error) {
+	rows, err := q.db.Query(ctx, listAssignmentRoster)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAssignmentRosterRow
+	for rows.Next() {
+		var i ListAssignmentRosterRow
+		if err := rows.Scan(
+			&i.DriverEmail,
+			&i.DriverName,
+			&i.DriverActive,
+			&i.VehicleID,
+			&i.VehicleLabel,
+			&i.AgencyTag,
+			&i.VehicleActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAuditEntries = `-- name: ListAuditEntries :many
 SELECT a.id, a.at, a.actor_id, a.actor_email, a.actor_ip, a.object_type, a.object_id, a.action,
        a.before, a.after, COALESCE(u.name, '')::TEXT AS account_name

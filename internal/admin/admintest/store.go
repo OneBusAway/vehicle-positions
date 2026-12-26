@@ -115,6 +115,10 @@ func (n *NoopStore) ListAssignmentsByUser(_ context.Context, _ int64) ([]store.A
 	return make([]store.AssignmentResponse, 0), nil
 }
 
+func (n *NoopStore) ListAssignmentRoster(_ context.Context) ([]store.AssignmentRosterRow, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) ListAssignmentsByVehicle(_ context.Context, _ string) ([]store.AssignmentResponse, error) {
 	return make([]store.AssignmentResponse, 0), nil
 }
