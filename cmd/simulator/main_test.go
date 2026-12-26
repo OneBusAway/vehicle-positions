@@ -52,6 +52,23 @@ func TestLocationReportJSONRoundTrip(t *testing.T) {
 	assert.Contains(t, string(data), `"route_id":"sim-route-1"`)
 }
 
+func TestSelectSimulatorRoutes(t *testing.T) {
+	available := []string{"R1", "R2", "R/A"}
+
+	selected, err := selectSimulatorRoutes(available, nil)
+	require.NoError(t, err)
+	assert.Equal(t, available, selected)
+
+	selected, err = selectSimulatorRoutes(available, []string{"R/A", "R2", "R/A"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"R/A", "R2"}, selected)
+	assert.Equal(t, []string{"R1", "R2", "R/A"}, available)
+
+	selected, err = selectSimulatorRoutes(available, []string{"R2", "r1"})
+	require.ErrorContains(t, err, `GTFS route "r1" is missing from the server's catalog`)
+	assert.Nil(t, selected)
+}
+
 func TestSendReport_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)

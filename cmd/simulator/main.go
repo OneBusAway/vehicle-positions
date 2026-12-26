@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,6 +120,14 @@ func main() {
 	duration := flag.Duration("duration", 5*time.Minute, "Total simulation duration (0 = run until Ctrl+C)")
 	email := flag.String("email", "", "Account email for login (default $ADMIN_BOOTSTRAP_EMAIL)")
 	password := flag.String("password", "", "Account password for login (default $ADMIN_BOOTSTRAP_PASSWORD)")
+	var requestedRoutes []string
+	flag.Func("route", "GTFS route ID to simulate (repeat to choose several)", func(id string) error {
+		if strings.TrimSpace(id) == "" {
+			return errors.New("route ID must not be empty")
+		}
+		requestedRoutes = append(requestedRoutes, id)
+		return nil
+	})
 	flag.Parse()
 	if *email == "" {
 		*email = os.Getenv("ADMIN_BOOTSTRAP_EMAIL")
@@ -175,6 +184,10 @@ func main() {
 	}
 	if len(scheduleRoutes) == 0 {
 		log.Fatal("the server's GTFS schedule lists no routes, so there is no trip to drive a vehicle along")
+	}
+	scheduleRoutes, err = selectSimulatorRoutes(scheduleRoutes, requestedRoutes)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	log.Printf("provisioning %d driver accounts", *numVehicles)
@@ -654,6 +667,24 @@ func fetchRouteIDs(ctx context.Context, client *http.Client, baseURL, token stri
 		ids[i] = r.ID
 	}
 	return ids, nil
+}
+
+// selectSimulatorRoutes fills the simulator's round-robin route list before
+// any driver accounts are created. With no route flags it uses catalog order.
+func selectSimulatorRoutes(available, requested []string) ([]string, error) {
+	if len(requested) == 0 {
+		return available, nil
+	}
+	selected := make([]string, 0, len(requested))
+	for _, id := range requested {
+		if !slices.Contains(available, id) {
+			return nil, fmt.Errorf("GTFS route %q is missing from the server's catalog", id)
+		}
+		if !slices.Contains(selected, id) {
+			selected = append(selected, id)
+		}
+	}
+	return selected, nil
 }
 
 func sendReport(ctx context.Context, client *http.Client, baseURL, vehicleID string, report *locationReport, s *stats) {
