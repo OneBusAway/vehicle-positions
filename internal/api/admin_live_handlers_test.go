@@ -915,3 +915,33 @@ func TestHandleLiveVehicles_ScheduleDeviation(t *testing.T) {
 		assert.Equal(t, want, string(entries[vehicle]["schedule_deviation_s"]), vehicle)
 	}
 }
+
+func TestHandleLiveVehicles_OnlyLatestReportSuppliesOccupancy(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	t.Cleanup(tracker.Stop)
+	now := time.Now().Unix()
+	report := func(ts int64, status *string) {
+		tracker.Update(&model.LocationReport{
+			VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: ts, OccupancyStatus: status,
+		})
+	}
+	full := "FULL"
+	report(now, &full)
+	handler := HandleLiveVehicles(tracker, &fakeVehicleLister{}, &apitest.FakeActiveTrips{})
+
+	field := func() json.RawMessage {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var payload struct {
+			Vehicles []map[string]json.RawMessage `json:"vehicles"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&payload))
+		require.Len(t, payload.Vehicles, 1)
+		return payload.Vehicles[0]["occupancy_status"]
+	}
+	assert.Equal(t, json.RawMessage(`"FULL"`), field())
+	report(now+1, nil)
+	assert.Equal(t, json.RawMessage("null"), field())
+}

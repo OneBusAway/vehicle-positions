@@ -677,7 +677,9 @@ on it.
   bunched vehicle how far behind the vehicle ahead it is running (**Gap**:
   **1 min behind 12, every 10 min**), its
   driver, GTFS trip, speed and heading, with **Follow** (keep it in view),
-  **Open trip** and **Vehicle**. **Schedule** is left out until the vehicle
+  **Open trip** and **Vehicle**. The card and list show **Occupancy** when
+  the latest report includes the driver's choice, while the vehicle is
+  still reporting. **Schedule** is left out until the vehicle
   has left its first stop, while it is off its route, past its last stop, or
   quiet, and on a trip run from the GTFS frequencies. It can differ from
   **Trips** and the trip's page, which say how it stood at the last stop it

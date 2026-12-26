@@ -61,6 +61,18 @@
   function compass(b) { return ["North", "North-east", "East", "South-east", "South", "South-west", "West", "North-west"][Math.round((((b % 360) + 360) % 360) / 45) % 8]; }
   function headsign(v) { return heads[v.gtfs_trip_id] || ""; }
   function speed(v) { return Math.round(v.speed * 3.6) + " km/h"; }
+  var OCCUPANCY = {
+    EMPTY: "Empty",
+    MANY_SEATS_AVAILABLE: "Seats available",
+    FEW_SEATS_AVAILABLE: "Few seats",
+    STANDING_ROOM_ONLY: "Standing room only",
+    CRUSHED_STANDING_ROOM_ONLY: "Very crowded, standing only",
+    FULL: "Full",
+    NOT_ACCEPTING_PASSENGERS: "Not boarding",
+  };
+  function occupancyText(v) {
+    return Object.hasOwn(OCCUPANCY, v.occupancy_status) ? OCCUPANCY[v.occupancy_status] : "";
+  }
   // On a desktop the route chips wrap to more rows when there are many routes. The list starts below the last row,
   // and a fit keeps the vehicles out from under them.
   function chipsH() { return Math.max(36, $("map-chips").offsetHeight); }
@@ -263,9 +275,10 @@
   var closed = {};
   function rowText(v) {
     var q = isQuiet(v), a = q ? null : alertOf(v), hs = headsign(v);
-    if (q || a) return { q: true, sub: (q ? "Quiet " + ageText(ageOf(v)) : alertText(a)) + (hs ? ", to " + hs : ""), age: "" };
+    var occupancy = q ? "" : occupancyText(v), crowding = occupancy ? " · " + occupancy : "";
+    if (q || a) return { q: true, sub: (q ? "Quiet " + ageText(ageOf(v)) : alertText(a)) + (hs ? ", to " + hs : "") + crowding, age: "" };
     var where = hs ? "to " + hs : v.gtfs_trip_id ? "On a trip" : "No trip";
-    return { q: false, sub: where + (v.speed == null ? "" : ", " + speed(v)), age: agoText(ageOf(v)) };
+    return { q: false, sub: where + (v.speed == null ? "" : ", " + speed(v)) + crowding, age: agoText(ageOf(v)) };
   }
   function list(live) {
     var host = $("fleet-list"), groups = {}, keys = [], folds = live.count > 40;
@@ -436,11 +449,12 @@
 
     var dl = h("dl", "kv"); dl.style.margin = "14px 0 16px";
     card.kv = {};
-    ["Stop", "Schedule", "Gap", "Driver", "Trip", "Speed", "Heading"].forEach(function (k) {
+    ["Stop", "Schedule", "Gap", "Occupancy", "Driver", "Trip", "Speed", "Heading"].forEach(function (k) {
       var w = h("div"), dt = w.appendChild(h("dt", "", k)); card.kv[k] = w.appendChild(h("dd")); dl.appendChild(w);
       if (k === "Stop") { card.stopRow = w; card.stopWord = dt; w.style.gridColumn = "1 / -1"; card.kv.Stop.style.minHeight = "1lh"; }
       if (k === "Schedule") { card.schedRow = w; w.style.gridColumn = "1 / -1"; }
       if (k === "Gap") { card.gapRow = w; w.style.gridColumn = "1 / -1"; }
+      if (k === "Occupancy") { card.occupancyRow = w; w.style.gridColumn = "1 / -1"; }
     });
     host.appendChild(dl);
 
@@ -482,6 +496,9 @@
     card.kv.Trip.textContent = v.gtfs_trip_id || "Route only";
     card.kv.Speed.textContent = v.speed == null ? "Not known" : speed(v);
     card.kv.Heading.textContent = v.bearing == null ? "Not known" : compass(v.bearing);
+    var occupancy = q ? "" : occupancyText(v);
+    card.occupancyRow.hidden = !occupancy;
+    card.kv.Occupancy.textContent = occupancy;
     // The row is there whenever the live answer names a stop, and empty until the trip answers, so the card does not
     // jump when it does.
     var s = card.trip && stopIn(card.trip, v);

@@ -40,6 +40,9 @@ type liveVehicleEntry struct {
 	TripDBID   *int64   `json:"trip_db_id"`
 	RouteID    *string  `json:"route_id"`
 	DriverName *string  `json:"driver_name"`
+	// OccupancyStatus is the driver's latest occupancy choice, null when
+	// the report omitted it.
+	OccupancyStatus *string `json:"occupancy_status"`
 	// StopID, StopSequence and CurrentStatus are the stop the feed names for
 	// the vehicle (feeds.StopStatus), all null when its latest report named none.
 	StopID        *string `json:"stop_id"`
@@ -99,6 +102,10 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 				UpdatedAt:  state.UpdatedAt.UTC().Format(time.RFC3339),
 			}
 
+			if occupancy, ok := model.ParseOccupancyStatus(state.OccupancyStatus); ok {
+				name := occupancy.String()
+				entry.OccupancyStatus = &name
+			}
 			if status, ok := feeds.StopStatus(state); ok {
 				stopID, sequence, name := state.StopID, state.StopSequence, status.String()
 				entry.StopID, entry.StopSequence, entry.CurrentStatus = &stopID, &sequence, &name

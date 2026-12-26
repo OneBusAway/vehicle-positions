@@ -3625,6 +3625,7 @@ components:
         - trip_db_id
         - route_id
         - driver_name
+        - occupancy_status
         - stop_id
         - stop_sequence
         - current_status
@@ -3662,6 +3663,10 @@ components:
           type: [string, 'null']
         driver_name:
           type: [string, 'null']
+        occupancy_status:
+          type: [string, 'null']
+          enum: [EMPTY, MANY_SEATS_AVAILABLE, FEW_SEATS_AVAILABLE, STANDING_ROOM_ONLY, CRUSHED_STANDING_ROOM_ONLY, FULL, NOT_ACCEPTING_PASSENGERS, null]
+          description: GTFS-RT occupancy named by the driver's latest accepted report, or null when omitted.
         stop_id:
           type: [string, 'null']
           description: |
