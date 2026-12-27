@@ -601,8 +601,9 @@ func Main() {
 	startTime := time.Now()
 	// Counted from here, so the counts and the uptime start together.
 	health := feedhealth.NewFeedHealth(time.Now)
-	// Deferred after the store's Close, so it runs first: the hour in
-	// progress is saved once the server below has stopped taking requests.
+	// Saves changes to the hour in progress every minute. Stop is deferred
+	// after the store's Close, so it runs first and saves what is left once
+	// the server below has stopped taking requests.
 	healthHours := feedhealth.StartHealthHours(ctx, health, store, time.Minute)
 	defer healthHours.Stop()
 

@@ -2534,9 +2534,10 @@ paths:
         before they reach the handler. The
         minutes and the total are kept in memory: a restart starts them again
         from `since`. Each hour is saved to the database when it closes, and
-        the hour in progress when the server stops, so `hours` is kept
-        through a restart; `LOCATION_RETENTION_PERIOD` deletes the hours older
-        than it. Requires the `admin` or `viewer` role.
+        changes to the hour in progress every minute and when the server
+        stops, so `hours` is kept through a restart, and a crash loses about a
+        minute of counts at most; `LOCATION_RETENTION_PERIOD` deletes the
+        hours older than it. Requires the `admin` or `viewer` role.
 
         A report is `accepted` (2xx), `ignored` (the `200` of a live report
         whose fix was coarser than 100 metres, which is not an accepted one and

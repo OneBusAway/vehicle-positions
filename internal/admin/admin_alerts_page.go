@@ -445,10 +445,12 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 			} else {
 				failedCount = count
 				failedEntries = entries
-			}
-			retryableCount, err = ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context())
-			if err != nil {
-				slog.Error("alerts: count retryable alert webhooks", "error", err)
+				retryable, err := ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context())
+				if err != nil {
+					slog.Error("alerts: count retryable alert webhooks", "error", err)
+				} else {
+					retryableCount = retryable
+				}
 			}
 		}
 	}
