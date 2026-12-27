@@ -210,7 +210,7 @@ func newNoticeCover(t notices.Target, ix *rider.Index) noticeCover {
 	if t.StopID != "" {
 		name := "Stop " + t.StopID
 		if ix != nil {
-			if stop, ok := ix.Stop(t.StopID); ok && stop.Name != "" {
+			if stop, ok := ix.StopOrStation(t.StopID); ok && stop.Name != "" {
 				name = stop.Name
 			}
 		}

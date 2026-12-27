@@ -91,7 +91,7 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 		return r
 	}
 
-	covered := CoverageOf(d.Targets)
+	covered := CoverageOf(ExpandStationTargets(ix, d.Targets))
 	toldRoutes, toldStops := map[string]bool{}, map[string]bool{}
 	for _, stop := range ix.Stops() {
 		for _, routeID := range stop.Routes {
