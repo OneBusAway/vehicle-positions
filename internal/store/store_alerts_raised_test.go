@@ -46,7 +46,7 @@ func TestStore_ListAlertsRaisedBetween(t *testing.T) {
 	insertAlert(t, store, trip, alerting.AlertQuiet, "R1", to, at(7*24*time.Hour+time.Minute))
 	insertAlert(t, store, trip, alerting.AlertQuiet, "R1", to.Add(time.Hour), nil)
 
-	got, err := store.ListAlertsRaisedBetween(ctx, from, to)
+	got, err := store.ListAlertsRaisedBetween(ctx, from, to, "")
 	require.NoError(t, err)
 	require.Len(t, got, 3)
 
@@ -63,11 +63,16 @@ func TestStore_ListAlertsRaisedBetween(t *testing.T) {
 	assert.Equal(t, alerting.AlertNotMoving, got[2].Kind)
 	require.NotNil(t, got[2].ClearedAt)
 	assert.Equal(t, from.Add(8*24*time.Hour), got[2].ClearedAt.UTC(), "cleared after the period, still the period's")
+
+	route, err := store.ListAlertsRaisedBetween(ctx, from, to, "R1")
+	require.NoError(t, err)
+	require.Len(t, route, 1)
+	assert.Equal(t, got[2], route[0], "the exact route and the same period bounds apply")
 }
 
 func TestStore_ListAlertsRaisedBetween_Empty(t *testing.T) {
 	store := storetest.New(t)
-	got, err := store.ListAlertsRaisedBetween(context.Background(), periodStart, periodStart.Add(24*time.Hour))
+	got, err := store.ListAlertsRaisedBetween(context.Background(), periodStart, periodStart.Add(24*time.Hour), "")
 	require.NoError(t, err)
 	assert.NotNil(t, got)
 	assert.Empty(t, got)
@@ -130,7 +135,7 @@ func TestStore_ListAlertsRaisedBetween_ReadsOnlyThePeriod(t *testing.T) {
 		Plan planNode `json:"Plan"`
 	}
 	var raw []byte
-	err = store.Pool().QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+ListAlertsRaisedBetweenSQL, from, to).Scan(&raw)
+	err = store.Pool().QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+ListAlertsRaisedBetweenSQL, from, to, "").Scan(&raw)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &plan))
 	require.Len(t, plan, 1)

@@ -42,6 +42,9 @@ type noticeResponse struct {
 	NotInSchedule []NoticeTarget `json:"not_in_schedule"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
+
+	Language     string                `json:"language,omitempty"`
+	Translations []notices.Translation `json:"translations,omitempty"`
 }
 
 // newNoticeResponse is n at now, read against the board's snapshot: a notice
@@ -50,6 +53,7 @@ func newNoticeResponse(n notices.Notice, snap *notices.Snapshot, now time.Time) 
 	resp := noticeResponse{
 		ID: n.ID, State: n.State(now),
 		Effect: n.Effect, Cause: n.Cause, Header: n.Header, Description: n.Description, URL: n.URL,
+		Language: n.Language, Translations: n.Translations,
 		StartsAt: n.StartsAt, EndsAt: n.EndsAt, EndedAt: n.EndedAt,
 		Targets:       make([]NoticeTarget, 0, len(n.Targets)),
 		NotInSchedule: make([]NoticeTarget, 0),
@@ -162,9 +166,9 @@ func writeNoticeError(w http.ResponseWriter, action string, id int64, err error)
 	httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 }
 
-// maxNoticeBody holds the longest notice: a description of 1,200 characters
-// and 100 targets, with every character escaped.
-const maxNoticeBody = 64 << 10
+// maxNoticeBody leaves room for the main notice, its translations and up
+// to 100 targets, including escaped text.
+const maxNoticeBody = 128 << 10
 
 // NoticeRequest is the body of POST /api/v1/admin/notices and of PUT
 // /api/v1/admin/notices/{id}, which replaces every field.
@@ -181,6 +185,9 @@ type NoticeRequest struct {
 	// then empty.
 	WholeNetwork bool           `json:"whole_network"`
 	Targets      []NoticeTarget `json:"targets"`
+
+	Language     string                `json:"language,omitempty"`
+	Translations []notices.Translation `json:"translations,omitempty"`
 }
 
 // Draft is the request as the draft notices.Validate checks. Its error is a
@@ -188,6 +195,7 @@ type NoticeRequest struct {
 func (r NoticeRequest) Draft(now time.Time) (notices.Draft, error) {
 	d := notices.Draft{
 		Effect: r.Effect, Cause: r.Cause, Header: r.Header, Description: r.Description, URL: r.URL,
+		Language: r.Language, Translations: r.Translations,
 		StartsAt: now, EndsAt: r.EndsAt, Targets: make([]notices.Target, 0, len(r.Targets)),
 	}
 	if r.StartsAt != nil {

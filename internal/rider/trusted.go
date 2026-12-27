@@ -175,6 +175,9 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 	if err := proto.Unmarshal(body, &msg); err != nil {
 		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
 	}
+	if mode := msg.GetHeader().GetIncrementality(); mode != gtfsrt.FeedHeader_FULL_DATASET {
+		return fetchResult{}, fmt.Errorf("unsupported GTFS-RT incrementality %s: expected FULL_DATASET", mode)
+	}
 	return fetchResult{
 		entities:     vehiclesByTrip(&msg),
 		etag:         resp.Header.Get("ETag"),
@@ -183,8 +186,8 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 }
 
 // vehiclesByTrip indexes the usable vehicle positions in a feed by trip.
-// Entities without a trip id, without a position, or without a timestamp say
-// nothing about where a trip is, so they are dropped. A trip keeps every
+// Entities with no trip ID, position or timestamp, or with implausible
+// coordinates, are dropped. A trip keeps every
 // vehicle the feed has on it, and every entity the feed carries for that
 // vehicle is kept here: duplicates of a vehicle id are resolved at lookup by
 // eligibleVehicles, after the freshness filter. With no id to tell by, each

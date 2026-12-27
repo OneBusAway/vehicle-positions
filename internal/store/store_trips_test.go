@@ -1336,3 +1336,59 @@ func TestStore_StartTrip_WaitsForADeleteHoldingTheDriver(t *testing.T) {
 	assert.ErrorIs(t, <-started, ErrNotAssigned)
 	assert.False(t, activeTripExists(t, store, userID, "bus-trip-1"))
 }
+
+func TestListTrips_StartDateFiltersUseTheAgencyClock(t *testing.T) {
+	db := storetest.New(t)
+	storetest.ClearTripTestData(t, db)
+	t.Cleanup(func() { storetest.ClearTripTestData(t, db) })
+	ctx := context.Background()
+	driver := storetest.SetupTripUser(t, db, "Night Driver", "trip-dates@test.com", "bus-dates", "Night Bus")
+	loc, err := time.LoadLocation("America/Havana")
+	require.NoError(t, err)
+	date := time.Date(2024, 11, 3, 0, 0, 0, 0, time.UTC)
+
+	insertTrip := func(start time.Time) int64 {
+		t.Helper()
+		var id int64
+		err := db.Pool().QueryRow(ctx, `INSERT INTO trips
+		    (user_id, vehicle_id, route_id, start_time, end_time, status)
+		    VALUES ($1, 'bus-dates', 'night', $2, $2::timestamptz + interval '1 hour', 'completed')
+		    RETURNING id`, driver, start).Scan(&id)
+		require.NoError(t, err)
+		return id
+	}
+
+	before := insertTrip(date.Add(4*time.Hour - time.Second))
+	first := insertTrip(date.Add(4*time.Hour + 15*time.Minute))
+	second := insertTrip(date.Add(5*time.Hour + 15*time.Minute))
+	last := insertTrip(date.Add(29*time.Hour - time.Second))
+	after := insertTrip(date.Add(29 * time.Hour))
+	require.Equal(t, "00:15", date.Add(4*time.Hour+15*time.Minute).In(loc).Format("15:04"))
+	require.Equal(t, "00:15", date.Add(5*time.Hour+15*time.Minute).In(loc).Format("15:04"))
+
+	filters := model.TripFilter{
+		VehicleID: "bus-dates", Status: "completed", Q: "night", Limit: 10,
+		StartedFrom: &date, StartedThrough: &date, StartDateLocation: loc,
+	}
+	ids := func(filter model.TripFilter) []int64 {
+		t.Helper()
+		trips, err := db.ListTrips(ctx, filter)
+		require.NoError(t, err)
+		out := make([]int64, 0, len(trips))
+		for _, trip := range trips {
+			out = append(out, trip.ID)
+		}
+		return out
+	}
+
+	assert.Equal(t, []int64{last, second, first}, ids(filters), "include both occurrences of 00:15")
+	page := filters
+	page.Limit, page.Offset = 1, 1
+	assert.Equal(t, []int64{second}, ids(page))
+	firstDay := filters
+	firstDay.StartedThrough = nil
+	assert.Equal(t, []int64{after, last, second, first}, ids(firstDay))
+	lastDay := filters
+	lastDay.StartedFrom = nil
+	assert.Equal(t, []int64{last, second, first, before}, ids(lastDay))
+}
