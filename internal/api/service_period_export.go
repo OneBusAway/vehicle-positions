@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 )
 
@@ -45,7 +46,7 @@ func serveServicePeriodCSV(w http.ResponseWriter, r *http.Request, reports *repo
 				extraWait = strconv.Itoa(*seconds)
 			}
 			row := []string{
-				day.Date, sanitizeCSVCell(route.RouteID), sanitizeCSVCell(route.ShortName), sanitizeCSVCell(route.LongName),
+				day.Date, httpx.CSVText(route.RouteID), httpx.CSVText(route.ShortName), httpx.CSVText(route.LongName),
 				strconv.Itoa(c.Scheduled), strconv.Itoa(c.Run), strconv.Itoa(c.OnTime),
 				strconv.Itoa(c.Early), strconv.Itoa(c.Late), strconv.Itoa(c.Unknown),
 				PercentCell(c.Measure(reporting.MetricOnTime)), PercentCell(c.Measure(reporting.MetricNoReport)),

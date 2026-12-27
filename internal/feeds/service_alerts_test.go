@@ -217,3 +217,31 @@ func TestServiceAlerts_ClampsPre1970Timestamps(t *testing.T) {
 	assert.Zero(t, period.GetStart())
 	assert.Zero(t, period.GetEnd())
 }
+
+func TestServiceAlerts_CarriesEachLocalizedCopyOnOneAlert(t *testing.T) {
+	n := alertNotice(12, notices.Target{RouteID: "R1"})
+	n.Language = "en"
+	n.Translations = []notices.Translation{
+		{Language: "es-MX", Header: "Desvío de la ruta 1", Description: "Suba en la parada ST1."},
+		{Language: "fr", Header: "Déviation de la ligne 1", Description: "Montez à l’arrêt ST1."},
+	}
+	feed, _ := alertsOf(t, ridertest.PlainFixtureIndex(t), n)
+	body, err := proto.Marshal(feed)
+	require.NoError(t, err)
+	var decoded gtfsrt.FeedMessage
+	require.NoError(t, proto.Unmarshal(body, &decoded))
+	require.Len(t, decoded.Entity, 1)
+	assert.Equal(t, "notice-12", decoded.Entity[0].GetId())
+	alert := decoded.Entity[0].GetAlert()
+	require.Len(t, alert.GetHeaderText().GetTranslation(), 3)
+	require.Len(t, alert.GetDescriptionText().GetTranslation(), 3)
+	assert.Equal(t, "en", alert.HeaderText.Translation[0].GetLanguage())
+	assert.Equal(t, n.Header, alert.HeaderText.Translation[0].GetText())
+	assert.Equal(t, n.Description, alert.DescriptionText.Translation[0].GetText())
+	for i, alt := range n.Translations {
+		assert.Equal(t, alt.Language, alert.HeaderText.Translation[i+1].GetLanguage())
+		assert.Equal(t, alt.Header, alert.HeaderText.Translation[i+1].GetText())
+		assert.Equal(t, alt.Language, alert.DescriptionText.Translation[i+1].GetLanguage())
+		assert.Equal(t, alt.Description, alert.DescriptionText.Translation[i+1].GetText())
+	}
+}
