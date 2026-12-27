@@ -12,6 +12,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class DepartureBoardTest {
     private val zone = ZoneId.of("America/Los_Angeles")
@@ -44,6 +45,21 @@ class DepartureBoardTest {
         assertEquals(listOf(null, null, RunHighlight.NOW, null), board.runs.map { it.highlight })
         assertEquals(2, board.nowAt)
         assertEquals(1, board.openAt)
+    }
+
+    @Test fun `the departure board distinguishes the two occurrences of a repeated clock time`() {
+        val first = Instant.parse("2026-11-01T08:30:00Z")
+        val second = Instant.parse("2026-11-01T09:30:00Z")
+        val after = Instant.parse("2026-11-01T10:30:00Z")
+        val runs = listOf("early" to first, "late" to second, "after" to after).map { (id, starts) ->
+            run(id, 1, 30).copy(startsAt = starts, endsAt = starts.plusSeconds(600))
+        }
+        val page = RunPage("20261101", zone, runs)
+
+        val board = departureBoardsOf(page, first.plusSeconds(900), time.withLocale(Locale.US)).boards.single()
+
+        assertEquals(listOf("early", "late", "after"), board.runs.map { it.id })
+        assertEquals(listOf("1:30 GMT-07:00", "1:30 GMT-08:00", "2:30"), board.runs.map { it.time })
     }
 
     @Test fun `before the first run there is no line, and the board opens at the top`() {
