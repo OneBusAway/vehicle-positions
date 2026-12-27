@@ -52,6 +52,12 @@ class AppTypographyTest {
         assertEquals(FontFamily.Default, appTypography(locales("pa-Guru-IN"), locales("en", "pa")).bodyLarge.fontFamily)
     }
 
+    @Test fun `regional Chinese picks the system font without an explicit script`() {
+        val available = locales("en", "zh-Hans", "zh-Hant")
+        assertEquals(FontFamily.Default, appTypography(locales("zh-TW"), available).bodyLarge.fontFamily)
+        assertEquals(FontFamily.Default, appTypography(locales("zh-CN"), available).bodyLarge.fontFamily)
+    }
+
     @Test fun `Arabic is set in the system font, and its pseudolocale in the app's own`() {
         val available = locales("en", "ar", "ar-XB")
         assertEquals(FontFamily.Default, appTypography(locales("ar-EG"), available).bodyLarge.fontFamily)
