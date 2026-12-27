@@ -204,15 +204,18 @@ type AuditEntry struct {
 	AccountName string
 }
 
-// AuditFilter narrows the audit log to one kind of object, one object of
-// that kind, or what one account did. An empty field, or a nil ActorID,
-// leaves the log unfiltered by it.
+// AuditFilter narrows the audit log by object, actor, or an inclusive range
+// of calendar dates. Timezone specifies the clock used for dates and defaults
+// to UTC. Empty fields leave their filters unset.
 type AuditFilter struct {
-	ObjectType string
-	ObjectID   string
-	ActorID    *int64
-	Limit      int
-	Offset     int
+	ObjectType  string
+	ObjectID    string
+	ActorID     *int64
+	FromDate    *time.Time
+	ThroughDate *time.Time
+	Timezone    string
+	Limit       int
+	Offset      int
 }
 
 // AuditLogLister reads the audit log, newest first.
