@@ -360,6 +360,15 @@ func TestOverviewSystem(t *testing.T) {
 	assert.Equal(t, "No rider has signed up yet", overviewSystem(in, ix.Timezone())[2].Detail)
 }
 
+func TestOverviewSystemShowsLastSuccessfulScheduleCheck(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	checked := ix.Stats().LoadedAt.Add(time.Hour)
+	in := overviewInput{now: checked, ix: ix.Revalidated(checked)}
+	schedule := overviewSystem(in, ix.Timezone())[1]
+	assert.Contains(t, schedule.Detail, "loaded "+ix.Stats().LoadedAt.In(ix.Timezone()).Format("15:04"))
+	assert.Contains(t, schedule.Detail, "Last checked "+checked.In(ix.Timezone()).Format("2 Jan 2006 at 15:04"))
+}
+
 func TestOverviewSystemShowsScheduledServiceExpiry(t *testing.T) {
 	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		switch name {
