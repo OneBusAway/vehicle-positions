@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,13 @@ func TestRun_DatabaseScoresOnlyExactFrequencyRuns(t *testing.T) {
 	})
 	ix, err := rider.IndexFromBytes(feed, "mixed frequency", reportingtest.ReportFixtureNow)
 	require.NoError(t, err)
-	require.NoError(t, st.SaveGTFSFeed(ctx, "mixed frequency", feed))
+	digest := sha256.Sum256(feed)
+	_, err = st.Pool().Exec(ctx, `
+		INSERT INTO gtfs_feed_cache (source, body, sha256) VALUES ($1, $2, $3)
+		ON CONFLICT (id) DO UPDATE
+		SET source = EXCLUDED.source, body = EXCLUDED.body, sha256 = EXCLUDED.sha256
+	`, "mixed frequency", feed, digest[:])
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, err := st.Pool().Exec(context.Background(), "DELETE FROM gtfs_feed_cache")
 		require.NoError(t, err)
