@@ -44,6 +44,7 @@ const (
 	AuditSignInFail = "sign_in_failed"
 	AuditRetry      = "retry"
 	AuditRetryAll   = "retry_all"
+	AuditTest       = "test"
 )
 
 // The ways an account signs in and out, as a session row's via names them:
@@ -88,6 +89,13 @@ type AssignmentAudit struct {
 // log keeps of it: never a password, a token or its id.
 type SessionAudit struct {
 	Via string `json:"via"`
+}
+
+// WebhookTestAudit records only the outcome of a manual test webhook post:
+// never the URL, secret, or body.
+type WebhookTestAudit struct {
+	Status string `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // NoticeAudit is a rider notice: every field an admin sets, so no edit goes

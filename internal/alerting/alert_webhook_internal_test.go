@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1140,5 +1141,110 @@ func TestAlertWebhookDurableRetrySchedule(t *testing.T) {
 		h := &alertWebhook{}
 		assert.Equal(t, defaultWebhookRetrySchedule, h.retrySchedule())
 		assert.Equal(t, defaultMaxWebhookAttempts, h.maxAttempts())
+	})
+}
+
+func TestAlertWebhookSendTest(t *testing.T) {
+	t.Run("success returns status, sends test payload, signs body, and leaves counters untouched", func(t *testing.T) {
+		var gotBody []byte
+		var gotTS, gotSig string
+		var posts int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			var err error
+			gotBody, err = io.ReadAll(r.Body)
+			require.NoError(t, err)
+			gotTS = r.Header.Get(alertWebhookTimestampHeader)
+			gotSig = r.Header.Get(alertWebhookSignatureHeader)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer server.Close()
+
+		store := &recordingFailStore{}
+		h := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second}, store)
+		h.cfg.Secret = []byte("test-signing-secret")
+
+		res := h.sendTest()
+		assert.Equal(t, WebhookTestResult{Status: http.StatusNoContent}, res)
+		assert.Equal(t, 1, posts)
+
+		var decoded map[string]any
+		require.NoError(t, json.Unmarshal(gotBody, &decoded))
+		assert.Equal(t, "test", decoded["event"])
+		assert.Equal(t, "Test post from the vehicle tracker", decoded["text"])
+		id, ok := decoded["id"].(string)
+		require.True(t, ok)
+		_, err := uuid.Parse(id)
+		assert.NoError(t, err)
+
+		require.NotEmpty(t, gotTS)
+		assert.Equal(t, "sha256="+signAlertWebhook(h.cfg.Secret, gotTS, gotBody), gotSig)
+
+		assert.Zero(t, h.attemptCount.Load())
+		assert.Zero(t, h.failedCount.Load())
+		assert.Zero(t, h.deliveredCount.Load())
+		assert.Nil(t, h.status().Last)
+		assert.Empty(t, store.failedCalls)
+	})
+
+	t.Run("text-only host receives only text field", func(t *testing.T) {
+		var gotBody []byte
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var err error
+			gotBody, err = io.ReadAll(r.Body)
+			require.NoError(t, err)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		h := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second}, nil)
+		h.cfg.TextOnly = true
+
+		res := h.sendTest()
+		assert.Equal(t, WebhookTestResult{Status: http.StatusOK}, res)
+
+		var decoded map[string]any
+		require.NoError(t, json.Unmarshal(gotBody, &decoded))
+		assert.Equal(t, map[string]any{"text": "Test post from the vehicle tracker"}, decoded)
+	})
+
+	t.Run("400 returns status and plain reason", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		defer server.Close()
+
+		h := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second}, nil)
+		res := h.sendTest()
+		assert.Equal(t, http.StatusBadRequest, res.Status)
+		assert.Equal(t, "Answered 400 Bad Request", res.Plain)
+		assert.Zero(t, h.attemptCount.Load())
+		assert.Zero(t, h.failedCount.Load())
+		assert.Nil(t, h.status().Last)
+	})
+
+	t.Run("timeout returns status 0 and non-empty plain reason", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(150 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		h := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: 30 * time.Millisecond}, nil)
+		h.client = &http.Client{Timeout: 30 * time.Millisecond}
+
+		res := h.sendTest()
+		assert.Zero(t, res.Status)
+		assert.NotEmpty(t, res.Plain)
+		assert.Zero(t, h.attemptCount.Load())
+		assert.Zero(t, h.failedCount.Load())
+		assert.Nil(t, h.status().Last)
+	})
+
+	t.Run("nil watcher and unset webhook return clear failure", func(t *testing.T) {
+		var nilWatcher *AlertWatcher
+		assert.Equal(t, WebhookTestResult{Status: 0, Plain: "The webhook URL is not set"}, nilWatcher.SendTestWebhook())
+		w := NewAlertWatcher(nil, DefaultAlertSettings(60))
+		assert.Equal(t, WebhookTestResult{Status: 0, Plain: "The webhook URL is not set"}, w.SendTestWebhook())
 	})
 }
