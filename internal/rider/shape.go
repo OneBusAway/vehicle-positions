@@ -27,6 +27,10 @@ const (
 // LatLon is a WGS84 coordinate in degrees.
 type LatLon struct{ Lat, Lon float64 }
 
+func (p LatLon) validCoordinates() bool {
+	return p.Lat >= -90 && p.Lat <= 90 && p.Lon >= -180 && p.Lon <= 180
+}
+
 // Distance returns the great-circle distance between a and b in metres.
 func Distance(a, b LatLon) float64 {
 	lat1, lat2 := rad(a.Lat), rad(b.Lat)
