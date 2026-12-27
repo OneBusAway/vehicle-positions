@@ -847,6 +847,9 @@ To set it up in Slack:
 6. Send it to your IT contact and ask them to set `ALERT_WEBHOOK_URL` to it and
    `PUBLIC_URL` to the address you open this site at, and restart the server
    (see [`configuration.md`](configuration.md#alert-webhook)).
+7. Once the server has restarted, open **Alerts**, press **Send test post** in
+   the **Webhook** card, and confirm that the test message arrives in the
+   channel.
 
 In the Slack app on each dispatcher's phone, set the channel's notifications to
 all new messages, so every alert rings. Google Chat works the same way with a

@@ -196,6 +196,13 @@ Google Chat refuses any other field, so to a
 through a Workflows flow, which has to be set to post the body's `text`. No
 post names the driver or carries a position.
 
+An admin can also press **Send test post** on the **Alerts** page to send a
+single verification post outside the outbox. It carries `id` (a fresh UUID),
+`event: "test"`, and `text: "Test post from the vehicle tracker"` (or only
+`text` for `chat.googleapis.com`), and is signed like any other post when
+`ALERT_WEBHOOK_SECRET` is set. Consumers that filter on `event` should tolerate
+`"test"`.
+
 With `ALERT_WEBHOOK_SECRET` set, each post carries `X-Alert-Timestamp`, the
 Unix time in seconds, and `X-Alert-Signature`, `sha256=` followed by the hex
 HMAC-SHA256, keyed with the secret, of the timestamp, a `.` and the raw body.
