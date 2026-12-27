@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import org.onebusaway.vehicletracker.data.api.LocationReportDto
 import org.onebusaway.vehicletracker.data.map.MapFileSource
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.engine.TripGeometry
@@ -297,6 +298,12 @@ class FakeOfflineFixQueue : OfflineFixQueue {
         publish()
     }
     override suspend fun oldest(max: Int) = queued.take(max)
+    override suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>? {
+        if (owner != account) return null
+        queued.removeAll { tooOldToUpload(it.timestamp, nowEpochSec) }
+        publish()
+        return queued.take(max)
+    }
     override suspend fun remove(fixes: List<org.onebusaway.vehicletracker.data.api.LocationReportDto>) {
         fixes.forEach { if (queued.firstOrNull() == it) queued.removeFirst() }
         publish()
