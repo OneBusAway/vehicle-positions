@@ -207,7 +207,7 @@ func TestRun_Database(t *testing.T) {
 	t.Cleanup(func() { storetest.ClearTripTestData(t, st) })
 	_, trips, trails, feed := fixtureDay(t)
 	storetest.StoreReportDay(t, st, trips, trails)
-	require.NoError(t, st.SaveGTFSFeed(ctx, "fixture", feed))
+	require.NoError(t, st.SaveGTFSFeed(ctx, "fixture", feed, rider.FeedValidators{}))
 	t.Cleanup(func() {
 		_, err := st.Pool().Exec(context.Background(), "DELETE FROM gtfs_feed_cache")
 		require.NoError(t, err)
@@ -346,7 +346,7 @@ func TestRun_DatabaseThatCannotBeRead(t *testing.T) {
 
 	_, trips, trails, feed := fixtureDay(t)
 	storetest.StoreReportDay(t, st, trips, trails)
-	require.NoError(t, st.SaveGTFSFeed(ctx, "fixture", feed))
+	require.NoError(t, st.SaveGTFSFeed(ctx, "fixture", feed, rider.FeedValidators{}))
 	t.Cleanup(func() {
 		_, err := st.Pool().Exec(context.Background(), "DELETE FROM gtfs_feed_cache")
 		require.NoError(t, err)
