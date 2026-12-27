@@ -135,6 +135,17 @@ func TestFlush_CancelledDuringBackoffIsNotAFailure(t *testing.T) {
 	assert.Len(t, r.buf, 1, "the batch stays buffered for the final flush")
 }
 
+func TestRideProgressAfterMissedSamples(t *testing.T) {
+	trip, ok := fixtureIndex(t).Trip("T1")
+	require.True(t, ok)
+	r := riderRun{cfg: &config{interval: 2 * time.Second, speed: 5}, trip: trip}
+	started := time.Unix(100, 0)
+	assert.False(t, r.advance(started, started.Add(2*time.Second)))
+	assert.False(t, r.advance(started, started.Add(10*time.Second)))
+	assert.Equal(t, 50.0, r.along)
+	assert.Equal(t, int64(110), r.buf[1].Timestamp)
+}
+
 func TestInterruptedRideFlushesBufferedFixBeforeEnding(t *testing.T) {
 	var paths []string
 	r := newFlushRun(t, func(w http.ResponseWriter, req *http.Request) {

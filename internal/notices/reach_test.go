@@ -175,6 +175,21 @@ func TestCoverage(t *testing.T) {
 	}
 }
 
+func TestReachDuringStopDwell(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name == "stop_times.txt" {
+			return bytes.ReplaceAll(body, []byte("T1,08:05:00,08:05:00"), []byte("T1,08:05:00,08:08:00"))
+		}
+		return body
+	})
+	at := func(minute int) time.Time { return time.Date(2026, 12, 7, 8, minute, 0, 0, ix.Timezone()) }
+	for _, test := range []struct{ from, until, trips int }{{6, 7, 1}, {8, 9, 1}, {9, 10, 0}, {4, 5, 0}} {
+		from, until := at(test.from), at(test.until)
+		got := CountReach(ix, Draft{StartsAt: from, EndsAt: &until, Targets: []Target{{StopID: "ST2"}}}, from)
+		assert.Equal(t, test.trips, got.Trips, "window %s to %s", from, until)
+	}
+}
+
 func TestReachUsesFrequencyWindowAtTargetStop(t *testing.T) {
 	ix := ridertest.FixtureIndexEdited(t, func(_ string, body []byte) []byte { return body },
 		ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs\nT4,16:00:00,18:00:00,600\n"})

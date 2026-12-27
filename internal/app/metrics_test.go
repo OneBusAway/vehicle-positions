@@ -366,7 +366,7 @@ func TestMetrics_Output(t *testing.T) {
 	clock.Advance(time.Minute)
 
 	loadedAt := time.Date(2026, 11, 14, 4, 0, 0, 0, time.UTC)
-	catalog, ix := fixtureCatalog(t, "../rider/testdata/fixture.zip", loadedAt)
+	_, ix := fixtureCatalog(t, "../rider/testdata/fixture.zip", loadedAt)
 
 	now := time.Now()
 	trips := &alertingtest.TripLister{}
@@ -398,6 +398,9 @@ func TestMetrics_Output(t *testing.T) {
 		return s != nil && s.Delivered == 2 && s.Failed == 1 && s.Attempts == 3
 	}, 2*time.Second, 10*time.Millisecond)
 
+	checkedAt := loadedAt.Add(time.Minute)
+	ix = ix.Revalidated(checkedAt)
+	catalog := api.NewGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
 	m := scrape(t, metricsMux(t, health, catalog, alerts))
 
 	wantTypes := map[string]string{
@@ -414,6 +417,7 @@ func TestMetrics_Output(t *testing.T) {
 		"vehicle_positions_db_pool_empty_acquires_total":          "counter",
 		"vehicle_positions_db_pool_connections_created_total":     "counter",
 		"vehicle_positions_db_pool_connections_destroyed_total":   "counter",
+		"vehicle_positions_gtfs_checked_timestamp_seconds":        "gauge",
 		"vehicle_positions_gtfs_loaded_timestamp_seconds":         "gauge",
 		"vehicle_positions_gtfs_service_ends_timestamp_seconds":   "gauge",
 		"vehicle_positions_gtfs_routes":                           "gauge",
@@ -463,6 +467,7 @@ func TestMetrics_Output(t *testing.T) {
 		`vehicle_positions_db_pool_connections_created_total`:                              "6",
 		`vehicle_positions_db_pool_connections_destroyed_total{reason="max_lifetime"}`:     "7",
 		`vehicle_positions_db_pool_connections_destroyed_total{reason="idle"}`:             "8",
+		`vehicle_positions_gtfs_checked_timestamp_seconds`:                                 strconv.FormatInt(checkedAt.Unix(), 10),
 		`vehicle_positions_gtfs_loaded_timestamp_seconds`:                                  strconv.FormatInt(loadedAt.Unix(), 10),
 		`vehicle_positions_gtfs_service_ends_timestamp_seconds`:                            strconv.FormatInt(time.Date(2036, time.January, 1, 1, 20, 0, 0, ix.Timezone()).Unix(), 10),
 		`vehicle_positions_gtfs_routes`:                                                    strconv.Itoa(ix.Stats().Routes),

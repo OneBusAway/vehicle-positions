@@ -5,7 +5,6 @@
 package feeds
 
 import (
-	"cmp"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -216,9 +215,9 @@ func driverTrip(v *tracking.VehicleState) *gtfsrt.TripDescriptor {
 	if v.RouteID != "" {
 		trip.RouteId = proto.String(v.RouteID)
 	}
-	// A run's start_time needs its start_date, so a report that gave
-	// none is published with the one the start_time counts from.
-	if startDate := cmp.Or(v.StartDate, v.StartTimeDate); startDate != "" {
+	// Use the same resolved date in both feeds so consumers pair the
+	// position with forecasts for the correct instance.
+	if startDate := v.ServiceDate(); startDate != "" {
 		trip.StartDate = proto.String(startDate)
 	}
 	return trip

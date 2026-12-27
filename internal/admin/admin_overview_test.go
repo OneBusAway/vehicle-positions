@@ -360,6 +360,15 @@ func TestOverviewSystem(t *testing.T) {
 	assert.Equal(t, "No rider has signed up yet", overviewSystem(in, ix.Timezone())[2].Detail)
 }
 
+func TestOverviewSystemShowsLastSuccessfulScheduleCheck(t *testing.T) {
+	ix := reportingtest.ReportFixtureIndex(t)
+	checked := ix.Stats().LoadedAt.Add(time.Hour)
+	in := overviewInput{now: checked, ix: ix.Revalidated(checked)}
+	schedule := overviewSystem(in, ix.Timezone())[1]
+	assert.Contains(t, schedule.Detail, "loaded "+ix.Stats().LoadedAt.In(ix.Timezone()).Format("15:04"))
+	assert.Contains(t, schedule.Detail, "Last checked "+checked.In(ix.Timezone()).Format("2 Jan 2006 at 15:04"))
+}
+
 func TestOverviewSystemShowsScheduledServiceExpiry(t *testing.T) {
 	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
 		switch name {
@@ -429,10 +438,10 @@ func TestReportCache(t *testing.T) {
 
 	// Today again: the reporter keeps a day whose service is over itself, so
 	// only today's read reaches the store every time.
-	store.Err = errors.New("db down")
+	store.SetErr(errors.New("db down"))
 	_, err := cache.get(context.Background(), r, index, "2026-09-02")
 	require.Error(t, err)
-	store.Err = nil
+	store.SetErr(nil)
 	get("2026-09-02")
 	assert.Equal(t, 6, store.Reads, "a failed read is not kept")
 }
@@ -524,7 +533,7 @@ func TestDashboardPage_Errors(t *testing.T) {
 	})
 	t.Run("the report", func(t *testing.T) {
 		r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
-		store.Err = errors.New("database down")
+		store.SetErr(errors.New("database down"))
 		ui, mux := newOverviewMux(t, 1, 1)
 		ui.reports = r
 		assert.Equal(t, http.StatusInternalServerError, requestAdminPage(t, mux, "/admin/dashboard").Code)

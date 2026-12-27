@@ -39,7 +39,7 @@ func (n *NoopStore) ClearAlertsLeftOpen(_ context.Context, _ []int64, _ time.Tim
 	return 0, nil
 }
 
-func (n *NoopStore) ListClearedAlerts(_ context.Context, _, _ string, _, _ int) ([]alerting.ClearedAlert, error) {
+func (n *NoopStore) ListClearedAlerts(_ context.Context, _, _, _ string, _, _ int) ([]alerting.ClearedAlert, error) {
 	return make([]alerting.ClearedAlert, 0), nil
 }
 
@@ -364,6 +364,10 @@ func (n *NoopStore) ListTripLocationPage(
 	return store.TripLocationPage{}, nil
 }
 
+func (n *NoopStore) ListTripLocationExport(_ context.Context, _, _, _ int64, _ int) ([]model.LocationPoint, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) ListTripLocationTimestampCounts(
 	_ context.Context,
 	_ int64,
@@ -560,4 +564,8 @@ func (n *NoopStore) RetryAllFailedAlertWebhooks(_ context.Context) (int64, error
 		}
 	}
 	return retried, nil
+}
+
+func (n *NoopStore) RecordAlertWebhookTest(_ context.Context, _ int, _ string) error {
+	return nil
 }

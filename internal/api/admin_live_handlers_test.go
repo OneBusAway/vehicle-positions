@@ -561,6 +561,7 @@ func TestHandleTripLocations_RejectsInvalidPagination(t *testing.T) {
 		{name: "too large", query: "?limit=1001"},
 		{name: "not a number", query: "?limit=many"},
 		{name: "invalid cursor", query: "?cursor=not-valid!"},
+		{name: "unsupported format", query: "?format=xml"},
 		{name: "negative update cursor", query: "?after_id=-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

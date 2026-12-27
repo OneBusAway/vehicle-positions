@@ -1,8 +1,7 @@
 -- One row for each hour the server counted report and feed outcomes in,
 -- written when the hour closes, so the Feed health page's last day survives a
--- restart. The hour in progress when the server stops is written then too, and
--- a start later in the same hour carries on from that row and writes it again
--- when the hour closes.
+-- restart. Changes to the hour in progress are written every minute and when
+-- the server stops, and a start later in the same hour carries on from that row.
 --
 -- The counts are the ones GET /api/v1/admin/health gives for a minute, over
 -- the hour. vehicles is how many vehicles had a live report accepted in the

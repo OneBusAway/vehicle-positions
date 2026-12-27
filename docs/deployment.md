@@ -99,7 +99,7 @@ Rules that apply to the whole table:
 | Variable | Default | Purpose |
 |---|---|---|
 | `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup and the database holds no copy of it from an earlier start. With a copy, it starts on that and logs a warning. |
-| `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
+| `GTFS_STATIC_REFRESH` | `24h` | How often to check for a new schedule. HTTP feeds with `ETag` or `Last-Modified` are revalidated before downloading again. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
 
 Before deploying a new schedule, run `vehicle-positions check-gtfs -source /path/to/schedule.zip`
 to see how many routes, stops and trip templates the driver catalog can use.
@@ -901,6 +901,7 @@ scrape_configs:
 | `vehicle_positions_feed_fetches_by_type_total{feed,outcome}` | The same outcomes since startup for each feed: `vehicle_positions`, `trip_updates`, and `service_alerts`. Each series includes both protobuf and JSON fetches. |
 | `..._reports_last_hour`, `..._feed_fetches_last_hour` | The same over the last hour, the Health page's numbers. |
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |
+| `vehicle_positions_gtfs_checked_timestamp_seconds` | When the schedule was last loaded or confirmed unchanged. |
 | `vehicle_positions_gtfs_loaded_timestamp_seconds`, `_gtfs_routes`, `_gtfs_trips` | When the schedule was downloaded, and its size. |
 | `vehicle_positions_gtfs_service_ends_timestamp_seconds` | When the loaded timetable’s last scheduled trip finishes, including overnight and frequency runs. Omitted when there is no scheduled service. |
 | `vehicle_positions_alerts{kind}` | Open alerts by kind, as the Alerts page lists them. `vehicle_positions_alerts_listed` is 0 when the database could not be read and the alerts are missing. |
@@ -917,7 +918,7 @@ scrape_configs:
 The counts are kept in memory, so a restart starts them again from zero;
 Prometheus's `rate()` and `increase()` handle that. For example, alert on
 `increase(vehicle_positions_reports_total{outcome="server_error"}[10m]) > 0`, or
-on `time() - vehicle_positions_gtfs_loaded_timestamp_seconds > 2 * 86400` when
+on `time() - vehicle_positions_gtfs_checked_timestamp_seconds > 2 * 86400` when
 the daily schedule refresh has stopped working.
 
 ### Logs
@@ -1117,9 +1118,13 @@ If you configure it with `GTFS_RT_FEEDS` instead, put both URLs in one object,
 `[{"tripUpdatesUrl":"…/gtfs-rt/trip-updates","vehiclePositionsUrl":"…/gtfs-rt/vehicle-positions","agencyIds":["YOUR_AGENCY"]}]`:
 two objects are two sources, and the one with positions alone shows nothing.
 
-The trip updates feed has one `TripUpdate` per driver vehicle whose delay the
-server measured from its latest report: where it is along its trip's shape
-against the timetable's time for that point. It carries the trip as the
+The trip updates feed has one `TripUpdate` per scheduled trip instance with a
+measured delay. If several vehicles report the same trip ID, service date,
+and start time, the last published vehicle keeps supplying the delay while
+it has an eligible report. Otherwise the most recently received eligible report
+wins. The delay measures where the vehicle is along the shape against the
+timetable's time for that point.
+The update carries the trip as the
 positions feed describes it, the same `vehicle.id`, which is how the Java
 server pairs the two, `delay` in seconds (positive late), and one
 `stop_time_update` for the stop the vehicle is at or heading to, with the same

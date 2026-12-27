@@ -25,7 +25,7 @@
   var agencyTag = null, tagSig = "";
   var routes = {}, routesOk = false, heads = {}, askedHeads = {}, trips = {};
   var markers = Object.create(null), last = null, filter = "all", picked = null, follow = false, listOpen = !phone.matches, lastOk = 0;
-  var linkedVehicle = box.dataset.focusVehicle || null;
+  var linkedVehicle = box.dataset.focusVehicle || null, linkedLabel = box.dataset.focusLabel;
   // emptyShut: the list was closed because nothing was reporting, not by the dispatcher.
   var emptyShut = false;
   var routeLayer = L.layerGroup().addTo(map);
@@ -228,7 +228,7 @@
     $("map-empty").hidden = live.count > 0 || waitingForLink;
     $("map-target-missing").hidden = !waitingForLink;
     if (waitingForLink) {
-      var status = $("map-target-status"), message = "Waiting for " + linkedVehicle + " to report.";
+      var status = $("map-target-status"), message = "Waiting for " + linkedLabel + " to report.";
       if (status.textContent !== message) status.textContent = message;
     }
     if (picked && markers[picked]) {
@@ -405,6 +405,7 @@
     if (!id || !markers[id]) { shell.hidden = true; card = null; return; }
     if (rows[id]) rows[id].row.setAttribute("aria-current", "true");
     var m = markers[id], v = m.v;
+    linkedLabel = v.label;
     m.el.classList.add("selected");
     m.mk.setZIndexOffset(2000);
     var fromList = $("map-list").contains(document.activeElement);
