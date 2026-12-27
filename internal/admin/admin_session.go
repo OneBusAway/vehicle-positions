@@ -253,9 +253,11 @@ func takeFlash(w http.ResponseWriter, r *http.Request) flash {
 }
 
 // parseWebhookTestFlash parses webhook_test_sent:<code> and
-// webhook_test_failed:<code> flash values. Because the flash cookie is
-// attacker-writable, only ASCII digits representing an integer in 0..599 are
-// accepted — never free text, signs, or whitespace.
+// webhook_test_failed:<code>[:<reason>] flash values. Because the flash cookie
+// is attacker-writable, only ASCII digits representing an integer in 0..599
+// are accepted for the code, and an optional reason is accepted only on
+// webhook_test_failed:0 from the fixed allowlist (timeout, tls, connect, url) —
+// never free text, signs, or whitespace.
 func parseWebhookTestFlash(value string) (flash, bool) {
 	var failed bool
 	var raw string
@@ -268,17 +270,39 @@ func parseWebhookTestFlash(value string) (flash, bool) {
 	default:
 		return flash{}, false
 	}
-	if raw == "" {
+	parts := strings.Split(raw, ":")
+	if len(parts) > 2 {
 		return flash{}, true
 	}
-	for i := 0; i < len(raw); i++ {
-		if raw[i] < '0' || raw[i] > '9' {
+	codeStr := parts[0]
+	if codeStr == "" {
+		return flash{}, true
+	}
+	for i := 0; i < len(codeStr); i++ {
+		if codeStr[i] < '0' || codeStr[i] > '9' {
 			return flash{}, true
 		}
 	}
-	code, err := strconv.Atoi(raw)
+	code, err := strconv.Atoi(codeStr)
 	if err != nil || code < 0 || code > 599 {
 		return flash{}, true
+	}
+	if len(parts) == 2 {
+		if !failed || code != 0 {
+			return flash{}, true
+		}
+		switch parts[1] {
+		case "timeout":
+			return flash{Text: "Test post failed. No answer from the receiver in time.", Warn: true}, true
+		case "tls":
+			return flash{Text: "Test post failed. The receiver's certificate is not trusted.", Warn: true}, true
+		case "connect":
+			return flash{Text: "Test post failed. Could not connect to the receiver.", Warn: true}, true
+		case "url":
+			return flash{Text: "Test post failed. The webhook URL could not be used.", Warn: true}, true
+		default:
+			return flash{}, true
+		}
 	}
 	if !failed {
 		return flash{Text: fmt.Sprintf("Test post sent. The receiver answered %d.", code)}, true
