@@ -356,3 +356,38 @@ func TestStore_Notices_ListEnded(t *testing.T) {
 	assert.NotNil(t, none)
 	assert.Empty(t, none)
 }
+
+func TestStore_Notices_LanguagesSurviveEditingAndEnding(t *testing.T) {
+	st := storetest.New(t)
+	storetest.ClearNotices(t, st)
+	ctx := context.Background()
+	draft := noticeDraft()
+	draft.Language = "en"
+	draft.Translations = []notices.Translation{
+		{Language: "es", Header: "Desvío", Description: "Suba en la Calle Tercera."},
+		{Language: "fr", Header: "Déviation", Description: "Montez à l’arrêt suivant."},
+	}
+
+	created, err := st.CreateNotice(ctx, draft)
+	require.NoError(t, err)
+	saved, err := st.GetNotice(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, draft, saved.Draft)
+
+	draft.Translations = []notices.Translation{{Language: "es", Header: "Nuevo desvío", Description: "Use la parada siguiente."}}
+	updated, err := st.UpdateNotice(ctx, created.ID, draft, noticeNow)
+	require.NoError(t, err)
+	assert.Equal(t, draft, updated.Draft)
+	open, err := st.ListOpenNotices(ctx, noticeNow)
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	assert.Equal(t, draft, open[0].Draft)
+
+	ended, err := st.EndNotice(ctx, created.ID, noticeNow)
+	require.NoError(t, err)
+	assert.Equal(t, draft, ended.Draft)
+	archive, err := st.ListEndedNotices(ctx, noticeNow, 1, 0)
+	require.NoError(t, err)
+	require.Len(t, archive, 1)
+	assert.Equal(t, draft, archive[0].Draft)
+}

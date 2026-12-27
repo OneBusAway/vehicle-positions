@@ -90,6 +90,10 @@ type Draft struct {
 	// with its line breaks. Both are plain text.
 	Header      string
 	Description string
+	// Language tags the main text when provided. Without an explicit tag,
+	// legacy notices use the schedule language.
+	Language     string
+	Translations []Translation
 	// URL is a page with more, or "".
 	URL string
 	// StartsAt and EndsAt are when service is affected. A nil EndsAt is

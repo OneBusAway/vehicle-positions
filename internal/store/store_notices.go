@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -36,11 +37,16 @@ var (
 
 // CreateNotice stores a new notice. d is a draft notices.Validate returned.
 func (s *Store) CreateNotice(ctx context.Context, d notices.Draft) (*notices.Notice, error) {
+	translations, err := encodeNoticeTranslations(d.Translations)
+	if err != nil {
+		return nil, err
+	}
 	var notice notices.Notice
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inTx(ctx, func(q *db.Queries) error {
 		row, err := q.CreateRiderNotice(ctx, db.CreateRiderNoticeParams{
 			Effect: d.Effect, Cause: d.Cause, Header: d.Header, Description: d.Description, Url: d.URL,
 			StartsAt: timestamptz(&d.StartsAt), EndsAt: timestamptz(d.EndsAt),
+			Language: d.Language, Translations: translations,
 		})
 		if err != nil {
 			return fmt.Errorf("create notice: %w", err)
@@ -48,7 +54,10 @@ func (s *Store) CreateNotice(ctx context.Context, d notices.Draft) (*notices.Not
 		if err := addNoticeTargets(ctx, q, row.ID, d.Targets); err != nil {
 			return err
 		}
-		notice = toNotice(row, d.Targets)
+		notice, err = toNotice(row, d.Targets)
+		if err != nil {
+			return err
+		}
 		return recordAudit(ctx, q, audit.AuditChange{
 			ObjectType: audit.AuditNotice, ObjectID: strconv.FormatInt(row.ID, 10), Action: audit.AuditCreate,
 			After: noticeAudit(notice),
@@ -63,8 +72,12 @@ func (s *Store) CreateNotice(ctx context.Context, d notices.Draft) (*notices.Not
 // UpdateNotice replaces the fields and targets of a notice that has not
 // ended at now. d is a draft notices.Validate returned.
 func (s *Store) UpdateNotice(ctx context.Context, id int64, d notices.Draft, now time.Time) (*notices.Notice, error) {
+	translations, err := encodeNoticeTranslations(d.Translations)
+	if err != nil {
+		return nil, err
+	}
 	var notice notices.Notice
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inTx(ctx, func(q *db.Queries) error {
 		old, err := lockOpenNotice(ctx, q, id, now)
 		if err != nil {
 			return err
@@ -72,6 +85,7 @@ func (s *Store) UpdateNotice(ctx context.Context, id int64, d notices.Draft, now
 		row, err := q.UpdateRiderNotice(ctx, db.UpdateRiderNoticeParams{
 			ID: id, Effect: d.Effect, Cause: d.Cause, Header: d.Header, Description: d.Description, Url: d.URL,
 			StartsAt: timestamptz(&d.StartsAt), EndsAt: timestamptz(d.EndsAt),
+			Language: d.Language, Translations: translations,
 		})
 		if err != nil {
 			return fmt.Errorf("update notice: %w", err)
@@ -82,7 +96,10 @@ func (s *Store) UpdateNotice(ctx context.Context, id int64, d notices.Draft, now
 		if err := addNoticeTargets(ctx, q, id, d.Targets); err != nil {
 			return err
 		}
-		notice = toNotice(row, d.Targets)
+		notice, err = toNotice(row, d.Targets)
+		if err != nil {
+			return err
+		}
 		return recordAudit(ctx, q, audit.AuditChange{
 			ObjectType: audit.AuditNotice, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditUpdate,
 			Before: noticeAudit(old), After: noticeAudit(notice),
@@ -107,7 +124,10 @@ func (s *Store) EndNotice(ctx context.Context, id int64, now time.Time) (*notice
 		if err != nil {
 			return fmt.Errorf("end notice: %w", err)
 		}
-		notice = toNotice(row, old.Targets)
+		notice, err = toNotice(row, old.Targets)
+		if err != nil {
+			return err
+		}
 		return recordAudit(ctx, q, audit.AuditChange{
 			ObjectType: audit.AuditNotice, ObjectID: strconv.FormatInt(id, 10), Action: audit.AuditEnd,
 			Before: noticeAudit(old), After: noticeAudit(notice),
@@ -209,7 +229,11 @@ func withNoticeTargets(ctx context.Context, q *db.Queries, rows []db.RiderNotice
 		targets[t.NoticeID] = append(targets[t.NoticeID], notices.Target{RouteID: t.RouteID, StopID: t.StopID})
 	}
 	for _, row := range rows {
-		out = append(out, toNotice(row, targets[row.ID]))
+		notice, err := toNotice(row, targets[row.ID])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, notice)
 	}
 	return out, nil
 }
@@ -217,18 +241,37 @@ func withNoticeTargets(ctx context.Context, q *db.Queries, rows []db.RiderNotice
 // toNotice maps a row and its targets to a notice, its times in UTC.
 // starts_at, created_at and updated_at are NOT NULL; ends_at and ended_at stay
 // nil when the row has none.
-func toNotice(row db.RiderNotice, targets []notices.Target) notices.Notice {
+func toNotice(row db.RiderNotice, targets []notices.Target) (notices.Notice, error) {
+	var translations []notices.Translation
+	if err := json.Unmarshal(row.Translations, &translations); err != nil {
+		return notices.Notice{}, fmt.Errorf("decode translations of notice %d: %w", row.ID, err)
+	}
+	if len(translations) == 0 {
+		translations = nil
+	}
 	return notices.Notice{
 		ID: row.ID,
 		Draft: notices.Draft{
 			Effect: row.Effect, Cause: row.Cause, Header: row.Header, Description: row.Description, URL: row.Url,
+			Language: row.Language, Translations: translations,
 			StartsAt: row.StartsAt.Time.UTC(), EndsAt: timePtr(row.EndsAt),
 			Targets: append(make([]notices.Target, 0, len(targets)), targets...),
 		},
 		CreatedAt: row.CreatedAt.Time.UTC(),
 		UpdatedAt: row.UpdatedAt.Time.UTC(),
 		EndedAt:   timePtr(row.EndedAt),
+	}, nil
+}
+
+func encodeNoticeTranslations(translations []notices.Translation) ([]byte, error) {
+	if len(translations) == 0 {
+		return []byte("[]"), nil
 	}
+	raw, err := json.Marshal(translations)
+	if err != nil {
+		return nil, fmt.Errorf("encode notice translations: %w", err)
+	}
+	return raw, nil
 }
 
 func timestamptz(t *time.Time) pgtype.Timestamptz {
@@ -267,8 +310,13 @@ func noticeAudit(n notices.Notice) audit.NoticeAudit {
 			covers[i] = "route " + t.RouteID + " at stop " + t.StopID
 		}
 	}
+	translated := make([]string, 0, len(n.Translations))
+	for _, translation := range n.Translations {
+		translated = append(translated, translation.Language+"\n"+translation.Header+"\n"+translation.Description)
+	}
 	return audit.NoticeAudit{
 		Header: n.Header, Effect: n.Effect, Cause: n.Cause, Description: n.Description, URL: n.URL,
+		Language: n.Language, Translations: strings.Join(translated, "\n\n"),
 		Covers: strings.Join(covers, ", "), StartsAt: stamp(&n.StartsAt), EndsAt: stamp(n.EndsAt), EndedAt: stamp(n.EndedAt),
 	}
 }

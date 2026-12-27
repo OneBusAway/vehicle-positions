@@ -88,6 +88,9 @@ type noticeFormData struct {
 
 	Error      string
 	ErrorField string
+
+	Language     string
+	Translations []notices.Translation
 }
 
 // noticeTargetValue is t as a form control posts it.
@@ -104,6 +107,7 @@ func noticeTargetValue(t notices.Target) string {
 func noticeFormFromNotice(n notices.Notice, loc *time.Location) noticeFormData {
 	form := noticeFormData{
 		ID: n.ID, Effect: n.Effect, Cause: n.Cause, Header: n.Header, Description: n.Description, URL: n.URL,
+		Language: n.Language, Translations: n.Translations,
 		StartsAt: n.StartsAt.In(loc).Format(noticeFormTime), Open: n.EndsAt == nil,
 	}
 	if n.EndsAt != nil {
@@ -124,6 +128,7 @@ func noticeFormFromRequest(r *http.Request) noticeFormData {
 	form := noticeFormData{
 		Effect: r.PostFormValue("effect"), Cause: r.PostFormValue("cause"),
 		Header: r.PostFormValue("header"), Description: r.PostFormValue("description"), URL: r.PostFormValue("url"),
+		Language: r.PostFormValue("language"),
 		StartsAt: r.PostFormValue("starts_at"), EndsAt: r.PostFormValue("ends_at"),
 		Open:    r.PostFormValue("open") != "",
 		Network: r.PostFormValue("covers") == "network",
@@ -137,6 +142,18 @@ func noticeFormFromRequest(r *http.Request) noticeFormData {
 			continue
 		}
 		form.Targets = append(form.Targets, notices.Target(t))
+	}
+	languages, headers, descriptions := r.PostForm["translation_language"], r.PostForm["translation_header"], r.PostForm["translation_description"]
+	if len(languages) != len(headers) || len(headers) != len(descriptions) || len(languages) > notices.MaxTranslations {
+		form.Error, form.ErrorField = "The translated text could not be read.", "translations"
+		return form
+	}
+	for i, language := range languages {
+		header, description := headers[i], descriptions[i]
+		if strings.TrimSpace(language) == "" && strings.TrimSpace(header) == "" && strings.TrimSpace(description) == "" {
+			continue
+		}
+		form.Translations = append(form.Translations, notices.Translation{Language: language, Header: header, Description: description})
 	}
 	return form
 }
@@ -175,6 +192,7 @@ func parseNoticeTime(raw, field string, loc *time.Location) (time.Time, error) {
 func (f noticeFormData) draft(loc *time.Location, now time.Time) (notices.Draft, error) {
 	req := api.NoticeRequest{
 		Effect: f.Effect, Cause: f.Cause, Header: f.Header, Description: f.Description, URL: f.URL,
+		Language: f.Language, Translations: f.Translations,
 		WholeNetwork: f.Network,
 	}
 	if !f.Network {
@@ -408,6 +426,26 @@ func noticeFormChoices(choices []notices.Choice, chosen string) []noticeFormChoi
 	return out
 }
 
+type translationField struct {
+	notices.Translation
+	Number int
+}
+
+func noticeTranslationFields(translations []notices.Translation, readOnly bool) []translationField {
+	count := len(translations)
+	if !readOnly {
+		count = notices.MaxTranslations
+	}
+	fields := make([]translationField, count)
+	for i := range fields {
+		fields[i].Number = i + 1
+		if i < len(translations) {
+			fields[i].Translation = translations[i]
+		}
+	}
+	return fields
+}
+
 // renderNoticeForm renders the form with what the schedule offers.
 func (ui *AdminUI) renderNoticeForm(w http.ResponseWriter, r *http.Request, status int, form noticeFormData) {
 	ix := ui.notices.Schedule()
@@ -415,6 +453,10 @@ func (ui *AdminUI) renderNoticeForm(w http.ResponseWriter, r *http.Request, stat
 		form.Cause = notices.UnknownCause
 	}
 	routes, stops, gone := noticeFormTargets(ix, form.Targets)
+	var scheduleLanguage string
+	if ix != nil {
+		scheduleLanguage = ix.Language()
+	}
 	title := "Rider notice"
 	switch {
 	case auth.IsViewer(r) || form.Ended:
@@ -424,21 +466,24 @@ func (ui *AdminUI) renderNoticeForm(w http.ResponseWriter, r *http.Request, stat
 		title = "New notice"
 	}
 	ui.renderAdmin(w, r, status, "notice_form.html", map[string]interface{}{
-		"Title":          title,
-		"Page":           "notices",
-		"Form":           form,
-		"Effects":        noticeFormChoices(notices.Effects, form.Effect),
-		"Causes":         noticeFormChoices(notices.Causes, form.Cause),
-		"Routes":         routes,
-		"Stops":          stops,
-		"Gone":           gone,
-		"NoSchedule":     ix == nil,
-		"MapFile":        ui.mapFile,
-		"Outlook":        form.outlook(ix, time.Now()),
-		"Timezone":       pageLocation(ix).String(),
-		"MaxHeader":      notices.MaxHeaderLength,
-		"MaxDescription": notices.MaxDescriptionLength,
-		"MaxURL":         notices.MaxURLLength,
+		"Title":            title,
+		"Page":             "notices",
+		"Form":             form,
+		"Effects":          noticeFormChoices(notices.Effects, form.Effect),
+		"Causes":           noticeFormChoices(notices.Causes, form.Cause),
+		"Routes":           routes,
+		"Stops":            stops,
+		"Gone":             gone,
+		"NoSchedule":       ix == nil,
+		"MapFile":          ui.mapFile,
+		"Outlook":          form.outlook(ix, time.Now()),
+		"Timezone":         pageLocation(ix).String(),
+		"MaxHeader":        notices.MaxHeaderLength,
+		"MaxDescription":   notices.MaxDescriptionLength,
+		"MaxURL":           notices.MaxURLLength,
+		"MaxLanguage":      notices.MaxLanguageTagLength,
+		"ScheduleLanguage": scheduleLanguage,
+		"TranslatedText":   noticeTranslationFields(form.Translations, form.Ended || auth.IsViewer(r)),
 	})
 }
 
