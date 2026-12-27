@@ -41,6 +41,7 @@ var auditActions = map[string]map[string]string{
 	audit.AuditAlertWebhook: {
 		audit.AuditRetry:    "Retried alert webhook",
 		audit.AuditRetryAll: "Retried all failed alert webhooks",
+		audit.AuditTest:     "Sent test alert webhook",
 	},
 	audit.AuditAPIKey: {
 		audit.AuditCreate:     "Created API key",
@@ -81,6 +82,7 @@ var auditFieldLabels = []struct{ field, label string }{
 	{"cause", "Cause"},
 	{"url", "Link"},
 	{"ended_at", "Ended"},
+	{"error", "Error"},
 }
 
 // auditDetail is one field of a row: what it was and what it became. From

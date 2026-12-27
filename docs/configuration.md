@@ -82,7 +82,7 @@ Rider mode, when on, verifies riders against the same schedule.
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `GTFS_STATIC_URL` | — | **Required** | GTFS static zip — an `http(s)://` URL or a local file path. The server **refuses to start** when it is unset, empty or only whitespace; that check runs before the database is opened, so it fails immediately. A feed that is set but cannot be downloaded or parsed at startup also **refuses to start**, after migrations have run, unless the database holds a copy of that same feed from an earlier start: the server then starts on the copy and logs a WARN. |
-| `GTFS_STATIC_REFRESH` | `24h` | Optional | How often to re-download the zip and rebuild the index. A failed refresh keeps the previous index and logs. After a start on the saved copy, the zip is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; zero, negative or unparseable warns and defaults. |
+| `GTFS_STATIC_REFRESH` | `24h` | Optional | How often to check for a new schedule. An unchanged HTTP response keeps the loaded schedule. A failed refresh keeps the previous index and logs. After a start on the saved copy, the zip is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; zero, negative or unparseable warns and defaults. |
 
 ## Driver app map
 
@@ -196,6 +196,13 @@ Google Chat refuses any other field, so to a
 through a Workflows flow, which has to be set to post the body's `text`. No
 post names the driver or carries a position.
 
+An admin can also press **Send test post** on the **Alerts** page to send a
+single verification post outside the outbox. It carries `id` (a fresh UUID),
+`event: "test"`, and `text: "Test post from the vehicle tracker"` (or only
+`text` for `chat.googleapis.com`), and is signed like any other post when
+`ALERT_WEBHOOK_SECRET` is set. Consumers that filter on `event` should tolerate
+`"test"`.
+
 With `ALERT_WEBHOOK_SECRET` set, each post carries `X-Alert-Timestamp`, the
 Unix time in seconds, and `X-Alert-Signature`, `sha256=` followed by the hex
 HMAC-SHA256, keyed with the secret, of the timestamp, a `.` and the raw body.
@@ -274,7 +281,7 @@ was before this setting existed.
 
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
-| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips, and publish a predicted arrival for each stop ahead of each vehicle in the Trip Updates feed. When off, no trip is read, nothing is kept and the feed carries one `stop_time_update` per vehicle. Measure it on your own trips before turning it on: see [arrival-predictions.md](arrival-predictions.md). Unparseable: warn and default. |
+| `ARRIVAL_PREDICTIONS_ENABLED` | `false` | Optional | Learn stop-to-stop travel times from ended driver trips, and publish a predicted arrival for each stop ahead of each vehicle in the Trip Updates feed. When off, no trip is read, nothing is kept and the feed carries one `stop_time_update` per reported trip instance. Measure it on your own trips before turning it on: see [arrival-predictions.md](arrival-predictions.md). Unparseable: warn and default. |
 
 ## Security and proxying
 

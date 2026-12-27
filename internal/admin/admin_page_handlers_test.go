@@ -365,6 +365,52 @@ func TestMapPageLiveMode(t *testing.T) {
 	}
 }
 
+// TestMapPageVehicleLink: a link to one vehicle hands the map script its id
+// and what to call it: its label, or its id when it has none or it can't be
+// read, so a vehicle the server doesn't know doesn't take the map down.
+func TestMapPageVehicleLink(t *testing.T) {
+	roster := &fakeVehicleStore{vehicles: map[string]*store.VehicleResponse{
+		"bus-1": {ID: "bus-1", Label: `KCA "1" <A>`, Active: true},
+		"bus-2": {ID: "bus-2", Active: true},
+	}}
+	for _, tc := range []struct {
+		name, query string
+		vehicles    store.VehicleManager
+		want        string
+	}{
+		{"label", "?vehicle_id=bus-1", roster, `data-focus-vehicle="bus-1" data-focus-label="KCA &#34;1&#34; &lt;A&gt;"`},
+		{"no label", "?vehicle_id=bus-2", roster, `data-focus-vehicle="bus-2" data-focus-label="bus-2"`},
+		{"unknown vehicle", "?vehicle_id=bus-9", roster, `data-focus-vehicle="bus-9" data-focus-label="bus-9"`},
+		{"failed read", "?vehicle_id=bus-1", unreadableVehicles{roster}, `data-focus-vehicle="bus-1" data-focus-label="bus-1"`},
+		{"not an id", "?vehicle_id=bus%201", roster, ""},
+		{"no link", "", roster, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ui := newTestAdminUI(t)
+			ui.vehicles = tc.vehicles
+			mux := http.NewServeMux()
+			RegisterAdminUI(mux, ui)
+			req := httptest.NewRequest(http.MethodGet, "/admin/map"+tc.query, nil)
+			req.AddCookie(admintest.CookieFor(t, "admin"))
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			if tc.want == "" {
+				assert.NotContains(t, w.Body.String(), "data-focus-")
+				return
+			}
+			assert.Contains(t, w.Body.String(), tc.want)
+		})
+	}
+}
+
+// unreadableVehicles is a vehicle store whose reads of one vehicle fail.
+type unreadableVehicles struct{ store.VehicleManager }
+
+func (unreadableVehicles) GetVehicle(context.Context, string) (*store.VehicleResponse, error) {
+	return nil, errors.New("connection reset")
+}
+
 // TestMapPageTripIDRedirectsToTripPage: a trip's trail was once drawn on the
 // map with ?trip_id=N. It has its own page now, so an old link goes there.
 func TestMapPageTripIDRedirectsToTripPage(t *testing.T) {

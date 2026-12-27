@@ -58,6 +58,9 @@ type VehicleState struct {
 	// reports. Only driver reports reach the tracker, so a rider-derived
 	// vehicle never has one.
 	ScheduleDeviation *time.Duration
+	// ScheduledDate is the service date ScheduleDeviation was measured
+	// against. It is empty when there was no measurement.
+	ScheduledDate string
 	// ScheduledArrival is when the timetable has the vehicle's trip reach
 	// StopID on the run ScheduleDeviation was measured against: the stop's
 	// arrival_time, or for a stop whose times stop_times.txt left blank, the
@@ -74,6 +77,11 @@ type VehicleState struct {
 	// and ScheduleDeviation is known. As ActiveVehicles hands them out, none
 	// ahead of the vehicle is before the present (arrivalsAfterQuiet).
 	PredictedArrivals []PredictedArrival
+}
+
+// ServiceDate is the GTFS service date of the reported run, when known.
+func (v *VehicleState) ServiceDate() string {
+	return cmp.Or(v.StartDate, v.ScheduledDate, v.StartTimeDate)
 }
 
 // Tracker maintains an in-memory map of current vehicle positions.
@@ -301,6 +309,7 @@ func (t *Tracker) update(loc *model.LocationReport, place tripPlace) {
 		FrequencyBased:    frequencyBased,
 		StartTimeDate:     startTimeDate,
 		ScheduleDeviation: place.deviation,
+		ScheduledDate:     place.scheduledDate,
 		ScheduledArrival:  place.scheduledArrival,
 		AlongShape:        place.alongShape,
 		PredictedArrivals: place.arrivals,
@@ -365,8 +374,7 @@ func (t *Tracker) OnlyVehicleOnTrip(tripID string) (VehicleState, bool) {
 }
 
 // ResolveTrip returns the freshest active vehicle running tripID on startDate
-// and how many active vehicles match it. Exact service-date matches (on
-// StartDate, or StartTimeDate when a placed frequency run omitted it) take
+// and how many active vehicles match it. Exact service-date matches take
 // precedence over undated vehicles; vehicles running another service date are
 // ignored. When startDate is empty, only undated vehicles match.
 func (t *Tracker) ResolveTrip(tripID, startDate string) (VehicleState, int) {
@@ -393,7 +401,7 @@ func (t *Tracker) scanTrip(tripID, startDate string, anyDate bool) (VehicleState
 			}
 			continue
 		}
-		switch cmp.Or(v.StartDate, v.StartTimeDate) {
+		switch v.ServiceDate() {
 		case startDate:
 			exactCount++
 			if exact == nil || v.Timestamp > exact.Timestamp {

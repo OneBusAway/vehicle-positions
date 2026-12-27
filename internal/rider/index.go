@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,6 +113,7 @@ type IndexStats struct {
 	// drawn through their stops instead.
 	StopShapes int
 	LoadedAt   time.Time
+	CheckedAt  time.Time // most recent load or successful revalidation
 	Source     string
 }
 
@@ -273,6 +275,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		Shapes:     len(shapes),
 		StopShapes: stopShapes,
 		LoadedAt:   loadedAt,
+		CheckedAt:  loadedAt,
 		Source:     source,
 	}
 	ix.serviceEnd = ix.findScheduledServiceEnd()
@@ -492,6 +495,14 @@ func (svc serviceCalendar) runsOn(day time.Time, key int) bool {
 func (ix *Index) WithLateGrace(late time.Duration) *Index {
 	with := *ix
 	with.runningLateGrace = max(late, 0)
+	return &with
+}
+
+// Revalidated records when the remote feed confirmed the schedule was
+// unchanged. The new index shares the same schedule data with ix.
+func (ix *Index) Revalidated(at time.Time) *Index {
+	with := *ix
+	with.stats.CheckedAt = at
 	return &with
 }
 
@@ -990,11 +1001,14 @@ func shapeDistScale(stopTimes []gtfs.ScheduledStopTime, shapeLength, shapeEnd fl
 		if st.ShapeDistanceTraveled == nil {
 			return 0, false
 		}
-		last = *st.ShapeDistanceTraveled
+		distance := *st.ShapeDistanceTraveled
+		if distance < last || math.IsNaN(distance) || math.IsInf(distance, 0) {
+			return 0, false
+		}
+		last = distance
 	}
 	if last <= 0 {
-		// Present but useless: every value is zero, or the column decreases to
-		// nothing. Projecting the stops onto the shape is the better answer.
+		// With only zero distances, project the stops onto the shape.
 		return 0, false
 	}
 	if shapeLength <= 0 {

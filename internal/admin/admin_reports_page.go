@@ -379,6 +379,9 @@ func reportsPageView(ctx context.Context, reports *reporting.ServiceReporter, re
 	case query.Days == 1:
 		data["CSVURL"] = "/api/v1/admin/reports/service?" + url.Values{"date": {date}, "format": {"csv"}}.Encode()
 	default:
+		data["CSVURL"] = "/api/v1/admin/reports/service?" + url.Values{
+			"date": {date}, "days": {strconv.Itoa(query.Days)}, "format": {"csv"},
+		}.Encode()
 		toggled := query
 		toggled.Compare = !query.Compare
 		data["Compare"] = analyticsLink{Label: fmt.Sprintf("Compare with the %d days before", query.Days), URL: toggled.URL(), Current: query.Compare}

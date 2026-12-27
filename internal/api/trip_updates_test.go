@@ -46,7 +46,9 @@ func TestTripUpdates_MeasuredDelay(t *testing.T) {
 	// Halfway from ST2 (12:05) to ST3 (12:10) the timetable has T6 at 12:07:30.
 	late := trackingtest.DeviationReport(t6, "late", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 13, 30))
 	late.RouteID, late.VehicleLabel = "R1", "Bus 7"
-	early := trackingtest.DeviationReport(t6, "early", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 5, 30))
+	// Keep the early case on a different run so both delays go to distinct trip instances.
+	earlyDay := day.AddDate(0, 0, 1)
+	early := trackingtest.DeviationReport(t6, "early", earlyDay.Format("20060102"), 750.5, trackingtest.Clock(earlyDay, 12, 5, 30))
 	for _, loc := range []*model.LocationReport{late, early} {
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 	}
@@ -60,7 +62,7 @@ func TestTripUpdates_MeasuredDelay(t *testing.T) {
 		arrival time.Time
 	}{
 		"late":  {360, trackingtest.Clock(day, 12, 16, 0)},
-		"early": {-120, trackingtest.Clock(day, 12, 8, 0)},
+		"early": {-120, trackingtest.Clock(earlyDay, 12, 8, 0)},
 	} {
 		tu, vp := updates[vehicleID], positions[vehicleID]
 		require.NotNil(t, tu, vehicleID)
@@ -94,6 +96,31 @@ func TestTripUpdates_MeasuredDelay(t *testing.T) {
 	assert.Equal(t, "late", updates["late"].GetVehicle().GetId())
 	assert.Equal(t, "Bus 7", updates["late"].GetVehicle().GetLabel())
 	assert.Equal(t, uint64(late.Timestamp), updates["late"].GetTimestamp())
+}
+
+func TestTripUpdates_UsesResolvedServiceDateForTimetabledRuns(t *testing.T) {
+	ix := ridertest.LocatorFixtureIndex(t)
+	trip := ridertest.MustTrip(t, ix, "T6")
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
+	start := trackingtest.Clock(day, 12, 0, 0)
+	old := trackingtest.DeviationReport(trip, "dated", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 9, 0))
+	newer := trackingtest.DeviationReport(trip, "undated", "", 750.5, trackingtest.Clock(day, 12, 10, 0))
+	old.TripStartedAt, newer.TripStartedAt = start, start
+	for _, loc := range []*model.LocationReport{old, newer} {
+		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
+	}
+
+	positions := positionsOf(t, tracker)
+	require.Len(t, positions, 2)
+	updates := apitest.TripUpdatesOf(t, tracker)
+	require.Len(t, updates, 1, "both measurements are for the same run")
+	winner := updates["undated"]
+	require.NotNil(t, winner)
+	assert.Equal(t, trackingtest.DeviationServiceDate, winner.GetTrip().GetStartDate())
+	assert.True(t, proto.Equal(winner.GetTrip(), positions["undated"].GetTrip()))
+	_, missing := tracker.ResolveTrip(trip.ID, "20260903")
+	assert.Zero(t, missing, "an undated driver report must not cover a different day")
 }
 
 // TestTripUpdates_ExcludedThroughTheTracker: the cases the proposal leaves out,
@@ -245,10 +272,11 @@ func TestTripUpdates_UntimedStop(t *testing.T) {
 
 	// The parser puts ST2, 500 m of TB's 1001 from ST1 (12:00) to ST3
 	// (12:10), at 12:04:59.7. Halfway to it, 250 m along, the timetable has
-	// TB at 12:02:29.85.
+	// TB at 12:02:29.85. Use separate service dates for the two reports.
+	otherDay := day.AddDate(0, 0, 1)
 	for _, loc := range []*model.LocationReport{
 		trackingtest.DeviationReport(tb, "heading", trackingtest.DeviationServiceDate, 250, trackingtest.Clock(day, 12, 4, 0)),
-		trackingtest.DeviationReport(tb, "at", trackingtest.DeviationServiceDate, 500, trackingtest.Clock(day, 12, 6, 0)),
+		trackingtest.DeviationReport(tb, "at", otherDay.Format("20060102"), 500, trackingtest.Clock(otherDay, 12, 6, 0)),
 	} {
 		require.True(t, tracker.UpdateAuthorized(loc, time.Now()))
 	}
@@ -261,7 +289,7 @@ func TestTripUpdates_UntimedStop(t *testing.T) {
 		status  gtfsrt.VehiclePosition_VehicleStopStatus
 	}{
 		"heading": {90, trackingtest.Clock(day, 12, 6, 30), gtfsrt.VehiclePosition_IN_TRANSIT_TO},
-		"at":      {60, trackingtest.Clock(day, 12, 6, 0), gtfsrt.VehiclePosition_STOPPED_AT},
+		"at":      {60, trackingtest.Clock(otherDay, 12, 6, 0), gtfsrt.VehiclePosition_STOPPED_AT},
 	} {
 		tu, vp := updates[vehicleID], positions[vehicleID]
 		require.NotNil(t, tu, vehicleID)

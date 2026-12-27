@@ -117,7 +117,7 @@ func newAnalyticsAlerts(alerts []store.RaisedAlert, ix *rider.Index, days []time
 	// A day is one bar a kind, which says nothing its count does not.
 	charted := len(days) > 1
 	for k, kind := range alertKinds {
-		row := analyticsAlertKind{Title: kind.title, URL: clearedAlertsURL(kind.kind, "", 1), Raised: byKind[k]}
+		row := analyticsAlertKind{Title: kind.title, URL: clearedAlertsURL(kind.kind, "", "", 1), Raised: byKind[k]}
 		if charted {
 			bars := make([]chartBar, 0, len(days))
 			for i, day := range days {
@@ -201,11 +201,11 @@ func addAnalyticsAlerts(ctx context.Context, store store.AlertsRaisedLister, ix 
 		return err
 	}
 	section := newAnalyticsAlerts(alerts, ix, days)
-	section.URL = clearedAlertsURL("", query.RouteID, 1)
+	section.URL = clearedAlertsURL("", query.RouteID, "", 1)
 	if query.RouteID != "" {
 		section.Routes = nil
 		for i, kind := range alertKinds {
-			section.Kinds[i].URL = clearedAlertsURL(kind.kind, query.RouteID, 1)
+			section.Kinds[i].URL = clearedAlertsURL(kind.kind, query.RouteID, "", 1)
 		}
 	}
 	data["AlertsRaised"] = section

@@ -91,6 +91,10 @@ func (f *FakeTripTrailStore) ListTripLocationPage(_ context.Context, _ int64, af
 	return page, nil
 }
 
+func (f *FakeTripTrailStore) ListTripLocationExport(_ context.Context, _, _, _ int64, _ int) ([]model.LocationPoint, error) {
+	return nil, nil
+}
+
 func (f *FakeTripTrailStore) ListTripLocationTimestampCounts(_ context.Context, _ int64) ([]store.TripTimestampCount, error) {
 	if f.PointsErr != nil {
 		return nil, f.PointsErr

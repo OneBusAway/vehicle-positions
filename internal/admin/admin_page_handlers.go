@@ -102,6 +102,7 @@ type AlertWebhookAdminStore interface {
 	ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error)
 	RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error)
 	RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error)
+	RecordAlertWebhookTest(ctx context.Context, status int, plain string) error
 }
 
 // AdminUI owns the parsed templates and dependencies for all admin pages.
@@ -273,6 +274,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/map", protect(http.HandlerFunc(ui.mapPage)))
 	mux.Handle("GET /admin/alerts", protect(http.HandlerFunc(ui.alertsPage)))
 	mux.Handle("POST /admin/alerts/webhooks/retry-all", protect(http.HandlerFunc(ui.retryAllAlertWebhooks)))
+	mux.Handle("POST /admin/alerts/webhooks/test", protect(http.HandlerFunc(ui.testAlertWebhook)))
 	mux.Handle("POST /admin/alerts/webhooks/{id}/retry", protect(http.HandlerFunc(ui.retryAlertWebhook)))
 	mux.Handle("GET /admin/vehicles", protect(http.HandlerFunc(ui.vehiclesPage)))
 	mux.Handle("GET /admin/vehicles/new", protect(http.HandlerFunc(ui.vehicleNewPage)))
@@ -529,9 +531,14 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 	if len(vehicleID) > model.MaxVehicleIDLength || !model.VehicleIDPattern.MatchString(vehicleID) {
 		vehicleID = ""
 	}
+	var vehicleLabel string
+	if vehicleID != "" {
+		vehicleLabel = ui.vehicleLabel(r.Context(), vehicleID)
+	}
 	ui.renderAdmin(w, r, http.StatusOK, "map.html", map[string]interface{}{
 		"Title":        "Live map",
 		"FocusVehicle": vehicleID,
+		"FocusLabel":   vehicleLabel,
 		"Page":         "map",
 		"QuietAfter":   int(ui.alerts.Settings().QuietAfter / time.Second),
 		// The on-time window, so the card calls a vehicle early, late or on
@@ -543,6 +550,20 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 		"OnTimeLate":  int(ui.reports.Settings().OnTimeLate / time.Second),
 		"MapFile":     ui.mapFile,
 	})
+}
+
+// vehicleLabel is what the live map calls the vehicle id: its label, or the
+// id when it has none, as the live answer names it. The map works without the
+// label, so a failed read is logged and the id stands in for it too.
+func (ui *AdminUI) vehicleLabel(ctx context.Context, id string) string {
+	v, err := ui.vehicles.GetVehicle(ctx, id)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Error("map: get linked vehicle", "vehicle_id", id, "error", err)
+		}
+		return id
+	}
+	return cmp.Or(v.Label, id)
 }
 
 // humanizeAge renders how long ago t was, the one way every admin page writes
@@ -1970,5 +1991,26 @@ func (ui *AdminUI) retryAllAlertWebhooks(w http.ResponseWriter, r *http.Request)
 		ui.alerts.WakeWebhook()
 	}
 	setFlash(w, "webhooks_retried")
+	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
+}
+
+func (ui *AdminUI) testAlertWebhook(w http.ResponseWriter, r *http.Request) {
+	if ui.alerts == nil || ui.alerts.WebhookStatus() == nil {
+		http.NotFound(w, r)
+		return
+	}
+	result := ui.alerts.SendTestWebhook()
+	if ui.alertWebhooks != nil {
+		if err := ui.alertWebhooks.RecordAlertWebhookTest(r.Context(), result.Status, result.Plain); err != nil {
+			slog.Error("admin: record alert webhook test failed", "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if result.Plain == "" {
+		setFlash(w, fmt.Sprintf("webhook_test_sent:%d", result.Status))
+	} else {
+		setFlash(w, fmt.Sprintf("webhook_test_failed:%d", result.Status))
+	}
 	http.Redirect(w, r, "/admin/alerts", http.StatusSeeOther)
 }

@@ -62,9 +62,10 @@ func (s *HeldStore) ListTripsStartedBetween(ctx context.Context, from, _ time.Ti
 	date := from.In(s.loc).AddDate(0, 0, 1).Format(reporting.ReportDateLayout)
 	s.mu.Lock()
 	s.read = append(s.read, date)
+	fail, failErr := s.Fail, s.Err
 	s.mu.Unlock()
-	if date == s.Fail {
-		return nil, s.Err
+	if date == fail {
+		return nil, failErr
 	}
 	gate := s.gate(date)
 	s.mu.Lock()
