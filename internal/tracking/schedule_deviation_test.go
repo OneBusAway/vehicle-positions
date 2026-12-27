@@ -19,8 +19,6 @@ func TestScheduleDeviation(t *testing.T) {
 	t6, t4 := ridertest.MustTrip(t, ix, "T6"), ridertest.MustTrip(t, ix, "T4")
 	require.True(t, t4.ShapeFromStops, "T4 has no shape_id, so its shape is drawn through its stops")
 	t7 := ridertest.MustTrip(t, ridertest.DwellFixtureIndex(t), "T7")
-	headway := ridertest.MustTrip(t, ridertest.FrequencyFixtureIndex(t), "T1")
-	require.True(t, headway.InFrequencies())
 	untimed := ridertest.UntimedFixtureIndex(t)
 	tb, te, tz := ridertest.MustTrip(t, untimed, "TB"), ridertest.MustTrip(t, untimed, "TE"), ridertest.MustTrip(t, untimed, "TZ")
 	day := trackingtest.DeviationDayStart(t, ix)
@@ -49,7 +47,6 @@ func TestScheduleDeviation(t *testing.T) {
 		// waiting to leave is not early.
 		{"not yet left the first stop", t6, tracking.StoppedAtDistance, trackingtest.Clock(day, 11, 50, 0), nil},
 		{"past the last stop", t6, t6.Shape.Length + tracking.StoppedAtDistance + 1, trackingtest.Clock(day, 12, 21, 0), nil},
-		{"a trip run by headway", headway, between, trackingtest.Clock(day, 12, 13, 30), nil},
 		{"a shape drawn through the stops", t4, 300, trackingtest.Clock(day, 10, 5, 0), nil},
 		// Further off than MaxScheduleDeviation, either way, the vehicle is
 		// on some other run.
@@ -201,4 +198,25 @@ func TestTracker_ScheduleDeviationRun(t *testing.T) {
 		tracker.Update(trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, at))
 		assert.Nil(t, heldDeviation(t, tracker, "bus-1"), "a vehicle restored at startup is placed by its next report")
 	})
+}
+
+func TestTrackerTimesExactFrequencyRunsFromTheirDeparture(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(_ string, body []byte) []byte { return body },
+		ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,14:00:00,15:00:00,600,1\nT1,16:00:00,17:00:00,600,0\n"})
+	trip := ridertest.MustTrip(t, ix, "T1")
+	day := trackingtest.DeviationDayStart(t, ix)
+	tracker := trackingtest.NewPlacingTracker(t, ix)
+	update := func(bus string, hour int) *tracking.VehicleState {
+		at := trackingtest.Clock(day, hour, 18, 0)
+		report := trackingtest.DeviationReport(trip, bus, trackingtest.DeviationServiceDate, trip.StopTimes[1].AlongShape, at)
+		report.TripStartedAt = trackingtest.Clock(day, hour, 11, 0)
+		require.True(t, tracker.UpdateAuthorized(report, time.Now()))
+		return heldVehicle(t, tracker, bus)
+	}
+	exact := update("exact", 14)
+	require.NotNil(t, exact.ScheduleDeviation)
+	assert.Equal(t, 3*time.Minute, *exact.ScheduleDeviation)
+	require.NotNil(t, exact.ScheduledArrival)
+	assert.Equal(t, trackingtest.Clock(day, 14, 15, 0), *exact.ScheduledArrival)
+	assert.Nil(t, update("headway", 16).ScheduleDeviation)
 }

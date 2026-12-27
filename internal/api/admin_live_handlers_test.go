@@ -29,38 +29,22 @@ import (
 
 type fakeVehicleLister struct{ vehicles []store.VehicleResponse }
 
-func (f *fakeVehicleLister) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
-	return f.vehicles, nil
-}
-
-func (f *fakeVehicleLister) GetVehicle(_ context.Context, _ string) (*store.VehicleResponse, error) {
-	panic("not implemented")
-}
-
-func (f *fakeVehicleLister) UpsertVehicle(_ context.Context, _, _, _ string) (*store.VehicleResponse, error) {
-	panic("not implemented")
-}
-
-func (f *fakeVehicleLister) DeactivateVehicle(_ context.Context, _ string) error {
-	panic("not implemented")
+func (f *fakeVehicleLister) ListVehicleIdentities(_ context.Context, ids []string) (map[string]store.VehicleIdentity, error) {
+	found := make(map[string]store.VehicleIdentity)
+	for _, id := range ids {
+		for _, v := range f.vehicles {
+			if v.ID == id {
+				found[id] = store.VehicleIdentity{Label: v.Label, AgencyTag: v.AgencyTag}
+			}
+		}
+	}
+	return found, nil
 }
 
 type errVehicleLister struct{}
 
-func (f *errVehicleLister) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
+func (f *errVehicleLister) ListVehicleIdentities(_ context.Context, _ []string) (map[string]store.VehicleIdentity, error) {
 	return nil, assert.AnError
-}
-
-func (f *errVehicleLister) GetVehicle(_ context.Context, _ string) (*store.VehicleResponse, error) {
-	panic("not implemented")
-}
-
-func (f *errVehicleLister) UpsertVehicle(_ context.Context, _, _, _ string) (*store.VehicleResponse, error) {
-	panic("not implemented")
-}
-
-func (f *errVehicleLister) DeactivateVehicle(_ context.Context, _ string) error {
-	panic("not implemented")
 }
 
 func TestHandleLiveVehicles(t *testing.T) {
@@ -70,7 +54,7 @@ func TestHandleLiveVehicles(t *testing.T) {
 	tracker.Update(&model.LocationReport{VehicleID: "bus-1", TripID: "gtfs-77", Latitude: -1.29, Longitude: 36.82, Speed: &speed, Timestamp: 1752566400})
 	tracker.Update(&model.LocationReport{VehicleID: "ghost-9", TripID: "", Latitude: 0.1, Longitude: 0.2, Timestamp: 1752566400})
 
-	vehicles := &fakeVehicleLister{vehicles: []store.VehicleResponse{{ID: "bus-1", Label: "Bus One", Active: true}}}
+	vehicles := &fakeVehicleLister{vehicles: []store.VehicleResponse{{ID: "bus-1", Label: "Bus One", AgencyTag: "north-depot", Active: true}}}
 	trips := &apitest.FakeActiveTrips{M: map[string]store.ActiveTripInfo{
 		"bus-1": {TripID: 42, RouteID: "5", GtfsTripID: "gtfs-77", UserID: 3, DriverName: "Asha"},
 	}}
@@ -93,6 +77,7 @@ func TestHandleLiveVehicles(t *testing.T) {
 	}
 	b1 := byID["bus-1"]
 	assert.Equal(t, "Bus One", b1.Label)
+	assert.Equal(t, "north-depot", b1.AgencyTag)
 	require.NotNil(t, b1.TripDBID)
 	assert.EqualValues(t, 42, *b1.TripDBID)
 	assert.Equal(t, "Asha", *b1.DriverName)
@@ -103,6 +88,7 @@ func TestHandleLiveVehicles(t *testing.T) {
 
 	g := byID["ghost-9"]
 	assert.Equal(t, "ghost-9", g.Label, "label falls back to id when vehicle unknown")
+	assert.Empty(t, g.AgencyTag)
 	assert.Nil(t, g.TripDBID)
 	assert.Nil(t, g.DriverName)
 }
@@ -183,7 +169,7 @@ func TestHandleLiveVehicles_UpdatedAtFormat(t *testing.T) {
 	assert.Equal(t, time.UTC, parsed.Location())
 }
 
-// TestHandleLiveVehicles_VehicleStoreError verifies a ListVehicles error
+// TestHandleLiveVehicles_VehicleStoreError verifies a vehicle identity error
 // produces a 500 JSON error response.
 func TestHandleLiveVehicles_VehicleStoreError(t *testing.T) {
 	tracker := tracking.NewTracker(5 * time.Minute)
@@ -575,6 +561,7 @@ func TestHandleTripLocations_RejectsInvalidPagination(t *testing.T) {
 		{name: "too large", query: "?limit=1001"},
 		{name: "not a number", query: "?limit=many"},
 		{name: "invalid cursor", query: "?cursor=not-valid!"},
+		{name: "unsupported format", query: "?format=xml"},
 		{name: "negative update cursor", query: "?after_id=-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -914,4 +901,34 @@ func TestHandleLiveVehicles_ScheduleDeviation(t *testing.T) {
 	for vehicle, want := range map[string]string{"late": "360", "early": "-120", "on-time": "0", "at-first-stop": "null"} {
 		assert.Equal(t, want, string(entries[vehicle]["schedule_deviation_s"]), vehicle)
 	}
+}
+
+func TestHandleLiveVehicles_OnlyLatestReportSuppliesOccupancy(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	t.Cleanup(tracker.Stop)
+	now := time.Now().Unix()
+	report := func(ts int64, status *string) {
+		tracker.Update(&model.LocationReport{
+			VehicleID: "bus-1", Latitude: 1, Longitude: 2, Timestamp: ts, OccupancyStatus: status,
+		})
+	}
+	full := "FULL"
+	report(now, &full)
+	handler := HandleLiveVehicles(tracker, &fakeVehicleLister{}, &apitest.FakeActiveTrips{})
+
+	field := func() json.RawMessage {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/vehicles/live", nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var payload struct {
+			Vehicles []map[string]json.RawMessage `json:"vehicles"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&payload))
+		require.Len(t, payload.Vehicles, 1)
+		return payload.Vehicles[0]["occupancy_status"]
+	}
+	assert.Equal(t, json.RawMessage(`"FULL"`), field())
+	report(now+1, nil)
+	assert.Equal(t, json.RawMessage("null"), field())
 }

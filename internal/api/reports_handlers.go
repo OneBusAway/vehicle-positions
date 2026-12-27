@@ -147,7 +147,7 @@ func writeDriverReportCSV(w http.ResponseWriter, rep *reporting.DriverPeriodRepo
 			rep.FirstDate,
 			rep.Date,
 			strconv.FormatInt(d.UserID, 10),
-			sanitizeCSVCell(d.DriverName),
+			httpx.CSVText(d.DriverName),
 			strconv.Itoa(d.TripsRun),
 			strconv.Itoa(d.StopsOnTime),
 			strconv.Itoa(d.StopsEarly),
@@ -194,9 +194,9 @@ func writeServiceReportCSV(w http.ResponseWriter, rep *reporting.ServiceReport) 
 	for _, route := range rep.Routes {
 		record := []string{
 			rep.Date,
-			sanitizeCSVCell(route.RouteID),
-			sanitizeCSVCell(route.ShortName),
-			sanitizeCSVCell(route.LongName),
+			httpx.CSVText(route.RouteID),
+			httpx.CSVText(route.ShortName),
+			httpx.CSVText(route.LongName),
 			strconv.Itoa(route.TripsScheduled),
 			strconv.Itoa(route.TripsRun),
 			strconv.Itoa(route.StopsOnTime),
