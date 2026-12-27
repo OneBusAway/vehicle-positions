@@ -959,6 +959,13 @@
   :where([data-travel], [data-landing]) { display: inline-block; }
   .row-link.clip[data-travel] { width: fit-content; max-width: 100%; }
   .actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+  /* The accounts table gives up room before its row actions scroll out of sight. */
+  .users-table .who .clip { max-width: 280px; }
+  @media (min-width: 768px) {
+    .users-table th, .users-table td { padding-left: 12px; padding-right: 12px; }
+    .users-table .who .clip { max-width: clamp(140px, 100vw - 1100px, 280px); }
+    .users-table td.nowrap { white-space: normal; }
+  }
   .pager { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
   .seg { display: inline-flex; padding: 3px; border-radius: 20px; background: var(--surface-2); gap: 2px; }
   .seg > * { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: transparent; color: var(--ink-2); font: 500 13px/18px var(--font-sans); cursor: pointer; white-space: nowrap; transition: background-color var(--t-state) var(--ease-enter), color var(--t-state) var(--ease-enter), box-shadow var(--t-state) var(--ease-enter); }
