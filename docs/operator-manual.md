@@ -129,7 +129,9 @@ Below the tiles:
   server accepted, with any it rejected stacked on them in amber.
 - The last card is three lines. **Feed** says how many times the feed was
   fetched in the last hour and when it last was. **Schedule** shows when
-  published service ends and warns when less than a week remains. It also says how many
+  published service ends and warns when less than a week remains. If some
+  routes have ended while others still have scheduled trips, it shows the
+  number of expired routes and up to three examples. It also says how many
   routes and trips your GTFS schedule has and when it was loaded. **Rider
   mode** says whether it is on. Each opens its page.
 

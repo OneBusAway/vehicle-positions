@@ -662,6 +662,22 @@ func overviewSystem(in overviewInput, loc *time.Location) []overviewSystemRow {
 				if end.Before(in.now.In(in.ix.Timezone()).AddDate(0, 0, 7)) {
 					schedule.State, schedule.Tone = "Ending soon", "warn"
 				}
+				var ended []string
+				for _, route := range in.ix.Routes() {
+					if finish := in.ix.RouteServiceEnd(route.ID); !finish.IsZero() && !in.now.Before(finish) {
+						ended = append(ended, cmp.Or(route.ShortName, route.LongName, route.ID))
+					}
+				}
+				if len(ended) > 0 {
+					examples := strings.Join(ended[:min(len(ended), 3)], ", ")
+					if len(ended) > 3 {
+						examples += ", …"
+					}
+					schedule.Detail += ". Ended service on " + countOf(len(ended), "route", "routes") + " (" + examples + ")"
+					if schedule.State == "OK" {
+						schedule.State, schedule.Tone = "Routes expired", "warn"
+					}
+				}
 			}
 		} else {
 			schedule.Detail += ". No scheduled service dates"

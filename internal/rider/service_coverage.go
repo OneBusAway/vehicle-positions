@@ -11,8 +11,13 @@ import (
 // It is zero when no indexed trip has scheduled service.
 func (ix *Index) ScheduledServiceEnd() time.Time { return ix.serviceEnd }
 
-func (ix *Index) findScheduledServiceEnd() time.Time {
+// RouteServiceEnd is when the last scheduled run on routeID finishes.
+// It is zero when the route has no indexed trips with scheduled service.
+func (ix *Index) RouteServiceEnd(routeID string) time.Time { return ix.routeEnds[routeID] }
+
+func (ix *Index) findScheduledServiceEnds() (time.Time, map[string]time.Time) {
 	starts := make(map[string]time.Time, len(ix.services))
+	routeEnds := make(map[string]time.Time, len(ix.routes))
 	var end time.Time
 	for _, trip := range ix.trips {
 		dayStart, known := starts[trip.ServiceID]
@@ -23,12 +28,16 @@ func (ix *Index) findScheduledServiceEnd() time.Time {
 			starts[trip.ServiceID] = dayStart
 		}
 		if !dayStart.IsZero() {
-			if finish := trip.scheduledFinish(dayStart); finish.After(end) {
+			finish := trip.scheduledFinish(dayStart)
+			if finish.After(end) {
 				end = finish
+			}
+			if trip.RouteID != "" && finish.After(routeEnds[trip.RouteID]) {
+				routeEnds[trip.RouteID] = finish
 			}
 		}
 	}
-	return end
+	return end, routeEnds
 }
 
 func (svc serviceCalendar) lastServiceDay() time.Time {

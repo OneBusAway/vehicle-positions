@@ -137,6 +137,7 @@ type Index struct {
 	tz           *time.Location
 	stats        IndexStats
 	serviceEnd   time.Time
+	routeEnds    map[string]time.Time
 	// runningLateGrace is how long after its last scheduled arrival the day
 	// before's run still counts as one a vehicle can be on, and how long after
 	// the day before's frequencies.txt window ends a run may still leave as
@@ -278,7 +279,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		CheckedAt:  loadedAt,
 		Source:     source,
 	}
-	ix.serviceEnd = ix.findScheduledServiceEnd()
+	ix.serviceEnd, ix.routeEnds = ix.findScheduledServiceEnds()
 	if skippedShapeless > 0 || skippedNoStopTimes > 0 {
 		// A skipped trip is one no driver can pick, so this is worth an
 		// operator's attention, not just a line in the INFO stream.

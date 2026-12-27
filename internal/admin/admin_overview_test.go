@@ -397,6 +397,43 @@ func TestOverviewSystemShowsScheduledServiceExpiry(t *testing.T) {
 	}
 }
 
+func TestOverviewSystemShowsRouteExpiryWhileFeedIsActive(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		switch name {
+		case "calendar.txt":
+			return []byte("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"WEEKDAY,1,1,1,1,1,0,0,20261214,20270115\n" +
+				"SAT,0,0,0,0,0,1,0,20261214,20270115\n" +
+				"SHORT,0,0,0,0,1,0,0,20261218,20261218\n")
+		case "calendar_dates.txt":
+			return []byte("service_id,date,exception_type\n")
+		case "trips.txt":
+			return []byte(strings.Replace(string(body), "R2,WEEKDAY,T3", "R2,SHORT,T3", 1))
+		}
+		return body
+	})
+	zone := ix.Timezone()
+	lastRouteArrival := time.Date(2026, time.December, 19, 1, 20, 0, 0, zone)
+	for _, tc := range []struct {
+		name  string
+		now   time.Time
+		state string
+	}{
+		{"last overnight run underway", lastRouteArrival.Add(-time.Minute), "OK"},
+		{"route expired", lastRouteArrival, "Routes expired"},
+		{"entire schedule expired", ix.ScheduledServiceEnd(), "Expired"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := overviewSystem(overviewInput{ix: ix, now: tc.now}, zone)[1]
+			assert.Equal(t, tc.state, row.State)
+			if tc.state == "Routes expired" {
+				assert.Contains(t, row.Detail, "Ended service on 1 route (2)")
+				assert.Contains(t, row.Detail, "Scheduled service ends 15 Jan 2027 at 10:10")
+			}
+		})
+	}
+}
+
 // TestReportCache: today's report is worked out once a minute, however often
 // the Overview asks, and again for another day or a reloaded schedule.
 func TestReportCache(t *testing.T) {
