@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -116,6 +117,26 @@ func hasAgencyIDColumn(body []byte) bool {
 // FetchFeed returns the raw bytes of the feed at source, an http(s) URL or a
 // local file path. A nil client means http.DefaultClient.
 func FetchFeed(ctx context.Context, source string, client *http.Client) ([]byte, error) {
+	download, err := FetchFeedConditionally(ctx, source, client, FeedValidators{})
+	return download.Body, err
+}
+
+// FeedValidators identify the latest accepted HTTP representation of a feed.
+type FeedValidators struct {
+	ETag, LastModified string
+}
+
+// FeedDownload is the result of checking the remote feed or loading a local
+// file. On NotModified there is no body to parse.
+type FeedDownload struct {
+	Body        []byte
+	Validators  FeedValidators
+	NotModified bool
+}
+
+// FetchFeedConditionally fetches source with the validators of the last feed
+// the caller accepted. Local files are read in full.
+func FetchFeedConditionally(ctx context.Context, source string, client *http.Client, accepted FeedValidators) (FeedDownload, error) {
 	if !strings.HasPrefix(source, "http://") && !strings.HasPrefix(source, "https://") {
 		body, err := os.ReadFile(source)
 		if err != nil {
@@ -125,9 +146,9 @@ func FetchFeed(ctx context.Context, source string, client *http.Client) ([]byte,
 			if errors.As(err, &pathErr) {
 				err = pathErr.Err
 			}
-			return nil, fmt.Errorf("rider: read GTFS file %q: %w", ShownGTFSSource(source), err)
+			return FeedDownload{}, fmt.Errorf("rider: read GTFS file %q: %w", ShownGTFSSource(source), err)
 		}
-		return body, nil
+		return FeedDownload{Body: body}, nil
 	}
 
 	if client == nil {
@@ -139,30 +160,48 @@ func FetchFeed(ctx context.Context, source string, client *http.Client) ([]byte,
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
-		return nil, fmt.Errorf("rider: build GTFS request: %w", withoutURL(err))
+		return FeedDownload{}, fmt.Errorf("rider: build GTFS request: %w", withoutURL(err))
+	}
+	if accepted.ETag != "" {
+		req.Header.Set("If-None-Match", accepted.ETag)
+	}
+	if accepted.LastModified != "" {
+		req.Header.Set("If-Modified-Since", accepted.LastModified)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("rider: fetch GTFS from %q: %w", ShownGTFSSource(source), withoutURL(err))
+		return FeedDownload{}, fmt.Errorf("rider: fetch GTFS from %q: %w", ShownGTFSSource(source), withoutURL(err))
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotModified && accepted != (FeedValidators{}) {
+		return FeedDownload{NotModified: true}, nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("rider: fetch GTFS from %q: status %d", ShownGTFSSource(source), resp.StatusCode)
+		return FeedDownload{}, fmt.Errorf("rider: fetch GTFS from %q: status %d", ShownGTFSSource(source), resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
 	if err != nil {
-		return nil, fmt.Errorf("rider: read GTFS from %q: %w", ShownGTFSSource(source), err)
+		return FeedDownload{}, fmt.Errorf("rider: read GTFS from %q: %w", ShownGTFSSource(source), err)
 	}
-	return body, nil
+	return FeedDownload{
+		Body: body,
+		Validators: FeedValidators{
+			ETag:         resp.Header.Get("ETag"),
+			LastModified: resp.Header.Get("Last-Modified"),
+		},
+	}, nil
 }
 
 // Refresher holds the current Index and swaps in reloaded ones. A failed reload
 // leaves the previous index in place, and readers keep using whichever index
 // they loaded, so trips already in progress stay valid.
 type Refresher struct {
-	current atomic.Pointer[Index]
-	load    func(ctx context.Context) (*Index, error)
+	// Serialize the download and publication so a later refresh can use
+	// the already accepted validators and an older load cannot win a race.
+	refreshing sync.Mutex
+	current    atomic.Pointer[Index]
+	load       func(ctx context.Context) (*Index, error)
 }
 
 // NewRefresher returns a Refresher serving `initial` until the first successful
@@ -178,6 +217,8 @@ func (r *Refresher) Current() *Index { return r.current.Load() }
 
 // RefreshNow reloads the index, swapping it in only on success.
 func (r *Refresher) RefreshNow(ctx context.Context) error {
+	r.refreshing.Lock()
+	defer r.refreshing.Unlock()
 	next, err := r.load(ctx)
 	if err != nil {
 		return err

@@ -218,5 +218,6 @@ func TestTrackerTimesExactFrequencyRunsFromTheirDeparture(t *testing.T) {
 	assert.Equal(t, 3*time.Minute, *exact.ScheduleDeviation)
 	require.NotNil(t, exact.ScheduledArrival)
 	assert.Equal(t, trackingtest.Clock(day, 14, 15, 0), *exact.ScheduledArrival)
+	assert.Equal(t, trackingtest.DeviationServiceDate, exact.ScheduledDate)
 	assert.Nil(t, update("headway", 16).ScheduleDeviation)
 }

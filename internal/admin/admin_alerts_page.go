@@ -311,12 +311,15 @@ func alertRowMatches(row alertRow, tripID int64, lowerQ string) bool {
 }
 
 // clearedAlertsURL is an /admin/alerts link that shows the cleared alerts of
-// kind, "" for every kind, filtered by q (when non-empty), from page, at the
-// list.
-func clearedAlertsURL(kind, q string, page int) string {
+// kind, "" for every kind, on the route routeID, "" for every route, filtered
+// by q (when non-empty), from page, at the list.
+func clearedAlertsURL(kind, routeID, q string, page int) string {
 	v := url.Values{}
 	if kind != "" {
 		v.Set("kind", kind)
+	}
+	if routeID != "" {
+		v.Set("route_id", routeID)
 	}
 	if q != "" {
 		v.Set("q", q)
@@ -357,12 +360,17 @@ var withoutLineBreaks = strings.NewReplacer("\r", "", "\n", "")
 
 // alertsPage renders the current alerts, longest-running first, and below
 // them a page of the cleared ones, newest first, of every kind or of the one
-// ?kind= names.
+// ?kind= names, and on every route or on the one ?route_id= names.
 func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	kind := query.Get("kind")
 	if _, ok := alertKindTitle(kind); kind != "" && !ok {
 		http.Error(w, "kind must be quiet, not_moving, off_route, not_started or bunched", http.StatusBadRequest)
+		return
+	}
+	routeID := query.Get("route_id")
+	if err := httpx.ValidateListQuery(routeID); err != nil {
+		http.Error(w, "route_id is too long", http.StatusBadRequest)
 		return
 	}
 	q := strings.TrimSpace(withoutLineBreaks.Replace(query.Get("q")))
@@ -379,11 +387,11 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		alertsUnavailable(w, r)
 		return
 	}
-	// A page of rows at a time, newest first. Without q, this reads through
-	// an index on when each alert cleared so the page cost stays bounded; a
-	// nonblank q filters retained history (bounded by pruning) before
+	// A page of rows at a time, newest first. Without q or a route, this
+	// reads through an index on when each alert cleared so the page cost stays
+	// bounded; either one filters retained history (bounded by pruning) before
 	// pagination.
-	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, q, adminPageSize+1, adminPageOffset(page))
+	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, routeID, q, adminPageSize+1, adminPageOffset(page))
 	if err != nil {
 		slog.Error("alerts: list cleared alerts", "kind", kind, "error", err)
 		alertsUnavailable(w, r)
@@ -418,14 +426,11 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		clearedRows = append(clearedRows, newClearedAlertRow(a, ix, loc, now))
 	}
 	clearedKinds := make([]statusLink, 0, len(alertKinds)+1)
-	clearedKinds = append(clearedKinds, statusLink{Label: "All", URL: clearedAlertsURL("", q, 1), Current: kind == ""})
+	clearedKinds = append(clearedKinds, statusLink{Label: "All", URL: clearedAlertsURL("", routeID, q, 1), Current: kind == ""})
 	for _, k := range alertKinds {
-		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURL(k.kind, q, 1), Current: kind == k.kind})
+		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURL(k.kind, routeID, q, 1), Current: kind == k.kind})
 	}
-	clearSearchURL := "/admin/alerts"
-	if kind != "" {
-		clearSearchURL = "/admin/alerts?kind=" + url.QueryEscape(kind)
-	}
+	clearSearchURL := strings.TrimSuffix(clearedAlertsURL(kind, routeID, "", 1), "#cleared")
 
 	var failedEntries []alerting.WebhookOutboxEntry
 	var failedCount, retryableCount int
@@ -440,10 +445,12 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 			} else {
 				failedCount = count
 				failedEntries = entries
-			}
-			retryableCount, err = ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context())
-			if err != nil {
-				slog.Error("alerts: count retryable alert webhooks", "error", err)
+				retryable, err := ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context())
+				if err != nil {
+					slog.Error("alerts: count retryable alert webhooks", "error", err)
+				} else {
+					retryableCount = retryable
+				}
 			}
 		}
 	}
@@ -462,12 +469,15 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"Cleared":          clearedRows,
 		"ClearedKind":      kind,
 		"ClearedKinds":     clearedKinds,
+		"ClearedRouteID":   routeID,
+		"ClearedRoute":     routeBadge(ix, routeID),
+		"AllRoutesURL":     clearedAlertsURL(kind, "", q, 1),
 		"Timezone":         loc.String(),
 		"Shown":            newPagerCount(len(clearedRows), "cleared alert", "cleared alerts"),
 		"PageNum":          page,
 		"HasMore":          hasMore,
-		"PrevURL":          clearedAlertsURL(kind, q, page-1),
-		"NextURL":          clearedAlertsURL(kind, q, page+1),
+		"PrevURL":          clearedAlertsURL(kind, routeID, q, page-1),
+		"NextURL":          clearedAlertsURL(kind, routeID, q, page+1),
 		"QuietAfter":       humanizeDuration(ui.alerts.Settings().QuietAfter),
 		"StoppedAfter":     humanizeDuration(ui.alerts.Settings().StoppedAfter),
 		"StoppedRadius":    fmt.Sprintf("%.0f m", alerting.StoppedRadius),

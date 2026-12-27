@@ -167,12 +167,13 @@ func (q *Queries) CheckUserVehicleAssignmentForShare(ctx context.Context, arg Ch
 
 const claimPendingAlertWebhooks = `-- name: ClaimPendingAlertWebhooks :many
 UPDATE alert_webhook_outbox
-SET next_attempt_at = $1
+SET claimed_until = $1
 WHERE id IN (
     SELECT pending.id
     FROM alert_webhook_outbox pending
     WHERE pending.status = 'pending'
       AND pending.next_attempt_at <= $2
+      AND (pending.claimed_until IS NULL OR pending.claimed_until <= $2)
       AND NOT EXISTS (
           SELECT 1
           FROM alert_webhook_outbox r
@@ -195,15 +196,32 @@ type ClaimPendingAlertWebhooksParams struct {
 	LimitCount   int32
 }
 
-func (q *Queries) ClaimPendingAlertWebhooks(ctx context.Context, arg ClaimPendingAlertWebhooksParams) ([]AlertWebhookOutbox, error) {
+type ClaimPendingAlertWebhooksRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	DeliveredAt    pgtype.Timestamptz
+}
+
+// claimed_until holds the claim lease separately from next_attempt_at so a
+// claim lease is never confused with a scheduled Retry-After deadline in
+// ListScheduledAlertWebhookRetries.
+func (q *Queries) ClaimPendingAlertWebhooks(ctx context.Context, arg ClaimPendingAlertWebhooksParams) ([]ClaimPendingAlertWebhooksRow, error) {
 	rows, err := q.db.Query(ctx, claimPendingAlertWebhooks, arg.ClaimedUntil, arg.Now, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AlertWebhookOutbox
+	var items []ClaimPendingAlertWebhooksRow
 	for rows.Next() {
-		var i AlertWebhookOutbox
+		var i ClaimPendingAlertWebhooksRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.EventID,
@@ -1090,6 +1108,7 @@ const failAlertWebhookAttempt = `-- name: FailAlertWebhookAttempt :exec
 UPDATE alert_webhook_outbox
 SET attempts = $1,
     next_attempt_at = $2,
+    claimed_until = NULL,
     status = CASE WHEN $1::int >= $3::int THEN 'failed' ELSE 'pending' END,
     last_error = $4
 WHERE id = $5
@@ -2919,8 +2938,9 @@ type ListTrailsRow struct {
 // driven and capped at 10000 points of its own. This bounded batch query is
 // used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
 // paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
-// window below to tell whether a trail reaches its trip's end: change both
-// together.
+// window below to tell whether a trail reaches its trip's end. Keep eligibility
+// in sync with ClaimTripsToLearn, ListTripLocationPage,
+// ListTripLocationTimestampCounts and ListTripLocationExport.
 // Trail derivation per spec §4.5: location_points.trip_id is a client string,
 // not trips.id, so trail points are matched by vehicle + driver + time window.
 // A live point is in the window when it was recorded after the trip started
@@ -3024,6 +3044,83 @@ func (q *Queries) ListTripAlerts(ctx context.Context, arg ListTripAlertsParams) 
 	return items, nil
 }
 
+const listTripLocationExport = `-- name: ListTripLocationExport :many
+SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = $1
+  AND lp.timestamp BETWEEN $2::bigint AND $3::bigint
+ORDER BY lp.timestamp DESC, lp.received_at DESC, lp.id DESC
+LIMIT $4
+`
+
+type ListTripLocationExportParams struct {
+	TripID        int64
+	FromTimestamp int64
+	ToTimestamp   int64
+	PageLimit     int32
+}
+
+type ListTripLocationExportRow struct {
+	Latitude   float64
+	Longitude  float64
+	Bearing    pgtype.Float8
+	Speed      pgtype.Float8
+	Accuracy   pgtype.Float8
+	Timestamp  int64
+	TripID     string
+	ReceivedAt pgtype.Timestamptz
+}
+
+// A bounded CSV export of a single trip, newest reports first. Use the same
+// vehicle, driver and live/backlog time window as ListTripLocationPage.
+func (q *Queries) ListTripLocationExport(ctx context.Context, arg ListTripLocationExportParams) ([]ListTripLocationExportRow, error) {
+	rows, err := q.db.Query(ctx, listTripLocationExport,
+		arg.TripID,
+		arg.FromTimestamp,
+		arg.ToTimestamp,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTripLocationExportRow
+	for rows.Next() {
+		var i ListTripLocationExportRow
+		if err := rows.Scan(
+			&i.Latitude,
+			&i.Longitude,
+			&i.Bearing,
+			&i.Speed,
+			&i.Accuracy,
+			&i.Timestamp,
+			&i.TripID,
+			&i.ReceivedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTripLocationPage = `-- name: ListTripLocationPage :many
 SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
        lp.timestamp, lp.trip_id, lp.received_at
@@ -3071,8 +3168,8 @@ type ListTripLocationPageRow struct {
 }
 
 // One bounded page of a single trip's eligible location reports. Keep the
-// eligibility predicates in sync with ListTrails: a trip's points are derived
-// by vehicle, driver and the live/backlog time window, not location_points.trip_id.
+// eligibility predicates in sync with ListTrails, ListTripLocationExport and
+// ListTripLocationTimestampCounts.
 func (q *Queries) ListTripLocationPage(ctx context.Context, arg ListTripLocationPageParams) ([]ListTripLocationPageRow, error) {
 	rows, err := q.db.Query(ctx, listTripLocationPage,
 		arg.TripID,
@@ -3138,7 +3235,8 @@ type ListTripLocationTimestampCountsRow struct {
 // Counts eligible location reports per timestamp second for a single trip,
 // ordered chronologically, so long trips can be partitioned into bounded CSV
 // windows without loading every full location row into memory. Keep the
-// eligibility predicates in sync with ListTrails and ListTripLocationPage.
+// eligibility predicates in sync with ListTrails, ListTripLocationPage and
+// ListTripLocationExport.
 func (q *Queries) ListTripLocationTimestampCounts(ctx context.Context, tripID int64) ([]ListTripLocationTimestampCountsRow, error) {
 	rows, err := q.db.Query(ctx, listTripLocationTimestampCounts, tripID)
 	if err != nil {
@@ -3673,7 +3771,8 @@ const markAlertWebhookDelivered = `-- name: MarkAlertWebhookDelivered :exec
 UPDATE alert_webhook_outbox
 SET status = 'delivered',
     delivered_at = $1,
-    attempts = $2
+    attempts = $2,
+    claimed_until = NULL
 WHERE id = $3
 `
 
@@ -3798,17 +3897,12 @@ func (q *Queries) RecordImportConfirmation(ctx context.Context, arg RecordImport
 
 const releaseClaimedAlertWebhooks = `-- name: ReleaseClaimedAlertWebhooks :exec
 UPDATE alert_webhook_outbox
-SET next_attempt_at = $1
-WHERE id = ANY($2::BIGINT[]) AND status = 'pending'
+SET claimed_until = NULL
+WHERE id = ANY($1::BIGINT[]) AND status = 'pending'
 `
 
-type ReleaseClaimedAlertWebhooksParams struct {
-	Now pgtype.Timestamptz
-	Ids []int64
-}
-
-func (q *Queries) ReleaseClaimedAlertWebhooks(ctx context.Context, arg ReleaseClaimedAlertWebhooksParams) error {
-	_, err := q.db.Exec(ctx, releaseClaimedAlertWebhooks, arg.Now, arg.Ids)
+func (q *Queries) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, releaseClaimedAlertWebhooks, ids)
 	return err
 }
 
@@ -3817,6 +3911,7 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (
@@ -3849,6 +3944,7 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.id = $2
   AND alert_webhook_outbox.status = 'failed'

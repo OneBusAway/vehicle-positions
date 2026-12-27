@@ -5,7 +5,7 @@
 {{end}}
 {{define "content"}}
 <div class="page-map" id="map-root">
-  <div id="main-map" class="map" data-live-url="/api/v1/admin/vehicles/live" data-alerts-url="/api/v1/admin/alerts" data-gtfs-url="/api/v1/gtfs" data-quiet-after="{{.QuietAfter}}"{{if .FocusVehicle}} data-focus-vehicle="{{.FocusVehicle}}"{{end}} data-window-early="{{.OnTimeEarly}}" data-window-late="{{.OnTimeLate}}"{{template "map-file" .MapFile}}></div>
+  <div id="main-map" class="map" data-live-url="/api/v1/admin/vehicles/live" data-alerts-url="/api/v1/admin/alerts" data-gtfs-url="/api/v1/gtfs" data-quiet-after="{{.QuietAfter}}"{{if .FocusVehicle}} data-focus-vehicle="{{.FocusVehicle}}" data-focus-label="{{.FocusLabel}}"{{end}} data-window-early="{{.OnTimeEarly}}" data-window-late="{{.OnTimeLate}}"{{template "map-file" .MapFile}}></div>
   <noscript><div class="float" style="position:absolute;left:16px;top:16px;z-index:600;padding:16px;max-width:360px">The live map needs JavaScript. <a href="/admin/trips">Trips</a> and <a href="/admin/alerts">Alerts</a> work without it.</div></noscript>
   <div class="map-chips js-only" id="map-filters">
     <select class="select input-sm" id="map-agency" aria-label="Filter by agency tag" style="width:auto;max-width:200px" hidden></select>

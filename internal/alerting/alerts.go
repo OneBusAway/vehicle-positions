@@ -293,6 +293,15 @@ func (w *AlertWatcher) WebhookStats(ctx context.Context) *AlertWebhookStats {
 	return &stats
 }
 
+// SendTestWebhook sends a single test post to ALERT_WEBHOOK_URL without
+// recording history, outbox rows, counters, or last-post status.
+func (w *AlertWatcher) SendTestWebhook() WebhookTestResult {
+	if w == nil || w.webhook == nil {
+		return WebhookTestResult{Status: 0, Plain: "The webhook URL is not set"}
+	}
+	return w.webhook.sendTest()
+}
+
 // WatchRoutes makes the watcher judge each report against its trip's shape in
 // the schedule index returns, which the off-route alert needs. Until then no
 // vehicle is off route.

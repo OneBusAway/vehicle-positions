@@ -144,6 +144,17 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool,
 	metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher,
 	reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board) *http.ServeMux {
+	return newMuxWithAlertClock(store, tracker, rateLimiter, jwtSecret, ttls, startTime, loginLimiter, refreshLimiter, trustProxy, feedAuthEnabled,
+		metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board, time.Now)
+}
+
+func newMuxWithAlertClock(store appStore, tracker *tracking.Tracker, rateLimiter *auth.VehicleRateLimiter, jwtSecret []byte, ttls auth.TokenTTLs,
+	startTime time.Time, loginLimiter *auth.LoginRateLimiter, refreshLimiter *auth.RefreshRateLimiter, trustProxy, feedAuthEnabled bool,
+	metricsToken string, riderSvc *api.RiderService, catalog *api.GTFSCatalog, appConfig *api.DriverAppConfig, alerts *alerting.AlertWatcher,
+	reports *reporting.ServiceReporter, health *feedhealth.FeedHealth, board *notices.Board, alertNow func() time.Time) *http.ServeMux {
+	if alertNow == nil {
+		alertNow = time.Now
+	}
 	mux := http.NewServeMux()
 
 	authMiddleware := auth.RequireAuth(jwtSecret, store)
@@ -211,7 +222,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	// The driver app's own routes. A viewer may read the admin but not drive,
 	// so these refuse one; everything else a viewer signs in for is behind
 	// adminMiddleware, which lets it read and refuses its writes.
-	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(api.HandlePostLocation(alertFeed{LocationStore: store, alerts: alerts}, tracker, rateLimiter))))
+	mux.Handle("POST /api/v1/locations", countReports(reportMiddleware(api.HandlePostLocation(alertFeed{LocationStore: store, alerts: alerts, now: alertNow}, tracker, rateLimiter))))
 	// Built here rather than passed in like the others: it lives as long as the mux, and nothing
 	// else needs to reach it.
 	historyLimiter := auth.NewKeyedRateLimiter(api.HistoryUploadInterval, api.HistoryUploadBurst, false)
@@ -590,8 +601,9 @@ func Main() {
 	startTime := time.Now()
 	// Counted from here, so the counts and the uptime start together.
 	health := feedhealth.NewFeedHealth(time.Now)
-	// Deferred after the store's Close, so it runs first: the hour in
-	// progress is saved once the server below has stopped taking requests.
+	// Saves changes to the hour in progress every minute. Stop is deferred
+	// after the store's Close, so it runs first and saves what is left once
+	// the server below has stopped taking requests.
 	healthHours := feedhealth.StartHealthHours(ctx, health, store, time.Minute)
 	defer healthHours.Stop()
 

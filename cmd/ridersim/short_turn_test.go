@@ -60,12 +60,12 @@ func TestRiderTravelsClosedLoopWithCoincidentTerminalOffsets(t *testing.T) {
 	r := riderRun{trip: &trip, rng: rand.New(rand.NewSource(1)),
 		cfg: &config{interval: time.Second, speed: trip.Shape.Length / 2}}
 	now := time.Now()
-	assert.False(t, r.advance(now), "half a lap has not reached the final stop")
+	assert.False(t, r.advance(now, now.Add(time.Second)), "half a lap has not reached the final stop")
 	assert.InDelta(t, trip.Shape.Length/2, r.along, 1e-6)
 	require.Len(t, r.buf, 1)
 	want := trip.Shape.PointAt(trip.Shape.Length / 2)
 	assert.InDelta(t, want.Lat, r.buf[0].Latitude, 1e-7)
 	assert.InDelta(t, want.Lon, r.buf[0].Longitude, 1e-7)
-	assert.True(t, r.advance(now), "one complete lap reaches the final stop")
+	assert.True(t, r.advance(now, now.Add(2*time.Second)), "one complete lap reaches the final stop")
 	assert.InDelta(t, trip.Shape.Length, r.along, 1e-6)
 }

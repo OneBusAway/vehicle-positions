@@ -802,7 +802,9 @@ An alert clears by itself when the vehicle reports again, moves on, comes
 back to its route or drops back from the vehicle ahead, and when its trip ends. Once an alert clears it moves to
 **Cleared**, below the open ones, newest first, with when it was raised, when
 it cleared and how long it lasted. Pick a kind above that list to see only
-those, and **Next** for older ones. A position the phone is unsure of (a poor
+those, and **Next** for older ones. Opened from one route's page in
+**Analytics**, the list shows only that route, until you pick **All routes**.
+A position the phone is unsure of (a poor
 GPS fix) neither raises nor clears **Off route**. The page reloads
 every 30 seconds. The count beside **Alerts** in the menu, and on the bell at
 the top, is on every page and keeps itself current.
@@ -845,6 +847,9 @@ To set it up in Slack:
 6. Send it to your IT contact and ask them to set `ALERT_WEBHOOK_URL` to it and
    `PUBLIC_URL` to the address you open this site at, and restart the server
    (see [`configuration.md`](configuration.md#alert-webhook)).
+7. Once the server has restarted, open **Alerts**, press **Send test post** in
+   the **Webhook** card, and confirm that the test message arrives in the
+   channel.
 
 In the Slack app on each dispatcher's phone, set the channel's notifications to
 all new messages, so every alert rings. Google Chat works the same way with a
@@ -894,6 +899,9 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
 - The map draws the trail in the route's colour over the trip's route in
   grey, with its stops. A dashed line is a gap: more than 5 minutes (the
   staleness threshold) with no report. The marker starts on the last report.
+  Each selected report shows the phone's GPS accuracy when recorded. The
+  dashed blue circle shows that radius around the recorded position, including
+  while playback moves the vehicle marker between reports.
 - Under the map is the trip drawn as a line from its first report to its
   last, with a tick for each stop, a hatched stretch for each gap and the
   vehicle's speed above it. **Play** replays the trip at **1x**, **10x** or
@@ -1130,8 +1138,10 @@ runs ran, such as **every 10 min, 06:00 to 22:00: 41 of 96 runs**. A
 timetabled trip is listed in both places when it is part of the frequent
 service.
 
-**Download CSV**, on a single day, saves that day's route rows as a
-spreadsheet. Today's figures are worked out afresh at most once a minute, so
+**Download CSV** saves the selected day or the selected 7- or 28-day period.
+Period downloads contain one row per route and service day with scheduled
+service, including gap counts and excess wait time. Today's figures are
+worked out afresh at most once a minute, so
 they fill in as the day goes on. A past day is worked out once its service has
 ended and then kept in memory until the server next reloads the schedule,
 daily by default, so points a phone uploads late from its offline queue count
@@ -1394,9 +1404,9 @@ and **7 days** beside it switches to the last week. **Show the last 24 hours
 hour by hour** opens a row for each hour, newest first. **Download hourly
 CSV** exports those counts for the selected period with UTC timestamps,
 oldest first. The last row is marked as in progress. Each hour is saved in
-the database once it closes, and the hour in progress when the server stops,
-so a restart keeps them; a crash loses what the hour in progress had counted,
-and an hour the server was not running in shows zeros. The minutes and the
+the database when it closes. The server also saves changes to the hour in
+progress every minute and when it stops, so a crash keeps the latest saved
+counts. An hour the server was not running in shows zeros. The minutes and the
 **Since the server started** column are kept in memory only: a restart starts
 them again, and the page says when counting began. When your IT contact sets
 `LOCATION_RETENTION_PERIOD`, the saved hours older than it are deleted with the

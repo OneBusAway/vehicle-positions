@@ -648,6 +648,9 @@ func overviewSystem(in overviewInput, loc *time.Location) []overviewSystemRow {
 		if day := formatDay(stats.LoadedAt, loc, in.now); day != formatDay(in.now, loc, in.now) {
 			schedule.Detail += " on " + day
 		}
+		if stats.CheckedAt.After(stats.LoadedAt) {
+			schedule.Detail += ". Last checked " + stats.CheckedAt.In(loc).Format("2 Jan 2006 at 15:04")
+		}
 		schedule.State, schedule.Tone = "OK", "ok"
 		if end := in.ix.ScheduledServiceEnd(); !end.IsZero() {
 			endLabel := end.In(in.ix.Timezone()).Format("2 Jan 2006 at 15:04")

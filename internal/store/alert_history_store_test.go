@@ -102,14 +102,14 @@ func TestStore_AlertHistory_RoundTrip(t *testing.T) {
 
 	id, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, historyTime, trip, historyTime.Add(4*time.Minute)))
 	require.NoError(t, err)
-	listed, err := store.ListClearedAlerts(ctx, "", "", 10, 0)
+	listed, err := store.ListClearedAlerts(ctx, "", "", "", 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, listed, "an open alert is not listed as cleared")
 
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(20*time.Minute)))
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(40*time.Minute)), "a second clear of the row")
 
-	listed, err = store.ListClearedAlerts(ctx, "", "", 10, 0)
+	listed, err = store.ListClearedAlerts(ctx, "", "", "", 10, 0)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	got := listed[0]
@@ -135,7 +135,7 @@ func TestStore_RaiseAlert_NotStartedNamesTheTripNotStarted(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(15*time.Minute)))
 
-	listed, err := store.ListClearedAlerts(ctx, alerting.AlertNotStarted, "", 10, 0)
+	listed, err := store.ListClearedAlerts(ctx, alerting.AlertNotStarted, "", "", 10, 0)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	assert.Equal(t, trip.ID, listed[0].TripID, "the vehicle's last trip")
@@ -157,7 +157,7 @@ func TestStore_RaiseAlert_Bunched(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.ClearAlert(ctx, id, historyTime.Add(10*time.Minute)))
 
-	listed, err := store.ListClearedAlerts(ctx, alerting.AlertBunched, "", 10, 0)
+	listed, err := store.ListClearedAlerts(ctx, alerting.AlertBunched, "", "", 10, 0)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	assert.Equal(t, alerting.AlertBunched, listed[0].Kind)
@@ -167,7 +167,7 @@ func TestStore_RaiseAlert_Bunched(t *testing.T) {
 	assert.Equal(t, "R1", listed[0].RouteID)
 	assert.Equal(t, historyTime, listed[0].RaisedAt.UTC())
 
-	others, err := store.ListClearedAlerts(ctx, alerting.AlertQuiet, "", 10, 0)
+	others, err := store.ListClearedAlerts(ctx, alerting.AlertQuiet, "", "", 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, others)
 }
@@ -239,7 +239,7 @@ func TestStore_ListClearedAlerts_NewestFirstOfAKind(t *testing.T) {
 	}
 	cleared := func(kind string, limit, offset int) []string {
 		t.Helper()
-		listed, err := store.ListClearedAlerts(ctx, kind, "", limit, offset)
+		listed, err := store.ListClearedAlerts(ctx, kind, "", "", limit, offset)
 		require.NoError(t, err)
 		var got []string
 		for _, a := range listed {
@@ -252,6 +252,37 @@ func TestStore_ListClearedAlerts_NewestFirstOfAKind(t *testing.T) {
 	assert.Equal(t, []string{"quiet 11:10", "quiet 09:10"}, cleared(alerting.AlertQuiet, 10, 0))
 	assert.Equal(t, []string{"quiet 11:10", "off_route 10:10"}, cleared("", 2, 1))
 	assert.Equal(t, []string{"quiet 09:10"}, cleared(alerting.AlertQuiet, 1, 1))
+}
+
+func TestStore_ListClearedAlerts_ExactRoute(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	trip := storetest.StartAlertTrip(t, store)
+	ids := map[string]int64{}
+	for i, routeID := range []string{"1", "10", "100", "a1"} {
+		at := historyTime.Add(time.Duration(i) * time.Hour)
+		trip.RouteID = routeID
+		id, err := store.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, at, trip, at))
+		require.NoError(t, err)
+		require.NoError(t, store.ClearAlert(ctx, id, at.Add(10*time.Minute)))
+		ids[routeID] = id
+	}
+	cleared := func(kind, routeID, q string) []int64 {
+		t.Helper()
+		listed, err := store.ListClearedAlerts(ctx, kind, routeID, q, 10, 0)
+		require.NoError(t, err)
+		got := make([]int64, 0, len(listed))
+		for _, a := range listed {
+			got = append(got, a.ID)
+		}
+		return got
+	}
+
+	assert.Equal(t, []int64{ids["1"]}, cleared("", "1", ""), "not the routes whose IDs contain it, nor the vehicle bus-trip-1")
+	assert.Equal(t, []int64{ids["10"]}, cleared(alerting.AlertQuiet, "10", "BUS-TRIP"), "combines with the kind and the search")
+	assert.Empty(t, cleared(alerting.AlertOffRoute, "1", ""))
+	assert.Empty(t, cleared("", "A1", ""), "route IDs are case-sensitive")
+	assert.Equal(t, []int64{ids["a1"], ids["100"], ids["10"], ids["1"]}, cleared("", "", ""), "no route lists every route")
 }
 
 func TestStore_ListClearedAlerts_Search(t *testing.T) {
@@ -299,7 +330,7 @@ func TestStore_ListClearedAlerts_Search(t *testing.T) {
 
 	ids := func(kind, q string, limit, offset int) []int64 {
 		t.Helper()
-		listed, err := store.ListClearedAlerts(ctx, kind, q, limit, offset)
+		listed, err := store.ListClearedAlerts(ctx, kind, "", q, limit, offset)
 		require.NoError(t, err)
 		got := make([]int64, 0, len(listed))
 		for _, a := range listed {

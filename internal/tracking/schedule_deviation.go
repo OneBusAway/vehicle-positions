@@ -80,22 +80,20 @@ func DeviationAtStop(stop rider.StopTimeInfo, dayStart, at time.Time) time.Durat
 	return 0
 }
 
-// runTimetableOrigin is the anchor for the timetable of the driver's run on
-// the report's start_date, which the GTFS-RT feed names the run by, or when it
-// gave none, the day RunServiceDate matches the trip's start to, as the trip
-// page and the Trips list judge the trip by. ok is false when neither is
-// known, and when the trip does not run on the start_date given: there is no
-// timetable to be early or late against.
-func runTimetableOrigin(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (time.Time, bool) {
+// runTimetableOrigin returns the service date and the timetable anchor for
+// the run in the report. Exact frequency runs shift the anchor to their
+// departure while keeping the service date the departure counts from.
+func runTimetableOrigin(ix *rider.Index, trip *rider.TripInfo, loc *model.LocationReport) (string, time.Time, bool) {
 	date, ok := RunDate(ix, trip, loc.StartDate, loc.TripStartedAt)
 	if !ok {
-		return time.Time{}, false
+		return "", time.Time{}, false
 	}
 	dayStart, err := rider.ServiceDayStart(date, ix.Timezone())
 	if err != nil {
-		return time.Time{}, false
+		return "", time.Time{}, false
 	}
-	return trip.TimetableOrigin(dayStart, loc.TripStartedAt)
+	origin, ok := trip.TimetableOrigin(dayStart, loc.TripStartedAt)
+	return date, origin, ok
 }
 
 // RunDate is the service date of a run of trip that started at startedAt:

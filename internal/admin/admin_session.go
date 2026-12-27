@@ -241,12 +241,56 @@ func takeFlash(w http.ResponseWriter, r *http.Request) flash {
 		Name: flashCookieName, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
+	if msg, ok := parseWebhookTestFlash(c.Value); ok {
+		return msg
+	}
 	msg, ok := flashMessages[c.Value]
 	if !ok {
 		slog.Debug("unknown flash code ignored", "code", c.Value)
 		return flash{}
 	}
 	return msg
+}
+
+// parseWebhookTestFlash parses webhook_test_sent:<code> and
+// webhook_test_failed:<code> flash values. Because the flash cookie is
+// attacker-writable, only ASCII digits representing an integer in 0..599 are
+// accepted — never free text, signs, or whitespace.
+func parseWebhookTestFlash(value string) (flash, bool) {
+	var failed bool
+	var raw string
+	switch {
+	case strings.HasPrefix(value, "webhook_test_sent:"):
+		raw = strings.TrimPrefix(value, "webhook_test_sent:")
+	case strings.HasPrefix(value, "webhook_test_failed:"):
+		failed = true
+		raw = strings.TrimPrefix(value, "webhook_test_failed:")
+	default:
+		return flash{}, false
+	}
+	if raw == "" {
+		return flash{}, true
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return flash{}, true
+		}
+	}
+	code, err := strconv.Atoi(raw)
+	if err != nil || code < 0 || code > 599 {
+		return flash{}, true
+	}
+	if !failed {
+		return flash{Text: fmt.Sprintf("Test post sent. The receiver answered %d.", code)}, true
+	}
+	if code == 0 {
+		return flash{Text: "Test post failed. No answer from the receiver.", Warn: true}, true
+	}
+	text := fmt.Sprintf("Test post failed. The receiver answered %d.", code)
+	if code >= 300 && code <= 399 {
+		text = fmt.Sprintf("Test post failed. The receiver answered %d, a redirect, which is not followed.", code)
+	}
+	return flash{Text: text, Warn: true}, true
 }
 
 // fetchedAhead reports whether the browser is fetching the page before the

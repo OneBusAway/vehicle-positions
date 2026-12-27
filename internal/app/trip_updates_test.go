@@ -140,11 +140,12 @@ func TestTripUpdates_ArrivalPredictions(t *testing.T) {
 	day := trackingtest.DeviationDayStart(t, ix)
 	index := func() *rider.Index { return ix }
 	maxShapeDistance := rider.DefaultThresholds().MaxShapeDistance
+	otherDay := day.AddDate(0, 0, 1)
 	reports := []*model.LocationReport{
 		// Halfway from ST2 to ST3, a minute late.
 		trackingtest.DeviationReport(t6, "bus-1", trackingtest.DeviationServiceDate, 750.5, trackingtest.Clock(day, 12, 8, 30)),
-		// Halfway from ST1 to ST2, half a minute late.
-		trackingtest.DeviationReport(t6, "bus-2", trackingtest.DeviationServiceDate, 250, trackingtest.Clock(day, 12, 3, 0)),
+		// Halfway from ST1 to ST2 on a separate run, half a minute late.
+		trackingtest.DeviationReport(t6, "bus-2", otherDay.Format("20060102"), 250, trackingtest.Clock(otherDay, 12, 3, 0)),
 	}
 	withSetting := func(setting string) *gtfsrt.FeedMessage {
 		t.Setenv("ARRIVAL_PREDICTIONS_ENABLED", setting)
@@ -173,7 +174,7 @@ func TestTripUpdates_ArrivalPredictions(t *testing.T) {
 		delay int32
 	}{
 		{[]string{"ST3", "RT2", "RT1"}, []time.Time{trackingtest.Clock(day, 12, 11, 0), trackingtest.Clock(day, 12, 16, 0), trackingtest.Clock(day, 12, 21, 0)}, 60},
-		{[]string{"ST2", "ST3", "RT2", "RT1"}, []time.Time{trackingtest.Clock(day, 12, 5, 30), trackingtest.Clock(day, 12, 10, 30), trackingtest.Clock(day, 12, 15, 30), trackingtest.Clock(day, 12, 20, 30)}, 30},
+		{[]string{"ST2", "ST3", "RT2", "RT1"}, []time.Time{trackingtest.Clock(otherDay, 12, 5, 30), trackingtest.Clock(otherDay, 12, 10, 30), trackingtest.Clock(otherDay, 12, 15, 30), trackingtest.Clock(otherDay, 12, 20, 30)}, 30},
 	}
 	for i, c := range cases {
 		tu := on.GetEntity()[i].GetTripUpdate()
