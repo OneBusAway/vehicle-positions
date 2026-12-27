@@ -62,10 +62,16 @@ func HandleListUsers(st store.UserPager) http.HandlerFunc {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", "admin" or "viewer"`})
 			return
 		}
+		seen := query.Get("seen")
+		if !model.ValidUserSeenFilter(seen) {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "seen must be never, recent or older"})
+			return
+		}
 
 		users, err := st.ListUsersPage(r.Context(), store.UserFilter{
 			Role: role,
 			Q:    q,
+			Seen: seen,
 			// Fetch one extra row to detect whether results were truncated at limit.
 			Limit:  int32(limit) + 1,
 			Offset: int32(offset),

@@ -236,3 +236,27 @@ func TestValidate_RefusesEveryDraftWithNoScheduleLoaded(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNoSchedule)
 }
+
+func TestValidate_NoticeLanguageDefaultsToScheduleForTranslations(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, contents []byte) []byte {
+		if name == "agency.txt" {
+			return []byte("agency_id,agency_name,agency_url,agency_timezone,agency_lang\nA,Test,http://example.com,America/Los_Angeles,en\n")
+		}
+		return contents
+	})
+	draft := goodDraft()
+	draft.Translations = []Translation{{Language: " es-mx ", Header: " Desvío ", Description: "Primera línea.\r\nSegunda línea."}}
+	got, err := Validate(draft, ix, validateNow)
+	require.NoError(t, err)
+	assert.Equal(t, "en", got.Language)
+	assert.Equal(t, []Translation{{Language: "es-MX", Header: "Desvío", Description: "Primera línea.\nSegunda línea."}}, got.Translations)
+	assert.Equal(t, " es-mx ", draft.Translations[0].Language, "validating does not change the input slice")
+
+	noDefault := ridertest.PlainFixtureIndex(t)
+	_, err = Validate(draft, noDefault, validateNow)
+	require.ErrorContains(t, err, "main notice language")
+	draft.Language = "en"
+	draft.Translations = append(draft.Translations, Translation{Language: "ES-MX", Header: "Otro desvío", Description: "Use otra parada."})
+	_, err = Validate(draft, noDefault, validateNow)
+	require.ErrorContains(t, err, "language es-MX is already used")
+}

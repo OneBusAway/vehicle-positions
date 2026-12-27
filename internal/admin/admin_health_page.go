@@ -3,6 +3,7 @@ package admin
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
@@ -62,6 +63,7 @@ type healthHoursSection struct {
 	// Period is "24 hours" or "7 days", as the headings and charts name it.
 	Period string
 	Range  []healthRangeLink
+	CSVURL string
 	// Error is set, and the rest empty, when the saved hours could not be
 	// read.
 	Error    string
@@ -80,7 +82,8 @@ func newHealthHoursSection(snap feedhealth.FeedHealthResponse, days int) healthH
 			{Label: "24 hours", URL: "/admin/health", Current: days == 1},
 			{Label: "7 days", URL: "/admin/health?days=7", Current: days == 7},
 		},
-		Error: snap.HoursError,
+		Error:  snap.HoursError,
+		CSVURL: "/admin/health/hourly.csv?days=" + strconv.Itoa(days),
 	}
 	// An hour of the week is named with its day, since 24 of them share each
 	// time of day.

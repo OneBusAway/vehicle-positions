@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"html"
 	"net/http"
 	"strconv"
 	"testing"
@@ -222,4 +223,21 @@ func TestTripDetailPage_WorksWithoutTheScript(t *testing.T) {
 	assert.Contains(t, body, `<input type="range" id="trip-slider" min="0" max="0" step="1" value="0" disabled aria-label="Report shown on the map">`)
 	assert.Contains(t, body, `<script src="`+assetURL(t, "vendor/leaflet/leaflet.js")+`" defer></script>`)
 	assert.Contains(t, body, `<link rel="preconnect" href="https://tile.openstreetmap.org">`, "the replay's map has its tile server connected early, as the live map does")
+}
+
+func TestTripsPage_StartDateRangeIsKeptWhileBrowsing(t *testing.T) {
+	ui := newTestAdminUI(t)
+	ui.trips = &apitest.FakeTripLister{Trips: make([]model.TripSummary, adminPageSize+1)}
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	page := html.UnescapeString(getAdminPage(t, mux, "/admin/trips?from=2026-11-01&through=2026-11-02&q=dana&page=2"))
+	assert.Contains(t, page, `name="from" type="date" value="2026-11-01"`)
+	assert.Contains(t, page, `name="through" type="date" value="2026-11-02"`)
+	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=1&q=dana&status=completed&through=2026-11-02"`)
+	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=3&q=dana&through=2026-11-02"`)
+
+	for _, query := range []string{"from=2026-02-30", "through=2026-11", "from=2026-11-02&through=2026-11-01"} {
+		assert.Equal(t, http.StatusBadRequest, requestAdminPage(t, mux, "/admin/trips?"+query).Code, query)
+	}
 }
