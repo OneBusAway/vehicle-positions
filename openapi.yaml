@@ -2375,7 +2375,7 @@ paths:
             type: integer
             enum: [1, 7, 28]
             default: 1
-          description: Number of service days ending at `date`. A 7- or 28-day period requires `format=csv`.
+          description: Number of service days ending at `date`. A 7- or 28-day period requires an explicit `format`.
         - in: query
           name: format
           required: false
@@ -2396,13 +2396,16 @@ paths:
             the percentages to one decimal place and empty where the JSON has
             null. A route id or name starting with a character a spreadsheet
             would treat as a formula is prefixed with `'`.
-            A period CSV lists one row per route and service day with scheduled
-            service, oldest day first. The period adds `gaps_judged`, `bunched`,
-            `long_gaps`, `gaps_unknown`, and `extra_wait_s`.
+            A period report lists one row per route and service day with
+            scheduled service, oldest day first. Both formats include
+            `gaps_judged`, `bunched`, `long_gaps`, `gaps_unknown`, and
+            `extra_wait_s` in each period row.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ServiceReport'
+                oneOf:
+                  - $ref: '#/components/schemas/ServiceReport'
+                  - $ref: '#/components/schemas/ServicePeriodReport'
             text/csv:
               schema:
                 type: string
@@ -5029,6 +5032,66 @@ components:
             The scheduled gap at the stop the alert's vehicle is at or heading
             to, in whole seconds: the `every N min` the spacing is judged
             against.
+
+    ServicePeriodReport:
+      type: object
+      required: [first_date, date, days, rows]
+      properties:
+        first_date:
+          type: string
+          format: date
+        date:
+          type: string
+          format: date
+          description: Last service day of the period.
+        days:
+          type: integer
+          enum: [7, 28]
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServicePeriodRow'
+
+    ServicePeriodRow:
+      type: object
+      required: [date, route_id, short_name, long_name, trips_scheduled, trips_run, stops_on_time, stops_early, stops_late, stops_unknown, on_time_percent, unknown_percent, gaps_judged, bunched, long_gaps, gaps_unknown, extra_wait_s]
+      properties:
+        date:
+          type: string
+          format: date
+        route_id:
+          type: string
+        short_name:
+          type: string
+        long_name:
+          type: string
+        trips_scheduled:
+          type: integer
+        trips_run:
+          type: integer
+        stops_on_time:
+          type: integer
+        stops_early:
+          type: integer
+        stops_late:
+          type: integer
+        stops_unknown:
+          type: integer
+        on_time_percent:
+          type: [number, 'null']
+        unknown_percent:
+          type: [number, 'null']
+        gaps_judged:
+          type: integer
+        bunched:
+          type: integer
+        long_gaps:
+          type: integer
+        gaps_unknown:
+          type: integer
+        extra_wait_s:
+          type: [integer, 'null']
+          description: Estimated extra wait in seconds, or null when no gap was judged.
 
     ServiceReport:
       type: object

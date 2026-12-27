@@ -46,7 +46,7 @@ func reportFormat(w http.ResponseWriter, q url.Values) (string, bool) {
 }
 
 // HandleServiceReport serves one service day's report as JSON or CSV, or a
-// longer Analytics period as a route-by-day CSV download.
+// longer Analytics period with one row per route and service day.
 func HandleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -66,11 +66,11 @@ func HandleServiceReport(reports *reporting.ServiceReporter) http.HandlerFunc {
 			}
 		}
 		if days != 1 {
-			if format != "csv" {
-				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "a multi-day report requires format=csv"})
+			if q.Get("format") == "" {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "a multi-day report requires format=json or format=csv"})
 				return
 			}
-			serveServicePeriodCSV(w, r, reports, date, days)
+			serveServicePeriod(w, r, reports, date, format, days)
 			return
 		}
 

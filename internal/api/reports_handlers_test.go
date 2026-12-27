@@ -96,7 +96,7 @@ func TestHandleServiceReport_CSVMatchesJSON(t *testing.T) {
 	}
 }
 
-func TestHandleServiceReport_PeriodCSV(t *testing.T) {
+func TestHandleServiceReport_PeriodExports(t *testing.T) {
 	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	for _, tc := range []struct {
 		days  int
@@ -123,6 +123,30 @@ func TestHandleServiceReport_PeriodCSV(t *testing.T) {
 			}
 			require.NotNil(t, route)
 			assert.Equal(t, []string{"2026-09-02", "R1", "1", "Straight", "7", "5", "9", "3", "2", "1", "64.3", "6.7"}, route[:12])
+
+			jsonRec := getServiceReport(t, r, "?date=2026-09-02&format=json&days="+strconv.Itoa(tc.days))
+			require.Equal(t, http.StatusOK, jsonRec.Code, jsonRec.Body.String())
+			var period struct {
+				FirstDate string           `json:"first_date"`
+				Date      string           `json:"date"`
+				Days      int              `json:"days"`
+				Rows      []map[string]any `json:"rows"`
+			}
+			require.NoError(t, json.Unmarshal(jsonRec.Body.Bytes(), &period))
+			assert.Equal(t, tc.first, period.FirstDate)
+			assert.Equal(t, "2026-09-02", period.Date)
+			assert.Equal(t, tc.days, period.Days)
+			require.Len(t, period.Rows, len(records)-1)
+			for i, row := range period.Rows {
+				assert.Equal(t, records[i+1][0], row["date"])
+				assert.Equal(t, records[i+1][1], row["route_id"])
+				if row["date"] == period.Date && row["route_id"] == "R1" {
+					assert.Equal(t, float64(7), row["trips_scheduled"])
+					assert.Equal(t, float64(5), row["trips_run"])
+					assert.Equal(t, float64(9), row["stops_on_time"])
+					assert.Contains(t, row, "extra_wait_s")
+				}
+			}
 		})
 	}
 	for _, query := range []string{"?days=8&format=csv", "?days=7", "?days=999999999&format=csv"} {
@@ -130,7 +154,7 @@ func TestHandleServiceReport_PeriodCSV(t *testing.T) {
 	}
 }
 
-func TestHandleServiceReport_PeriodCSVIncludesStoredGaps(t *testing.T) {
+func TestHandleServiceReport_PeriodExportsIncludeStoredGaps(t *testing.T) {
 	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	day := time.Date(2026, time.August, 31, 0, 0, 0, 0, time.UTC)
 	date := day.Format(reporting.ReportDateLayout)
@@ -147,6 +171,22 @@ func TestHandleServiceReport_PeriodCSVIncludesStoredGaps(t *testing.T) {
 	store.Days = map[string]reporting.StoredServiceDay{
 		date: {Date: day, OnTimeEarly: settings.OnTimeEarly, OnTimeLate: settings.OnTimeLate, Totals: stored},
 	}
+	jsonRec := getServiceReport(t, r, "?date=2026-09-02&format=json&days=7")
+	require.Equal(t, http.StatusOK, jsonRec.Code, jsonRec.Body.String())
+	var period servicePeriodReport
+	require.NoError(t, json.Unmarshal(jsonRec.Body.Bytes(), &period))
+	var saved *servicePeriodRow
+	for i := range period.Rows {
+		if period.Rows[i].Date == date && period.Rows[i].RouteID == "R-stored" {
+			saved = &period.Rows[i]
+			break
+		}
+	}
+	require.NotNil(t, saved, "the JSON omitted the day already kept in the database")
+	assert.Equal(t, "=1", saved.ShortName)
+	assert.Equal(t, 3, saved.GapsJudged)
+	require.NotNil(t, saved.ExtraWaitS)
+	assert.Equal(t, 50, *saved.ExtraWaitS)
 
 	rec := getServiceReport(t, r, "?date=2026-09-02&format=csv&days=7")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

@@ -134,6 +134,8 @@ var schemaStructs = map[string]string{
 	"Alert":                "AlertEntry",
 	"AlertAhead":           "AlertAhead",
 	"ServiceReport":        "ServiceReport",
+	"ServicePeriodReport":  "servicePeriodReport",
+	"ServicePeriodRow":     "servicePeriodRow",
 	"RouteServiceReport":   "RouteReport",
 	"ScheduledTripReport":  "TripReport",
 	"ServiceReportRun":     "TripRun",
