@@ -749,6 +749,20 @@ func (t *TripInfo) TimetableOrigin(dayStart, startedAt time.Time) (time.Time, bo
 	return dayStart.Add(scheduledDeparture(row, since) - t.StopTimes[0].Departure), true
 }
 
+// ExactFrequencyOrigin returns the origin of an explicitly requested
+// exact_times=1 departure. A requested time must fall on the headway grid.
+func (t *TripInfo) ExactFrequencyOrigin(dayStart time.Time, departure time.Duration) (time.Time, bool) {
+	for _, row := range t.frequencies {
+		if row.ExactTimes != gtfs.ScheduleBased || row.Headway <= 0 || departure < row.StartTime || departure >= row.EndTime {
+			continue
+		}
+		if (departure-row.StartTime)%row.Headway == 0 {
+			return dayStart.Add(departure - t.StopTimes[0].Departure), true
+		}
+	}
+	return time.Time{}, false
+}
+
 // frequencyRow is the row whose window holds since, or else the row whose
 // window is nearest it. rows is never empty.
 func frequencyRow(rows []gtfs.Frequency, since time.Duration) gtfs.Frequency {

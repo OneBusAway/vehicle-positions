@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -120,8 +121,8 @@ type catalogTripResponse struct {
 	Thresholds  catalogThresholds `json:"thresholds"`
 
 	// FromFrequencies is set when frequencies.txt runs the trip, by headway or
-	// at exact times: its stops' arrival_at and departure_at are then the
-	// pattern each run follows, not the times of the run a vehicle is on.
+	// at exact times. The stops show the trip pattern unless the request
+	// identifies a specific exact-frequency departure.
 	FromFrequencies bool `json:"from_frequencies"`
 }
 
@@ -199,7 +200,21 @@ func (c *GTFSCatalog) handleTrip() http.HandlerFunc {
 		// day before's window if that ended less than RIDER_SCHEDULE_LATE ago
 		// (90 minutes unless it is set) and its last run may still be out:
 		// the map card asks for the trip of a vehicle on it with no date.
-		date := r.URL.Query().Get("date")
+		query := r.URL.Query()
+		date := query.Get("date")
+		var departure time.Duration
+		if query.Has("start_time") {
+			if date == "" {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "start_time requires date"})
+				return
+			}
+			var err error
+			departure, err = parseFrequencyStart(query.Get("start_time"))
+			if err != nil {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+		}
 		if date == "" {
 			date = ix.RunServiceDate(trip, c.now())
 		}
@@ -210,6 +225,14 @@ func (c *GTFSCatalog) handleTrip() http.HandlerFunc {
 		if !ix.ActiveOn(trip, date) {
 			httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "trip not active on date"})
 			return
+		}
+		origin := dayStart
+		if query.Has("start_time") {
+			origin, ok = trip.ExactFrequencyOrigin(dayStart, departure)
+			if !ok {
+				httpx.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "start_time is not a scheduled frequency departure for this trip"})
+				return
+			}
 		}
 		// The zero RouteInfo is the intended answer for a trip whose
 		// trips.txt row names no route the index knows; the trip is still
@@ -225,7 +248,7 @@ func (c *GTFSCatalog) handleTrip() http.HandlerFunc {
 			stops = append(stops, catalogStop{
 				ID: st.StopID, Name: st.StopName, Sequence: st.Sequence,
 				Lat: st.Pos.Lat, Lon: st.Pos.Lon, AlongShapeM: st.AlongShape,
-				ArrivalAt: dayStart.Add(st.Arrival), DepartureAt: dayStart.Add(st.Departure),
+				ArrivalAt: origin.Add(st.Arrival), DepartureAt: origin.Add(st.Departure),
 			})
 		}
 		httpx.WriteJSON(w, http.StatusOK, catalogTripResponse{
@@ -242,6 +265,18 @@ func (c *GTFSCatalog) handleTrip() http.HandlerFunc {
 			FromFrequencies: trip.InFrequencies(),
 		})
 	}
+}
+
+var frequencyStartPattern = regexp.MustCompile(`^([0-9]+):([0-5][0-9]):([0-5][0-9])$`)
+
+func parseFrequencyStart(raw string) (time.Duration, error) {
+	parts := frequencyStartPattern.FindStringSubmatch(raw)
+	if parts != nil {
+		if parsed, err := time.ParseDuration(parts[1] + "h" + parts[2] + "m" + parts[3] + "s"); err == nil {
+			return parsed, nil
+		}
+	}
+	return 0, fmt.Errorf("start_time must be a valid GTFS time (HH:MM:SS)")
 }
 
 // checkScheduleIDs reports why a trip_id and route_id a driver sent cannot be

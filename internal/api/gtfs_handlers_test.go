@@ -230,6 +230,43 @@ func TestCatalogTrip_SaysWhenTheTripRunsFromFrequencies(t *testing.T) {
 	}
 }
 
+func TestCatalogTripExactFrequencyInstance(t *testing.T) {
+	keep := func(_ string, body []byte) []byte { return body }
+	ix := ridertest.FixtureIndexEdited(t, keep, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,25:00:00,26:00:00,600,1\nT1,26:00:00,27:00:00,600,0\n"})
+	c := NewGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
+	url := "/api/v1/gtfs/trips/T1"
+	params := map[string]string{"trip_id": "T1"}
+	code, run := catalogGet(t, c.handleTrip(), url+"?date=20260902&start_time=25:10:00", params)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "20260902", run["service_date"])
+	assert.Equal(t, true, run["from_frequencies"])
+	stops := run["stops"].([]any)
+	require.Len(t, stops, 3)
+	assert.Equal(t, "2026-09-03T01:10:00-07:00", stops[0].(map[string]any)["departure_at"])
+	assert.Equal(t, "2026-09-03T01:20:00-07:00", stops[2].(map[string]any)["arrival_at"])
+
+	code, template := catalogGet(t, c.handleTrip(), url+"?date=20260902", params)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "2026-09-02T08:00:00-07:00", template["stops"].([]any)[0].(map[string]any)["departure_at"])
+
+	for _, tc := range []struct {
+		query string
+		code  int
+	}{
+		{"?start_time=25:10:00", http.StatusBadRequest},
+		{"?date=20260902&start_time=", http.StatusBadRequest},
+		{"?date=20260902&start_time=25:60:00", http.StatusBadRequest},
+		{"?date=20260902&start_time=25:11:00", http.StatusUnprocessableEntity},
+		{"?date=20260902&start_time=26:00:00", http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			code, _ := catalogGet(t, c.handleTrip(), url+tc.query, params)
+			assert.Equal(t, tc.code, code)
+		})
+	}
+}
+
 // TestCatalogTrip_HeadwayRunAfterMidnight: with no date, a trip in
 // frequencies.txt whose window runs past midnight is the day before's while
 // that window runs, though its one-run pattern ended that morning. The map

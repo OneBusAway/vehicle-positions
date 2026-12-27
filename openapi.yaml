@@ -1554,6 +1554,16 @@ paths:
         admin or viewer bearer token.
       parameters:
         - $ref: '#/components/parameters/ServiceDateQuery'
+        - name: start_time
+          in: query
+          schema:
+            type: string
+            pattern: '^[0-9]+:[0-5][0-9]:[0-5][0-9]$'
+          description: |
+            An exact-frequency departure in GTFS time, for example `25:10:00`.
+            Requires `date` and a departure in an `exact_times=1` frequency window.
+            When supplied, the stop times describe this departure. Otherwise a
+            trip in `frequencies.txt` returns the template stop times.
       responses:
         '200':
           description: Trip detail.
@@ -1564,7 +1574,7 @@ paths:
         '304':
           $ref: '#/components/responses/NotModified'
         '400':
-          description: '`date` was not `YYYYMMDD`.'
+          description: Invalid service date or start time, or start time supplied without a date.
           content:
             application/json:
               schema:
@@ -1580,7 +1590,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: The trip exists but does not run on the requested date.
+          description: The trip is inactive on the requested date or has no exact frequency departure at start_time.
           content:
             application/json:
               schema:
@@ -4292,9 +4302,8 @@ components:
           type: boolean
           description: |
             True when frequencies.txt runs the trip, by headway or at exact
-            times. The stops' arrival_at and departure_at are then the pattern
-            each run follows, placed on service_date, not the times of the run
-            a vehicle is on.
+            times. The stop times describe the pattern on service_date unless
+            the request selects an exact-frequency start_time.
         thresholds:
           $ref: '#/components/schemas/CatalogThresholds'
 
