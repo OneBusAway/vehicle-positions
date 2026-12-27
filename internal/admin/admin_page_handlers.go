@@ -1713,6 +1713,7 @@ func tripsPageURL(status, vehicleID, q string, page int) string {
 
 type tripListFilters struct {
 	VehicleID string
+	RouteID   string
 	Query     string
 	From      string
 	Through   string
@@ -1722,7 +1723,7 @@ type tripListFilters struct {
 func (f tripListFilters) url(status string, page int) string {
 	v := url.Values{"page": {strconv.Itoa(page)}}
 	for key, value := range map[string]string{
-		"status": status, "vehicle_id": f.VehicleID, "q": f.Query, "from": f.From, "through": f.Through,
+		"status": status, "vehicle_id": f.VehicleID, "route_id": f.RouteID, "q": f.Query, "from": f.From, "through": f.Through,
 	} {
 		if value != "" {
 			v.Set(key, value)
@@ -1743,7 +1744,7 @@ func parseTripHistoryDate(raw string) (*time.Time, error) {
 }
 
 // tripsPage renders the trip history list: real trips from the store,
-// filtered by status, vehicle, text and start date, adminPageSize per page.
+// filtered by status, vehicle, route, text and start date, adminPageSize per page.
 // status must be ""/active/completed (else 400); an invalid or missing page
 // falls back to page 1, as on the other admin list pages.
 func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
@@ -1757,11 +1758,16 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	filters := tripListFilters{
 		VehicleID: query.Get("vehicle_id"),
+		RouteID:   query.Get("route_id"),
 		Query:     query.Get("q"),
 		From:      query.Get("from"),
 		Through:   query.Get("through"),
 	}
 	if err := httpx.ValidateListQuery(filters.Query); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := model.ValidateTripField("route_id", filters.RouteID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -1787,6 +1793,7 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	filter := model.TripFilter{
 		Status:         status,
 		VehicleID:      filters.VehicleID,
+		RouteID:        filters.RouteID,
 		Q:              filters.Query,
 		Limit:          adminPageSize + 1,
 		Offset:         adminPageOffset(page),
@@ -1883,6 +1890,7 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		"Status":    status,
 		"Statuses":  statuses,
 		"VehicleID": filters.VehicleID,
+		"RouteID":   filters.RouteID,
 		"Q":         filters.Query,
 		"From":      filters.From,
 		"Through":   filters.Through,

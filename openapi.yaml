@@ -1944,6 +1944,12 @@ paths:
             type: string
           description: Restrict to one vehicle. Omit for all vehicles.
         - in: query
+          name: route_id
+          schema:
+            type: string
+            maxLength: 100
+          description: Match one stored GTFS route ID exactly. Omit or pass an empty string for all routes.
+        - in: query
           name: user_id
           required: false
           schema:

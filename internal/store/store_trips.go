@@ -310,6 +310,9 @@ func (s *Store) ListTrips(ctx context.Context, f model.TripFilter) ([]model.Trip
 	if f.VehicleID != "" {
 		conds = append(conds, "t.vehicle_id = "+arg(f.VehicleID))
 	}
+	if f.RouteID != "" {
+		conds = append(conds, "t.route_id = "+arg(f.RouteID))
+	}
 	if f.UserID != 0 {
 		conds = append(conds, "t.user_id = "+arg(f.UserID))
 	}
