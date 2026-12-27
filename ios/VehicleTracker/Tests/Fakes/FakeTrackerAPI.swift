@@ -38,6 +38,7 @@ import Foundation
     /// a test can act while an upload is out. What it throws is the upload's
     /// error.
     nonisolated(unsafe) var whileUploadingHistory: (() async throws -> Void)?
+    nonisolated(unsafe) var historyResult = HistoryUploaded()
     nonisolated(unsafe) var agencyInfo = AgencyInfo(privacyPolicyURL: nil)
     nonisolated(unsafe) var agencyError: (any Error)?
     nonisolated(unsafe) var passwordError: (any Error)?
@@ -127,10 +128,12 @@ import Foundation
         if let passwordError { throw passwordError }
     }
 
-    func postLocationHistory(_ request: LocationHistoryRequest) async throws {
+    @discardableResult
+    func postLocationHistory(_ request: LocationHistoryRequest) async throws -> HistoryUploaded {
         try await whileUploadingHistory?()
         historyUploads.append(request)
         if let historyError { throw historyError }
+        return historyResult
     }
     func logout() async throws {
         try await whileLoggingOut?()

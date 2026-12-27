@@ -486,12 +486,14 @@ and its last line counts the reports kept on the phone in place of the next
 stop's time and distance: **1 report to send when online**, then one more about
 every 5 s. It goes back to the time and distance once they have been sent.
 The trip bar keeps showing the "n sent" count throughout, with the cloud
-symbol beside it in amber while the line shows. The count resumes climbing
-from where it left off rather than catching up: fixes captured while offline
-never reach the realtime feed. They are kept on the phone and uploaded for
+symbol beside it in amber while the line shows. Fixes captured while offline
+never reach the realtime feed; they are kept on the phone and uploaded for
 location history once reports go through again, so the trip's trail in the
 admin UI (Trips → the trip) has no gap for the outage. The server log shows a
-`POST /api/v1/locations/history` right after the first report that succeeds.
+`POST /api/v1/locations/history` right after the first report that succeeds,
+and the "n sent" count catches up by as many as the server took: it ends at the
+number of positions the server holds for the trip. Reports left over from an
+earlier trip are uploaded too, but don't change this trip's count.
 
 ### Check 3b — The sign-in renews itself during a trip
 

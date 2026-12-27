@@ -196,7 +196,8 @@ import Testing
                                   routeID: "R1", startDate: "20260902", occupancyStatus: .full)
         let bare = LocationReport(vehicleID: "bus-1", tripID: "T1", latitude: 47.61, longitude: -122.34,
                                   bearing: nil, speed: nil, accuracy: nil, timestamp: 1_756_800_005)
-        try await client().postLocationHistory(LocationHistoryRequest(vehicleID: "bus-1", reports: [full, bare]))
+        let uploaded = try await client().postLocationHistory(LocationHistoryRequest(vehicleID: "bus-1", reports: [full, bare]))
+        #expect(uploaded == HistoryUploaded(invalid: 0, ignored: 0))
 
         let sent = try #require(StubURLProtocol.last)
         #expect(sent.method == "POST")
@@ -214,6 +215,19 @@ import Testing
         #expect(points[0]["start_date"] as? String == "20260902")
         #expect(Set(points[1].keys) == ["trip_id", "latitude", "longitude", "timestamp"], "absent fields left out, not null")
         #expect(points[1]["timestamp"] as? Int == 1_756_800_005)
+    }
+
+    @Test func historyUploadDecodesSkippedCountsAndRejectsUnreadableReplies() async throws {
+        let report = LocationReport(vehicleID: "bus-1", tripID: "T1", latitude: 47.6, longitude: -122.33,
+                                    bearing: nil, speed: nil, accuracy: nil, timestamp: 1_756_800_000)
+        StubURLProtocol.reset { _ in (201, Data(#"{"saved":3,"invalid":1,"ignored":2}"#.utf8)) }
+        #expect(try await client().postLocationHistory(LocationHistoryRequest(vehicleID: "bus-1", reports: [report]))
+                == HistoryUploaded(invalid: 1, ignored: 2))
+
+        StubURLProtocol.reset { _ in (200, Data("<html>portal</html>".utf8)) }
+        await #expect(throws: APIError.decoding("")) {
+            _ = try await client().postLocationHistory(LocationHistoryRequest(vehicleID: "bus-1", reports: [report]))
+        }
     }
 
     @Test func serverErrorsCarryStatusAndMessage() async throws {
@@ -313,11 +327,19 @@ import Testing
     /// A backlog upload goes through the same refresh as a live report, so a
     /// dead zone longer than the access token's life still ends in an upload.
     @Test func aHistoryUploadThatGetsA401IsRefreshedAndSentAgain() async throws {
-        serve(refresh: renewedReply)
+        let refreshedReply = renewedReply
+        StubURLProtocol.reset { req in
+            if req.url!.path == "/api/v1/auth/refresh" { return (refreshedReply.0, Data(refreshedReply.1.utf8)) }
+            if req.value(forHTTPHeaderField: "Authorization") == "Bearer a2" {
+                return (201, Data(#"{"saved":1,"invalid":0,"ignored":0}"#.utf8))
+            }
+            return (401, Data(#"{"error":"invalid token"}"#.utf8))
+        }
         let store = InMemoryTokenStore(signedIn)
         let report = LocationReport(vehicleID: "bus-1", tripID: "T1", latitude: 47.6, longitude: -122.33,
                                     bearing: nil, speed: nil, accuracy: nil, timestamp: 1_792_475_000)
-        try await refreshingClient(store).postLocationHistory(LocationHistoryRequest(vehicleID: "bus-1", reports: [report]))
+        let uploaded = try await refreshingClient(store).postLocationHistory(LocationHistoryRequest(vehicleID: "bus-1", reports: [report]))
+        #expect(uploaded == HistoryUploaded(invalid: 0, ignored: 0))
 
         let sent = requests
         try #require(sent.map(\.url.path) == ["/api/v1/locations/history", "/api/v1/auth/refresh", "/api/v1/locations/history"])
