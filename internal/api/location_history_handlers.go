@@ -82,6 +82,15 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 			return
 		}
 
+		var beforeID int64
+		if q.Has("before_id") {
+			beforeID, err = strconv.ParseInt(q.Get("before_id"), 10, 64)
+			if err != nil || beforeID <= 0 || q.Get("to") == "" {
+				httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "before_id requires to and a positive row ID"})
+				return
+			}
+		}
+
 		format := q.Get("format")
 		if format == "" {
 			format = "json"
@@ -103,7 +112,7 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 		}
 
 		// Fetch one extra row to detect whether results were truncated at limit.
-		points, err := lister.GetLocationHistory(r.Context(), vehicleID, from, to, limit+1)
+		points, err := lister.GetLocationHistory(r.Context(), vehicleID, from, to, beforeID, limit+1)
 		if err != nil {
 			slog.Error("failed to get location history", "vehicle_id", vehicleID, "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
@@ -112,6 +121,12 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 		hasMore := len(points) > limit
 		if hasMore {
 			points = points[:limit]
+			last := points[len(points)-1]
+			q.Set("from", strconv.FormatInt(from, 10))
+			q.Set("to", strconv.FormatInt(last.Timestamp, 10))
+			q.Set("before_id", strconv.FormatInt(last.ID, 10))
+			next := url.URL{Path: r.URL.Path, RawQuery: q.Encode()}
+			w.Header().Set("Link", "<"+next.RequestURI()+">; rel=\"next\"")
 		}
 
 		if format == "csv" {
@@ -166,7 +181,7 @@ func writeCSV(w http.ResponseWriter, vehicleID string, points []model.LocationPo
 			formatOptionalFloat(p.Bearing),
 			formatOptionalFloat(p.Speed),
 			formatOptionalFloat(p.Accuracy),
-			sanitizeCSVCell(p.TripID),
+			httpx.CSVText(p.TripID),
 			p.ReceivedAt.UTC().Format(time.RFC3339),
 		}
 		if err := writer.Write(record); err != nil {
@@ -179,22 +194,6 @@ func writeCSV(w http.ResponseWriter, vehicleID string, points []model.LocationPo
 	if err := writer.Error(); err != nil {
 		slog.Error("failed to flush CSV response", "vehicle_id", vehicleID, "error", err)
 	}
-}
-
-// sanitizeCSVCell prevents CSV formula injection: cells beginning with =, +, -,
-// @, tab, or CR are evaluated as formulas by Excel, LibreOffice, and Google
-// Sheets. Prefixing with a single quote forces text interpretation. Only
-// user-supplied text cells (trip_id) need this — numeric cells are
-// server-formatted floats, and escaping them would corrupt negative values.
-func sanitizeCSVCell(s string) string {
-	if s == "" {
-		return s
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
-	}
-	return s
 }
 
 func formatOptionalFloat(v *float64) string {

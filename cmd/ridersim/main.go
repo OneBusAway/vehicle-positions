@@ -406,15 +406,17 @@ func (r *riderRun) walk(ctx context.Context) (string, error) {
 		// The ride is over one way or another: send whatever is buffered, so
 		// the server sees the last of the trip, then end it. A server-side
 		// ending during that final batch wins — it is the real reason.
-		if ctx.Err() == nil {
-			reason, err := r.flush(ctx)
-			if err != nil {
-				return r.abandon(err)
-			}
-			if reason != "" {
-				return reason, nil
-			}
+		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpTimeout)
+		reason, err := r.flush(final)
+		cancel()
+		if err != nil {
+			return r.abandon(err)
 		}
+		if reason != "" {
+			return reason, nil
+		}
+		// There is no next tick after a final rate limit or timeout.
+		r.dropped += len(r.buf)
 		return r.end(clientReason)
 	}
 }
@@ -425,10 +427,25 @@ func (r *riderRun) walk(ctx context.Context) (string, error) {
 func (r *riderRun) advance(started, now time.Time) bool {
 	elapsed := now.Sub(started)
 	r.along = r.cfg.speed * elapsed.Seconds()
-	arrived := r.along >= r.trip.Shape.Length
-	if arrived {
-		r.along = r.trip.Shape.Length
+	// Short turns can share a shape that starts before the first stop and
+	// continues beyond the terminus. The rider travels between those stops.
+	stops := r.trip.StopTimes
+	shape := r.trip.Shape
+	terminal := stops[len(stops)-1]
+	first := min(max(0, stops[0].AlongShape), shape.Length)
+	last := min(max(first, terminal.AlongShape), shape.Length)
+	// Without distance measures or intermediate stops, both visits to a
+	// loop's terminal can project to the start of the shape. The final
+	// visit is at the other end of the closed shape.
+	if first == 0 && last == 0 && len(stops) > 1 && stops[0].StopID == terminal.StopID &&
+		shape.Points[0] == shape.Points[len(shape.Points)-1] {
+		last = shape.Length
 	}
+	arrived := r.along >= last-first
+	if arrived {
+		r.along = last - first
+	}
+	shapePosition := first + r.along
 
 	// Timestamps go over the wire as whole seconds, and the server ignores a
 	// point that is not newer than the one before it. Two fixes inside one
@@ -443,7 +460,7 @@ func (r *riderRun) advance(started, now time.Time) bool {
 	}
 	r.lastStamp = stamp
 
-	pos := jitter(r.trip.Shape.PointAt(r.along), r.cfg.noise, r.rng)
+	pos := jitter(shape.PointAt(shapePosition), r.cfg.noise, r.rng)
 	if r.cfg.offRouteAfter > 0 && elapsed >= r.cfg.offRouteAfter {
 		pos = offsetEast(pos, offRouteMetres)
 	}
@@ -454,7 +471,7 @@ func (r *riderRun) advance(started, now time.Time) bool {
 		// the server widen its own tolerance accordingly.
 		Accuracy:  math.Max(r.cfg.noise, minAccuracy),
 		Speed:     r.cfg.speed,
-		Bearing:   r.trip.Shape.BearingAt(r.along),
+		Bearing:   shape.BearingAt(shapePosition),
 		Timestamp: stamp,
 	})
 	return arrived
@@ -548,7 +565,7 @@ func failure(status int, err error) string {
 // summarize prints how the ride went. Every path out of walk prints one of
 // these, so a ride the server ended reads the same as one the client closed.
 func (r *riderRun) summarize(reason string) {
-	log.Printf("%s: ended %s after %.0fm along the shape (%d points sent, %d dropped)",
+	log.Printf("%s: ended %s after travelling %.0fm (%d points sent, %d dropped)",
 		r.tag, reason, r.along, r.sent, r.dropped)
 }
 

@@ -174,3 +174,26 @@ func TestCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestReachUsesFrequencyWindowAtTargetStop(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(_ string, body []byte) []byte { return body },
+		ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs\nT4,16:00:00,18:00:00,600\n"})
+	at := func(hour, minute int) time.Time { return time.Date(2026, 12, 7, hour, minute, 0, 0, ix.Timezone()) }
+	for _, tc := range []struct {
+		from, until time.Time
+		headway     bool
+	}{{at(10, 5), at(10, 15), false}, {at(16, 0), at(16, 5), false}, {at(16, 10), at(16, 15), true}, {at(18, 0), at(18, 5), true}, {at(18, 10), at(18, 15), false}} {
+		got := CountReach(ix, Draft{StartsAt: tc.from, EndsAt: &tc.until, Targets: []Target{{StopID: "ST3"}}}, tc.from)
+		assert.Equal(t, tc.headway, got.Headway, "window %s to %s", tc.from, tc.until)
+	}
+}
+
+func TestReachCountsExactFrequencyDepartures(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(_ string, body []byte) []byte { return body },
+		ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT4,16:00:00,17:00:00,600,1\n"})
+	from := time.Date(2026, 12, 7, 16, 10, 0, 0, ix.Timezone())
+	until := from.Add(20 * time.Minute)
+	got := CountReach(ix, Draft{StartsAt: from, EndsAt: &until, Targets: []Target{{StopID: "ST3"}}}, from)
+	assert.Equal(t, 2, got.Trips)
+	assert.False(t, got.Headway)
+}

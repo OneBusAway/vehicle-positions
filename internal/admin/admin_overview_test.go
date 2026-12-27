@@ -360,6 +360,34 @@ func TestOverviewSystem(t *testing.T) {
 	assert.Equal(t, "No rider has signed up yet", overviewSystem(in, ix.Timezone())[2].Detail)
 }
 
+func TestOverviewSystemShowsScheduledServiceExpiry(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		switch name {
+		case "calendar.txt":
+			return []byte("service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+				"WEEKDAY,1,1,1,1,1,0,0,20261214,20261218\nSAT,0,0,0,0,0,1,0,20261214,20261218\n" +
+				"UNUSED,1,1,1,1,1,1,1,20261214,20351231\n")
+		case "calendar_dates.txt":
+			return []byte("service_id,date,exception_type\nWEEKDAY,20261218,2\nWEEKDAY,20261219,1\n")
+		}
+		return body
+	})
+	zone := ix.Timezone()
+	lastArrival := time.Date(2026, time.December, 20, 1, 20, 0, 0, zone)
+	for _, tc := range []struct {
+		now   time.Time
+		state string
+	}{
+		{lastArrival.AddDate(0, 0, -10), "OK"},
+		{lastArrival.Add(-time.Minute), "Ending soon"},
+		{lastArrival, "Expired"},
+	} {
+		row := overviewSystem(overviewInput{ix: ix, now: tc.now}, zone)[1]
+		assert.Equal(t, tc.state, row.State)
+		assert.Contains(t, row.Detail, "20 Dec 2026 at 01:20", "the last run finishes on the next civil day")
+	}
+}
+
 // TestReportCache: today's report is worked out once a minute, however often
 // the Overview asks, and again for another day or a reloaded schedule.
 func TestReportCache(t *testing.T) {
