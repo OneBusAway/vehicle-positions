@@ -134,10 +134,9 @@ class ResumeShiftViewModel @Inject constructor(
      *
      * Reports go to the server the phone is signed in to. When that is not the trip's, as on a phone restored from
      * backup, which keeps the trip but not the session, the prompt opens Sign in for the trip's server instead.
-     * Without [locationAllowed] there would be nothing to report, though Tracking would say reports are going out, so
-     * the prompt asks for it first.
+     * The prompt checks both [locationAllowed] and [locationServicesEnabled] before restarting reports.
      */
-    fun onResumeShift(locationAllowed: Boolean) {
+    fun onResumeShift(locationAllowed: Boolean, locationServicesEnabled: Boolean = true) {
         val trip = _uiState.value.trip ?: return
         // A second tap, or one on the screen on its way out to Tracking, must not start the reports again.
         if (resuming) return
@@ -146,7 +145,7 @@ class ResumeShiftViewModel @Inject constructor(
             val signedInTo = sessionStore.session.first().serverUrl
             if (trip.serverUrl != null && !sameServer(trip.serverUrl, signedInTo)) {
                 resumeOutcome.value = ResumeOutcome.SIGN_IN_FIRST
-            } else if (!locationAllowed) {
+            } else if (!locationAllowed || !locationServicesEnabled) {
                 resumeOutcome.value = ResumeOutcome.NEEDS_LOCATION
             } else {
                 serviceController.startTracking()

@@ -65,6 +65,7 @@ import org.onebusaway.vehicletracker.ui.permissions.LocationNoticeViewModel
 import org.onebusaway.vehicletracker.ui.permissions.PermissionRow
 import org.onebusaway.vehicletracker.ui.permissions.PreflightOverlay
 import org.onebusaway.vehicletracker.ui.permissions.grantsOf
+import org.onebusaway.vehicletracker.ui.permissions.locationServicesOn
 import org.onebusaway.vehicletracker.ui.permissions.rememberLocationNotice
 import org.onebusaway.vehicletracker.ui.permissions.rememberPermissionFlow
 import org.onebusaway.vehicletracker.ui.routes.RouteBadge
@@ -113,7 +114,12 @@ fun ResumeShiftScreen(
             ResumeShiftScreenContent(
                 state = state,
                 now = viewModel::nowEpochSec,
-                onResumeClick = { viewModel.onResumeShift(locationAllowed = grantsOf(context).allows(PermissionRow.LOCATION)) },
+                onResumeClick = {
+                    viewModel.onResumeShift(
+                        locationAllowed = grantsOf(context).allows(PermissionRow.LOCATION),
+                        locationServicesEnabled = locationServicesOn(context),
+                    )
+                },
                 onEndShiftClick = viewModel::onEndShift,
                 onEndShiftLocallyClick = viewModel::onEndShiftLocally,
                 onDismissEndError = viewModel::dismissEndShiftError,

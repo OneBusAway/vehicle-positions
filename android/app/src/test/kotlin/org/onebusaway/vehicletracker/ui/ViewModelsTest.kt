@@ -2935,6 +2935,24 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun `resuming with the phone location switch off asks the driver to enable it`() = runTest(dispatcher) {
+        withResumeShiftViewModel { f ->
+            f.vm.onResumeShift(locationAllowed = true, locationServicesEnabled = false)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.NEEDS_LOCATION, f.vm.uiState.value.outcome)
+            assertEquals(0, f.serviceController.startCount)
+            assertEquals(t1Trip, f.tripState.tripState.value)
+
+            f.vm.onNavigated()
+            f.vm.onResumeShift(locationAllowed = true, locationServicesEnabled = true)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
+            assertEquals(1, f.serviceController.startCount)
+        }
+    }
+
     @Test fun `resuming on the trip's own server starts the service`() = runTest(dispatcher) {
         // Saved without the slash, as a build before #188 saved a typed address.
         val sessions = FakeSessionStore().apply { state.value = Session("https://trip.example.org", jwtFor("2"), 0L) }
