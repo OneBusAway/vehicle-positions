@@ -162,6 +162,14 @@ It prints a table like the one above. Look at the last column, learned
 against the setting off. If learned is not lower on your trips, leave the
 setting off.
 
+Pass `-format json` to either input mode to save one structured report for
+scripts and comparisons. It includes the agency time zone, replay and
+exclusion counts, and accuracy overall, by prediction horizon and by replay
+week. Each method reports mean and 90th percentile errors in seconds. An
+interval's `from_seconds` is inclusive and `before_seconds` is exclusive
+and null for the last interval. A group without scored predictions has
+null errors for all three methods.
+
 ### Another agency's stop events
 
 `-events` replays a CSV file of stop events instead, with these columns in any
