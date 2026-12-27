@@ -17,10 +17,11 @@ import (
 
 // Store serves the trips and trails a report reads from memory, counting how
 // often each is read, and keeps the days saved to it. The Analytics page
-// Mu protects Counts, Days, Err/TrailErr/DaysErr/NamesErr, OnRead, and ReadFails.
-// ServiceReporter reads several days at once, so tests that change error
-// injections, counts, or days while a report may still be worked out or saved
-// use the Set* helpers or hold Mu.
+// reads several days at once, so tests that change error injections, counts, or
+// days while a report may still be worked out or saved use SetErr/SetTrailErr
+// or hold Mu (which protects Reads, TrailReads, TrailIDs, Days, Saves,
+// DayReads, SaveCtxErr, err, trailErr, Names, NamesErr, OnRead, and
+// ReadFails).
 type Store struct {
 	Trips  []model.TripSummary
 	Trails map[int64][]model.LocationPoint

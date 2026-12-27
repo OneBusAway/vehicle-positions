@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
@@ -361,11 +362,43 @@ func TestHandleDriverReport_ConcurrentErrToggle(t *testing.T) {
 	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
 	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
 
-	store.SetErr(errors.New("database down"))
-	t.Cleanup(func() { store.SetErr(nil) })
+	dbErr := errors.New("database down")
+	handler := HandleDriverReport(r)
+	var writer sync.WaitGroup
+	stop := make(chan struct{})
 
-	for range 5 {
-		rec := getDriverReport(t, r, "?date=2026-09-02&days=28")
-		require.Equal(t, http.StatusInternalServerError, rec.Code)
+	writer.Add(1)
+	go func() {
+		defer writer.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if i%2 == 0 {
+				store.SetErr(dbErr)
+			} else {
+				store.SetErr(nil)
+			}
+		}
+	}()
+
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for range 10 {
+				req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/drivers?date=2026-09-04&days=7", nil)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				assert.Contains(t, []int{http.StatusOK, http.StatusInternalServerError}, rec.Code)
+			}
+		}()
 	}
+	readers.Wait()
+	close(stop)
+	writer.Wait()
+	store.SetErr(nil)
 }
