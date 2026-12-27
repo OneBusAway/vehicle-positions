@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -990,11 +991,14 @@ func shapeDistScale(stopTimes []gtfs.ScheduledStopTime, shapeLength, shapeEnd fl
 		if st.ShapeDistanceTraveled == nil {
 			return 0, false
 		}
-		last = *st.ShapeDistanceTraveled
+		distance := *st.ShapeDistanceTraveled
+		if distance < last || math.IsNaN(distance) || math.IsInf(distance, 0) {
+			return 0, false
+		}
+		last = distance
 	}
 	if last <= 0 {
-		// Present but useless: every value is zero, or the column decreases to
-		// nothing. Projecting the stops onto the shape is the better answer.
+		// With only zero distances, project the stops onto the shape.
 		return 0, false
 	}
 	if shapeLength <= 0 {
