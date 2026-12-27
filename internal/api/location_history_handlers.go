@@ -30,12 +30,8 @@ type locationHistoryResponse struct {
 }
 
 type locationEntry struct {
-	Latitude  float64 `json:"latitude"`
-	Longitude float64 `json:"longitude"`
-	locationProperties
-}
-
-type locationProperties struct {
+	Latitude   float64  `json:"latitude"`
+	Longitude  float64  `json:"longitude"`
 	Bearing    *float64 `json:"bearing"`
 	Speed      *float64 `json:"speed"`
 	Accuracy   *float64 `json:"accuracy"`
@@ -146,9 +142,14 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 		entries := make([]locationEntry, 0, len(points))
 		for _, p := range points {
 			entries = append(entries, locationEntry{
-				Latitude:           p.Latitude,
-				Longitude:          p.Longitude,
-				locationProperties: locationPropertiesOf(p),
+				Latitude:   p.Latitude,
+				Longitude:  p.Longitude,
+				Bearing:    p.Bearing,
+				Speed:      p.Speed,
+				Accuracy:   p.Accuracy,
+				Timestamp:  p.Timestamp,
+				TripID:     p.TripID,
+				ReceivedAt: p.ReceivedAt.UTC().Format(time.RFC3339),
 			})
 		}
 
@@ -161,22 +162,19 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 	}
 }
 
-func locationPropertiesOf(p model.LocationPoint) locationProperties {
-	return locationProperties{
-		Bearing: p.Bearing, Speed: p.Speed, Accuracy: p.Accuracy,
-		Timestamp: p.Timestamp, TripID: p.TripID,
-		ReceivedAt: p.ReceivedAt.UTC().Format(time.RFC3339),
-	}
-}
-
 func writeLocationGeoJSON(w http.ResponseWriter, vehicleID string, points []model.LocationPoint, hasMore bool) {
 	type geometry struct {
 		Type        string     `json:"type"`
 		Coordinates [2]float64 `json:"coordinates"`
 	}
 	type properties struct {
-		VehicleID string `json:"vehicle_id"`
-		locationProperties
+		VehicleID  string   `json:"vehicle_id"`
+		Bearing    *float64 `json:"bearing"`
+		Speed      *float64 `json:"speed"`
+		Accuracy   *float64 `json:"accuracy"`
+		Timestamp  int64    `json:"timestamp"`
+		TripID     string   `json:"trip_id"`
+		ReceivedAt string   `json:"received_at"`
 	}
 	type feature struct {
 		Type       string     `json:"type"`
@@ -189,9 +187,17 @@ func writeLocationGeoJSON(w http.ResponseWriter, vehicleID string, points []mode
 	}{"FeatureCollection", make([]feature, 0, len(points))}
 	for _, p := range points {
 		collection.Features = append(collection.Features, feature{
-			Type:       "Feature",
-			Geometry:   geometry{Type: "Point", Coordinates: [2]float64{p.Longitude, p.Latitude}},
-			Properties: properties{VehicleID: vehicleID, locationProperties: locationPropertiesOf(p)},
+			Type:     "Feature",
+			Geometry: geometry{Type: "Point", Coordinates: [2]float64{p.Longitude, p.Latitude}},
+			Properties: properties{
+				VehicleID:  vehicleID,
+				Bearing:    p.Bearing,
+				Speed:      p.Speed,
+				Accuracy:   p.Accuracy,
+				Timestamp:  p.Timestamp,
+				TripID:     p.TripID,
+				ReceivedAt: p.ReceivedAt.UTC().Format(time.RFC3339),
+			},
 		})
 	}
 	body, err := json.Marshal(collection)
