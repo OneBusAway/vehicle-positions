@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1168,6 +1169,7 @@ func TestAlertWebhookSendTest(t *testing.T) {
 
 		res := h.sendTest()
 		assert.Equal(t, WebhookTestResult{Status: http.StatusNoContent}, res)
+		assert.Empty(t, res.Reason)
 		assert.Equal(t, 1, posts)
 
 		var decoded map[string]any
@@ -1219,6 +1221,7 @@ func TestAlertWebhookSendTest(t *testing.T) {
 		h := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second}, nil)
 		res := h.sendTest()
 		assert.Equal(t, http.StatusBadRequest, res.Status)
+		assert.Empty(t, res.Reason)
 		assert.Equal(t, "Answered 400 Bad Request", res.Plain)
 		assert.Zero(t, h.attemptCount.Load())
 		assert.Zero(t, h.failedCount.Load())
@@ -1237,10 +1240,46 @@ func TestAlertWebhookSendTest(t *testing.T) {
 
 		res := h.sendTest()
 		assert.Zero(t, res.Status)
+		assert.Equal(t, "timeout", res.Reason)
 		assert.NotEmpty(t, res.Plain)
 		assert.Zero(t, h.attemptCount.Load())
 		assert.Zero(t, h.failedCount.Load())
 		assert.Nil(t, h.status().Last)
+	})
+
+	t.Run("refused connection returns status 0 and connect reason", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		serverURL := server.URL
+		server.Close()
+
+		h := newTestDeliveryWebhook(t, serverURL, AlertWebhookTiming{Timeout: time.Second}, nil)
+		res := h.sendTest()
+		assert.Zero(t, res.Status)
+		assert.Equal(t, "connect", res.Reason)
+		assert.True(t, strings.HasPrefix(res.Plain, "Could not connect to"), "got plain %q", res.Plain)
+	})
+
+	t.Run("untrusted TLS certificate returns status 0 and tls reason", func(t *testing.T) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		h := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second}, nil)
+		res := h.sendTest()
+		assert.Zero(t, res.Status)
+		assert.Equal(t, "tls", res.Reason)
+		assert.Contains(t, res.Plain, "certificate")
+		assert.Contains(t, res.Plain, "is not trusted")
+	})
+
+	t.Run("unusable URL returns status 0 and url reason", func(t *testing.T) {
+		h := newTestDeliveryWebhook(t, "http://example.com/hook", AlertWebhookTiming{Timeout: time.Second}, nil)
+		h.cfg.url = "http://[invalid"
+		res := h.sendTest()
+		assert.Zero(t, res.Status)
+		assert.Equal(t, "url", res.Reason)
+		assert.Equal(t, "The URL could not be used", res.Plain)
 	})
 
 	t.Run("nil watcher and unset webhook return clear failure", func(t *testing.T) {
