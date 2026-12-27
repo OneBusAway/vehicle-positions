@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -15,8 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
+	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
@@ -261,6 +265,9 @@ func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
 	}}
 	ui := newTestAdminUI(t)
 	ui.tripTrails = trail
+	ui.tripAlerts = &fakeTripAlerts{rows: []store.RaisedAlert{
+		{Kind: alerting.AlertOffRoute, RaisedAt: now.Add(-3 * time.Minute)},
+	}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 	RegisterAdminUI(mux, ui)
@@ -269,12 +276,14 @@ func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
 	defer site.Close()
 
 	b.Open(site, "/admin/trips/1", admintest.MapProbe)
-	b.Until("both reports are initially present", `document.getElementById("trip-slider").max === "1"`)
+	b.Until("both reports are present while the trip is active", `document.getElementById("trip-slider").max === "1" && document.getElementById("trip-alerts").hidden`)
 	trail.endAt(time.Unix(keepTimestamp+30, 0))
 	b.Until("the ended trip is reconciled with its final eligible history", `(() => {
 		document.dispatchEvent(new Event("visibilitychange"));
 		return document.getElementById("trip-slider").max === "0" &&
-			document.getElementById("trip-meta").textContent.includes("report 1 of 1");
+			document.getElementById("trip-meta").textContent.includes("report 1 of 1") &&
+			!document.getElementById("trip-alerts").hidden &&
+			document.getElementById("trip-alerts").textContent.includes("Off route");
 	})()`)
 }
 
@@ -288,4 +297,39 @@ func trailJS(g *growingTrail) string {
 	}
 	raw, _ := json.Marshal(pairs)
 	return string(raw)
+}
+
+func TestTripPage_ReplayJumpsToPassedStop(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	reports, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, points := fixtureTrip(t, ix, 1)
+	end := trip.StartTime.Add(15 * time.Minute)
+	trip.EndTime = &end
+
+	trail := &growingTrail{trip: trip, points: points}
+	ui := newTestAdminUI(t)
+	ui.reports = reports
+	ui.tripTrails = trail
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
+	RegisterAdminUI(mux, ui)
+	mux.Handle("GET /api/v1/admin/trips/{id}/locations", api.HandleTripLocations(trail))
+	site := httptest.NewServer(mux)
+	defer site.Close()
+
+	// The fixture passes Stop ST2 at 08:08:16. The nearest actual fix is 08:08:20.
+	fixTime := reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 20)).Unix()
+	index := slices.IndexFunc(points, func(p model.LocationPoint) bool { return p.Timestamp == fixTime })
+	require.GreaterOrEqual(t, index, 0)
+	b.Open(site, "/admin/trips/1", admintest.MapProbe)
+	const button = `#trip-stops button[data-replay-stop='2']`
+	b.Until("the passed stop can be replayed", `document.querySelector(`+admintest.JSString(button)+`)?.disabled === false`)
+	b.Eval(`document.querySelector("button[data-speed='1']").click(); document.getElementById("trip-play").click()`, nil)
+	b.Until("playback is running", `document.querySelector("#trip-play span")?.textContent === "Pause"`)
+	b.Eval(`document.querySelector(`+admintest.JSString(button)+`).click()`, nil)
+	b.Until("the replay pauses on the nearest recorded fix",
+		`document.querySelector("#trip-play span")?.textContent === "Play" &&
+		document.getElementById("trip-time").textContent === "08:08:20" &&
+		document.getElementById("trip-slider").value === `+admintest.JSString(strconv.Itoa(index))+` &&
+		document.activeElement === document.getElementById("trip-slider")`)
 }

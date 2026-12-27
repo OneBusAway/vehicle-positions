@@ -32,11 +32,38 @@ type VehicleManager interface {
 
 // VehiclePager lists vehicles one page at a time, for the paginated admin
 // vehicle list and the vehicles API endpoint. Callers that need the whole
-// fleet in a single call — the dashboard's label map, the assignment and
-// trip-filter dropdowns, the live map — keep using
+// fleet in a single call, such as the dashboard's label map and the assignment
+// and trip-filter dropdowns, keep using
 // VehicleManager.ListVehicles, which pagination would silently truncate.
 type VehiclePager interface {
 	ListVehiclesPage(ctx context.Context, f VehicleFilter) ([]VehicleResponse, error)
+}
+
+// VehicleIdentity holds the registry information displayed on the live map.
+type VehicleIdentity struct {
+	Label     string
+	AgencyTag string
+}
+
+type VehicleIdentityLister interface {
+	ListVehicleIdentities(ctx context.Context, ids []string) (map[string]VehicleIdentity, error)
+}
+
+// ListVehicleIdentities reads the given reporting vehicles directly from the
+// registry, regardless of their position in the paginated vehicle list.
+func (s *Store) ListVehicleIdentities(ctx context.Context, ids []string) (map[string]VehicleIdentity, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.queries.ListVehicleIdentities(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list vehicle identities: %w", err)
+	}
+	result := make(map[string]VehicleIdentity, len(rows))
+	for _, row := range rows {
+		result[row.ID] = VehicleIdentity{Label: row.Label, AgencyTag: row.AgencyTag}
+	}
+	return result, nil
 }
 
 // VehicleFilter narrows the vehicle list. Zero values mean "no filter", so a

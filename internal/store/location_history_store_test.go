@@ -43,7 +43,7 @@ func TestStore_GetLocationHistory_Success(t *testing.T) {
 		"hist-bus-1", "trip-1", -1.30, 36.83, 90.0, 10.0, 5.0, now-60)
 	require.NoError(t, err)
 
-	points, err := store.GetLocationHistory(ctx, "hist-bus-1", 0, now, 100)
+	points, err := store.GetLocationHistory(ctx, "hist-bus-1", 0, now, 0, 100)
 	require.NoError(t, err)
 	require.Len(t, points, 2)
 
@@ -81,7 +81,7 @@ func TestStore_GetLocationHistory_TimeRange(t *testing.T) {
 	}
 
 	// Query only the middle range
-	points, err := store.GetLocationHistory(ctx, "hist-bus-range", now-200, now-50, 100)
+	points, err := store.GetLocationHistory(ctx, "hist-bus-range", now-200, now-50, 0, 100)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
 	assert.Equal(t, now-100, points[0].Timestamp)
@@ -104,7 +104,7 @@ func TestStore_GetLocationHistory_Limit(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	points, err := store.GetLocationHistory(ctx, "hist-bus-limit", 0, now, 2)
+	points, err := store.GetLocationHistory(ctx, "hist-bus-limit", 0, now, 0, 2)
 	require.NoError(t, err)
 	assert.Len(t, points, 2, "should respect limit")
 }
@@ -118,7 +118,7 @@ func TestStore_GetLocationHistory_EmptyResult(t *testing.T) {
 	_, err := store.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('hist-bus-empty')")
 	require.NoError(t, err)
 
-	points, err := store.GetLocationHistory(ctx, "hist-bus-empty", 0, time.Now().Unix(), 100)
+	points, err := store.GetLocationHistory(ctx, "hist-bus-empty", 0, time.Now().Unix(), 0, 100)
 	require.NoError(t, err)
 	require.NotNil(t, points, "should return empty slice, not nil")
 	assert.Len(t, points, 0)
@@ -146,7 +146,7 @@ func TestStore_GetLocationHistory_NullableFields(t *testing.T) {
 		"hist-bus-null", 3.0, 4.0, 0.0, 0.0, 0.0, now-60)
 	require.NoError(t, err)
 
-	points, err := store.GetLocationHistory(ctx, "hist-bus-null", 0, now, 100)
+	points, err := store.GetLocationHistory(ctx, "hist-bus-null", 0, now, 0, 100)
 	require.NoError(t, err)
 	require.Len(t, points, 2)
 
@@ -185,4 +185,25 @@ func TestStore_VehicleExists_NotFound(t *testing.T) {
 	exists, err := store.VehicleExists(ctx, "nonexistent-bus-999")
 	require.NoError(t, err)
 	assert.False(t, exists)
+}
+
+func TestLocationHistoryPagesAcrossSharedTimestamp(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	_, err := st.Pool().Exec(ctx, "INSERT INTO vehicles (id) VALUES ('history-tie') ON CONFLICT DO NOTHING")
+	require.NoError(t, err)
+	_, err = st.Pool().Exec(ctx, "DELETE FROM location_points WHERE vehicle_id='history-tie'")
+	require.NoError(t, err)
+	_, err = st.Pool().Exec(ctx, `INSERT INTO location_points (vehicle_id, driver_id, trip_id, latitude, longitude, timestamp)
+		VALUES ('history-tie','driver-a','older',1,1,149), ('history-tie','driver-a','first',1,1,150), ('history-tie','driver-b','second',2,2,150)`)
+	require.NoError(t, err)
+	page, err := st.GetLocationHistory(ctx, "history-tie", 100, 200, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Equal(t, "second", page[0].TripID)
+	next, err := st.GetLocationHistory(ctx, "history-tie", 100, page[0].Timestamp, page[0].ID, 10)
+	require.NoError(t, err)
+	require.Len(t, next, 2)
+	assert.Equal(t, "first", next[0].TripID)
+	assert.Equal(t, "older", next[1].TripID)
 }
