@@ -529,9 +529,14 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 	if len(vehicleID) > model.MaxVehicleIDLength || !model.VehicleIDPattern.MatchString(vehicleID) {
 		vehicleID = ""
 	}
+	var vehicleLabel string
+	if vehicleID != "" {
+		vehicleLabel = ui.vehicleLabel(r.Context(), vehicleID)
+	}
 	ui.renderAdmin(w, r, http.StatusOK, "map.html", map[string]interface{}{
 		"Title":        "Live map",
 		"FocusVehicle": vehicleID,
+		"FocusLabel":   vehicleLabel,
 		"Page":         "map",
 		"QuietAfter":   int(ui.alerts.Settings().QuietAfter / time.Second),
 		// The on-time window, so the card calls a vehicle early, late or on
@@ -543,6 +548,20 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 		"OnTimeLate":  int(ui.reports.Settings().OnTimeLate / time.Second),
 		"MapFile":     ui.mapFile,
 	})
+}
+
+// vehicleLabel is what the live map calls the vehicle id: its label, or the
+// id when it has none, as the live answer names it. The map works without the
+// label, so a failed read is logged and the id stands in for it too.
+func (ui *AdminUI) vehicleLabel(ctx context.Context, id string) string {
+	v, err := ui.vehicles.GetVehicle(ctx, id)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Error("map: get linked vehicle", "vehicle_id", id, "error", err)
+		}
+		return id
+	}
+	return cmp.Or(v.Label, id)
 }
 
 // humanizeAge renders how long ago t was, the one way every admin page writes
