@@ -374,7 +374,8 @@ func TestReportsPage_ShowsAlerts(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "12 min")
 	assert.NotContains(t, rec.Body.String(), "48 min")
 	assert.NotContains(t, rec.Body.String(), "Routes with the most alerts")
-	assert.Contains(t, rec.Body.String(), `href="/admin/alerts?kind=quiet&amp;q=R1#cleared"`)
+	assert.Contains(t, rec.Body.String(), `href="/admin/alerts?kind=quiet&amp;route_id=R1#cleared"`, "a kind links to its cleared alerts on exactly this route")
+	assert.Contains(t, rec.Body.String(), `href="/admin/alerts?route_id=R1#cleared"`)
 
 	store.err = errors.New("boom")
 	rec = admintest.Serve(mux, "/admin/reports?date=2026-09-02", admin)
