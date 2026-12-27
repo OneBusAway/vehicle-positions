@@ -28,6 +28,8 @@ type FeedHealth struct {
 	URL         string
 	LastSuccess time.Time
 	LastError   string
+	// SourceTimestamp is the time the publisher put in the accepted feed's header.
+	SourceTimestamp time.Time
 	// Entities counts the distinct vehicles the feed reported, not the
 	// entities it sent: a vehicle that appears twice counts once.
 	Entities int
@@ -178,8 +180,13 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 	if mode := msg.GetHeader().GetIncrementality(); mode != gtfsrt.FeedHeader_FULL_DATASET {
 		return fetchResult{}, fmt.Errorf("unsupported GTFS-RT incrementality %s: expected FULL_DATASET", mode)
 	}
+	snapshot := newTrustedSnapshot(vehiclesByTrip(&msg))
+	const lastRFC3339UnixSecond = 253402300799 // 9999-12-31T23:59:59Z
+	if stamp := msg.GetHeader().GetTimestamp(); stamp > 0 && stamp <= lastRFC3339UnixSecond {
+		snapshot.sourceTimestamp = time.Unix(int64(stamp), 0).UTC()
+	}
 	return fetchResult{
-		trustedSnapshot: newTrustedSnapshot(vehiclesByTrip(&msg)),
+		trustedSnapshot: snapshot,
 		etag:            resp.Header.Get("ETag"),
 		lastModified:    resp.Header.Get("Last-Modified"),
 	}, nil
@@ -189,6 +196,7 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 // across trip assignments. Clocks are checked at lookup, so a future fix
 // cannot mask the vehicle's most recent usable assignment.
 type trustedSnapshot struct {
+	sourceTimestamp time.Time
 	// entities groups vehicles by the trip they reported. A headway trip can
 	// have more than one vehicle reporting the same trip ID.
 	entities map[TripKey][]TrustedVehicle
@@ -355,10 +363,11 @@ func (f *TrustedFeed) Health() []FeedHealth {
 	out := make([]FeedHealth, 0, len(f.feeds))
 	for _, feed := range f.feeds {
 		out = append(out, FeedHealth{
-			URL:         feed.url,
-			LastSuccess: feed.lastSuccess,
-			LastError:   feed.lastError,
-			Entities:    feed.vehicles,
+			URL:             feed.url,
+			LastSuccess:     feed.lastSuccess,
+			LastError:       feed.lastError,
+			SourceTimestamp: feed.sourceTimestamp,
+			Entities:        feed.vehicles,
 		})
 	}
 	return out

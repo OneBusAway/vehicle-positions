@@ -36,6 +36,7 @@ type riderPageFeed struct {
 	State       string
 	LastSuccess string
 	LastError   string
+	PublishedAt string
 	Entities    int
 }
 
@@ -355,6 +356,7 @@ func riderPageFeeds(feeds []api.RiderFeedStatus, loc *time.Location) []riderPage
 			State:       "working",
 			LastSuccess: riderPageTime(f.LastSuccess, loc),
 			LastError:   f.LastError,
+			PublishedAt: riderPageTime(f.SourceTimestamp, loc),
 			Entities:    f.Entities,
 		}
 		switch {

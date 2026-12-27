@@ -4706,6 +4706,10 @@ components:
           description: RFC 3339 UTC, or an empty string if the feed has never succeeded.
         last_error:
           type: string
+        source_timestamp:
+          type: string
+          format: date-time
+          description: The publisher's timestamp from the accepted GTFS-Realtime header, when available.
         entities:
           type: integer
 

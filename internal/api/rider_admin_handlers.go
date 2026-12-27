@@ -76,10 +76,11 @@ type RiderGTFSStatus struct {
 // RiderFeedStatus is one configured trusted feed's health.
 type RiderFeedStatus struct {
 	// URL is the feed's address as rider.ShownFeedURL shows it.
-	URL         string `json:"url"`
-	LastSuccess string `json:"last_success"` // RFC3339 UTC, "" if never
-	LastError   string `json:"last_error"`
-	Entities    int    `json:"entities"`
+	URL             string `json:"url"`
+	LastSuccess     string `json:"last_success"` // RFC3339 UTC, "" if never
+	LastError       string `json:"last_error"`
+	SourceTimestamp string `json:"source_timestamp,omitempty"`
+	Entities        int    `json:"entities"`
 }
 
 // RiderTierCounts is how the registered riders divide by reputation.
@@ -219,10 +220,11 @@ func riderFeedStatuses(health []rider.FeedHealth) []RiderFeedStatus {
 	out := make([]RiderFeedStatus, 0, len(health))
 	for _, h := range health {
 		out = append(out, RiderFeedStatus{
-			URL:         rider.ShownFeedURL(h.URL),
-			LastSuccess: adminRiderTime(h.LastSuccess),
-			LastError:   h.LastError,
-			Entities:    h.Entities,
+			URL:             rider.ShownFeedURL(h.URL),
+			LastSuccess:     adminRiderTime(h.LastSuccess),
+			LastError:       h.LastError,
+			SourceTimestamp: adminRiderTime(h.SourceTimestamp),
+			Entities:        h.Entities,
 		})
 	}
 	return out

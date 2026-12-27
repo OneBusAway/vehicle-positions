@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRiderAdminStatus_Disabled(t *testing.T) {
@@ -17,6 +20,61 @@ func TestRiderAdminStatus_Disabled(t *testing.T) {
 	HandleRiderAdminStatus(RiderOff{}).ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/admin/rider/status", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"enabled":false}`, w.Body.String())
+}
+
+func TestRiderAdminStatusDistinguishesPublisherAndFetchTimes(t *testing.T) {
+	published := time.Now().UTC().Add(-30 * time.Minute).Truncate(time.Second)
+	feedBody := func(ts *uint64) []byte {
+		t.Helper()
+		body, err := proto.Marshal(&gtfsrt.FeedMessage{Header: &gtfsrt.FeedHeader{
+			GtfsRealtimeVersion: proto.String("2.0"), Timestamp: ts,
+		}})
+		require.NoError(t, err)
+		return body
+	}
+	body := feedBody(proto.Uint64(uint64(published.Unix())))
+	withoutTimestamp := feedBody(nil)
+	var fetches atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch fetches.Add(1) {
+		case 1:
+			w.Header().Set("ETag", `"old-publisher-snapshot"`)
+			_, _ = w.Write(body)
+		case 2:
+			assert.Equal(t, `"old-publisher-snapshot"`, r.Header.Get("If-None-Match"))
+			w.WriteHeader(http.StatusNotModified)
+		case 3:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			_, _ = w.Write(withoutTimestamp)
+		}
+	}))
+	t.Cleanup(host.Close)
+	trusted := rider.NewTrustedFeed([]string{host.URL}, host.Client(), 5*time.Minute)
+	env := newRiderTestEnv(t)
+	env.svc.trusted = trusted
+	status := func() map[string]any {
+		t.Helper()
+		trusted.Poll(t.Context())
+		w := httptest.NewRecorder()
+		HandleRiderAdminStatus(env.svc).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/rider/status", nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var payload struct {
+			Feeds []map[string]any `json:"trusted_feeds"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&payload))
+		require.Len(t, payload.Feeds, 1)
+		return payload.Feeds[0]
+	}
+	first := status()
+	assert.Equal(t, published.Format(time.RFC3339), first["source_timestamp"])
+	assert.NotEqual(t, first["source_timestamp"], first["last_success"])
+	confirmed := status()
+	assert.Equal(t, published.Format(time.RFC3339), confirmed["source_timestamp"])
+	failed := status()
+	assert.Equal(t, published.Format(time.RFC3339), failed["source_timestamp"])
+	assert.Equal(t, confirmed["last_success"], failed["last_success"])
+	assert.NotContains(t, status(), "source_timestamp")
 }
 
 func TestRiderAdminStatus_Enabled(t *testing.T) {

@@ -37,10 +37,10 @@
     {{if .Feeds}}
     <p class="card-note">GTFS-realtime vehicle positions you already believe, polled to confirm riders. Your own drivers' positions always count as trusted.</p>
     <div class="table-wrap"><table class="table table-dense">
-      <thead><tr><th>Feed</th><th>State</th><th>Last success</th><th class="right">Vehicles</th></tr></thead>
+      <thead><tr><th>Feed</th><th>State</th><th>Last success</th><th>Published</th><th class="right">Vehicles</th></tr></thead>
       <tbody>
         {{range .Feeds}}
-        <tr><td><span class="wrap">{{.URL}}</span>{{with .LastError}}<span class="sub wrap">{{.}}</span>{{end}}</td><td class="nowrap">{{if eq .State "failing"}}<span class="pill pill-warn">Failing</span>{{else if eq .State "waiting"}}<span class="pill plain">Not polled yet</span>{{else}}<span class="pill pill-ok">Working</span>{{end}}</td><td>{{if .LastSuccess}}{{.LastSuccess}}{{else}}Never{{end}}</td><td class="num right">{{.Entities}}</td></tr>
+        <tr><td><span class="wrap">{{.URL}}</span>{{with .LastError}}<span class="sub wrap">{{.}}</span>{{end}}</td><td class="nowrap">{{if eq .State "failing"}}<span class="pill pill-warn">Failing</span>{{else if eq .State "waiting"}}<span class="pill plain">Not polled yet</span>{{else}}<span class="pill pill-ok">Working</span>{{end}}</td><td>{{if .LastSuccess}}{{.LastSuccess}}{{else}}Never{{end}}</td><td>{{if .PublishedAt}}{{.PublishedAt}}{{else}}Unknown{{end}}</td><td class="num right">{{.Entities}}</td></tr>
         {{end}}
       </tbody>
     </table></div>
