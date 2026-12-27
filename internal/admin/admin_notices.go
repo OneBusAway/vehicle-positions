@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -367,6 +368,10 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	page := adminPageNumber(query)
 	search := strings.TrimSpace(query.Get("q"))
+	if err := httpx.ValidateListQuery(search); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	ended, err := ui.noticeStore.SearchEndedNotices(r.Context(), now, search, adminPageSize+1, adminPageOffset(page))
 	if err != nil {
 		slog.Error("rider notices: list ended notices", "error", err)
