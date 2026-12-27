@@ -88,6 +88,35 @@ func TestFlashRoundTrip(t *testing.T) {
 	assert.Zero(t, takeFlash(httptest.NewRecorder(), req3))
 }
 
+func TestTakeFlash_WebhookTestCodes(t *testing.T) {
+	cases := []struct {
+		code string
+		want flash
+	}{
+		{"webhook_test_sent:204", flash{Text: "Test post sent. The receiver answered 204."}},
+		{"webhook_test_failed:500", flash{Text: "Test post failed. The receiver answered 500.", Warn: true}},
+		{"webhook_test_failed:302", flash{Text: "Test post failed. The receiver answered 302, a redirect, which is not followed.", Warn: true}},
+		{"webhook_test_failed:0", flash{Text: "Test post failed. No answer from the receiver.", Warn: true}},
+		{"webhook_test_sent:abc", flash{}},
+		{"webhook_test_sent:+200", flash{}},
+		{"webhook_test_sent:-1", flash{}},
+		{"webhook_test_sent:600", flash{}},
+		{"webhook_test_sent:", flash{}},
+		{"webhook_test_failed:abc", flash{}},
+		{"webhook_test_failed:200<script>", flash{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/admin/alerts", nil)
+			req.AddCookie(&http.Cookie{Name: flashCookieName, Value: tc.code})
+			w := httptest.NewRecorder()
+			assert.Equal(t, tc.want, takeFlash(w, req))
+			require.NotEmpty(t, w.Result().Cookies())
+			assert.Equal(t, -1, w.Result().Cookies()[0].MaxAge)
+		})
+	}
+}
+
 // TestAdminCookiePath_RejectsRevokedToken is the divergence guard from the
 // plan's D2: auth.RequireAuth and the admin UI's cookie session validate the same
 // JWT through auth.ParseSessionToken, so a token revoked through

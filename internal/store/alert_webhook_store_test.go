@@ -8,6 +8,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting/alertingtest"
+	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -1431,6 +1432,37 @@ func TestStore_AlertWebhook_ListFailed_Superseded(t *testing.T) {
 		cleared:      true,
 		otherKind:    false,
 	}, superseded)
+}
+
+func TestStore_AlertWebhook_RecordTest_WritesAuditRow(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	_, err := st.Pool().Exec(ctx, "DELETE FROM audit_log WHERE object_type = $1 AND object_id = $2", audit.AuditAlertWebhook, "test")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = st.Pool().Exec(ctx, "DELETE FROM audit_log WHERE object_type = $1 AND object_id = $2", audit.AuditAlertWebhook, "test")
+	})
+
+	require.NoError(t, st.RecordAlertWebhookTest(ctx, 204, ""))
+	require.NoError(t, st.RecordAlertWebhookTest(ctx, 500, "Answered 500 Internal Server Error"))
+
+	entries, err := st.ListAuditEntries(ctx, audit.AuditFilter{
+		ObjectType: audit.AuditAlertWebhook,
+		ObjectID:   "test",
+		Limit:      10,
+	})
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+
+	assert.Equal(t, audit.AuditAlertWebhook, entries[0].ObjectType)
+	assert.Equal(t, "test", entries[0].ObjectID)
+	assert.Equal(t, audit.AuditTest, entries[0].Action)
+	assert.JSONEq(t, `{"status":"500","error":"Answered 500 Internal Server Error"}`, string(entries[0].After))
+
+	assert.Equal(t, audit.AuditAlertWebhook, entries[1].ObjectType)
+	assert.Equal(t, "test", entries[1].ObjectID)
+	assert.Equal(t, audit.AuditTest, entries[1].Action)
+	assert.JSONEq(t, `{"status":"204"}`, string(entries[1].After))
 }
 
 func TestStore_AlertWebhookOutbox_ClaimLeaseSeparateFromRetrySchedule(t *testing.T) {

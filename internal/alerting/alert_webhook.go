@@ -1425,7 +1425,8 @@ func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, dura
 	}
 	attempts := previousAttempts
 	for attempts < roundLimit {
-		retry, retryAfter, postErr := h.post(body)
+		status, retry, retryAfter, postErr := h.post(body)
+		_ = status
 		attempts++
 		h.attemptCount.Add(1)
 		if postErr == nil || !retry {
@@ -1452,12 +1453,60 @@ func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, dura
 	return webhookDeliveryResult{attempts: attempts, err: errors.New("webhook retry limit reached")}
 }
 
-// post makes one HTTP attempt. retryAfter is non-zero when a 429 or 503
-// response supplies a valid Retry-After value.
-func (h *alertWebhook) post(body []byte) (retry bool, retryAfter time.Duration, err error) {
+// WebhookTestResult is the outcome of a single test post sent by SendTestWebhook.
+// Status is the receiver's HTTP status, or 0 when no answer was received.
+// Plain is "" on success, otherwise a plain-words reason derived from
+// webhookFailure.plain — never an underlying error string, URL, or body.
+type WebhookTestResult struct {
+	Status int
+	Plain  string
+}
+
+// sendTest posts a single test payload directly to ALERT_WEBHOOK_URL without
+// enqueuing anything, writing history or outbox rows, or updating delivery
+// counters or the last-post status.
+func (h *alertWebhook) sendTest() WebhookTestResult {
+	payload := struct {
+		ID    string `json:"id"`
+		Event string `json:"event"`
+		Text  string `json:"text"`
+	}{
+		ID:    uuid.NewString(),
+		Event: "test",
+		Text:  "Test post from the vehicle tracker",
+	}
+	var (
+		body []byte
+		err  error
+	)
+	if h.cfg.TextOnly {
+		body, err = json.Marshal(struct {
+			Text string `json:"text"`
+		}{Text: payload.Text})
+	} else {
+		body, err = json.Marshal(payload)
+	}
+	if err != nil {
+		return WebhookTestResult{Status: 0, Plain: "The post could not be encoded"}
+	}
+	status, _, _, err := h.post(body)
+	if err == nil {
+		return WebhookTestResult{Status: status}
+	}
+	var failure *webhookFailure
+	if errors.As(err, &failure) {
+		return WebhookTestResult{Status: status, Plain: failure.plain}
+	}
+	return WebhookTestResult{Status: status, Plain: "The post failed"}
+}
+
+// post makes one HTTP attempt. status is the HTTP status returned by the
+// receiver, or 0 on request-build or transport failures. retryAfter is non-zero
+// when a 429 or 503 response supplies a valid Retry-After value.
+func (h *alertWebhook) post(body []byte) (status int, retry bool, retryAfter time.Duration, err error) {
 	req, err := http.NewRequestWithContext(h.ctx, http.MethodPost, h.cfg.url, bytes.NewReader(body))
 	if err != nil {
-		return false, 0, &webhookFailure{plain: "The URL could not be used", err: errors.New("could not build the request")}
+		return 0, false, 0, &webhookFailure{plain: "The URL could not be used", err: errors.New("could not build the request")}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if h.cfg.Secret != nil {
@@ -1468,7 +1517,7 @@ func (h *alertWebhook) post(body []byte) (retry bool, retryAfter time.Duration, 
 
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return true, 0, h.noAnswer(err)
+		return 0, true, 0, h.noAnswer(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -1476,9 +1525,9 @@ func (h *alertWebhook) post(body []byte) (retry bool, retryAfter time.Duration, 
 	code := resp.StatusCode
 	switch {
 	case code >= 200 && code < 300:
-		return false, 0, nil
+		return code, false, 0, nil
 	case code >= 300 && code < 400:
-		return false, 0, &webhookFailure{
+		return code, false, 0, &webhookFailure{
 			status: code,
 			plain:  fmt.Sprintf("Answered %d, a redirect, which is not followed. Set ALERT_WEBHOOK_URL to where it leads.", code),
 			err:    fmt.Errorf("answered %d, a redirect, which is not followed: set ALERT_WEBHOOK_URL to where it leads", code),
@@ -1493,7 +1542,7 @@ func (h *alertWebhook) post(body []byte) (retry bool, retryAfter time.Duration, 
 	if code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable {
 		retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now(), h.maxRetryAfter())
 	}
-	return retry, retryAfter, err
+	return code, retry, retryAfter, err
 }
 
 const (

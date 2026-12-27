@@ -4162,7 +4162,7 @@ components:
             account that could not be signed in to.
         action:
           type: string
-          enum: [create, update, activate, deactivate, delete, set_password, assign_vehicle, unassign_vehicle, end, sign_in, sign_out, sign_in_failed, retry, retry_all]
+          enum: [create, update, activate, deactivate, delete, set_password, assign_vehicle, unassign_vehicle, end, sign_in, sign_out, sign_in_failed, retry, retry_all, test]
         before:
           type: [object, 'null']
           description: |

@@ -333,3 +333,23 @@ func (s *Store) RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error) 
 	}
 	return n, nil
 }
+
+// RecordAlertWebhookTest records the outcome of a manual test webhook post in
+// the audit log.
+func (s *Store) RecordAlertWebhookTest(ctx context.Context, status int, plain string) error {
+	var statusText string
+	if status != 0 {
+		statusText = strconv.Itoa(status)
+	}
+	return s.inTx(ctx, func(q *db.Queries) error {
+		if err := recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditAlertWebhook,
+			ObjectID:   "test",
+			Action:     audit.AuditTest,
+			After:      audit.WebhookTestAudit{Status: statusText, Error: plain},
+		}); err != nil {
+			return fmt.Errorf("record alert webhook test: %w", err)
+		}
+		return nil
+	})
+}
