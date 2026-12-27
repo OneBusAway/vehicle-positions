@@ -27,6 +27,14 @@ const readAgain = 5 * time.Minute
 // so no one transaction holds them all.
 const learnBatch = 50
 
+// ReloadStats describes database reads of the predictor's learned travel times.
+type ReloadStats struct {
+	Success     uint64
+	Errors      uint64
+	Rows        int
+	LastSuccess time.Time
+}
+
 // Learner learns from each driver trip once it has ended: it places the
 // trip's trail on the schedule and adds the stretches it shows to the kept
 // times. A trip is left for model.MaxTimestampSkew after it ends, the longest
@@ -45,7 +53,8 @@ type Learner struct {
 	every            time.Duration
 	// table is nil until the kept times have first been read, and
 	// predictions until then are the timetable plus the delay.
-	table atomic.Pointer[Table]
+	table       atomic.Pointer[Table]
+	reloadStats atomic.Pointer[ReloadStats]
 	// since is when the kept times the table lacks may have changed after:
 	// readAgain before the latest change read, on the database's clock.
 	since time.Time
@@ -76,6 +85,9 @@ func StartLearner(store Store, index func() *rider.Index, maxShapeDistance float
 // Stop cancels a pass in flight, which then learns nothing from the trips it
 // held, and waits for the learner to exit. Safe to call more than once.
 func (l *Learner) Stop() {
+	if l == nil {
+		return
+	}
 	l.once.Do(func() {
 		close(l.done)
 		l.cancel()
@@ -87,7 +99,23 @@ func (l *Learner) Stop() {
 // the table's read lock, which a pass holds off only while it takes in the
 // rows that changed.
 func (l *Learner) Predictor() tracking.ArrivalPredictor {
+	if l == nil {
+		return nil
+	}
 	return Predictor(l.table.Load)
+}
+
+// ReloadStats returns one snapshot of the most recent table reads.
+func (l *Learner) ReloadStats() *ReloadStats {
+	if l == nil {
+		return nil
+	}
+	snapshot := l.reloadStats.Load()
+	if snapshot == nil {
+		return &ReloadStats{}
+	}
+	stats := *snapshot
+	return &stats
 }
 
 func (l *Learner) run() {
@@ -120,20 +148,28 @@ func (l *Learner) run() {
 func (l *Learner) reload() {
 	table := l.table.Load()
 	rows, err := l.store.SegmentTimes(l.ctx, l.since)
+	stats := l.ReloadStats()
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
+			stats.Errors++
+			l.reloadStats.Store(stats)
 			slog.Warn("arrivals: read the kept times", "error", err)
 		}
 		return
 	}
 	if table == nil {
-		l.table.Store(NewTable(rows))
+		table = NewTable(rows)
+		l.table.Store(table)
 	} else {
 		table.Update(rows)
 	}
 	for _, r := range rows {
 		l.since = laterOf(l.since, r.UpdatedAt.Add(-readAgain))
 	}
+	stats.Success++
+	stats.Rows = table.rowCount()
+	stats.LastSuccess = time.Now()
+	l.reloadStats.Store(stats)
 }
 
 // learn learns from every trip that is ready, a batch at a time, and returns

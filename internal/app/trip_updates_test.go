@@ -149,9 +149,9 @@ func TestTripUpdates_ArrivalPredictions(t *testing.T) {
 	}
 	withSetting := func(setting string) *gtfsrt.FeedMessage {
 		t.Setenv("ARRIVAL_PREDICTIONS_ENABLED", setting)
-		predict, stop := startArrivalLearning(&askedStore{}, index, maxShapeDistance)
-		t.Cleanup(stop)
-		return tripUpdatesWith(t, tripLocator(index, maxShapeDistance, predict), reports)
+		learner := startArrivalLearning(&askedStore{}, index, maxShapeDistance)
+		t.Cleanup(learner.Stop)
+		return tripUpdatesWith(t, tripLocator(index, maxShapeDistance, learner.Predictor()), reports)
 	}
 
 	before := tripUpdatesWith(t, tracking.NewTripLocator(index, maxShapeDistance), reports)
