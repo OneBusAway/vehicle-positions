@@ -932,9 +932,14 @@ paths:
         same delay on its `arrival` and an arrival `time`, the stop's time in
         the timetable plus the delay. For a stop whose times `stop_times.txt`
         leaves blank, the timetable's time is the one interpolated between the
-        timed stops either side. A vehicle is left out, rather than published
-        as on time, when its delay is not known: no `trip_id`, a trip in
-        `frequencies.txt`, off its route, not yet left its first stop or past
+        timed stops either side. When the vehicle has predicted arrivals
+        (`ARRIVAL_PREDICTIONS_ENABLED`, off by default), there is instead one
+        `stop_time_update` for each stop from the one it is at or heading to
+        through the last one the timetable has a time for, each with its own
+        delay and time. A vehicle is left out, rather than published
+        as on time, when its delay is not known: no `trip_id`, a trip
+        `frequencies.txt` runs by headway alone (an `exact_times=1` departure
+        is published), off its route, not yet left its first stop or past
         its last, or more than 90 minutes early or late, which puts it on
         another run than the one it names. Rider-derived trips are never
         included.
