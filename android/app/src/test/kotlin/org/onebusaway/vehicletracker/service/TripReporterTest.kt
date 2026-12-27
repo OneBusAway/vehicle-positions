@@ -494,6 +494,26 @@ class TripReporterTest {
         server.close()
     }
 
+    @Test fun `an unrelated server failure breaks the timestamp reject streak`() = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            for (code in listOf(400, 400, 500, 400)) {
+                val body = if (code == 400) {
+                    """{"error":"timestamp must be within 5 minutes of server time"}"""
+                } else {
+                    """{"error":"internal server error"}"""
+                }
+                server.enqueue(MockResponse.Builder().code(code).body(body).build())
+            }
+            val (reporter, tracking) = reporterWith(server)
+
+            repeat(4) { index -> reporter.report(trip, fix(1000L + index * 10)) }
+
+            assertEquals(4, server.requestCount)
+            assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        }
+    }
+
     @Test fun `report sends route_id and start_date, and trip_id only when a gtfs id exists`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
