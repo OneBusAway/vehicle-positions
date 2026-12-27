@@ -802,7 +802,9 @@ An alert clears by itself when the vehicle reports again, moves on, comes
 back to its route or drops back from the vehicle ahead, and when its trip ends. Once an alert clears it moves to
 **Cleared**, below the open ones, newest first, with when it was raised, when
 it cleared and how long it lasted. Pick a kind above that list to see only
-those, and **Next** for older ones. A position the phone is unsure of (a poor
+those, and **Next** for older ones. Opened from one route's page in
+**Analytics**, the list shows only that route, until you pick **All routes**.
+A position the phone is unsure of (a poor
 GPS fix) neither raises nor clears **Off route**. The page reloads
 every 30 seconds. The count beside **Alerts** in the menu, and on the bell at
 the top, is on every page and keeps itself current.

@@ -48,10 +48,11 @@ func (s *Store) ClearAlertsLeftOpen(ctx context.Context, keep []int64, at time.T
 }
 
 // ListClearedAlerts lists cleared alerts newest cleared first, optionally
-// filtered by kind and by a trimmed case-insensitive substring q across
-// vehicle ID, vehicle label, trip ID, GTFS trip ID, and route ID. Route names
-// are not stored on alert_history rows and are intentionally not searched.
-func (s *Store) ListClearedAlerts(ctx context.Context, kind, q string, limit, offset int) ([]alerting.ClearedAlert, error) {
+// filtered by kind, by the exact routeID, and by a trimmed case-insensitive
+// substring q across vehicle ID, vehicle label, trip ID, GTFS trip ID, and
+// route ID. Route names are not stored on alert_history rows and are
+// intentionally not searched.
+func (s *Store) ListClearedAlerts(ctx context.Context, kind, routeID, q string, limit, offset int) ([]alerting.ClearedAlert, error) {
 	q = strings.TrimSpace(q)
 
 	query := `
@@ -67,6 +68,9 @@ func (s *Store) ListClearedAlerts(ctx context.Context, kind, q string, limit, of
 	}
 	if kind != "" {
 		conds = append(conds, "a.kind = "+arg(kind))
+	}
+	if routeID != "" {
+		conds = append(conds, "a.route_id = "+arg(routeID))
 	}
 	if q != "" {
 		p := arg(likeSubstringPattern(q))
