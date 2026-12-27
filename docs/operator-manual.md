@@ -661,7 +661,9 @@ on it.
   that needs no look is a small dot; zoom in and they are markers again.
 - The buttons along the top show **All**, then **Needs attention** when
   anything does, then each route, each with how many vehicles it has. Pick one
-  to show only those.
+  to show only those. When a reporting vehicle has an **Agency tag**, the
+  map also offers that filter. It narrows the markers, list and route counts
+  to the selected depot or operator, and can be combined with a route.
 - **Vehicles** lists them by route, what needs attention first, each with
   where it is heading, its speed in km/h and how old its last report is (or
   why it needs a look: **Quiet 4 min**, **Off route 7 min**). With more than 40

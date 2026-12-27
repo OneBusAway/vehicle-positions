@@ -51,6 +51,7 @@ type liveVehicleEntry struct {
 	ScheduleDeviationS *int64 `json:"schedule_deviation_s"`
 	ReportedAt         int64  `json:"reported_at"`
 	UpdatedAt          string `json:"updated_at"` // RFC3339 UTC
+	AgencyTag          string `json:"agency_tag"`
 }
 
 type liveVehiclesResponse struct {
@@ -62,19 +63,19 @@ type liveVehiclesResponse struct {
 // vehicles, joined with their DB label (falling back to the vehicle id when
 // the vehicle is unknown or has no label) and their current active trip, if
 // any.
-func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager, trips ActiveTripLister) http.HandlerFunc {
+func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleIdentityLister, trips ActiveTripLister) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		vehicleList, err := vehicles.ListVehicles(r.Context())
+		active := tracker.ActiveVehicles()
+		ids := make([]string, len(active))
+		for i, state := range active {
+			ids[i] = state.VehicleID
+		}
+		identities, err := vehicles.ListVehicleIdentities(r.Context(), ids)
 		if err != nil {
 			slog.Error("failed to list vehicles for live view", "error", err)
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list vehicles"})
 			return
 		}
-		labels := make(map[string]string, len(vehicleList))
-		for _, v := range vehicleList {
-			labels[v.ID] = v.Label
-		}
-
 		activeTrips, err := trips.ListActiveTripsByVehicle(r.Context())
 		if err != nil {
 			slog.Error("failed to list active trips for live view", "error", err)
@@ -82,10 +83,10 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 			return
 		}
 
-		active := tracker.ActiveVehicles()
 		entries := make([]liveVehicleEntry, 0, len(active))
 		for _, state := range active {
-			label := cmp.Or(labels[state.VehicleID], state.VehicleID)
+			identity := identities[state.VehicleID]
+			label := cmp.Or(identity.Label, state.VehicleID)
 
 			entry := liveVehicleEntry{
 				VehicleID:  state.VehicleID,
@@ -97,6 +98,7 @@ func HandleLiveVehicles(tracker *tracking.Tracker, vehicles store.VehicleManager
 				GtfsTripID: state.TripID,
 				ReportedAt: state.Timestamp,
 				UpdatedAt:  state.UpdatedAt.UTC().Format(time.RFC3339),
+				AgencyTag:  identity.AgencyTag,
 			}
 
 			if status, ok := feeds.StopStatus(state); ok {
