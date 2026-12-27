@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -570,6 +572,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.NotContains(t, body, "3:16 late", "a green pill never says late")
 	assert.Contains(t, body, `data-passed="`+strconv.FormatInt(reportingtest.ReportDayStart.Add(reportingtest.HMS(8, 8, 16)).Unix(), 10)+`" data-stop="Stop ST2"`, "the timeline places a stop by when it was passed")
 	assert.Contains(t, body, "No gap of over 5 min between reports.")
+	assert.Contains(t, body, `id="trip-alerts"`, "trip replay has a region for recorded alerts")
 	assert.NotContains(t, body, `action="/admin/trips/1/end"`, "a finished trip can't be ended")
 	assert.NotContains(t, body, "New reports are added")
 
@@ -586,6 +589,50 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.False(t, data.Active)
 	assert.Len(t, data.Stops, 3)
 	assert.Equal(t, "Stop ST1", data.Stops[0].Name)
+}
+
+type fakeTripAlerts struct {
+	mu        sync.Mutex
+	rows      []store.RaisedAlert
+	tripID    int64
+	startedAt time.Time
+	endedAt   time.Time
+}
+
+func (f *fakeTripAlerts) ListTripAlerts(_ context.Context, id int64, startedAt, endedAt time.Time) ([]store.RaisedAlert, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tripID, f.startedAt, f.endedAt = id, startedAt, endedAt
+	return f.rows, nil
+}
+
+func TestTripDetailPage_ShowsAlertsRecordedOnTheTrip(t *testing.T) {
+	r, _, ix := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	trip, points := fixtureTrip(t, ix, 1)
+	end := trip.StartTime.Add(15 * time.Minute)
+	trip.EndTime = &end
+	clear := trip.StartTime.Add(9 * time.Minute)
+	alerts := &fakeTripAlerts{rows: []store.RaisedAlert{
+		{Kind: alerting.AlertOffRoute, RaisedAt: trip.StartTime.Add(4 * time.Minute), ClearedAt: &clear},
+		{Kind: alerting.AlertQuiet, RaisedAt: trip.StartTime.Add(12 * time.Minute)},
+	}}
+	ui := newTestAdminUI(t)
+	ui.tripTrails = &apitest.FakeTripTrailStore{Trip: &trip, Points: points}
+	ui.reports, ui.tripAlerts = r, alerts
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := getAdminPage(t, mux, "/admin/trips/1")
+	assert.Equal(t, trip.ID, alerts.tripID)
+	assert.Equal(t, trip.StartTime, alerts.startedAt)
+	assert.Equal(t, end, alerts.endedAt)
+	assert.Contains(t, body, `<h3 id="trip-alerts-h">Recorded alerts</h3>`)
+	assert.Contains(t, body, "Off route")
+	assert.Contains(t, body, "08:01:00")
+	assert.Contains(t, body, "08:06:00")
+	assert.Contains(t, body, `data-label="Lasted">5 min`)
+	assert.Contains(t, body, "Gone quiet")
+	assert.Contains(t, body, `data-label="Cleared"><span class="muted">Open</span>`)
 }
 
 func TestTripDetailPage_ActiveTrip(t *testing.T) {

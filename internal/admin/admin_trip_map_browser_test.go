@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OneBusAway/vehicle-positions/internal/admin/admintest"
+	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -261,6 +262,9 @@ func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
 	}}
 	ui := newTestAdminUI(t)
 	ui.tripTrails = trail
+	ui.tripAlerts = &fakeTripAlerts{rows: []store.RaisedAlert{
+		{Kind: alerting.AlertOffRoute, RaisedAt: now.Add(-3 * time.Minute)},
+	}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix(staticPrefix, ui.static))
 	RegisterAdminUI(mux, ui)
@@ -269,12 +273,14 @@ func TestTripPageReconcilesHistoryWhenTripEnds(t *testing.T) {
 	defer site.Close()
 
 	b.Open(site, "/admin/trips/1", admintest.MapProbe)
-	b.Until("both reports are initially present", `document.getElementById("trip-slider").max === "1"`)
+	b.Until("both reports are present while the trip is active", `document.getElementById("trip-slider").max === "1" && document.getElementById("trip-alerts").hidden`)
 	trail.endAt(time.Unix(keepTimestamp+30, 0))
 	b.Until("the ended trip is reconciled with its final eligible history", `(() => {
 		document.dispatchEvent(new Event("visibilitychange"));
 		return document.getElementById("trip-slider").max === "0" &&
-			document.getElementById("trip-meta").textContent.includes("report 1 of 1");
+			document.getElementById("trip-meta").textContent.includes("report 1 of 1") &&
+			!document.getElementById("trip-alerts").hidden &&
+			document.getElementById("trip-alerts").textContent.includes("Off route");
 	})()`)
 }
 

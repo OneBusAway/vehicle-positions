@@ -892,6 +892,9 @@ agency's clock, which the page names (UTC if the schedule is not loaded).
   trip started with only a route has no stop list.
 - **Gaps in reports** lists each gap's times, and **Show** goes to it on the
   map.
+- **Recorded alerts** on a completed trip lists the alerts raised on that run,
+  with their start, clear time and duration, so you can compare them with the
+  replay and stop times.
 - **Download CSV** saves the trip's reports. One file holds at most 1,000, so
   a longer trip comes in parts, each named by its times.
 - An open page of an active trip adds new reports every 10 seconds.

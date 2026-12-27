@@ -108,6 +108,22 @@
       {{end}}
     </section>
   </div>
+  <section class="card" id="trip-alerts" aria-labelledby="trip-alerts-h" style="margin-top:16px"{{if not (or .Alerts .AlertsError)}} hidden{{end}}>
+    <div class="card-head"><h3 id="trip-alerts-h">Recorded alerts</h3></div>
+    {{if .AlertsError}}
+    <p class="card-note">Could not load the alerts recorded on this trip.</p>
+    {{else if .Alerts}}
+    <div class="table-wrap"><table class="table cards">
+      <thead><tr><th>Alert</th><th>Raised</th><th>Cleared</th><th class="right">Lasted</th></tr></thead>
+      <tbody>{{range .Alerts}}<tr>
+        <td class="strong">{{.Title}}</td>
+        <td class="num nowrap" data-label="Raised">{{.Raised}}</td>
+        <td class="num nowrap" data-label="Cleared">{{if .Cleared}}{{.Cleared}}{{else}}<span class="muted">Open</span>{{end}}</td>
+        <td class="num right nowrap" data-label="Lasted">{{.Lasted}}</td>
+      </tr>{{end}}</tbody>
+    </table></div>
+    {{end}}
+  </section>
 </div>
 {{end}}
 {{end}}

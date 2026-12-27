@@ -67,6 +67,7 @@ type appStore interface {
 	store.TripSummaryGetter
 	store.TripLocationLister
 	store.TripLocationPageLister
+	store.TripAlertLister
 	store.ActiveTripsByVehicleLister
 	api.HealthChecker
 	store.LocationHistoryLister

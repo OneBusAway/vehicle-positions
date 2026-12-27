@@ -748,6 +748,16 @@ WHERE cleared_at IS NULL AND NOT (id = ANY(sqlc.arg(keep)::BIGINT[]));
 -- An open alert is kept, however old: the server is still watching it.
 DELETE FROM alert_history WHERE cleared_at < sqlc.arg(cutoff);
 
+-- name: ListTripAlerts :many
+-- A not_started alert names the vehicle's preceding trip even though it
+-- concerns the next scheduled trip.
+SELECT kind, route_id, raised_at, cleared_at
+FROM alert_history
+WHERE trip_id = sqlc.arg(trip_id)
+  AND raised_at BETWEEN sqlc.arg(started_at) AND sqlc.arg(ended_at)
+  AND kind <> 'not_started'
+ORDER BY raised_at, id;
+
 -- name: ListServiceDayTotals :many
 SELECT service_date, on_time_early_s, on_time_late_s, totals
 FROM service_day_totals
