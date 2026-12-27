@@ -58,8 +58,8 @@ timetable has no time for either stop, or when it took more than three times
 its scheduled time plus 10 minutes. That last case is a breakdown, a layover or
 a vehicle parked with its trip still running. A trip the schedule does not
 have teaches nothing, and neither does a trip started with only a route. A
-trip in `frequencies.txt` teaches, but no prediction is made for it, since the
-feed has no delay for it.
+headway run (`exact_times=0`) teaches. An exact frequency run (`exact_times=1`)
+also supports predictions against its scheduled departure.
 
 What is kept is a count of drives and two means, not the drives themselves.
 Once a stop pair's hour counts 50 drives, each new drive moves its means by
@@ -152,9 +152,10 @@ DATABASE_URL=postgres://... go run ./cmd/backtest -database
 ```
 
 It replays every ended driver trip of a scheduled trip whose trail is still
-kept, using the schedule the server keeps in the same database. It only
-reads, and needs no server running. Point it at a replica or a copy if you
-would rather not add the load to the live database. With
+kept, using the schedule the server keeps in the same database. Exact
+frequency runs are scored against their scheduled departure. Headway runs
+supply observations for learning. The backtest reads directly from the database.
+Point it at a replica or a copy to keep the load off the live database. With
 `-score-from YYYY-MM-DD`, the runs before that service day only teach, so you
 can see how well a month of history predicts the weeks after it.
 
