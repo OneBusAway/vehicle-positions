@@ -1219,6 +1219,8 @@
     /* On a short screen an open sheet reaches up past the map's buttons, and its Close button is where they are:
        the sheet goes over them. */
     .map-list, .map-detail { z-index: 501; }
+    /* The notice that a linked vehicle has yet to report is where the list is, and makes way for it. */
+    .map-list:not([hidden]) ~ #map-target-missing { display: none; }
     .map-ctl { bottom: auto; top: 64px; right: 12px; }
     /* Not over an open sheet, whose buttons are at its foot: at the top, clear of the map's buttons. */
     .map-stale { left: 12px; top: 64px; bottom: auto; transform: none; max-width: calc(100% - 76px); }
