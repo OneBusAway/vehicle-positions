@@ -91,10 +91,24 @@ func (f *TrustedFeed) Poll(ctx context.Context) {
 	wg.Wait()
 }
 
-// Start polls immediately and then every `every` until ctx is done.
+// Start polls each feed independently until ctx is done. Each feed has its
+// own timer, so a slow response delays only that feed's next request.
 func (f *TrustedFeed) Start(ctx context.Context, every time.Duration) {
-	f.Poll(ctx)
-	TickUntilDone(ctx, every, func(time.Time) { f.Poll(ctx) })
+	if !f.Configured() {
+		<-ctx.Done()
+		return
+	}
+	var wg sync.WaitGroup
+	for _, feed := range f.feeds {
+		wg.Go(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			f.pollOne(ctx, feed)
+			TickUntilDone(ctx, every, func(time.Time) { f.pollOne(ctx, feed) })
+		})
+	}
+	wg.Wait()
 }
 
 // pollOne fetches a single feed and folds the result into its state.

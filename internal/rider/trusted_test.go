@@ -81,6 +81,45 @@ func TestTrustedFeed_LookupExactThenDateless(t *testing.T) {
 	assert.WithinDuration(t, now, h[0].LastSuccess, 5*time.Second)
 }
 
+func TestTrustedFeedStartKeepsPollingWhileAnotherFeedIsSlow(t *testing.T) {
+	slowStarted := make(chan struct{}, 1)
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case slowStarted <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(slow.Close)
+	body := feedBytes(t)
+	var fastRequests atomic.Int32
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fastRequests.Add(1)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(fast.Close)
+
+	poller := NewTrustedFeed([]string{slow.URL, fast.URL}, fast.Client(), time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		poller.Start(ctx, 20*time.Millisecond)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	select {
+	case <-slowStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow source was never polled")
+	}
+
+	require.Eventually(t, func() bool { return fastRequests.Load() >= 3 },
+		2*time.Second, 10*time.Millisecond, "healthy feed must keep polling while the other request is still pending")
+}
+
 func TestTrustedFeed_ETagAnd304KeepsEntities(t *testing.T) {
 	now := time.Now()
 	body := feedBytes(t, vpEntity("1", "T1", "20260902", 47.60, -122.33, now))
