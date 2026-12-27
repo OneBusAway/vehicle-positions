@@ -1845,7 +1845,7 @@ class ViewModelsTest {
             geometry = { MockResponse.Builder().body(TripFixtures.tripJson(id = "T3", serviceDate = "20260921")).build() },
             startResponses = listOf(started),
         ) { vm, _, _, tripState ->
-            vm.onStartRun("T3")
+            vm.onStartRun("T3", "20260921")
             awaitCondition(description = "trip started") { tripStarted(vm) }
 
             assertEquals("20260921", tripState.tripState.value!!.startDate)
@@ -1857,7 +1857,7 @@ class ViewModelsTest {
             """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
         ).build()
         withRunsViewModel(startResponses = listOf(started)) { vm, server, serviceController, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "trip started") { tripStarted(vm) }
 
             assertEquals(1, serviceController.startCount)
@@ -1877,7 +1877,7 @@ class ViewModelsTest {
         val runs = CountDownLatch(1)
         withRunsViewModel(startResponses = listOf(t1Started), holdRuns = runs) { vm, _, serviceController, _ ->
             assertEquals(RunsUiState.Loading, vm.uiState.value)
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
 
             runs.countDown()
             awaitCondition(description = "trip started") { tripStarted(vm) }
@@ -1888,10 +1888,31 @@ class ViewModelsTest {
     @Test fun `a run confirmed while the runs load is not started if the list no longer has it`() = runTest(dispatcher) {
         val runs = CountDownLatch(1)
         withRunsViewModel(startResponses = listOf(t1Started), holdRuns = runs) { vm, server, serviceController, _ ->
-            vm.onStartRun("T9")
+            vm.onStartRun("T9", "20260922")
 
             runs.countDown()
             awaitCondition(description = "runs settled") { vm.uiState.value !is RunsUiState.Loading }
+            assertNull(loadedRuns(vm).startingRunId)
+            assertEquals("the trips call only", 1, server.requestCount)
+            assertEquals(0, serviceController.startCount)
+        }
+    }
+
+    @Test fun `a pending confirmation does not start the same trip id on another service day`() = runTest(dispatcher) {
+        val runs = CountDownLatch(1)
+        val nextDayRuns = twoRunsJson.replace("20260922", "20260923").replace("2026-09-22", "2026-09-23")
+        withRunsViewModel(
+            tripsReply = { MockResponse.Builder().body(nextDayRuns).build() },
+            geometry = { MockResponse.Builder().body(TripFixtures.tripJson(serviceDate = "20260923")).build() },
+            startResponses = listOf(t1Started),
+            holdRuns = runs,
+        ) { vm, server, serviceController, _ ->
+            // The checklist has restored a confirmation for the previous service day.
+            vm.onStartRun("T1", "20260922")
+            runs.countDown()
+
+            awaitCondition(description = "new service day loaded") { vm.uiState.value is RunsUiState.Loaded }
+            assertEquals("20260923", loadedRuns(vm).page.serviceDate)
             assertNull(loadedRuns(vm).startingRunId)
             assertEquals("the trips call only", 1, server.requestCount)
             assertEquals(0, serviceController.startCount)
@@ -1903,7 +1924,7 @@ class ViewModelsTest {
         val calls = AtomicInteger()
         val reply = { if (calls.getAndIncrement() == 0) MockResponse.Builder().code(500).build() else MockResponse.Builder().body(twoRunsJson).build() }
         withRunsViewModel(tripsReply = reply, startResponses = listOf(t1Started), holdRuns = runs) { vm, server, serviceController, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
 
             runs.countDown()
             awaitCondition(description = "the load failed") { vm.uiState.value == RunsUiState.Error }
@@ -1918,7 +1939,7 @@ class ViewModelsTest {
         withRunsViewModel(startResponses = listOf(t1Started)) { vm, _, serviceController, _ ->
             assertFalse("before the tap", tripStarted(vm))
 
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "trip started") { tripStarted(vm) }
             assertNull("no longer Starting", loadedRuns(vm).startingRunId)
 
@@ -1935,11 +1956,11 @@ class ViewModelsTest {
         )
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(startResponses = refusals, sessionStore = store) { vm, _, serviceController, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "403 surfaced") { loadedRuns(vm).error != null }
             assertEquals(TripError.NOT_ASSIGNED, loadedRuns(vm).error)
 
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "409 surfaced") { loadedRuns(vm).error == TripError.TRIP_ACTIVE }
             assertEquals(0, serviceController.startCount)
             assertEquals("a refusal is not the end of the session", signedIn, store.state.value)
@@ -1950,7 +1971,7 @@ class ViewModelsTest {
         val refusal = MockResponse.Builder().code(409).body("""{"error":"vehicle already has an active trip"}""").build()
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(startResponses = listOf(refusal), sessionStore = store) { vm, _, serviceController, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "409 surfaced") { loadedRuns(vm).error != null }
             assertFalse("a refused start must not leave the screen", tripStarted(vm))
             assertEquals("not told to end a trip they don't have", TripError.VEHICLE_BUSY, loadedRuns(vm).error)
@@ -1962,7 +1983,7 @@ class ViewModelsTest {
         val refusal = MockResponse.Builder().code(409).body("""{"error":"vehicle is inactive"}""").build()
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(startResponses = listOf(refusal), sessionStore = store) { vm, _, serviceController, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "409 surfaced") { loadedRuns(vm).error != null }
             assertFalse("a refused start must not leave the screen", tripStarted(vm))
             assertEquals(TripError.VEHICLE_INACTIVE, loadedRuns(vm).error)
@@ -1978,7 +1999,7 @@ class ViewModelsTest {
         for ((failure, error) in failures) {
             val store = FakeSessionStore().apply { state.value = signedIn }
             withRunsViewModel(startResponses = listOf(failure), sessionStore = store) { vm, _, _, _ ->
-                vm.onStartRun("T1")
+                vm.onStartRun("T1", "20260922")
                 awaitCondition(description = "$error surfaced") { loadedRuns(vm).error != null }
                 assertFalse("a start that failed must not leave the screen", tripStarted(vm))
 
@@ -1991,7 +2012,7 @@ class ViewModelsTest {
     @Test fun `a geometry fetch that gets a 401 ends the session and starts nothing`() = runTest(dispatcher) {
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(geometry = ::unauthorized, sessionStore = store) { vm, server, serviceController, tripState ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "session ended") { vm.uiState.value == RunsUiState.SessionEnded }
 
             assertEquals(Session(signedIn.serverUrl, null, null, email = signedIn.email), store.state.value)
@@ -2004,7 +2025,7 @@ class ViewModelsTest {
     @Test fun `a start that gets a 401 ends the session`() = runTest(dispatcher) {
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(startResponses = listOf(unauthorized()), sessionStore = store) { vm, server, serviceController, tripState ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "session ended") { vm.uiState.value == RunsUiState.SessionEnded }
 
             assertEquals(Session(signedIn.serverUrl, null, null, email = signedIn.email), store.state.value)
@@ -2018,7 +2039,7 @@ class ViewModelsTest {
         val store = FakeSessionStore().apply { state.value = signedIn }
         withRunsViewModel(endResponse = ::unauthorized, sessionStore = store) { vm, server, serviceController, tripState ->
             tripState.unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, null))
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "session ended") { vm.uiState.value == RunsUiState.SessionEnded }
 
             assertEquals(Session(signedIn.serverUrl, null, null, email = signedIn.email), store.state.value)
@@ -2032,7 +2053,7 @@ class ViewModelsTest {
         val refused = { MockResponse.Builder().code(500).body("""{"error":"failed to end trip"}""").build() }
         withRunsViewModel(endResponse = refused) { vm, server, serviceController, tripState ->
             tripState.unconfirmedEndsState.value = listOf(UnconfirmedEnd(7L, null))
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "start failure surfaced") { loadedRuns(vm).error != null }
             assertFalse("nothing may start while the previous trip is open", tripStarted(vm))
 
@@ -2046,10 +2067,10 @@ class ViewModelsTest {
             """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
         ).build()
         withRunsViewModel(startResponses = listOf(started)) { vm, server, _, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             // The rows are disabled while a start is in flight, but a tap already on its way in
             // must not turn into a second POST — the server would answer that one 409.
-            vm.onStartRun("T4")
+            vm.onStartRun("T4", "20260922")
             awaitCondition(description = "trip started") { tripStarted(vm) }
 
             // The list, then one geometry fetch and one POST: T1's alone.
@@ -2064,7 +2085,7 @@ class ViewModelsTest {
         withRunsViewModel(geometry = { held.await(5, TimeUnit.SECONDS); MockResponse.Builder().body(t1GeometryJson).build() }) { vm, _, _, _ ->
             assertTrue("before the tap", canSignOut(vm.uiState.value))
 
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             dispatcher.scheduler.runCurrent()
             assertFalse("while the start is out", canSignOut(vm.uiState.value))
 
@@ -2085,7 +2106,7 @@ class ViewModelsTest {
             """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
         ).build()
         withRunsViewModel(startResponses = listOf(started)) { vm, server, _, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "trip started") { tripStarted(vm) }
 
             assertEquals(
@@ -2102,7 +2123,7 @@ class ViewModelsTest {
             geometry = { MockResponse.Builder().body(onePoint).build() },
             geometryStore = geometryStore,
         ) { vm, server, serviceController, tripState ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "refusal surfaced") { loadedRuns(vm).error != null }
             assertFalse("a run with nothing to judge against must not start", tripStarted(vm))
 
@@ -2117,7 +2138,7 @@ class ViewModelsTest {
     @Test fun `a run with no stops is refused before the server is told`() = runTest(dispatcher) {
         val noStops = TripFixtures.tripJson(serviceDate = "20260922", stops = "[]")
         withRunsViewModel(geometry = { MockResponse.Builder().body(noStops).build() }) { vm, server, _, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "refusal surfaced") { loadedRuns(vm).error != null }
             assertFalse("a run with nothing to judge against must not start", tripStarted(vm))
 
@@ -2129,7 +2150,7 @@ class ViewModelsTest {
     @Test fun `a run gone out of service is refused, and a reload clears the refusal`() = runTest(dispatcher) {
         val notActive = MockResponse.Builder().code(422).body("""{"error":"trip not active on date"}""").build()
         withRunsViewModel(geometry = { notActive }) { vm, server, _, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "refusal surfaced") { loadedRuns(vm).error != null }
             assertFalse("a run not in service must not start", tripStarted(vm))
             assertEquals(TripError.TRIP_NOT_ACTIVE, loadedRuns(vm).error)
@@ -2150,7 +2171,7 @@ class ViewModelsTest {
         // run to the 23rd, which the list's service date would then misreport in the feed.
         val nextDay = TripFixtures.tripJson(serviceDate = "20260923")
         withRunsViewModel(geometry = { MockResponse.Builder().body(nextDay).build() }) { vm, server, _, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "refusal surfaced") { loadedRuns(vm).error != null }
             assertFalse("a run dated to another day must not start", tripStarted(vm))
 
@@ -2166,7 +2187,7 @@ class ViewModelsTest {
     @Test fun `a started run's geometry is saved for the tracking service`() = runTest(dispatcher) {
         val geometryStore = FakeTripGeometryStore()
         withRunsViewModel(startResponses = listOf(t1Started), geometryStore = geometryStore) { vm, _, _, _ ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "trip started") { tripStarted(vm) }
 
             val saved = requireNotNull(geometryStore.stored)
@@ -2185,7 +2206,7 @@ class ViewModelsTest {
             override suspend fun clear() = Unit
         }
         withRunsViewModel(startResponses = listOf(t1Started), geometryStore = failingStore) { vm, _, serviceController, tripState ->
-            vm.onStartRun("T1")
+            vm.onStartRun("T1", "20260922")
             awaitCondition(description = "trip started") { tripStarted(vm) }
 
             assertEquals(1, serviceController.startCount)

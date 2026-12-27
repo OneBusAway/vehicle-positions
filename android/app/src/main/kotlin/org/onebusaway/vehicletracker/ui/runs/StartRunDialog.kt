@@ -45,8 +45,8 @@ private fun startMessage(routeName: String, headsign: String, vehicleId: String)
     }
 }
 
-/** The run [id] names, as the boards show it now: null when none is named, the runs are not loaded, or no board has it. */
-internal fun RunsUiState.runNamed(id: String?): BoardRun? {
-    if (id == null || this !is RunsUiState.Loaded) return null
+/** The named run on the selected [serviceDate], if it is still on the board. */
+internal fun RunsUiState.runNamed(id: String?, serviceDate: String?): BoardRun? {
+    if (id == null || this !is RunsUiState.Loaded || page.serviceDate != serviceDate) return null
     return boards.firstNotNullOfOrNull { board -> board.runs.firstOrNull { it.id == id } }
 }

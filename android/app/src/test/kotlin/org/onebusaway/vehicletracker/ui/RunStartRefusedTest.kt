@@ -95,7 +95,7 @@ class RunStartRefusedTest {
         awaitCondition("runs loaded") { vm.uiState.value is RunsUiState.Loaded }
         fun loaded() = vm.uiState.value as RunsUiState.Loaded
 
-        vm.onStartRun("T1")
+        vm.onStartRun("T1", "20260922")
         awaitCondition("start refused") { services.startCount == 1 }
 
         assertNotNull("the trip is open on the server", trips.tripState.value)

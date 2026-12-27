@@ -29,21 +29,23 @@ class RunNamedTest {
     )
 
     @Test fun `a run on either board, as that board shows it`() {
-        assertEquals(run("T1", "6:43 AM"), loaded.runNamed("T1"))
-        assertEquals(run("T3", "7:13 AM"), loaded.runNamed("T3"))
+        assertEquals(run("T1", "6:43 AM"), loaded.runNamed("T1", "20261117"))
+        assertEquals(run("T3", "7:13 AM"), loaded.runNamed("T3", "20261117"))
     }
 
     @Test fun `none when no run is named`() {
-        assertNull(loaded.runNamed(null))
+        assertNull(loaded.runNamed(null, "20261117"))
     }
 
     @Test fun `none when the boards no longer have it, as after a reload on a new service day`() {
-        assertNull(loaded.runNamed("T9"))
+        assertNull(loaded.runNamed("T9", "20261117"))
+        assertNull(loaded.runNamed("T1", "20261116"))
+        assertNull(loaded.runNamed("T1", null))
     }
 
     @Test fun `none while the runs are not loaded`() {
-        assertNull(RunsUiState.Loading.runNamed("T1"))
-        assertNull(RunsUiState.Error.runNamed("T1"))
-        assertNull(RunsUiState.SessionEnded.runNamed("T1"))
+        assertNull(RunsUiState.Loading.runNamed("T1", "20261117"))
+        assertNull(RunsUiState.Error.runNamed("T1", "20261117"))
+        assertNull(RunsUiState.SessionEnded.runNamed("T1", "20261117"))
     }
 }

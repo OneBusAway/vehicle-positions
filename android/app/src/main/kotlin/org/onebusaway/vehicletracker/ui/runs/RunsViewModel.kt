@@ -146,7 +146,9 @@ class RunsViewModel @Inject constructor(
      * have, if the run is still on the list; a failed load, or a list without it, drops it, and the board shows what it
      * shows then.
      */
-    private var startOnceLoaded: String? = null
+    private var startOnceLoaded: ConfirmedRun? = null
+
+    private data class ConfirmedRun(val id: String, val serviceDate: String)
 
     private val boards = combine(loadResult, now, locale) { result, now, locale ->
         val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
@@ -225,7 +227,7 @@ class RunsViewModel @Inject constructor(
             val confirmed = startOnceLoaded ?: return@launch
             startOnceLoaded = null
             val page = result.getOrNull() ?: return@launch
-            if (page.runs.any { it.id == confirmed }) start(confirmed, page.serviceDate)
+            startIfStillListed(confirmed, page)
         }
     }
 
@@ -246,15 +248,23 @@ class RunsViewModel @Inject constructor(
      * and the screen that asked is gone by then. The one showing then is the one to go on. Asked for while the runs
      * load, it waits for them ([startOnceLoaded]).
      */
-    fun onStartRun(runId: String) {
+    fun onStartRun(runId: String, serviceDate: String) {
         // A second tap on a list whose rows are still enabled would come back 409.
         if (startingRun.value != null) return
-        if (loadResult.value == null) {
-            startOnceLoaded = runId
+        val confirmed = ConfirmedRun(runId, serviceDate)
+        val result = loadResult.value
+        if (result == null) {
+            startOnceLoaded = confirmed
             return
         }
-        val serviceDate = (uiState.value as? RunsUiState.Loaded)?.page?.serviceDate ?: return
-        start(runId, serviceDate)
+        val page = result.getOrNull() ?: return
+        startIfStillListed(confirmed, page)
+    }
+
+    private fun startIfStillListed(confirmed: ConfirmedRun, page: RunPage) {
+        if (page.serviceDate == confirmed.serviceDate && page.runs.any { it.id == confirmed.id }) {
+            start(confirmed.id, confirmed.serviceDate)
+        }
     }
 
     private fun start(runId: String, serviceDate: String) {

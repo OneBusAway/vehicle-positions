@@ -320,7 +320,7 @@ class FirstTripFlowTest {
         tap("North")
         // Past the checklist, when it shows: the test has no part in it.
         compose.waitForIdle()
-        scenario.onActivity { checkNotNull(runs).onStartRun("T1") }
+        scenario.onActivity { checkNotNull(runs).onStartRun("T1", "20260922") }
         waitFor(string(R.string.tracking_end_trip_button))
         during()
         end()

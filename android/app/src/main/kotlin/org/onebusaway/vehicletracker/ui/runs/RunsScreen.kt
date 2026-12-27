@@ -121,15 +121,21 @@ fun RunsScreen(
         }
     }
 
-    // The run tapped, while the dialog asks whether to start it. Kept as an id, so a dialog back after a rotation shows
-    // the run as the board has it then.
+    // Keep the id and service date through a rotation so a recurring trip on a different day needs its own confirmation.
     var confirmingRunId by rememberSaveable { mutableStateOf<String?>(null) }
     // The permission sequence has no argument to carry the confirmed run through, so the run waits
     // here until it comes back ready. Try again on a refused start reuses it without asking again.
     var pendingRunId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmingServiceDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingServiceDate by rememberSaveable { mutableStateOf<String?>(null) }
+    val startPendingRun: () -> Unit = {
+        val run = pendingRunId
+        val date = pendingServiceDate
+        if (run != null && date != null) viewModel.onStartRun(run, date)
+    }
     val notice = rememberLocationNotice(noticeViewModel)
     val permissionFlow = rememberPermissionFlow(
-        onReady = { pendingRunId?.let(viewModel::onStartRun) },
+        onReady = startPendingRun,
         noticeAgreed = notice.agreed,
     )
     BackHandler(enabled = permissionFlow.visible) { permissionFlow.cancel() }
@@ -153,10 +159,14 @@ fun RunsScreen(
                     tipViewModel.onSeen()
                     // A second tap before the dialog covers the board keeps it on the first run. Read off the state
                     // now, so a run a reload has dropped does not hold the board.
-                    if (viewModel.uiState.value.runNamed(confirmingRunId) == null) confirmingRunId = runId
+                    val loaded = viewModel.uiState.value as? RunsUiState.Loaded
+                    if (loaded != null && loaded.runNamed(confirmingRunId, confirmingServiceDate) == null) {
+                        confirmingRunId = runId
+                        confirmingServiceDate = loaded.page.serviceDate
+                    }
                 },
                 onReload = viewModel::retry,
-                onTryAgain = { pendingRunId?.let(viewModel::onStartRun) },
+                onTryAgain = startPendingRun,
                 onChangeBus = onChangeBus,
                 onChooseAnotherRoute = onChooseAnotherRoute,
                 onSessionEnded = onSessionEnded,
@@ -164,17 +174,22 @@ fun RunsScreen(
                 tip = runTip,
             )
         }
-        state.runNamed(confirmingRunId)?.let { run ->
+        state.runNamed(confirmingRunId, confirmingServiceDate)?.let { run ->
             StartRunDialog(
                 run = run,
                 routeName = viewModel.route.shortName,
                 vehicleId = viewModel.vehicleId,
                 onStart = {
-                    confirmingRunId = null
                     pendingRunId = run.id
+                    pendingServiceDate = confirmingServiceDate
+                    confirmingRunId = null
+                    confirmingServiceDate = null
                     permissionFlow.start()
                 },
-                onCancel = { confirmingRunId = null },
+                onCancel = {
+                    confirmingRunId = null
+                    confirmingServiceDate = null
+                },
             )
         }
         PreflightOverlay(permissionFlow, notice, viewModel.vehicleId)

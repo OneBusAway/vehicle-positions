@@ -199,7 +199,7 @@ class RunStartRecreationTest {
             showTheRunStep(scenario)
             compose.waitUntil(TIMEOUT_MS) { runs?.uiState?.value is RunsUiState.Loaded }
             // The run tapped, past the checklist, which the test has no part in.
-            scenario.onActivity { checkNotNull(runs).onStartRun("T1") }
+            scenario.onActivity { checkNotNull(runs).onStartRun("T1", "20260922") }
             assertTrue("the start reached the server", server.heldArrived.await(HOLD_TIMEOUT_SEC, TimeUnit.SECONDS))
 
             // The phone locks, and then the server confirms the trip: Android refuses to start its reports.
