@@ -28,19 +28,20 @@ import (
 // fakeClearedAlerts is a ClearedAlertLister that returns alerts as they are
 // and records what it was asked for.
 type fakeClearedAlerts struct {
-	mu     sync.Mutex
-	alerts []alerting.ClearedAlert
-	err    error
-	kind   string
-	q      string
-	limit  int
-	offset int
+	mu      sync.Mutex
+	alerts  []alerting.ClearedAlert
+	err     error
+	kind    string
+	routeID string
+	q       string
+	limit   int
+	offset  int
 }
 
-func (f *fakeClearedAlerts) ListClearedAlerts(_ context.Context, kind, q string, limit, offset int) ([]alerting.ClearedAlert, error) {
+func (f *fakeClearedAlerts) ListClearedAlerts(_ context.Context, kind, routeID, q string, limit, offset int) ([]alerting.ClearedAlert, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.kind, f.q, f.limit, f.offset = kind, q, limit, offset
+	f.kind, f.routeID, f.q, f.limit, f.offset = kind, routeID, q, limit, offset
 	return f.alerts, f.err
 }
 
@@ -176,12 +177,13 @@ func TestAlertsPage_ClearedListError(t *testing.T) {
 }
 
 func TestClearedAlertsURL(t *testing.T) {
-	assert.Equal(t, "/admin/alerts#cleared", clearedAlertsURL("", "", 1))
-	assert.Equal(t, "/admin/alerts#cleared", clearedAlertsURL("", "", 0), "page 0 is page 1")
-	assert.Equal(t, "/admin/alerts?page=2#cleared", clearedAlertsURL("", "", 2))
-	assert.Equal(t, "/admin/alerts?kind=not_moving&page=3#cleared", clearedAlertsURL(alerting.AlertNotMoving, "", 3))
-	assert.Equal(t, "/admin/alerts?kind=quiet&page=2&q=bus+7#cleared", clearedAlertsURL(alerting.AlertQuiet, "bus 7", 2))
-	assert.Equal(t, "/admin/alerts?q=R1#cleared", clearedAlertsURL("", "R1", 1))
+	assert.Equal(t, "/admin/alerts#cleared", clearedAlertsURL("", "", "", 1))
+	assert.Equal(t, "/admin/alerts#cleared", clearedAlertsURL("", "", "", 0), "page 0 is page 1")
+	assert.Equal(t, "/admin/alerts?page=2#cleared", clearedAlertsURL("", "", "", 2))
+	assert.Equal(t, "/admin/alerts?kind=not_moving&page=3#cleared", clearedAlertsURL(alerting.AlertNotMoving, "", "", 3))
+	assert.Equal(t, "/admin/alerts?kind=quiet&page=2&q=bus+7#cleared", clearedAlertsURL(alerting.AlertQuiet, "", "bus 7", 2))
+	assert.Equal(t, "/admin/alerts?q=R1#cleared", clearedAlertsURL("", "", "R1", 1))
+	assert.Equal(t, "/admin/alerts?kind=quiet&route_id=R1#cleared", clearedAlertsURL(alerting.AlertQuiet, "R1", "", 1))
 }
 
 func TestAlertsPage_SearchOpenAlerts(t *testing.T) {
@@ -268,6 +270,38 @@ func TestAlertsPage_SearchPreservedInLinksAndReload(t *testing.T) {
 	assert.Contains(t, body, `href="/admin/alerts?kind=quiet&amp;q=bus&#43;7#cleared">`, "prev preserves kind and q")
 	assert.Contains(t, body, `href="/admin/alerts?kind=quiet&amp;page=3&amp;q=bus&#43;7#cleared">Next`)
 	assert.Contains(t, body, `<noscript><meta http-equiv="refresh" content="30; url=/admin/alerts?kind=quiet&amp;page=2&amp;q=&#43;bus&#43;7&#43;"></noscript>`)
+}
+
+func TestAlertsPage_ClearedOnOneRoute(t *testing.T) {
+	alerts := make([]alerting.ClearedAlert, adminPageSize+1)
+	for i := range alerts {
+		alerts[i] = clearedAt(alerting.AlertQuiet, "bus-7", alertingtest.AlertT0, time.Minute)
+	}
+	cleared := &fakeClearedAlerts{alerts: alerts}
+	mux := newClearedAlertsMux(t, cleared)
+
+	body := getAdminPage(t, mux, "/admin/alerts?kind=quiet&page=2&q=bus&route_id=R1")
+
+	assert.Equal(t, "R1", cleared.routeID)
+	assert.Equal(t, "bus", cleared.q)
+	assert.Contains(t, body, `Cleared on route <span class="route">R1</span>`)
+	assert.Contains(t, body, `<input type="hidden" name="route_id" value="R1">`, "a search keeps the route")
+	assert.Contains(t, body, `href="/admin/alerts?kind=quiet&amp;route_id=R1">Clear search</a>`)
+	assert.Contains(t, body, `href="/admin/alerts?q=bus&amp;route_id=R1#cleared">All</a>`)
+	assert.Contains(t, body, `href="/admin/alerts?kind=off_route&amp;q=bus&amp;route_id=R1#cleared">Off route</a>`)
+	assert.Contains(t, body, `href="/admin/alerts?kind=quiet&amp;page=3&amp;q=bus&amp;route_id=R1#cleared">Next`)
+	assert.Contains(t, body, `href="/admin/alerts?kind=quiet&amp;q=bus#cleared">All routes</a>`)
+
+	body = getAdminPage(t, mux, "/admin/alerts")
+	assert.Empty(t, cleared.routeID)
+	assert.NotContains(t, body, "All routes")
+
+	cleared.alerts = nil
+	body = getAdminPage(t, mux, "/admin/alerts?route_id=R1")
+	assert.Contains(t, body, "No cleared alerts here")
+
+	w := requestAdminPage(t, mux, "/admin/alerts?route_id="+strings.Repeat("a", 256))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestAlertsPage_SearchDropsLineBreaks(t *testing.T) {

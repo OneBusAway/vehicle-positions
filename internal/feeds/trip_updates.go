@@ -1,7 +1,9 @@
 package feeds
 
 import (
+	"cmp"
 	"net/http"
+	"sync"
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
@@ -15,13 +17,22 @@ import (
 // the same tracker as the positions feed, with the same staleness, and is
 // mounted behind the same feed auth.
 func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
+	var mu sync.Mutex
+	winners := make(map[tripInstance]string)
 	return func(w http.ResponseWriter, r *http.Request) {
-		writeFeed(w, r, buildTripUpdates(tracker.ActiveVehicles()))
+		mu.Lock()
+		feed := buildTripUpdates(tracker.ActiveVehicles(), winners)
+		mu.Unlock()
+		writeFeed(w, r, feed)
 	}
 }
 
-// buildTripUpdates is one TripUpdate per vehicle whose delay was measured
-// (measuredTrip). A OneBusAway server reads a TripUpdate without a delay as
+type tripInstance struct{ id, date, startTime string }
+
+// buildTripUpdates reports one TripUpdate per trip instance with a measured
+// delay. Keep the last published vehicle while it still has an eligible
+// report. Otherwise use the newest receipt, with report time and vehicle
+// ID breaking ties. A OneBusAway server reads a TripUpdate without a delay as
 // exactly on time and predicts every later stop from it, so a vehicle whose
 // delay is not known is left out, not published as on time. A vehicle with
 // predicted arrivals has a stop_time_update for each stop ahead
@@ -31,10 +42,16 @@ func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
 // Rider-derived trips are not passed in: their positions are already an
 // estimate from riders' reports, and a delay worked out from them would be a
 // guess on a guess.
-func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
+func buildTripUpdates(vehicles []*tracking.VehicleState, winners map[tripInstance]string) *gtfsrt.FeedMessage {
 	clock := newFeedClock(time.Now())
 
-	var entities []*gtfsrt.FeedEntity
+	type report struct {
+		instance  tripInstance
+		vehicle   *tracking.VehicleState
+		timestamp uint64
+	}
+	index := make(map[tripInstance]int, len(vehicles))
+	reports := make([]report, 0, len(vehicles))
 	for _, v := range vehicles {
 		if !measuredTrip(v) {
 			continue
@@ -42,6 +59,29 @@ func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 		ts, ok := clock.vehicleTimestamp(v)
 		if !ok {
 			continue
+		}
+		key := tripInstance{v.TripID, v.ServiceDate(), v.StartTime}
+		candidate := report{instance: key, vehicle: v, timestamp: ts}
+		if i, found := index[key]; found {
+			prev := reports[i].vehicle
+			winner := winners[key]
+			newer := cmp.Or(v.UpdatedAt.Compare(prev.UpdatedAt), cmp.Compare(v.Timestamp, prev.Timestamp),
+				cmp.Compare(v.VehicleID, prev.VehicleID)) > 0
+			if v.VehicleID == winner || (prev.VehicleID != winner && newer) {
+				reports[i] = candidate
+			}
+		} else {
+			index[key] = len(reports)
+			reports = append(reports, candidate)
+		}
+	}
+
+	clear(winners)
+	entities := make([]*gtfsrt.FeedEntity, 0, len(reports))
+	for _, selected := range reports {
+		v := selected.vehicle
+		if winners != nil {
+			winners[selected.instance] = v.VehicleID
 		}
 		// In whole seconds, rounded as the admin live answer rounds it.
 		delay := v.ScheduleDeviation.Round(time.Second)
@@ -71,7 +111,7 @@ func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 			TripUpdate: &gtfsrt.TripUpdate{
 				Trip:           driverTrip(v),
 				Vehicle:        vehicleDescriptor(v),
-				Timestamp:      proto.Uint64(ts),
+				Timestamp:      proto.Uint64(selected.timestamp),
 				Delay:          seconds,
 				StopTimeUpdate: updates,
 			},

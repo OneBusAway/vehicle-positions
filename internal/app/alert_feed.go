@@ -17,12 +17,17 @@ import (
 type alertFeed struct {
 	model.LocationStore
 	alerts *alerting.AlertWatcher
+	now    func() time.Time
 }
 
 func (f alertFeed) SaveLocation(ctx context.Context, loc *model.LocationReport) error {
 	if err := f.LocationStore.SaveLocation(ctx, loc); err != nil {
 		return err
 	}
-	f.alerts.Report(loc, time.Now())
+	clock := f.now
+	if clock == nil {
+		clock = time.Now
+	}
+	f.alerts.Report(loc, clock())
 	return nil
 }

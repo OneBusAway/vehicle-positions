@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/reporting"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
@@ -92,6 +94,71 @@ func TestHandleServiceReport_CSVMatchesJSON(t *testing.T) {
 	for i, route := range rep.Routes {
 		assert.Equal(t, csvRow(rep.Date, route), records[i+1], "row %d", i+1)
 	}
+}
+
+func TestHandleServiceReport_PeriodCSV(t *testing.T) {
+	r, _, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	for _, tc := range []struct {
+		days  int
+		first string
+	}{
+		{7, "2026-08-27"},
+		{28, "2026-08-06"},
+	} {
+		t.Run(strconv.Itoa(tc.days)+" days", func(t *testing.T) {
+			rec := getServiceReport(t, r, "?date=2026-09-02&format=csv&days="+strconv.Itoa(tc.days))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, `attachment; filename="service-report-`+tc.first+`-to-2026-09-02.csv"`, rec.Header().Get("Content-Disposition"))
+			records, err := csv.NewReader(rec.Body).ReadAll()
+			require.NoError(t, err)
+			require.Greater(t, len(records), 1)
+			assert.Equal(t, append(append([]string(nil), serviceReportCSVHeader...), "gaps_judged", "bunched", "long_gaps", "gaps_unknown", "extra_wait_s"), records[0])
+			assert.Equal(t, tc.first, records[1][0])
+			assert.Equal(t, "2026-09-02", records[len(records)-1][0])
+			var route []string
+			for _, row := range records[1:] {
+				if row[0] == "2026-09-02" && row[1] == "R1" {
+					route = row
+				}
+			}
+			require.NotNil(t, route)
+			assert.Equal(t, []string{"2026-09-02", "R1", "1", "Straight", "7", "5", "9", "3", "2", "1", "64.3", "6.7"}, route[:12])
+		})
+	}
+	for _, query := range []string{"?days=8&format=csv", "?days=7", "?days=999999999&format=csv"} {
+		assert.Equal(t, http.StatusBadRequest, getServiceReport(t, r, query).Code, query)
+	}
+}
+
+func TestHandleServiceReport_PeriodCSVIncludesStoredGaps(t *testing.T) {
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	day := time.Date(2026, time.August, 31, 0, 0, 0, 0, time.UTC)
+	date := day.Format(reporting.ReportDateLayout)
+	settings := reportertest.Settings
+	stored := reporting.NewDayTotals(&reporting.ServiceReport{Date: date}, settings)
+	stored.Routes = []reporting.RouteDayTotals{{
+		RouteID: "R-stored", ShortName: "=1", LongName: "Stored frequent service",
+		Hours: []reporting.HourTotals{{Hour: 8, Scheduled: 10, Run: 9}},
+		Gaps: []reporting.DirectionGapTotals{{Hours: []reporting.GapHourTotals{{Hour: 8, GapCounts: reporting.GapCounts{
+			Gaps: 3, Bunched: 1, LongGaps: 1, Unknown: 2,
+			SumGapS: 1800, SumGapSq: 1260000, SumScheduledS: 1800, SumScheduledSq: 1080000,
+		}}}}},
+	}}
+	store.Days = map[string]reporting.StoredServiceDay{
+		date: {Date: day, OnTimeEarly: settings.OnTimeEarly, OnTimeLate: settings.OnTimeLate, Totals: stored},
+	}
+
+	rec := getServiceReport(t, r, "?date=2026-09-02&format=csv&days=7")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rows, err := csv.NewReader(rec.Body).ReadAll()
+	require.NoError(t, err)
+	for _, row := range rows[1:] {
+		if row[0] == date {
+			assert.Equal(t, []string{date, "R-stored", "'=1", "Stored frequent service", "10", "9", "0", "0", "0", "0", "", "", "3", "1", "1", "2", "50"}, row)
+			return
+		}
+	}
+	t.Fatal("the CSV omitted the day already kept in the database")
 }
 
 // csvRow is a JSON route row as the CSV should have it.
@@ -188,9 +255,10 @@ func TestHandleServiceReport_Errors(t *testing.T) {
 	}
 
 	t.Run("a database error", func(t *testing.T) {
-		store.Err = errors.New("database down")
-		t.Cleanup(func() { store.Err = nil })
-		rec := getServiceReport(t, r, "?date=2026-09-02")
+		errReporter, errStore, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+		t.Cleanup(func() { require.NoError(t, errReporter.Stop(context.Background())) })
+		errStore.SetErr(errors.New("database down"))
+		rec := getServiceReport(t, errReporter, "?date=2026-09-02")
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.NotContains(t, rec.Body.String(), "database down")
 	})
@@ -271,8 +339,10 @@ func TestHandleDriverReport_Errors(t *testing.T) {
 	}
 
 	t.Run("a database error", func(t *testing.T) {
-		store.Err = errors.New("database down")
-		rec := getDriverReport(t, r, "?date=2026-09-02")
+		errReporter, errStore, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+		t.Cleanup(func() { require.NoError(t, errReporter.Stop(context.Background())) })
+		errStore.SetErr(errors.New("database down"))
+		rec := getDriverReport(t, errReporter, "?date=2026-09-02")
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.NotContains(t, rec.Body.String(), "database down")
 	})
@@ -349,4 +419,52 @@ func TestHandleDriverReport_CSVEscapesFormulas(t *testing.T) {
 	for _, record := range records[1:] {
 		assert.NotContains(t, "=+-@", record[3][:1])
 	}
+}
+
+// TestHandleDriverReport_ConcurrentErrToggle verifies that toggling store
+// errors while DriverReport reads run in background goroutines is race-free
+// (#1091).
+func TestHandleDriverReport_ConcurrentErrToggle(t *testing.T) {
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
+
+	dbErr := errors.New("database down")
+	handler := HandleDriverReport(r)
+	var writer sync.WaitGroup
+	stop := make(chan struct{})
+
+	writer.Add(1)
+	go func() {
+		defer writer.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if i%2 == 0 {
+				store.SetErr(dbErr)
+			} else {
+				store.SetErr(nil)
+			}
+		}
+	}()
+
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for range 10 {
+				req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reports/drivers?date=2026-09-04&days=7", nil)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				assert.Contains(t, []int{http.StatusOK, http.StatusInternalServerError}, rec.Code)
+			}
+		}()
+	}
+	readers.Wait()
+	close(stop)
+	writer.Wait()
+	store.SetErr(nil)
 }

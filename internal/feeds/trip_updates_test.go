@@ -2,6 +2,8 @@ package feeds
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/OneBusAway/vehicle-positions/internal/rider/ridertest"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 	"github.com/OneBusAway/vehicle-positions/internal/tracking/trackingtest"
 )
@@ -33,7 +36,7 @@ func TestTripUpdates_DelayIsRoundedToTheSecond(t *testing.T) {
 		v.ScheduleDeviation = &tc.deviation
 		scheduled := v.ScheduledArrival.Add(300 * time.Millisecond)
 		v.ScheduledArrival = &scheduled
-		feed := buildTripUpdates([]*tracking.VehicleState{v})
+		feed := buildTripUpdates([]*tracking.VehicleState{v}, nil)
 		require.Len(t, feed.GetEntity(), 1)
 		tu := feed.GetEntity()[0].GetTripUpdate()
 		assert.Equal(t, tc.want, tu.GetDelay(), tc.deviation)
@@ -75,7 +78,7 @@ func TestBuildTripUpdates_Excluded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			excluded := measuredVehicle("excluded")
 			tc.edit(excluded)
-			feed := buildTripUpdates([]*tracking.VehicleState{measuredVehicle("kept"), excluded})
+			feed := buildTripUpdates([]*tracking.VehicleState{measuredVehicle("kept"), excluded}, nil)
 			require.Len(t, feed.GetEntity(), 1)
 			assert.Equal(t, "kept", feed.GetEntity()[0].GetId())
 		})
@@ -95,7 +98,7 @@ func TestTripUpdates_PredictedArrivals(t *testing.T) {
 		{StopID: "ST3", StopSequence: 3, Time: st3.Add(155 * time.Second), Delay: 154*time.Second + 600*time.Millisecond},
 	}
 
-	feed := buildTripUpdates([]*tracking.VehicleState{v})
+	feed := buildTripUpdates([]*tracking.VehicleState{v}, nil)
 
 	require.Len(t, feed.GetEntity(), 1)
 	tu := feed.GetEntity()[0].GetTripUpdate()
@@ -121,7 +124,7 @@ func TestTripUpdates_WithoutPredictionsOneUpdate(t *testing.T) {
 		v := measuredVehicle("bus-1")
 		v.PredictedArrivals = arrivals
 
-		feed := buildTripUpdates([]*tracking.VehicleState{v})
+		feed := buildTripUpdates([]*tracking.VehicleState{v}, nil)
 
 		require.Len(t, feed.GetEntity(), 1)
 		want := &gtfsrt.TripUpdate_StopTimeUpdate{
@@ -141,6 +144,7 @@ func benchFleet(stops int) []*tracking.VehicleState {
 	fleet := make([]*tracking.VehicleState, 0, 200)
 	for i := range 200 {
 		v := measuredVehicle(fmt.Sprintf("bus-%d", i))
+		v.TripID = fmt.Sprintf("trip-%d", i)
 		for s := range stops {
 			at := v.ScheduledArrival.Add(time.Duration(s)*2*time.Minute + 90*time.Second)
 			v.PredictedArrivals = append(v.PredictedArrivals, tracking.PredictedArrival{StopID: fmt.Sprintf("S%d", s), StopSequence: s + 2, Time: at, Delay: 90 * time.Second})
@@ -158,7 +162,7 @@ func BenchmarkBuildTripUpdates(b *testing.B) {
 		b.Run(fmt.Sprintf("stops ahead %d", stops), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				body, err := proto.Marshal(buildTripUpdates(fleet))
+				body, err := proto.Marshal(buildTripUpdates(fleet, nil))
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -166,4 +170,76 @@ func BenchmarkBuildTripUpdates(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestTripUpdatesPublishesOnePredictionPerTripInstance(t *testing.T) {
+	previous := measuredVehicle("previous-bus")
+	replacement := measuredVehicle("replacement-bus")
+	previous.Timestamp = replacement.Timestamp - 30
+	replacement.ScheduleDeviation = trackingtest.Dur(4 * time.Minute)
+	otherDate := measuredVehicle("other-date")
+	otherDate.StartDate = "20260901"
+	otherStartTime := measuredVehicle("other-start")
+	otherStartTime.StartTime = "09:00:00"
+
+	for _, vehicles := range [][]*tracking.VehicleState{
+		{previous, replacement, otherDate, otherStartTime},
+		{replacement, previous, otherDate, otherStartTime},
+	} {
+		feed := buildTripUpdates(vehicles, nil)
+		require.Len(t, feed.GetEntity(), 3)
+		updates := make(map[string]*gtfsrt.TripUpdate)
+		for _, entity := range feed.GetEntity() {
+			updates[entity.GetId()] = entity.GetTripUpdate()
+		}
+		assert.Equal(t, int32(240), updates["replacement-bus"].GetDelay())
+		assert.Equal(t, "20260901", updates["other-date"].GetTrip().GetStartDate())
+		assert.Equal(t, "09:00:00", updates["other-start"].GetTrip().GetStartTime())
+	}
+}
+
+func TestTripUpdatesKeepsThePublishedExactFrequencyVehicle(t *testing.T) {
+	ix := ridertest.FixtureIndexEdited(t, func(_ string, body []byte) []byte { return body },
+		ridertest.FixtureMember{Name: "frequencies.txt", Body: "trip_id,start_time,end_time,headway_secs,exact_times\nT1,14:00:00,15:00:00,600,1\n"})
+	trip := ridertest.MustTrip(t, ix, "T1")
+	day := trackingtest.DeviationDayStart(t, ix)
+	reportAt := trackingtest.Clock(day, 14, 18, 0)
+	now := reportAt
+	tracker := trackingtest.NewPlacingTracker(t, ix)
+	tracker.SetClock(func() time.Time { return now })
+	handler := HandleGetTripUpdates(tracker)
+
+	update := func(bus, date string, timestamp time.Time) {
+		t.Helper()
+		report := trackingtest.DeviationReport(trip, bus, date, trip.StopTimes[1].AlongShape, timestamp)
+		report.TripStartedAt = trackingtest.Clock(day, 14, 11, 0)
+		require.True(t, tracker.UpdateAuthorized(report, now))
+	}
+	check := func(wantID string, delay int32) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gtfs-rt/trip-updates", nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var feed gtfsrt.FeedMessage
+		require.NoError(t, proto.Unmarshal(w.Body.Bytes(), &feed))
+		require.Len(t, feed.GetEntity(), 1)
+		assert.Equal(t, wantID, feed.GetEntity()[0].GetId())
+		got := feed.GetEntity()[0].GetTripUpdate()
+		assert.Equal(t, wantID, got.GetVehicle().GetId())
+		assert.Equal(t, trackingtest.DeviationServiceDate, got.GetTrip().GetStartDate())
+		assert.Equal(t, "14:10:00", got.GetTrip().GetStartTime())
+		assert.Equal(t, delay, got.GetDelay())
+	}
+
+	update("dated", trackingtest.DeviationServiceDate, reportAt.Add(30*time.Second))
+	now = now.Add(time.Second)
+	update("undated", "", reportAt)
+	check("undated", 180) // Latest server receipt wins despite the earlier phone timestamp.
+
+	now = now.Add(time.Second)
+	update("dated", trackingtest.DeviationServiceDate, reportAt.Add(time.Minute))
+	check("undated", 180) // An eligible published vehicle is sticky across fetches.
+
+	now = now.Add(5 * time.Minute).Add(-time.Second)
+	check("dated", 240) // The previous winner is now stale, but its replacement is not.
 }

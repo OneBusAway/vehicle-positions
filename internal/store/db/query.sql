@@ -360,8 +360,9 @@ WHERE t.id = $1;
 -- driven and capped at 10000 points of its own. This bounded batch query is
 -- used by Analytics and ClaimTripsToLearn; the trip-detail page uses the
 -- paginated ListTripLocationPage query below. ClaimTripsToLearn repeats the
--- window below to tell whether a trail reaches its trip's end: change both
--- together.
+-- window below to tell whether a trail reaches its trip's end. Keep eligibility
+-- in sync with ClaimTripsToLearn, ListTripLocationPage,
+-- ListTripLocationTimestampCounts and ListTripLocationExport.
 -- Trail derivation per spec §4.5: location_points.trip_id is a client string,
 -- not trips.id, so trail points are matched by vehicle + driver + time window.
 -- A live point is in the window when it was recorded after the trip started
@@ -413,8 +414,8 @@ ORDER BY t.id, p.timestamp, p.received_at, p.id;
 
 -- name: ListTripLocationPage :many
 -- One bounded page of a single trip's eligible location reports. Keep the
--- eligibility predicates in sync with ListTrails: a trip's points are derived
--- by vehicle, driver and the live/backlog time window, not location_points.trip_id.
+-- eligibility predicates in sync with ListTrails, ListTripLocationExport and
+-- ListTripLocationTimestampCounts.
 SELECT lp.id, lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
        lp.timestamp, lp.trip_id, lp.received_at
 FROM trips t
@@ -439,11 +440,36 @@ WHERE t.id = sqlc.arg('trip_id')
 ORDER BY lp.timestamp ASC, lp.received_at ASC, lp.id ASC
 LIMIT sqlc.arg('page_limit');
 
+-- name: ListTripLocationExport :many
+-- A bounded CSV export of a single trip, newest reports first. Use the same
+-- vehicle, driver and live/backlog time window as ListTripLocationPage.
+SELECT lp.latitude, lp.longitude, lp.bearing, lp.speed, lp.accuracy,
+       lp.timestamp, lp.trip_id, lp.received_at
+FROM trips t
+JOIN location_points lp
+  ON lp.vehicle_id = t.vehicle_id
+ AND lp.driver_id = t.user_id::text
+ AND lp.timestamp >= FLOOR(EXTRACT(EPOCH FROM t.start_time))::bigint
+ AND lp.timestamp <= FLOOR(EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))::bigint + 300
+ AND (
+   (lp.received_at >= t.start_time
+       AND (lp.received_at <= COALESCE(t.end_time, NOW())
+           OR lp.timestamp < FLOOR(EXTRACT(EPOCH FROM t.end_time)))
+       AND lp.received_at <= to_timestamp(lp.timestamp) + interval '5 minutes')
+   OR (lp.received_at > to_timestamp(lp.timestamp) + interval '5 minutes'
+       AND lp.timestamp <= EXTRACT(EPOCH FROM COALESCE(t.end_time, NOW())))
+ )
+WHERE t.id = sqlc.arg('trip_id')
+  AND lp.timestamp BETWEEN sqlc.arg('from_timestamp')::bigint AND sqlc.arg('to_timestamp')::bigint
+ORDER BY lp.timestamp DESC, lp.received_at DESC, lp.id DESC
+LIMIT sqlc.arg('page_limit');
+
 -- name: ListTripLocationTimestampCounts :many
 -- Counts eligible location reports per timestamp second for a single trip,
 -- ordered chronologically, so long trips can be partitioned into bounded CSV
 -- windows without loading every full location row into memory. Keep the
--- eligibility predicates in sync with ListTrails and ListTripLocationPage.
+-- eligibility predicates in sync with ListTrails, ListTripLocationPage and
+-- ListTripLocationExport.
 SELECT lp.timestamp, COUNT(*)::bigint AS report_count
 FROM trips t
 JOIN location_points lp
@@ -1172,13 +1198,17 @@ ON CONFLICT (event_id) DO NOTHING
 RETURNING id;
 
 -- name: ClaimPendingAlertWebhooks :many
+-- claimed_until holds the claim lease separately from next_attempt_at so a
+-- claim lease is never confused with a scheduled Retry-After deadline in
+-- ListScheduledAlertWebhookRetries.
 UPDATE alert_webhook_outbox
-SET next_attempt_at = sqlc.arg(claimed_until)
+SET claimed_until = sqlc.arg(claimed_until)
 WHERE id IN (
     SELECT pending.id
     FROM alert_webhook_outbox pending
     WHERE pending.status = 'pending'
       AND pending.next_attempt_at <= sqlc.arg(now)
+      AND (pending.claimed_until IS NULL OR pending.claimed_until <= sqlc.arg(now))
       AND NOT EXISTS (
           SELECT 1
           FROM alert_webhook_outbox r
@@ -1198,13 +1228,15 @@ RETURNING id, event_id, alert_history_id, event_type, payload, status, attempts,
 UPDATE alert_webhook_outbox
 SET status = 'delivered',
     delivered_at = sqlc.arg(delivered_at),
-    attempts = sqlc.arg(attempts)
+    attempts = sqlc.arg(attempts),
+    claimed_until = NULL
 WHERE id = sqlc.arg(id);
 
 -- name: FailAlertWebhookAttempt :exec
 UPDATE alert_webhook_outbox
 SET attempts = sqlc.arg(attempts),
     next_attempt_at = sqlc.arg(next_attempt_at),
+    claimed_until = NULL,
     status = CASE WHEN sqlc.arg(attempts)::int >= sqlc.arg(max_attempts)::int THEN 'failed' ELSE 'pending' END,
     last_error = sqlc.arg(last_error)
 WHERE id = sqlc.arg(id);
@@ -1229,7 +1261,7 @@ WHERE status IN ('delivered', 'failed')
 
 -- name: ReleaseClaimedAlertWebhooks :exec
 UPDATE alert_webhook_outbox
-SET next_attempt_at = sqlc.arg(now)
+SET claimed_until = NULL
 WHERE id = ANY(sqlc.arg(ids)::BIGINT[]) AND status = 'pending';
 
 -- name: CountPendingAlertWebhooks :one
@@ -1294,6 +1326,7 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.id = $2
   AND alert_webhook_outbox.status = 'failed'
@@ -1318,6 +1351,7 @@ UPDATE alert_webhook_outbox
 SET status = 'pending',
     attempts = 0,
     next_attempt_at = $1,
+    claimed_until = NULL,
     last_error = ''
 WHERE alert_webhook_outbox.status = 'failed'
   AND NOT EXISTS (

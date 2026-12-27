@@ -215,15 +215,14 @@ func (s *Store) PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Tim
 	return n, nil
 }
 
-// ReleaseClaimedAlertWebhooks resets next_attempt_at to now for pending claimed rows on shutdown.
-func (s *Store) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, now time.Time) error {
+// ReleaseClaimedAlertWebhooks clears claimed_until for pending claimed rows so
+// another instance (or a later tick) can claim them immediately without
+// altering next_attempt_at.
+func (s *Store) ReleaseClaimedAlertWebhooks(ctx context.Context, ids []int64, _ time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	err := s.queries.ReleaseClaimedAlertWebhooks(ctx, db.ReleaseClaimedAlertWebhooksParams{
-		Now: pgtype.Timestamptz{Time: now, Valid: true},
-		Ids: ids,
-	})
+	err := s.queries.ReleaseClaimedAlertWebhooks(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("release claimed alert webhooks: %w", err)
 	}
@@ -333,4 +332,24 @@ func (s *Store) RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error) 
 		return 0, err
 	}
 	return n, nil
+}
+
+// RecordAlertWebhookTest records the outcome of a manual test webhook post in
+// the audit log.
+func (s *Store) RecordAlertWebhookTest(ctx context.Context, status int, plain string) error {
+	var statusText string
+	if status != 0 {
+		statusText = strconv.Itoa(status)
+	}
+	return s.inTx(ctx, func(q *db.Queries) error {
+		if err := recordAudit(ctx, q, audit.AuditChange{
+			ObjectType: audit.AuditAlertWebhook,
+			ObjectID:   "test",
+			Action:     audit.AuditTest,
+			After:      audit.WebhookTestAudit{Status: statusText, Error: plain},
+		}); err != nil {
+			return fmt.Errorf("record alert webhook test: %w", err)
+		}
+		return nil
+	})
 }
