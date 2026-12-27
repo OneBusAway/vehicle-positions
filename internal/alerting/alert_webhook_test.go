@@ -1374,6 +1374,7 @@ func (s *fakeWebhookStore) FailAlertWebhookAttempt(_ context.Context, id int64, 
 	} else {
 		for i := range s.enqueued {
 			if s.enqueued[i].ID == id {
+				s.enqueued[i].Attempts = attempts
 				s.enqueued[i].NextAttemptAt = nextAttempt
 				break
 			}
@@ -1800,6 +1801,7 @@ func TestAlertWebhook_StatsCounters(t *testing.T) {
 		store := &fakeWebhookStore{}
 		timing := idleWebhookTiming()
 		expectedAttempts := 1 + len(timing.Backoff)
+		timing.MaxAttempts = expectedAttempts
 
 		h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, timing, store)
 		t.Cleanup(h.Stop)
