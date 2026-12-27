@@ -1396,9 +1396,9 @@ and **7 days** beside it switches to the last week. **Show the last 24 hours
 hour by hour** opens a row for each hour, newest first. **Download hourly
 CSV** exports those counts for the selected period with UTC timestamps,
 oldest first. The last row is marked as in progress. Each hour is saved in
-the database once it closes, and the hour in progress when the server stops,
-so a restart keeps them; a crash loses what the hour in progress had counted,
-and an hour the server was not running in shows zeros. The minutes and the
+the database when it closes. The server also saves changes to the hour in
+progress every minute and when it stops, so a crash keeps the latest saved
+counts. An hour the server was not running in shows zeros. The minutes and the
 **Since the server started** column are kept in memory only: a restart starts
 them again, and the page says when counting began. When your IT contact sets
 `LOCATION_RETENTION_PERIOD`, the saved hours older than it are deleted with the
