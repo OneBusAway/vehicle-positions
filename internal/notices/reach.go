@@ -106,6 +106,9 @@ func CountReach(ix *rider.Index, d Draft, now time.Time) Reach {
 		}
 	}
 	r.Routes, r.Stops = len(toldRoutes), len(toldStops)
+	if !r.From.Before(r.Until) {
+		return r
+	}
 
 	// A trip belongs to the service day it starts on and can run past
 	// midnight, so the day before the window opens is looked at too. A window

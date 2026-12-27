@@ -91,6 +91,15 @@ func TestNoticeFormData_Outlook(t *testing.T) {
 		assert.Equal(t, "Ended by an admin, 09:30 today", f.outlook(ix, now).Period)
 	})
 
+	t.Run("a notice that ended during a trip has no remaining trips", func(t *testing.T) {
+		f := form
+		f.EndsAt = "2026-12-07T08:05"
+		got := f.outlook(ix, noticeAt(7, 8, 7))
+		assert.Equal(t, "1 route, 3 stops and no scheduled trip before it ends.", got.Reach)
+		got = f.outlook(ix, noticeAt(7, 8, 5))
+		assert.Equal(t, "1 route, 3 stops and no scheduled trip before it ends.", got.Reach)
+	})
+
 	t.Run("nothing chosen yet", func(t *testing.T) {
 		f := form
 		f.Targets = nil
