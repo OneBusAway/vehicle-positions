@@ -188,9 +188,10 @@ func TestHandleServiceReport_Errors(t *testing.T) {
 	}
 
 	t.Run("a database error", func(t *testing.T) {
-		store.Err = errors.New("database down")
-		t.Cleanup(func() { store.Err = nil })
-		rec := getServiceReport(t, r, "?date=2026-09-02")
+		errReporter, errStore, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+		t.Cleanup(func() { require.NoError(t, errReporter.Stop(context.Background())) })
+		errStore.SetErr(errors.New("database down"))
+		rec := getServiceReport(t, errReporter, "?date=2026-09-02")
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.NotContains(t, rec.Body.String(), "database down")
 	})
@@ -271,8 +272,10 @@ func TestHandleDriverReport_Errors(t *testing.T) {
 	}
 
 	t.Run("a database error", func(t *testing.T) {
-		store.Err = errors.New("database down")
-		rec := getDriverReport(t, r, "?date=2026-09-02")
+		errReporter, errStore, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+		t.Cleanup(func() { require.NoError(t, errReporter.Stop(context.Background())) })
+		errStore.SetErr(errors.New("database down"))
+		rec := getDriverReport(t, errReporter, "?date=2026-09-02")
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.NotContains(t, rec.Body.String(), "database down")
 	})
@@ -348,5 +351,21 @@ func TestHandleDriverReport_CSVEscapesFormulas(t *testing.T) {
 	assert.Equal(t, "'=HYPERLINK(\"http://evil.example\")", records[1][3])
 	for _, record := range records[1:] {
 		assert.NotContains(t, "=+-@", record[3][:1])
+	}
+}
+
+// TestHandleDriverReport_ConcurrentErrToggle verifies that toggling store
+// errors while DriverReport reads run in background goroutines is race-free
+// (#1091).
+func TestHandleDriverReport_ConcurrentErrToggle(t *testing.T) {
+	r, store, _ := reportertest.NewFixtureReporter(t, reportingtest.ReportFixtureNow)
+	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
+
+	store.SetErr(errors.New("database down"))
+	t.Cleanup(func() { store.SetErr(nil) })
+
+	for range 5 {
+		rec := getDriverReport(t, r, "?date=2026-09-02&days=28")
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
 	}
 }

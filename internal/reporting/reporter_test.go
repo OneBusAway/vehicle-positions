@@ -182,14 +182,16 @@ func TestServiceReporter_Errors(t *testing.T) {
 		assert.NoError(t, err, edge)
 	}
 
-	store.Err = errors.New("database down")
+	dbErr := errors.New("database down")
+	store.SetErr(dbErr)
 	_, err := r.Report(context.Background(), "2026-09-02")
-	assert.ErrorIs(t, err, store.Err)
+	assert.ErrorIs(t, err, dbErr)
 
-	store.Err = nil
-	store.TrailErr = errors.New("trails timed out")
+	store.SetErr(nil)
+	trailErr := errors.New("trails timed out")
+	store.SetTrailErr(trailErr)
 	_, err = r.Report(context.Background(), "2026-09-02")
-	assert.ErrorIs(t, err, store.TrailErr)
+	assert.ErrorIs(t, err, trailErr)
 
 	noSchedule := reporting.NewServiceReporter(store, func() *rider.Index { return nil }, reportertest.Settings)
 	_, err = noSchedule.Report(context.Background(), "2026-09-02")

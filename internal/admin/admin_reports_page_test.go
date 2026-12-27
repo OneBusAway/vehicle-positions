@@ -433,7 +433,7 @@ func TestReportsPage_Errors(t *testing.T) {
 	assert.Contains(t, html, "The GTFS schedule has not loaded")
 	assert.NotContains(t, html, `name="date"`)
 
-	store.Err = assert.AnError
+	store.SetErr(assert.AnError)
 	_, _, err := reportsPageView(context.Background(), r, &overviewReports{}, url.Values{"date": {"2026-09-02"}})
 	assert.ErrorIs(t, err, assert.AnError)
 }
