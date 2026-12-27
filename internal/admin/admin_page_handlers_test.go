@@ -2281,13 +2281,14 @@ func TestUsersPage_Page2KeepsFilter(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
 
-	body := getAdminPage(t, mux, "/admin/users?q=driver&role=driver&active=1&page=2")
+	body := getAdminPage(t, mux, "/admin/users?q=driver&role=driver&active=1&seen=recent&page=2")
 
 	assert.Equal(t, "driver", store.gotFilter.Q, "q must survive to page 2")
 	assert.Equal(t, model.RoleDriver, store.gotFilter.Role, "role must survive to page 2")
 	assert.True(t, store.gotFilter.ActiveOnly, "active must survive to page 2")
+	assert.Equal(t, model.UserSeenRecent, store.gotFilter.Seen, "seen must survive to page 2")
 	assert.Equal(t, int32(adminPageOffset(2)), store.gotFilter.Offset, "only the offset should move")
-	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=driver&amp;role=driver"`,
+	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=driver&amp;role=driver&amp;seen=recent"`,
 		"the previous link must carry every filter back")
 }
 
@@ -2318,16 +2319,17 @@ func TestUsersPage_FilterFormPrefills(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
 
-	body := getAdminPage(t, mux, "/admin/users?q=amina&role=admin")
+	body := getAdminPage(t, mux, "/admin/users?q=amina&role=admin&seen=never")
 
 	assert.Contains(t, body, `name="q" placeholder="Search name or email" value="amina"`)
-	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina&amp;role=admin" aria-current="true">Admins</a>`,
+	assert.Contains(t, body, `<option value="never" selected>No sign-in recorded</option>`)
+	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina&amp;role=admin&amp;seen=never" aria-current="true">Admins</a>`,
 		"the role control must show the active filter")
-	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina">Everyone</a>`,
-		"another role keeps the search in progress")
+	assert.Contains(t, body, `<a href="/admin/users?page=1&amp;q=amina&amp;seen=never">Everyone</a>`,
+		"another role keeps the search and activity filter")
 	assert.Contains(t, body, `<input type="hidden" name="role" value="admin">`,
 		"a new search keeps the role")
-	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=amina&amp;role=admin"`,
+	assert.Contains(t, body, `href="/admin/users?active=1&amp;page=1&amp;q=amina&amp;role=admin&amp;seen=never"`,
 		"the hide-deactivated toggle must keep the search in progress")
 }
 
@@ -2361,6 +2363,7 @@ func TestUsersPage_RejectsInvalidFilters(t *testing.T) {
 		want  string
 	}{
 		{name: "unknown role", query: "?role=superuser", want: "role must be driver, admin or viewer"},
+		{name: "invalid activity", query: "?seen=all", want: "seen must be never, recent or older"},
 		{
 			name:  "q one past the maximum length",
 			query: "?q=" + strings.Repeat("a", httpx.MaxFieldLength+1),

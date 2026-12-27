@@ -52,6 +52,19 @@
 
 <section class="card" id="rider-rides" aria-labelledby="rides-title">
   <div class="card-head filters"><h3 id="rides-title" style="flex:1 1 220px">Rides<span class="sub" style="margin-left:10px">Newest first. Times are {{.Timezone}} time.</span></h3><div class="seg" role="group" aria-label="Rides shown">{{range .Statuses}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div></div>
+  <form class="card-head filters" method="get" action="/admin/rider">
+    {{if .Status}}<input type="hidden" name="status" value="{{.Status}}">{{end}}
+    <label class="sr-only" for="rider-route-filter">Route ID</label>
+    <input class="input input-sm" type="search" id="rider-route-filter" name="route_id" list="rider-route-options" value="{{.RouteID}}" placeholder="Route ID">
+    <datalist id="rider-route-options">{{range .Routes}}<option value="{{.ID}}">{{.ShortName}} {{.LongName}}</option>{{end}}</datalist>
+    <label class="sr-only" for="rider-end-reason">End reason</label>
+    <select class="select input-sm" id="rider-end-reason" name="end_reason">
+      <option value="">All end reasons</option>
+      {{range .EndReasons}}<option value="{{.Value}}"{{if eq .Value $.EndReason}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    <button class="btn btn-sm btn-tonal" type="submit">Apply</button>
+    {{if or .RouteID .EndReason}}<a class="btn btn-sm btn-outline" href="/admin/rider{{if .Status}}?status={{.Status}}{{end}}">Clear filters</a>{{end}}
+  </form>
   {{if .List}}
   <div class="table-wrap"><table class="table cards">
     <thead><tr><th>Trip</th><th>Route</th><th>Ride</th><th>Riders on trip</th><th class="hide-phone hide-md">Trusted feed</th><th class="hide-phone hide-md">Points matched</th><th>Started</th></tr></thead>
@@ -62,7 +75,7 @@
     </tbody>
   </table></div>
   {{else}}
-  <div class="empty"><span class="step-icon">{{template "icon-lg" "hail"}}</span><div class="empty-title">{{if eq .Status "active"}}No rides in progress.{{else if eq .Status "ended"}}No ended rides.{{else}}No rides yet{{end}}</div><p>A ride shows here when a rider picks a trip in a rider app and starts sharing where they are.</p></div>
+  <div class="empty"><span class="step-icon">{{template "icon-lg" "hail"}}</span><div class="empty-title">{{if or .RouteID .EndReason}}No rides match the filters.{{else if eq .Status "active"}}No rides in progress.{{else if eq .Status "ended"}}No ended rides.{{else}}No rides yet{{end}}</div><p>A ride shows here when a rider picks a trip in a rider app and starts sharing where they are.</p></div>
   {{end}}
   {{template "pagination" .}}
 </section>

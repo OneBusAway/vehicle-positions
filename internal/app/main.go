@@ -49,6 +49,7 @@ type appStore interface {
 	store.OwnPasswordChanger
 	store.UserRoleCounter
 	store.VehicleManager
+	store.VehicleIdentityLister
 	store.VehiclePager
 	store.VehicleInfoUpdater
 	store.VehicleActivator
@@ -59,6 +60,7 @@ type appStore interface {
 	store.AssignmentDeleter
 	store.AssignmentListerByUser
 	store.AssignmentListerByVehicle
+	store.AssignmentRosterLister
 	store.CSVImporter
 	store.TripStarter
 	store.TripEnder
@@ -67,6 +69,7 @@ type appStore interface {
 	store.TripSummaryGetter
 	store.TripLocationLister
 	store.TripLocationPageLister
+	store.TripAlertLister
 	store.ActiveTripsByVehicleLister
 	api.HealthChecker
 	store.LocationHistoryLister
@@ -79,6 +82,7 @@ type appStore interface {
 	store.RidePointRecorder
 	store.RideFinisher
 	store.RideLister
+	store.RideHistorySearcher
 	store.RideDayCounter
 	store.RiderStatsReader
 	store.RidePointPruner
@@ -86,6 +90,7 @@ type appStore interface {
 	store.APIKeyManager
 	store.APIKeyCounter
 	store.NoticeReader
+	store.EndedNoticeSearcher
 	notices.Writer
 	store.TokenRevoker
 	store.RiderTokenRevoker
@@ -187,7 +192,7 @@ func newMux(store appStore, tracker *tracking.Tracker, rateLimiter *auth.Vehicle
 	mux.Handle("GET /api/v1/admin/reports/service", authMiddleware(adminMiddleware(api.HandleServiceReport(reports))))
 	mux.Handle("GET /api/v1/admin/reports/drivers", authMiddleware(adminMiddleware(api.HandleDriverReport(reports))))
 	mux.Handle("GET /api/v1/admin/health", authMiddleware(adminMiddleware(feedhealth.HandleFeedHealth(health))))
-	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store))))
+	mux.Handle("GET /api/v1/admin/audit", authMiddleware(adminMiddleware(api.HandleListAuditEntries(store, reports.Index))))
 	mux.Handle("GET /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleListNotices(store, board))))
 	mux.Handle("GET /api/v1/admin/notices/{id}", authMiddleware(adminMiddleware(api.HandleGetNotice(store, board))))
 	mux.Handle("POST /api/v1/admin/notices", authMiddleware(adminMiddleware(api.HandleCreateNotice(store, board))))
@@ -591,7 +596,7 @@ func Main() {
 	defer healthHours.Stop()
 
 	handler, err := newHandler(serverStoreWithRetention{serverStore{store, failedSignIns}, retentionRegistry}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge, RiderStopURL: riderStopURL}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
+		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge, RiderStopURL: riderStopURL, ScheduleRefresh: schedule.RefreshStatus}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)

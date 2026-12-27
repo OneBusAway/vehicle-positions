@@ -670,3 +670,23 @@ func TestNoticeEditPage_LinksToPrintForStops(t *testing.T) {
 	}
 	assert.NotContains(t, getAdminPage(t, mux, "/admin/notices/new"), "/print", "a notice not yet written")
 }
+
+func TestStationNoticeOffersStationAndPrintsPlatformSheets(t *testing.T) {
+	ix := ridertest.StationFixtureIndex(t)
+	station := notices.Target{StopID: "TERM"}
+	_, options, gone := noticeFormTargets(ix, []notices.Target{station})
+	require.Empty(t, gone)
+	require.NotEmpty(t, options)
+	assert.Equal(t, "Union Terminal (station platforms)", options[0].Name)
+	assert.True(t, options[0].Choices[0].Chosen)
+	assert.Len(t, options[0].Choices, 3)
+
+	start, end := noticeAt(7, 6, 0), noticeAt(9, 18, 0)
+	notice := aNotice(4, "STOP_MOVED", "Terminal moved", start, &end, station)
+	p := newNoticePrint(notice, nil, ix, nil, "", noticeNow)
+	assert.Equal(t, []string{"# Named in the notice", "Stop LP1 [2] chosen", "Stop ST1 [1] chosen"}, printedStops(p))
+
+	notice.Targets = []notices.Target{{RouteID: "R1", StopID: "TERM"}}
+	p = newNoticePrint(notice, nil, ix, nil, "", noticeNow)
+	assert.Equal(t, []string{"# Named in the notice", "Stop ST1 [1] chosen"}, printedStops(p))
+}

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,12 @@ import (
 )
 
 type locationReport struct {
-	VehicleID string  `json:"vehicle_id"`
+	VehicleID string `json:"vehicle_id"`
+	positionFix
+}
+
+// positionFix is the portion common to live reports and offline uploads.
+type positionFix struct {
 	TripID    string  `json:"trip_id"`
 	RouteID   string  `json:"route_id"`
 	StartDate string  `json:"start_date"`
@@ -40,6 +46,7 @@ type stats struct {
 	succeeded atomic.Int64
 	failed    atomic.Int64
 	totalMS   atomic.Int64
+	history   atomic.Int64
 }
 
 // perDriverReportInterval mirrors rateInterval in internal/auth/ratelimit.go:
@@ -117,8 +124,17 @@ func main() {
 	numVehicles := flag.Int("vehicles", 10, "Number of simulated vehicles")
 	interval := flag.Duration("interval", 10*time.Second, "Time between location reports per vehicle")
 	duration := flag.Duration("duration", 5*time.Minute, "Total simulation duration (0 = run until Ctrl+C)")
+	offlineReports := flag.Int("offline-reports", 0, "Record this many fixes offline per trip, then upload them after reconnecting")
 	email := flag.String("email", "", "Account email for login (default $ADMIN_BOOTSTRAP_EMAIL)")
 	password := flag.String("password", "", "Account password for login (default $ADMIN_BOOTSTRAP_PASSWORD)")
+	var requestedRoutes []string
+	flag.Func("route", "GTFS route ID to simulate (repeat to choose several)", func(id string) error {
+		if strings.TrimSpace(id) == "" {
+			return errors.New("route ID must not be empty")
+		}
+		requestedRoutes = append(requestedRoutes, id)
+		return nil
+	})
 	flag.Parse()
 	if *email == "" {
 		*email = os.Getenv("ADMIN_BOOTSTRAP_EMAIL")
@@ -132,6 +148,12 @@ func main() {
 	}
 	if *interval <= 0 {
 		log.Fatal("interval must be positive")
+	}
+	if *offlineReports < 0 || *offlineReports > maxOfflineReports {
+		log.Fatalf("offline-reports must be between 0 and %d", maxOfflineReports)
+	}
+	if *offlineReports > 0 && *interval < time.Second {
+		log.Fatal("interval must be at least one second to give offline fixes distinct timestamps")
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -176,6 +198,10 @@ func main() {
 	if len(scheduleRoutes) == 0 {
 		log.Fatal("the server's GTFS schedule lists no routes, so there is no trip to drive a vehicle along")
 	}
+	scheduleRoutes, err = selectSimulatorRoutes(scheduleRoutes, requestedRoutes)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	log.Printf("provisioning %d driver accounts", *numVehicles)
 	sessions, err := provisionDrivers(ctx, bootstrap, *baseURL, admin, runID, *numVehicles)
@@ -216,6 +242,7 @@ func main() {
 			id: simVehicleID(runID, i), routeID: scheduleRoutes[i%len(scheduleRoutes)],
 			baseURL: *baseURL, token: sessions[i].access, client: clients[i],
 			interval: *interval, claims: claims, stats: s,
+			offlineReports: *offlineReports,
 		}
 		go func() {
 			defer wg.Done()
@@ -234,6 +261,9 @@ func main() {
 		avgMS = s.totalMS.Load() / ok
 	}
 	log.Printf("simulation complete: %d requests, %d ok, %d failed, avg=%dms", ok+fail, ok, fail, avgMS)
+	if *offlineReports > 0 {
+		log.Printf("simulation uploaded %d offline fixes", s.history.Load())
+	}
 	if n := stopped.Load(); n > 0 {
 		log.Fatalf("%d of %d vehicles stopped before the run ended", n, *numVehicles)
 	}
@@ -654,6 +684,24 @@ func fetchRouteIDs(ctx context.Context, client *http.Client, baseURL, token stri
 		ids[i] = r.ID
 	}
 	return ids, nil
+}
+
+// selectSimulatorRoutes fills the simulator's round-robin route list before
+// any driver accounts are created. With no route flags it uses catalog order.
+func selectSimulatorRoutes(available, requested []string) ([]string, error) {
+	if len(requested) == 0 {
+		return available, nil
+	}
+	selected := make([]string, 0, len(requested))
+	for _, id := range requested {
+		if !slices.Contains(available, id) {
+			return nil, fmt.Errorf("GTFS route %q is missing from the server's catalog", id)
+		}
+		if !slices.Contains(selected, id) {
+			selected = append(selected, id)
+		}
+	}
+	return selected, nil
 }
 
 func sendReport(ctx context.Context, client *http.Client, baseURL, vehicleID string, report *locationReport, s *stats) {

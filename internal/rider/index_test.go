@@ -379,6 +379,21 @@ func TestBuildIndex_ErrorsWithoutTimezone(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// TestBuildIndex_TimezoneTrimmed: a feed that pads its columns with spaces
+// still loads.
+func TestBuildIndex_TimezoneTrimmed(t *testing.T) {
+	ix, err := BuildIndex(fixtureStatic(t, " America/Los_Angeles  "), "x", time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, "America/Los_Angeles", ix.Timezone().String())
+}
+
+// TestBuildIndex_ErrorsOnBlankTimezone: a timezone of only spaces is refused,
+// not loaded as UTC.
+func TestBuildIndex_ErrorsOnBlankTimezone(t *testing.T) {
+	_, err := BuildIndex(fixtureStatic(t, "   "), "x", time.Now())
+	assert.Error(t, err)
+}
+
 // shapeDistScale recovers the unit of shape_dist_traveled from its last value.
 // The case that matters is a feed already in metres whose last stop falls short
 // of the end of the shape: GTFS permits that, and reading the shortfall as a
@@ -796,4 +811,13 @@ func TestIndexDiscardsBacktrackingStopDistances(t *testing.T) {
 	next, ok := NextStop(trip, 700)
 	require.True(t, ok)
 	assert.Equal(t, "ST3", next.StopID)
+}
+
+func TestIndexReplacesZeroLengthShape(t *testing.T) {
+	ix := fixtureIndexEdited(t, "shapes.txt",
+		"shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nS1,47.6,-122.33,1\nS1,47.6,-122.33,2\n")
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	assert.True(t, trip.ShapeFromStops)
+	assert.InDelta(t, 1001, trip.Shape.Length, 5)
 }

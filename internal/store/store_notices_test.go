@@ -350,9 +350,64 @@ func TestStore_Notices_ListEnded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ran out an hour ago", "ended by hand two hours ago"}, headersOf(page))
 
+	create("20% fewer trips", hours(-5))
+	bodyMatch := noticeDraft()
+	bodyMatch.Header = "Westbound diversion"
+	bodyMatch.Description = "Service will be running at 20% capacity"
+	bodyMatch.StartsAt, bodyMatch.EndsAt = *hours(-5), hours(-2)
+	_, err = store.CreateNotice(ctx, bodyMatch)
+	require.NoError(t, err)
+	create("200 fewer trips", hours(-1))
+	create("20% fewer trips tomorrow", hours(24))
+
+	matching, err := store.SearchEndedNotices(ctx, noticeNow, "20%", 1, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Westbound diversion"}, headersOf(matching))
+	matching, err = store.SearchEndedNotices(ctx, noticeNow, "20%", 1, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"20% fewer trips"}, headersOf(matching))
+	matching, err = store.SearchEndedNotices(ctx, noticeNow, "RUNNING AT 20%", 10, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Westbound diversion"}, headersOf(matching))
+
 	storetest.ClearNotices(t, store)
 	none, err := store.ListEndedNotices(ctx, noticeNow, 10, 0)
 	require.NoError(t, err)
 	assert.NotNil(t, none)
 	assert.Empty(t, none)
+}
+
+func TestStore_Notices_LanguagesSurviveEditingAndEnding(t *testing.T) {
+	st := storetest.New(t)
+	storetest.ClearNotices(t, st)
+	ctx := context.Background()
+	draft := noticeDraft()
+	draft.Language = "en"
+	draft.Translations = []notices.Translation{
+		{Language: "es", Header: "Desvío", Description: "Suba en la Calle Tercera."},
+		{Language: "fr", Header: "Déviation", Description: "Montez à l’arrêt suivant."},
+	}
+
+	created, err := st.CreateNotice(ctx, draft)
+	require.NoError(t, err)
+	saved, err := st.GetNotice(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, draft, saved.Draft)
+
+	draft.Translations = []notices.Translation{{Language: "es", Header: "Nuevo desvío", Description: "Use la parada siguiente."}}
+	updated, err := st.UpdateNotice(ctx, created.ID, draft, noticeNow)
+	require.NoError(t, err)
+	assert.Equal(t, draft, updated.Draft)
+	open, err := st.ListOpenNotices(ctx, noticeNow)
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	assert.Equal(t, draft, open[0].Draft)
+
+	ended, err := st.EndNotice(ctx, created.ID, noticeNow)
+	require.NoError(t, err)
+	assert.Equal(t, draft, ended.Draft)
+	archive, err := st.ListEndedNotices(ctx, noticeNow, 1, 0)
+	require.NoError(t, err)
+	require.Len(t, archive, 1)
+	assert.Equal(t, draft, archive[0].Draft)
 }

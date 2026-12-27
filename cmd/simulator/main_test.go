@@ -20,15 +20,17 @@ import (
 func TestLocationReportJSONRoundTrip(t *testing.T) {
 	report := locationReport{
 		VehicleID: "sim-vehicle-001",
-		TripID:    "sim-trip-1",
-		RouteID:   "sim-route-1",
-		StartDate: "20261113",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Bearing:   327.5,
-		Speed:     8.0,
-		Accuracy:  5.0,
-		Timestamp: 1752566400,
+		positionFix: positionFix{
+			TripID:    "sim-trip-1",
+			RouteID:   "sim-route-1",
+			StartDate: "20261113",
+			Latitude:  -1.2864,
+			Longitude: 36.8172,
+			Bearing:   327.5,
+			Speed:     8.0,
+			Accuracy:  5.0,
+			Timestamp: 1752566400,
+		},
 	}
 
 	data, err := json.Marshal(report)
@@ -52,6 +54,23 @@ func TestLocationReportJSONRoundTrip(t *testing.T) {
 	assert.Contains(t, string(data), `"route_id":"sim-route-1"`)
 }
 
+func TestSelectSimulatorRoutes(t *testing.T) {
+	available := []string{"R1", "R2", "R/A"}
+
+	selected, err := selectSimulatorRoutes(available, nil)
+	require.NoError(t, err)
+	assert.Equal(t, available, selected)
+
+	selected, err = selectSimulatorRoutes(available, []string{"R/A", "R2", "R/A"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"R/A", "R2"}, selected)
+	assert.Equal(t, []string{"R1", "R2", "R/A"}, available)
+
+	selected, err = selectSimulatorRoutes(available, []string{"R2", "r1"})
+	require.ErrorContains(t, err, `GTFS route "r1" is missing from the server's catalog`)
+	assert.Nil(t, selected)
+}
+
 func TestSendReport_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
@@ -64,12 +83,14 @@ func TestSendReport_Success(t *testing.T) {
 	s := &stats{}
 	report := &locationReport{
 		VehicleID: "test-vehicle",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Bearing:   90.0,
-		Speed:     8.0,
-		Accuracy:  5.0,
-		Timestamp: time.Now().Unix(),
+		positionFix: positionFix{
+			Latitude:  -1.2864,
+			Longitude: 36.8172,
+			Bearing:   90.0,
+			Speed:     8.0,
+			Accuracy:  5.0,
+			Timestamp: time.Now().Unix(),
+		},
 	}
 
 	sendReport(context.Background(), server.Client(), server.URL, "test-vehicle", report, s)
@@ -88,10 +109,8 @@ func TestSendReport_ServerError(t *testing.T) {
 
 	s := &stats{}
 	report := &locationReport{
-		VehicleID: "test-vehicle",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Timestamp: time.Now().Unix(),
+		VehicleID:   "test-vehicle",
+		positionFix: positionFix{Latitude: -1.2864, Longitude: 36.8172, Timestamp: time.Now().Unix()},
 	}
 
 	sendReport(context.Background(), server.Client(), server.URL, "test-vehicle", report, s)
@@ -106,10 +125,8 @@ func TestSendReport_CancelledContext(t *testing.T) {
 
 	s := &stats{}
 	report := &locationReport{
-		VehicleID: "test-vehicle",
-		Latitude:  -1.2864,
-		Longitude: 36.8172,
-		Timestamp: time.Now().Unix(),
+		VehicleID:   "test-vehicle",
+		positionFix: positionFix{Latitude: -1.2864, Longitude: 36.8172, Timestamp: time.Now().Unix()},
 	}
 
 	sendReport(ctx, http.DefaultClient, "http://localhost:99999", "test-vehicle", report, s)
