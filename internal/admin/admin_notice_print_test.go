@@ -292,6 +292,30 @@ func TestNoticePrintPage(t *testing.T) {
 	assert.Contains(t, picked, `<input type="checkbox" name="stop" value="ST2">`)
 }
 
+func TestNoticePrintPage_UsesTheSelectedNoticeLanguage(t *testing.T) {
+	n := aNotice(4, "DETOUR", "Detour at the library", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R2"})
+	n.Language = "en"
+	n.Translations = []notices.Translation{
+		{Language: "es-MX", Header: "Desvío en la biblioteca", Description: "Usa la parada <Provisional>."},
+	}
+	mux := noticePrintSiteOver(t, sheetIndex(t), &fakeNoticeStore{}, n)
+
+	primary := getAdminPage(t, mux, "/admin/notices/4/print")
+	assert.Contains(t, sheetFor(primary, "LP1"), `lang="en" dir="auto">Detour at the library</p>`)
+
+	localized := getAdminPage(t, mux, "/admin/notices/4/print?language=es-mx&pick=1&stop=LP1")
+	assert.Contains(t, localized, `<option value="es-MX" selected>es-MX</option>`)
+	assert.Contains(t, localized, `name="stop" value="LP1" checked`)
+	assert.Contains(t, localized, `name="stop" value="LP2">`)
+	sheet := sheetFor(localized, "LP1")
+	assert.Contains(t, sheet, `lang="es-MX" dir="auto">Desvío en la biblioteca</p>`)
+	assert.Contains(t, sheet, `lang="es-MX" dir="auto">Usa la parada &lt;Provisional&gt;.</p>`)
+	assert.NotContains(t, sheet, "Detour at the library")
+
+	unknown := getAdminPage(t, mux, "/admin/notices/4/print?language=fr")
+	assert.Contains(t, sheetFor(unknown, "LP1"), `lang="en" dir="auto">Detour at the library</p>`)
+}
+
 // TestNoticePrintPage_PrintCountsTheSheets: the Print button says how many
 // sheets it prints, and with none chosen it cannot be pressed. A way along a
 // route of more than one stop can be chosen whole.

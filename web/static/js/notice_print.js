@@ -33,7 +33,8 @@
     print.disabled = n === 0;
     label.textContent = n === 0 ? "Print sheets" : n === 1 ? "Print 1 sheet" : "Print " + n + " sheets";
     const url = new URL(location.href);
-    url.search = "?pick=1";
+    url.searchParams.set("pick", "1");
+    url.searchParams.delete("stop");
     form.querySelectorAll('input[name="stop"]:checked').forEach(box => url.searchParams.append("stop", box.value));
     history.replaceState(history.state, "", url);
   };

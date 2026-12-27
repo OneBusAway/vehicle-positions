@@ -41,6 +41,17 @@
     {{if or .Groups .General}}
     <form class="card np-pick" method="get" action="/admin/notices/{{.ID}}/print" data-stop-picker>
       <input type="hidden" name="pick" value="1">
+      {{if .PrintLanguages}}
+      <div class="field">
+        <label class="label" for="print-language">Print language</label>
+        <select class="select" id="print-language" name="language">
+          <option value="">Original{{with .PrimaryLanguage}} ({{.}}){{end}}</option>
+          {{$selected := .SelectedLanguage}}
+          {{range .PrintLanguages}}<option value="{{.}}"{{if eq . $selected}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+        <button class="btn btn-tonal" type="submit">Update the sheets</button>
+      </div>
+      {{end}}
       {{if .General}}<div class="np-general">{{template "icon" "campaign"}}<div><div class="np-name">Whole network</div><div class="help">One sheet with no stop on it, the same at every stop. Choose the number of copies when you print.</div></div></div>{{end}}
       {{range $i, $g := .Groups}}
       <div class="np-group" role="group" aria-labelledby="np-group-{{$i}}">
@@ -52,7 +63,7 @@
       </div>
       {{end}}
       {{with .Capped}}<p class="help">This lists the first {{.}} stops.</p>{{end}}
-      <noscript><button class="btn btn-tonal" type="submit">Update the sheets</button></noscript>
+      {{if not .PrintLanguages}}<noscript><button class="btn btn-tonal" type="submit">Update the sheets</button></noscript>{{end}}
     </form>
     {{else if not .NoSchedule}}
     <div class="card empty"><span class="step-icon">{{template "icon-lg" "print"}}</span><div class="empty-title">No stop to print for</div><p>None of the stops this notice covers is in the schedule loaded now.</p></div>

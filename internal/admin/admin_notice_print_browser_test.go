@@ -251,6 +251,23 @@ func TestNoticePrint_InABrowser_ATickShowsItsSheetAtOnce(t *testing.T) {
 	assert.Equal(t, pickerState{Sheets: []string{"LP3"}, Print: "Print 1 sheet", Search: "?pick=1&stop=LP3", Ticked: []string{"LP3"}}, readPicker(b), "after a reload")
 }
 
+func TestNoticePrint_InABrowser_StopSelectionPreservesLanguage(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	n := aNotice(4, "DETOUR", "Detour", time.Now().Add(-time.Hour), nil, notices.Target{RouteID: "R2"})
+	n.Language = "en"
+	n.Translations = []notices.Translation{
+		{Language: "es-MX", Header: "Desvío", Description: "Usa otra parada."},
+	}
+	openNoticePrint(b, ridertest.PlainFixtureIndex(t), n, "?language=es-MX")
+	clickOn(b, `input[value="LP2"]`)
+	assert.Equal(t, "?language=es-MX&pick=1&stop=LP2", readPicker(b).Search)
+	b.Call("Page.reload", nil, nil)
+	b.Until("the translated sheet has loaded", `document.readyState === "complete" && window.np && np.stops().join("") === "LP2"`)
+	var header string
+	b.Eval(`np.shown()[0].querySelector(".ss-head").textContent`, &header)
+	assert.Equal(t, "Desvío", header)
+}
+
 // TestNoticePrint_InABrowser_PrintWaitsForTheFont: the sheets print only once
 // their font is in, or the first copies would come out in a fallback that
 // fits differently.

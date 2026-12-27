@@ -180,6 +180,7 @@ func newNoticeSheet(n notices.Notice, ix *rider.Index, now time.Time) noticeShee
 	sheet := noticeSheet{
 		Effect:      sheetEffects[n.Effect],
 		Header:      n.Header,
+		Lang:        n.Language,
 		HeaderSize:  sheetSize(n.Header, 40, 80),
 		Period:      sheetPeriod(n.StartsAt, n.EndsAt, loc, now),
 		Description: n.Description,
@@ -191,7 +192,10 @@ func newNoticeSheet(n notices.Notice, ix *rider.Index, now time.Time) noticeShee
 	}
 	sheet.QR.ID, sheet.QR.Caption, sheet.QR.Label = "np-code", "Scan for the latest", "QR code of the notice's link"
 	if ix != nil {
-		sheet.Lang, sheet.Agency = ix.Language(), ix.AgencyName()
+		sheet.Agency = ix.AgencyName()
+		if sheet.Lang == "" {
+			sheet.Lang = ix.Language()
+		}
 	}
 	return sheet
 }
@@ -217,8 +221,11 @@ type noticePrint struct {
 	Header string
 	Effect string
 	// Severe marks the effect apps act on hardest, as the list does.
-	Severe bool
-	Period string
+	Severe           bool
+	Period           string
+	PrimaryLanguage  string
+	PrintLanguages   []string
+	SelectedLanguage string
 	// Ended is a notice that has ended, which has nothing to post.
 	Ended      bool
 	NoSchedule bool
@@ -484,9 +491,25 @@ func (ui *AdminUI) noticePrintPage(w http.ResponseWriter, r *http.Request) {
 	if p, onBoard := ui.notices.Snapshot(now).Posting(n.ID); onBoard {
 		gone = p.Gone
 	}
+	query := r.URL.Query()
+	localized := *n
+	languages := make([]string, 0, len(n.Translations))
+	var selectedLanguage string
+	for _, translation := range n.Translations {
+		languages = append(languages, translation.Language)
+		if strings.EqualFold(query.Get("language"), translation.Language) {
+			localized.Language = translation.Language
+			localized.Header, localized.Description = translation.Header, translation.Description
+			selectedLanguage = translation.Language
+		}
+	}
+	print := newNoticePrint(localized, gone, ui.notices.Schedule(), noticePrintChoice(query), ui.cfg.RiderStopURL, now)
+	print.PrimaryLanguage = n.Language
+	print.PrintLanguages = languages
+	print.SelectedLanguage = selectedLanguage
 	ui.renderAdmin(w, r, http.StatusOK, "notice_print.html", map[string]interface{}{
 		"Title": "Print for stops",
 		"Page":  "notices",
-		"Print": newNoticePrint(*n, gone, ui.notices.Schedule(), noticePrintChoice(r.URL.Query()), ui.cfg.RiderStopURL, now),
+		"Print": print,
 	})
 }
