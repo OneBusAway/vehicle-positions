@@ -429,6 +429,25 @@ func TestTrustedFeedUsesCurrentTripAssignment(t *testing.T) {
 	assert.Equal(t, 1, f.Health()[0].Entities)
 }
 
+func TestTrustedFeedUsesOneAssignmentWhenVehicleReportsTie(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	body := feedBytes(t,
+		onTrip("departing", "bus", "T1", "20260902", now),
+		onTrip("arriving", "bus", "T2", "20260902", now),
+		onTrip("future", "bus", "T3", "20260902", now.Add(10*time.Minute)),
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(t.Context())
+
+	assert.False(t, f.Covers(TripKey{"T1", "20260902"}, now), "a timestamp tie must not mark two trips covered")
+	vehicle, ok := f.Lookup(TripKey{"T2", "20260902"}, now)
+	require.True(t, ok)
+	assert.Equal(t, "bus", vehicle.VehicleID)
+	assert.False(t, f.Covers(TripKey{"T3", "20260902"}, now))
+}
+
 func TestTrustedFeedKeepsSnapshotAfterDifferentialUpdate(t *testing.T) {
 	now := time.Now()
 	full := feedBytes(t, onTrip("1", "bus-1", "T1", "20260902", now))

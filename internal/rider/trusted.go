@@ -1,6 +1,7 @@
 package rider
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -185,20 +186,34 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 	}, nil
 }
 
+type trustedObservation struct {
+	TrustedVehicle
+	feedOrder int
+}
+
+type trustedStamp struct {
+	at        time.Time
+	feedOrder int
+}
+
+func (v trustedObservation) stamp() trustedStamp {
+	return trustedStamp{at: v.Timestamp, feedOrder: v.feedOrder}
+}
+
 // trustedSnapshot also indexes repeated observations of a named vehicle
 // across trip assignments. Clocks are checked at lookup, so a future fix
 // cannot mask the vehicle's most recent usable assignment.
 type trustedSnapshot struct {
 	// entities groups vehicles by the trip they reported. A headway trip can
 	// have more than one vehicle reporting the same trip ID.
-	entities map[TripKey][]TrustedVehicle
-	repeated map[string][]time.Time
+	entities map[TripKey][]trustedObservation
+	repeated map[string][]trustedStamp
 	vehicles int
 }
 
-func newTrustedSnapshot(entities map[TripKey][]TrustedVehicle) trustedSnapshot {
-	s := trustedSnapshot{entities: entities, repeated: make(map[string][]time.Time)}
-	first := make(map[string]time.Time)
+func newTrustedSnapshot(entities map[TripKey][]trustedObservation) trustedSnapshot {
+	s := trustedSnapshot{entities: entities, repeated: make(map[string][]trustedStamp)}
+	first := make(map[string]trustedStamp)
 	for _, positions := range entities {
 		for _, v := range positions {
 			if v.VehicleID == "" {
@@ -207,19 +222,21 @@ func newTrustedSnapshot(entities map[TripKey][]TrustedVehicle) trustedSnapshot {
 			}
 			at, seen := first[v.VehicleID]
 			if !seen {
-				first[v.VehicleID] = v.Timestamp
+				first[v.VehicleID] = v.stamp()
 				continue
 			}
 			times := s.repeated[v.VehicleID]
 			if len(times) == 0 {
 				times = append(times, at)
 			}
-			s.repeated[v.VehicleID] = append(times, v.Timestamp)
+			s.repeated[v.VehicleID] = append(times, v.stamp())
 		}
 	}
 	s.vehicles += len(first)
 	for _, times := range s.repeated {
-		slices.SortFunc(times, time.Time.Compare)
+		slices.SortFunc(times, func(a, b trustedStamp) int {
+			return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.feedOrder, b.feedOrder))
+		})
 	}
 	return s
 }
@@ -231,9 +248,9 @@ func newTrustedSnapshot(entities map[TripKey][]TrustedVehicle) trustedSnapshot {
 // vehicle is kept here: duplicates of a vehicle id are resolved at lookup by
 // eligibleVehicles, after the freshness filter. With no id to tell by, each
 // entity is taken for a vehicle of its own.
-func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
-	out := make(map[TripKey][]TrustedVehicle, len(msg.GetEntity()))
-	for _, ent := range msg.GetEntity() {
+func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]trustedObservation {
+	out := make(map[TripKey][]trustedObservation, len(msg.GetEntity()))
+	for order, ent := range msg.GetEntity() {
 		vp := ent.GetVehicle()
 		if vp == nil || vp.GetPosition() == nil || vp.GetTimestamp() == 0 {
 			continue
@@ -251,7 +268,7 @@ func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 			},
 			Timestamp: time.Unix(int64(vp.GetTimestamp()), 0),
 		}
-		out[key] = append(out[key], v)
+		out[key] = append(out[key], trustedObservation{TrustedVehicle: v, feedOrder: order})
 	}
 	return out
 }
@@ -305,14 +322,13 @@ func (f *TrustedFeed) lookupLocked(key TripKey, now time.Time) (TrustedVehicle, 
 
 // eligibleVehicles returns the vehicles on a key that may be used right now, one
 // per vehicle id. A position older than maxAge, or dated more than
-// model.MaxTimestampSkew ahead of now, is not usable, and where a feed repeats
-// a vehicle id the freshest usable position stands, with feed order breaking ties. Filtering before
-// the duplicate is resolved is what keeps a bad copy from hiding a good one.
+// model.MaxTimestampSkew ahead of now, is not usable. Where a feed repeats a named vehicle, the freshest usable
+// position stands, even across trips. A timestamp tie goes to the last
+// observation in the feed.
 func (s trustedSnapshot) eligibleVehicles(key TripKey, now time.Time, maxAge time.Duration) []TrustedVehicle {
 	candidates := s.entities[key]
 	latest := now.Add(model.MaxTimestampSkew)
 	out := make([]TrustedVehicle, 0, len(candidates))
-	index := make(map[string]int, len(candidates))
 	for _, v := range candidates {
 		if now.Sub(v.Timestamp) > maxAge {
 			continue
@@ -320,22 +336,13 @@ func (s trustedSnapshot) eligibleVehicles(key TripKey, now time.Time, maxAge tim
 		if v.Timestamp.After(latest) {
 			continue
 		}
-		if v.VehicleID == "" {
-			out = append(out, v)
-			continue
-		}
 		if times := s.repeated[v.VehicleID]; len(times) != 0 {
-			after := sort.Search(len(times), func(i int) bool { return times[i].After(latest) })
-			if after > 0 && v.Timestamp.Before(times[after-1]) {
+			after := sort.Search(len(times), func(i int) bool { return times[i].at.After(latest) })
+			if after > 0 && v.feedOrder != times[after-1].feedOrder {
 				continue
 			}
 		}
-		if at, ok := index[v.VehicleID]; ok {
-			out[at] = v
-			continue
-		}
-		index[v.VehicleID] = len(out)
-		out = append(out, v)
+		out = append(out, v.TrustedVehicle)
 	}
 	return out
 }
