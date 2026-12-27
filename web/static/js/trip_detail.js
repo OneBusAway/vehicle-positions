@@ -40,6 +40,14 @@
     keyboard: false,
     zIndexOffset: 1000,
   });
+  const accuracyCircle = L.circle([0, 0], {
+    radius: 0,
+    color: "#2C63A8",
+    weight: 2,
+    dashArray: "4 3",
+    fillOpacity: 0.14,
+    interactive: false,
+  });
 
   const slider = byId("trip-slider");
   const playButton = byId("trip-play");
@@ -89,6 +97,11 @@
   // Draw the route-coloured trail with a dark casing and dashed gaps.
   function drawTrail() {
     trailLayer.clearLayers();
+    if (!points.length) {
+      accuracyCircle.remove();
+      metaLabel.textContent = "";
+      return;
+    }
     let run = [];
     const flush = () => {
       if (run.length > 1) {
@@ -169,6 +182,15 @@
     const time = clock.format(new Date(p.reported_at * 1000));
     let meta = "report " + (i + 1) + " of " + points.length;
     if (p.speed != null) meta += ", " + Math.round(p.speed * 3.6) + " km/h";
+    const hasAccuracy = Number.isFinite(p.accuracy) && p.accuracy >= 0;
+    const metres = Math.round(p.accuracy * 10) / 10;
+    meta += hasAccuracy ? ", GPS accuracy ±" + metres + " m" : ", GPS accuracy unavailable";
+    if (hasAccuracy && p.accuracy > 0) {
+      accuracyCircle.setLatLng(latLng(p)).setRadius(p.accuracy);
+      if (!map.hasLayer(accuracyCircle)) accuracyCircle.addTo(map);
+    } else {
+      accuracyCircle.remove();
+    }
     timeLabel.textContent = time;
     metaLabel.textContent = meta;
     slider.setAttribute("aria-valuetext", time + ", " + meta);
