@@ -43,6 +43,7 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 		name      string
 		url       string
 		secret    string
+		kinds     string
 		publicURL string
 		want      *AlertWebhookConfig
 		err       string
@@ -51,6 +52,14 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 		{name: "unset is off, secret and all", secret: "s", publicURL: "https://tracker.example.org", want: nil},
 		{name: "slack", url: slack, want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com"}},
 		{name: "spaces trimmed", url: "  " + slack + " ", want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com"}},
+		{name: "blank kinds sends every kind", url: slack, kinds: "  ", want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com"}},
+		{name: "kinds trimmed and deduplicated", url: slack, kinds: "quiet, not_moving, off_route,not_started,bunched, quiet ",
+			want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com", kinds: map[string]struct{}{
+				AlertQuiet: {}, AlertNotMoving: {}, AlertOffRoute: {}, AlertNotStarted: {}, AlertBunched: {},
+			}}},
+		{name: "unknown kind", url: slack, kinds: "quiet,XyZ0webhookToken", err: "ALERT_WEBHOOK_KINDS must contain comma-separated alert kinds: quiet, not_moving, off_route, not_started, bunched"},
+		{name: "empty kind", url: slack, kinds: "quiet,", err: "ALERT_WEBHOOK_KINDS must contain comma-separated alert kinds: quiet, not_moving, off_route, not_started, bunched"},
+		{name: "kinds ignored with the webhook off", kinds: "unknown", want: nil},
 		{name: "plain http with a port", url: "http://10.0.0.5:9000/hook", want: &AlertWebhookConfig{url: "http://10.0.0.5:9000/hook", Host: "10.0.0.5:9000"}},
 		{name: "signed", url: slack, secret: "webhook-signing-secret",
 			want: &AlertWebhookConfig{url: slack, Host: "hooks.slack.com", Secret: []byte("webhook-signing-secret")}},
@@ -77,6 +86,7 @@ func TestAlertWebhookConfigFromEnv(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ALERT_WEBHOOK_URL", tc.url)
 			t.Setenv("ALERT_WEBHOOK_SECRET", tc.secret)
+			t.Setenv("ALERT_WEBHOOK_KINDS", tc.kinds)
 			t.Setenv("PUBLIC_URL", tc.publicURL)
 
 			got, err := AlertWebhookConfigFromEnv()
@@ -581,13 +591,52 @@ func TestAlertWebhookStatusClearsExpiredLastRetryAt(t *testing.T) {
 type evictedOutboxStore struct {
 	AlertWebhookStore
 
-	mu         sync.Mutex
-	entry      WebhookOutboxEntry
-	leaseUntil time.Time
-	delivered  bool
-	claimCount int
-	delivCount int
-	enqueueErr error
+	mu          sync.Mutex
+	entry       WebhookOutboxEntry
+	leaseUntil  time.Time
+	delivered   bool
+	claimCount  int
+	delivCount  int
+	releasedIDs []int64
+	enqueueErr  error
+}
+
+func (s *evictedOutboxStore) ReleaseClaimedAlertWebhooks(
+	_ context.Context,
+	ids []int64,
+	now time.Time,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, id := range ids {
+		s.releasedIDs = append(s.releasedIDs, id)
+		if id == s.entry.ID {
+			s.leaseUntil = now
+		}
+	}
+	return nil
+}
+
+func (s *evictedOutboxStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.delivered {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+func (s *evictedOutboxStore) ListScheduledAlertWebhookRetries(
+	context.Context,
+	int,
+) ([]WebhookRetrySchedule, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.delivered && s.entry.Attempts > 0 && s.leaseUntil.After(time.Now()) {
+		return []WebhookRetrySchedule{{ID: s.entry.ID, NextAttemptAt: s.leaseUntil}}, nil
+	}
+	return nil, nil
 }
 
 func (s *evictedOutboxStore) EnqueueAlertWebhook(
@@ -677,6 +726,7 @@ func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
 		entry: WebhookOutboxEntry{
 			ID:        outboxID,
 			Payload:   body,
+			Attempts:  1,
 			CreatedAt: time.Now(),
 		},
 		enqueueErr: errors.New("outbox unavailable"),
@@ -723,11 +773,15 @@ func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
 	assert.Equal(t, 2, queueLen)
 	assert.False(t, stillClaimed, "evicting a durable outbox row must remove its ID from claimedIDs")
 
-	// While the lease is still active, claimPending does not reclaim it.
-	assert.False(t, h.claimPending())
+	store.mu.Lock()
+	released := append([]int64(nil), store.releasedIDs...)
+	store.mu.Unlock()
+	assert.Equal(t, []int64{outboxID}, released, "evicting a durable outbox row must release its outbox claim")
 
-	// Once the lease expires, claimPending reclaims the durable row.
-	store.expireLease()
+	status := h.status()
+	assert.True(t, status.RetryAt.IsZero(), "evicted lease-only row must not be reported as a scheduled retry")
+
+	// Because eviction released the claim lease, claimPending reclaims the row immediately.
 	require.True(t, h.claimPending())
 
 	h.wg.Add(1)
@@ -757,4 +811,334 @@ func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
 	assert.Equal(t, 1, delivCount)
 	assert.Equal(t, 2, claimCount)
 	assert.False(t, h.claimPending())
+}
+
+func TestAlertWebhookClaimPendingPrunesExpiredRetryDeadlines(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	future := time.Now().Add(time.Minute)
+	h := &alertWebhook{
+		store:      &retryAfterStopStore{},
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+		retryDeadlines: map[int64]time.Time{
+			1: time.Now().Add(-time.Second),
+			2: time.Now(),
+			3: future,
+		},
+	}
+
+	assert.False(t, h.claimPending())
+
+	h.mu.Lock()
+	_, hasExpired := h.retryDeadlines[1]
+	_, hasDue := h.retryDeadlines[2]
+	kept, hasFuture := h.retryDeadlines[3]
+	h.mu.Unlock()
+
+	assert.False(t, hasExpired, "expired retry deadline must be pruned")
+	assert.False(t, hasDue, "deadline at or before now must be pruned")
+	assert.True(t, hasFuture, "unexpired retry deadline guard must be kept")
+	assert.Equal(t, future, kept)
+}
+
+type recordingFailStore struct {
+	AlertWebhookStore
+
+	mu          sync.Mutex
+	failedCalls []recordedFailCall
+	deliveredID int64
+	deliveredAt int
+}
+
+type recordedFailCall struct {
+	id          int64
+	nextAttempt time.Time
+	attempts    int
+	maxAttempts int
+	lastErr     string
+}
+
+func (s *recordingFailStore) FailAlertWebhookAttempt(
+	_ context.Context,
+	id int64,
+	nextAttempt time.Time,
+	attempts int,
+	maxAttempts int,
+	lastErr string,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failedCalls = append(s.failedCalls, recordedFailCall{
+		id:          id,
+		nextAttempt: nextAttempt,
+		attempts:    attempts,
+		maxAttempts: maxAttempts,
+		lastErr:     lastErr,
+	})
+	return nil
+}
+
+func (s *recordingFailStore) MarkAlertWebhookDelivered(
+	_ context.Context,
+	id int64,
+	_ time.Time,
+	attempts int,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deliveredID = id
+	s.deliveredAt = attempts
+	return nil
+}
+
+func (s *recordingFailStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.failedCalls) == 0 {
+		return 0, nil
+	}
+	last := s.failedCalls[len(s.failedCalls)-1]
+	if last.attempts >= last.maxAttempts {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+func (s *recordingFailStore) ListScheduledAlertWebhookRetries(
+	context.Context,
+	int,
+) ([]WebhookRetrySchedule, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.failedCalls) == 0 {
+		return nil, nil
+	}
+	last := s.failedCalls[len(s.failedCalls)-1]
+	if last.attempts >= last.maxAttempts || !last.nextAttempt.After(time.Now()) {
+		return nil, nil
+	}
+	return []WebhookRetrySchedule{{ID: last.id, NextAttemptAt: last.nextAttempt}}, nil
+}
+
+func newTestDeliveryWebhook(t *testing.T, url string, timing AlertWebhookTiming, store AlertWebhookStore) *alertWebhook {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	return &alertWebhook{
+		cfg:        AlertWebhookConfig{url: url, Host: "test"},
+		store:      store,
+		timing:     timing,
+		client:     &http.Client{Timeout: time.Second},
+		ctx:        ctx,
+		cancel:     cancel,
+		wake:       make(chan struct{}, 1),
+		checkDone:  make(chan struct{}),
+		failed:     make(map[alertKey]struct{}),
+		claimedIDs: make(map[int64]struct{}),
+	}
+}
+
+func TestAlertWebhookDurableRetrySchedule(t *testing.T) {
+	payload := alertWebhookPayload{
+		ID:        "evt-durable-schedule",
+		Event:     alertRaised,
+		Kind:      AlertQuiet,
+		VehicleID: "bus-7",
+		TripID:    7,
+		Text:      "test alert",
+	}
+
+	t.Run("burst exhaustion on 500 schedules with future retryAt and attempts carried", func(t *testing.T) {
+		var posts int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer server.Close()
+
+		store := &recordingFailStore{}
+		timing := AlertWebhookTiming{
+			Timeout:       time.Second,
+			Backoff:       []time.Duration{time.Millisecond, time.Millisecond},
+			RetrySchedule: []time.Duration{30 * time.Second, time.Minute},
+			MaxAttempts:   6,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		before := time.Now()
+		result := h.deliver(payload, 0, true)
+		require.Error(t, result.err)
+		assert.Equal(t, 3, posts)
+		assert.Equal(t, 3, result.attempts)
+		assert.Equal(t, uint64(3), h.attemptCount.Load())
+		assert.True(t, result.retryAt.After(before.Add(29*time.Second)))
+
+		ev := alertWebhookEvent{outboxID: 10, payload: payload, key: alertKey{kind: AlertQuiet, tripID: 7}}
+		h.settle(ev, result)
+
+		require.Len(t, store.failedCalls, 1)
+		call := store.failedCalls[0]
+		assert.Equal(t, int64(10), call.id)
+		assert.Equal(t, 3, call.attempts)
+		assert.Equal(t, 6, call.maxAttempts)
+		assert.Equal(t, result.retryAt, call.nextAttempt)
+		assert.Equal(t, uint64(0), h.failedCount.Load())
+
+		status := h.status()
+		assert.True(t, status.RetryAt.Equal(result.retryAt))
+		require.NotNil(t, status.Last)
+		assert.True(t, status.Last.RetryAt.Equal(result.retryAt))
+	})
+
+	t.Run("later claim makes one attempt and succeeds after recovery", func(t *testing.T) {
+		var posts int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		store := &recordingFailStore{}
+		timing := AlertWebhookTiming{
+			Timeout:       time.Second,
+			Backoff:       []time.Duration{time.Millisecond, time.Millisecond},
+			RetrySchedule: []time.Duration{30 * time.Second},
+			MaxAttempts:   6,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		result := h.deliver(payload, 3, true)
+		require.NoError(t, result.err)
+		assert.Equal(t, 1, posts)
+		assert.Equal(t, 4, result.attempts)
+		assert.True(t, result.retryAt.IsZero())
+
+		ev := alertWebhookEvent{outboxID: 11, payload: payload, key: alertKey{kind: AlertQuiet, tripID: 7}}
+		h.settle(ev, result)
+
+		assert.Equal(t, int64(11), store.deliveredID)
+		assert.Equal(t, 4, store.deliveredAt)
+		assert.Equal(t, uint64(1), h.deliveredCount.Load())
+	})
+
+	t.Run("later claim clamps schedule delay and fails at cap", func(t *testing.T) {
+		var posts int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer server.Close()
+
+		store := &recordingFailStore{}
+		timing := AlertWebhookTiming{
+			Timeout:       time.Second,
+			Backoff:       []time.Duration{time.Millisecond},
+			RetrySchedule: []time.Duration{10 * time.Second, 20 * time.Second},
+			MaxAttempts:   5,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		// Round with previousAttempts=4 exceeds the 2-entry schedule, so clamps to 20s.
+		before := time.Now()
+		res := h.deliver(payload, 3, true)
+		require.Error(t, res.err)
+		assert.Equal(t, 1, posts)
+		assert.Equal(t, 4, res.attempts)
+		assert.True(t, res.retryAt.After(before.Add(19*time.Second)))
+
+		// Next claim reaches MaxAttempts=5, so returns unscheduled and settles as failed.
+		res = h.deliver(payload, 4, true)
+		require.Error(t, res.err)
+		assert.Equal(t, 2, posts)
+		assert.Equal(t, 5, res.attempts)
+		assert.True(t, res.retryAt.IsZero())
+
+		ev := alertWebhookEvent{outboxID: 12, payload: payload, key: alertKey{kind: AlertQuiet, tripID: 7}}
+		h.settle(ev, res)
+
+		require.Len(t, store.failedCalls, 1)
+		assert.Equal(t, 5, store.failedCalls[0].attempts)
+		assert.Equal(t, 5, store.failedCalls[0].maxAttempts)
+		assert.Equal(t, uint64(1), h.failedCount.Load())
+	})
+
+	t.Run("Retry-After beats schedule delay on round end", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+
+		timing := AlertWebhookTiming{
+			Timeout:       time.Second,
+			Backoff:       []time.Duration{time.Millisecond},
+			RetrySchedule: []time.Duration{15 * time.Second},
+			MaxAttempts:   5,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, nil)
+
+		before := time.Now()
+		res := h.deliver(payload, 2, true)
+		require.Error(t, res.err)
+		assert.Equal(t, 3, res.attempts)
+		assert.True(t, res.retryAt.After(before.Add(119*time.Second)))
+	})
+
+	t.Run("4xx fails immediately with no schedule", func(t *testing.T) {
+		var posts int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		defer server.Close()
+
+		timing := AlertWebhookTiming{
+			Timeout:       time.Second,
+			Backoff:       []time.Duration{time.Millisecond, time.Millisecond},
+			RetrySchedule: []time.Duration{30 * time.Second},
+			MaxAttempts:   6,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, nil)
+
+		res := h.deliver(payload, 0, true)
+		require.Error(t, res.err)
+		assert.Equal(t, 1, posts)
+		assert.Equal(t, 1, res.attempts)
+		assert.True(t, res.retryAt.IsZero())
+	})
+
+	t.Run("non-durable events never schedule", func(t *testing.T) {
+		var posts int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer server.Close()
+
+		timing := AlertWebhookTiming{
+			Timeout:       time.Second,
+			Backoff:       []time.Duration{time.Millisecond, time.Millisecond},
+			RetrySchedule: []time.Duration{30 * time.Second},
+			MaxAttempts:   10,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, nil)
+
+		res := h.deliver(payload, 0, false)
+		require.Error(t, res.err)
+		assert.Equal(t, 3, posts)
+		assert.Equal(t, 3, res.attempts)
+		assert.True(t, res.retryAt.IsZero())
+	})
+
+	t.Run("empty RetrySchedule and non-positive MaxAttempts fall back to defaults", func(t *testing.T) {
+		h := &alertWebhook{}
+		assert.Equal(t, defaultWebhookRetrySchedule, h.retrySchedule())
+		assert.Equal(t, defaultMaxWebhookAttempts, h.maxAttempts())
+	})
 }

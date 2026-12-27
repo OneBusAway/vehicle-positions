@@ -919,8 +919,9 @@ paths:
       description: |
         Returns a GTFS-RT `FeedMessage` with one `TripUpdate` per scheduled
         trip instance with a measured delay. When multiple vehicles report the
-        same trip ID, service date and start time, the newest eligible report
-        supplies the delay and vehicle ID. The Java OneBusAway server builds
+        same trip ID, service date and start time, the last published vehicle
+        keeps supplying the delay and vehicle ID while eligible. Otherwise
+        the most recently received eligible report wins. The Java OneBusAway server builds
         its vehicles from a trip updates feed, so it needs this one alongside
         the positions feed.
 
@@ -1239,9 +1240,10 @@ paths:
 
         The texts are trimmed and must be plain: one with an HTML tag or a
         control character is refused, since apps show a notice's text as it
-        is written. Each route and stop must be in the loaded schedule, and
-        a route named with a stop must call there. A notice whose `ends_at`
-        has already passed is refused.
+        is written. Each route and stop must be in the loaded schedule. A
+        stop target can also name a station with served platforms. A route
+        named with a stop or station must call there. A notice whose
+        `ends_at` has already passed is refused.
 
         `400` means the notice breaks one of these rules; `503` means no
         schedule is loaded, so there is no route or stop for a notice to
@@ -1439,6 +1441,18 @@ paths:
             Only what the account with this user id did: the changes it made,
             and its sign-ins and sign-outs. Failed sign-ins to it are left out,
             since who was at them is unknown.
+        - in: query
+          name: from
+          schema:
+            type: string
+            format: date
+          description: First date to include, using the schedule timezone or UTC if no schedule is loaded.
+        - in: query
+          name: through
+          schema:
+            type: string
+            format: date
+          description: Last date to include, using the same timezone. It must be on or after `from` when both are given.
         - $ref: '#/components/parameters/ListLimitQuery'
         - $ref: '#/components/parameters/ListOffsetQuery'
       responses:
@@ -1818,6 +1832,8 @@ paths:
         cap to set `has_more`, so a truncated response is distinguishable
         from an exact fit. A CSV body has no field to carry that in, so the
         CSV variant reports it in the `X-Has-More` response header.
+        Follow the `Link` header to continue within the original window.
+        Ties in the device timestamp are ordered by descending row ID.
       parameters:
         - in: query
           name: from
@@ -1835,6 +1851,13 @@ paths:
             type: integer
             format: int64
           description: End of the window, Unix seconds, inclusive. Defaults to the current server time.
+        - in: query
+          name: before_id
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          description: Exclusive row ID at the upper timestamp. Supplied with `to` in continuation links.
         - in: query
           name: limit
           required: false
@@ -1861,6 +1884,10 @@ paths:
             `trip_id` is prefixed with `'` when it starts with a character a
             spreadsheet would treat as a formula.
           headers:
+            Link:
+              description: Relative next-page link when more fixes remain, for either format.
+              schema:
+                type: string
             X-Has-More:
               description: |
                 Sent with the CSV variant, where it stands in for the JSON
@@ -2507,6 +2534,16 @@ paths:
         Paging is offset-based. The handler reads one row past `limit` to set
         `has_more`, so a truncated page is distinguishable from an exact fit.
       parameters:
+        - in: query
+          name: seen
+          schema:
+            type: string
+            enum: [never, recent, older]
+          description: |
+            Filter by recorded sign-in activity. `never` selects accounts with
+            no recorded sign-in or refresh, `recent` selects accounts last seen
+            within 30 days, and `older` selects accounts last seen earlier.
+            Omit to include all accounts.
         - $ref: '#/components/parameters/ListLimitQuery'
         - $ref: '#/components/parameters/ListOffsetQuery'
       responses:
@@ -3625,12 +3662,14 @@ components:
         - trip_db_id
         - route_id
         - driver_name
+        - occupancy_status
         - stop_id
         - stop_sequence
         - current_status
         - schedule_deviation_s
         - reported_at
         - updated_at
+        - agency_tag
       properties:
         vehicle_id:
           $ref: '#/components/schemas/VehicleID'
@@ -3639,6 +3678,9 @@ components:
           description: |
             The vehicle's label, or the vehicle id when the vehicle has no
             row in the vehicles table.
+        agency_tag:
+          type: string
+          description: Registry agency tag, or an empty string when the vehicle has no tag.
         latitude:
           type: number
           format: double
@@ -3662,6 +3704,10 @@ components:
           type: [string, 'null']
         driver_name:
           type: [string, 'null']
+        occupancy_status:
+          type: [string, 'null']
+          enum: [EMPTY, MANY_SEATS_AVAILABLE, FEW_SEATS_AVAILABLE, STANDING_ROOM_ONLY, CRUSHED_STANDING_ROOM_ONLY, FULL, NOT_ACCEPTING_PASSENGERS, null]
+          description: GTFS-RT occupancy named by the driver's latest accepted report, or null when omitted.
         stop_id:
           type: [string, 'null']
           description: |
@@ -3836,6 +3882,13 @@ components:
         description:
           type: string
           description: The rest of the notice, with its line breaks. Plain text.
+        language:
+          type: string
+          description: The stored BCP 47 language tag for the main text, when one was provided or inferred while writing translations.
+        translations:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoticeTranslation'
         url:
           type: string
           description: A page with more, or empty.
@@ -3895,6 +3948,16 @@ components:
           type: string
           maxLength: 1200
           description: Plain text. Its line breaks are kept.
+        language:
+          type: string
+          maxLength: 63
+          description: BCP 47 language tag for the main text. With translations, this uses the schedule language when omitted and is required if the schedule has none.
+        translations:
+          type: array
+          maxItems: 3
+          description: Additional copies of the header and description. Each language must be unique and differ from the main language.
+          items:
+            $ref: '#/components/schemas/NoticeTranslation'
         url:
           type: string
           maxLength: 500
@@ -3923,11 +3986,31 @@ components:
           items:
             $ref: '#/components/schemas/NoticeTarget'
 
+    NoticeTranslation:
+      type: object
+      additionalProperties: false
+      required: [language, header, description]
+      properties:
+        language:
+          type: string
+          maxLength: 63
+          description: BCP 47 language tag.
+        header:
+          type: string
+          maxLength: 120
+          description: One line of plain text.
+        description:
+          type: string
+          maxLength: 1200
+          description: Plain text. Its line breaks are kept.
+
     NoticeTarget:
       type: object
       description: |
-        A route (`route_id`), a stop (`stop_id`), or a route at one stop
-        (both). The ids are the schedule's.
+        A route (`route_id`), a stop or station (`stop_id`), or a route at
+        one stop or station (both). The ids are the schedule's. A station
+        resolves to its served platform stops in the service alerts feed,
+        limited to platforms the named route serves when `route_id` is set.
       properties:
         route_id:
           type: string

@@ -85,8 +85,8 @@ type tripPlace struct {
 // the hint carries forward, so a detour does not cost the vehicle its pass.
 //
 // A placed report also says how far from its timetable it put the vehicle
-// (scheduleDeviation), against the run timetableDay finds, and when that run is
-// due at the stop, and, when the locator predicts arrivals, when the vehicle
+// (scheduleDeviation), when that run is due at the stop and, when the
+// locator predicts arrivals, when the vehicle
 // is expected at each stop ahead. An unplaced one says nothing: a vehicle off
 // its route is not early or late on it.
 func (l *TripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace {
@@ -121,15 +121,15 @@ func (l *TripLocator) locate(loc *model.LocationReport, hint *float64) tripPlace
 		place.stopID, place.stopSequence = stop.StopID, stop.Sequence
 		place.stoppedAt = stop.AlongShape-along <= StoppedAtDistance
 	}
-	if date, dayStart, ok := timetableDay(ix, trip, loc); ok {
+	if date, origin, ok := runTimetableOrigin(ix, trip, loc); ok {
 		// scheduleDeviation judges the vehicle by the same stop, so it is
 		// named whenever the deviation is known.
 		at := time.Unix(loc.Timestamp, 0)
-		if d, ok := scheduleDeviation(trip, dayStart, along, at); ok {
-			arrival := dayStart.Add(stop.Arrival)
+		if d, ok := scheduleDeviation(trip, origin, along, at); ok {
+			arrival := origin.Add(stop.Arrival)
 			place.deviation, place.scheduledArrival, place.scheduledDate = &d, &arrival, date
 			if l.predict != nil {
-				place.arrivals = l.predict(trip, dayStart, ix.Timezone(), along, at, d)
+				place.arrivals = l.predict(trip, origin, ix.Timezone(), along, at, d)
 			}
 		}
 	}

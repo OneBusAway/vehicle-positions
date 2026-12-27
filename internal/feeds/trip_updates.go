@@ -3,6 +3,7 @@ package feeds
 import (
 	"cmp"
 	"net/http"
+	"sync"
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
@@ -16,14 +17,22 @@ import (
 // the same tracker as the positions feed, with the same staleness, and is
 // mounted behind the same feed auth.
 func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
+	var mu sync.Mutex
+	winners := make(map[tripInstance]string)
 	return func(w http.ResponseWriter, r *http.Request) {
-		writeFeed(w, r, buildTripUpdates(tracker.ActiveVehicles()))
+		mu.Lock()
+		feed := buildTripUpdates(tracker.ActiveVehicles(), winners)
+		mu.Unlock()
+		writeFeed(w, r, feed)
 	}
 }
 
+type tripInstance struct{ id, date, startTime string }
+
 // buildTripUpdates reports one TripUpdate per trip instance with a measured
-// delay. If multiple vehicles report the same instance, use the newest
-// report. A OneBusAway server reads a TripUpdate without a delay as
+// delay. Keep the last published vehicle while it still has an eligible
+// report. Otherwise use the newest receipt, with report time and vehicle
+// ID breaking ties. A OneBusAway server reads a TripUpdate without a delay as
 // exactly on time and predicts every later stop from it, so a vehicle whose
 // delay is not known is left out, not published as on time. A vehicle with
 // predicted arrivals has a stop_time_update for each stop ahead
@@ -33,11 +42,11 @@ func HandleGetTripUpdates(tracker *tracking.Tracker) http.HandlerFunc {
 // Rider-derived trips are not passed in: their positions are already an
 // estimate from riders' reports, and a delay worked out from them would be a
 // guess on a guess.
-func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
+func buildTripUpdates(vehicles []*tracking.VehicleState, winners map[tripInstance]string) *gtfsrt.FeedMessage {
 	clock := newFeedClock(time.Now())
 
-	type tripInstance struct{ id, date, startTime string }
 	type report struct {
+		instance  tripInstance
 		vehicle   *tracking.VehicleState
 		timestamp uint64
 	}
@@ -52,21 +61,28 @@ func buildTripUpdates(vehicles []*tracking.VehicleState) *gtfsrt.FeedMessage {
 			continue
 		}
 		key := tripInstance{v.TripID, v.ServiceDate(), v.StartTime}
+		candidate := report{instance: key, vehicle: v, timestamp: ts}
 		if i, found := index[key]; found {
 			prev := reports[i].vehicle
-			if cmp.Or(cmp.Compare(v.Timestamp, prev.Timestamp), v.UpdatedAt.Compare(prev.UpdatedAt),
-				cmp.Compare(v.VehicleID, prev.VehicleID)) > 0 {
-				reports[i] = report{vehicle: v, timestamp: ts}
+			winner := winners[key]
+			newer := cmp.Or(v.UpdatedAt.Compare(prev.UpdatedAt), cmp.Compare(v.Timestamp, prev.Timestamp),
+				cmp.Compare(v.VehicleID, prev.VehicleID)) > 0
+			if v.VehicleID == winner || (prev.VehicleID != winner && newer) {
+				reports[i] = candidate
 			}
 		} else {
 			index[key] = len(reports)
-			reports = append(reports, report{vehicle: v, timestamp: ts})
+			reports = append(reports, candidate)
 		}
 	}
 
+	clear(winners)
 	entities := make([]*gtfsrt.FeedEntity, 0, len(reports))
 	for _, selected := range reports {
 		v := selected.vehicle
+		if winners != nil {
+			winners[selected.instance] = v.VehicleID
+		}
 		// In whole seconds, rounded as the admin live answer rounds it.
 		delay := v.ScheduleDeviation.Round(time.Second)
 		seconds := proto.Int32(int32(delay / time.Second))
@@ -133,8 +149,8 @@ func predictedUpdates(arrivals []tracking.PredictedArrival) []*gtfsrt.TripUpdate
 // known, and so whether the trip updates feed publishes it: it needs a
 // measured ScheduleDeviation, and with it
 //   - a trip_id: a route-only report names no trip to be late on;
-//   - a trip run by timetable: a trip in frequencies.txt has stop times that
-//     are only the pattern of its runs, so no timetable to be late against;
+//   - a scheduled run, including an exact frequency departure: a run by
+//     headway alone has no timetable to be late against;
 //   - a stop, and when the timetable has the vehicle reach it, to carry the
 //     delay and the arrival time in the stop_time_update the validator
 //     requires.

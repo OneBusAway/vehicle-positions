@@ -55,9 +55,17 @@ type AlertWebhookTiming struct {
 	Interval time.Duration
 	// Timeout bounds one attempt at a post.
 	Timeout time.Duration
-	// Backoff is the wait before each retry; there are as many retries as
-	// waits.
+	// Backoff is the wait before each retry in the first claim's inline burst;
+	// there are as many inline retries as waits.
 	Backoff []time.Duration
+	// RetrySchedule is the delay before each durable retry round after the
+	// first claim's inline burst fails, clamped to the last entry beyond the
+	// slice. Empty slices use the default schedule.
+	RetrySchedule []time.Duration
+	// MaxAttempts caps the total delivery attempts across all durable claims
+	// before an outbox row is marked failed. Non-positive values use the
+	// default cap.
+	MaxAttempts int
 	// MaxRetryAfter caps a receiver-requested Retry-After delay. Non-positive
 	// values use the 24-hour default.
 	MaxRetryAfter time.Duration
@@ -74,9 +82,14 @@ type AlertWebhookTiming struct {
 // threshold, ALERT_QUIET_AFTER.
 //
 // A chat service answers in well under a second, so the 5-second timeout only
-// has to ride out a slow mobile link. The retries after 1, 2 and 4 seconds
-// outlast a dropped connection or a receiver restarting, and the worst case for
-// one post, four timeouts and the three waits, is 27 seconds, under one check.
+// has to ride out a slow mobile link. On the first claim, retries after 1, 2
+// and 4 seconds outlast a dropped connection or a receiver restarting, and the
+// worst case for that inline burst, four timeouts and the three waits, is 27
+// seconds, under one check. If a durable post still fails transiently after
+// that burst, it is scheduled back in the outbox for single-attempt rounds
+// after 30s, 1m, 2m, 5m, 15m and 30m up to 10 total attempts: 27s for the
+// first burst, 53m30s of waits and 30s of timeouts across the six follow-up
+// attempts, or 54m27s in the worst case without a longer Retry-After.
 // A pilot fleet does not raise or clear 100 alerts between two checks, so the
 // queue fills only when the receiver has been down a while, and then the
 // newest posts are the ones worth keeping.
@@ -85,6 +98,8 @@ func DefaultAlertWebhookTiming() AlertWebhookTiming {
 		Interval:      30 * time.Second,
 		Timeout:       5 * time.Second,
 		Backoff:       []time.Duration{time.Second, 2 * time.Second, 4 * time.Second},
+		RetrySchedule: []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute},
+		MaxAttempts:   10,
 		MaxRetryAfter: 24 * time.Hour,
 		QueueSize:     100,
 	}
@@ -104,13 +119,14 @@ type AlertWebhookConfig struct {
 	// PublicURL is PUBLIC_URL with no trailing slash, "" when posts carry no
 	// link.
 	PublicURL string
+	// kinds limits new raises to ALERT_WEBHOOK_KINDS. Nil includes every kind.
+	kinds map[string]struct{}
 }
 
-// AlertWebhookConfigFromEnv reads ALERT_WEBHOOK_URL, ALERT_WEBHOOK_SECRET and
-// PUBLIC_URL. It returns nil when ALERT_WEBHOOK_URL is unset, which leaves the
-// webhook off. A URL that is not http or https is an error, and so is a bad
-// PUBLIC_URL whether or not the webhook is on, so a typo fails at startup
-// rather than when the first alert goes out.
+// AlertWebhookConfigFromEnv reads ALERT_WEBHOOK_URL, ALERT_WEBHOOK_SECRET,
+// ALERT_WEBHOOK_KINDS and PUBLIC_URL. It returns nil when ALERT_WEBHOOK_URL
+// is unset. Invalid settings fail at startup. PUBLIC_URL is checked even when
+// the webhook is off.
 func AlertWebhookConfigFromEnv() (*AlertWebhookConfig, error) {
 	publicURL, err := parsePublicURL(os.Getenv("PUBLIC_URL"))
 	if err != nil {
@@ -124,16 +140,39 @@ func AlertWebhookConfigFromEnv() (*AlertWebhookConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	kinds, err := parseWebhookKinds(os.Getenv("ALERT_WEBHOOK_KINDS"))
+	if err != nil {
+		return nil, err
+	}
 	cfg := &AlertWebhookConfig{
 		url:       raw,
 		Host:      u.Host,
 		TextOnly:  strings.EqualFold(u.Hostname(), googleChatHost),
 		PublicURL: publicURL,
+		kinds:     kinds,
 	}
 	if secret := os.Getenv("ALERT_WEBHOOK_SECRET"); secret != "" {
 		cfg.Secret = []byte(secret)
 	}
 	return cfg, nil
+}
+
+func parseWebhookKinds(raw string) (map[string]struct{}, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	kinds := make(map[string]struct{})
+	for value := range strings.SplitSeq(raw, ",") {
+		kind := strings.TrimSpace(value)
+		switch kind {
+		case AlertQuiet, AlertNotMoving, AlertOffRoute, AlertNotStarted, AlertBunched:
+			kinds[kind] = struct{}{}
+		default:
+			return nil, fmt.Errorf("ALERT_WEBHOOK_KINDS must contain comma-separated alert kinds: %s, %s, %s, %s, %s",
+				AlertQuiet, AlertNotMoving, AlertOffRoute, AlertNotStarted, AlertBunched)
+		}
+	}
+	return kinds, nil
 }
 
 // parsePublicURL reads PUBLIC_URL, the address dispatchers open the admin site
@@ -726,6 +765,11 @@ func (h *alertWebhook) check(now time.Time) {
 		h.enqueue(h.eventWithHistory(alertCleared, a, histID))
 	}
 	for _, a := range alerts {
+		// Leave tracked alerts eligible for their clear, even if their kind
+		// was deselected after their raise was queued before a restart.
+		if _, allowed := h.cfg.kinds[a.Kind]; h.cfg.kinds != nil && !allowed {
+			continue
+		}
 		key := keyOf(a)
 		if _, ok := h.open[key]; ok {
 			continue
@@ -861,7 +905,9 @@ func AheadWords(a *AlertAhead) string {
 }
 
 // enqueue adds ev to the queue without waiting, so a slow receiver never holds
-// up a check. A full queue drops its oldest post.
+// up a check. When the queue is full (including held posts), it evicts the
+// oldest queued post, or drops the incoming post if the queue is empty and
+// held or in-flight posts fill capacity.
 func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 	if ev.createdAt.IsZero() {
 		ev.createdAt = time.Now()
@@ -930,6 +976,15 @@ func (h *alertWebhook) enqueue(ev alertWebhookEvent) {
 			"event", dropped.payload.Event,
 			"kind", dropped.payload.Kind,
 			"vehicle_id", dropped.payload.VehicleID)
+		if !dropNew && h.store != nil && dropped.outboxID != 0 {
+			// Release the lease now so an evicted row is claimable again
+			// immediately instead of waiting out the claim lease after Stop.
+			releaseCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if err := h.store.ReleaseClaimedAlertWebhooks(releaseCtx, []int64{dropped.outboxID}, time.Now()); err != nil {
+				slog.Error("alert webhook: release evicted outbox claim", "id", dropped.outboxID, "error", err)
+			}
+			cancel()
+		}
 	}
 	if dropNew {
 		return
@@ -1096,10 +1151,21 @@ func (h *alertWebhook) claimPending() bool {
 	if h.store == nil || h.ctx.Err() != nil {
 		return false
 	}
+	// Prune expired in-memory Retry-After guards on every claim cycle so rows
+	// delivered by another instance do not linger in retryDeadlines.
+	now := time.Now()
+	h.mu.Lock()
+	for id, deadline := range h.retryDeadlines {
+		if !deadline.After(now) {
+			delete(h.retryDeadlines, id)
+		}
+	}
+	h.mu.Unlock()
+
 	claimCtx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 	defer cancel()
 
-	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, time.Now(), 10)
+	entries, err := h.store.ClaimPendingAlertWebhooks(claimCtx, now, 10)
 	if err != nil {
 		if h.ctx.Err() == nil {
 			slog.Error("alert webhook: claim pending outbox", "error", err)
@@ -1118,7 +1184,7 @@ func (h *alertWebhook) claimPending() bool {
 	}
 
 	added := false
-	now := time.Now()
+	now = time.Now()
 	for _, entry := range entries {
 		if _, alreadyClaimed := h.claimedIDs[entry.ID]; alreadyClaimed {
 			continue
@@ -1251,7 +1317,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 				ev.outboxID,
 				result.retryAt,
 				result.attempts,
-				h.maxWebhookAttempts(),
+				h.maxAttempts(),
 				result.err.Error(),
 			)
 			if storeErr == nil || attempt == 2 {
@@ -1298,9 +1364,39 @@ func (h *alertWebhook) maxWebhookAttempts() int {
 	return 1 + len(h.timing.Backoff)
 }
 
-// deliver posts p, retrying after each configured backoff. For a durable
-// outbox event, a valid Retry-After response defers the next attempt instead of
-// sleeping in the sender goroutine.
+func (h *alertWebhook) retrySchedule() []time.Duration {
+	if len(h.timing.RetrySchedule) > 0 {
+		return h.timing.RetrySchedule
+	}
+	return defaultWebhookRetrySchedule
+}
+
+func (h *alertWebhook) maxAttempts() int {
+	if h.timing.MaxAttempts > 0 {
+		return h.timing.MaxAttempts
+	}
+	return defaultMaxWebhookAttempts
+}
+
+func (h *alertWebhook) retryDelay(attempts int) time.Duration {
+	schedule := h.retrySchedule()
+	// Offset by the initial inline burst so RetrySchedule[0] is the delay
+	// after the burst finishes; clamp mid-burst callers and beyond-slice
+	// rounds to the ends of the schedule.
+	idx := attempts - h.maxWebhookAttempts()
+	if idx < 0 {
+		idx = 0
+	} else if idx >= len(schedule) {
+		idx = len(schedule) - 1
+	}
+	return schedule[idx]
+}
+
+// deliver posts p. On a durable event's first claim it runs the inline burst
+// with Backoff sleeps; later claims make a single attempt without sleeping.
+// A transient failure that ends a round before maxAttempts() schedules a
+// durable retry at max(scheduleDelay, Retry-After). A valid Retry-After during
+// the inline burst defers immediately instead of sleeping in the sender.
 func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, durable bool) webhookDeliveryResult {
 	var body []byte
 	var err error
@@ -1315,21 +1411,36 @@ func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, dura
 		return webhookDeliveryResult{attempts: previousAttempts, err: &webhookFailure{plain: "The post could not be encoded", err: fmt.Errorf("encode the post: %w", err)}}
 	}
 
-	maxAttempts := h.maxWebhookAttempts()
+	var maxAttempts, roundLimit int
+	if durable {
+		maxAttempts = h.maxAttempts()
+		if previousAttempts == 0 {
+			roundLimit = min(h.maxWebhookAttempts(), maxAttempts)
+		} else {
+			roundLimit = previousAttempts + 1
+		}
+	} else {
+		maxAttempts = h.maxWebhookAttempts()
+		roundLimit = maxAttempts
+	}
 	attempts := previousAttempts
-	for attempts < maxAttempts {
+	for attempts < roundLimit {
 		retry, retryAfter, postErr := h.post(body)
 		attempts++
 		h.attemptCount.Add(1)
 		if postErr == nil || !retry {
 			return webhookDeliveryResult{attempts: attempts, err: postErr}
 		}
-		if retryAfter > 0 && attempts < maxAttempts && durable {
+		if durable && retryAfter > 0 && attempts < roundLimit {
 			backoff := h.timing.Backoff[attempts-1]
 			delay := max(retryAfter, backoff)
 			return webhookDeliveryResult{attempts: attempts, err: postErr, retryAt: time.Now().Add(delay)}
 		}
-		if attempts == maxAttempts {
+		if attempts == roundLimit {
+			if durable && attempts < maxAttempts {
+				delay := max(retryAfter, h.retryDelay(attempts))
+				return webhookDeliveryResult{attempts: attempts, err: postErr, retryAt: time.Now().Add(delay)}
+			}
 			return webhookDeliveryResult{attempts: attempts, err: postErr}
 		}
 		select {
@@ -1385,7 +1496,19 @@ func (h *alertWebhook) post(body []byte) (retry bool, retryAfter time.Duration, 
 	return retry, retryAfter, err
 }
 
-const defaultMaxWebhookRetryAfter = 24 * time.Hour
+const (
+	defaultMaxWebhookRetryAfter = 24 * time.Hour
+	defaultMaxWebhookAttempts   = 10
+)
+
+var defaultWebhookRetrySchedule = []time.Duration{
+	30 * time.Second,
+	time.Minute,
+	2 * time.Minute,
+	5 * time.Minute,
+	15 * time.Minute,
+	30 * time.Minute,
+}
 
 func (h *alertWebhook) maxRetryAfter() time.Duration {
 	if h.timing.MaxRetryAfter > 0 {
