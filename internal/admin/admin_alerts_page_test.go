@@ -559,7 +559,7 @@ func (f *failingWebhookAdminStore) ListFailedAlertWebhooks(ctx context.Context, 
 func (f *failingWebhookAdminStore) CountRetryableAlertWebhooks(ctx context.Context) (int, error) {
 	f.retryableCallCount++
 	if f.retryableErr != nil {
-		return 0, f.retryableErr
+		return 1, f.retryableErr
 	}
 	return f.NoopStore.CountRetryableAlertWebhooks(ctx)
 }
