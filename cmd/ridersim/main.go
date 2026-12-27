@@ -406,15 +406,17 @@ func (r *riderRun) walk(ctx context.Context) (string, error) {
 		// The ride is over one way or another: send whatever is buffered, so
 		// the server sees the last of the trip, then end it. A server-side
 		// ending during that final batch wins — it is the real reason.
-		if ctx.Err() == nil {
-			reason, err := r.flush(ctx)
-			if err != nil {
-				return r.abandon(err)
-			}
-			if reason != "" {
-				return reason, nil
-			}
+		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpTimeout)
+		reason, err := r.flush(final)
+		cancel()
+		if err != nil {
+			return r.abandon(err)
 		}
+		if reason != "" {
+			return reason, nil
+		}
+		// There is no next tick after a final rate limit or timeout.
+		r.dropped += len(r.buf)
 		return r.end(clientReason)
 	}
 }
