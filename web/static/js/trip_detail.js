@@ -321,7 +321,8 @@
   // setPoints shows a new trail, keeping the marker on the newest report if
   // it was there, as it is when the page opens.
   function setPoints(fresh) {
-    const following = !points.length || index >= points.length - 1;
+    const selected = points[index];
+    const following = !selected || index >= points.length - 1;
     points = fresh;
     drawTrail();
     const empty = points.length === 0;
@@ -336,11 +337,15 @@
     drawTimeline();
     slider.max = String(points.length - 1);
     if (!map.hasLayer(marker)) marker.addTo(map);
-    if (following && !playing) {
+    if (playing) {
+      const next = points.findIndex(point => point.reported_at > playClock);
+      showReport(next < 0 ? points.length - 1 : Math.max(0, next - 1));
+      thumb.style.left = along(playClock) + "%";
+    } else if (following) {
       goTo(points.length - 1);
     } else {
-      showReport(Math.min(index, points.length - 1));
-      thumb.style.left = along(playClock) + "%";
+      const savedIndex = points.findIndex(point => point.id === selected.id);
+      goTo(savedIndex < 0 ? nearestReport(playClock) : savedIndex);
     }
   }
 
