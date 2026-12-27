@@ -89,15 +89,18 @@ func (h *FeedHealth) tally(hour int64) *hourTally {
 	return &h.hour
 }
 
-// restoreHours keeps the closed hours in store from now on, and carries on
-// the hour in progress from its row, when a server stopped in this hour saved
-// one. On an error the hour starts from what this server counts, and the row
-// is replaced when the hour closes.
-func (h *FeedHealth) restoreHours(ctx context.Context, store HealthHourStore) error {
+// restoreHours attaches the store and carries on the hour in progress
+// from its checkpoint. It returns the hour so the writer can retry a
+// failed read even after the clock has moved into a later hour.
+func (h *FeedHealth) restoreHours(ctx context.Context, store HealthHourStore) (int64, error) {
 	h.mu.Lock()
 	h.store = store
 	current := h.tally(unixHour(h.now())).hour
 	h.mu.Unlock()
+	return current, h.restoreHour(ctx, store, current)
+}
+
+func (h *FeedHealth) restoreHour(ctx context.Context, store HealthHourStore, current int64) error {
 	if store == nil {
 		return nil
 	}
@@ -247,6 +250,9 @@ func ParseHealthDays(r *http.Request) (days int, ok bool) {
 type HealthHourWriter struct {
 	health   *FeedHealth
 	interval time.Duration
+	// A failed startup read must be retried before replacing the checkpoint.
+	restoreStore HealthHourStore
+	restoreAt    int64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -257,12 +263,14 @@ type HealthHourWriter struct {
 // StartHealthHours has h keep its hours in store: it carries on the hour in
 // progress from store, then starts saving closed and in-progress counts.
 func StartHealthHours(ctx context.Context, h *FeedHealth, store HealthHourStore, interval time.Duration) *HealthHourWriter {
-	if err := h.restoreHours(ctx, store); err != nil {
-		slog.Warn("feed health hour in progress not carried on", "error", err)
-	}
+	current, err := h.restoreHours(ctx, store)
 	// A background job outlives any request, so it owns its context.
 	jobCtx, cancel := context.WithCancel(context.Background())
 	w := &HealthHourWriter{health: h, interval: interval, ctx: jobCtx, cancel: cancel}
+	if err != nil {
+		slog.Warn("feed health hour restore will retry before saving", "error", err)
+		w.restoreStore, w.restoreAt = store, current
+	}
 	w.wg.Go(w.run)
 	return w
 }
@@ -274,12 +282,23 @@ func (w *HealthHourWriter) run() {
 	for {
 		select {
 		case <-ticker.C:
-			w.health.saveClosedHours(w.ctx)
-			w.health.saveHourInProgress(w.ctx, &previous)
+			w.save(w.ctx, &previous)
 		case <-w.ctx.Done():
 			return
 		}
 	}
+}
+
+func (w *HealthHourWriter) save(ctx context.Context, previous *HealthHour) {
+	if w.restoreStore != nil {
+		if err := w.health.restoreHour(ctx, w.restoreStore, w.restoreAt); err != nil {
+			slog.Warn("feed health hours not saved while restore is pending", "error", err)
+			return
+		}
+		w.restoreStore = nil
+	}
+	w.health.saveClosedHours(ctx)
+	w.health.saveHourInProgress(ctx, previous)
 }
 
 // Stop ends the checks, then saves the hours closed and the one in progress,
@@ -291,7 +310,6 @@ func (w *HealthHourWriter) Stop() {
 		w.wg.Wait()
 		ctx, cancel := context.WithTimeout(context.Background(), healthHourSaveTimeout)
 		defer cancel()
-		w.health.saveClosedHours(ctx)
-		w.health.saveHourInProgress(ctx, nil)
+		w.save(ctx, nil)
 	})
 }

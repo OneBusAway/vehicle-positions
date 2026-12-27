@@ -74,7 +74,8 @@ var healthTestHour = time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
 func newStoredFeedHealth(t *testing.T, clock *healthTestClock, store HealthHourStore) *FeedHealth {
 	t.Helper()
 	h := NewFeedHealth(clock.now)
-	require.NoError(t, h.restoreHours(context.Background(), store))
+	_, err := h.restoreHours(context.Background(), store)
+	require.NoError(t, err)
 	return h
 }
 
@@ -469,7 +470,8 @@ func TestFeedHealthHours_ARestoreErrorStartsTheHourEmpty(t *testing.T) {
 	store.listErr = errors.New("connection refused")
 	h := NewFeedHealth(newHealthTestClock(healthTestStart).now)
 
-	assert.Error(t, h.restoreHours(context.Background(), store))
+	_, err := h.restoreHours(context.Background(), store)
+	assert.Error(t, err)
 	h.record(HealthReports, http.StatusCreated)
 	store.listErr = nil
 	hours, err := h.hourly(context.Background(), 1)
@@ -477,12 +479,38 @@ func TestFeedHealthHours_ARestoreErrorStartsTheHourEmpty(t *testing.T) {
 	assert.Equal(t, ReportOutcomes{Accepted: 1}, hours[healthDayHours-1].Reports, "the store is still used")
 }
 
+func TestFeedHealthHours_RecoversAStartupReadFailureBeforeSaving(t *testing.T) {
+	clock := newHealthTestClock(healthTestStart)
+	store := newFakeHourStore()
+	store.rows[healthTestHour] = HealthHour{
+		Hour: healthTestHour, Reports: ReportOutcomes{Accepted: 10}, Vehicles: 3,
+	}
+	store.listErr = errors.New("connection refused")
+	h := NewFeedHealth(clock.now)
+	writer := StartHealthHours(t.Context(), h, store, time.Hour)
+	t.Cleanup(writer.Stop)
+
+	h.record(HealthReports, http.StatusCreated)
+	clock.advance(time.Hour)
+	h.record(HealthFeed, http.StatusOK)
+	store.listErr = nil
+	writer.Stop()
+
+	rows, err := store.ListFeedHealthHours(t.Context(), healthTestHour, healthTestHour.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, []HealthHour{
+		{Hour: healthTestHour, Reports: ReportOutcomes{Accepted: 11}, Vehicles: 3},
+		{Hour: healthTestHour.Add(time.Hour), Feed: FeedOutcomes{Served: 1}},
+	}, rows)
+}
+
 func TestFeedHealthHours_NilStoreKeepsHoursInMemory(t *testing.T) {
 	clock := newHealthTestClock(healthTestStart)
 	h := NewFeedHealth(clock.now)
 	ctx := context.Background()
 
-	require.NoError(t, h.restoreHours(ctx, nil))
+	_, err := h.restoreHours(ctx, nil)
+	require.NoError(t, err)
 	h.record(HealthReports, http.StatusCreated)
 	clock.advance(time.Hour)
 	h.record(HealthReports, http.StatusCreated)
