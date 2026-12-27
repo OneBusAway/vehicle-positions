@@ -7,6 +7,7 @@ package feeds
 import (
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +30,7 @@ type EstimateSource interface {
 
 // HandleGetFeed serves the GTFS-RT VehiclePositions feed: the tracker's
 // active driver vehicles and the rider estimates, or only one half of them
-// with ?source=driver or ?source=rider.
+// with ?source=driver or ?source=rider. An optional route_id limits either source.
 func HandleGetFeed(tracker *tracking.Tracker, estimates EstimateSource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var (
@@ -38,11 +39,17 @@ func HandleGetFeed(tracker *tracking.Tracker, estimates EstimateSource) http.Han
 		)
 		// source selects which half of the feed to publish; an unrecognised
 		// value matches neither half and is rejected rather than served empty.
-		source := r.URL.Query().Get("source")
+		query := r.URL.Query()
+		source := query.Get("source")
 		wantDriver := source == "" || source == "all" || source == "driver"
 		wantRider := source == "" || source == "all" || source == "rider"
 		if !wantDriver && !wantRider {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid source"})
+			return
+		}
+		routeID := query.Get("route_id")
+		if err := model.ValidateTripField("route_id", routeID); err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		if wantDriver {
@@ -51,7 +58,13 @@ func HandleGetFeed(tracker *tracking.Tracker, estimates EstimateSource) http.Han
 		if wantRider {
 			ests = estimates.Estimates(time.Now())
 		}
-		writeFeed(w, r, buildFeed(vehicles, ests))
+		feed := buildFeed(vehicles, ests)
+		if routeID != "" {
+			feed.Entity = slices.DeleteFunc(feed.Entity, func(entity *gtfsrt.FeedEntity) bool {
+				return entity.GetVehicle().GetTrip().GetRouteId() != routeID
+			})
+		}
+		writeFeed(w, r, feed)
 	}
 }
 

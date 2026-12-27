@@ -3,10 +3,12 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	gtfsrt "github.com/OneBusAway/go-gtfs/proto"
+	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds"
 	"github.com/OneBusAway/vehicle-positions/internal/feeds/feedstest"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
@@ -58,4 +60,30 @@ func TestHandleGetFeed_SourceFilter(t *testing.T) {
 	var feed gtfsrt.FeedMessage
 	require.NoError(t, protojson.Unmarshal(w.Body.Bytes(), &feed))
 	assert.Empty(t, feed.Entity)
+}
+
+func TestHandleGetFeed_FiltersExactRouteForBothSources(t *testing.T) {
+	tracker := tracking.NewTracker(5 * time.Minute)
+	t.Cleanup(tracker.Stop)
+	for id, routeID := range map[string]string{"driver-r2": "R2", "driver-r2-alt": "R2-alt", "driver-unassigned": ""} {
+		tracker.Update(&model.LocationReport{VehicleID: id, RouteID: routeID, Latitude: 47.6, Longitude: -122.33, Timestamp: time.Now().Unix()})
+	}
+	riderEstimate := feedstest.SampleEstimate()
+	riderEstimate.RouteID = "R2"
+	otherEstimate := riderEstimate
+	otherEstimate.RouteID = "R2-alt"
+	otherEstimate.Key.TripID = "other-rider-trip"
+	h := feeds.HandleGetFeed(tracker, staticEstimates{riderEstimate, otherEstimate})
+	const base = "/gtfs-rt/vehicle-positions"
+	selected := apitest.FetchFeed(t, h, base+"?route_id=R2")
+	require.Len(t, selected.GetEntity(), 2)
+	for _, vehicle := range selected.GetEntity() {
+		assert.Equal(t, "R2", vehicle.GetVehicle().GetTrip().GetRouteId())
+	}
+	assert.Empty(t, apitest.FetchFeed(t, h, base+"?route_id=R").GetEntity())
+	assert.Len(t, apitest.FetchFeed(t, h, base+"?route_id=R2&source=rider").GetEntity(), 1)
+	assert.Len(t, apitest.FetchFeed(t, h, base).GetEntity(), 5, "filtered requests do not change unfiltered results")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, base+"?route_id="+strings.Repeat("x", model.MaxTripFieldLength+1), nil))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

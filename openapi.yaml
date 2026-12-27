@@ -882,6 +882,13 @@ paths:
             Which half of the feed to publish. Omitted or `all` returns both.
             An unrecognised value matches neither half, so it is rejected
             rather than served as an empty feed.
+        - in: query
+          name: route_id
+          schema:
+            type: string
+          description: |
+            Exact GTFS route ID to include across the selected sources.
+            An empty value returns all routes. An unseen route returns an empty feed.
       responses:
         '200':
           description: GTFS-RT FeedMessage.
@@ -896,7 +903,7 @@ paths:
                 type: object
                 description: protojson-encoded GTFS-RT `FeedMessage`.
         '400':
-          description: '`source` was not one of `all`, `driver` or `rider`.'
+          description: Invalid source selection or route ID.
           content:
             application/json:
               schema:
