@@ -209,10 +209,11 @@
   // goTo moves the marker to report i and the playback time with it.
   function goTo(i) {
     playClock = points[i].reported_at;
-    marker.setLatLng(latLng(points[i]));
+    const position = latLng(points[i]);
+    marker.setLatLng(position);
     thumb.style.left = along(playClock) + "%";
     showReport(i);
-    keepInView(latLng(points[i]));
+    keepInView(position);
   }
 
   function setPlaying(on) {
@@ -227,13 +228,17 @@
     }
   }
 
+  function reportAtClock(i) {
+    while (points[i + 1]?.reported_at <= playClock) i++;
+    return i;
+  }
+
   // Advance playback and interpolate between reports, but never across a gap.
   function frame(now) {
     if (!playing) return;
     playClock += ((now - lastFrame) / 1000) * speed;
     lastFrame = now;
-    let i = index;
-    while (i < points.length - 1 && points[i + 1].reported_at <= playClock) i++;
+    const i = reportAtClock(index);
     if (i >= points.length - 1) {
       goTo(points.length - 1);
       setPlaying(false);
@@ -318,11 +323,9 @@
     el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
   });
 
-  // setPoints shows a new trail, keeping the marker on the newest report if
-  // it was there, as it is when the page opens.
   function setPoints(fresh) {
     const selected = points[index];
-    const following = !selected || index >= points.length - 1;
+    const following = index >= points.length - 1;
     points = fresh;
     drawTrail();
     const empty = points.length === 0;
@@ -338,8 +341,7 @@
     slider.max = String(points.length - 1);
     if (!map.hasLayer(marker)) marker.addTo(map);
     if (playing) {
-      const next = points.findIndex(point => point.reported_at > playClock);
-      showReport(next < 0 ? points.length - 1 : Math.max(0, next - 1));
+      showReport(reportAtClock(0));
       thumb.style.left = along(playClock) + "%";
     } else if (following) {
       goTo(points.length - 1);
