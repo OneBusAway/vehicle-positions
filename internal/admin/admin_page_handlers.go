@@ -37,9 +37,17 @@ type AdminUIConfig struct {
 	Enabled            bool
 	TrustProxy         bool
 	StalenessThreshold time.Duration
+	ScheduleRefresh    func() ScheduleRefreshStatus
 	// RiderStopURL is where the code on a stop's printed sheet goes when its
 	// notice has no link of its own.
 	RiderStopURL RiderStopURL
+}
+
+// ScheduleRefreshStatus is the outcome of the latest static schedule check.
+type ScheduleRefreshStatus struct {
+	CheckedAt time.Time
+	Failed    bool
+	FromCache bool
 }
 
 // adminStatsStore provides the aggregate counts shown on the admin

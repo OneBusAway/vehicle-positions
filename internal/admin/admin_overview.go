@@ -271,7 +271,12 @@ func (ui *AdminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var refresh ScheduleRefreshStatus
+	if ui.cfg.ScheduleRefresh != nil {
+		refresh = ui.cfg.ScheduleRefresh()
+	}
 	view := newOverviewView(overviewInput{
+		refresh:   refresh,
 		now:       now,
 		ix:        ix,
 		vehicles:  vehicles,
@@ -304,6 +309,7 @@ type overviewInput struct {
 	today     *reporting.ServiceReport
 	yesterday *reporting.ServiceReport
 	health    feedhealth.FeedHealthResponse
+	refresh   ScheduleRefreshStatus
 	rider     api.RiderStatusResponse
 }
 
@@ -643,6 +649,20 @@ func overviewSystem(in overviewInput, loc *time.Location) []overviewSystemRow {
 			schedule.Detail += " on " + day
 		}
 		schedule.State, schedule.Tone = "OK", "ok"
+	}
+
+	if in.refresh.Failed && in.ix != nil {
+		schedule.Detail += ". Refresh failed at " + in.refresh.CheckedAt.In(loc).Format("2 Jan 2006 15:04")
+		if in.refresh.FromCache {
+			schedule.Detail += ". Serving the cached copy"
+		}
+		if schedule.State == "OK" {
+			schedule.State = "Refresh failed"
+			if in.refresh.FromCache {
+				schedule.State = "Cached copy"
+			}
+		}
+		schedule.Tone = "warn"
 	}
 
 	riders := overviewSystemRow{Icon: "hail", Name: "Rider mode", Detail: "Riders cannot share where they are", State: "Off", URL: "/admin/rider"}
