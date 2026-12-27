@@ -157,6 +157,9 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 
 	switch resp.StatusCode {
 	case http.StatusNotModified:
+		if etag == "" && lastModified == "" {
+			return fetchResult{}, fmt.Errorf("status %d without a conditional request", resp.StatusCode)
+		}
 		return fetchResult{notModified: true}, nil
 	case http.StatusOK:
 	default:

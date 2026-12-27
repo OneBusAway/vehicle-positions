@@ -108,6 +108,43 @@ func TestTrustedFeed_ETagAnd304KeepsEntities(t *testing.T) {
 	assert.Equal(t, 1, f.Health()[0].Entities)
 }
 
+func TestTrustedFeedRejects304WithoutAValidator(t *testing.T) {
+	now := time.Now()
+	body := feedBytes(t, vpEntity("1", "T1", "20260902", 47.60, -122.33, now))
+	var replyWithFeed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("If-None-Match"))
+		assert.Empty(t, r.Header.Get("If-Modified-Since"))
+		if replyWithFeed.Load() {
+			_, _ = w.Write(body)
+			return
+		}
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	defer srv.Close()
+
+	f := NewTrustedFeed([]string{srv.URL}, srv.Client(), 5*time.Minute)
+	f.Poll(t.Context())
+	cold := f.Health()[0]
+	assert.Contains(t, cold.LastError, "304")
+	assert.True(t, cold.LastSuccess.IsZero())
+	assert.Zero(t, cold.Entities)
+
+	replyWithFeed.Store(true)
+	f.Poll(t.Context())
+	warm := f.Health()[0]
+	require.NotZero(t, warm.LastSuccess)
+	require.Empty(t, warm.LastError)
+
+	replyWithFeed.Store(false)
+	f.Poll(t.Context())
+	failed := f.Health()[0]
+	assert.Contains(t, failed.LastError, "304")
+	assert.Equal(t, warm.LastSuccess, failed.LastSuccess)
+	assert.Equal(t, 1, failed.Entities)
+	assert.True(t, f.Covers(TripKey{"T1", "20260902"}, now))
+}
+
 func TestTrustedFeed_ErrorFeedDoesNotPoisonHealthyOne(t *testing.T) {
 	now := time.Now()
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
