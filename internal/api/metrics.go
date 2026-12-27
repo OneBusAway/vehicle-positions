@@ -179,12 +179,12 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 				{metricLabel("outcome", "server_error"), p.Reports.ServerError},
 			}
 		}
-		fetches := func(p feedhealth.HealthPeriod) []metricSample {
+		fetches := func(f feedhealth.FeedOutcomes) []metricSample {
 			return []metricSample{
-				{metricLabel("outcome", "served"), p.Feed.Served},
-				{metricLabel("outcome", "refused"), p.Feed.Refused},
-				{metricLabel("outcome", "invalid"), p.Feed.Invalid},
-				{metricLabel("outcome", "server_error"), p.Feed.ServerError},
+				{metricLabel("outcome", "served"), f.Served},
+				{metricLabel("outcome", "refused"), f.Refused},
+				{metricLabel("outcome", "invalid"), f.Invalid},
+				{metricLabel("outcome", "server_error"), f.ServerError},
 			}
 		}
 		writeMetric(&out, "vehicle_positions_reports_total", "counter",
@@ -192,9 +192,19 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 		writeMetric(&out, "vehicle_positions_reports_last_hour", "gauge",
 			"Position reports from driver phones over the last hour, by outcome, as the Health page counts them.", reports(snap.LastHour)...)
 		writeMetric(&out, "vehicle_positions_feed_fetches_total", "counter",
-			"Fetches of the GTFS-RT feed since the server started, by outcome.", fetches(snap.Total)...)
+			"Fetches of the GTFS-RT feed since the server started, by outcome.", fetches(snap.Total.Feed)...)
 		writeMetric(&out, "vehicle_positions_feed_fetches_last_hour", "gauge",
-			"Fetches of the GTFS-RT feed over the last hour, by outcome, as the Health page counts them.", fetches(snap.LastHour)...)
+			"Fetches of the GTFS-RT feed over the last hour, by outcome, as the Health page counts them.", fetches(snap.LastHour.Feed)...)
+		var byFeed []metricSample
+		for _, total := range health.FeedTypeTotals() {
+			feedLabel := metricLabel("feed", total.Feed)
+			for _, sample := range fetches(total.Outcomes) {
+				sample.labels = feedLabel + "," + sample.labels
+				byFeed = append(byFeed, sample)
+			}
+		}
+		writeMetric(&out, "vehicle_positions_feed_fetches_by_type_total", "counter",
+			"Fetches of each GTFS-RT feed since the server started, by feed and outcome.", byFeed...)
 		writeMetric(&out, "vehicle_positions_vehicles_reporting", "gauge",
 			"Vehicles with a live report accepted in the last full minute, the Health page's Vehicles reporting tile.",
 			metricSample{value: uint64(feedhealth.NewHealthSummary(snap).Vehicles)})

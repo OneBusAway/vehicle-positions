@@ -889,6 +889,7 @@ scrape_configs:
 |---|---|
 | `vehicle_positions_reports_total{outcome}` | Counter of position reports since the server started: `accepted`, `ignored` (a fix coarser than 100 m, answered and dropped), `invalid`, `unauthorized`, `rate_limited`, `server_error`. |
 | `vehicle_positions_feed_fetches_total{outcome}` | Counter of GTFS-RT feed fetches: `served`, `refused`, `invalid`, `server_error`. |
+| `vehicle_positions_feed_fetches_by_type_total{feed,outcome}` | The same outcomes since startup for each feed: `vehicle_positions`, `trip_updates`, and `service_alerts`. Each series includes both protobuf and JSON fetches. |
 | `..._reports_last_hour`, `..._feed_fetches_last_hour` | The same over the last hour, the Health page's numbers. |
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |
 | `vehicle_positions_gtfs_loaded_timestamp_seconds`, `_gtfs_routes`, `_gtfs_trips` | When the schedule was downloaded, and its size. |

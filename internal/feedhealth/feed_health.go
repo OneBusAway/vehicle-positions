@@ -117,6 +117,8 @@ type FeedHealth struct {
 	mu     sync.Mutex
 	ring   [healthWindowMinutes]healthBucket
 	totals HealthCounts
+	// feedTypeTotals are process-lifetime counts for the individual feeds.
+	feedTypeTotals [len(feedTypes)][numHealthOutcomes]uint64
 	// lastMinute is the minute each vehicle last had a live report accepted,
 	// so a minute counts a vehicle once however often it reports. It holds one
 	// entry per vehicle that has reported since the server started, which only
@@ -213,6 +215,9 @@ func (h *FeedHealth) Count(endpoint HealthEndpoint) func(http.Handler) http.Hand
 			}
 			next.ServeHTTP(rec, r)
 			outcome := classifyStatus(rec.Status)
+			if endpoint == HealthFeed {
+				h.countFeedType(r.URL.Path, outcome)
+			}
 			if endpoint == HealthReports {
 				outcome = reportOutcome(live, rec.Status)
 			}
@@ -269,7 +274,7 @@ type HealthPeriod struct {
 
 // NewHealthPeriod is c as what became of the reports and of the feed fetches.
 func NewHealthPeriod(c HealthCounts) HealthPeriod {
-	r, f := c[HealthReports], c[HealthFeed]
+	r := c[HealthReports]
 	return HealthPeriod{
 		Reports: ReportOutcomes{
 			Accepted:     r[outcomeOK],
@@ -279,16 +284,16 @@ func NewHealthPeriod(c HealthCounts) HealthPeriod {
 			RateLimited:  r[outcomeRateLimited],
 			ServerError:  r[outcomeServerError],
 		},
-		Feed: FeedOutcomes{
-			Served:  f[outcomeOK],
-			Refused: f[outcomeDenied],
-			// The feed has no rate limit, so a 429 there would come from
-			// something new in front of it. It is still a fetch that was not
-			// served, and is counted with the other refused requests rather
-			// than dropped.
-			Invalid:     f[outcomeInvalid] + f[outcomeRateLimited],
-			ServerError: f[outcomeServerError],
-		},
+		Feed: newFeedOutcomes(c[HealthFeed]),
+	}
+}
+
+func newFeedOutcomes(counts [numHealthOutcomes]uint64) FeedOutcomes {
+	return FeedOutcomes{
+		Served:      counts[outcomeOK],
+		Refused:     counts[outcomeDenied],
+		Invalid:     counts[outcomeInvalid] + counts[outcomeRateLimited],
+		ServerError: counts[outcomeServerError],
 	}
 }
 
