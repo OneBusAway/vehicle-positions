@@ -40,7 +40,6 @@ import org.onebusaway.vehicletracker.data.TripGeometryStore
 import org.onebusaway.vehicletracker.data.TripMark
 import org.onebusaway.vehicletracker.data.TripStateStore
 import org.onebusaway.vehicletracker.data.WaitingReports
-import org.onebusaway.vehicletracker.data.loadFor
 import org.onebusaway.vehicletracker.engine.AdherenceTracker
 import org.onebusaway.vehicletracker.ui.routes.routeColorArgb
 import java.io.IOException

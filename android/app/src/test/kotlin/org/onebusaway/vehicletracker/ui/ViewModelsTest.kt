@@ -2180,7 +2180,7 @@ class ViewModelsTest {
         // The trip is running on the server by the time the save is reached, so a disk error
         // there must not be reported as a failed start — the driver's retry would come back 409.
         val failingStore = object : TripGeometryStore {
-            override suspend fun save(geometry: TripGeometry): Unit = throw IOException("disk full")
+            override suspend fun save(geometry: TripGeometry, trip: ActiveTrip?): Unit = throw IOException("disk full")
             override suspend fun load(): TripGeometry? = null
             override suspend fun clear() = Unit
         }
