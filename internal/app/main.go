@@ -60,6 +60,7 @@ type appStore interface {
 	store.AssignmentDeleter
 	store.AssignmentListerByUser
 	store.AssignmentListerByVehicle
+	store.AssignmentRosterLister
 	store.CSVImporter
 	store.TripStarter
 	store.TripEnder
