@@ -290,10 +290,24 @@ func (ui *AdminUI) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		rider:     riderStatus,
 	})
 	ui.renderAdminWithAlerts(w, r, http.StatusOK, "dashboard.html", map[string]interface{}{
-		"Title":    "Overview",
-		"Page":     "dashboard",
-		"Overview": view,
+		"Title":              "Overview",
+		"Page":               "dashboard",
+		"Overview":           view,
+		"CanRefreshSchedule": ui.cfg.RequestScheduleRefresh != nil,
 	}, alerts)
+}
+
+func (ui *AdminUI) refreshSchedule(w http.ResponseWriter, r *http.Request) {
+	if ui.cfg.RequestScheduleRefresh == nil {
+		http.NotFound(w, r)
+		return
+	}
+	code := "schedule_refresh_queued"
+	if !ui.cfg.RequestScheduleRefresh() {
+		code = "schedule_refresh_pending"
+	}
+	setFlash(w, code)
+	http.Redirect(w, r, "/admin/dashboard", http.StatusSeeOther)
 }
 
 // overviewInput is everything the Overview is worked out from, read by

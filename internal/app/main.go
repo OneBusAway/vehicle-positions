@@ -607,8 +607,16 @@ func Main() {
 	healthHours := feedhealth.StartHealthHours(ctx, health, store, time.Minute)
 	defer healthHours.Stop()
 
+	adminConfig := admin.AdminUIConfig{
+		Enabled:                admin.AdminUIEnabled(),
+		TrustProxy:             httpx.TrustProxyHeaders(),
+		StalenessThreshold:     maxAge,
+		RiderStopURL:           riderStopURL,
+		ScheduleRefresh:        schedule.RefreshStatus,
+		RequestScheduleRefresh: schedule.RequestRefresh,
+	}
 	handler, err := newHandler(serverStoreWithRetention{serverStore{store, failedSignIns}, retentionRegistry}, tracker, rateLimiter, loginLimiter, adminLoginLimiter, refreshLimiter, jwtSecret, ttls, startTime,
-		admin.AdminUIConfig{Enabled: admin.AdminUIEnabled(), TrustProxy: httpx.TrustProxyHeaders(), StalenessThreshold: maxAge, RiderStopURL: riderStopURL, ScheduleRefresh: schedule.RefreshStatus}, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
+		adminConfig, feedAuthEnabled, metricsToken, riderSvc, catalog, appConfig, alerts, reports, health, board)
 	if err != nil {
 		slog.Error("failed to build handler", "error", err)
 		os.Exit(1)

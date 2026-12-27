@@ -38,6 +38,10 @@ type AdminUIConfig struct {
 	TrustProxy         bool
 	StalenessThreshold time.Duration
 	ScheduleRefresh    func() ScheduleRefreshStatus
+
+	// RequestScheduleRefresh returns false when a manual check is already pending.
+	RequestScheduleRefresh func() bool
+
 	// RiderStopURL is where the code on a stop's printed sheet goes when its
 	// notice has no link of its own.
 	RiderStopURL RiderStopURL
@@ -271,6 +275,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.HandleFunc("GET /admin/{$}", ui.rootRedirect)
 	mux.Handle("GET /admin/more", protect(http.HandlerFunc(ui.morePage)))
 	mux.Handle("GET /admin/dashboard", protect(http.HandlerFunc(ui.dashboardPage)))
+	mux.Handle("POST /admin/schedule/refresh", protect(http.HandlerFunc(ui.refreshSchedule)))
 	mux.Handle("GET /admin/map", protect(http.HandlerFunc(ui.mapPage)))
 	mux.Handle("GET /admin/alerts", protect(http.HandlerFunc(ui.alertsPage)))
 	mux.Handle("POST /admin/alerts/webhooks/retry-all", protect(http.HandlerFunc(ui.retryAllAlertWebhooks)))

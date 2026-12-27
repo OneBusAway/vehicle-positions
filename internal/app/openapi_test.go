@@ -45,6 +45,7 @@ var htmlUIRoutes = map[string]struct{}{
 	"POST /admin/login":                                  {},
 	"POST /admin/logout":                                 {},
 	"GET /admin/dashboard":                               {},
+	"POST /admin/schedule/refresh":                       {},
 	"GET /admin/more":                                    {},
 	"GET /admin/":                                        {},
 	"GET /admin/map":                                     {},

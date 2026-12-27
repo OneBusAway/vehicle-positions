@@ -29,6 +29,8 @@ type gtfsFeedCache interface {
 type gtfsRuntime struct {
 	refresher *rider.Refresher
 	status    atomic.Pointer[admin.ScheduleRefreshStatus]
+	requests  chan struct{}
+	queued    atomic.Bool
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
 }
@@ -89,7 +91,7 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 		return index, nil
 	}
 
-	rt := &gtfsRuntime{}
+	rt := &gtfsRuntime{requests: make(chan struct{}, 1)}
 	check := func(ctx context.Context) (*rider.Index, error) {
 		index, err := load(ctx)
 		previous := rt.status.Load()
@@ -127,30 +129,54 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 	rt.wg.Add(1)
 	go func() {
 		defer rt.wg.Done()
-		if onCache && !reloadUntilLoaded(runCtx, refresher, min(cachedRetry, refresh)) {
-			return
-		}
-		refresher.Start(runCtx, refresh)
+		rt.watch(runCtx, onCache, refresh, cachedRetry)
 	}()
 	return rt, nil
 }
 
-// reloadUntilLoaded reloads the schedule every `every` until one reload
-// succeeds, and reports whether one did before ctx was done.
-func reloadUntilLoaded(ctx context.Context, refresher *rider.Refresher, every time.Duration) bool {
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
-	loaded := false
-	rider.TickUntilDone(ctx, every, func(time.Time) {
-		if err := refresher.RefreshNow(ctx); err != nil {
-			slog.Warn("gtfs: still could not load the schedule, staying on the cached copy", "error", err)
+// watch serializes periodic and operator-requested refreshes. A server
+// using the cached schedule checks more often until its first live refresh.
+func (rt *gtfsRuntime) watch(ctx context.Context, onCache bool, refresh, cachedRetry time.Duration) {
+	interval := refresh
+	if onCache {
+		interval = min(cachedRetry, refresh)
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		requested := false
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-rt.requests:
+			requested = true
+		}
+		if ctx.Err() != nil {
 			return
 		}
-		slog.Info("gtfs: loaded the schedule, no longer on the cached copy")
-		loaded = true
-		stop()
-	})
-	return loaded
+		err := rt.refresher.RefreshNow(ctx)
+		if requested {
+			rt.queued.Store(false)
+		}
+		if err != nil {
+			slog.Warn("gtfs: refresh failed, keeping the previous schedule", "error", err)
+		} else if onCache {
+			slog.Info("gtfs: loaded the schedule, no longer on the cached copy")
+			onCache = false
+			ticker.Reset(refresh)
+		}
+	}
+}
+
+// RequestRefresh queues an immediate check, returning false while an operator
+// request is already queued or running.
+func (rt *gtfsRuntime) RequestRefresh() bool {
+	if !rt.queued.CompareAndSwap(false, true) {
+		return false
+	}
+	rt.requests <- struct{}{}
+	return true
 }
 
 // loadCachedGTFS indexes the cached feed, which must be from source: a copy

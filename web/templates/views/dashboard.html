@@ -75,6 +75,11 @@
       {{range .System}}
       <a class="line-row system" href="{{.URL}}">{{template "icon" .Icon}}<span style="min-width:0"><span style="display:block;font-weight:500">{{.Name}}</span><span class="muted" style="font-size:12px">{{.Detail}}</span></span><span class="pill{{if .Tone}} pill-{{.Tone}}{{else}} plain{{end}}">{{.State}}</span></a>
       {{end}}
+      {{if and $.CanRefreshSchedule (not $.Shell.ReadOnly)}}
+      <form method="post" action="/admin/schedule/refresh" style="padding:8px 18px 12px">
+        <button class="btn btn-sm btn-outline" type="submit">Refresh schedule</button>
+      </form>
+      {{end}}
     </section>
   </div>
 </div>

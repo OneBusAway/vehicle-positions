@@ -133,6 +133,11 @@ Below the tiles:
   routes and trips your GTFS schedule has and when it was loaded. **Rider
   mode** says whether it is on. Each opens its page.
 
+An administrator can choose **Refresh schedule** in the System card to
+check the configured static GTFS feed immediately. The check runs in the
+background. A failed check leaves the current schedule in service and
+appears in the Schedule row.
+
 The page brings itself up to date every 10 seconds, and each vehicle slides to
 where it now is.
 
