@@ -325,7 +325,8 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 		return d
 	}
 	d.Headsign, d.BlockID = info.Headsign, info.BlockID
-	if date, ok := tracking.RunServiceDate(ix, info, trip.StartTime); ok {
+	date, hasRun := tracking.RunServiceDate(ix, info, trip.StartTime)
+	if hasRun {
 		// RunServiceDate writes the date in the layout it is parsed with here.
 		day, _ := time.Parse(model.GtfsDateLayout, date)
 		d.DriverURL = driverReportQuery{Date: day.Format(reporting.ReportDateLayout), Days: 1}.driverURL(trip.UserID)
@@ -360,23 +361,24 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 
 	y, m, dd := trip.StartTime.In(loc).Date()
 	startDay := time.Date(y, m, dd, 0, 0, 0, 0, time.UTC)
-	if startTime, headway := info.Run(ix.RunServiceDate(info, trip.StartTime), loc, trip.StartTime); headway || startTime != "" {
-		d.Note = fmt.Sprintf("Trip %s runs from the GTFS frequencies, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID)
-		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
-		return d
-	}
-	date, ok := tracking.RunServiceDate(ix, info, trip.StartTime)
-	if !ok {
+	if !hasRun {
 		d.Note = fmt.Sprintf("No run of trip %s is scheduled within %s of this trip's start, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID, humanizeDuration(tracking.MaxRunGap))
 		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
 		return d
 	}
-	// Both come from a date the index runs the trip on, so neither can fail.
+	// Keep the service date for display and shift the stop-time origin for
+	// exact frequency departures, as the live trip locator does.
 	dayStart, _ := rider.ServiceDayStart(date, loc)
 	day, _ := time.Parse(model.GtfsDateLayout, date)
+	origin, scheduled := info.TimetableOrigin(dayStart, trip.StartTime)
+	if !scheduled {
+		d.Note = fmt.Sprintf("Trip %s runs from the GTFS frequencies, so it has no timetable to compare with: the stops show when the vehicle passed them.", trip.GtfsTripID)
+		d.Stops = tripStopRows(info, fixes, reached, nil, loc, startDay)
+		return d
+	}
 
-	tr := reporting.NewTripReport(info, dayStart, []model.TripSummary{trip})
-	tr.SetEvaluation(reporting.EvaluateRuns(info, dayStart, [][]model.LocationPoint{points}, s))
+	tr := reporting.NewTripReport(info, origin, []model.TripSummary{trip})
+	tr.SetEvaluation(reporting.EvaluateRuns(info, origin, [][]model.LocationPoint{points}, s))
 	rep := &reporting.ServiceReport{
 		OnTimeEarlyS: int(s.OnTimeEarly / time.Second),
 		OnTimeLateS:  int(s.OnTimeLate / time.Second),
@@ -385,7 +387,7 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 	d.Timetable = true
 	d.clock = &tripClock{loc: loc, day: day, settings: s}
 	d.Summary = newReportTripRow(rep, tr, day)
-	d.Stops = tripStopRows(info, fixes, reached, &tripTimetable{dayStart: dayStart, settings: s}, loc, day)
+	d.Stops = tripStopRows(info, fixes, reached, &tripTimetable{origin: origin, settings: s}, loc, day)
 	d.summarizeStops(tr)
 	if info.ShapeFromStops {
 		d.Note = fmt.Sprintf("Trip %s has no shape in the GTFS schedule, so the vehicle can't be placed along it and every stop is unknown, as on the Reports page.", trip.GtfsTripID)
@@ -394,9 +396,9 @@ func newTripDetail(trip model.TripSummary, points []model.LocationPoint, ix *rid
 }
 
 // summarizeStops fills what the header, the stat strip and the Stops card say
-// about the stops as a whole. The counts are tr's, the trip as the Analytics
-// page judges it, so the two pages cannot disagree; a stop with no report is
-// one the vehicle has gone past without being placed at it.
+// about the stops as a whole. The counts come from applying the Analytics
+// rules to this run's timetable. A stop with no report is one the vehicle
+// has gone past without being placed at it.
 func (d *tripDetail) summarizeStops(tr reporting.TripReport) {
 	judged := tr.StopsOnTime + tr.StopsEarly + tr.StopsLate
 	noReport := 0
@@ -470,10 +472,9 @@ func (d *tripDetail) expect(predicted []tracking.PredictedArrival) {
 	}
 }
 
-// tripTimetable is the run of a trip the stops are judged against: its
-// service day's start, and the on-time window.
+// tripTimetable holds the origin of this run's stop times and its on-time window.
 type tripTimetable struct {
-	dayStart time.Time
+	origin   time.Time
 	settings reporting.ReportSettings
 }
 
@@ -507,7 +508,7 @@ func tripStopRows(trip *rider.TripInfo, fixes []reporting.PlacedFix, reached flo
 			row.PassedAt = at.Unix()
 		}
 		if tt != nil {
-			row.Scheduled = formatScheduledTime(tt.dayStart.Add(due), loc, day)
+			row.Scheduled = formatScheduledTime(tt.origin.Add(due), loc, day)
 		}
 		if !passed && target > reached {
 			row.Ahead = true
@@ -515,7 +516,7 @@ func tripStopRows(trip *rider.TripInfo, fixes []reporting.PlacedFix, reached flo
 			continue
 		}
 		if tt != nil {
-			scheduled := tt.dayStart.Add(due)
+			scheduled := tt.origin.Add(due)
 			var seconds *int
 			if passed {
 				s := int(at.Sub(scheduled) / time.Second)
