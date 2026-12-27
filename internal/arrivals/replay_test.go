@@ -348,3 +348,25 @@ func TestTally_AMissOverAnHourCountsAsAnHour(t *testing.T) {
 	assert.Equal(t, 85*time.Minute, got.Mean())
 	assert.Equal(t, time.Hour, got.Within(0.9))
 }
+
+func TestReplayWaitsForOvernightObservations(t *testing.T) {
+	ix, ob := outAndBack(t)
+	day := reportingtest.ReportDayStart
+	next := day.AddDate(0, 0, 1)
+	// Last night's run is still on the road after the day being scored starts.
+	atHour := func(hour time.Duration) *rider.TripInfo {
+		trip := *ob
+		trip.StopTimes = slices.Clone(ob.StopTimes)
+		offset := hour - ob.StopTimes[0].Departure
+		for i := range trip.StopTimes {
+			trip.StopTimes[i].Arrival += offset
+			trip.StopTimes[i].Departure += offset
+		}
+		return &trip
+	}
+	late := runOf(atHour(25*time.Hour), day, hms(25, 0, 0), hms(25, 5, 0), hms(25, 12, 0), hms(25, 17, 0), hms(25, 22, 0))
+	early := runOf(atHour(0), next, hms(0, 0, 0), hms(0, 5, 0), hms(0, 12, 0), hms(0, 17, 0), hms(0, 22, 0))
+	report := replay(ix, next, late, early)
+	require.NotZero(t, report.All.Delay.Count())
+	assert.Equal(t, report.All.Delay.Mean(), report.All.Learned.Mean())
+}

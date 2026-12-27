@@ -341,7 +341,7 @@ func drawStopCodes(sheets []stopSheet, stops RiderStopURL) {
 // none of a route's, since a detour on a route rarely reaches every stop of
 // it.
 func (p *noticePrint) listStops(n notices.Notice, gone []notices.Target, ix *rider.Index, chosen map[string]bool) {
-	covered := notices.CoverageOf(n.Targets)
+	covered := notices.CoverageOf(notices.ExpandStationTargets(ix, n.Targets))
 	listed := make(map[string]bool)
 	add := func(g *noticePrintGroup, stop rider.StopInfo, named bool) {
 		if listed[stop.ID] {
@@ -376,8 +376,10 @@ func (p *noticePrint) listStops(n notices.Notice, gone []notices.Target, ix *rid
 		if t.StopID == "" || slices.Contains(gone, t) {
 			continue
 		}
-		if stop, ok := ix.Stop(t.StopID); ok {
-			add(&named, stop, true)
+		for _, target := range notices.ExpandStationTargets(ix, []notices.Target{t}) {
+			if stop, ok := ix.Stop(target.StopID); ok {
+				add(&named, stop, true)
+			}
 		}
 	}
 	keep(named)

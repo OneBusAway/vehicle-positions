@@ -798,3 +798,36 @@ func TestNoticesPage_MarksTheNoticeJustWritten(t *testing.T) {
 		assert.NotContains(t, getAdminPage(t, mux, path), "tone-in", path)
 	}
 }
+
+func TestNoticeForm_PostsAndReusesLocalizedText(t *testing.T) {
+	st := &fakeNoticeStore{}
+	mux, board := noticesSite(t, st)
+	form := aNoticeForm()
+	form.Set("language", "en")
+	form["translation_language"] = []string{"", "es-mx", ""}
+	form["translation_header"] = []string{"", "Desvío de la ruta 1", ""}
+	form["translation_description"] = []string{"", "Suba en la parada ST1.", ""}
+
+	newPage := getAdminPage(t, mux, "/admin/notices/new")
+	assert.Contains(t, newPage, "Notice languages")
+	assert.Contains(t, newPage, `name="translation_language"`)
+	resp := postNoticeForm(t, mux, "/admin/notices", form)
+	require.Equal(t, http.StatusSeeOther, resp.Code, resp.Body.String())
+	posted := board.Snapshot(time.Now()).Postings
+	require.Len(t, posted, 1)
+	created := posted[0].Notice
+	st.kept = append(st.kept, created)
+	id := strconv.FormatInt(created.ID, 10)
+	for _, path := range []string{"/admin/notices/" + id + "/edit", "/admin/notices/new?from=" + id} {
+		page := getAdminPage(t, mux, path)
+		assert.Contains(t, page, `name="language" value="en"`)
+		assert.Contains(t, page, `name="translation_language" value="es-MX"`)
+		assert.Contains(t, page, `name="translation_header" value="Desvío de la ruta 1"`)
+		assert.Contains(t, page, "Suba en la parada ST1.")
+	}
+
+	form["translation_language"][1] = "en"
+	refusal := postNoticeForm(t, mux, "/admin/notices", form)
+	assert.Equal(t, http.StatusUnprocessableEntity, refusal.Code)
+	assert.Contains(t, refusal.Body.String(), "The language en is already used.")
+}

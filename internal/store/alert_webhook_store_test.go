@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 )
 
@@ -566,6 +567,18 @@ func TestStore_AlertWebhookOutbox_PruneSkipsDeliveredRaisedForOpenAlert(t *testi
 	assert.Equal(t, int64(1), deletedAfterClear, "open alert outbox row can be pruned once cleared")
 }
 
+// retryAllFailed sends the failed posts again and returns how many went, after
+// checking that CountRetryableAlertWebhooks, which decides whether the Alerts
+// page offers Retry all, says the same number.
+func retryAllFailed(t *testing.T, st *store.Store) (int64, error) {
+	t.Helper()
+	retryable, err := st.CountRetryableAlertWebhooks(context.Background())
+	require.NoError(t, err)
+	n, err := st.RetryAllFailedAlertWebhooks(context.Background())
+	assert.EqualValues(t, n, retryable, "the posts counted as retryable must be the ones sent again")
+	return n, err
+}
+
 func TestStore_AlertWebhook_CountAndListFailed(t *testing.T) {
 	store := storetest.New(t)
 	ctx := context.Background()
@@ -682,7 +695,7 @@ func TestStore_AlertWebhook_Retry_SupersededStaysFailed(t *testing.T) {
 	require.NoError(t, err)
 
 	// 3. RetryAll: superseded "raised" must NOT be re-queued
-	n, err := store.RetryAllFailedAlertWebhooks(ctx)
+	n, err := retryAllFailed(t, store)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n, "superseded raised alert must not be retried")
 
@@ -729,7 +742,7 @@ func TestStore_AlertWebhookOutbox_RetryAllSendsAnAlertOnce(t *testing.T) {
 		ids = append(ids, id)
 	}
 
-	n, err := store.RetryAllFailedAlertWebhooks(ctx)
+	n, err := retryAllFailed(t, store)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n, "only the newer post must be re-queued")
 
@@ -780,7 +793,7 @@ func TestStore_AlertWebhook_RetryUsesCreatedAtBeforeID(t *testing.T) {
 	assert.Equal(t, int64(0), n)
 
 	// Retry All should retry only the chronologically newer event.
-	n, err = store.RetryAllFailedAlertWebhooks(ctx)
+	n, err = retryAllFailed(t, store)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
 
@@ -841,7 +854,7 @@ func TestStore_AlertWebhook_Retry_RaisedOfAnEndedAlert(t *testing.T) {
 			assert.Equal(t, tc.wantOne, n)
 
 			require.NoError(t, store.FailAlertWebhookAttempt(ctx, raisedID, historyTime, 4, 4, "answered 500"))
-			n, err = store.RetryAllFailedAlertWebhooks(ctx)
+			n, err = retryAllFailed(t, store)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAll, n)
 		})
@@ -1349,7 +1362,7 @@ func TestStore_AlertWebhookOutbox_RetryUsesCreatedAtThenID(t *testing.T) {
 			require.Greater(t, olderID, newerID)
 
 			if retryAll {
-				retried, err := store.RetryAllFailedAlertWebhooks(ctx)
+				retried, err := retryAllFailed(t, store)
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), retried)
 

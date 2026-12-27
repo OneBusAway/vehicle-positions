@@ -164,6 +164,11 @@ FROM vehicles
 ORDER BY created_at DESC, id DESC
 LIMIT 1000;
 
+-- name: ListVehicleIdentities :many
+SELECT id, label, agency_tag
+FROM vehicles
+WHERE id = ANY(sqlc.arg(ids)::TEXT[]);
+
 -- name: GetVehicleByID :one
 SELECT id, label, agency_tag, active, created_at, updated_at
 FROM vehicles
@@ -191,6 +196,15 @@ SELECT start_time, end_time
 FROM trips
 WHERE user_id = sqlc.arg(user_id) AND vehicle_id = sqlc.arg(vehicle_id)
   AND (end_time IS NULL OR end_time >= sqlc.arg(ended_since));
+
+-- name: ListAssignmentRoster :many
+SELECT u.email AS driver_email, u.name AS driver_name, u.active AS driver_active,
+       v.id AS vehicle_id, v.label AS vehicle_label, v.agency_tag, v.active AS vehicle_active
+FROM user_vehicles uv
+JOIN users u ON u.id = uv.user_id
+JOIN vehicles v ON v.id = uv.vehicle_id
+WHERE u.role IN ('admin', 'driver')
+ORDER BY u.email, v.id;
 
 -- name: CheckUserVehicleAssignmentForShare :one
 -- FOR SHARE makes an unassign wait until the caller's transaction commits, so
@@ -309,13 +323,14 @@ ORDER BY v.label, v.id
 LIMIT 1000;
 
 -- name: GetLocationHistory :many
-SELECT latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
+SELECT id, latitude, longitude, bearing, speed, accuracy, timestamp, trip_id, received_at
 FROM location_points
-WHERE vehicle_id = $1
-  AND timestamp >= $2
-  AND timestamp <= $3
-ORDER BY timestamp DESC
-LIMIT $4;
+WHERE vehicle_id = sqlc.arg(vehicle_id)
+  AND timestamp >= sqlc.arg(window_start)::bigint
+  AND timestamp <= sqlc.arg(window_end)::bigint
+  AND (sqlc.arg(before_id)::bigint = 0 OR timestamp < sqlc.arg(window_end) OR id < sqlc.arg(before_id))
+ORDER BY timestamp DESC, id DESC
+LIMIT sqlc.arg(page_size)::int;
 
 -- name: VehicleExists :one
 SELECT EXISTS(SELECT 1 FROM vehicles WHERE id = $1);
@@ -571,6 +586,14 @@ SELECT * FROM rides WHERE status = $1 ORDER BY started_at DESC, id DESC LIMIT $2
 -- name: ListRidesOfAnyStatus :many
 SELECT * FROM rides ORDER BY started_at DESC, id DESC LIMIT $1 OFFSET $2;
 
+-- name: SearchRideHistory :many
+SELECT * FROM rides
+WHERE (sqlc.arg(status)::text = '' OR status = sqlc.arg(status))
+  AND (sqlc.arg(route_id)::text = '' OR route_id = sqlc.arg(route_id))
+  AND (sqlc.arg(end_reason)::text = '' OR end_reason = sqlc.arg(end_reason))
+ORDER BY started_at DESC, id DESC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
 -- A day's trips are its distinct trip_ids: two riders on one trip cover it
 -- once. Ranged on start_date, so idx_rides_start_date reads only the period.
 -- name: CountRidesByServiceDay :many
@@ -748,6 +771,16 @@ WHERE cleared_at IS NULL AND NOT (id = ANY(sqlc.arg(keep)::BIGINT[]));
 -- An open alert is kept, however old: the server is still watching it.
 DELETE FROM alert_history WHERE cleared_at < sqlc.arg(cutoff);
 
+-- name: ListTripAlerts :many
+-- A not_started alert names the vehicle's preceding trip even though it
+-- concerns the next scheduled trip.
+SELECT kind, route_id, raised_at, cleared_at
+FROM alert_history
+WHERE trip_id = sqlc.arg(trip_id)
+  AND raised_at BETWEEN sqlc.arg(started_at) AND sqlc.arg(ended_at)
+  AND kind <> 'not_started'
+ORDER BY raised_at, id;
+
 -- name: ListServiceDayTotals :many
 SELECT service_date, on_time_early_s, on_time_late_s, totals
 FROM service_day_totals
@@ -824,7 +857,7 @@ VALUES (sqlc.narg(actor_id),
 
 -- name: ListAuditEntries :many
 -- One page of the audit log, newest first, narrowed to one kind of object, one
--- object of that kind, or what one account did, by whichever are given.
+-- object of that kind, what one account did, or inclusive dates.
 -- account_name is the name the account a row is about, or the session it
 -- records, has now: '' for a row about something else, or about an account
 -- since deleted.
@@ -835,6 +868,8 @@ LEFT JOIN users u ON a.object_type IN ('user', 'session') AND u.id::TEXT = a.obj
 WHERE (sqlc.narg(object_type)::TEXT IS NULL OR a.object_type = sqlc.narg(object_type))
   AND (sqlc.narg(object_id)::TEXT IS NULL OR a.object_id = sqlc.narg(object_id))
   AND (sqlc.narg(actor_id)::BIGINT IS NULL OR a.actor_id = sqlc.narg(actor_id))
+  AND (sqlc.narg(from_date)::DATE IS NULL OR (a.at AT TIME ZONE sqlc.arg(timezone)::TEXT)::DATE >= sqlc.narg(from_date))
+  AND (sqlc.narg(through_date)::DATE IS NULL OR (a.at AT TIME ZONE sqlc.arg(timezone)::TEXT)::DATE <= sqlc.narg(through_date))
 ORDER BY a.id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
@@ -844,9 +879,9 @@ LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 DELETE FROM audit_log WHERE at < sqlc.arg(cutoff);
 
 -- name: CreateRiderNotice :one
-INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+INSERT INTO rider_notices (effect, cause, header, description, url, starts_at, ends_at, language, translations)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations;
 
 -- name: AddRiderNoticeTarget :exec
 INSERT INTO rider_notice_targets (notice_id, position, route_id, stop_id)
@@ -858,7 +893,7 @@ DELETE FROM rider_notice_targets WHERE notice_id = $1;
 -- name: GetRiderNoticeForUpdate :one
 -- Locks the notice for the rest of the transaction, so two changes to it
 -- cannot cross and each one's audit row has the fields it really replaced.
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1
 FOR UPDATE;
@@ -866,20 +901,20 @@ FOR UPDATE;
 -- name: UpdateRiderNotice :one
 UPDATE rider_notices
 SET effect = $2, cause = $3, header = $4, description = $5, url = $6, starts_at = $7, ends_at = $8,
-    updated_at = NOW()
+    updated_at = NOW(), language = $9, translations = $10
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations;
 
 -- name: EndRiderNotice :one
 UPDATE rider_notices
 SET ended_at = sqlc.arg(ended_at), updated_at = NOW()
 WHERE id = $1
-RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at;
+RETURNING id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations;
 
 -- name: ListOpenRiderNotices :many
 -- The notices not ended by hand whose end has not passed: the ones the board
 -- is seeded with.
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE ended_at IS NULL AND (ends_at IS NULL OR ends_at > sqlc.arg(now))
 ORDER BY starts_at, id;
@@ -891,7 +926,7 @@ WHERE notice_id = ANY(sqlc.arg(notice_ids)::BIGINT[])
 ORDER BY notice_id, position;
 
 -- name: GetRiderNotice :one
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
 WHERE id = $1;
 
@@ -899,9 +934,12 @@ WHERE id = $1;
 -- One page of the notices that have ended, by hand or because their end has
 -- passed, the latest to end first. A notice ended by hand ended then, whatever
 -- its planned end. The id tiebreaker makes the order total.
-SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at
+SELECT id, effect, cause, header, description, url, starts_at, ends_at, ended_at, created_at, updated_at, language, translations
 FROM rider_notices
-WHERE ended_at IS NOT NULL OR ends_at <= sqlc.arg(now)
+WHERE (ended_at IS NOT NULL OR ends_at <= sqlc.arg(now))
+  AND (sqlc.arg(search)::text = ''
+       OR strpos(lower(header), lower(sqlc.arg(search)::text)) > 0
+       OR strpos(lower(description), lower(sqlc.arg(search)::text)) > 0)
 ORDER BY COALESCE(ended_at, ends_at) DESC, id DESC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
@@ -1204,6 +1242,27 @@ WHERE status = 'pending';
 SELECT COUNT(*)::int
 FROM alert_webhook_outbox
 WHERE status = 'failed';
+
+-- name: CountRetryableAlertWebhooks :one
+-- The posts RetryAllFailedAlertWebhooks would send again: keep the two WHERE
+-- clauses the same.
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.status = 'failed'
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  );
 
 -- name: ListFailedAlertWebhooks :many
 SELECT id, event_id, alert_history_id, event_type, payload, attempts, last_error, created_at,
