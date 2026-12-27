@@ -228,14 +228,15 @@ class FakeTripStateStore : TripStateStore {
     /** Keeps the end under the trip's own driver and server, as [DataStoreTripStateStore] does. */
     override suspend fun endActiveTripLocally(signedInDriverId: String?) {
         tripState.value?.let { trip ->
-            if (unconfirmedEndsState.value.none { it.tripDbId == trip.tripDbId }) {
-                unconfirmedEndsState.value += UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId, serverUrl = trip.serverUrl)
+            val end = UnconfirmedEnd(trip.tripDbId, trip.driverId ?: signedInDriverId, serverUrl = trip.serverUrl)
+            if (unconfirmedEndsState.value.none { it.sameTrip(end) }) {
+                unconfirmedEndsState.value += end
             }
         }
         tripState.value = null
     }
-    override suspend fun clearUnconfirmedEnd(tripDbId: Long) {
-        unconfirmedEndsState.value = unconfirmedEndsState.value.filter { it.tripDbId != tripDbId }
+    override suspend fun clearUnconfirmedEnd(end: UnconfirmedEnd) {
+        unconfirmedEndsState.value = unconfirmedEndsState.value.filterNot { it.sameTrip(end) }
     }
     override suspend fun addRecentRoute(routeId: String) {
         routesState.value = (listOf(routeId) + routesState.value.filter { it != routeId }).take(5)

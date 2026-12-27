@@ -124,7 +124,7 @@ class TripRepository @Inject constructor(
             .filter { it.belongsTo(session.driverId, session.serverUrl) }
             .forEach { pending ->
                 sendEnd(pending.tripDbId, pending.endedAtEpochSec)
-                tripStateStore.clearUnconfirmedEnd(pending.tripDbId)
+                tripStateStore.clearUnconfirmedEnd(pending)
             }
         Result.success(Unit)
     } catch (e: CancellationException) {

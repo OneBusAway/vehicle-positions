@@ -181,7 +181,7 @@ class TripStateStoreTest {
         assertNull(store.activeTrip.first())
         assertEquals(listOf(UnconfirmedEnd(7L, "2", endedAt)), store.unconfirmedEnds.first())
 
-        store.clearUnconfirmedEnd(7L)
+        store.clearUnconfirmedEnd(UnconfirmedEnd(7L, "2"))
 
         assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
         assertFalse(dataStore.data.first().contains(stringPreferencesKey("unconfirmed_ends")))
@@ -196,6 +196,24 @@ class TripStateStoreTest {
         store.endActiveTripLocally(signedInDriverId = "2")
 
         assertEquals(listOf(UnconfirmedEnd(7L, "2", endedAt, "https://a.example.org/")), store.unconfirmedEnds.first())
+    }
+
+    @Test fun `local trip ends with the same id are kept separately for each server`() = runTest {
+        val store = DataStoreTripStateStore(newDataStore(), nairobi, now = { endedAt })
+        val firstServer = "https://a.example.org/"
+        val secondServer = "https://b.example.org/"
+        for (server in listOf(firstServer, secondServer)) {
+            store.saveActiveTrip(ActiveTrip(7L, "trip-0830", "bus-1", "5", "20260804", 100L, driverId = "2", serverUrl = server))
+            store.endActiveTripLocally(signedInDriverId = "2")
+        }
+
+        val first = UnconfirmedEnd(7L, "2", endedAt, firstServer)
+        val second = UnconfirmedEnd(7L, "2", endedAt, secondServer)
+        assertEquals(listOf(first, second), store.unconfirmedEnds.first())
+
+        store.clearUnconfirmedEnd(first.copy(serverUrl = firstServer.trimEnd('/')))
+
+        assertEquals(listOf(second), store.unconfirmedEnds.first())
     }
 
     @Test fun `a second driver's end on this phone does not replace the first's`() = runTest {
@@ -275,7 +293,7 @@ class TripStateStoreTest {
         }
         val store = DataStoreTripStateStore(dataStore, nairobi)
 
-        store.clearUnconfirmedEnd(7L)
+        store.clearUnconfirmedEnd(UnconfirmedEnd(7L, "1"))
 
         assertEquals(emptyList<UnconfirmedEnd>(), store.unconfirmedEnds.first())
     }
@@ -285,7 +303,7 @@ class TripStateStoreTest {
         store.endLocally(7L, startedBy = "1")
         store.endLocally(8L, startedBy = "2")
 
-        store.clearUnconfirmedEnd(7L)
+        store.clearUnconfirmedEnd(UnconfirmedEnd(7L, "1"))
 
         assertEquals(listOf(UnconfirmedEnd(8L, "2", endedAt)), store.unconfirmedEnds.first())
     }
