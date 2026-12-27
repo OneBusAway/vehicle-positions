@@ -565,3 +565,7 @@ func (n *NoopStore) RetryAllFailedAlertWebhooks(_ context.Context) (int64, error
 	}
 	return retried, nil
 }
+
+func (n *NoopStore) RecordAlertWebhookTest(_ context.Context, _ int, _ string) error {
+	return nil
+}

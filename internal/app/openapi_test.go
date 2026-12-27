@@ -50,6 +50,7 @@ var htmlUIRoutes = map[string]struct{}{
 	"GET /admin/map":                                     {},
 	"GET /admin/alerts":                                  {},
 	"POST /admin/alerts/webhooks/retry-all":              {},
+	"POST /admin/alerts/webhooks/test":                   {},
 	"POST /admin/alerts/webhooks/{id}/retry":             {},
 	"GET /admin/trips":                                   {},
 	"GET /admin/trips/{id}":                              {},

@@ -537,3 +537,207 @@ func TestAlertsPage_RetryAllNeedsAPostToRetry(t *testing.T) {
 		})
 	}
 }
+
+type webhookTestRecord struct {
+	status int
+	plain  string
+}
+
+type recordingWebhookAdminStore struct {
+	*admintest.NoopStore
+	tests []webhookTestRecord
+	err   error
+}
+
+func (s *recordingWebhookAdminStore) RecordAlertWebhookTest(_ context.Context, status int, plain string) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.tests = append(s.tests, webhookTestRecord{status: status, plain: plain})
+	return nil
+}
+
+func TestAlertWebhook_TestEndpoint(t *testing.T) {
+	t.Run("success redirects with sent flash and records audit", func(t *testing.T) {
+		var posts int
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer receiver.Close()
+
+		ui := newTestAdminUI(t)
+		rec := &recordingWebhookAdminStore{NoopStore: ui.alertWebhooks.(*admintest.NoopStore)}
+		ui.alertWebhooks = rec
+		cfg := alertingtest.WebhookConfigAt(t, receiver.URL+"/hook")
+		ui.alerts = alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+		t.Cleanup(alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/test", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_test_sent:204")
+		assert.Equal(t, 1, posts)
+		assert.Equal(t, []webhookTestRecord{{status: http.StatusNoContent, plain: ""}}, rec.tests)
+	})
+
+	t.Run("receiver 500 redirects with failed flash and records audit", func(t *testing.T) {
+		receiver := alertingtest.NewWebhookReceiver(t, http.StatusInternalServerError)
+		ui := newTestAdminUI(t)
+		rec := &recordingWebhookAdminStore{NoopStore: ui.alertWebhooks.(*admintest.NoopStore)}
+		ui.alertWebhooks = rec
+		cfg := alertingtest.ConfigFor(t, receiver)
+		ui.alerts = alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+		t.Cleanup(alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/test", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_test_failed:500")
+		assert.Equal(t, []webhookTestRecord{{status: http.StatusInternalServerError, plain: "Answered 500 Internal Server Error"}}, rec.tests)
+	})
+
+	t.Run("viewer post is forbidden without sending or auditing", func(t *testing.T) {
+		var posts int
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			posts++
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer receiver.Close()
+
+		ui := newTestAdminUI(t)
+		rec := &recordingWebhookAdminStore{NoopStore: ui.alertWebhooks.(*admintest.NoopStore)}
+		ui.alertWebhooks = rec
+		cfg := alertingtest.WebhookConfigAt(t, receiver.URL+"/hook")
+		ui.alerts = alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+		t.Cleanup(alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/test", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleViewer))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+		assert.Zero(t, posts)
+		assert.Empty(t, rec.tests)
+	})
+
+	t.Run("webhook URL unset returns 404", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		rec := &recordingWebhookAdminStore{NoopStore: ui.alertWebhooks.(*admintest.NoopStore)}
+		ui.alertWebhooks = rec
+		ui.alerts = alertingtest.QuietWatcher()
+
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/test", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.Empty(t, rec.tests)
+	})
+
+	t.Run("store error returns 500 with no flash", func(t *testing.T) {
+		logs := captureLogs(t)
+		receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+		ui := newTestAdminUI(t)
+		rec := &recordingWebhookAdminStore{NoopStore: ui.alertWebhooks.(*admintest.NoopStore), err: errors.New("audit down")}
+		ui.alertWebhooks = rec
+		cfg := alertingtest.ConfigFor(t, receiver)
+		ui.alerts = alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+		t.Cleanup(alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/test", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		assert.NotContains(t, w.Header().Get("Set-Cookie"), "vp_flash=")
+		assert.Contains(t, logs.String(), "audit down")
+	})
+}
+
+func TestAlertsPage_SendTestButtonVisibility(t *testing.T) {
+	t.Run("present for admin when host is set", func(t *testing.T) {
+		receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+		cfg := alertingtest.ConfigFor(t, receiver)
+		body := requestAdminPage(t, alertsWithWebhook(t, &cfg), "/admin/alerts").Body.String()
+		assert.Contains(t, body, `action="/admin/alerts/webhooks/test"`)
+		assert.Contains(t, body, "Send test post")
+	})
+
+	t.Run("absent for viewer when host is set", func(t *testing.T) {
+		receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+		cfg := alertingtest.ConfigFor(t, receiver)
+		mux := alertsWithWebhook(t, &cfg)
+
+		req := httptest.NewRequest(http.MethodGet, "/admin/alerts", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleViewer))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.NotContains(t, w.Body.String(), `action="/admin/alerts/webhooks/test"`)
+		assert.NotContains(t, w.Body.String(), "Send test post")
+	})
+
+	t.Run("absent when no host is set", func(t *testing.T) {
+		body := requestAdminPage(t, alertsWithWebhook(t, nil), "/admin/alerts").Body.String()
+		assert.NotContains(t, body, `action="/admin/alerts/webhooks/test"`)
+		assert.NotContains(t, body, "Send test post")
+	})
+}
+
+func TestAlertsPage_WebhookTestFlashRendering(t *testing.T) {
+	mux := newAlertsMux(t, alerting.NewAlertWatcher(&apitest.FakeTripLister{}, alertingtest.Settings))
+	cases := []struct {
+		code string
+		want string
+	}{
+		{"webhook_test_sent:204", "Test post sent. The receiver answered 204."},
+		{"webhook_test_failed:500", "Test post failed. The receiver answered 500."},
+		{"webhook_test_failed:0", "Test post failed. No answer from the receiver."},
+		{"webhook_test_sent:abc", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/admin/alerts", nil)
+			req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+			req.AddCookie(&http.Cookie{Name: flashCookieName, Value: tc.code})
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			body := w.Body.String()
+			if tc.want == "" {
+				assert.NotContains(t, body, "data-toast")
+				return
+			}
+			assert.Contains(t, body, "data-toast")
+			assert.Contains(t, body, tc.want)
+		})
+	}
+}
