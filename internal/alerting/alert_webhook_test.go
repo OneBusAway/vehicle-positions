@@ -87,6 +87,26 @@ func TestAlertWebhook_RaisedThenCleared(t *testing.T) {
 	assert.Equal(t, []string{"raised quiet", "cleared quiet"}, eventsOf(receiver.Payloads(t)))
 }
 
+func TestAlertWebhook_PostsOnlySelectedKinds(t *testing.T) {
+	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
+	alertingtest.ConfigFor(t, receiver)
+	t.Setenv("ALERT_WEBHOOK_KINDS", "off_route, bunched")
+	cfg, err := alerting.AlertWebhookConfigFromEnv()
+	require.NoError(t, err)
+
+	source := &alertingtest.ScriptedAlerts{}
+	h := startWebhook(t, *cfg, source, nil, idleWebhookTiming())
+	source.Set(nil, alertingtest.WebhookAlert(alerting.AlertQuiet), alertingtest.WebhookAlert(alerting.AlertOffRoute))
+	h.Check(alertingtest.AlertT0.Add(15 * time.Minute))
+	source.Set(nil)
+	h.Check(alertingtest.AlertT0.Add(16 * time.Minute))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, h.Drain(ctx))
+	assert.Equal(t, []string{"raised off_route", "cleared off_route"}, eventsOf(receiver.Payloads(t)))
+}
+
 func TestAlertWebhook_NoRepeatWhileTheAlertStays(t *testing.T) {
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
 	source := &alertingtest.ScriptedAlerts{}
@@ -1354,6 +1374,7 @@ func (s *fakeWebhookStore) FailAlertWebhookAttempt(_ context.Context, id int64, 
 	} else {
 		for i := range s.enqueued {
 			if s.enqueued[i].ID == id {
+				s.enqueued[i].Attempts = attempts
 				s.enqueued[i].NextAttemptAt = nextAttempt
 				break
 			}
@@ -1584,7 +1605,11 @@ func TestAlertWebhook_ClearedWaitsForPendingRaised(t *testing.T) {
 func TestAlertWebhook_StartupReconciliation_ClearsAfterSettle(t *testing.T) {
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK)
 	source := &alertingtest.ScriptedAlerts{}
-	cfg := alertingtest.ConfigFor(t, receiver)
+	alertingtest.ConfigFor(t, receiver)
+	// A raise queued before the configuration change still gets its clear.
+	t.Setenv("ALERT_WEBHOOK_KINDS", "off_route")
+	cfg, err := alerting.AlertWebhookConfigFromEnv()
+	require.NoError(t, err)
 	store := &fakeWebhookStore{
 		openAlerts: []alerting.OpenAlertRecord{
 			{
@@ -1599,7 +1624,7 @@ func TestAlertWebhook_StartupReconciliation_ClearsAfterSettle(t *testing.T) {
 			},
 		},
 	}
-	h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
+	h := alerting.NewAlertWebhookWithStore(*cfg, source, alertingtest.OffRouteSettings, nil, idleWebhookTiming(), store)
 	t.Cleanup(h.Stop)
 
 	source.Set(nil)
@@ -1776,6 +1801,7 @@ func TestAlertWebhook_StatsCounters(t *testing.T) {
 		store := &fakeWebhookStore{}
 		timing := idleWebhookTiming()
 		expectedAttempts := 1 + len(timing.Backoff)
+		timing.MaxAttempts = expectedAttempts
 
 		h := alerting.NewAlertWebhookWithStore(cfg, source, alertingtest.OffRouteSettings, nil, timing, store)
 		t.Cleanup(h.Stop)

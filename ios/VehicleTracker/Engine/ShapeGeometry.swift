@@ -36,6 +36,11 @@ nonisolated enum Geo {
         return (deg + 360).truncatingRemainder(dividingBy: 360)
     }
 
+    /// Shortest signed longitude in degrees, including for an eastward crossing of 180°.
+    static func wrapLongitude(_ degrees: Double) -> Double {
+        degrees.remainder(dividingBy: 360)
+    }
+
     static func rad(_ deg: Double) -> Double { deg * .pi / 180 }
 }
 
@@ -89,7 +94,7 @@ nonisolated struct ShapeGeometry: Sendable {
         xs.reserveCapacity(points.count)
         ys.reserveCapacity(points.count)
         for p in points {
-            xs.append((p.lon - points[0].lon) * cosLat * Geo.metresPerDegree)
+            xs.append(Geo.wrapLongitude(p.lon - points[0].lon) * cosLat * Geo.metresPerDegree)
             ys.append((p.lat - points[0].lat) * Geo.metresPerDegree)
         }
         localX = xs
@@ -145,7 +150,7 @@ nonisolated struct ShapeGeometry: Sendable {
     func point(at along: Double) -> GeoPoint {
         let (i, t) = segment(at: along)
         let a = points[i], b = points[i + 1]
-        return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+        return GeoPoint(a.lat + t * (b.lat - a.lat), Geo.wrapLongitude(a.lon + t * Geo.wrapLongitude(b.lon - a.lon)))
     }
 
     /// The bearing of the segment containing `along`.
@@ -183,7 +188,7 @@ nonisolated struct ShapeGeometry: Sendable {
 
     /// p in metres in the shape's equirectangular projection.
     private func local(_ p: GeoPoint) -> (Double, Double) {
-        ((p.lon - origin.lon) * cosLat * Geo.metresPerDegree,
+        (Geo.wrapLongitude(p.lon - origin.lon) * cosLat * Geo.metresPerDegree,
          (p.lat - origin.lat) * Geo.metresPerDegree)
     }
 

@@ -187,6 +187,9 @@ type webhookView struct {
 	FailedCount int
 	// Failed is the recent failed outbox deliveries to display for inspection and retry.
 	Failed []failedWebhookRow
+	// AnyRetryable is whether Retry all has a post to send again, counting those
+	// that Failed leaves out.
+	AnyRetryable bool
 }
 
 // webhookPostView is one post as the card shows it.
@@ -425,7 +428,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var failedEntries []alerting.WebhookOutboxEntry
-	var failedCount int
+	var failedCount, retryableCount int
 	if ui.alertWebhooks != nil {
 		count, err := ui.alertWebhooks.CountFailedAlertWebhooks(r.Context())
 		if err != nil {
@@ -438,10 +441,15 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 				failedCount = count
 				failedEntries = entries
 			}
+			retryableCount, err = ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context())
+			if err != nil {
+				slog.Error("alerts: count retryable alert webhooks", "error", err)
+			}
 		}
 	}
 
-	webhook := ui.alerts.WebhookStatus()
+	webhook := newWebhookView(ui.alerts.WebhookStatus(), failedEntries, failedCount, loc, now)
+	webhook.AnyRetryable = retryableCount > 0
 
 	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{
 		"Title":            "Alerts",
@@ -467,6 +475,6 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"OffRouteAfter":    humanizeDuration(ui.alerts.Settings().OffRouteAfter),
 		"NotStartedAfter":  humanizeDuration(ui.alerts.Settings().NotStartedAfter),
 		"BunchedAfter":     humanizeDuration(ui.alerts.Settings().BunchedAfter),
-		"Webhook":          newWebhookView(webhook, failedEntries, failedCount, loc, now),
+		"Webhook":          webhook,
 	}), alerts)
 }

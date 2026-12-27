@@ -32,6 +32,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/retention"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
+	"github.com/OneBusAway/vehicle-positions/internal/tracking"
 )
 
 // metricsMux is the real mux with /metrics on and what it reads: the counts,
@@ -288,6 +289,48 @@ func TestMetricsRoute_RequiresTheToken(t *testing.T) {
 	})
 }
 
+func TestMetrics_SeparatesGTFSRealtimeFeedFetches(t *testing.T) {
+	const key = "test-metrics-feed-key"
+	tracker := tracking.NewTracker(5 * time.Minute)
+	t.Cleanup(tracker.Stop)
+	health := feedhealth.NewFeedHealth(time.Now)
+	mux := newMux(&apiKeyStubStore{rawKey: key}, tracker, nil, authtest.TestSecret, authtest.TestTTLs,
+		time.Time{}, nil, nil, false, true, apitest.TestMetricsToken, nil, nil, nil, quietAlerts(), nil, health, emptyBoard(t))
+
+	for _, req := range []struct {
+		path   string
+		key    string
+		status int
+	}{
+		{"/gtfs-rt/vehicle-positions", key, http.StatusOK},
+		{"/gtfs-rt/vehicle-positions?format=json", key, http.StatusOK},
+		{"/gtfs-rt/vehicle-positions?source=unknown", key, http.StatusBadRequest},
+		{"/gtfs-rt/trip-updates", key, http.StatusOK},
+		{"/gtfs-rt/service-alerts", "", http.StatusUnauthorized},
+		{"/gtfs-rt/service-alerts", key, http.StatusOK},
+		{"/gtfs-rt/unknown", "", http.StatusNotFound},
+	} {
+		r := httptest.NewRequest(http.MethodGet, req.path, nil)
+		r.Header.Set("X-API-Key", req.key)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		require.Equal(t, req.status, w.Code, req.path)
+	}
+
+	m := scrape(t, mux)
+	const base = "vehicle_positions_feed_fetches_by_type_total"
+	assert.Equal(t, "counter", m.types[base])
+	assert.Equal(t, "2", m.value(t, base+`{feed="vehicle_positions",outcome="served"}`))
+	assert.Equal(t, "1", m.value(t, base+`{feed="vehicle_positions",outcome="invalid"}`))
+	assert.Equal(t, "1", m.value(t, base+`{feed="trip_updates",outcome="served"}`))
+	assert.Equal(t, "0", m.value(t, base+`{feed="trip_updates",outcome="refused"}`))
+	assert.Equal(t, "1", m.value(t, base+`{feed="service_alerts",outcome="refused"}`))
+	assert.Equal(t, "1", m.value(t, base+`{feed="service_alerts",outcome="served"}`))
+	assert.Equal(t, "4", m.value(t, `vehicle_positions_feed_fetches_total{outcome="served"}`))
+	assert.Equal(t, "1", m.value(t, `vehicle_positions_feed_fetches_total{outcome="refused"}`))
+	assert.NotContains(t, m.body, "feed=\"unknown\"")
+}
+
 func TestMetrics_Output(t *testing.T) {
 	clock := feedhealthtest.NewHealthTestClock(feedhealthtest.HealthTestStart)
 	health := feedhealth.NewFeedHealth(clock.Now)
@@ -341,7 +384,11 @@ func TestMetrics_Output(t *testing.T) {
 	receiver := alertingtest.NewWebhookReceiver(t, http.StatusOK, http.StatusInternalServerError, http.StatusOK)
 	cfg := alertingtest.ConfigFor(t, receiver)
 	timing := alertingtest.WebhookTiming()
+	// One burst attempt and a durable cap of one: the receiver's 500 is
+	// terminal, keeping delivered/failed/attempt counts deterministic
+	// for the scrape below. Durable rescheduling is covered in alerting.
 	timing.Backoff = nil
+	timing.MaxAttempts = 1
 	stop := alerting.StartAlertJobs(&metricsTestStore{}, alerts, func() *rider.Index { return ix }, &cfg, timing)
 	t.Cleanup(stop)
 
@@ -360,6 +407,7 @@ func TestMetrics_Output(t *testing.T) {
 		"vehicle_positions_reports_total":                         "counter",
 		"vehicle_positions_reports_last_hour":                     "gauge",
 		"vehicle_positions_feed_fetches_total":                    "counter",
+		"vehicle_positions_feed_fetches_by_type_total":            "counter",
 		"vehicle_positions_feed_fetches_last_hour":                "gauge",
 		"vehicle_positions_vehicles_reporting":                    "gauge",
 		"vehicle_positions_db_pool_connections":                   "gauge",
@@ -371,6 +419,7 @@ func TestMetrics_Output(t *testing.T) {
 		"vehicle_positions_db_pool_connections_destroyed_total":   "counter",
 		"vehicle_positions_gtfs_checked_timestamp_seconds":        "gauge",
 		"vehicle_positions_gtfs_loaded_timestamp_seconds":         "gauge",
+		"vehicle_positions_gtfs_service_ends_timestamp_seconds":   "gauge",
 		"vehicle_positions_gtfs_routes":                           "gauge",
 		"vehicle_positions_gtfs_trips":                            "gauge",
 		"vehicle_positions_alerts":                                "gauge",
@@ -420,6 +469,7 @@ func TestMetrics_Output(t *testing.T) {
 		`vehicle_positions_db_pool_connections_destroyed_total{reason="idle"}`:             "8",
 		`vehicle_positions_gtfs_checked_timestamp_seconds`:                                 strconv.FormatInt(checkedAt.Unix(), 10),
 		`vehicle_positions_gtfs_loaded_timestamp_seconds`:                                  strconv.FormatInt(loadedAt.Unix(), 10),
+		`vehicle_positions_gtfs_service_ends_timestamp_seconds`:                            strconv.FormatInt(time.Date(2036, time.January, 1, 1, 20, 0, 0, ix.Timezone()).Unix(), 10),
 		`vehicle_positions_gtfs_routes`:                                                    strconv.Itoa(ix.Stats().Routes),
 		`vehicle_positions_gtfs_trips`:                                                     strconv.Itoa(ix.Stats().Trips),
 		`vehicle_positions_alerts{kind="bunched"}`:                                         "0",
@@ -444,6 +494,11 @@ func TestMetrics_Output(t *testing.T) {
 		`vehicle_positions_alert_webhook_deliveries_total{outcome="delivered"}`:            "2",
 		`vehicle_positions_alert_webhook_deliveries_total{outcome="failed"}`:               "1",
 		`vehicle_positions_alert_webhook_delivery_attempts_total`:                          "3",
+	}
+	for _, feed := range []string{"vehicle_positions", "trip_updates", "service_alerts"} {
+		for _, outcome := range []string{"served", "refused", "invalid", "server_error"} {
+			wantSamples[`vehicle_positions_feed_fetches_by_type_total{feed="`+feed+`",outcome="`+outcome+`"}`] = "0"
+		}
 	}
 	require.Positive(t, ix.Stats().Routes)
 	require.Positive(t, ix.Stats().Trips)
