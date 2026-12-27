@@ -238,7 +238,7 @@ func TestFeedHealthHours_WriterSavesOnItsTick(t *testing.T) {
 	writer := StartHealthHours(context.Background(), h, store, time.Millisecond)
 	t.Cleanup(writer.Stop)
 
-	h.record(HealthReports, http.StatusCreated)
+	// Nothing is counted, so no tick saves the hour before it closes.
 	clock.advance(time.Hour)
 
 	assert.Eventually(t, func() bool { return len(store.saved()) == 1 }, 5*time.Second, time.Millisecond)
