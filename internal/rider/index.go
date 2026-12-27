@@ -47,6 +47,7 @@ type StopTimeInfo struct {
 	Arrival    time.Duration // since service-day midnight (may exceed 24h)
 	Departure  time.Duration
 	Pos        LatLon
+	NoPickup   bool // pickup_type=1 in stop_times.txt
 	// Timepoint is whether the feed holds the trip to this stop's times.
 	// The GTFS parser reads a timepoint of 1, an empty cell, or a feed with
 	// no timepoint column, as yes, and 0 as no.
@@ -980,6 +981,7 @@ func stopTimesAlong(stopTimes []gtfs.ScheduledStopTime, shape *ShapeGeom, shapeE
 			Arrival:    st.ArrivalTime,
 			Departure:  st.DepartureTime,
 			Pos:        pos,
+			NoPickup:   st.PickupType == gtfs.PickupDropOffPolicy_No,
 			Timepoint:  st.ExactTimes,
 		})
 	}

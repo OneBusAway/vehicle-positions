@@ -356,7 +356,7 @@ func (l runLeaving) order() time.Time {
 
 // directionStops gathers a direction's trips at the stops gaps are measured
 // at: those On time judges on any of them (the timepoints, or every stop when
-// the feed marks none) except a trip's last, where nobody boards. Each stop's
+// the feed marks none) where boarding is allowed, except a trip's last. Each stop's
 // scheduled gap comes from ScheduleStops. A trip in frequencies.txt adds its
 // runs to the order. A timetabled trip adds its runs to the order only when
 // its departure is part of the timetable's frequent service, so the order
@@ -370,7 +370,7 @@ func directionStops(trips []*rider.TripInfo, dayStart time.Time, runs map[string
 		keys := StopKeys(trip.StopTimes)
 		tripKeys[j] = keys
 		for _, i := range JudgedStops(trip.StopTimes) {
-			if i < len(keys)-1 {
+			if i < len(keys)-1 && !trip.StopTimes[i].NoPickup {
 				stops[keys[i]] = &stopService{}
 			}
 		}
@@ -385,7 +385,8 @@ func directionStops(trips []*rider.TripInfo, dayStart time.Time, runs map[string
 		// inOrder are the stops at which the trip's runs are in the order.
 		inOrder := make([]int, 0, len(keys))
 		for i, key := range keys[:len(keys)-1] {
-			if stop, ok := stops[key]; ok && (trip.InFrequencies() || stop.schedule.TimetabledAt(dayStart.Add(trip.StopTimes[i].Departure))) {
+			st := trip.StopTimes[i]
+			if stop, ok := stops[key]; ok && !st.NoPickup && (trip.InFrequencies() || stop.schedule.TimetabledAt(dayStart.Add(st.Departure))) {
 				inOrder = append(inOrder, i)
 			}
 		}

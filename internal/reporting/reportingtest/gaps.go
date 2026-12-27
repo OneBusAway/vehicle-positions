@@ -26,6 +26,27 @@ func GapFixtureIndex(t *testing.T) *rider.Index {
 	return GapFixtureIndexEdited(t, nil)
 }
 
+// GapFixtureNoPickupIndex makes GT drop-off-only at ST1 and GN drop-off-only at ST2.
+func GapFixtureNoPickupIndex(t *testing.T) *rider.Index {
+	t.Helper()
+	return GapFixtureIndexEdited(t, func(name string, body []byte) []byte {
+		if name != "stop_times.txt" {
+			return body
+		}
+		rows := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+		rows[0] += ",pickup_type"
+		for i, row := range rows[1:] {
+			value := ""
+			if (strings.HasPrefix(row, "GT,") && strings.Contains(row, ",ST1,")) ||
+				(strings.HasPrefix(row, "GN,") && strings.Contains(row, ",ST2,")) {
+				value = "1"
+			}
+			rows[i+1] = row + "," + value
+		}
+		return []byte(strings.Join(rows, "\n") + "\n")
+	})
+}
+
 // GapFixtureIndexEdited is GapFixtureIndex with each member of its feed then
 // passed through edit when it is set.
 func GapFixtureIndexEdited(t *testing.T, edit func(name string, body []byte) []byte) *rider.Index {

@@ -359,6 +359,15 @@ func TestStopSchedules_BunchedSpacing(t *testing.T) {
 	assert.Equal(t, reportingtest.BunchClock.Add(-5*time.Second), got["bus-F"].at, "the later of the two, whichever it is")
 }
 
+func TestStopSchedulesDoesNotJudgeBunchingAtDropOffOnlyStop(t *testing.T) {
+	ix := reportingtest.GapFixtureNoPickupIndex(t)
+	now := reportingtest.BunchClock
+	trips, states := reportingtest.LiveCars(t, ix, now, now,
+		reportingtest.LiveCar{Name: "F", Trip: "GN", Along: 125},
+		reportingtest.LiveCar{Name: "L", Trip: "GN", Along: 250})
+	assert.Empty(t, (&stopSchedules{}).bunched(ix, trips, states, now, defaultAlertQuietAfter))
+}
+
 // TestStopSchedules_BunchedNeeds pins what the check reads: a schedule, and a
 // vehicle in the tracker on the trip running.
 func TestStopSchedules_BunchedNeeds(t *testing.T) {

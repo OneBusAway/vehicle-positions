@@ -88,12 +88,16 @@ func placeLive(ix *rider.Index, trip model.TripSummary, v *tracking.VehicleState
 }
 
 // inOrder reports whether v's run is in the order of vehicles at stop, as
-// directionStops puts runs in it for Analytics: its trip serves the stop
+// directionStops puts runs in it for Analytics: its trip boards at the stop
 // other than as its last, and is in frequencies.txt or due to leave the stop
 // as part of the timetable's frequent service there.
 func inOrder(v liveVehicle, stop reporting.StopKey, s *reporting.StopSchedule) bool {
 	i := slices.Index(v.keys[:len(v.keys)-1], stop)
-	return i >= 0 && (v.info.InFrequencies() || s.TimetabledAt(v.dayStart.Add(v.info.StopTimes[i].Departure)))
+	if i < 0 {
+		return false
+	}
+	st := v.info.StopTimes[i]
+	return !st.NoPickup && (v.info.InFrequencies() || s.TimetabledAt(v.dayStart.Add(st.Departure)))
 }
 
 // spacingBehind is how far behind ahead, the vehicle in front of it on the

@@ -25,7 +25,8 @@ import (
 // 5: each driver's runs, by route and by the hour their trips leave in.
 // 6: a driver's runs of one trip are one trip run, a run that placed no fix
 // does not share a trip, and a shared trip is cut on every stop passed.
-const dayTotalsVersion = 6
+// 7: drop-off-only visits do not count toward scheduled or measured gaps.
+const dayTotalsVersion = 7
 
 // DayTotals is one service day as the Analytics page adds it up over a
 // period: each route's counts by the hour its trips leave in, and when the

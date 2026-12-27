@@ -47,3 +47,20 @@ func TestScheduleStopsTripWithNoStops(t *testing.T) {
 		ScheduleStops(map[StopKey]*StopSchedule{}, []*rider.TripInfo{{}}, [][]StopKey{{}}, time.Now())
 	})
 }
+
+func TestDirectionStopsExcludesDropOffOnlyTrips(t *testing.T) {
+	ix := reportingtest.GapFixtureNoPickupIndex(t)
+	var north []*rider.TripInfo
+	for _, trip := range ix.TripsOnRoute("R5", "20260902") {
+		if DirectionOf(trip) == (DirectionKey{id: 0}) {
+			north = append(north, trip)
+		}
+	}
+	stops := directionStops(north, reportingtest.ReportDayStart, nil, nil, 100)
+	require.Contains(t, stops, StopKey{"ST1", 0})
+	require.Contains(t, stops, StopKey{"ST2", 0})
+	assert.Equal(t, 10*time.Minute, stops[StopKey{"ST1", 0}].schedule.GapAt(reportingtest.ReportDayStart.Add(reportingtest.HMS(19, 30, 0))),
+		"GT does not add departures at ST1 where it only drops off")
+	assert.Zero(t, stops[StopKey{"ST2", 0}].schedule.GapAt(reportingtest.ReportDayStart.Add(reportingtest.HMS(7, 20, 0))),
+		"GN does not add boarding service at ST2")
+}

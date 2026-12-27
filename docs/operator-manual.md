@@ -1170,7 +1170,8 @@ trip by, and one at a stop served every few minutes doesn't need one, so what
 they notice is how long they wait for the next vehicle. Analytics measures
 that as the gaps between vehicles, for each route and direction with frequent
 service: trips your schedule runs from its GTFS frequencies, however often
-they run, and a timetable every 12 minutes or more often at a stop.
+they run, and a timetable every 12 minutes or more often at a stop. Trips
+that only drop riders off at a stop are left out of that stop's gaps.
 
 A timetable runs that often where two departures in a row are no more than 12
 minutes apart, and two trips due at the same time are one departure, as a
