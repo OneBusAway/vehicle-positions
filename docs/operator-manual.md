@@ -208,6 +208,11 @@ Empty cells mean the phone did not supply that value. For anything older or
 larger than that — a full month of one vehicle, for instance — ask your IT
 contact; it is a database query, not a button.
 
+For mapping tools, the Vehicle Positions API also serves the same bounded
+history at `GET /api/v1/admin/vehicles/{vehicleID}/locations?format=geojson`.
+The download contains one point per fix with the vehicle and report details.
+Use the response's `Link` header to continue a truncated export.
+
 ---
 
 ## 5. Drivers and admins

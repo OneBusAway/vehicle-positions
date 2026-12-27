@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,8 +30,12 @@ type locationHistoryResponse struct {
 }
 
 type locationEntry struct {
-	Latitude   float64  `json:"latitude"`
-	Longitude  float64  `json:"longitude"`
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+	locationProperties
+}
+
+type locationProperties struct {
 	Bearing    *float64 `json:"bearing"`
 	Speed      *float64 `json:"speed"`
 	Accuracy   *float64 `json:"accuracy"`
@@ -95,8 +100,8 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 		if format == "" {
 			format = "json"
 		}
-		if format != "json" && format != "csv" {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be json or csv"})
+		if format != "json" && format != "csv" && format != "geojson" {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be json, csv, or geojson"})
 			return
 		}
 
@@ -129,22 +134,21 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 			w.Header().Set("Link", "<"+next.RequestURI()+">; rel=\"next\"")
 		}
 
-		if format == "csv" {
+		switch format {
+		case "csv":
 			writeCSV(w, vehicleID, points, hasMore)
+			return
+		case "geojson":
+			writeLocationGeoJSON(w, vehicleID, points, hasMore)
 			return
 		}
 
 		entries := make([]locationEntry, 0, len(points))
 		for _, p := range points {
 			entries = append(entries, locationEntry{
-				Latitude:   p.Latitude,
-				Longitude:  p.Longitude,
-				Bearing:    p.Bearing,
-				Speed:      p.Speed,
-				Accuracy:   p.Accuracy,
-				Timestamp:  p.Timestamp,
-				TripID:     p.TripID,
-				ReceivedAt: p.ReceivedAt.UTC().Format(time.RFC3339),
+				Latitude:           p.Latitude,
+				Longitude:          p.Longitude,
+				locationProperties: locationPropertiesOf(p),
 			})
 		}
 
@@ -154,6 +158,54 @@ func HandleGetLocationHistory(lister store.LocationHistoryLister, checker store.
 			HasMore:   hasMore,
 			Locations: entries,
 		})
+	}
+}
+
+func locationPropertiesOf(p model.LocationPoint) locationProperties {
+	return locationProperties{
+		Bearing: p.Bearing, Speed: p.Speed, Accuracy: p.Accuracy,
+		Timestamp: p.Timestamp, TripID: p.TripID,
+		ReceivedAt: p.ReceivedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func writeLocationGeoJSON(w http.ResponseWriter, vehicleID string, points []model.LocationPoint, hasMore bool) {
+	type geometry struct {
+		Type        string     `json:"type"`
+		Coordinates [2]float64 `json:"coordinates"`
+	}
+	type properties struct {
+		VehicleID string `json:"vehicle_id"`
+		locationProperties
+	}
+	type feature struct {
+		Type       string     `json:"type"`
+		Geometry   geometry   `json:"geometry"`
+		Properties properties `json:"properties"`
+	}
+	collection := struct {
+		Type     string    `json:"type"`
+		Features []feature `json:"features"`
+	}{"FeatureCollection", make([]feature, 0, len(points))}
+	for _, p := range points {
+		collection.Features = append(collection.Features, feature{
+			Type:       "Feature",
+			Geometry:   geometry{Type: "Point", Coordinates: [2]float64{p.Longitude, p.Latitude}},
+			Properties: properties{VehicleID: vehicleID, locationProperties: locationPropertiesOf(p)},
+		})
+	}
+	body, err := json.Marshal(collection)
+	if err != nil {
+		slog.Error("encode location history GeoJSON", "vehicle_id", vehicleID, "error", err)
+		httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/geo+json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s_locations.geojson"`, vehicleID))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Has-More", strconv.FormatBool(hasMore))
+	if _, err := w.Write(body); err != nil {
+		slog.Error("write location history GeoJSON", "vehicle_id", vehicleID, "error", err)
 	}
 }
 

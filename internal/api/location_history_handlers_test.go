@@ -92,6 +92,49 @@ func TestHandleGetLocationHistory_Success(t *testing.T) {
 	assert.Equal(t, "trip-1", resp.Locations[0].TripID)
 }
 
+func TestHandleGetLocationHistory_GeoJSON(t *testing.T) {
+	now := time.Unix(1_752_566_400, 0).UTC()
+	lister := &mockLocationHistoryLister{points: []model.LocationPoint{
+		{
+			ID: 6, Latitude: -1.29, Longitude: 36.82, Accuracy: float64ptr(12),
+			Timestamp: now.Unix(), TripID: "trip-1", ReceivedAt: now,
+		},
+		{ID: 5, Latitude: -1.28, Longitude: 36.84, Timestamp: now.Unix(), ReceivedAt: now},
+	}}
+	handler := HandleGetLocationHistory(lister, &mockVehicleChecker{exists: true})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, newHistoryRequest("vehicle-042", "format=geojson&limit=1"))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "application/geo+json", w.Header().Get("Content-Type"))
+	assert.Equal(t, `attachment; filename="vehicle-042_locations.geojson"`, w.Header().Get("Content-Disposition"))
+	assert.Equal(t, "true", w.Header().Get("X-Has-More"))
+	assert.Contains(t, w.Header().Get("Link"), "before_id=6&format=geojson")
+	assert.JSONEq(t, `{
+		"type": "FeatureCollection",
+		"features": [{
+			"type": "Feature",
+			"geometry": {"type": "Point", "coordinates": [36.82, -1.29]},
+			"properties": {
+				"vehicle_id": "vehicle-042",
+				"timestamp": 1752566400,
+				"trip_id": "trip-1",
+				"received_at": "2025-07-15T08:00:00Z",
+				"accuracy": 12,
+				"speed": null,
+				"bearing": null
+			}
+		}]
+	}`, w.Body.String())
+
+	lister.points = nil
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, newHistoryRequest("vehicle-042", "format=geojson"))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "false", w.Header().Get("X-Has-More"))
+	assert.JSONEq(t, `{"type":"FeatureCollection","features":[]}`, w.Body.String())
+}
+
 func TestHandleGetLocationHistory_CSV(t *testing.T) {
 	now := time.Now().UTC()
 	lister := &mockLocationHistoryLister{
@@ -410,7 +453,7 @@ func TestHandleGetLocationHistory_InvalidFormat(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	var resp map[string]string
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	assert.Contains(t, resp["error"], "format must be json or csv")
+	assert.Contains(t, resp["error"], "format must be json, csv, or geojson")
 }
 
 func TestSanitizeCSVCell(t *testing.T) {

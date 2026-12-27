@@ -1820,7 +1820,7 @@ paths:
       summary: Export a vehicle's location history
       description: |
         Returns the GPS fixes recorded for a vehicle within a time window,
-        as JSON or as a CSV download. Requires the `admin` or `viewer` role.
+        as JSON, a CSV download, or a GeoJSON download. Requires the `admin` or `viewer` role.
 
         The window defaults to the 24 hours ending at `to` rather than to
         all of history, so an unbounded request cannot trigger a full-table
@@ -1830,8 +1830,8 @@ paths:
 
         Results are capped by `limit`. The handler reads one row beyond the
         cap to set `has_more`, so a truncated response is distinguishable
-        from an exact fit. A CSV body has no field to carry that in, so the
-        CSV variant reports it in the `X-Has-More` response header.
+        from an exact fit. CSV and GeoJSON downloads report it in the
+        `X-Has-More` response header.
         Follow the `Link` header to continue within the original window.
         Ties in the device timestamp are ordered by descending row ID.
       parameters:
@@ -1869,12 +1869,13 @@ paths:
           required: false
           schema:
             type: string
-            enum: [json, csv]
+            enum: [json, csv, geojson]
             default: json
           description: |
             Response encoding. `csv` returns `text/csv` with a
             `Content-Disposition: attachment` header naming the file
-            `<vehicle_id>_locations.csv`.
+            `<vehicle_id>_locations.csv`. `geojson` returns
+            `application/geo+json` as `<vehicle_id>_locations.geojson`.
       responses:
         '200':
           description: |
@@ -1885,12 +1886,12 @@ paths:
             spreadsheet would treat as a formula.
           headers:
             Link:
-              description: Relative next-page link when more fixes remain, for either format.
+              description: Relative next-page link when more fixes remain, for every format.
               schema:
                 type: string
             X-Has-More:
               description: |
-                Sent with the CSV variant, where it stands in for the JSON
+                Sent with CSV and GeoJSON, where it stands in for the JSON
                 body's `has_more`: `true` when more fixes exist in the window
                 than `limit` allowed, `false` when the file is complete.
               schema:
@@ -1904,6 +1905,37 @@ paths:
               schema:
                 type: string
                 format: binary
+            application/geo+json:
+              schema:
+                type: object
+                required: [type, features]
+                properties:
+                  type:
+                    const: FeatureCollection
+                  features:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, geometry, properties]
+                      properties:
+                        type:
+                          const: Feature
+                        geometry:
+                          type: object
+                          required: [type, coordinates]
+                          properties:
+                            type:
+                              const: Point
+                            coordinates:
+                              type: array
+                              description: Longitude, latitude in decimal degrees.
+                              minItems: 2
+                              maxItems: 2
+                              items:
+                                type: number
+                        properties:
+                          type: object
+                          description: Vehicle ID and the fix's timestamps, trip ID, bearing, speed and accuracy.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
