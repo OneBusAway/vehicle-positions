@@ -215,8 +215,11 @@ contact; it is a database query, not a button.
 such as **11 drivers and 1 admin**, or **11 drivers, 1 admin and 2 viewers**
 once there are viewers. Its columns are **Name** (with the email
 under it), **Role**, **Status**, **May drive** (how many vehicles are
-assigned) and **Actions**. Search by name or email, or show one role, with the
-controls above the list.
+assigned), **Last seen** and **Actions**. Search by name or email, or show one
+role, with the controls above the list. To follow up on new accounts and
+review dormant accounts, filter by **No sign-in recorded**, **Seen in the
+last 30 days**, or **Seen more than 30 days ago**. The time reflects the last
+successful sign-in or session refresh recorded for the account.
 
 There are three roles:
 

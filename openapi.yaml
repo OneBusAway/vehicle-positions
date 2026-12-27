@@ -2507,6 +2507,16 @@ paths:
         Paging is offset-based. The handler reads one row past `limit` to set
         `has_more`, so a truncated page is distinguishable from an exact fit.
       parameters:
+        - in: query
+          name: seen
+          schema:
+            type: string
+            enum: [never, recent, older]
+          description: |
+            Filter by recorded sign-in activity. `never` selects accounts with
+            no recorded sign-in or refresh, `recent` selects accounts last seen
+            within 30 days, and `older` selects accounts last seen earlier.
+            Omit to include all accounts.
         - $ref: '#/components/parameters/ListLimitQuery'
         - $ref: '#/components/parameters/ListOffsetQuery'
       responses:
