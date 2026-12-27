@@ -18,7 +18,8 @@ import (
 // server can start on it while the agency's GTFS host is down.
 type gtfsFeedCache interface {
 	LoadGTFSFeed(ctx context.Context) (*store.CachedGTFSFeed, error)
-	SaveGTFSFeed(ctx context.Context, source string, body []byte) error
+	LoadGTFSFeedValidators(ctx context.Context, source string) (rider.FeedValidators, error)
+	SaveGTFSFeed(ctx context.Context, source string, body []byte, validators rider.FeedValidators) error
 }
 
 // gtfsRuntime owns the schedule: the index loaded at startup and the
@@ -65,10 +66,31 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 
 	var accepted *rider.Index
 	var validators rider.FeedValidators
+	if cache != nil {
+		cachedValidators, err := cache.LoadGTFSFeedValidators(ctx, source)
+		if err != nil {
+			slog.Warn("gtfs: could not read cached schedule validators", "error", err)
+		} else {
+			validators = cachedValidators
+		}
+	}
 	load := func(ctx context.Context) (*rider.Index, error) {
 		download, err := rider.FetchFeedConditionally(ctx, source, client, validators)
 		if err != nil {
 			return nil, err
+		}
+		if download.NotModified && accepted == nil {
+			cached, known, cacheErr := loadCachedGTFS(ctx, cache, source, scheduleLate)
+			if cacheErr == nil && known == validators {
+				accepted = cached
+			} else {
+				// The prior ZIP no longer matches the response, so ask for a fresh body.
+				validators = rider.FeedValidators{}
+				download, err = rider.FetchFeedConditionally(ctx, source, client, validators)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		if download.NotModified {
 			return accepted.Revalidated(time.Now()), nil
@@ -81,7 +103,7 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 		if cache != nil {
 			// The schedule is already loaded; a cache that cannot be
 			// written only costs the fallback, not this load.
-			if err := cache.SaveGTFSFeed(ctx, source, download.Body); err != nil {
+			if err := cache.SaveGTFSFeed(ctx, source, download.Body, download.Validators); err != nil {
 				slog.Warn("gtfs: could not cache the schedule for a later outage", "error", err)
 			}
 		}
@@ -104,13 +126,14 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 	onCache := false
 	index, err := check(ctx)
 	if err != nil {
-		cached, cacheErr := loadCachedGTFS(ctx, cache, source, scheduleLate)
+		cached, cachedValidators, cacheErr := loadCachedGTFS(ctx, cache, source, scheduleLate)
 		if cacheErr != nil {
 			return nil, fmt.Errorf("%w (and no cached copy to fall back on: %v)", err, cacheErr)
 		}
 		slog.Warn("gtfs: could not load the schedule, starting on the cached copy",
 			"source", rider.ShownGTFSSource(source), "cached_at", cached.Stats().LoadedAt, "error", err)
 		index = cached
+		accepted, validators = cached, cachedValidators
 		onCache = true
 		status := rt.RefreshStatus()
 		status.FromCache = true
@@ -156,26 +179,27 @@ func reloadUntilLoaded(ctx context.Context, refresher *rider.Refresher, every ti
 // loadCachedGTFS indexes the cached feed, which must be from source: a copy
 // of a feed the operator has since replaced is not the schedule they asked
 // for. The index's LoadedAt is when the cached copy was downloaded.
-func loadCachedGTFS(ctx context.Context, cache gtfsFeedCache, source string, scheduleLate time.Duration) (*rider.Index, error) {
+func loadCachedGTFS(ctx context.Context, cache gtfsFeedCache, source string, scheduleLate time.Duration) (*rider.Index, rider.FeedValidators, error) {
+	var none rider.FeedValidators
 	if cache == nil {
-		return nil, store.ErrNoCachedGTFSFeed
+		return nil, none, store.ErrNoCachedGTFSFeed
 	}
 	feed, err := cache.LoadGTFSFeed(ctx)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	if feed.Source != source {
 		cached, configured := rider.ShownGTFSSource(feed.Source), rider.ShownGTFSSource(source)
 		if cached == configured {
-			return nil, fmt.Errorf("the cached copy is of %s, but its address differs in a part that is not shown, such as a key", cached)
+			return nil, none, fmt.Errorf("the cached copy is of %s, but its address differs in a part that is not shown, such as a key", cached)
 		}
-		return nil, fmt.Errorf("the cached copy is of %s, not %s", cached, configured)
+		return nil, none, fmt.Errorf("the cached copy is of %s, not %s", cached, configured)
 	}
 	index, err := rider.IndexFromBytes(feed.Body, source, feed.FetchedAt)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
-	return index.WithLateGrace(scheduleLate), nil
+	return index.WithLateGrace(scheduleLate), feed.Validators, nil
 }
 
 // Index returns the schedule in force right now.

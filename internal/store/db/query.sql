@@ -740,16 +740,24 @@ DELETE FROM refresh_tokens WHERE user_id = $1 AND token_hash <> $2;
 DELETE FROM refresh_tokens WHERE expires_at < sqlc.arg('cutoff');
 
 -- name: GetGTFSFeedCache :one
-SELECT source, body, fetched_at FROM gtfs_feed_cache WHERE id = 1;
+SELECT source, body, fetched_at, etag, last_modified FROM gtfs_feed_cache WHERE id = 1;
 
 -- name: GetGTFSFeedCacheDigest :one
-SELECT source, sha256 FROM gtfs_feed_cache WHERE id = 1;
+SELECT source, sha256, etag, last_modified FROM gtfs_feed_cache WHERE id = 1;
+
+-- name: GetGTFSFeedCacheValidators :one
+SELECT etag, last_modified FROM gtfs_feed_cache WHERE id = 1 AND source = $1;
+
+-- name: UpdateGTFSFeedCacheValidators :exec
+UPDATE gtfs_feed_cache SET etag = $3, last_modified = $4
+WHERE id = 1 AND source = $1 AND sha256 = $2;
 
 -- name: UpsertGTFSFeedCache :exec
-INSERT INTO gtfs_feed_cache (id, source, body, sha256, fetched_at)
-VALUES (1, $1, $2, $3, NOW())
+INSERT INTO gtfs_feed_cache (id, source, body, sha256, fetched_at, etag, last_modified)
+VALUES (1, $1, $2, $3, NOW(), $4, $5)
 ON CONFLICT (id) DO UPDATE
-SET source = EXCLUDED.source, body = EXCLUDED.body, sha256 = EXCLUDED.sha256, fetched_at = NOW();
+SET source = EXCLUDED.source, body = EXCLUDED.body, sha256 = EXCLUDED.sha256,
+    fetched_at = NOW(), etag = EXCLUDED.etag, last_modified = EXCLUDED.last_modified;
 
 -- name: IsUserActiveInRole :one
 -- A token's role claim is fixed when it is issued, so a user whose role has

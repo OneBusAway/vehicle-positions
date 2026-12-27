@@ -63,9 +63,16 @@ func (c *fakeGTFSCache) LoadGTFSFeed(context.Context) (*store.CachedGTFSFeed, er
 	return c.feed, nil
 }
 
-func (c *fakeGTFSCache) SaveGTFSFeed(_ context.Context, source string, body []byte) error {
+func (c *fakeGTFSCache) LoadGTFSFeedValidators(_ context.Context, source string) (rider.FeedValidators, error) {
+	if c.feed != nil && c.feed.Source == source {
+		return c.feed.Validators, nil
+	}
+	return rider.FeedValidators{}, nil
+}
+
+func (c *fakeGTFSCache) SaveGTFSFeed(_ context.Context, source string, body []byte, validators rider.FeedValidators) error {
 	c.saves++
-	c.feed = &store.CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}
+	c.feed = &store.CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now(), Validators: validators}
 	return nil
 }
 
@@ -157,6 +164,72 @@ func TestGTFSRuntime_RevalidatesUnchangedRemoteFeeds(t *testing.T) {
 	require.NoError(t, runtime.refresher.RefreshNow(t.Context()))
 	assert.Same(t, ridertest.MustTrip(t, latest, "T1"), ridertest.MustTrip(t, runtime.Index(), "T1"))
 	assert.Equal(t, 2, cache.saves)
+}
+
+func TestGTFSRuntime_RevalidatesCachedFeedOnRestart(t *testing.T) {
+	body, err := os.ReadFile("../rider/testdata/fixture.zip")
+	require.NoError(t, err)
+	const etag = `"schedule-1"`
+	const modified = "Fri, 25 Dec 2026 12:00:00 GMT"
+	var downloads, checks atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == etag {
+			assert.Equal(t, modified, r.Header.Get("If-Modified-Since"))
+			checks.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		downloads.Add(1)
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Last-Modified", modified)
+		_, _ = w.Write(body)
+	}))
+	defer host.Close()
+
+	cache := &fakeGTFSCache{}
+	first, err := newGTFSRuntime(t.Context(), host.URL, time.Hour, defaultScheduleLate, cache)
+	require.NoError(t, err)
+	first.Stop()
+	cachedAt := cache.feed.FetchedAt
+
+	restarted, err := newGTFSRuntime(t.Context(), host.URL, time.Hour, defaultScheduleLate, cache)
+	require.NoError(t, err)
+	t.Cleanup(restarted.Stop)
+	assert.Equal(t, int32(1), downloads.Load())
+	assert.Equal(t, int32(1), checks.Load())
+	assert.Equal(t, 1, cache.saves)
+	assert.Equal(t, cachedAt, restarted.Index().Stats().LoadedAt)
+	assert.True(t, restarted.Index().Stats().CheckedAt.After(cachedAt))
+	assert.False(t, restarted.RefreshStatus().Failed)
+	assert.False(t, restarted.RefreshStatus().FromCache, "the live publisher confirmed the cached ZIP")
+}
+
+func TestGTFSRuntime_InvalidCachedFeedRestartsWithFullDownload(t *testing.T) {
+	body, err := os.ReadFile("../rider/testdata/fixture.zip")
+	require.NoError(t, err)
+	const etag = `"schedule-1"`
+	var calls atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			assert.Equal(t, etag, r.Header.Get("If-None-Match"))
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		assert.Empty(t, r.Header.Get("If-None-Match"))
+		w.Header().Set("ETag", etag)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(host.Close)
+	cache := &fakeGTFSCache{feed: &store.CachedGTFSFeed{
+		Source: host.URL, Body: []byte("corrupt cached ZIP"), Validators: rider.FeedValidators{ETag: etag},
+	}}
+	restarted, err := newGTFSRuntime(t.Context(), host.URL, time.Hour, defaultScheduleLate, cache)
+	require.NoError(t, err)
+	t.Cleanup(restarted.Stop)
+	assert.Equal(t, int32(2), calls.Load())
+	assert.Equal(t, 1, cache.saves)
+	assert.Equal(t, body, cache.feed.Body)
+	assert.Equal(t, 4, restarted.Index().Stats().Trips)
 }
 
 // TestNewGTFSRuntime_StartsOnCacheWhenTheFeedIsDown is the outage the cache

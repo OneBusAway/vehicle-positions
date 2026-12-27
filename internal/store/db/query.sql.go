@@ -1265,35 +1265,66 @@ func (q *Queries) GetActiveTripByVehicle(ctx context.Context, vehicleID string) 
 }
 
 const getGTFSFeedCache = `-- name: GetGTFSFeedCache :one
-SELECT source, body, fetched_at FROM gtfs_feed_cache WHERE id = 1
+SELECT source, body, fetched_at, etag, last_modified FROM gtfs_feed_cache WHERE id = 1
 `
 
 type GetGTFSFeedCacheRow struct {
-	Source    string
-	Body      []byte
-	FetchedAt pgtype.Timestamptz
+	Source       string
+	Body         []byte
+	FetchedAt    pgtype.Timestamptz
+	Etag         string
+	LastModified string
 }
 
 func (q *Queries) GetGTFSFeedCache(ctx context.Context) (GetGTFSFeedCacheRow, error) {
 	row := q.db.QueryRow(ctx, getGTFSFeedCache)
 	var i GetGTFSFeedCacheRow
-	err := row.Scan(&i.Source, &i.Body, &i.FetchedAt)
+	err := row.Scan(
+		&i.Source,
+		&i.Body,
+		&i.FetchedAt,
+		&i.Etag,
+		&i.LastModified,
+	)
 	return i, err
 }
 
 const getGTFSFeedCacheDigest = `-- name: GetGTFSFeedCacheDigest :one
-SELECT source, sha256 FROM gtfs_feed_cache WHERE id = 1
+SELECT source, sha256, etag, last_modified FROM gtfs_feed_cache WHERE id = 1
 `
 
 type GetGTFSFeedCacheDigestRow struct {
-	Source string
-	Sha256 []byte
+	Source       string
+	Sha256       []byte
+	Etag         string
+	LastModified string
 }
 
 func (q *Queries) GetGTFSFeedCacheDigest(ctx context.Context) (GetGTFSFeedCacheDigestRow, error) {
 	row := q.db.QueryRow(ctx, getGTFSFeedCacheDigest)
 	var i GetGTFSFeedCacheDigestRow
-	err := row.Scan(&i.Source, &i.Sha256)
+	err := row.Scan(
+		&i.Source,
+		&i.Sha256,
+		&i.Etag,
+		&i.LastModified,
+	)
+	return i, err
+}
+
+const getGTFSFeedCacheValidators = `-- name: GetGTFSFeedCacheValidators :one
+SELECT etag, last_modified FROM gtfs_feed_cache WHERE id = 1 AND source = $1
+`
+
+type GetGTFSFeedCacheValidatorsRow struct {
+	Etag         string
+	LastModified string
+}
+
+func (q *Queries) GetGTFSFeedCacheValidators(ctx context.Context, source string) (GetGTFSFeedCacheValidatorsRow, error) {
+	row := q.db.QueryRow(ctx, getGTFSFeedCacheValidators, source)
+	var i GetGTFSFeedCacheValidatorsRow
+	err := row.Scan(&i.Etag, &i.LastModified)
 	return i, err
 }
 
@@ -4350,6 +4381,28 @@ func (q *Queries) UpdateAPIKeyLastUsed(ctx context.Context, id int64) error {
 	return err
 }
 
+const updateGTFSFeedCacheValidators = `-- name: UpdateGTFSFeedCacheValidators :exec
+UPDATE gtfs_feed_cache SET etag = $3, last_modified = $4
+WHERE id = 1 AND source = $1 AND sha256 = $2
+`
+
+type UpdateGTFSFeedCacheValidatorsParams struct {
+	Source       string
+	Sha256       []byte
+	Etag         string
+	LastModified string
+}
+
+func (q *Queries) UpdateGTFSFeedCacheValidators(ctx context.Context, arg UpdateGTFSFeedCacheValidatorsParams) error {
+	_, err := q.db.Exec(ctx, updateGTFSFeedCacheValidators,
+		arg.Source,
+		arg.Sha256,
+		arg.Etag,
+		arg.LastModified,
+	)
+	return err
+}
+
 const updateRecoveredRideProgress = `-- name: UpdateRecoveredRideProgress :execrows
 UPDATE rides SET state = $2, corroborated = $3, points_total = $4, points_matched = $5,
   points_corroborated = $6, points_contradicted = $7, updated_at = NOW()
@@ -4614,20 +4667,29 @@ func (q *Queries) UpsertAdminVehicle(ctx context.Context, arg UpsertAdminVehicle
 }
 
 const upsertGTFSFeedCache = `-- name: UpsertGTFSFeedCache :exec
-INSERT INTO gtfs_feed_cache (id, source, body, sha256, fetched_at)
-VALUES (1, $1, $2, $3, NOW())
+INSERT INTO gtfs_feed_cache (id, source, body, sha256, fetched_at, etag, last_modified)
+VALUES (1, $1, $2, $3, NOW(), $4, $5)
 ON CONFLICT (id) DO UPDATE
-SET source = EXCLUDED.source, body = EXCLUDED.body, sha256 = EXCLUDED.sha256, fetched_at = NOW()
+SET source = EXCLUDED.source, body = EXCLUDED.body, sha256 = EXCLUDED.sha256,
+    fetched_at = NOW(), etag = EXCLUDED.etag, last_modified = EXCLUDED.last_modified
 `
 
 type UpsertGTFSFeedCacheParams struct {
-	Source string
-	Body   []byte
-	Sha256 []byte
+	Source       string
+	Body         []byte
+	Sha256       []byte
+	Etag         string
+	LastModified string
 }
 
 func (q *Queries) UpsertGTFSFeedCache(ctx context.Context, arg UpsertGTFSFeedCacheParams) error {
-	_, err := q.db.Exec(ctx, upsertGTFSFeedCache, arg.Source, arg.Body, arg.Sha256)
+	_, err := q.db.Exec(ctx, upsertGTFSFeedCache,
+		arg.Source,
+		arg.Body,
+		arg.Sha256,
+		arg.Etag,
+		arg.LastModified,
+	)
 	return err
 }
 

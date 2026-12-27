@@ -73,11 +73,13 @@ type FeedHealthHour struct {
 }
 
 type GtfsFeedCache struct {
-	ID        int16
-	Source    string
-	Body      []byte
-	Sha256    []byte
-	FetchedAt pgtype.Timestamptz
+	ID           int16
+	Source       string
+	Body         []byte
+	Sha256       []byte
+	FetchedAt    pgtype.Timestamptz
+	Etag         string
+	LastModified string
 }
 
 type ImportConfirmation struct {

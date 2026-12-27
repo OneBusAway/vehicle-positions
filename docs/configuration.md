@@ -84,6 +84,10 @@ Rider mode, when on, verifies riders against the same schedule.
 | `GTFS_STATIC_URL` | — | **Required** | GTFS static zip — an `http(s)://` URL or a local file path. The server **refuses to start** when it is unset, empty or only whitespace; that check runs before the database is opened, so it fails immediately. A feed that is set but cannot be downloaded or parsed at startup also **refuses to start**, after migrations have run, unless the database holds a copy of that same feed from an earlier start: the server then starts on the copy and logs a WARN. |
 | `GTFS_STATIC_REFRESH` | `24h` | Optional | How often to check for a new schedule. An unchanged HTTP response keeps the loaded schedule. A failed refresh keeps the previous index and logs. After a start on the saved copy, the zip is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; zero, negative or unparseable warns and defaults. |
 
+For HTTP sources, the server saves the accepted `ETag` or `Last-Modified`
+alongside the downloaded ZIP. Startup can check the same source and load the
+saved ZIP if the publisher confirms it is unchanged.
+
 ## Driver app map
 
 Optional. The PMTiles file the driver app downloads for its offline street
