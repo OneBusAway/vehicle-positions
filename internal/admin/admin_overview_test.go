@@ -341,16 +341,23 @@ func TestOverviewSystem(t *testing.T) {
 	assert.Equal(t, overviewSystemRow{Icon: "hail", Name: "Rider mode", Detail: "Riders cannot share where they are", State: "Off", URL: "/admin/rider"}, idle[2])
 
 	in.health = feedhealth.FeedHealthResponse{
-		LastHour: feedhealth.HealthPeriod{Feed: feedhealth.FeedOutcomes{Served: 412}},
-		Minutes:  []feedhealth.HealthMinute{{Minute: minute.Add(-time.Minute), Feed: feedhealth.FeedOutcomes{Served: 7}}, {Minute: minute}},
+		LastHour: feedhealth.HealthPeriod{Feed: feedhealth.FeedOutcomes{Served: 412, Refused: 3}},
+		Minutes: []feedhealth.HealthMinute{
+			{Minute: minute.Add(-time.Minute), Feed: feedhealth.FeedOutcomes{Served: 7}},
+			{Minute: minute, Feed: feedhealth.FeedOutcomes{Refused: 3}},
+		},
 	}
 	in.rider = api.RiderStatusResponse{Enabled: true, Riders: &api.RiderTierCounts{Total: 6}, Rides: &api.RiderRideCounts{Active: 1}}
 	busy := overviewSystem(in, ix.Timezone())
-	assert.Equal(t, "412 fetches served in the last hour, last at "+minute.Add(-time.Minute).In(ix.Timezone()).Format("15:04"), busy[0].Detail)
+	assert.Equal(t, "412 fetches served in the last hour, last at "+minute.Add(-time.Minute).In(ix.Timezone()).Format("15:04")+", 3 refused", busy[0].Detail)
 	assert.Equal(t, "OK", busy[0].State)
 	assert.Equal(t, "ok", busy[0].Tone)
 	assert.Equal(t, "6 riders, 1 ride in progress", busy[2].Detail)
 	assert.Equal(t, "On", busy[2].State)
+
+	in.health.LastHour.Feed.Served = 0
+	in.health.Minutes = in.health.Minutes[1:]
+	assert.Equal(t, "No successful fetches in the last hour, 3 refused", overviewSystem(in, ix.Timezone())[0].Detail)
 
 	in.health.LastHour.Feed.ServerError = 1
 	assert.Equal(t, "Errors", overviewSystem(in, ix.Timezone())[0].State)

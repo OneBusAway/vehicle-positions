@@ -2,6 +2,7 @@ package feedhealth
 
 import (
 	"fmt"
+	"time"
 )
 
 // HealthSummary is the last hour as the Feed health page's tiles show it.
@@ -29,6 +30,17 @@ type HealthSummary struct {
 	FeedRefused uint64
 }
 
+// LastServedMinute is the start of the latest minute with a served feed
+// request, or the zero time if no request succeeded in the health window.
+func (snap FeedHealthResponse) LastServedMinute() time.Time {
+	for i := len(snap.Minutes) - 1; i >= 0; i-- {
+		if minute := snap.Minutes[i]; minute.Feed.Served > 0 {
+			return minute.Minute
+		}
+	}
+	return time.Time{}
+}
+
 // NewHealthSummary is snap's last hour as the Feed health page's tiles show it.
 func NewHealthSummary(snap FeedHealthResponse) HealthSummary {
 	p := snap.LastHour
@@ -47,10 +59,10 @@ func NewHealthSummary(snap FeedHealthResponse) HealthSummary {
 	case p.Reports.Accepted > 0:
 		s.PerMinute = "Under 1 a minute"
 	}
+	if last := snap.LastServedMinute(); !last.IsZero() {
+		s.LastFetch = last.UTC().Format("15:04")
+	}
 	for _, m := range snap.Minutes {
-		if m.Feed.Served > 0 {
-			s.LastFetch = m.Minute.UTC().Format("15:04")
-		}
 		if m.Vehicles > 0 {
 			s.VehiclesNote = "Last full minute, at "
 		}

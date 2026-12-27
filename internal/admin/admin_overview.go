@@ -628,12 +628,15 @@ func reportsPerMinuteChart(health feedhealth.FeedHealthResponse, loc *time.Locat
 func overviewSystem(in overviewInput, loc *time.Location) []overviewSystemRow {
 	feed := overviewSystemRow{Icon: "sensors", Name: "Feed", Detail: "No fetches in the last hour", State: "Idle", URL: "/admin/health"}
 	if hour := in.health.LastHour.Feed; hour.Total() > 0 {
-		feed.Detail = countOf(int(hour.Served), "fetch", "fetches") + " served in the last hour"
-		for i := len(in.health.Minutes) - 1; i >= 0; i-- {
-			if m := in.health.Minutes[i]; m.Feed.Total() > 0 {
-				feed.Detail += ", last at " + m.Minute.In(loc).Format("15:04")
-				break
+		feed.Detail = "No successful fetches in the last hour"
+		if hour.Served > 0 {
+			feed.Detail = countOf(int(hour.Served), "fetch", "fetches") + " served in the last hour"
+			if last := in.health.LastServedMinute(); !last.IsZero() {
+				feed.Detail += ", last at " + last.In(loc).Format("15:04")
 			}
+		}
+		if hour.Refused > 0 {
+			feed.Detail += fmt.Sprintf(", %d refused", hour.Refused)
 		}
 		feed.State, feed.Tone = "OK", "ok"
 		if hour.ServerError > 0 {
