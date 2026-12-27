@@ -31,7 +31,7 @@
 </div>
 
 {{with .Hours}}
-<div class="range-bar"><h3 id="health-hours" class="h2" style="flex:1;margin:0">Last {{.Period}}</h3><div class="seg" role="group" aria-label="Period">{{range .Range}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div></div>
+<div class="range-bar"><h3 id="health-hours" class="h2" style="flex:1;margin:0">Last {{.Period}}</h3><div class="seg" role="group" aria-label="Period">{{range .Range}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{if not .Error}}<a class="btn btn-outline" href="{{.CSVURL}}">{{template "icon" "download"}}Download hourly CSV</a>{{end}}</div>
 {{if .Error}}
 <div class="banner banner-warn" role="status" style="margin-bottom:16px">{{template "icon" "warning"}}<div>The hourly counts could not be read from the database. The last hour above is counted in memory and is still current.</div></div>
 {{else}}

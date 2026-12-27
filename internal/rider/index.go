@@ -90,7 +90,7 @@ type RouteInfo struct {
 	SortOrder *int32 // route_sort_order, nil when the feed gives none
 }
 
-// StopInfo is one stop that an indexed trip calls at.
+// StopInfo describes a served stop or a station containing served platforms.
 type StopInfo struct {
 	ID string
 	// Code is the stop's stop_code, the number riders see on its sign, or ""
@@ -125,6 +125,7 @@ type Index struct {
 	routeList    []RouteInfo            // Routes() order
 	tripsByRoute map[string][]*TripInfo // first-departure order
 	stops        map[string]StopInfo
+	stations     map[string]indexedStation
 	stopList     []StopInfo // Stops() order
 	agencyIDs    []string
 	routeAgency  map[string]string // route id to its agency's agency_id, when the feed gives one
@@ -133,6 +134,7 @@ type Index struct {
 	services     map[string]serviceCalendar
 	tz           *time.Location
 	stats        IndexStats
+	serviceEnd   time.Time
 	// runningLateGrace is how long after its last scheduled arrival the day
 	// before's run still counts as one a vehicle can be on, and how long after
 	// the day before's frequencies.txt window ends a run may still leave as
@@ -229,9 +231,15 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		if trip.Service != nil {
 			info.ServiceID = trip.Service.Id
 		}
-		ix.latestServiceTime = max(ix.latestServiceTime, info.latestServiceTime())
+		if latest := info.latestServiceTime(); latest > ix.latestServiceTime {
+			ix.latestServiceTime = latest
+		}
 		ix.trips[info.ID] = info
 		ix.tripIDs = append(ix.tripIDs, info.ID)
+	}
+	if ix.latestServiceTime > maxScheduledServiceTime {
+		slog.Warn("capping GTFS service time for date scans", "latest", ix.latestServiceTime, "limit", maxScheduledServiceTime)
+		ix.latestServiceTime = maxScheduledServiceTime
 	}
 	slices.Sort(ix.tripIDs)
 
@@ -260,6 +268,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 	}
 	slices.SortStableFunc(ix.routeList, compareRoutes)
 	ix.indexStops(stopCodes(static.Stops))
+	ix.indexStations(static.Stops)
 	for i := range static.Agencies {
 		if id := feedAgencyID(&static.Agencies[i]); id != "" {
 			ix.agencyIDs = append(ix.agencyIDs, id)
@@ -274,6 +283,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		LoadedAt:   loadedAt,
 		Source:     source,
 	}
+	ix.serviceEnd = ix.findScheduledServiceEnd()
 	if skippedShapeless > 0 || skippedNoStopTimes > 0 {
 		// A skipped trip is one no driver can pick, so this is worth an
 		// operator's attention, not just a line in the INFO stream.
@@ -469,6 +479,10 @@ func (ix *Index) activeOn(trip *TripInfo, day time.Time, key int) bool {
 	if !ok {
 		return false
 	}
+	return svc.runsOn(day, key)
+}
+
+func (svc serviceCalendar) runsOn(day time.Time, key int) bool {
 	if svc.removed[key] {
 		return false
 	}
@@ -524,7 +538,7 @@ func (ix *Index) ServiceDateBegins(serviceDate string) (time.Time, error) {
 // day counts, the calendar day is returned; the trip does not run on it, so
 // the caller refuses the start.
 func (ix *Index) ServiceDateFor(trip *TripInfo, now time.Time) string {
-	firstDay, calendarDay, nextDay := ix.ServiceDateRange(now, trip.latestServiceTime()+ix.runningLateGrace)
+	firstDay, calendarDay, nextDay := ix.ServiceDateRange(now, min(trip.latestServiceTime(), maxServiceDateLookback)+min(ix.runningLateGrace, maxServiceDateLookback))
 	best, bestGap := "", time.Duration(0)
 	for day := firstDay; !day.After(nextDay); day = day.AddDate(0, 0, 1) {
 		date := day.Format(serviceDateLayout)
@@ -566,7 +580,7 @@ func (ix *Index) ServiceDateFor(trip *TripInfo, now time.Time) string {
 // ended less than runningLateGrace before it: the 24:25 run of a window to
 // 24:30 that leaves at 00:31 is still that day's, as Verify judges it.
 func (ix *Index) RunServiceDate(trip *TripInfo, startedAt time.Time) string {
-	first, today, next := ix.ServiceDateRange(startedAt, trip.latestServiceTime()+ix.runningLateGrace)
+	first, today, next := ix.ServiceDateRange(startedAt, min(trip.latestServiceTime(), maxServiceDateLookback)+min(ix.runningLateGrace, maxServiceDateLookback))
 	if date, ok := ix.windowDate(trip, startedAt, first, next, next, 0); ok {
 		return date
 	}
@@ -576,7 +590,14 @@ func (ix *Index) RunServiceDate(trip *TripInfo, startedAt time.Time) string {
 	return ix.ServiceDateFor(trip, startedAt)
 }
 
-// LatestServiceTime is the furthest a scheduled trip can run past its
+// Bound request and reporting lookbacks even when the feed publishes a
+// malformed service time. Allow a further day for late runs.
+const (
+	maxScheduledServiceTime = 72 * time.Hour
+	maxServiceDateLookback  = maxScheduledServiceTime + 24*time.Hour
+)
+
+// LatestServiceTime is the capped furthest a scheduled trip can run past its
 // service-day anchor, including a frequency run near the end of its window.
 func (ix *Index) LatestServiceTime() time.Duration { return ix.latestServiceTime }
 
@@ -584,10 +605,10 @@ func (trip *TripInfo) latestServiceTime() time.Duration {
 	if trip == nil || len(trip.StopTimes) == 0 {
 		return 0
 	}
-	last := trip.StopTimes[len(trip.StopTimes)-1].Arrival
-	duration := last - trip.StopTimes[0].Departure
+	last := trip.lastStopTime()
+	duration := max(0, last-trip.StopTimes[0].Departure)
 	for _, f := range trip.frequencies {
-		last = max(last, f.EndTime+duration)
+		last = max(last, min(f.EndTime, maxServiceDateLookback)+min(duration, maxServiceDateLookback))
 	}
 	return last
 }
@@ -602,7 +623,7 @@ func (ix *Index) ServiceDateRange(at time.Time, elapsed time.Duration) (first, t
 	for {
 		prev := first.AddDate(0, 0, -1)
 		noon := time.Date(prev.Year(), prev.Month(), prev.Day(), 12, 0, 0, 0, ix.tz)
-		if noon.Add(-12 * time.Hour).Add(elapsed).Before(at) {
+		if noon.Add(-12 * time.Hour).Add(min(elapsed, maxServiceDateLookback)).Before(at) {
 			break
 		}
 		first = prev
@@ -669,9 +690,9 @@ func ServiceDayStart(serviceDate string, loc *time.Location) (time.Time, error) 
 func (t *TripInfo) InFrequencies() bool { return len(t.frequencies) > 0 }
 
 // InWindow reports whether one of the trip's frequencies.txt windows holds at
-// on a day the trip runs — the day before at's, its own, or (once its
-// service anchor has started) the next day — matching the windows RunServiceDate
-// dates a run's start by. It is false for a timetabled trip.
+// on a day the trip runs, including earlier service dates for overnight runs.
+// It follows the same service-date rules as RunServiceDate and returns false
+// for timetabled trips.
 func (ix *Index) InWindow(trip *TripInfo, at time.Time) bool {
 	date := ix.RunServiceDate(trip, at)
 	dayStart, err := ServiceDayStart(date, ix.tz)
@@ -736,6 +757,25 @@ func (t *TripInfo) Run(serviceDate string, tz *time.Location, startedAt time.Tim
 		return "", true
 	}
 	return gtfsClock(since), true
+}
+
+// TimetableOrigin is the instant to add the trip's template stop times to
+// for this run. Ordinary timetables count from the service-day anchor. In
+// exact frequency windows the first template departure moves to the run's
+// scheduled departure. Headway windows have no timetable to predict from.
+func (t *TripInfo) TimetableOrigin(dayStart, startedAt time.Time) (time.Time, bool) {
+	if !t.InFrequencies() {
+		return dayStart, true
+	}
+	if startedAt.IsZero() {
+		return time.Time{}, false
+	}
+	since := startedAt.Sub(dayStart)
+	row := frequencyRow(t.frequencies, since)
+	if row.ExactTimes != gtfs.ScheduleBased {
+		return time.Time{}, false
+	}
+	return dayStart.Add(scheduledDeparture(row, since) - t.StopTimes[0].Departure), true
 }
 
 // frequencyRow is the row whose window holds since, or else the row whose
@@ -810,7 +850,11 @@ func feedTimezone(static *gtfs.Static) (*time.Location, error) {
 	if len(static.Agencies) == 0 {
 		return nil, errors.New("rider: GTFS feed has no agency")
 	}
-	name := static.Agencies[0].Timezone
+	name := strings.TrimSpace(static.Agencies[0].Timezone)
+	if name == "" {
+		// LoadLocation reads an empty name as UTC.
+		return nil, errors.New("rider: agency timezone is blank")
+	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil, fmt.Errorf("rider: agency timezone %q: %w", name, err)
@@ -880,6 +924,9 @@ func shapeFor(cache map[string]*ShapeGeom, shape *gtfs.Shape) *ShapeGeom {
 		points[i] = LatLon{Lat: p.Latitude, Lon: p.Longitude}
 	}
 	geom := NewShapeGeom(points)
+	if geom.Length == 0 {
+		return nil
+	}
 	cache[shape.ID] = geom
 	return geom
 }

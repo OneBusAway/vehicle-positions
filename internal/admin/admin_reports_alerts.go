@@ -28,6 +28,7 @@ type analyticsAlerts struct {
 	// clear; "" when none has.
 	MedianClear  string
 	LongestClear string
+	URL          string
 	Kinds        []analyticsAlertKind
 	Routes       []analyticsAlertRoute
 	// Days is a row a day for the table behind the charts; nil for one day.
@@ -173,12 +174,10 @@ func formatClearTime(d time.Duration) string {
 }
 
 // addAnalyticsAlerts adds the Alerts section to data, the Analytics page's,
-// for the days query shows: query.Days of them to query.Date, the day the
-// page settled on. A route's day lists its trips and has no section. Only
-// the alerts raised in those days are read, from 03:00 on the first, when
-// ServiceDate turns to it, to 03:00 after the last.
+// for the selected service days and, on a route page, the selected route.
+// The window starts at 03:00 on the first day and ends at 03:00 after the last.
 func addAnalyticsAlerts(ctx context.Context, store store.AlertsRaisedLister, ix *rider.Index, query analyticsQuery, data map[string]interface{}) error {
-	if query.RouteID != "" || ix == nil {
+	if ix == nil {
 		return nil
 	}
 	last, err := time.Parse(reporting.ReportDateLayout, query.Date)
@@ -197,10 +196,18 @@ func addAnalyticsAlerts(ctx context.Context, store store.AlertsRaisedLister, ix 
 	if err != nil {
 		return err
 	}
-	alerts, err := store.ListAlertsRaisedBetween(ctx, from, to)
+	alerts, err := store.ListAlertsRaisedBetween(ctx, from, to, query.RouteID)
 	if err != nil {
 		return err
 	}
-	data["AlertsRaised"] = newAnalyticsAlerts(alerts, ix, days)
+	section := newAnalyticsAlerts(alerts, ix, days)
+	section.URL = clearedAlertsURL("", query.RouteID, 1)
+	if query.RouteID != "" {
+		section.Routes = nil
+		for i, kind := range alertKinds {
+			section.Kinds[i].URL = clearedAlertsURL(kind.kind, query.RouteID, 1)
+		}
+	}
+	data["AlertsRaised"] = section
 	return nil
 }

@@ -166,11 +166,16 @@ instead of keeping the **Alerts** page open.
 |---|---|---|---|
 | `ALERT_WEBHOOK_URL` | unset | Optional | Where to post: a Slack or Google Chat incoming webhook URL, a Microsoft Teams Workflows webhook URL, or your own endpoint. Unset, empty or only whitespace leaves the webhook off. Anything but an `http` or `https` URL with a host **refuses to start**. A chat service's webhook URL works as its password, so the server logs only its host. |
 | `ALERT_WEBHOOK_SECRET` | unset | Optional | Signs each post, for an endpoint of your own to check (see below). Unset sends posts unsigned. Never logged. |
+| `ALERT_WEBHOOK_KINDS` | all kinds | Optional | Comma-separated list chosen from `quiet`, `not_moving`, `off_route`, `not_started`, and `bunched`. Surrounding spaces are ignored. An unknown or empty name **refuses to start** when the webhook is enabled. Leave the list unset or blank to post every kind. |
 | `PUBLIC_URL` | unset | Optional | The address dispatchers open the admin site at, such as `https://tracker.example.org`. With it set, each alert post links to the trip's page, `/admin/trips/{id}` under this address. Anything but an `http` or `https` URL with a host and no username, password, query or fragment **refuses to start**, whether or not the webhook is on. |
 
+The kind list limits which new alerts the webhook posts. Every kind still appears
+on the **Alerts** page and in alert history. Existing delivery, retry, and clear
+handling continue for alerts queued before a configuration change.
+
 The server works the alerts out every 30 seconds, as often as the **Alerts**
-page reloads, and posts one JSON body for each alert raised and each cleared
-since the last time. An alert that stays is not posted again, and one that
+page reloads, and posts one JSON body for each eligible alert raised and each
+cleared since the last time. An alert that stays is not posted again, and one that
 comes and goes between two checks is not posted at all. Each body is the one
 alert:
 
@@ -197,22 +202,27 @@ HMAC-SHA256, keyed with the secret, of the timestamp, a `.` and the raw body.
 Check it with a constant-time comparison, and refuse a timestamp more than a
 few minutes old so a captured post cannot be replayed.
 
-Each attempt times out after 5 seconds. One that cannot connect, times out, or
-is answered `5xx` or `429` is tried again after 1, 2 and 4 seconds; any other
-answer is final, and a redirect is not followed. For `429` and `503`, a valid
-`Retry-After` header schedules the next attempt no earlier than the requested
-time (capped at 24 hours) in the durable outbox, so another alert can be sent
-while this one waits. Missing or invalid headers use the normal backoff. Posts
-go out one at a time, in order, without holding up the alerts or any request. Deliveries are
-persisted in the PostgreSQL `alert_webhook_outbox` table and claimed by the
-sender. A post that still fails after all retries is marked `failed` and
-logs one `ERROR` per alert, naming the alert, the host and the status code or
-why there was no answer; never the rest of the URL or what the receiver sent
-back. An admin can send failed posts again with **Retry** or **Retry all** on
-the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
+Each attempt times out after 5 seconds. On a durable post's first claim, one
+that cannot connect, times out, or is answered `5xx` or `429` is tried again
+inline after 1, 2 and 4 seconds (up to 4 attempts); any other answer is final,
+and a redirect is not followed. If that inline burst still ends in a retryable
+failure, the post is scheduled back in the durable outbox for single-attempt
+rounds after 30s, 1m, 2m, 5m, 15m and 30m, up to 10 total attempts, leaving
+the sender free to deliver other alerts while it waits. For `429` and `503`, a
+valid `Retry-After` header (capped at 24 hours) takes precedence when it is
+longer than the normal backoff or scheduled delay; missing or invalid headers
+use the normal schedule. Posts go out one at a time, in order, without holding
+up the alerts or any request. Deliveries are persisted in the PostgreSQL
+`alert_webhook_outbox` table and claimed by the sender. A post that still
+fails after all 10 attempts (or gets a non-retryable response) is marked
+`failed` and logs one `ERROR` per alert, naming the alert, the host and the
+status code or why there was no answer; never the rest of the URL or what the
+receiver sent back. An admin can send failed posts again with **Retry** or
+**Retry all** on the **Alerts** page. A retried post keeps its `id` and gets a fresh set of
 attempts. **Retry** refuses a post, and **Retry all** skips it, when there is a
 newer one for the same alert. This keeps a late `raised` from following its
 `cleared`. The buttons also leave a `raised` post alone once its alert is over.
+**Retry all** is hidden when it would send nothing.
 Both refuse when `ALERT_WEBHOOK_URL` is not set.
 A bad setting is refused by name, without its value. When the server
 shuts down, queued posts are drained gracefully before the database pool closes.
@@ -334,7 +344,7 @@ verified against the schedule configured under [GTFS schedule](#gtfs-schedule).
 | Variable | Default | Status | Purpose |
 |---|---|---|---|
 | `RIDER_MODE_ENABLED` | `false` | Optional | Register the rider routes, start the engine, and merge rider positions into the feed. When off, rider routes are not registered at all. Unparseable: warn and default. |
-| `TRUSTED_GTFS_RT_URLS` | empty | Optional | Comma-separated external GTFS-RT VehiclePositions feeds used to corroborate rider reports. Surrounding spaces and empty entries are dropped, so a trailing comma is not a feed. URLs are not validated at startup: an unreachable one fails per poll, is recorded in the feed health, and leaves that feed's last-known entities in place. The server's own driver-reported positions are always trusted; with no external feed, a trip no driver reports has corroboration `unavailable`. A trip with two or more vehicles on it at once, in a feed or among this server's drivers, as on a route run by headway, also has corroboration `unavailable`: it isn't known which vehicle the rider is on, so the rider is checked against none. The trip still counts as covered, so no rider estimate is published for it. The Rider mode page, `GET /api/v1/admin/rider/status` and the server's log show each feed's URL, and `GTFS_STATIC_URL`, without its user name, password, query string and fragment, so a key there stays out of all three; one in the path does not. |
+| `TRUSTED_GTFS_RT_URLS` | empty | Optional | Comma-separated external full-dataset GTFS-RT VehiclePositions feeds used to corroborate rider reports. Surrounding spaces and empty entries are dropped, so a trailing comma is not a feed. URLs are not validated at startup: an unreachable one fails per poll, is recorded in the feed health, and leaves that feed's last-known entities in place. The server's own driver-reported positions are always trusted; with no external feed, a trip no driver reports has corroboration `unavailable`. A trip with two or more vehicles on it at once, in a feed or among this server's drivers, as on a route run by headway, also has corroboration `unavailable`: it isn't known which vehicle the rider is on, so the rider is checked against none. The trip still counts as covered, so no rider estimate is published for it. The Rider mode page, `GET /api/v1/admin/rider/status` and the server's log show each feed's URL, and `GTFS_STATIC_URL`, without its user name, password, query string and fragment, so a key there stays out of all three; one in the path does not. |
 | `TRUSTED_FEED_POLL` | `30s` | Optional | How often each trusted feed is polled. Must be positive; zero, negative or unparseable warns and defaults. |
 | `TRUSTED_FEED_MAX_AGE` | `5m` | Optional | Trusted entities older than this are dropped from the snapshot. Must be positive; zero, negative or unparseable warns and defaults. |
 | `RIDER_JWT_TTL` | `8760h` | Optional | Rider token lifetime (one year by default). Must be positive; zero, negative or unparseable warns and defaults. |
@@ -342,7 +352,7 @@ verified against the schedule configured under [GTFS schedule](#gtfs-schedule).
 | `RIDER_MAX_SHAPE_DISTANCE` | `60` | Optional | Metres from the trip shape — plus the reported accuracy — within which a point still matches. Must be positive; zero, negative, `NaN`, `Inf` or unparseable warns and defaults. |
 | `RIDER_MAX_SPEED` | `35` | Optional | Metres per second; an implied along-shape speed above this is treated as implausible. Must be positive; zero, negative, `NaN`, `Inf` or unparseable warns and defaults. |
 | `RIDER_SCHEDULE_EARLY` | `15m` | Optional | How far ahead of schedule a trip may run and still be matched. Unparseable warns and defaults; unlike the durations above, zero and negative values are accepted, since this is a tolerance window rather than an interval. |
-| `RIDER_SCHEDULE_LATE` | `90m` | Optional | How far behind schedule a trip may run and still be matched. Same handling as `RIDER_SCHEDULE_EARLY`. It also sets how late the day before's run may be and still be dated to that day: how long after its last scheduled arrival, or after the day before's `frequencies.txt` window ends, a run still belongs to that service day. That dates driver-started trips, the GTFS-RT feed's `start_date` and the reports, whether or not rider mode is on. A negative value counts as zero for that grace, and a large one, like the `24h` the development guide uses for smoke tests, widens it as well. |
+| `RIDER_SCHEDULE_LATE` | `90m` | Optional | How far behind schedule a trip may run and still be matched. Same handling as `RIDER_SCHEDULE_EARLY`. It also sets how long after a scheduled arrival or frequency window ends a run still belongs to an earlier service day. The date scan looks back up to four days. That dates driver-started trips, the GTFS-RT feed's `start_date` and the reports, whether or not rider mode is on. A negative value counts as zero for that grace, and a large one, like the `24h` the development guide uses for smoke tests, widens it as well. |
 | `RIDER_POINT_MAX_AGE` | `90s` | Optional | A ride whose latest matched point is older than this stops contributing to the feed. Must be positive; zero, negative or unparseable warns and defaults. |
 
 Rider mode shares `JWT_SECRET` with the rest of the API. Rider tokens carry

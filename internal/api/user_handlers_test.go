@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/api/apitest"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -887,8 +888,8 @@ func TestHandleDeleteUser_LastActiveAdmin(t *testing.T) {
 	assert.Equal(t, "cannot delete the last active admin", apitest.DecodeErrorResponse(t, w))
 }
 
-// TestHandleListUsers_FilterParams is the validation table for the search and
-// role filters. Every case asserts the filter the handler handed the store,
+// TestHandleListUsers_FilterParams covers validation for the search, role
+// and activity filters. Every case asserts the filter passed to the store,
 // or the exact error message, so a case can't pass for the wrong reason. The
 // 255/256 pair is the boundary guard on q's length cap.
 func TestHandleListUsers_FilterParams(t *testing.T) {
@@ -902,6 +903,7 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 		wantError  string
 		wantQ      string
 		wantRole   string
+		wantSeen   string
 	}{
 		{name: "no filters", query: "", wantStatus: http.StatusOK},
 		{name: "search term", query: "?q=amina", wantStatus: http.StatusOK, wantQ: "amina"},
@@ -912,6 +914,8 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 		{name: "unknown role", query: "?role=superuser", wantStatus: http.StatusBadRequest, wantError: roleError},
 		{name: "role is case-sensitive", query: "?role=Driver", wantStatus: http.StatusBadRequest, wantError: roleError},
 		{name: "both filters", query: "?q=amina&role=driver", wantStatus: http.StatusOK, wantQ: "amina", wantRole: "driver"},
+		{name: "sign-in activity", query: "?seen=never", wantStatus: http.StatusOK, wantSeen: model.UserSeenNever},
+		{name: "invalid activity", query: "?seen=all", wantStatus: http.StatusBadRequest, wantError: "seen must be never, recent or older"},
 		{
 			name:       "q at the maximum length",
 			query:      "?q=" + strings.Repeat("a", httpx.MaxFieldLength),
@@ -953,6 +957,7 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantQ, store.GotFilter.Q, "q passed to the store")
 			assert.Equal(t, tt.wantRole, store.GotFilter.Role, "role passed to the store")
+			assert.Equal(t, tt.wantSeen, store.GotFilter.Seen, "seen passed to the store")
 		})
 	}
 }

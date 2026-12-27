@@ -544,8 +544,8 @@ func (r *ServiceReporter) keepLocked(load ScheduleLoad, date string, rep *Servic
 
 // compute works out the report for day. A driver's trip counts towards the
 // day when the day's run of its GTFS trip is the run nearest to when it
-// started, so the trips to read are those started from the day before to the
-// day after.
+// started. Read starts from the previous service day through the latest
+// allowed start for this day, including trips scheduled after midnight.
 func (r *ServiceReporter) compute(ctx context.Context, ix *rider.Index, day time.Time) (*ServiceReport, error) {
 	date := day.Format(model.GtfsDateLayout)
 	from, err := rider.ServiceDayStart(day.AddDate(0, 0, -1).Format(model.GtfsDateLayout), ix.Timezone())

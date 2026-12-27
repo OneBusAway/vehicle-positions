@@ -9,6 +9,18 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
+func printRunNotes(out io.Writer, ended *endedRuns) {
+	if first, last := ended.span(); !first.IsZero() {
+		fmt.Fprintf(out, "%d ended trips, of service days %s to %s\n", len(ended.runs), first.Format(time.DateOnly), last.Format(time.DateOnly))
+	}
+	if ended.unscheduled > 0 {
+		fmt.Fprintf(out, "%d ended trips are of a trip the schedule no longer has and were left out\n", ended.unscheduled)
+	}
+	if ended.undated > 0 {
+		fmt.Fprintf(out, "%d ended trips started on no day their trip runs and were left out\n", ended.undated)
+	}
+}
+
 // printReport writes what a replay scored: for each way of predicting, the
 // mean miss and the miss nine predictions in ten were under, in seconds.
 func printReport(w io.Writer, r arrivals.Report) {

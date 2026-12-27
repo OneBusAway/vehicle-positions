@@ -101,6 +101,14 @@ Rules that apply to the whole table:
 | `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup and the database holds no copy of it from an earlier start. With a copy, it starts on that and logs a warning. |
 | `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
 
+Before deploying a new schedule, run `vehicle-positions check-gtfs -source /path/to/schedule.zip`
+to see how many routes, stops and trip templates the driver catalog can use.
+The check uses the normal loader and works without a database or a server
+secret. Omit `-source` to check the file or HTTP(S) URL in `GTFS_STATIC_URL`.
+Add `-date YYYY-MM-DD` to require usable scheduled trips on that service date,
+including any calendar exceptions. An invalid feed or a selected date with no
+usable trips gives a nonzero exit status.
+
 ### Driver app map
 
 | Variable | Default | Purpose |
@@ -189,7 +197,7 @@ Riders are verified against the schedule in [GTFS schedule](#gtfs-schedule).
 | `RIDER_MAX_SHAPE_DISTANCE` | `60` | Metres from the route shape (plus the fix's reported accuracy) for a point to match. |
 | `RIDER_MAX_SPEED` | `35` | Metres per second; a higher implied along-shape speed is treated as implausible. |
 | `RIDER_SCHEDULE_EARLY` | `15m` | How early a trip may be running and still match. |
-| `RIDER_SCHEDULE_LATE` | `90m` | How late a trip may be running and still match, and how late the day before's run may be and still be dated to that day (below). |
+| `RIDER_SCHEDULE_LATE` | `90m` | How late a trip may be running and still match, and how late a run may be and still belong to an earlier service day (below). |
 | `RIDER_POINT_MAX_AGE` | `90s` | A ride whose latest matched point is older than this stops contributing to the feed. |
 | `RIDER_POINT_RETENTION` | `168h` | `ride_points` rows older than this are deleted hourly. |
 
@@ -200,7 +208,8 @@ given, so setting either to `0s` narrows the adherence window rather than
 falling back.
 
 `RIDER_SCHEDULE_LATE` is read with rider mode on or off: it also sets how late
-the day before's run may be and still be dated to that day, which dates
+a run may be and still belong to an earlier service day. The service-date scan
+looks back up to four days. This dates
 driver-started trips, the feed's `start_date` and the reports. A negative value
 counts as zero for that grace, and a large one, like the `24h` the development
 guide uses for smoke tests, widens it as well. The README's
@@ -889,9 +898,11 @@ scrape_configs:
 |---|---|
 | `vehicle_positions_reports_total{outcome}` | Counter of position reports since the server started: `accepted`, `ignored` (a fix coarser than 100 m, answered and dropped), `invalid`, `unauthorized`, `rate_limited`, `server_error`. |
 | `vehicle_positions_feed_fetches_total{outcome}` | Counter of GTFS-RT feed fetches: `served`, `refused`, `invalid`, `server_error`. |
+| `vehicle_positions_feed_fetches_by_type_total{feed,outcome}` | The same outcomes since startup for each feed: `vehicle_positions`, `trip_updates`, and `service_alerts`. Each series includes both protobuf and JSON fetches. |
 | `..._reports_last_hour`, `..._feed_fetches_last_hour` | The same over the last hour, the Health page's numbers. |
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |
 | `vehicle_positions_gtfs_loaded_timestamp_seconds`, `_gtfs_routes`, `_gtfs_trips` | When the schedule was downloaded, and its size. |
+| `vehicle_positions_gtfs_service_ends_timestamp_seconds` | When the loaded timetable’s last scheduled trip finishes, including overnight and frequency runs. Omitted when there is no scheduled service. |
 | `vehicle_positions_alerts{kind}` | Open alerts by kind, as the Alerts page lists them. `vehicle_positions_alerts_listed` is 0 when the database could not be read and the alerts are missing. |
 | `vehicle_positions_build_info{goversion,revision}` | Always 1. The published image is built without git, so its `revision` is `unknown`. |
 | `vehicle_positions_db_pool_connections{state}`, `vehicle_positions_db_pool_max_connections` | Current acquired, idle, total and constructing connections, and the configured maximum. |
@@ -935,6 +946,11 @@ Watch both levels, not just `ERROR`. Several failures that matter are logged at
 `rider: GTFS refresh failed, keeping the previous index` and
 `rider: trusted feed poll failed, keeping the previous vehicles` (rider mode is
 running on stale data). `location retention prune failed` is logged at `ERROR`.
+
+The **Schedule** row on **Overview** shows when a static GTFS refresh failed.
+A server that starts on its saved copy shows **Cached copy** until it loads
+the source again. The system continues to use the last valid schedule while
+the latest refresh is failing.
 
 ### What to alert on
 
@@ -1113,8 +1129,8 @@ time the server interpolates for it between the timed stops either side, so a
 consumer always has a time, not a delay with nothing to add it to. The Java
 server adds the delay to the timetable for the trip's later stops. A vehicle
 whose delay is not known is left out rather than sent as on time, so the Java
-server does not show it at that moment: a trip in `frequencies.txt`, which has
-no timetable to be late against; a driver who gave only the route; a vehicle
+server does not show it at that moment: a headway-based trip (`exact_times=0`), which has
+no fixed timetable; a driver who gave only the route; a vehicle
 off its route, not yet left its first stop or past its last; a vehicle the
 server restored at startup, until its next report; every rider-reported trip;
 and a vehicle more than 90 minutes early or late, which is on another run
