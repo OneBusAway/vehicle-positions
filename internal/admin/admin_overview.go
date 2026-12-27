@@ -649,6 +649,21 @@ func overviewSystem(in overviewInput, loc *time.Location) []overviewSystemRow {
 			schedule.Detail += " on " + day
 		}
 		schedule.State, schedule.Tone = "OK", "ok"
+		if end := in.ix.ScheduledServiceEnd(); !end.IsZero() {
+			endLabel := end.In(in.ix.Timezone()).Format("2 Jan 2006 at 15:04")
+			if !in.now.Before(end) {
+				schedule.Detail += ". Scheduled service ended " + endLabel
+				schedule.State, schedule.Tone = "Expired", "warn"
+			} else {
+				schedule.Detail += ". Scheduled service ends " + endLabel
+				if end.Before(in.now.In(in.ix.Timezone()).AddDate(0, 0, 7)) {
+					schedule.State, schedule.Tone = "Ending soon", "warn"
+				}
+			}
+		} else {
+			schedule.Detail += ". No scheduled service dates"
+			schedule.State, schedule.Tone = "No service", "warn"
+		}
 	}
 
 	if in.refresh.Failed && in.ix != nil {
