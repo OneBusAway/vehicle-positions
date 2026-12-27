@@ -43,7 +43,7 @@ func (n *NoopStore) ListClearedAlerts(_ context.Context, _, _ string, _, _ int) 
 	return make([]alerting.ClearedAlert, 0), nil
 }
 
-func (n *NoopStore) ListAlertsRaisedBetween(_ context.Context, _, _ time.Time) ([]store.RaisedAlert, error) {
+func (n *NoopStore) ListAlertsRaisedBetween(_ context.Context, _, _ time.Time, _ string) ([]store.RaisedAlert, error) {
 	return make([]store.RaisedAlert, 0), nil
 }
 
@@ -73,6 +73,10 @@ func (n *NoopStore) DeleteUser(_ context.Context, _ int64) error {
 
 func (n *NoopStore) ListVehicles(_ context.Context) ([]store.VehicleResponse, error) {
 	return make([]store.VehicleResponse, 0), nil
+}
+
+func (n *NoopStore) ListVehicleIdentities(_ context.Context, _ []string) (map[string]store.VehicleIdentity, error) {
+	return nil, nil
 }
 
 func (n *NoopStore) ListVehiclesPage(_ context.Context, _ store.VehicleFilter) ([]store.VehicleResponse, error) {
@@ -115,6 +119,10 @@ func (n *NoopStore) ListAssignmentsByUser(_ context.Context, _ int64) ([]store.A
 	return make([]store.AssignmentResponse, 0), nil
 }
 
+func (n *NoopStore) ListAssignmentRoster(_ context.Context) ([]store.AssignmentRosterRow, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) ListAssignmentsByVehicle(_ context.Context, _ string) ([]store.AssignmentResponse, error) {
 	return make([]store.AssignmentResponse, 0), nil
 }
@@ -137,7 +145,7 @@ func (n *NoopStore) Ping(_ context.Context) error {
 	return nil
 }
 
-func (n *NoopStore) GetLocationHistory(_ context.Context, _ string, _, _ int64, _ int) ([]model.LocationPoint, error) {
+func (n *NoopStore) GetLocationHistory(_ context.Context, _ string, _, _, _ int64, _ int) ([]model.LocationPoint, error) {
 	return make([]model.LocationPoint, 0), nil
 }
 
@@ -243,6 +251,10 @@ func (n *NoopStore) ListEndedNotices(_ context.Context, _ time.Time, _, _ int) (
 	return make([]notices.Notice, 0), nil
 }
 
+func (n *NoopStore) SearchEndedNotices(_ context.Context, _ time.Time, _ string, _, _ int) ([]notices.Notice, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) CountActiveAPIKeys(_ context.Context) (int, error) {
 	return 0, nil
 }
@@ -327,6 +339,10 @@ func (n *NoopStore) ListRides(_ context.Context, _ string, _, _ int) ([]store.Ri
 	return nil, nil
 }
 
+func (n *NoopStore) SearchRideHistory(_ context.Context, _ store.RideHistoryFilter) ([]store.Ride, error) {
+	return nil, nil
+}
+
 func (n *NoopStore) CountRidesByDay(_ context.Context, _, _ string) ([]store.RideDay, error) {
 	return nil, nil
 }
@@ -362,6 +378,10 @@ func (n *NoopStore) ListTripLocationUpdates(
 	_ int,
 ) (store.TripLocationPage, error) {
 	return store.TripLocationPage{}, nil
+}
+
+func (n *NoopStore) ListTripAlerts(_ context.Context, _ int64, _, _ time.Time) ([]store.RaisedAlert, error) {
+	return nil, nil
 }
 
 func (n *NoopStore) ListOpenAlertHistory(_ context.Context) ([]alerting.OpenAlertRecord, error) {
@@ -445,6 +465,18 @@ func (n *NoopStore) CountFailedAlertWebhooks(_ context.Context) (int, error) {
 	count := 0
 	for _, e := range n.outbox {
 		if e.Status == "failed" {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (n *NoopStore) CountRetryableAlertWebhooks(_ context.Context) (int, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	count := 0
+	for _, e := range n.outbox {
+		if e.Status == "failed" && !e.AlertOver && !n.isWebhookSuperseded(e) {
 			count++
 		}
 	}

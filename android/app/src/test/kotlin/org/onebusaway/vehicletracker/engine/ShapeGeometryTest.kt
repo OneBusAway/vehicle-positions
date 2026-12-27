@@ -12,6 +12,14 @@ import org.junit.Test
  * that pin it. A delta that fails here means the port is wrong, not the delta.
  */
 class ShapeGeometryTest {
+    @Test fun `route crosses the antimeridian`() {
+        val shape = shape(GeoPoint(0.0, 179.999), GeoPoint(0.0, -179.999))
+        assertEquals(180.0, kotlin.math.abs(shape.pointAt(shape.length / 2).lon), 0.00001)
+        val fix = shape.project(GeoPoint(0.0, -179.9995), null)
+        assertEquals(0.0, fix.distanceToShape, 1.0)
+        assertEquals(shape.length * 0.75, fix.alongShape, 1.0)
+    }
+
     /** Runs due north for ~1 km from (47.6000, -122.3300). */
     private val straight = shape(
         GeoPoint(47.6000, -122.3300),

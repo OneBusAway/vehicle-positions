@@ -306,7 +306,7 @@ func TestAudit_SessionRowsHideTheAddressFromAViewer(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/audit", nil)
 		req = req.WithContext(auth.ContextWithClaims(req.Context(), jwt.MapClaims{"sub": "9", "role": role}))
 		w := httptest.NewRecorder()
-		api.HandleListAuditEntries(log)(w, req)
+		api.HandleListAuditEntries(log, nil)(w, req)
 		return w.Body.String()
 	}
 

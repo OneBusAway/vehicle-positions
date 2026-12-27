@@ -90,7 +90,7 @@ type RouteInfo struct {
 	SortOrder *int32 // route_sort_order, nil when the feed gives none
 }
 
-// StopInfo is one stop that an indexed trip calls at.
+// StopInfo describes a served stop or a station containing served platforms.
 type StopInfo struct {
 	ID string
 	// Code is the stop's stop_code, the number riders see on its sign, or ""
@@ -125,6 +125,7 @@ type Index struct {
 	routeList    []RouteInfo            // Routes() order
 	tripsByRoute map[string][]*TripInfo // first-departure order
 	stops        map[string]StopInfo
+	stations     map[string]indexedStation
 	stopList     []StopInfo // Stops() order
 	agencyIDs    []string
 	routeAgency  map[string]string // route id to its agency's agency_id, when the feed gives one
@@ -133,6 +134,7 @@ type Index struct {
 	services     map[string]serviceCalendar
 	tz           *time.Location
 	stats        IndexStats
+	serviceEnd   time.Time
 	// runningLateGrace is how long after its last scheduled arrival the day
 	// before's run still counts as one a vehicle can be on, and how long after
 	// the day before's frequencies.txt window ends a run may still leave as
@@ -258,6 +260,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 	}
 	slices.SortStableFunc(ix.routeList, compareRoutes)
 	ix.indexStops(stopCodes(static.Stops))
+	ix.indexStations(static.Stops)
 	for i := range static.Agencies {
 		if id := feedAgencyID(&static.Agencies[i]); id != "" {
 			ix.agencyIDs = append(ix.agencyIDs, id)
@@ -272,6 +275,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		LoadedAt:   loadedAt,
 		Source:     source,
 	}
+	ix.serviceEnd = ix.findScheduledServiceEnd()
 	if skippedShapeless > 0 || skippedNoStopTimes > 0 {
 		// A skipped trip is one no driver can pick, so this is worth an
 		// operator's attention, not just a line in the INFO stream.
@@ -467,6 +471,10 @@ func (ix *Index) activeOn(trip *TripInfo, day time.Time, key int) bool {
 	if !ok {
 		return false
 	}
+	return svc.runsOn(day, key)
+}
+
+func (svc serviceCalendar) runsOn(day time.Time, key int) bool {
 	if svc.removed[key] {
 		return false
 	}
@@ -712,6 +720,25 @@ func (t *TripInfo) Run(serviceDate string, tz *time.Location, startedAt time.Tim
 	return gtfsClock(since), true
 }
 
+// TimetableOrigin is the instant to add the trip's template stop times to
+// for this run. Ordinary timetables count from the service-day anchor. In
+// exact frequency windows the first template departure moves to the run's
+// scheduled departure. Headway windows have no timetable to predict from.
+func (t *TripInfo) TimetableOrigin(dayStart, startedAt time.Time) (time.Time, bool) {
+	if !t.InFrequencies() {
+		return dayStart, true
+	}
+	if startedAt.IsZero() {
+		return time.Time{}, false
+	}
+	since := startedAt.Sub(dayStart)
+	row := frequencyRow(t.frequencies, since)
+	if row.ExactTimes != gtfs.ScheduleBased {
+		return time.Time{}, false
+	}
+	return dayStart.Add(scheduledDeparture(row, since) - t.StopTimes[0].Departure), true
+}
+
 // frequencyRow is the row whose window holds since, or else the row whose
 // window is nearest it. rows is never empty.
 func frequencyRow(rows []gtfs.Frequency, since time.Duration) gtfs.Frequency {
@@ -784,7 +811,11 @@ func feedTimezone(static *gtfs.Static) (*time.Location, error) {
 	if len(static.Agencies) == 0 {
 		return nil, errors.New("rider: GTFS feed has no agency")
 	}
-	name := static.Agencies[0].Timezone
+	name := strings.TrimSpace(static.Agencies[0].Timezone)
+	if name == "" {
+		// LoadLocation reads an empty name as UTC.
+		return nil, errors.New("rider: agency timezone is blank")
+	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil, fmt.Errorf("rider: agency timezone %q: %w", name, err)
@@ -854,6 +885,9 @@ func shapeFor(cache map[string]*ShapeGeom, shape *gtfs.Shape) *ShapeGeom {
 		points[i] = LatLon{Lat: p.Latitude, Lon: p.Longitude}
 	}
 	geom := NewShapeGeom(points)
+	if geom.Length == 0 {
+		return nil
+	}
 	cache[shape.ID] = geom
 	return geom
 }
