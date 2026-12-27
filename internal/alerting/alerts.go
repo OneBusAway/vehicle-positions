@@ -702,7 +702,11 @@ func (w *AlertWatcher) notStarted(active, recent []model.TripSummary, now time.T
 		if !ok || info.BlockID == "" || info.FrequencyBased {
 			continue
 		}
-		key := blockDay{info.BlockID, ix.ServiceDateFor(info, trip.StartTime)}
+		date, scheduled := tracking.RunServiceDate(ix, info, trip.StartTime)
+		if !scheduled {
+			continue
+		}
+		key := blockDay{info.BlockID, date}
 		// Of two runs of one trip, after an end by mistake, a relief mid-trip
 		// or a breakdown, the one started later has the block. Compared on
 		// the start rather than relying on recent's order.
