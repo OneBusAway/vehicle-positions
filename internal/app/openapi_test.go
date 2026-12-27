@@ -57,6 +57,7 @@ var htmlUIRoutes = map[string]struct{}{
 	"GET /admin/reports/drivers":                         {},
 	"GET /admin/reports/drivers/{id}":                    {},
 	"GET /admin/health":                                  {},
+	"GET /admin/health/hourly.csv":                       {},
 	"GET /admin/rider":                                   {},
 	"POST /admin/trips/{id}/end":                         {},
 	"GET /admin/api-keys":                                {},
