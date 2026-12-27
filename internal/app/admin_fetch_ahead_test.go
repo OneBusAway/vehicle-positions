@@ -49,15 +49,15 @@ func TestShell_FetchesPagesAheadButNotDownloads(t *testing.T) {
 	leftOut := rule.Prefetch[0].Where.And[1].Not.HrefMatches
 	require.Equal(t, "/admin/*.csv", leftOut)
 
-	downloads := 0
+	var downloads []string
 	for _, route := range extractRegisteredRoutes(t) {
 		if route.method != http.MethodGet || !strings.HasPrefix(route.path, "/admin/") || path.Ext(route.path) == "" {
 			continue
 		}
-		downloads++
+		downloads = append(downloads, route.path)
 		assert.Equal(t, path.Ext(leftOut), path.Ext(route.path), "%s serves a file, which the prefetch rule in app.js must leave out", route)
 	}
-	assert.Equal(t, 1, downloads, "the CSV template is the admin's one download")
+	assert.Contains(t, downloads, "/admin/import/{kind}/template.csv")
 
 	// A copy fetched ahead is dropped after ten seconds: the rule comes out,
 	// and goes back in only later, or Chrome never sees it gone.

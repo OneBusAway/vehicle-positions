@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/OneBusAway/vehicle-positions/internal/admin"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
@@ -26,6 +28,7 @@ type gtfsFeedCache interface {
 // Stopped.
 type gtfsRuntime struct {
 	refresher *rider.Refresher
+	status    atomic.Pointer[admin.ScheduleRefreshStatus]
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
 }
@@ -80,8 +83,20 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 		return index, nil
 	}
 
+	rt := &gtfsRuntime{}
+	check := func(ctx context.Context) (*rider.Index, error) {
+		index, err := load(ctx)
+		previous := rt.status.Load()
+		rt.status.Store(&admin.ScheduleRefreshStatus{
+			CheckedAt: time.Now().UTC(),
+			Failed:    err != nil,
+			FromCache: err != nil && previous != nil && previous.FromCache,
+		})
+		return index, err
+	}
+
 	onCache := false
-	index, err := load(ctx)
+	index, err := check(ctx)
 	if err != nil {
 		cached, cacheErr := loadCachedGTFS(ctx, cache, source, scheduleLate)
 		if cacheErr != nil {
@@ -91,15 +106,18 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 			"source", rider.ShownGTFSSource(source), "cached_at", cached.Stats().LoadedAt, "error", err)
 		index = cached
 		onCache = true
+		status := rt.RefreshStatus()
+		status.FromCache = true
+		rt.status.Store(&status)
 	}
 	stats := index.Stats()
 	slog.Info("gtfs: loaded schedule", "source", rider.ShownGTFSSource(source), "routes", stats.Routes, "trips", stats.Trips,
 		"shapes", stats.Shapes, "stop_shapes", stats.StopShapes, "timezone", index.Timezone().String())
 
-	refresher := rider.NewRefresher(index, load)
+	refresher := rider.NewRefresher(index, check)
 
 	runCtx, cancel := context.WithCancel(ctx)
-	rt := &gtfsRuntime{refresher: refresher, cancel: cancel}
+	rt.refresher, rt.cancel = refresher, cancel
 	rt.wg.Add(1)
 	go func() {
 		defer rt.wg.Done()
@@ -156,6 +174,8 @@ func loadCachedGTFS(ctx context.Context, cache gtfsFeedCache, source string, sch
 
 // Index returns the schedule in force right now.
 func (rt *gtfsRuntime) Index() *rider.Index { return rt.refresher.Current() }
+
+func (rt *gtfsRuntime) RefreshStatus() admin.ScheduleRefreshStatus { return *rt.status.Load() }
 
 // Stop ends the refresh loop and waits for it. It must be called exactly once.
 func (rt *gtfsRuntime) Stop() {

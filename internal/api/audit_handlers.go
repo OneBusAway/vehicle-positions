@@ -9,6 +9,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // auditEntryResponse is one row of the audit log in GET /api/v1/admin/audit.
@@ -43,7 +44,7 @@ type auditListResponse struct {
 // page's filters, which audit.ParseAuditFilter reads for both. It fetches limit+1
 // rows from the store to detect has_more without a separate count query, as
 // HandleListUsers does.
-func HandleListAuditEntries(store audit.AuditLogLister) http.HandlerFunc {
+func HandleListAuditEntries(store audit.AuditLogLister, index func() *rider.Index) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, offset, ok := httpx.ParseListPageParams(w, r)
 		if !ok {
@@ -57,6 +58,11 @@ func HandleListAuditEntries(store audit.AuditLogLister) http.HandlerFunc {
 		}
 		// Fetch one extra row to detect whether results were truncated at limit.
 		filter.Limit, filter.Offset = limit+1, offset
+		if index != nil && (filter.FromDate != nil || filter.ThroughDate != nil) {
+			if ix := index(); ix != nil {
+				filter.Timezone = ix.Timezone().String()
+			}
+		}
 
 		entries, err := store.ListAuditEntries(r.Context(), filter)
 		if err != nil {

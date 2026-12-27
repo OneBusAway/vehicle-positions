@@ -2,6 +2,7 @@ package arrivals
 
 import (
 	"iter"
+	"math"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -76,7 +77,7 @@ func (s *Scores) add(timetable, delay, learned time.Duration) {
 // each stop a run reached, what would have been predicted for every stop
 // still ahead of it against when the vehicle got there. A run is predicted
 // with what the runs of the days before its own taught, so a day's runs teach
-// only once the day is over, and then teaches in its turn.
+// only once the day is over and their final observations are available.
 //
 // runs must come a service day at a time, the earliest day first. Runs of a
 // day before scoreFrom teach and are not scored. tz is the agency's clock.
@@ -89,13 +90,25 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 	table := NewTable(nil)
 	var report Report
 	var first, day time.Time
-	var taught []Stretch
+	type completedRun struct {
+		lastObservation time.Time
+		stretches       []Stretch
+	}
+	var pending []completedRun
 	for run := range runs {
 		if !run.DayStart.Equal(day) {
-			for _, st := range taught {
-				table.learn(st)
+			later := pending[:0]
+			for _, past := range pending {
+				if past.lastObservation.After(run.DayStart) {
+					later = append(later, past)
+					continue
+				}
+				for _, st := range past.stretches {
+					table.learn(st)
+				}
 			}
-			taught, day = taught[:0], run.DayStart
+			clear(pending[len(later):])
+			pending, day = later, run.DayStart
 		}
 		if first.IsZero() {
 			first = day
@@ -110,7 +123,13 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 		}
 		stretches := stretchesBetween(run.Trip, run.Reached, tz)
 		report.Stretches += len(stretches)
-		taught = append(taught, stretches...)
+		if len(stretches) > 0 {
+			var last time.Time
+			for _, at := range run.Reached {
+				last = laterOf(last, at)
+			}
+			pending = append(pending, completedRun{last, stretches})
+		}
 	}
 	return report
 }
@@ -184,14 +203,14 @@ const (
 
 // Tally is how far a set of predictions missed by.
 type Tally struct {
-	count int
-	sum   time.Duration
-	bins  [tallyBins + 1]int32
+	count      int
+	sumSeconds float64
+	bins       [tallyBins + 1]int
 }
 
 func (t *Tally) add(miss time.Duration) {
 	t.count++
-	t.sum += miss
+	t.sumSeconds += miss.Seconds()
 	t.bins[min(int(miss/tallyStep), tallyBins)]++
 }
 
@@ -203,14 +222,14 @@ func (t *Tally) Mean() time.Duration {
 	if t.count == 0 {
 		return 0
 	}
-	return t.sum / time.Duration(t.count)
+	return time.Duration(t.sumSeconds / float64(t.count) * float64(time.Second))
 }
 
 // Within is the miss that share of the predictions, from 0 to 1, were under:
 // Within(0.9) is the 90th percentile. It is to five seconds, an hour for any
 // miss longer than that, and 0 with nothing scored.
 func (t *Tally) Within(share float64) time.Duration {
-	need := int(share * float64(t.count))
+	need := int(math.Ceil(share * float64(t.count)))
 	seen := 0
 	for i, n := range t.bins {
 		seen += int(n)

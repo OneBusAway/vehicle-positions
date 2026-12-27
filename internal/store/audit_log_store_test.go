@@ -55,6 +55,36 @@ type auditedWrite struct {
 	commitFails func(fx storetest.AuditFixture) (string, string, string)
 }
 
+func TestStore_ListAuditEntries_IncludesRepeatedLocalMidnight(t *testing.T) {
+	store := storetest.NewAuditTestStore(t)
+	ctx := t.Context()
+	_, err := store.Pool().Exec(ctx, `
+		INSERT INTO audit_log (at, actor_email, actor_ip, object_type, object_id, action)
+		VALUES ('2026-11-01T03:59:59Z', '', '', 'vehicle', 'aud-local-date', 'update'),
+		       ('2026-11-01T04:15:00Z', '', '', 'vehicle', 'aud-local-date', 'update'),
+		       ('2026-11-01T05:15:00Z', '', '', 'vehicle', 'aud-local-date', 'update'),
+		       ('2026-11-02T05:00:00Z', '', '', 'vehicle', 'aud-local-date', 'update')
+	`)
+	require.NoError(t, err)
+
+	day := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
+	f := audit.AuditFilter{
+		ObjectType: audit.AuditVehicle, ObjectID: "aud-local-date",
+		FromDate: &day, ThroughDate: &day, Timezone: "America/Havana", Limit: 10,
+	}
+	rows, err := store.ListAuditEntries(ctx, f)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "2026-11-01T05:15:00Z", rows[0].At.UTC().Format(time.RFC3339))
+	assert.Equal(t, "2026-11-01T04:15:00Z", rows[1].At.UTC().Format(time.RFC3339))
+
+	f.FromDate = nil
+	rows, err = store.ListAuditEntries(ctx, f)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, "2026-11-01T03:59:59Z", rows[2].At.UTC().Format(time.RFC3339))
+}
+
 func userIDByEmail(t *testing.T, store *Store, email string) string {
 	t.Helper()
 	var id int64

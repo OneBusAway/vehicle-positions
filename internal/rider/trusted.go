@@ -38,8 +38,6 @@ type feedState struct {
 	url          string
 	etag         string
 	lastModified string
-	// entities is the vehicles the feed has on each trip: more than one on a
-	// route run by headway, where every vehicle out reports the one trip id.
 	trustedSnapshot
 	lastSuccess time.Time
 	lastError   string
@@ -177,6 +175,9 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 	if err := proto.Unmarshal(body, &msg); err != nil {
 		return fetchResult{}, fmt.Errorf("decode GTFS-RT: %w", err)
 	}
+	if mode := msg.GetHeader().GetIncrementality(); mode != gtfsrt.FeedHeader_FULL_DATASET {
+		return fetchResult{}, fmt.Errorf("unsupported GTFS-RT incrementality %s: expected FULL_DATASET", mode)
+	}
 	return fetchResult{
 		trustedSnapshot: newTrustedSnapshot(vehiclesByTrip(&msg)),
 		etag:            resp.Header.Get("ETag"),
@@ -188,6 +189,8 @@ func (f *TrustedFeed) fetch(ctx context.Context, url, etag, lastModified string)
 // across trip assignments. Clocks are checked at lookup, so a future fix
 // cannot mask the vehicle's most recent usable assignment.
 type trustedSnapshot struct {
+	// entities groups vehicles by the trip they reported. A headway trip can
+	// have more than one vehicle reporting the same trip ID.
 	entities map[TripKey][]TrustedVehicle
 	repeated map[string][]time.Time
 	vehicles int

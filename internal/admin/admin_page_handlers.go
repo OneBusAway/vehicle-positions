@@ -37,9 +37,17 @@ type AdminUIConfig struct {
 	Enabled            bool
 	TrustProxy         bool
 	StalenessThreshold time.Duration
+	ScheduleRefresh    func() ScheduleRefreshStatus
 	// RiderStopURL is where the code on a stop's printed sheet goes when its
 	// notice has no link of its own.
 	RiderStopURL RiderStopURL
+}
+
+// ScheduleRefreshStatus is the outcome of the latest static schedule check.
+type ScheduleRefreshStatus struct {
+	CheckedAt time.Time
+	Failed    bool
+	FromCache bool
 }
 
 // adminStatsStore provides the aggregate counts shown on the admin
@@ -90,6 +98,7 @@ type apiKeyPageStore interface {
 // AlertWebhookAdminStore provides listing and retry operations for failed alert webhooks.
 type AlertWebhookAdminStore interface {
 	CountFailedAlertWebhooks(ctx context.Context) (int, error)
+	CountRetryableAlertWebhooks(ctx context.Context) (int, error)
 	ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error)
 	RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error)
 	RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error)
@@ -114,6 +123,7 @@ type AdminUI struct {
 	trips          model.TripLister
 	tripEnder      store.TripByIDEnder
 	tripTrails     api.TripTrailStore
+	tripAlerts     store.TripAlertLister
 	vehicles       store.VehicleManager
 	vehiclePager   store.VehiclePager
 	userPager      store.UserPager
@@ -121,6 +131,7 @@ type AdminUI struct {
 	vehicleCreator store.VehicleCreator
 	userManager    userManager
 	assignments    assignmentManager
+	roster         store.AssignmentRosterLister
 	importer       store.CSVImporter
 	apiKeys        apiKeyPageStore
 	auditLog       audit.AuditLogLister
@@ -129,6 +140,7 @@ type AdminUI struct {
 	noticeStore    noticePageStore
 	rider          RiderPageSource
 	rides          store.RideLister
+	rideHistory    store.RideHistorySearcher
 	rideDays       store.RideDayCounter
 	tokenChecker   store.TokenChecker
 	tokenRevoker   store.TokenRevoker
@@ -153,6 +165,7 @@ type SiteStore interface {
 	model.TripLister
 	store.TripByIDEnder
 	api.TripTrailStore
+	store.TripAlertLister
 	store.VehicleManager
 	store.VehiclePager
 	store.UserPager
@@ -160,12 +173,14 @@ type SiteStore interface {
 	store.VehicleCreator
 	userManager
 	assignmentManager
+	store.AssignmentRosterLister
 	store.CSVImporter
 	apiKeyPageStore
 	audit.AuditLogLister
 	AlertWebhookAdminStore
 	noticePageStore
 	store.RideLister
+	store.RideHistorySearcher
 	store.RideDayCounter
 	store.TokenChecker
 	store.TokenRevoker
@@ -201,6 +216,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		trips:          store,
 		tripEnder:      store,
 		tripTrails:     store,
+		tripAlerts:     store,
 		vehicles:       store,
 		vehiclePager:   store,
 		userPager:      store,
@@ -208,6 +224,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		vehicleCreator: store,
 		userManager:    store,
 		assignments:    store,
+		roster:         store,
 		importer:       store,
 		apiKeys:        store,
 		auditLog:       store,
@@ -216,6 +233,7 @@ func NewAdminUI(store SiteStore, tracker *tracking.Tracker, alerts *alerting.Ale
 		noticeStore:    store,
 		rider:          api.RiderOff{},
 		rides:          store,
+		rideHistory:    store,
 		rideDays:       store,
 		tokenChecker:   store,
 		tokenRevoker:   store,
@@ -264,6 +282,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("POST /admin/vehicles/{id}/deactivate", protect(http.HandlerFunc(ui.vehicleDeactivate)))
 	mux.Handle("POST /admin/vehicles/{id}/activate", protect(http.HandlerFunc(ui.vehicleActivate)))
 	mux.Handle("GET /admin/users", protect(http.HandlerFunc(ui.usersPage)))
+	mux.Handle("GET /admin/users/assignments.csv", protect(http.HandlerFunc(ui.assignmentExport)))
 	mux.Handle("GET /admin/users/new", protect(http.HandlerFunc(ui.userNewPage)))
 	mux.Handle("POST /admin/users", protect(http.HandlerFunc(ui.userCreate)))
 	mux.Handle("GET /admin/users/{id}/edit", protect(http.HandlerFunc(ui.userEditPage)))
@@ -283,6 +302,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/reports/drivers", protect(http.HandlerFunc(ui.reportDriversPage)))
 	mux.Handle("GET /admin/reports/drivers/{id}", protect(http.HandlerFunc(ui.reportDriverPage)))
 	mux.Handle("GET /admin/health", protect(http.HandlerFunc(ui.healthPage)))
+	mux.Handle("GET /admin/health/hourly.csv", protect(http.HandlerFunc(ui.healthHourlyExport)))
 	mux.Handle("GET /admin/rider", protect(http.HandlerFunc(ui.riderPage)))
 	mux.Handle("POST /admin/trips/{id}/end", protect(http.HandlerFunc(ui.tripEnd)))
 	mux.Handle("GET /admin/api-keys", protect(http.HandlerFunc(ui.apiKeysPage)))
@@ -505,10 +525,15 @@ func (ui *AdminUI) mapPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/trips/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 		return
 	}
+	vehicleID := r.URL.Query().Get("vehicle_id")
+	if len(vehicleID) > model.MaxVehicleIDLength || !model.VehicleIDPattern.MatchString(vehicleID) {
+		vehicleID = ""
+	}
 	ui.renderAdmin(w, r, http.StatusOK, "map.html", map[string]interface{}{
-		"Title":      "Live map",
-		"Page":       "map",
-		"QuietAfter": int(ui.alerts.Settings().QuietAfter / time.Second),
+		"Title":        "Live map",
+		"FocusVehicle": vehicleID,
+		"Page":         "map",
+		"QuietAfter":   int(ui.alerts.Settings().QuietAfter / time.Second),
 		// The on-time window, so the card calls a vehicle early, late or on
 		// time as the trip page and the Trips list do
 		// (reporting.ReportSettings.Verdict). The page names them
@@ -986,6 +1011,9 @@ func usersPageURL(f store.UserFilter, page int) string {
 	if f.Q != "" {
 		v.Set("q", f.Q)
 	}
+	if f.Seen != "" {
+		v.Set("seen", f.Seen)
+	}
 	if f.ActiveOnly {
 		v.Set("active", "1")
 	}
@@ -1014,11 +1042,17 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "role must be driver, admin or viewer", http.StatusBadRequest)
 		return
 	}
+	seen := query.Get("seen")
+	if !model.ValidUserSeenFilter(seen) {
+		http.Error(w, "seen must be never, recent or older", http.StatusBadRequest)
+		return
+	}
 	page := adminPageNumber(query)
 
 	filter := store.UserFilter{
 		Role:       role,
 		Q:          q,
+		Seen:       seen,
 		ActiveOnly: query.Get("active") == "1",
 		Limit:      adminPageSize + 1,
 		Offset:     int32(adminPageOffset(page)),
@@ -1099,8 +1133,9 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		"Role":            filter.Role,
 		"Roles":           roles,
 		"Q":               filter.Q,
+		"Seen":            filter.Seen,
 		"ActiveOnly":      filter.ActiveOnly,
-		"Filtered":        filter.Role != "" || filter.Q != "" || filter.ActiveOnly,
+		"Filtered":        filter.Role != "" || filter.Q != "" || filter.Seen != "" || filter.ActiveOnly,
 		"Shown":           newPagerCount(len(rows), "account", "accounts"),
 		"PageNum":         page,
 		"HasMore":         hasMore,
@@ -1650,26 +1685,44 @@ type statusLink struct {
 	Count int
 }
 
-// tripsPageURL builds a /admin/trips link preserving the current filter
-// values with page set to the given page number, for the prev/next
-// pagination links.
+// tripsPageURL builds a link from another admin page to Trips.
 func tripsPageURL(status, vehicleID, q string, page int) string {
-	v := url.Values{}
-	if status != "" {
-		v.Set("status", status)
+	return (tripListFilters{VehicleID: vehicleID, Query: q}).url(status, page)
+}
+
+type tripListFilters struct {
+	VehicleID string
+	Query     string
+	From      string
+	Through   string
+}
+
+// url keeps the current filters when paging or changing status.
+func (f tripListFilters) url(status string, page int) string {
+	v := url.Values{"page": {strconv.Itoa(page)}}
+	for key, value := range map[string]string{
+		"status": status, "vehicle_id": f.VehicleID, "q": f.Query, "from": f.From, "through": f.Through,
+	} {
+		if value != "" {
+			v.Set(key, value)
+		}
 	}
-	if vehicleID != "" {
-		v.Set("vehicle_id", vehicleID)
-	}
-	if q != "" {
-		v.Set("q", q)
-	}
-	v.Set("page", strconv.Itoa(page))
 	return "/admin/trips?" + v.Encode()
 }
 
+func parseTripHistoryDate(raw string) (*time.Time, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	date, err := time.Parse(time.DateOnly, raw)
+	if err != nil || date.Year() < 1 || date.Format(time.DateOnly) != raw {
+		return nil, errors.New("expected a calendar date in YYYY-MM-DD format")
+	}
+	return &date, nil
+}
+
 // tripsPage renders the trip history list: real trips from the store,
-// filtered by status/vehicle/free-text query, adminPageSize per page.
+// filtered by status, vehicle, text and start date, adminPageSize per page.
 // status must be ""/active/completed (else 400); an invalid or missing page
 // falls back to page 1, as on the other admin list pages.
 func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
@@ -1681,21 +1734,46 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "status must be active or completed", http.StatusBadRequest)
 		return
 	}
-	vehicleID := query.Get("vehicle_id")
-	q := query.Get("q")
-	if err := httpx.ValidateListQuery(q); err != nil {
+	filters := tripListFilters{
+		VehicleID: query.Get("vehicle_id"),
+		Query:     query.Get("q"),
+		From:      query.Get("from"),
+		Through:   query.Get("through"),
+	}
+	if err := httpx.ValidateListQuery(filters.Query); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	from, err := parseTripHistoryDate(filters.From)
+	if err != nil {
+		http.Error(w, "From: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	through, err := parseTripHistoryDate(filters.Through)
+	if err != nil {
+		http.Error(w, "Through: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if from != nil && through != nil && through.Before(*from) {
+		http.Error(w, "Through must be on or after From", http.StatusBadRequest)
 		return
 	}
 
 	page := adminPageNumber(query)
+	ix := ui.reports.Index()
+	loc := pageLocation(ix)
 
 	filter := model.TripFilter{
-		Status:    status,
-		VehicleID: vehicleID,
-		Q:         q,
-		Limit:     adminPageSize + 1,
-		Offset:    adminPageOffset(page),
+		Status:         status,
+		VehicleID:      filters.VehicleID,
+		Q:              filters.Query,
+		Limit:          adminPageSize + 1,
+		Offset:         adminPageOffset(page),
+		StartedFrom:    from,
+		StartedThrough: through,
+	}
+	if from != nil || through != nil {
+		filter.StartDateLocation = loc
 	}
 
 	trips, err := ui.trips.ListTrips(ctx, filter)
@@ -1731,8 +1809,6 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(activeVehicles, func(i, j int) bool { return activeVehicles[i].ID < activeVehicles[j].ID })
 
-	ix := ui.reports.Index()
-	loc := pageLocation(ix)
 	now := time.Now()
 	// The list is worth more than its lateness lines: End trip is on it. When
 	// they cannot be read there are none, and the page is shown without them.
@@ -1770,9 +1846,9 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	// Each choice of status flips only the status, so a search in progress
 	// survives it, and starts over at page 1.
 	statuses := []statusLink{
-		{Label: "All", URL: tripsPageURL("", vehicleID, q, 1), Current: status == ""},
-		{Label: "Running", URL: tripsPageURL("active", vehicleID, q, 1), Current: status == "active", Count: running},
-		{Label: "Completed", URL: tripsPageURL("completed", vehicleID, q, 1), Current: status == "completed"},
+		{Label: "All", URL: filters.url("", 1), Current: status == ""},
+		{Label: "Running", URL: filters.url("active", 1), Current: status == "active", Count: running},
+		{Label: "Completed", URL: filters.url("completed", 1), Current: status == "completed"},
 	}
 
 	ui.renderAdmin(w, r, http.StatusOK, "trips.html", map[string]interface{}{
@@ -1785,14 +1861,16 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		"Vehicles":  activeVehicles,
 		"Status":    status,
 		"Statuses":  statuses,
-		"VehicleID": vehicleID,
-		"Q":         q,
-		"Filtered":  status != "" || vehicleID != "" || q != "",
+		"VehicleID": filters.VehicleID,
+		"Q":         filters.Query,
+		"From":      filters.From,
+		"Through":   filters.Through,
+		"Filtered":  status != "" || filters != (tripListFilters{}),
 		"Shown":     newPagerCount(len(rows), "trip", "trips"),
 		"PageNum":   page,
 		"HasMore":   hasMore,
-		"PrevURL":   tripsPageURL(status, vehicleID, q, page-1),
-		"NextURL":   tripsPageURL(status, vehicleID, q, page+1),
+		"PrevURL":   filters.url(status, page-1),
+		"NextURL":   filters.url(status, page+1),
 	})
 }
 
