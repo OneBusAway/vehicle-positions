@@ -379,6 +379,11 @@ Two consequences worth knowing:
 - `-interval` now has to be 5 s or slower, but it no longer has to grow with
   `-vehicles`. The simulator warns at startup if the interval is too fast.
 
+Use `-route R2` to keep the simulated vehicles on one GTFS route. Repeat the
+flag to spread the vehicles across a specific set of routes in the order
+given. Supply route IDs from the server's catalog. An unavailable ID stops
+the run before it creates any simulated driver accounts.
+
 Custom example:
 
 ```bash
