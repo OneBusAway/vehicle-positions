@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +16,8 @@ import (
 
 // noticePageStore is the database behind the Rider notices page.
 type noticePageStore interface {
-	store.NoticeReader
+	GetNotice(ctx context.Context, id int64) (*notices.Notice, error)
+	store.EndedNoticeSearcher
 	notices.Writer
 }
 
@@ -334,8 +337,12 @@ func noticesHeadline(inFeed int) string {
 	}
 }
 
-func noticesPageURL(page int) string {
-	return "/admin/notices?page=" + strconv.Itoa(page) + "#ended"
+func noticesPageURL(page int, search string) string {
+	q := url.Values{"page": {strconv.Itoa(page)}}
+	if search != "" {
+		q.Set("q", search)
+	}
+	return "/admin/notices?" + q.Encode() + "#ended"
 }
 
 // noticesPage renders the notices that have not ended on a time axis, read
@@ -357,8 +364,10 @@ func writtenNotice(r *http.Request) int64 {
 
 func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
-	page := adminPageNumber(r.URL.Query())
-	ended, err := ui.noticeStore.ListEndedNotices(r.Context(), now, adminPageSize+1, adminPageOffset(page))
+	query := r.URL.Query()
+	page := adminPageNumber(query)
+	search := strings.TrimSpace(query.Get("q"))
+	ended, err := ui.noticeStore.SearchEndedNotices(r.Context(), now, search, adminPageSize+1, adminPageOffset(page))
 	if err != nil {
 		slog.Error("rider notices: list ended notices", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -399,10 +408,11 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 		"NowLeft":  percent(axis.at(now)),
 		"NowClock": now.In(loc).Format("15:04"),
 		"Ended":    endedRows,
+		"Search":   search,
 		"Shown":    newPagerCount(len(endedRows), "ended notice", "ended notices"),
 		"PageNum":  page,
 		"HasMore":  hasMore,
-		"PrevURL":  noticesPageURL(page - 1),
-		"NextURL":  noticesPageURL(page + 1),
+		"PrevURL":  noticesPageURL(page-1, search),
+		"NextURL":  noticesPageURL(page+1, search),
 	})
 }
