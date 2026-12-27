@@ -71,7 +71,7 @@ func TestClassifyStatus(t *testing.T) {
 }
 
 // TestFeedHealth_RecordReadsTheClockUnderTheLock: record reads the minute with
-// the lock held, as recordVehicle does, so two answers cannot reach the
+// the lock held, so two answers cannot reach the
 // buckets out of order.
 func TestFeedHealth_RecordReadsTheClockUnderTheLock(t *testing.T) {
 	var h *FeedHealth
@@ -554,4 +554,23 @@ func TestHandleFeedHealth_VehiclesEachMinute(t *testing.T) {
 	assert.Equal(t, "0", string(body.Minutes[0]["vehicles"]), "a minute with no reports counts no vehicles")
 	assert.Equal(t, "1", string(body.Minutes[last-1]["vehicles"]), "a vehicle counts once in its minute")
 	assert.Equal(t, "2", string(body.Minutes[last]["vehicles"]))
+}
+
+func TestAcceptedReportAndVehicleShareTheHourBoundary(t *testing.T) {
+	before := time.Date(2026, 11, 14, 9, 59, 59, 0, time.UTC)
+	after := before.Add(time.Second)
+	now := before
+	h := NewFeedHealth(func() time.Time {
+		at := now
+		now = after
+		return at
+	})
+	now = before
+	sendReport(t, h, liveReportPath, "boundary-bus", http.StatusCreated)
+	minutes := h.Snapshot().Minutes
+	accepted := minutes[len(minutes)-2]
+	next := minutes[len(minutes)-1]
+	require.Equal(t, uint64(1), accepted.Reports.Accepted)
+	assert.Equal(t, 1, accepted.Vehicles)
+	assert.Zero(t, next.Vehicles)
 }
