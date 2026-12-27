@@ -2877,6 +2877,32 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun `the driver can retry Resume after Android refuses to start location tracking`() = runTest(dispatcher) {
+        val refusals = listOf(
+            IllegalStateException("startForegroundService() not allowed"),
+            SecurityException("Starting FGS with type location requires permissions"),
+        )
+        for (refusal in refusals) {
+            withResumeShiftViewModel { f ->
+                f.serviceController.startFailure = refusal
+                f.vm.onResumeShift(locationAllowed = true)
+                dispatcher.scheduler.advanceUntilIdle()
+
+                assertNull(f.vm.uiState.value.outcome)
+                assertEquals(t1Trip, f.tripState.tripState.value)
+                assertEquals(1, f.serviceController.askCount)
+
+                f.serviceController.startFailure = null
+                f.vm.onResumeShift(locationAllowed = true)
+                dispatcher.scheduler.advanceUntilIdle()
+
+                assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
+                assertEquals(2, f.serviceController.startCount)
+                assertEquals(0, f.server.requestCount)
+            }
+        }
+    }
+
     // Taken away while the app was closed: started without it, the service sent nothing while Tracking said Reporting.
     @Test fun `resuming without location asks for it before the reports start`() = runTest(dispatcher) {
         withResumeShiftViewModel { f ->

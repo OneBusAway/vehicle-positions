@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.onebusaway.vehicletracker.data.ApiError
-import org.onebusaway.vehicletracker.data.AppLog
 import org.onebusaway.vehicletracker.data.AuthRepository
 import org.onebusaway.vehicletracker.data.CatalogRepository
 import org.onebusaway.vehicletracker.data.TripGeometryStore
@@ -22,6 +21,7 @@ import org.onebusaway.vehicletracker.data.recordLocally
 import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
 import org.onebusaway.vehicletracker.service.ServiceController
+import org.onebusaway.vehicletracker.service.startForegroundOrAskDriver
 import org.onebusaway.vehicletracker.ui.ARG_FINISHED_RUN_DAY
 import org.onebusaway.vehicletracker.ui.ARG_FINISHED_RUN_ID
 import org.onebusaway.vehicletracker.ui.ARG_ROUTE_COLOR
@@ -37,7 +37,6 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import javax.inject.Inject
 
-private const val TAG = "RunsViewModel"
 private const val SECONDS_PER_MINUTE = 60
 private const val MILLIS_PER_SECOND = 1000L
 
@@ -287,15 +286,14 @@ class RunsViewModel @Inject constructor(
      * app, and the reports start once this step is back on screen.
      */
     private fun startReporting() {
-        try {
-            serviceController.startTrackingNewTrip()
-        } catch (e: IllegalStateException) {
-            // ForegroundServiceStartNotAllowedException, from Android 12, is one.
-            AppLog.w(TAG, "Android refused to start the tracking service from the background", e)
-            reportsWaiting = true
-            serviceController.askToResume()
-            return
-        }
+        val reporting = startForegroundOrAskDriver(
+            startForeground = serviceController::startTrackingNewTrip,
+            resumeNotifier = {
+                reportsWaiting = true
+                serviceController.askToResume()
+            },
+        )
+        if (!reporting) return
         reportsWaiting = false
         startingRun.value = null
         tripStarted.value = true
