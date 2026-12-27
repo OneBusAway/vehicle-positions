@@ -101,6 +101,14 @@ Rules that apply to the whole table:
 | `GTFS_STATIC_URL` | — (required) | Your agency's GTFS static zip, as an `http(s)://` URL or a local file path. Drivers pick their route and run from it. The server logs an error and exits 1 if it is unset, before touching the database, or if the feed cannot be downloaded or parsed at startup and the database holds no copy of it from an earlier start. With a copy, it starts on that and logs a warning. |
 | `GTFS_STATIC_REFRESH` | `24h` | How often the schedule is re-downloaded. A failed refresh keeps the previous index and logs. After a start on the saved copy, it is asked for again every 5 minutes (or this often, if shorter) until it loads. Must be positive; a zero or negative value is rejected with a warning and the default is used. |
 
+Before deploying a new schedule, run `vehicle-positions check-gtfs -source /path/to/schedule.zip`
+to see how many routes, stops and trip templates the driver catalog can use.
+The check uses the normal loader and works without a database or a server
+secret. Omit `-source` to check the file or HTTP(S) URL in `GTFS_STATIC_URL`.
+Add `-date YYYY-MM-DD` to require usable scheduled trips on that service date,
+including any calendar exceptions. An invalid feed or a selected date with no
+usable trips gives a nonzero exit status.
+
 ### Driver app map
 
 | Variable | Default | Purpose |
