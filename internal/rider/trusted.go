@@ -225,8 +225,8 @@ func newTrustedSnapshot(entities map[TripKey][]TrustedVehicle) trustedSnapshot {
 }
 
 // vehiclesByTrip indexes the usable vehicle positions in a feed by trip.
-// Entities without a trip id, without a position, or without a timestamp say
-// nothing about where a trip is, so they are dropped. A trip keeps every
+// Entities with no trip ID, position or timestamp, or with implausible
+// coordinates, are dropped. A trip keeps every
 // vehicle the feed has on it, and every entity the feed carries for that
 // vehicle is kept here: duplicates of a vehicle id are resolved at lookup by
 // eligibleVehicles, after the freshness filter. With no id to tell by, each
@@ -242,13 +242,14 @@ func vehiclesByTrip(msg *gtfsrt.FeedMessage) map[TripKey][]TrustedVehicle {
 		if tripID == "" {
 			continue
 		}
+		pos := LatLon{Lat: float64(vp.Position.GetLatitude()), Lon: float64(vp.Position.GetLongitude())}
+		if !plausiblePos(pos) {
+			continue
+		}
 		key := TripKey{TripID: tripID, StartDate: vp.GetTrip().GetStartDate()}
 		v := TrustedVehicle{
 			VehicleID: vp.GetVehicle().GetId(),
-			Pos: LatLon{
-				Lat: float64(vp.GetPosition().GetLatitude()),
-				Lon: float64(vp.GetPosition().GetLongitude()),
-			},
+			Pos:       pos,
 			Timestamp: time.Unix(int64(vp.GetTimestamp()), 0),
 		}
 		out[key] = append(out[key], v)
