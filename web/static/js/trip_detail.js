@@ -340,15 +340,16 @@
     drawTimeline();
     slider.max = String(points.length - 1);
     if (!map.hasLayer(marker)) marker.addTo(map);
+    let i;
     if (playing) {
-      showReport(reportAtClock(0));
-      thumb.style.left = along(playClock) + "%";
-    } else if (following) {
-      goTo(points.length - 1);
+      i = reportAtClock(0);
     } else {
-      const savedIndex = points.findIndex(point => point.id === selected.id);
-      goTo(savedIndex < 0 ? nearestReport(playClock) : savedIndex);
+      if (following) return goTo(points.length - 1);
+      i = points.findIndex(point => point.id === selected.id);
+      if (i < 0) return goTo(nearestReport(playClock));
     }
+    showReport(i);
+    thumb.style.left = along(playClock) + "%";
   }
 
   // Fetch bounded pages; cursorKey selects the request and response cursor fields.

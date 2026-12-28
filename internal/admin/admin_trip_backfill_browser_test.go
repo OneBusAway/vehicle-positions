@@ -33,23 +33,56 @@ func TestTripPage_PreservesPausedReportWhenAnEarlierPointArrives(t *testing.T) {
 		const slider = document.getElementById("trip-slider");
 		slider.value = "1";
 		slider.dispatchEvent(new Event("input"));
+		// Pause two seconds into the five-second segment after report two.
+		const requestFrame = window.requestAnimationFrame;
+		let nextFrame;
+		window.requestAnimationFrame = callback => { nextFrame = callback; };
+		try {
+			probe.press('[data-speed="1"]');
+			probe.press("#trip-play");
+			nextFrame(performance.now() + 2000);
+			probe.press("#trip-play");
+		} finally {
+			window.requestAnimationFrame = requestFrame;
+		}
+		const map = maps[0];
+		map.setView([0, 0], map.getZoom(), {animate: false});
+		window.movesAfterPan = probe.heard("movestart");
 	})()`, nil)
 	type selection struct {
-		Index string
-		Clock string
-		Meta  string
+		Index  string
+		Clock  string
+		Meta   string
+		Thumb  float64
+		Center [2]float64
+		Marker [2]float64
+		Moves  int
 	}
 	read := func() selection {
 		var out selection
-		b.Eval(`({
-			index: document.getElementById("trip-slider").value,
-			clock: document.getElementById("trip-time").textContent,
-			meta: document.getElementById("trip-meta").textContent,
-		})`, &out)
+		b.Eval(`(() => {
+			const map = maps[0];
+			const center = map.getCenter();
+			let marker;
+			map.eachLayer(layer => {
+				if (layer instanceof L.Marker && layer.getElement()?.classList.contains("veh-icon")) marker = layer;
+			});
+			const markerPosition = marker.getLatLng();
+			return {
+				index: document.getElementById("trip-slider").value,
+				clock: document.getElementById("trip-time").textContent,
+				meta: document.getElementById("trip-meta").textContent,
+				thumb: parseFloat(document.getElementById("trip-thumb").style.left),
+				center: [center.lat, center.lng],
+				marker: [markerPosition.lat, markerPosition.lng],
+				moves: window.movesAfterPan(),
+			};
+		})()`, &out)
 		return out
 	}
 	before := read()
 	assert.Equal(t, "1", before.Index)
+	assert.InDelta(t, 70, before.Thumb, 1)
 
 	trail.mu.Lock()
 	late := trail.points[0]
@@ -65,5 +98,9 @@ func TestTripPage_PreservesPausedReportWhenAnEarlierPointArrives(t *testing.T) {
 	after := read()
 	assert.Equal(t, "2", after.Index)
 	assert.Equal(t, before.Clock, after.Clock)
+	assert.Equal(t, before.Thumb, after.Thumb)
+	assert.Equal(t, before.Center, after.Center)
+	assert.Equal(t, before.Marker, after.Marker)
+	assert.Zero(t, after.Moves)
 	assert.Contains(t, after.Meta, "report 3 of 4")
 }
