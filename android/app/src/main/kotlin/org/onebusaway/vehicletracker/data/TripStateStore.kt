@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.ZoneId
@@ -221,7 +222,9 @@ class DataStoreTripStateStore(
 
         /** A JSON list of [UnconfirmedEnd], oldest first. */
         val UNCONFIRMED_ENDS = stringPreferencesKey("unconfirmed_ends")
-        val RECENT_ROUTES = stringPreferencesKey("recent_routes")
+        /** A JSON list of recent route IDs, newest first. */
+        val RECENT_ROUTES = stringPreferencesKey("recent_routes_json")
+        val LEGACY_RECENT_ROUTES = stringPreferencesKey("recent_routes")
 
         /** Written only by the build before the split; read once to restore an in-progress trip. */
         val LEGACY_LOCATION_TRIP_ID = stringPreferencesKey("trip_location_id")
@@ -236,6 +239,7 @@ class DataStoreTripStateStore(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val endsSerializer = ListSerializer(UnconfirmedEnd.serializer())
+    private val recentRoutesSerializer = ListSerializer(String.serializer())
     private val safeData: Flow<Preferences> = dataStore.data.retryWithEmptyOnIoFailure(TAG, "the trip state")
 
     override val activeTrip: Flow<ActiveTrip?> = safeData.map { it.toActiveTrip() }
@@ -270,9 +274,7 @@ class DataStoreTripStateStore(
 
     override val unconfirmedEnds: Flow<List<UnconfirmedEnd>> = safeData.map { it.unconfirmedEnds() }
 
-    override val recentRoutes: Flow<List<String>> = safeData.map { prefs ->
-        prefs[Keys.RECENT_ROUTES]?.split("|")?.filter { it.isNotEmpty() } ?: emptyList()
-    }
+    override val recentRoutes: Flow<List<String>> = safeData.map { it.readRecentRoutes() }
 
     override suspend fun saveActiveTrip(trip: ActiveTrip) {
         dataStore.edit { prefs ->
@@ -407,11 +409,23 @@ class DataStoreTripStateStore(
     }
 
     override suspend fun addRecentRoute(routeId: String) {
-        val cleaned = routeId.replace("|", "")
+        if (routeId.isEmpty()) return
         dataStore.edit { prefs ->
-            val current = prefs[Keys.RECENT_ROUTES]?.split("|")?.filter { it.isNotEmpty() } ?: emptyList()
-            val updated = (listOf(cleaned) + current.filter { it != cleaned }).take(5)
-            prefs[Keys.RECENT_ROUTES] = updated.joinToString("|")
+            val current = prefs.readRecentRoutes()
+            val updated = (listOf(routeId) + current.filter { it != routeId }).take(5)
+            prefs[Keys.RECENT_ROUTES] = json.encodeToString(recentRoutesSerializer, updated)
+            prefs.remove(Keys.LEGACY_RECENT_ROUTES)
+        }
+    }
+
+    private fun Preferences.readRecentRoutes(): List<String> {
+        val stored = this[Keys.RECENT_ROUTES]
+            ?: return this[Keys.LEGACY_RECENT_ROUTES]?.split('|')?.filter { it.isNotEmpty() }.orEmpty()
+        return try {
+            json.decodeFromString(recentRoutesSerializer, stored)
+        } catch (e: IllegalArgumentException) {
+            AppLog.w(TAG, "Could not read recent routes", e)
+            emptyList()
         }
     }
 }

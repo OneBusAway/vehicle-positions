@@ -87,6 +87,17 @@ class TripStateStoreTest {
         assertFalse(dataStore.data.first().contains(stringPreferencesKey("trip_server_url")))
     }
 
+    @Test fun `recent routes preserve a GTFS route id containing the legacy separator`() = runTest {
+        val dataStore = newDataStore()
+        dataStore.edit { it[stringPreferencesKey("recent_routes")] = "R2|R1" }
+        val store = DataStoreTripStateStore(dataStore, nairobi)
+        assertEquals(listOf("R2", "R1"), store.recentRoutes.first())
+
+        store.addRecentRoute("R|2")
+
+        assertEquals(listOf("R|2", "R2", "R1"), DataStoreTripStateStore(dataStore, nairobi).recentRoutes.first())
+    }
+
     @Test fun `a trip saved before drivers were recorded reads back with no driver`() = runTest {
         val dataStore = newDataStore()
         // A trip in progress when the phone is updated: every key but trip_driver_id.

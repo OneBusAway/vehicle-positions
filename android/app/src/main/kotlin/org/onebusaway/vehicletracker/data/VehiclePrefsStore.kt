@@ -67,8 +67,7 @@ class DataStoreVehiclePrefsStore(private val dataStore: DataStore<Preferences>) 
         stored?.split(DELIMITER)?.filter { it.isNotEmpty() } ?: emptyList()
 
     /**
-     * Strips the list delimiter from an id before storing it, as
-     * [DataStoreTripStateStore.addRecentRoute] does: an id containing one would decode back as
+     * Strips the list delimiter before storing a vehicle id: an id containing it would decode back as
      * two entries. The server's vehicle id pattern (`^[a-zA-Z0-9._-]+$`) makes that impossible
      * today, but that constraint lives server-side where this store cannot see it, so the strip
      * stays as a cheap guard on the encoding.
