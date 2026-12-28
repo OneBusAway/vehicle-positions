@@ -38,14 +38,19 @@ internal fun appLanguage(locale: Locale): AppLanguage {
     return AppLanguage(locale.toLanguageTag(), own, english.takeIf { it != own })
 }
 
-/**
- * The script Android takes a language's strings to be in when their folder names none, for the app's languages a phone
- * names with a script: Android's Punjabi is pa-Guru-IN, and the app's strings are in values-pa.
- */
-private val USUAL_SCRIPT = mapOf("pa" to "Guru")
+/** Default scripts for the app's Punjabi resources and Chinese device locales without a script tag. */
+private val USUAL_SCRIPT = mapOf("pa" to "Guru", "zh" to "Hans")
 
-/** [locale]'s script, or the one Android takes its strings to be in when it names none. */
-private fun scriptOf(locale: Locale): String = locale.script.ifEmpty { USUAL_SCRIPT[locale.language].orEmpty() }
+/** Chinese locales whose likely script is Traditional according to Unicode CLDR. */
+private val TRADITIONAL_CHINESE_REGIONS = setOf(
+    "AU", "BN", "GB", "GF", "HK", "ID", "MO", "PA", "PF", "PH", "SR", "TH", "TW", "US", "VN",
+)
+
+/** [locale]'s script, or its likely script when a locale for these translations names none. */
+private fun scriptOf(locale: Locale): String = locale.script.ifEmpty {
+    if (locale.language == "zh" && locale.country in TRADITIONAL_CHINESE_REGIONS) "Hant"
+    else USUAL_SCRIPT[locale.language].orEmpty()
+}
 
 /**
  * The language the app's strings are in, of [available], for a phone or app set to [preferred] in that order: the
