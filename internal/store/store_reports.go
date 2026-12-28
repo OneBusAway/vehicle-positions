@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/model"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // ListTripsStartedBetween returns the trips started in [from, to) that name a
@@ -26,19 +25,5 @@ func (s *Store) ListTripsStartedBetween(ctx context.Context, from, to time.Time)
 	}
 	defer rows.Close()
 
-	trips := make([]model.TripSummary, 0)
-	for rows.Next() {
-		var tr model.TripSummary
-		var endTime pgtype.Timestamptz
-		if err := rows.Scan(&tr.ID, &tr.VehicleID, &tr.VehicleLabel, &tr.UserID, &tr.DriverName,
-			&tr.RouteID, &tr.GtfsTripID, &tr.StartTime, &endTime, &tr.Status); err != nil {
-			return nil, fmt.Errorf("scan trip: %w", err)
-		}
-		if endTime.Valid {
-			t := endTime.Time
-			tr.EndTime = &t
-		}
-		trips = append(trips, tr)
-	}
-	return trips, rows.Err()
+	return scanTripSummaries(rows)
 }

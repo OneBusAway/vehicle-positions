@@ -353,7 +353,13 @@ func (s *Store) ListTrips(ctx context.Context, f model.TripFilter) ([]model.Trip
 	}
 	defer rows.Close()
 
-	var trips []model.TripSummary
+	return scanTripSummaries(rows)
+}
+
+// scanTripSummaries reads trips from ListTrips and ListTripsStartedBetween,
+// returning a non-nil slice.
+func scanTripSummaries(rows pgx.Rows) ([]model.TripSummary, error) {
+	trips := make([]model.TripSummary, 0)
 	for rows.Next() {
 		var tr model.TripSummary
 		var endTime pgtype.Timestamptz

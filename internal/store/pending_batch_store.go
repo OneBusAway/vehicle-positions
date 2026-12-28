@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/store/db"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // PendingRideBatch is a batch the API layer accepted but could not store,
@@ -146,33 +145,10 @@ func (s *Store) RecordRecoveredRidePoints(ctx context.Context, rideID, riderID s
 	if len(points) > 0 {
 		params := make([]db.InsertRecoveredRidePointParams, 0, len(points))
 		for _, p := range points {
-			params = append(params, db.InsertRecoveredRidePointParams{
-				RideID:                   rideID,
-				Latitude:                 p.Latitude,
-				Longitude:                p.Longitude,
-				Accuracy:                 optionalFloat(p.Accuracy),
-				Speed:                    optionalFloat(p.Speed),
-				Bearing:                  optionalFloat(p.Bearing),
-				Timestamp:                p.Timestamp,
-				Outcome:                  p.Outcome,
-				Corroboration:            p.Corroboration,
-				AlongShape:               pgtype.Float8{Float64: p.AlongShape, Valid: true},
-				DistanceToShape:          pgtype.Float8{Float64: p.DistanceToShape, Valid: true},
-				ScheduleDeviationSeconds: optionalInt4(p.ScheduleDeviationSeconds),
-			})
+			params = append(params, db.InsertRecoveredRidePointParams(insertRidePointParam(rideID, p)))
 		}
-		results := qtx.InsertRecoveredRidePoint(ctx, params)
-		var insertErr error
-		results.Exec(func(_ int, err error) {
-			if err != nil && insertErr == nil {
-				insertErr = err
-			}
-		})
-		if err := results.Close(); err != nil && insertErr == nil {
-			insertErr = err
-		}
-		if insertErr != nil {
-			return fmt.Errorf("insert recovered ride points: %w", insertErr)
+		if err := execBatchFirstErr(qtx.InsertRecoveredRidePoint(ctx, params)); err != nil {
+			return fmt.Errorf("insert recovered ride points: %w", err)
 		}
 	}
 
