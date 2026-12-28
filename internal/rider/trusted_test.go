@@ -149,6 +149,7 @@ func TestTrustedFeed_ErrorLeavesOutTheURL(t *testing.T) {
 	// be reassigned down's freed port.
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
+	connRefused := refusedErrno(t, down.Listener.Addr().String()).Error()
 	redirect := func(to string) string { return redirects.URL + "/?to=" + url.QueryEscape(to) }
 	f := NewTrustedFeed([]string{
 		down.URL + "/feed?api_key=secret",
@@ -162,11 +163,11 @@ func TestTrustedFeed_ErrorLeavesOutTheURL(t *testing.T) {
 
 	h := f.Health()
 	require.Len(t, h, 5)
-	assert.Contains(t, h[0].LastError, "connection refused", "what went wrong is kept")
+	assert.Contains(t, h[0].LastError, connRefused, "what went wrong is kept")
 	assert.Equal(t, "not a valid URL", h[1].LastError)
 	assert.Equal(t, "not a valid URL", h[2].LastError)
 	assert.Equal(t, "redirected to an address that is not a valid URL", h[3].LastError)
-	assert.Contains(t, h[4].LastError, "connection refused", "a redirect that parses says what went wrong there")
+	assert.Contains(t, h[4].LastError, connRefused, "a redirect that parses says what went wrong there")
 	for _, feed := range h {
 		assert.NotContains(t, feed.LastError, "secret")
 	}
@@ -176,7 +177,7 @@ func TestTrustedFeed_ErrorLeavesOutTheURL(t *testing.T) {
 // be too. What is logged still says which feed failed and why.
 func TestTrustedFeed_LogLeavesOutTheURL(t *testing.T) {
 	feeds := append(failingFeeds(t),
-		failingFeed{"no scheme", "secret:secret@feed.example/feed", "not a valid URL", "unsupported protocol scheme"})
+		failingFeed{name: "no scheme", address: "secret:secret@feed.example/feed", shown: "not a valid URL", reason: "unsupported protocol scheme"})
 	for _, feed := range feeds {
 		t.Run(feed.name, func(t *testing.T) {
 			logs := captureLogs(t)
