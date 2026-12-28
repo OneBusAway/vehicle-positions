@@ -20,13 +20,21 @@ class AdherenceTracker(geometry: TripGeometry?, justStarted: Boolean = false, ma
     private val startHint = if (justStarted) 0.0 else null
     private val lastStopArrival = evaluator?.let { LastStopArrival.of(it, marksBefore) }
     private var latestOnRoute: Adherence? = null
+    private var newestElapsedRealtimeNanos: Long? = null
 
     /** The trip's marks, as [LastStopArrival] judges them. None on a trip it can't judge. */
     val marks: Set<TripMark> get() = lastStopArrival?.marks.orEmpty()
 
-    fun onFix(fix: LocationFix): Adherence? =
-        evaluator?.evaluate(fix, latestOnRoute, startHint)?.also {
+    /** [elapsedRealtimeNanos] orders fixes within the current boot without using the phone's adjustable clock. */
+    fun onFix(fix: LocationFix, elapsedRealtimeNanos: Long? = null): Adherence? {
+        if (elapsedRealtimeNanos != null) {
+            val newest = newestElapsedRealtimeNanos
+            if (newest != null && elapsedRealtimeNanos < newest) return null
+            newestElapsedRealtimeNanos = elapsedRealtimeNanos
+        }
+        return evaluator?.evaluate(fix, latestOnRoute, startHint)?.also {
             if (it.isOnRoute) latestOnRoute = it
             lastStopArrival?.onFix(it)
         }
+    }
 }

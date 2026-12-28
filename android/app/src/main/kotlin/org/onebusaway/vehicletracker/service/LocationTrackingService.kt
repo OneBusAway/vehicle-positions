@@ -187,7 +187,7 @@ class LocationTrackingService : Service() {
             // Judged here, beside the report rather than inside it: the reporter is about reaching
             // the server, and adherence holds with no network at all.
             adherenceTracker?.let { tracker ->
-                val adherence = tracker.onFix(fix) ?: return@let
+                val adherence = tracker.onFix(fix, loc.elapsedRealtimeNanos) ?: return@let
                 trackingRepository.update { it.copy(adherence = adherence, marks = it.marks + tracker.marks) }
             }
             scope.launch { tripReporter.report(trip, fix) }
