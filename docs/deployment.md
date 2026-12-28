@@ -1047,6 +1047,18 @@ sudo -u postgres psql -d vehicle_positions -c "SELECT id, email, active FROM use
 Afterwards, search Users for `+duplicate` and give each one a real address
 or deactivate it.
 
+The upgrade that adds migration 000046 removes the spaces around vehicle
+labels, agency tags and user names saved by earlier versions, so a vehicle
+tagged `north ` now matches the `north` filter. A user whose name was blank
+gets their email address as the name. To list them, run this right after you
+upgrade. It also lists anyone whose name was already their email address, so
+check each one before you change it:
+
+```bash
+sudo -u postgres psql -d vehicle_positions -c "SELECT id, email FROM users
+  WHERE name = email ORDER BY id"
+```
+
 Read the release notes for new default-on surfaces before you upgrade. The
 admin UI is the example the README calls out: it did not exist in earlier
 versions and it is **on by default**, so an upgrade exposes `/admin` unless you
