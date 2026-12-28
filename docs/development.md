@@ -703,7 +703,7 @@ curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/v1/gtfs/tri
   - verify Postgres container is healthy (`docker compose ps`)
 - `address already in use` for `0.0.0.0:5432` when running `make up`:
   - another local Postgres is using port `5432`
-  - stop that service, or update [docker-compose.yml](docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
+  - stop that service, or update [docker-compose.yml](../docker-compose.yml) to map a different host port and adjust `DATABASE_URL` accordingly
 - `401` from the feed:
   - `FEED_AUTH_ENABLED=true` requires an `X-API-Key` header; the seeded dev key is `local-dev-feed-key`
   - `inactive API key` means the key exists but was revoked — mint a new one via `POST /api/v1/admin/api-keys`
