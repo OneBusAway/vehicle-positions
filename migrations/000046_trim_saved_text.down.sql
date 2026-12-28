@@ -1,0 +1,1 @@
+-- no-op: the spaces are gone, and the previous version reads trimmed text
