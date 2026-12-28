@@ -303,6 +303,10 @@ func unassignedVehicleTimes(msg *gtfsrt.FeedMessage) map[string][]time.Time {
 		if id == "" || timestamp == 0 || v.GetPosition() == nil || v.GetTrip().GetTripId() != "" {
 			continue
 		}
+		pos := LatLon{Lat: float64(v.Position.GetLatitude()), Lon: float64(v.Position.GetLongitude())}
+		if !plausiblePos(pos) {
+			continue
+		}
 		if byVehicle == nil {
 			byVehicle = make(map[string][]time.Time)
 		}
