@@ -3,6 +3,8 @@ package admintest
 import (
 	"context"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -503,6 +505,82 @@ func (n *NoopStore) ListFailedAlertWebhooks(_ context.Context, limit, offset int
 	}
 	end := min(offset+limit, len(failed))
 	return failed[offset:end], nil
+}
+
+func matchesWebhookDeliveryFilter(entry alerting.WebhookOutboxEntry, filter alerting.WebhookDeliveryFilter) bool {
+	if filter.Status != "" {
+		status := entry.Status
+		if status == "" {
+			status = "pending"
+		}
+		if status != filter.Status {
+			return false
+		}
+	}
+	var p struct {
+		Kind       string `json:"kind"`
+		TripID     int64  `json:"trip_id"`
+		GtfsTripID string `json:"gtfs_trip_id"`
+	}
+	if len(entry.Payload) > 0 {
+		_ = json.Unmarshal(entry.Payload, &p)
+	}
+	if filter.Kind != "" && p.Kind != filter.Kind {
+		return false
+	}
+	if q := strings.TrimSpace(filter.TripQuery); q != "" {
+		matched := p.GtfsTripID == q
+		if !matched {
+			if id, err := strconv.ParseInt(q, 10, 64); err == nil && p.TripID == id {
+				matched = true
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func (n *NoopStore) CountRecentAlertWebhooks(_ context.Context, filter alerting.WebhookDeliveryFilter) (int, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	count := 0
+	for _, e := range n.outbox {
+		if matchesWebhookDeliveryFilter(e, filter) {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (n *NoopStore) ListRecentAlertWebhooks(_ context.Context, filter alerting.WebhookDeliveryFilter) ([]alerting.WebhookOutboxEntry, error) {
+	limit := filter.Limit
+	if limit < 1 {
+		limit = 10
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	var matched []alerting.WebhookOutboxEntry
+	for i := len(n.outbox) - 1; i >= 0; i-- {
+		if matchesWebhookDeliveryFilter(n.outbox[i], filter) {
+			entry := n.outbox[i]
+			if entry.Status == "" {
+				entry.Status = "pending"
+			}
+			entry.Superseded = entry.Superseded || n.isWebhookSuperseded(entry)
+			matched = append(matched, entry)
+		}
+	}
+	if offset >= len(matched) {
+		return nil, nil
+	}
+	end := min(offset+limit, len(matched))
+	return matched[offset:end], nil
 }
 
 func (n *NoopStore) isWebhookSuperseded(entry alerting.WebhookOutboxEntry) bool {
