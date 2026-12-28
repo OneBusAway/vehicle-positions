@@ -53,6 +53,8 @@ const (
 	// batchRetryDelay is how long a failed position report waits before its one
 	// retry, so a blip does not cost the whole ride.
 	batchRetryDelay = 2 * time.Second
+	// rideGone is a simulator outcome without a confirmed end reason.
+	rideGone = "gone"
 )
 
 // config is the simulation as the flags describe it. It is shared, read-only,
@@ -528,8 +530,8 @@ func (r *riderRun) flush(ctx context.Context) (string, error) {
 		// reason to be had from it any more.
 		log.Printf("%s: ride is gone (409)", r.tag)
 		r.buf = r.buf[:0]
-		r.summarize("gone")
-		return "gone", nil
+		r.summarize(rideGone)
+		return rideGone, nil
 	default:
 		return "", fmt.Errorf("POST positions: %d: %s", status, bytes.TrimSpace(body))
 	}
@@ -579,20 +581,28 @@ func (r *riderRun) abandon(cause error) (string, error) {
 	return "", cause
 }
 
-// end closes the ride from the client's side. A ride the server has already
-// forgotten is not an error: it ended, and the reason is the one asked for.
+// end closes the ride from the client's side. A conflict means the ride was
+// already closed, with its outcome unknown to the simulator.
 func (r *riderRun) end(reason rider.EndReason) (string, error) {
 	// The context is gone on an interrupt, so the final call gets its own.
 	ctx, cancel := context.WithTimeout(context.Background(), httpTimeout)
 	defer cancel()
 
-	err := r.cfg.api.postJSON(ctx, "/api/v1/rider/rides/"+r.rideID+"/end", r.token,
-		endRideRequest{Reason: string(reason)}, nil, http.StatusOK, http.StatusConflict)
+	path := "/api/v1/rider/rides/" + r.rideID + "/end"
+	status, body, err := r.cfg.api.post(ctx, path, r.token, endRideRequest{Reason: string(reason)})
 	if err != nil {
 		return "", err
 	}
-	r.summarize(string(reason))
-	return string(reason), nil
+	switch status {
+	case http.StatusOK:
+		r.summarize(string(reason))
+		return string(reason), nil
+	case http.StatusConflict:
+		r.summarize(rideGone)
+		return rideGone, nil
+	default:
+		return "", fmt.Errorf("POST %s: %d: %s", path, status, bytes.TrimSpace(body))
+	}
 }
 
 // --- main ------------------------------------------------------------------

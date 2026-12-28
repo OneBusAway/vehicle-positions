@@ -527,6 +527,8 @@ all 1 rides ended as expected
 
 The process exits 1 if any ride ends with a reason other than `-expect-end`,
 and 2 if the invocation itself is wrong (an unknown `-expect-end` reason, say).
+A server response saying the ride has already ended leaves its outcome
+unconfirmed and fails the expectation check.
 
 Corroboration flaps while the driver is parked — you will see it move between
 `corroborated`, `none` and `unavailable` as the rider walks past `bus-1` and
