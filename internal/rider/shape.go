@@ -56,7 +56,9 @@ func InitialBearing(a, b LatLon) float64 {
 
 // OffsetMetres displaces p by north metres of latitude and east metres of
 // longitude, using the same local equirectangular scale the shape projection
-// does. It is the inverse of the local plane: metres in, degrees out.
+// does. It is the inverse of the local plane: metres in, degrees out. The
+// local tangent-plane approximation is intended for transit coordinates away
+// from the poles and does not clamp latitudes pushed past ±90°.
 func OffsetMetres(p LatLon, north, east float64) LatLon {
 	cosLat := math.Cos(rad(p.Lat))
 	if cosLat < minCosLat {
