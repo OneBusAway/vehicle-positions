@@ -2,7 +2,10 @@ package org.onebusaway.vehicletracker.ui.runs
 
 import androidx.compose.runtime.Immutable
 import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.TextStyle
 
 /**
  * One run as the departure board draws it, its start already on the agency's clock in [time]. [time] is null on a run
@@ -78,7 +81,7 @@ private fun boardOf(
     val opening = placeOf(highlighted ?: nearest)
     fun boardRun(run: TripRun, past: Boolean) = BoardRun(
         id = run.id,
-        time = if (run.fromFrequencies) null else timeFormat.format(clockTime(run.startsAt, page.timezone)),
+        time = if (run.fromFrequencies) null else formatDepartureTime(run.startsAt, page.timezone, timeFormat),
         headsign = run.headsign,
         label = run.label,
         past = past,
@@ -90,4 +93,13 @@ private fun boardOf(
         nowAt = gone.takeIf { it > 0 }?.let { frequent.size + it },
         openAt = if (opening > 0) frequent.size + opening - 1 else 0,
     )
+}
+
+/** Distinguishes the two occurrences of a local time when the agency's clock moves backward. */
+private fun formatDepartureTime(startsAt: Instant, zone: ZoneId, timeFormat: DateTimeFormatter): String {
+    val departure = startsAt.atZone(zone)
+    val time = timeFormat.format(departure.toLocalTime())
+    if (zone.rules.getValidOffsets(departure.toLocalDateTime()).size < 2) return time
+    val offset = DateTimeFormatterBuilder().appendLocalizedOffset(TextStyle.FULL).toFormatter(timeFormat.locale)
+    return "$time ${offset.format(departure)}"
 }
