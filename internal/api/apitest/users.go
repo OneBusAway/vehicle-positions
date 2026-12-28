@@ -50,11 +50,13 @@ type MockUserUpdater struct {
 	PasswordUpdates map[int64]string
 	ActiveUpdates   map[int64]bool
 	UpdateUserCalls int
+	UpdatedName     string
 	Calls           []string // "profile" / "password" / "active", in call order
 }
 
 func (m *MockUserUpdater) UpdateUser(ctx context.Context, id int64, name, email, role string) (*store.UserResponse, error) {
 	m.UpdateUserCalls++
+	m.UpdatedName = name
 	m.Calls = append(m.Calls, "profile")
 	return m.User, m.Err
 }

@@ -42,9 +42,11 @@ func (m *mockUserGetter) GetUser(ctx context.Context, id int64) (*store.UserResp
 type mockUserCreator struct {
 	user *store.UserResponse
 	err  error
+	name string
 }
 
 func (m *mockUserCreator) CreateUser(ctx context.Context, name, email, password, role string) (*store.UserResponse, error) {
+	m.name = name
 	return m.user, m.err
 }
 
@@ -384,6 +386,18 @@ func TestHandleCreateUser_NoPasswordInResponse(t *testing.T) {
 	assert.False(t, hasPasswordHash, "password_hash must not be in response")
 }
 
+func TestHandleCreateUser_TrimsName(t *testing.T) {
+	users := &mockUserCreator{user: newSampleUser()}
+	body := `{"name":"  Alice ","email":"alice@example.com","password":"securepass","role":"admin"}`
+	req := httptest.NewRequest("POST", "/api/v1/admin/users", bytes.NewReader([]byte(body)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	HandleCreateUser(users)(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+	assert.Equal(t, "Alice", users.name)
+}
+
 func TestHandleCreateUser_Validation(t *testing.T) {
 	handler := HandleCreateUser(&mockUserCreator{})
 
@@ -395,6 +409,11 @@ func TestHandleCreateUser_Validation(t *testing.T) {
 		{
 			name:    "missing name",
 			body:    `{"email":"a@b.com","password":"securepass","role":"driver"}`,
+			wantErr: "name is required",
+		},
+		{
+			name:    "name of only spaces",
+			body:    `{"name":"   ","email":"a@b.com","password":"securepass","role":"driver"}`,
 			wantErr: "name is required",
 		},
 		{
@@ -665,6 +684,23 @@ func TestHandleUpdateUser_MissingName(t *testing.T) {
 	assert.Equal(t, "name is required", apitest.DecodeErrorResponse(t, w))
 }
 
+func TestHandleUpdateUser_NameOfOnlySpaces(t *testing.T) {
+	users := &apitest.MockUserUpdater{}
+	w := putUser(t, users, 1, `{"name":"   ","email":"a@b.com","role":"driver"}`)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "name is required", apitest.DecodeErrorResponse(t, w))
+	assert.Zero(t, users.UpdateUserCalls)
+}
+
+func TestHandleUpdateUser_TrimsName(t *testing.T) {
+	users := &apitest.MockUserUpdater{User: newSampleUser(), GetUserResp: &store.UserResponse{ID: 1, Role: "driver", Active: true}}
+	w := putUser(t, users, 1, `{"name":"  Alice ","email":"alice@example.com","role":"driver"}`)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "Alice", users.UpdatedName)
+}
+
 func TestHandleUpdateUser_MissingEmail(t *testing.T) {
 	handler := HandleUpdateUser(&apitest.MockUserUpdater{})
 	body := `{"name":"Alice","role":"driver"}`
@@ -907,6 +943,7 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 	}{
 		{name: "no filters", query: "", wantStatus: http.StatusOK},
 		{name: "search term", query: "?q=amina", wantStatus: http.StatusOK, wantQ: "amina"},
+		{name: "spaces around the search term", query: "?q=+amina+", wantStatus: http.StatusOK, wantQ: "amina"},
 		{name: "empty q does not filter", query: "?q=", wantStatus: http.StatusOK},
 		{name: "role driver", query: "?role=driver", wantStatus: http.StatusOK, wantRole: "driver"},
 		{name: "role admin", query: "?role=admin", wantStatus: http.StatusOK, wantRole: "admin"},

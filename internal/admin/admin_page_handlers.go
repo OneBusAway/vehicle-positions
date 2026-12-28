@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -703,7 +704,7 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
 
-	q := query.Get("q")
+	q := strings.TrimSpace(query.Get("q"))
 	if err := httpx.ValidateListQuery(q); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -882,8 +883,8 @@ func (ui *AdminUI) vehicleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PostFormValue("id")
-	label := r.PostFormValue("label")
-	agencyTag := r.PostFormValue("agency_tag")
+	label := strings.TrimSpace(r.PostFormValue("label"))
+	agencyTag := strings.TrimSpace(r.PostFormValue("agency_tag"))
 
 	if err := api.ValidateNewVehicleID(id); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error(), ErrorField: "id"})
@@ -936,8 +937,8 @@ func (ui *AdminUI) vehicleUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderVehicleForm(w, r, http.StatusBadRequest, vehicleFormData{IsEdit: true, ID: id, Error: "Invalid form submission."})
 		return
 	}
-	label := r.PostFormValue("label")
-	agencyTag := r.PostFormValue("agency_tag")
+	label := strings.TrimSpace(r.PostFormValue("label"))
+	agencyTag := strings.TrimSpace(r.PostFormValue("agency_tag"))
 
 	if err := api.ValidateVehicleText(label, agencyTag); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{IsEdit: true, ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error()})
@@ -1056,7 +1057,7 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
 
-	q := query.Get("q")
+	q := strings.TrimSpace(query.Get("q"))
 	if err := httpx.ValidateListQuery(q); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1240,7 +1241,7 @@ func (ui *AdminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusBadRequest, userFormData{Error: "Invalid form submission."})
 		return
 	}
-	name := r.PostFormValue("name")
+	name := strings.TrimSpace(r.PostFormValue("name"))
 	email := r.PostFormValue("email")
 	password := r.PostFormValue("password")
 	role := r.PostFormValue("role")
@@ -1387,7 +1388,7 @@ func (ui *AdminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusBadRequest, userFormData{IsEdit: true, ID: idStr, Error: "Invalid form submission."})
 		return
 	}
-	name := r.PostFormValue("name")
+	name := strings.TrimSpace(r.PostFormValue("name"))
 	email := r.PostFormValue("email")
 	role := r.PostFormValue("role")
 	password := r.PostFormValue("password")
@@ -1762,7 +1763,7 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	filters := tripListFilters{
 		VehicleID: query.Get("vehicle_id"),
 		RouteID:   query.Get("route_id"),
-		Query:     query.Get("q"),
+		Query:     strings.TrimSpace(query.Get("q")),
 		From:      query.Get("from"),
 		Through:   query.Get("through"),
 	}

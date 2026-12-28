@@ -3537,9 +3537,11 @@ components:
         label:
           type: string
           maxLength: 255
+          description: Stored without surrounding spaces.
         agency_tag:
           type: string
           maxLength: 255
+          description: Stored without surrounding spaces.
 
     VehicleList:
       type: object
@@ -3587,6 +3589,7 @@ components:
         name:
           type: string
           minLength: 1
+          description: Stored without surrounding spaces. One of only spaces is refused as missing.
         email:
           type: string
           format: email
@@ -3605,6 +3608,7 @@ components:
         name:
           type: string
           minLength: 1
+          description: Stored without surrounding spaces. One of only spaces is refused as missing.
         email:
           type: string
           format: email

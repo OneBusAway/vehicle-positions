@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
@@ -262,7 +263,7 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 			return
 		}
 
-		q := query.Get("q")
+		q := strings.TrimSpace(query.Get("q"))
 		if err := httpx.ValidateListQuery(q); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

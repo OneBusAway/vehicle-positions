@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strconv"
+	"strings"
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -52,7 +53,7 @@ func HandleListUsers(st store.UserPager) http.HandlerFunc {
 		}
 
 		query := r.URL.Query()
-		q := query.Get("q")
+		q := strings.TrimSpace(query.Get("q"))
 		if err := httpx.ValidateListQuery(q); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -133,6 +134,7 @@ func HandleCreateUser(st store.UserCreator) http.HandlerFunc {
 			return
 		}
 
+		req.Name = strings.TrimSpace(req.Name)
 		if err := ValidateUserName(req.Name); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -190,6 +192,7 @@ func HandleUpdateUser(st store.UserUpdater) http.HandlerFunc {
 			return
 		}
 
+		req.Name = strings.TrimSpace(req.Name)
 		if err := ValidateUserName(req.Name); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
