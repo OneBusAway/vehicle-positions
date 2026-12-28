@@ -7,6 +7,7 @@ import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -156,6 +157,19 @@ class TripGeometryTest {
         store.save(fetched)
 
         assertEquals(fetched, store.load())
+    }
+
+    @Test fun `a saved schedule must match the started trip and its server`() = runTest {
+        val file = File(tempFolder.newFolder(), "active_trip_geometry.json")
+        val store = FileTripGeometryStore(file)
+        val geometry = TripFixtures.t1
+        val trip = ActiveTrip(7L, geometry.tripId, "bus-1", "R1", geometry.serviceDate, 100L, serverUrl = "https://first.example.org/")
+        store.save(geometry, trip)
+
+        assertEquals(geometry, store.loadFor(trip))
+        assertEquals(geometry, store.loadFor(trip.copy(serverUrl = "https://first.example.org")))
+        assertNull("the same trip ID is a different trip when it comes from another server", store.loadFor(trip.copy(serverUrl = "https://second.example.org/")))
+        assertNull("a later start has a different trip record", store.loadFor(trip.copy(tripDbId = 8L)))
     }
 
     @Test fun `a zone this platform cannot read is a failed fetch, not a crash`() = runTest {

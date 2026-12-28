@@ -258,7 +258,7 @@ class FakeVehiclePrefsStore : VehiclePrefsStore {
 
 class FakeTripGeometryStore : TripGeometryStore {
     var stored: TripGeometry? = null
-    override suspend fun save(geometry: TripGeometry) { stored = geometry }
+    override suspend fun save(geometry: TripGeometry, trip: ActiveTrip?) { stored = geometry }
     override suspend fun load() = stored
     override suspend fun clear() { stored = null }
 }

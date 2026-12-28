@@ -311,10 +311,10 @@ class RunsViewModel @Inject constructor(
         // carry one day's start_date against the other day's schedule.
         if (geometry.serviceDate != serviceDate) return StartOutcome.Refused(TripError.TRIP_NOT_ACTIVE)
         if (AdherenceEvaluator.of(geometry) == null) return StartOutcome.Refused(TripError.NO_GEOMETRY)
-        tripRepository.start(vehicleId, routeId, runId, serviceDate).onFailure { return it.toStartOutcome() }
+        val trip = tripRepository.start(vehicleId, routeId, runId, serviceDate).getOrElse { return it.toStartOutcome() }
         // Best-effort, as the other writes after a start are: without it the trip still reports,
         // and the tracking screen says the schedule is unavailable.
-        recordLocally("trip geometry") { tripGeometryStore.save(geometry) }
+        recordLocally("trip geometry") { tripGeometryStore.save(geometry, trip) }
         return StartOutcome.Started
     }
 }
