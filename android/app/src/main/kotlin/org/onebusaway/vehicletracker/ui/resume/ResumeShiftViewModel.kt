@@ -22,6 +22,7 @@ import org.onebusaway.vehicletracker.data.sameServer
 import org.onebusaway.vehicletracker.di.EpochSecondsClock
 import org.onebusaway.vehicletracker.engine.TripGeometry
 import org.onebusaway.vehicletracker.service.ServiceController
+import org.onebusaway.vehicletracker.service.startForegroundOrAskDriver
 import org.onebusaway.vehicletracker.ui.routes.RouteBadgeModel
 import org.onebusaway.vehicletracker.ui.tips.DriverTips
 import org.onebusaway.vehicletracker.ui.tracking.TripEnder
@@ -147,9 +148,10 @@ class ResumeShiftViewModel @Inject constructor(
                 resumeOutcome.value = ResumeOutcome.SIGN_IN_FIRST
             } else if (!locationAllowed || !locationServicesEnabled) {
                 resumeOutcome.value = ResumeOutcome.NEEDS_LOCATION
-            } else {
-                serviceController.startTracking()
+            } else if (startForegroundOrAskDriver(serviceController::startTracking, serviceController::askToResume)) {
                 resumeOutcome.value = ResumeOutcome.RESUMED
+            } else {
+                resuming = false
             }
         }
     }
