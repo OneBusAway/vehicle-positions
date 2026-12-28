@@ -266,6 +266,17 @@ type WebhookOutboxEntry struct {
 	DeliveredAt    *time.Time
 }
 
+// WebhookDeliveryFilter narrows the outbox rows returned by
+// ListRecentAlertWebhooks and CountRecentAlertWebhooks. Status is "",
+// "delivered", "failed", or "pending" ("" matches all statuses).
+type WebhookDeliveryFilter struct {
+	Status    string
+	Kind      string
+	TripQuery string
+	Limit     int
+	Offset    int
+}
+
 // WebhookRetrySchedule is a pending outbox event scheduled for a future retry.
 type WebhookRetrySchedule struct {
 	ID            int64

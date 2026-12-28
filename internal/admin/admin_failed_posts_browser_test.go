@@ -47,5 +47,5 @@ func TestAlertsPage_AFailedPostKeepsToItsColumns(t *testing.T) {
 		return [...row.cells].map((cell) => { const x = cell.getBoundingClientRect().left + 1;
 			const head = heads.find((h) => { const r = h.getBoundingClientRect(); return r.left <= x && x < r.right; });
 			return head ? head.textContent.trim() : ""; }); })()`, &headings)
-	assert.Equal(t, []string{"Alert", "Attempts", "Error", "Queued", "Action"}, headings)
+	assert.Equal(t, []string{"Alert", "Status", "Attempts", "Error", "When", "Action"}, headings)
 }

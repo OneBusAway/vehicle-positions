@@ -856,6 +856,17 @@ all new messages, so every alert rings. Google Chat works the same way with a
 space's webhook. In Microsoft Teams, your IT contact sets up a Workflows flow
 that posts the alert's text to a channel.
 
+Under the webhook status on **Alerts**, **Recent Deliveries** lists the alert
+posts saved in the outbox, newest first, covering the posts kept by the
+webhook retention period (everything by default). Each row shows the alert,
+whether the post is **Delivered**, **Failed** or **Pending**, how many
+attempts were made, the last error (or `—`), and when it was queued, with the
+delivered time or next scheduled retry underneath. Failed posts that are still
+current show a **Retry** button, and **Retry all** appears while any failed
+post can be sent again. Use the status and alert-kind buttons, or search by
+numeric trip ID or GTFS trip ID, to narrow the list; changing a filter returns
+to the first page while keeping your **Cleared** alerts filters.
+
 ### Trips and trails
 
 **Trips** is the history, under a headline that counts the trips running now.

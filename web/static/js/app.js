@@ -219,10 +219,12 @@
   }
 
   /* Alerts and Feed health reload themselves, at a fragment too (reloadData in the server);
-     Alerts waits while #alerts-q is focused or edited. */
-  var reloads = $("main[data-reload]"), aq = $("#alerts-q");
+     Alerts waits while #alerts-q or #wh-q is focused or edited. */
+  var reloads = $("main[data-reload]"), inputs = $$("#alerts-q, #wh-q");
   if (reloads) setInterval(function () {
-    if (!aq || (document.activeElement !== aq && aq.value === aq.defaultValue)) location.reload();
+    if (!inputs.some(function (el) {
+      return document.activeElement === el || el.value !== el.defaultValue;
+    })) location.reload();
   }, reloads.dataset.reload * 1000);
 
   /* Chips that show the alerts of one kind. The Alerts page reloads itself every 30 s, so the chip picked
