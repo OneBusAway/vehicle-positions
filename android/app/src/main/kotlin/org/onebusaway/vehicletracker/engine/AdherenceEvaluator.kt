@@ -3,6 +3,7 @@ package org.onebusaway.vehicletracker.engine
 import org.onebusaway.vehicletracker.service.LocationFix
 import java.time.Duration
 import java.time.Instant
+import kotlin.math.abs
 import kotlin.math.max
 
 /** How the driver is keeping to the route and the schedule, judged from one position fix. */
@@ -26,7 +27,7 @@ data class Adherence(
     val fix: LocationFix,
     val projection: Projection,
     val isOnRoute: Boolean,
-    /** Where the schedule says the vehicle should be at this along-shape position. */
+    /** The schedule time at this position, or the closest time within the stop’s dwell window. */
     val scheduledTime: Instant,
     /** Seconds behind schedule; negative is early. */
     val scheduleDeviationSec: Double,
@@ -41,7 +42,8 @@ data class Adherence(
 /**
  * Judges each fix against the trip's shape and schedule with the rules the server's rider engine
  * applies (spec §5.5): the on-route tolerance is the server's shape distance plus the fix's own
- * accuracy, and the schedule window is the server's. The display cut-offs for early and late are
+ * accuracy, and the schedule window is the server's. A vehicle at a scheduled dwell is judged against the
+ * stop’s arrival and departure as in the driver report path. The display cut-offs for early and late are
  * this app's own. A port of `AdherenceEvaluator.swift`.
  */
 class AdherenceEvaluator private constructor(
@@ -61,7 +63,12 @@ class AdherenceEvaluator private constructor(
         val isOnRoute = trip.shapeFromStops || projection.distanceToShape <= toleranceM(fix)
 
         val fixTime = Instant.ofEpochSecond(fix.timeEpochSec)
-        val scheduledTime = ScheduleInterpolator.scheduledTime(projection.alongShape, trip.stops) ?: fixTime
+        val nearbyStop = trip.stops.minByOrNull { abs(it.alongShapeM - projection.alongShape) }
+        val dwellStop = nearbyStop?.takeIf {
+            isOnRoute && abs(it.alongShapeM - projection.alongShape) <= STOPPED_AT_DISTANCE_M && it.departureAt > it.arrivalAt
+        }
+        val scheduledTime = dwellStop?.let { fixTime.coerceIn(it.arrivalAt, it.departureAt) }
+            ?: ScheduleInterpolator.scheduledTime(projection.alongShape, trip.stops) ?: fixTime
         val deviation = Duration.between(scheduledTime, fixTime).toNanos() / NANOS_PER_SECOND
 
         val nextStop = trip.stops.firstOrNull { it.alongShapeM > projection.alongShape } ?: trip.stops.last()
@@ -106,6 +113,9 @@ class AdherenceEvaluator private constructor(
          * yields a finite time.
          */
         const val MINIMUM_SPEED_MPS = 3.0
+
+        /** Along-shape distance to a stop, matching the server’s tracking.StoppedAtDistance. */
+        private const val STOPPED_AT_DISTANCE_M = 30.0
 
         private const val NANOS_PER_SECOND = 1e9
 

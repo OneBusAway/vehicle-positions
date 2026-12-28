@@ -495,6 +495,38 @@ func TestShapeDistScale_RequiresEveryStopTime(t *testing.T) {
 	assert.False(t, ok, "all-zero values say nothing about the unit")
 }
 
+func TestIndexUsesFeedShapeDistancesInChains(t *testing.T) {
+	// A chain is 20.1168 metres. All distances in this feed use that unit.
+	// The middle stop is between two measured shape vertices.
+	ix := fixtureIndexEditedFiles(t, map[string]string{
+		"shapes.txt": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\n" +
+			shapeRows("S1", straightShape().Points, []string{"0", "25", "50"}),
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+			stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
+			stopTimeRow("T1", "08:05:00", "ST2", 2, "20") +
+			stopTimeRow("T1", "08:10:00", "ST3", 3, "50"),
+	})
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	assert.InDelta(t, 400, trip.StopTimes[1].AlongShape, 2)
+	assert.InDelta(t, trip.Shape.Length, trip.StopTimes[2].AlongShape, 2)
+}
+
+func TestIndexRejectsFeedShapeScaleWithAnInconsistentVertex(t *testing.T) {
+	ix := fixtureIndexEditedFiles(t, map[string]string{
+		"shapes.txt": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\n" +
+			shapeRows("S1", straightShape().Points, []string{"0", "10", "50"}),
+		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
+			stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
+			stopTimeRow("T1", "08:05:00", "ST2", 2, "20") +
+			stopTimeRow("T1", "08:10:00", "ST3", 3, "50"),
+	})
+	trip, ok := ix.Trip("T1")
+	require.True(t, ok)
+	assert.Zero(t, trip.Shape.feedUnit)
+	assert.InDelta(t, 20, trip.StopTimes[1].AlongShape, 1)
+}
+
 func TestBuildIndex_Routes(t *testing.T) {
 	ix := fixtureIndex(t)
 	routes := ix.Routes()
@@ -796,21 +828,13 @@ func TestBuildIndex_AgenciesAndLanguage(t *testing.T) {
 	assert.Equal(t, []string{"Test_id"}, ix.AgencyIDs())
 }
 
-func TestIndexUsesFeedShapeDistancesInChains(t *testing.T) {
-	// A chain is 20.1168 metres. All distances in this feed use that unit.
-	// The middle stop is between two measured shape vertices.
-	ix := fixtureIndexEditedFiles(t, map[string]string{
-		"shapes.txt": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\n" +
-			shapeRows("S1", straightShape().Points, []string{"0", "25", "50"}),
-		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
-			stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
-			stopTimeRow("T1", "08:05:00", "ST2", 2, "20") +
-			stopTimeRow("T1", "08:10:00", "ST3", 3, "50"),
-	})
-	trip, ok := ix.Trip("T1")
-	require.True(t, ok)
-	assert.InDelta(t, 400, trip.StopTimes[1].AlongShape, 2)
-	assert.InDelta(t, trip.Shape.Length, trip.StopTimes[2].AlongShape, 2)
+func TestServiceDateAfterSkippedMidnight(t *testing.T) {
+	ix, err := BuildIndex(fixtureStatic(t, "America/Santiago"), "fixture", fixtureLoadedAt)
+	require.NoError(t, err)
+	// September 6 starts at 01:00. On September 7, 00:30 is still part of
+	// the September 6 service day even though that day had no 00:30.
+	afterMidnight := time.Date(2026, 9, 7, 0, 30, 0, 0, ix.Timezone())
+	assert.Equal(t, "20260906", ix.ServiceDate(afterMidnight))
 }
 
 func TestIndexDiscardsBacktrackingStopDistances(t *testing.T) {
@@ -838,19 +862,4 @@ func TestIndexReplacesZeroLengthShape(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, trip.ShapeFromStops)
 	assert.InDelta(t, 1001, trip.Shape.Length, 5)
-}
-
-func TestIndexRejectsFeedShapeScaleWithAnInconsistentVertex(t *testing.T) {
-	ix := fixtureIndexEditedFiles(t, map[string]string{
-		"shapes.txt": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\n" +
-			shapeRows("S1", straightShape().Points, []string{"0", "10", "50"}),
-		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
-			stopTimeRow("T1", "08:00:00", "ST1", 1, "0") +
-			stopTimeRow("T1", "08:05:00", "ST2", 2, "20") +
-			stopTimeRow("T1", "08:10:00", "ST3", 3, "50"),
-	})
-	trip, ok := ix.Trip("T1")
-	require.True(t, ok)
-	assert.Zero(t, trip.Shape.feedUnit)
-	assert.InDelta(t, 20, trip.StopTimes[1].AlongShape, 1)
 }

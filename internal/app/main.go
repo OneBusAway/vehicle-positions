@@ -19,6 +19,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/admin"
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
 	"github.com/OneBusAway/vehicle-positions/internal/api"
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/audit"
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
@@ -118,22 +119,24 @@ type serverStore struct {
 
 type serverStoreWithRetention struct {
 	serverStore
-	retention api.RetentionStatsProvider
+	workerMetrics
 }
 
-func (s serverStoreWithRetention) RetentionStats() retention.RetentionStats {
-	if s.retention != nil {
-		return s.retention.RetentionStats()
-	}
-	return retention.RetentionStats{}
+type workerMetrics struct {
+	*retention.Registry
+	learner *arrivals.Learner
 }
 
-// newMux finds the pool and pruner metrics by asking the store for these
-// interfaces, so a wrapper that lost them would drop their series from
-// /metrics and still build. These make it fail to build instead.
+func (m workerMetrics) ArrivalReloadStats() *arrivals.ReloadStats {
+	return m.learner.ReloadStats()
+}
+
+// These interfaces are optional at route setup, so ensure the production
+// wrapper keeps exposing the metrics sources to the handler.
 var (
-	_ api.DatabasePoolStatsProvider = serverStoreWithRetention{}
-	_ api.RetentionStatsProvider    = serverStoreWithRetention{}
+	_ api.DatabasePoolStatsProvider  = serverStoreWithRetention{}
+	_ api.RetentionStatsProvider     = serverStoreWithRetention{}
+	_ api.ArrivalReloadStatsProvider = serverStoreWithRetention{}
 )
 
 // newMux wires all application routes and returns the configured ServeMux.
@@ -216,7 +219,8 @@ func newMuxWithAlertClock(store appStore, tracker *tracking.Tracker, rateLimiter
 	if metricsToken != "" {
 		poolStats, _ := store.(api.DatabasePoolStatsProvider)
 		retentionStats, _ := store.(api.RetentionStatsProvider)
-		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health, poolStats, retentionStats)))
+		arrivalStats, _ := store.(api.ArrivalReloadStatsProvider)
+		mux.Handle("GET /metrics", api.RequireMetricsToken(metricsToken, trustProxy)(api.HandleMetrics(catalog, alerts, health, poolStats, retentionStats, arrivalStats)))
 	}
 
 	// The driver app's own routes. A viewer may read the admin but not drive,
@@ -510,8 +514,6 @@ func Main() {
 		defer webhookPruner.Stop()
 	}
 
-	retentionRegistry := retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner)
-
 	riderCfg := riderConfigFromEnv()
 	// The driver catalog serves the schedule, and rider mode verifies against
 	// it when enabled. An empty source was already refused above.
@@ -532,11 +534,15 @@ func Main() {
 		riderSvc = rt.svc
 	}
 	catalog := api.NewGTFSCatalog(schedule.Index, riderCfg.Thresholds)
-	predictArrivals, stopLearning := startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)
-	defer stopLearning()
+	learner := startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)
+	defer learner.Stop()
+	retentionRegistry := workerMetrics{
+		Registry: retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner),
+		learner:  learner,
+	}
 	// Driver vehicles are placed on their trips against the same schedule, and
 	// called off route at the same distance the catalog gives the driver apps.
-	tracker.SetTripLocator(tripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance, predictArrivals))
+	tracker.SetTripLocator(tripLocator(schedule.Index, riderCfg.Thresholds.MaxShapeDistance, learner.Predictor()))
 	reports := reporting.NewServiceReporter(store, schedule.Index, reporting.ReportSettings{
 		OnTimeEarly:      config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_EARLY", reporting.DefaultReportOnTimeEarly),
 		OnTimeLate:       config.EnvNonNegativeDurationOrDefault("REPORT_ON_TIME_LATE", reporting.DefaultReportOnTimeLate),

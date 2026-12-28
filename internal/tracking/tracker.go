@@ -181,37 +181,42 @@ func (t *Tracker) Update(loc *model.LocationReport) {
 // report older than the vehicle's current one is dropped, since it would move
 // the vehicle back. It reports false only when a Remove won.
 func (t *Tracker) UpdateAuthorized(loc *model.LocationReport, authorizedAt time.Time) bool {
-	place := t.place(loc)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if removed, ok := t.removedAt[loc.VehicleID]; ok && !removed.Before(authorizedAt) {
-		return false
-	}
-	// An older report that finishes after a newer one lost the race: storing
-	// it would move the vehicle back. Ignore an already-expired cached report so
-	// an expired future-dated position cannot block a fresh corrected report
-	// before cleanup runs. The startup seed also keeps the latest report by its
-	// own timestamp.
-	cutoff := t.now().Add(-t.maxAge)
-	if prev, ok := t.vehicles[loc.VehicleID]; ok && prev.UpdatedAt.After(cutoff) && loc.Timestamp < prev.Timestamp {
+	id := loc.VehicleID
+	for {
+		t.mu.RLock()
+		locator, previous, started := t.locator, t.vehicles[id], t.tripStarted[id]
+		hint := t.hint(loc)
+		t.mu.RUnlock()
+
+		// Projection walks the shape. Keep it outside the lock so feed
+		// requests and reports from other vehicles can make progress.
+		var place tripPlace
+		if locator != nil {
+			place = locator.locate(loc, hint)
+		}
+
+		t.mu.Lock()
+		if removed, ok := t.removedAt[id]; ok && !removed.Before(authorizedAt) {
+			t.mu.Unlock()
+			return false
+		}
+		// An older report that finishes after a newer one lost the race.
+		// An expired future-dated position cannot block a corrected report.
+		current := t.vehicles[id]
+		if current != nil && current.UpdatedAt.After(t.now().Add(-t.maxAge)) && loc.Timestamp < current.Timestamp {
+			t.mu.Unlock()
+			return true
+		}
+		// A report or trip start accepted during projection can change
+		// which pass of the shape is closest to the vehicle's last place.
+		if locator != t.locator || (locator != nil && (previous != current || started != t.tripStarted[id])) {
+			t.mu.Unlock()
+			continue
+		}
+		t.update(loc, place)
+		t.mu.Unlock()
 		return true
 	}
-	t.update(loc, place)
-	return true
-}
-
-// place is where loc puts its vehicle on its trip. Only the hint is read under
-// the lock: the projection is a pass over every segment of the shape, and the
-// feed reads the tracker on every request.
-func (t *Tracker) place(loc *model.LocationReport) tripPlace {
-	t.mu.RLock()
-	locator := t.locator
-	hint := t.hint(loc)
-	t.mu.RUnlock()
-	if locator == nil {
-		return tripPlace{}
-	}
-	return locator.locate(loc, hint)
 }
 
 // MarkTripStarted records that vehicleID has just started a trip, so its next

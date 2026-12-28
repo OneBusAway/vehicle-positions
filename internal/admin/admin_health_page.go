@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
+	"github.com/OneBusAway/vehicle-positions/internal/rider"
 )
 
 // healthPageRefresh is how often, in seconds, the Feed health page reloads
@@ -169,6 +170,39 @@ func healthPageData(snap feedhealth.FeedHealthResponse, days int) map[string]int
 	}
 }
 
+type healthRouteGeometry struct {
+	Route      tripRoute
+	Trips      int
+	StopShapes int
+}
+
+type healthScheduleGeometry struct {
+	Trips      int
+	StopShapes int
+	Routes     []healthRouteGeometry
+}
+
+func scheduleGeometry(ix *rider.Index) *healthScheduleGeometry {
+	if ix == nil {
+		return nil
+	}
+	stats := ix.Stats()
+	if stats.StopShapes == 0 {
+		return nil
+	}
+	coverage := ix.ShapeCoverage()
+	g := &healthScheduleGeometry{
+		Trips: stats.Trips, StopShapes: stats.StopShapes,
+		Routes: make([]healthRouteGeometry, 0, len(coverage)),
+	}
+	for _, row := range coverage {
+		g.Routes = append(g.Routes, healthRouteGeometry{
+			Route: routeBadge(ix, row.RouteID), Trips: row.Trips, StopShapes: row.StopShapes,
+		})
+	}
+	return g
+}
+
 // healthPage renders the last hour of report and feed counts, per minute, the
 // last day's or week's per hour, and the totals since the server started. Any
 // ?days but 7 is the day, as the Analytics page opens on its default for a
@@ -178,5 +212,9 @@ func (ui *AdminUI) healthPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		days = 1
 	}
-	ui.renderAdmin(w, r, http.StatusOK, "health.html", reloadData(r, healthPageRefresh, healthPageData(ui.health.Report(r.Context(), days), days)))
+	data := healthPageData(ui.health.Report(r.Context(), days), days)
+	if ui.reports != nil {
+		data["ScheduleGeometry"] = scheduleGeometry(ui.reports.Index())
+	}
+	ui.renderAdmin(w, r, http.StatusOK, "health.html", reloadData(r, healthPageRefresh, data))
 }

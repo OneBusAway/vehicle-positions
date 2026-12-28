@@ -681,7 +681,7 @@ func (s *RiderService) handleStartRide() http.HandlerFunc {
 				httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 				return
 			}
-			rd = superseded
+			rd = superseded.rider
 		}
 		if rd == nil {
 			loaded, err := s.store.GetRider(r.Context(), riderID)
@@ -795,7 +795,8 @@ func (s *RiderService) handleEndRide() http.HandlerFunc {
 		}
 		rideID := snap.ID
 
-		if _, err := s.finishRide(r.Context(), rideID, reason); err != nil {
+		finished, err := s.finishRide(r.Context(), rideID, reason)
+		if err != nil {
 			if errors.Is(err, errRideNotActive) {
 				httpx.WriteJSON(w, http.StatusConflict, map[string]string{"error": "ride ended"})
 				return
@@ -805,16 +806,14 @@ func (s *RiderService) handleEndRide() http.HandlerFunc {
 			return
 		}
 
-		// finishRide ends the session at s.now(), so this is the duration it
-		// recorded. A store-assigned start ahead of the clock is reported as
-		// nothing rather than as a negative ride.
-		duration := max(s.now().Sub(snap.StartedAt), 0)
+		summary := finished.summary
+		duration := max(summary.Duration, 0)
 		httpx.WriteJSON(w, http.StatusOK, endRideResponse{
 			Status: "ride ended",
 			Summary: rideSummaryJSON{
-				Points:          snap.Summary.Counts.Total,
-				Matched:         snap.Summary.Counts.Matched,
-				Corroborated:    snap.Summary.Counts.Corroborated,
+				Points:          summary.Counts.Total,
+				Matched:         summary.Counts.Matched,
+				Corroborated:    summary.Counts.Corroborated,
 				DurationSeconds: int(duration.Seconds()),
 			},
 		})
@@ -1228,6 +1227,11 @@ func ridePointRecords(points []rider.AppliedPoint) []store.RidePointRecord {
 	return out
 }
 
+type finishedRide struct {
+	rider   *store.Rider
+	summary rider.RideSummary
+}
+
 // finishRide persists what a ride amounted to and retires its session. It
 // works from a snapshot rather than the session itself: a registered session is
 // only ever read under the aggregator's lock, because points may still be being
@@ -1236,7 +1240,7 @@ func ridePointRecords(points []rider.AppliedPoint) []store.RidePointRecord {
 // registered, so the reaper files it rather than losing the ride's points and
 // its reputation effect. A session that ended itself (rejected, or reaped)
 // keeps its own end reason; the first end wins.
-func (s *RiderService) finishRide(ctx context.Context, rideID string, reason rider.EndReason) (*store.Rider, error) {
+func (s *RiderService) finishRide(ctx context.Context, rideID string, reason rider.EndReason) (finishedRide, error) {
 	lock := s.positionLock(rideID)
 	lock.Lock()
 	defer func() {
@@ -1248,13 +1252,13 @@ func (s *RiderService) finishRide(ctx context.Context, rideID string, reason rid
 
 // finishRideLocked requires the ride's position lock. Pending accepted points
 // are committed before the session is ended and its outcome is recorded.
-func (s *RiderService) finishRideLocked(ctx context.Context, rideID string, reason rider.EndReason) (*store.Rider, error) {
+func (s *RiderService) finishRideLocked(ctx context.Context, rideID string, reason rider.EndReason) (finishedRide, error) {
 	if err := s.flushPendingPositionBatch(ctx, rideID); err != nil {
 		if errors.Is(err, store.ErrRideNotFound) {
 			s.agg.Remove(rideID)
-			return nil, errRideNotActive
+			return finishedRide{}, errRideNotActive
 		}
-		return nil, err
+		return finishedRide{}, err
 	}
 
 	// Ended under the aggregator's lock before anything is persisted, the way
@@ -1266,7 +1270,7 @@ func (s *RiderService) finishRideLocked(ctx context.Context, rideID string, reas
 	// next sweep — and a session that ended itself keeps its own reason.
 	snap, ok := s.agg.End(rideID, reason, s.now())
 	if !ok {
-		return nil, errRideNotActive
+		return finishedRide{}, errRideNotActive
 	}
 
 	outcome := rideOutcomeOf(snap.Summary, snap.Summary.EndReason)
@@ -1277,16 +1281,16 @@ func (s *RiderService) finishRideLocked(ctx context.Context, rideID string, reas
 		// forever would only keep it registered.
 		if errors.Is(err, store.ErrRideNotFound) {
 			s.agg.Remove(rideID)
-			return nil, errRideNotActive
+			return finishedRide{}, errRideNotActive
 		}
-		return nil, err
+		return finishedRide{}, err
 	}
 
 	s.agg.Remove(rideID)
 	// A score change lands on the ride the rider has in flight, if the ride
 	// that just ended was not it.
 	s.agg.SetTier(updated.ID, rider.ParseTier(updated.Tier))
-	return updated, nil
+	return finishedRide{rider: updated, summary: snap.Summary}, nil
 }
 
 // rideOutcomeOf is what a finished ride amounts to for the store: the progress

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,6 +203,36 @@ func TestCatalogTrip_MarksShapeDrawnThroughStops(t *testing.T) {
 	shape := body["shape"].(map[string]any)
 	assert.Equal(t, true, shape["from_stops"])
 	assert.Len(t, shape["points"].([]any), 2)
+}
+
+func TestCatalogTripRecoversFromInvalidStaticCoordinates(t *testing.T) {
+	for _, tc := range []struct {
+		name, member, from, to string
+		fromStops              bool
+	}{
+		{"nonfinite shape latitude", "shapes.txt", "S1,47.604500,-122.330000,2,", "S1,NaN,-122.330000,2,", true},
+		{"out-of-range shape longitude", "shapes.txt", "S1,47.604500,-122.330000,2,", "S1,47.604500,181,2,", true},
+		{"bad stop latitude with a valid shape", "stops.txt", "ST2,Stop ST2,47.604500,", "ST2,Stop ST2,91,", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+				if name == tc.member {
+					require.Contains(t, string(body), tc.from)
+					return []byte(strings.Replace(string(body), tc.from, tc.to, 1))
+				}
+				return body
+			})
+			c := NewGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds())
+			code, body := catalogGet(t, c.handleTrip(), "/api/v1/gtfs/trips/T1?date=20260902", map[string]string{"trip_id": "T1"})
+			require.Equal(t, http.StatusOK, code)
+			shape := body["shape"].(map[string]any)
+			assert.Equal(t, tc.fromStops, shape["from_stops"])
+			assert.InDelta(t, 1001, shape["length_m"], 5)
+			middle := body["stops"].([]any)[1].(map[string]any)
+			assert.InDelta(t, 47.6045, middle["lat"], 0.0001)
+			assert.InDelta(t, -122.33, middle["lon"], 0.0001)
+		})
+	}
 }
 
 func TestCatalogTrip_DefaultsToTheTripsServiceDate(t *testing.T) {

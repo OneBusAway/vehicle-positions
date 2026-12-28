@@ -116,6 +116,13 @@ type IndexStats struct {
 	Source     string
 }
 
+// RouteShapeCoverage counts indexed trips and stop-derived shapes on a route.
+type RouteShapeCoverage struct {
+	RouteID    string
+	Trips      int
+	StopShapes int
+}
+
 // Index is an immutable snapshot of the schedule data the rider engine and
 // the driver catalog need. It is safe for concurrent use; nothing in it is
 // mutated after BuildIndex returns.
@@ -143,6 +150,9 @@ type Index struct {
 	// agree on the latest a run can be: a ride on a run later than that ends
 	// off_schedule anyway. BuildIndex sets the default; see WithLateGrace.
 	runningLateGrace time.Duration
+
+	// Coverage is calculated once with the schedule.
+	shapeCoverage []RouteShapeCoverage
 }
 
 // serviceCalendar is the calendar of one GTFS service, with dates reduced to
@@ -186,6 +196,7 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 	}
 
 	shapes := make(map[string]*ShapeGeom)
+	stopShapesByRoute := make(map[string]int)
 	skippedShapeless, skippedNoStopTimes, stopShapes := 0, 0, 0
 	for i := range static.Trips {
 		trip := &static.Trips[i]
@@ -227,6 +238,9 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		if trip.Route != nil {
 			info.RouteID = trip.Route.Id
 			ix.tripsByRoute[info.RouteID] = append(ix.tripsByRoute[info.RouteID], info)
+			if fromStops {
+				stopShapesByRoute[info.RouteID]++
+			}
 		}
 		if trip.Service != nil {
 			info.ServiceID = trip.Service.Id
@@ -260,6 +274,13 @@ func BuildIndex(static *gtfs.Static, source string, loadedAt time.Time) (*Index,
 		}
 	}
 	slices.SortStableFunc(ix.routeList, compareRoutes)
+	for _, route := range ix.routeList {
+		if count := stopShapesByRoute[route.ID]; count > 0 {
+			ix.shapeCoverage = append(ix.shapeCoverage, RouteShapeCoverage{
+				RouteID: route.ID, Trips: len(ix.tripsByRoute[route.ID]), StopShapes: count,
+			})
+		}
+	}
 	ix.indexStops(stopCodes(static.Stops))
 	ix.indexStations(static.Stops)
 	for i := range static.Agencies {
@@ -441,6 +462,12 @@ func (ix *Index) Timezone() *time.Location { return ix.tz }
 // Stats returns a summary of the index.
 func (ix *Index) Stats() IndexStats { return ix.stats }
 
+// ShapeCoverage returns the routes whose indexed trips include stop-derived
+// shapes, in route-list order.
+func (ix *Index) ShapeCoverage() []RouteShapeCoverage {
+	return slices.Clone(ix.shapeCoverage)
+}
+
 // ActiveOn reports whether the trip runs on the given "YYYYMMDD" service date.
 // Calendar exceptions override the weekly pattern.
 func (ix *Index) ActiveOn(trip *TripInfo, serviceDate string) bool {
@@ -510,7 +537,8 @@ func (ix *Index) Revalidated(at time.Time) *Index {
 func (ix *Index) ServiceDate(now time.Time) string {
 	local := now.In(ix.tz)
 	if local.Hour() < serviceDayCutoffHour {
-		local = local.AddDate(0, 0, -1)
+		y, m, d := local.Date()
+		local = time.Date(y, m, d-1, 0, 0, 0, 0, time.UTC)
 	}
 	return local.Format(serviceDateLayout)
 }
@@ -892,6 +920,9 @@ func shapeFor(cache map[string]*ShapeGeom, shape *gtfs.Shape) *ShapeGeom {
 	points := make([]LatLon, len(shape.Points))
 	for i, p := range shape.Points {
 		points[i] = LatLon{Lat: p.Latitude, Lon: p.Longitude}
+		if !points[i].validCoordinates() {
+			return nil
+		}
 	}
 	geom := NewShapeGeom(points)
 	if geom.Length == 0 {
@@ -1095,12 +1126,13 @@ func feedShapeEnd(shape *gtfs.Shape) float64 {
 	return 0
 }
 
-// stopPos returns the coordinates of a stop, if it has any.
+// stopPos returns a stop's coordinates if they fall within latitude and longitude bounds.
 func stopPos(stop *gtfs.Stop) (LatLon, bool) {
 	if stop == nil || stop.Latitude == nil || stop.Longitude == nil {
 		return LatLon{}, false
 	}
-	return LatLon{Lat: *stop.Latitude, Lon: *stop.Longitude}, true
+	pos := LatLon{Lat: *stop.Latitude, Lon: *stop.Longitude}
+	return pos, pos.validCoordinates()
 }
 
 func stopID(stop *gtfs.Stop) string {

@@ -1425,8 +1425,7 @@ func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, dura
 	}
 	attempts := previousAttempts
 	for attempts < roundLimit {
-		status, retry, retryAfter, postErr := h.post(body)
-		_ = status
+		_, retry, retryAfter, postErr := h.post(body)
 		attempts++
 		h.attemptCount.Add(1)
 		if postErr == nil || !retry {
@@ -1455,10 +1454,13 @@ func (h *alertWebhook) deliver(p alertWebhookPayload, previousAttempts int, dura
 
 // WebhookTestResult is the outcome of a single test post sent by SendTestWebhook.
 // Status is the receiver's HTTP status, or 0 when no answer was received.
+// Reason is a fixed code ("timeout", "tls", "connect", or "url") for status-0
+// failures, and "" otherwise.
 // Plain is "" on success, otherwise a plain-words reason derived from
 // webhookFailure.plain — never an underlying error string, URL, or body.
 type WebhookTestResult struct {
 	Status int
+	Reason string
 	Plain  string
 }
 
@@ -1495,7 +1497,7 @@ func (h *alertWebhook) sendTest() WebhookTestResult {
 	}
 	var failure *webhookFailure
 	if errors.As(err, &failure) {
-		return WebhookTestResult{Status: status, Plain: failure.plain}
+		return WebhookTestResult{Status: status, Reason: failure.reason, Plain: failure.plain}
 	}
 	return WebhookTestResult{Status: status, Plain: "The post failed"}
 }
@@ -1506,7 +1508,7 @@ func (h *alertWebhook) sendTest() WebhookTestResult {
 func (h *alertWebhook) post(body []byte) (status int, retry bool, retryAfter time.Duration, err error) {
 	req, err := http.NewRequestWithContext(h.ctx, http.MethodPost, h.cfg.url, bytes.NewReader(body))
 	if err != nil {
-		return 0, false, 0, &webhookFailure{plain: "The URL could not be used", err: errors.New("could not build the request")}
+		return 0, false, 0, &webhookFailure{reason: "url", plain: "The URL could not be used", err: errors.New("could not build the request")}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if h.cfg.Secret != nil {
@@ -1606,15 +1608,15 @@ func parseRetryAfter(value string, now time.Time, maxDelay time.Duration) time.D
 func (h *alertWebhook) noAnswer(err error) error {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return &webhookFailure{plain: "No answer within " + h.timing.Timeout.String(), err: fmt.Errorf("no answer within %s", h.timing.Timeout)}
+		return &webhookFailure{reason: "timeout", plain: "No answer within " + h.timing.Timeout.String(), err: fmt.Errorf("no answer within %s", h.timing.Timeout)}
 	}
 	var dialErr *net.OpError
 	if errors.As(err, &dialErr) && dialErr.Op == "dial" {
-		return &webhookFailure{plain: "Could not connect to " + h.cfg.Host, err: dialErr}
+		return &webhookFailure{reason: "connect", plain: "Could not connect to " + h.cfg.Host, err: dialErr}
 	}
 	var certErr *tls.CertificateVerificationError
 	if errors.As(err, &certErr) {
-		return &webhookFailure{plain: "The certificate of " + h.cfg.Host + " is not trusted", err: certErr}
+		return &webhookFailure{reason: "tls", plain: "The certificate of " + h.cfg.Host + " is not trusted", err: certErr}
 	}
 	return &webhookFailure{plain: "No valid HTTP answer", err: errors.New("no valid HTTP answer")}
 }
@@ -1622,9 +1624,11 @@ func (h *alertWebhook) noAnswer(err error) error {
 // webhookFailure is why a post failed: err in the words the log has always
 // used, and plain in the words the Alerts page shows. Neither carries any of
 // the URL past its host. status is the HTTP status the receiver answered, 0
-// when it gave none.
+// when it gave none. reason holds a fixed code ("timeout", "tls", "connect",
+// "url", or "") — never free text or a host.
 type webhookFailure struct {
 	status int
+	reason string
 	plain  string
 	err    error
 }

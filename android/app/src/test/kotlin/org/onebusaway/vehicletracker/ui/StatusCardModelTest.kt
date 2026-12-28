@@ -46,6 +46,25 @@ class StatusCardModelTest {
         }
     }
 
+    @Test fun `the driver is on time during a scheduled hold at a stop`() {
+        val stops = t1.stops.toMutableList().apply {
+            this[1] = this[1].copy(departureAt = at(8, 13))
+            this[2] = this[2].copy(arrivalAt = at(8, 18), departureAt = at(8, 18))
+        }
+        val heldTrip = t1.copy(stops = stops)
+        val heldEvaluator = requireNotNull(AdherenceEvaluator.of(heldTrip))
+        val stop = stops[1]
+
+        for ((minute, displayed) in listOf(9 to 0, 5 to 0, 13 to 0, 3 to -2, 19 to 6)) {
+            val position = fix(stop.lat, stop.lon, at(8, minute), speed = 0.0)
+            val adherence = heldEvaluator.evaluate(position, previous = null)
+            val model = statusCardModel(TrackingState(active = true, geometry = heldTrip, adherence = adherence), vehicleId = "4317")
+                as StatusCardModel.Adherence
+            assertEquals("08:$minute at the stop", displayed, model.answerMinutes)
+            assertEquals("ST3", model.nextStop.id)
+        }
+    }
+
     @Test fun `inside the on-time window the card says On time, and the minutes are left to the stop list`() {
         val model = statusCardModel(atStop1(180), vehicleId = "4317") as StatusCardModel.Adherence
 

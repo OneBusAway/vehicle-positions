@@ -328,11 +328,5 @@ func corroborate(in VerifyInput, along float64) Corroboration {
 // plausiblePos reports whether a coordinate could be a real fix. Null island is
 // what a broken or zero-valued fix reports, never a bus.
 func plausiblePos(p LatLon) bool {
-	if math.IsNaN(p.Lat) || math.IsNaN(p.Lon) {
-		return false
-	}
-	if p.Lat < -90 || p.Lat > 90 || p.Lon < -180 || p.Lon > 180 {
-		return false
-	}
-	return p.Lat != 0 || p.Lon != 0
+	return p.validCoordinates() && (p.Lat != 0 || p.Lon != 0)
 }

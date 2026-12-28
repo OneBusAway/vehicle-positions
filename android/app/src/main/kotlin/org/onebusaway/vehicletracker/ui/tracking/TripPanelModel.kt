@@ -37,12 +37,22 @@ internal fun runStartsAt(trip: TripGeometry): Instant? = if (trip.fromFrequencie
  * The panel's stop list: the stops passed before the last one, folded into one row (with, [unfolded], the stops
  * it stands for under it, so that it can fold them again), the stop the vehicle last passed, the vehicle, the
  * next stop, and the rest to the end of the line. Before the first fix, [nextStopIndex] is null and there is no
- * vehicle to place: the list is the whole run, from its first stop.
+ * vehicle to place: the list is the whole run, from its first stop. Once [reachedLastStop] is recorded, all stops
+ * are behind the vehicle and there is no next stop.
  */
-internal fun stopRows(stops: List<TripStop>, nextStopIndex: Int?, unfolded: Boolean): List<StopRow> {
+internal fun stopRows(
+    stops: List<TripStop>,
+    nextStopIndex: Int?,
+    unfolded: Boolean,
+    reachedLastStop: Boolean = false,
+): List<StopRow> {
     if (stops.isEmpty()) return emptyList()
-    val next = nextStopIndex?.takeIf { it in stops.indices } ?: return stops.mapIndexed { index, stop ->
-        StopRow.Stop(stop, if (index == 0) StopKind.NEXT else upcoming(index, stops))
+    val next = if (reachedLastStop) {
+        stops.size
+    } else {
+        nextStopIndex?.takeIf { it in stops.indices } ?: return stops.mapIndexed { index, stop ->
+            StopRow.Stop(stop, if (index == 0) StopKind.NEXT else upcoming(index, stops))
+        }
     }
     val rows = mutableListOf<StopRow>()
     val hidden = next - 1
@@ -52,8 +62,10 @@ internal fun stopRows(stops: List<TripStop>, nextStopIndex: Int?, unfolded: Bool
     }
     if (next > 0) rows += StopRow.Stop(stops[next - 1], StopKind.PASSED)
     rows += StopRow.Vehicle
-    rows += StopRow.Stop(stops[next], StopKind.NEXT)
-    for (index in next + 1..stops.lastIndex) rows += StopRow.Stop(stops[index], upcoming(index, stops))
+    if (next < stops.size) {
+        rows += StopRow.Stop(stops[next], StopKind.NEXT)
+        for (index in next + 1..stops.lastIndex) rows += StopRow.Stop(stops[index], upcoming(index, stops))
+    }
     return rows
 }
 

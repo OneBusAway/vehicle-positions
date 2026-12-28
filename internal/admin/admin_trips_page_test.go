@@ -231,11 +231,12 @@ func TestTripsPage_StartDateRangeIsKeptWhileBrowsing(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
 
-	page := html.UnescapeString(getAdminPage(t, mux, "/admin/trips?from=2026-11-01&through=2026-11-02&q=dana&page=2"))
+	page := html.UnescapeString(getAdminPage(t, mux, "/admin/trips?from=2026-11-01&through=2026-11-02&q=dana&route_id=R1&page=2"))
+	assert.Contains(t, page, `name="route_id" placeholder="Route ID" value="R1"`)
 	assert.Contains(t, page, `name="from" type="date" value="2026-11-01"`)
 	assert.Contains(t, page, `name="through" type="date" value="2026-11-02"`)
-	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=1&q=dana&status=completed&through=2026-11-02"`)
-	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=3&q=dana&through=2026-11-02"`)
+	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=1&q=dana&route_id=R1&status=completed&through=2026-11-02"`)
+	assert.Contains(t, page, `href="/admin/trips?from=2026-11-01&page=3&q=dana&route_id=R1&through=2026-11-02"`)
 
 	for _, query := range []string{"from=2026-02-30", "through=2026-11", "from=2026-11-02&through=2026-11-01"} {
 		assert.Equal(t, http.StatusBadRequest, requestAdminPage(t, mux, "/admin/trips?"+query).Code, query)

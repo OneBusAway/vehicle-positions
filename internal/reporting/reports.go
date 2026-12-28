@@ -235,9 +235,9 @@ func NewTripReport(trip *rider.TripInfo, dayStart time.Time, runs []model.TripSu
 
 // newFrequencyTripReport is a trip that frequencies.txt runs, with the driver
 // trips that ran it on the service day starting at dayStart. Its stop times
-// are only the pattern each run follows, so no stop is judged against them,
-// as the trip page and the feed's schedule deviation judge none. It counts
-// the runs its windows schedule and those a driver ran.
+// are the pattern each run follows. The report counts the runs its windows
+// schedule and those a driver ran. The trip page can judge an individual
+// exact departure using its own timetable origin.
 func newFrequencyTripReport(trip *rider.TripInfo, dayStart time.Time, runs []model.TripSummary) TripReport {
 	tr := NewTripReport(trip, dayStart, runs)
 	rows := trip.Frequencies()
