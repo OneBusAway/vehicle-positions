@@ -31,6 +31,7 @@ import org.onebusaway.vehicletracker.data.FakeSessionStore
 import org.onebusaway.vehicletracker.data.FakeTripStateStore
 import org.onebusaway.vehicletracker.data.OccupancyStatus
 import org.onebusaway.vehicletracker.data.OfflineFixQueue
+import org.onebusaway.vehicletracker.data.tooOldToUpload
 import org.onebusaway.vehicletracker.data.Session
 import org.onebusaway.vehicletracker.data.TrackingProblem
 import org.onebusaway.vehicletracker.data.TrackingRepository
@@ -494,6 +495,26 @@ class TripReporterTest {
         server.close()
     }
 
+    @Test fun `an unrelated server failure breaks the timestamp reject streak`() = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            for (code in listOf(400, 400, 500, 400)) {
+                val body = if (code == 400) {
+                    """{"error":"timestamp must be within 5 minutes of server time"}"""
+                } else {
+                    """{"error":"internal server error"}"""
+                }
+                server.enqueue(MockResponse.Builder().code(code).body(body).build())
+            }
+            val (reporter, tracking) = reporterWith(server)
+
+            repeat(4) { index -> reporter.report(trip, fix(1000L + index * 10)) }
+
+            assertEquals(4, server.requestCount)
+            assertEquals(TrackingProblem.SERVER_ERROR, tracking.state.value.problem)
+        }
+    }
+
     @Test fun `report sends route_id and start_date, and trip_id only when a gtfs id exists`() = runTest {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse.Builder().code(201).body("""{"status":"ok"}""").build())
@@ -760,6 +781,14 @@ class TripReporterTest {
             return inner.oldest(max)
         }
 
+        override suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>? {
+            if (oldestFails) throw IOException("I/O error")
+            if (removeFails && inner.queued.any { tooOldToUpload(it.timestamp, nowEpochSec) }) {
+                throw IOException("No space left on device")
+            }
+            return inner.oldestForUpload(max, account, nowEpochSec)
+        }
+
         override suspend fun remove(fixes: List<LocationReportDto>) {
             if (removeFails) throw IOException("No space left on device")
             inner.remove(fixes)
@@ -951,8 +980,7 @@ class TripReporterTest {
             add(queuedFix("bus-2"))
         }
         val queue = object : OfflineFixQueue by inner {
-            var reads = 0
-            override suspend fun oldest(max: Int) = if (reads++ == 0) inner.oldest(max) else throw IOException("I/O error")
+            override suspend fun oldest(max: Int): List<LocationReportDto> = throw IOException("I/O error")
         }
         val tracking = TrackingRepository()
         val scheduler = FakeBacklogUploadScheduler()

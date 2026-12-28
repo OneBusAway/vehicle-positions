@@ -81,6 +81,12 @@ func (t *Table) Update(rows []SegmentTime) {
 	}
 }
 
+func (t *Table) rowCount() int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return len(t.slots)
+}
+
 // put sets what is kept for s, which keeps the stop pair's usual difference
 // in step.
 func (t *Table) put(s slot, now kept) {

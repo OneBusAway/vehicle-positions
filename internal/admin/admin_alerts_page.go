@@ -314,6 +314,17 @@ func alertRowMatches(row alertRow, tripID int64, lowerQ string) bool {
 // kind, "" for every kind, on the route routeID, "" for every route, filtered
 // by q (when non-empty), from page, at the list.
 func clearedAlertsURL(kind, routeID, q string, page int) string {
+	v := clearedAlertsParams(kind, routeID, q)
+	if page > 1 {
+		v.Set("page", strconv.Itoa(page))
+	}
+	if len(v) == 0 {
+		return "/admin/alerts#cleared"
+	}
+	return "/admin/alerts?" + v.Encode() + "#cleared"
+}
+
+func clearedAlertsParams(kind, routeID, q string) url.Values {
 	v := url.Values{}
 	if kind != "" {
 		v.Set("kind", kind)
@@ -324,13 +335,7 @@ func clearedAlertsURL(kind, routeID, q string, page int) string {
 	if q != "" {
 		v.Set("q", q)
 	}
-	if page > 1 {
-		v.Set("page", strconv.Itoa(page))
-	}
-	if len(v) == 0 {
-		return "/admin/alerts#cleared"
-	}
-	return "/admin/alerts?" + v.Encode() + "#cleared"
+	return v
 }
 
 // alertsHeadline is the Alerts page's headline, from the count of open alerts.
@@ -358,24 +363,33 @@ func alertsUnavailable(w http.ResponseWriter, r *http.Request) {
 // the page would never reload itself (app.js).
 var withoutLineBreaks = strings.NewReplacer("\r", "", "\n", "")
 
+// readClearedAlertsFilter applies the same filters to the history list and CSV.
+func readClearedAlertsFilter(w http.ResponseWriter, query url.Values) (kind, routeID, q string, valid bool) {
+	kind = query.Get("kind")
+	if _, ok := alertKindTitle(kind); kind != "" && !ok {
+		http.Error(w, "kind must be quiet, not_moving, off_route, not_started or bunched", http.StatusBadRequest)
+		return "", "", "", false
+	}
+	routeID = query.Get("route_id")
+	if err := httpx.ValidateListQuery(routeID); err != nil {
+		http.Error(w, "route_id is too long", http.StatusBadRequest)
+		return "", "", "", false
+	}
+	q = strings.TrimSpace(withoutLineBreaks.Replace(query.Get("q")))
+	if err := httpx.ValidateListQuery(q); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return "", "", "", false
+	}
+	return kind, routeID, q, true
+}
+
 // alertsPage renders the current alerts, longest-running first, and below
 // them a page of the cleared ones, newest first, of every kind or of the one
 // ?kind= names, and on every route or on the one ?route_id= names.
 func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	kind := query.Get("kind")
-	if _, ok := alertKindTitle(kind); kind != "" && !ok {
-		http.Error(w, "kind must be quiet, not_moving, off_route, not_started or bunched", http.StatusBadRequest)
-		return
-	}
-	routeID := query.Get("route_id")
-	if err := httpx.ValidateListQuery(routeID); err != nil {
-		http.Error(w, "route_id is too long", http.StatusBadRequest)
-		return
-	}
-	q := strings.TrimSpace(withoutLineBreaks.Replace(query.Get("q")))
-	if err := httpx.ValidateListQuery(q); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	kind, routeID, q, valid := readClearedAlertsFilter(w, query)
+	if !valid {
 		return
 	}
 	page := adminPageNumber(query)
@@ -470,6 +484,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"ClearedKind":      kind,
 		"ClearedKinds":     clearedKinds,
 		"ClearedRouteID":   routeID,
+		"ClearedExportURL": (&url.URL{Path: "/admin/alerts/cleared.csv", RawQuery: clearedAlertsParams(kind, routeID, q).Encode()}).String(),
 		"ClearedRoute":     routeBadge(ix, routeID),
 		"AllRoutesURL":     clearedAlertsURL(kind, "", q, 1),
 		"Timezone":         loc.String(),

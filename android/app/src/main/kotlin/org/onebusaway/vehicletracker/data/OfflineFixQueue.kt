@@ -48,6 +48,9 @@ interface OfflineFixQueue {
     suspend fun add(report: LocationReportDto)
     suspend fun oldest(max: Int): List<LocationReportDto>
 
+    /** Drops expired fixes and returns the next [max] fixes in queue order, or null if the owner changed. */
+    suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>?
+
     /**
      * Removes [fixes], a run [oldest] returned, once they have been sent or dropped. A full queue may have evicted
      * some of them since; those are skipped, so no fix added since is taken in their place.
@@ -143,6 +146,16 @@ class FileOfflineFixQueue(
     }
 
     override suspend fun oldest(max: Int): List<LocationReportDto> = locked { q -> q.take(max) }
+
+    override suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>? = locked { q ->
+        if (readOwner() != account) return@locked null
+        if (q.any { tooOldToUpload(it.timestamp, nowEpochSec) }) {
+            val next = ArrayDeque(q.filterNot { tooOldToUpload(it.timestamp, nowEpochSec) })
+            rewrite(next)
+            replaceQueue(q, next)
+        }
+        q.take(max)
+    }
 
     // A fix is known by its vehicle and timestamp. The run was the front of the queue when it was read, and fixes
     // have only left from the front or joined at the back since, so what is left of it is still the front.

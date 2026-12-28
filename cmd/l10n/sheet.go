@@ -248,18 +248,13 @@ func toIOS(text, iosEnglish string) string {
 			numbered = true
 		}
 	}
-	next = 1
+	var index argumentIndex
 	return androidPlaceholder.ReplaceAllStringFunc(text, func(ph string) string {
 		m := androidPlaceholder.FindStringSubmatch(ph)
 		if placeholderType(m[len(m)-1]) == "" {
 			return ph
 		}
-		arg := next
-		if m[1] != "" {
-			arg, _ = strconv.Atoi(m[1])
-		} else {
-			next++
-		}
+		arg := index.take(m)
 		spec, ok := specs[arg]
 		if !ok {
 			return ph

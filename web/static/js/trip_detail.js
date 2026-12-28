@@ -8,6 +8,13 @@
   const byId = id => document.getElementById(id);
 
   const cfg = JSON.parse(dataEl.textContent);
+  // Align all replay layers to the same copy of the map at the antimeridian.
+  // Keep the reference once reports arrive so a late upload cannot shift the view.
+  let referenceLongitude = cfg.shape[0]?.[1] ?? cfg.stops[0]?.lon;
+  function mapLongitude(lon) {
+    return referenceLongitude == null ? lon : lon + 360 * Math.round((referenceLongitude - lon) / 360);
+  }
+  const shape = cfg.shape.map(([lat, lon]) => [lat, mapLongitude(lon)]);
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // The route's colour is the feed's; it reaches a style only as six hex digits.
   const color = /^#[0-9a-fA-F]{6}$/.test(cfg.color) ? cfg.color : "#3B6939";
@@ -17,12 +24,12 @@
   byId("trip-in").addEventListener("click", () => map.zoomIn());
   byId("trip-out").addEventListener("click", () => map.zoomOut());
 
-  if (cfg.shape.length > 1) {
-    L.polyline(cfg.shape, { color: "#8E918F", weight: 4, opacity: 0.7, interactive: false }).addTo(map);
+  if (shape.length > 1) {
+    L.polyline(shape, { color: "#8E918F", weight: 4, opacity: 0.7, interactive: false }).addTo(map);
   }
   const stopIcon = L.divIcon({ className: "", html: '<div class="stop-marker"></div>', iconSize: [12, 12], iconAnchor: [6, 6] });
   cfg.stops.forEach(s => {
-    L.marker([s.lat, s.lon], { icon: stopIcon, keyboard: false })
+    L.marker([s.lat, mapLongitude(s.lon)], { icon: stopIcon, keyboard: false })
       // A stop name is the feed's text, never markup: a string tooltip
       // would be parsed as HTML.
       .bindTooltip(Object.assign(document.createElement("span"), { textContent: s.name }), { direction: "top", offset: [0, -6] })
@@ -79,7 +86,7 @@
   let fitted = false;
 
   function latLng(p) {
-    return [p.latitude, p.longitude];
+    return [p.latitude, mapLongitude(p.longitude)];
   }
 
   function isGap(a, b) {
@@ -170,8 +177,10 @@
     const p = points[i];
     if (p.bearing != null) return p.bearing;
     const from = points[i - 1];
-    if (!from || (from.latitude === p.latitude && from.longitude === p.longitude)) return null;
-    const east = (p.longitude - from.longitude) * Math.cos((p.latitude * Math.PI) / 180);
+    if (!from) return null;
+    const deltaLon = mapLongitude(p.longitude) - mapLongitude(from.longitude);
+    if (from.latitude === p.latitude && deltaLon === 0) return null;
+    const east = deltaLon * Math.cos((p.latitude * Math.PI) / 180);
     return (Math.atan2(east, p.latitude - from.latitude) * 180) / Math.PI;
   }
 
@@ -245,7 +254,8 @@
     let ll = latLng(a);
     if (!isGap(a, b) && b.reported_at > a.reported_at) {
       const f = (playClock - a.reported_at) / (b.reported_at - a.reported_at);
-      ll = [a.latitude + (b.latitude - a.latitude) * f, a.longitude + (b.longitude - a.longitude) * f];
+      const end = latLng(b);
+      ll = [ll[0] + (end[0] - ll[0]) * f, ll[1] + (end[1] - ll[1]) * f];
     }
     marker.setLatLng(ll);
     thumb.style.left = along(playClock) + "%";
@@ -323,6 +333,7 @@
   function setPoints(fresh) {
     const following = !points.length || index >= points.length - 1;
     points = fresh;
+    referenceLongitude ??= points[0]?.longitude;
     drawTrail();
     const empty = points.length === 0;
     byId("trip-empty").hidden = !empty;
@@ -499,7 +510,7 @@
 
   // fitView shows the whole trail and the route's shape, when there is either.
   function fitView() {
-    const bounds = points.map(latLng).concat(cfg.shape);
+    const bounds = points.map(latLng).concat(shape);
     if (!bounds.length) return;
     map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16, animate: false });
     fitted = true;

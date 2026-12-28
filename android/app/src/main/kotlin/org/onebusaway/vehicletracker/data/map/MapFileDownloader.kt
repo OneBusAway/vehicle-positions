@@ -186,7 +186,12 @@ class MapFileDownloader(
         onVersion: suspend (FileVersion) -> Unit,
         onProgress: (Long, Long) -> Unit,
     ): Attempt {
-        val version = FileVersion(response.header("ETag"), response.header("Last-Modified"))
+        // A response to If-Range can omit representation headers the client already has.
+        val partialVersion = resume?.takeIf { response.code == HTTP_PARTIAL_CONTENT }
+        val version = FileVersion(
+            etag = response.header("ETag") ?: partialVersion?.etag,
+            lastModified = response.header("Last-Modified") ?: partialVersion?.lastModified,
+        )
         val start: Long
         val total: Long
         when (response.code) {

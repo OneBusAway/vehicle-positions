@@ -453,8 +453,8 @@ func (r *ServiceReporter) saveDay(ctx context.Context, day time.Time, rep *Servi
 // instant.
 func (r *ServiceReporter) ReportDay(ix *rider.Index, date string) (time.Time, error) {
 	if date == "" {
-		y, m, d := r.now().In(ix.Timezone()).AddDate(0, 0, -1).Date()
-		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC), nil
+		y, m, d := r.now().In(ix.Timezone()).Date()
+		return time.Date(y, m, d-1, 0, 0, 0, 0, time.UTC), nil
 	}
 	day, err := time.Parse(ReportDateLayout, date)
 	if err != nil {

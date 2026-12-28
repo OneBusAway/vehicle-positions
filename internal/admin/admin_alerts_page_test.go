@@ -615,6 +615,34 @@ func TestAlertWebhook_TestEndpoint(t *testing.T) {
 		assert.Equal(t, []webhookTestRecord{{status: http.StatusInternalServerError, plain: "Answered 500 Internal Server Error"}}, rec.tests)
 	})
 
+	t.Run("closed port redirects with connect reason flash and records audit", func(t *testing.T) {
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		receiverURL := receiver.URL
+		receiver.Close()
+
+		ui := newTestAdminUI(t)
+		rec := &recordingWebhookAdminStore{NoopStore: ui.alertWebhooks.(*admintest.NoopStore)}
+		ui.alertWebhooks = rec
+		cfg := alertingtest.WebhookConfigAt(t, receiverURL+"/hook")
+		ui.alerts = alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+		t.Cleanup(alerting.StartAlertJobs(&admintest.NoopStore{}, ui.alerts, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		req := httptest.NewRequest(http.MethodPost, "/admin/alerts/webhooks/test", nil)
+		req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "/admin/alerts", w.Header().Get("Location"))
+		assert.Contains(t, w.Header().Get("Set-Cookie"), "vp_flash=webhook_test_failed:0:connect")
+		require.Len(t, rec.tests, 1)
+		assert.Zero(t, rec.tests[0].status)
+		assert.Contains(t, rec.tests[0].plain, "Could not connect")
+	})
+
 	t.Run("viewer post is forbidden without sending or auditing", func(t *testing.T) {
 		var posts int
 		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -725,6 +753,11 @@ func TestAlertsPage_WebhookTestFlashRendering(t *testing.T) {
 		{"webhook_test_sent:204", "Test post sent. The receiver answered 204."},
 		{"webhook_test_failed:500", "Test post failed. The receiver answered 500."},
 		{"webhook_test_failed:0", "Test post failed. No answer from the receiver."},
+		{"webhook_test_failed:0:timeout", "Test post failed. No answer from the receiver in time."},
+		{"webhook_test_failed:0:tls", "Test post failed. The receiver&#39;s certificate is not trusted."},
+		{"webhook_test_failed:0:connect", "Test post failed. Could not connect to the receiver."},
+		{"webhook_test_failed:0:url", "Test post failed. The webhook URL could not be used."},
+		{"webhook_test_failed:0:unknown", ""},
 		{"webhook_test_sent:abc", ""},
 	}
 	for _, tc := range cases {

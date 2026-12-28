@@ -22,6 +22,19 @@ class AdherenceTrackerTest {
         assertTrue("the previous fix's hint picks the last pass", atShared.projection.alongShape > loopLength - 60)
     }
 
+    @Test fun `a delayed older fix does not replace the current route position`() {
+        val tracker = AdherenceTracker(TripFixtures.loop)
+        val newer = requireNotNull(tracker.onFix(fix(47.6001, -122.3292, at(9, 15)), elapsedRealtimeNanos = 20_000L))
+        assertTrue(newer.isOnRoute)
+
+        val older = tracker.onFix(fix(47.6040, -122.3300, at(9, 3)), elapsedRealtimeNanos = 10_000L)
+
+        assertNull("the display must keep the later of the two fixes", older)
+        val afterClockCorrection = shared.copy(timeEpochSec = at(9, 10).epochSecond)
+        val atShared = requireNotNull(tracker.onFix(afterClockCorrection, elapsedRealtimeNanos = 30_000L))
+        assertTrue("elapsed time keeps the newer fix and the last pass", atShared.projection.alongShape > loopLength - 60)
+    }
+
     @Test fun `an off-route fix keeps the last on-route hint`() {
         val tracker = AdherenceTracker(TripFixtures.loop)
         val lateInLoop = requireNotNull(tracker.onFix(fix(47.6001, -122.3292, at(9, 15))))

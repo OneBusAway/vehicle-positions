@@ -48,6 +48,9 @@ import org.junit.Test
 import org.onebusaway.vehicletracker.data.*
 import org.onebusaway.vehicletracker.data.api.ApiFactory
 import org.onebusaway.vehicletracker.data.api.LocationReportDto
+import org.onebusaway.vehicletracker.data.api.RouteDto
+import org.onebusaway.vehicletracker.data.api.RoutesResponse
+import org.onebusaway.vehicletracker.data.api.TrackerApi
 import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
 import org.onebusaway.vehicletracker.data.map.MapFileState
 import org.onebusaway.vehicletracker.engine.AdherenceEvaluator
@@ -1523,6 +1526,35 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun `rapid route retries cannot replace a successful reload with a later failure`() = runTest(dispatcher) {
+        val loads = mutableListOf<CompletableDeferred<RoutesResponse>>()
+        val unused = ApiFactory { "jwt" }.create("https://example.org/")
+        val api = object : TrackerApi by unused {
+            override suspend fun routes(): RoutesResponse {
+                val response = CompletableDeferred<RoutesResponse>()
+                loads.add(response)
+                return response.await()
+            }
+        }
+        val vm = RoutesViewModel(CatalogRepository(TrackerApiProvider { api }), FakeTripStateStore(), authOver(FakeSessionStore()))
+        dispatcher.scheduler.runCurrent()
+        loads.single().completeExceptionally(IOException("the connection went away"))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(RoutesUiState.Error, vm.uiState.value)
+
+        vm.retry()
+        vm.retry()
+        dispatcher.scheduler.runCurrent()
+        loads[1].complete(RoutesResponse(listOf(RouteDto("R5", "5", "Downtown Loop", "", "", 3))))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf("R5"), loadedRoutes(vm).visible.map { it.id })
+
+        loads.getOrNull(2)?.completeExceptionally(IOException("the second request failed"))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf("R5"), loadedRoutes(vm).visible.map { it.id })
+        assertEquals("one initial load and one retry", 2, loads.size)
+    }
+
     @Test fun `route search is a prefix on the number and a substring on the name`() = runTest(dispatcher) {
         withRoutesViewModel { vm ->
             vm.onQueryChange("5")
@@ -2180,7 +2212,7 @@ class ViewModelsTest {
         // The trip is running on the server by the time the save is reached, so a disk error
         // there must not be reported as a failed start — the driver's retry would come back 409.
         val failingStore = object : TripGeometryStore {
-            override suspend fun save(geometry: TripGeometry): Unit = throw IOException("disk full")
+            override suspend fun save(geometry: TripGeometry, trip: ActiveTrip?): Unit = throw IOException("disk full")
             override suspend fun load(): TripGeometry? = null
             override suspend fun clear() = Unit
         }
@@ -2877,6 +2909,32 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun `the driver can retry Resume after Android refuses to start location tracking`() = runTest(dispatcher) {
+        val refusals = listOf(
+            IllegalStateException("startForegroundService() not allowed"),
+            SecurityException("Starting FGS with type location requires permissions"),
+        )
+        for (refusal in refusals) {
+            withResumeShiftViewModel { f ->
+                f.serviceController.startFailure = refusal
+                f.vm.onResumeShift(locationAllowed = true)
+                dispatcher.scheduler.advanceUntilIdle()
+
+                assertNull(f.vm.uiState.value.outcome)
+                assertEquals(t1Trip, f.tripState.tripState.value)
+                assertEquals(1, f.serviceController.askCount)
+
+                f.serviceController.startFailure = null
+                f.vm.onResumeShift(locationAllowed = true)
+                dispatcher.scheduler.advanceUntilIdle()
+
+                assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
+                assertEquals(2, f.serviceController.startCount)
+                assertEquals(0, f.server.requestCount)
+            }
+        }
+    }
+
     // Taken away while the app was closed: started without it, the service sent nothing while Tracking said Reporting.
     @Test fun `resuming without location asks for it before the reports start`() = runTest(dispatcher) {
         withResumeShiftViewModel { f ->
@@ -2932,6 +2990,24 @@ class ViewModelsTest {
 
             assertNull("one Sign in, not a second on top of it", f.vm.uiState.value.outcome)
             assertEquals(0, f.serviceController.startCount)
+        }
+    }
+
+    @Test fun `resuming with the phone location switch off asks the driver to enable it`() = runTest(dispatcher) {
+        withResumeShiftViewModel { f ->
+            f.vm.onResumeShift(locationAllowed = true, locationServicesEnabled = false)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.NEEDS_LOCATION, f.vm.uiState.value.outcome)
+            assertEquals(0, f.serviceController.startCount)
+            assertEquals(t1Trip, f.tripState.tripState.value)
+
+            f.vm.onNavigated()
+            f.vm.onResumeShift(locationAllowed = true, locationServicesEnabled = true)
+            dispatcher.scheduler.advanceUntilIdle()
+
+            assertEquals(ResumeOutcome.RESUMED, f.vm.uiState.value.outcome)
+            assertEquals(1, f.serviceController.startCount)
         }
     }
 

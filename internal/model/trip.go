@@ -24,6 +24,7 @@ type TripSummary struct {
 type TripFilter struct {
 	Status    string // "", "active", "completed"
 	VehicleID string // "" = all
+	RouteID   string // exact stored GTFS route ID, or "" for all
 	UserID    int64  // 0 = all; users.id is a bigserial, so 0 is never a real driver
 	Q         string // ILIKE substring on driver name, route_id, gtfs_trip_id
 	Limit     int    // callers pass limit+1 to detect hasMore

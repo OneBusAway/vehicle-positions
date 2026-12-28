@@ -77,6 +77,17 @@ class TripPanelModelTest {
         )
     }
 
+    @Test fun `after the terminal the vehicle sits below the last stop with no next stop`() {
+        assertEquals(
+            listOf(StopRow.Folded(2), StopRow.Stop(st3, StopKind.PASSED), StopRow.Vehicle),
+            stopRows(stops, nextStopIndex = stops.lastIndex, unfolded = false, reachedLastStop = true),
+        )
+        assertEquals(
+            listOf(StopRow.Folded(2)) + stops.map { StopRow.Stop(it, StopKind.PASSED) } + StopRow.Vehicle,
+            stopRows(stops, nextStopIndex = stops.lastIndex, unfolded = true, reachedLastStop = true),
+        )
+    }
+
     @Test fun `the passed stops above the last one fold into one row, and open under it in order`() {
         val long = (1..8).map { n ->
             TripStop("S$n", "Stop $n", 47.6, -122.33, alongShapeM = n * 100.0, arrivalAt = at(8, n), departureAt = at(8, n))

@@ -7,7 +7,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import org.onebusaway.vehicletracker.data.AppLog
-import org.onebusaway.vehicletracker.data.OFFLINE_QUEUE_CAPACITY
 import org.onebusaway.vehicletracker.data.OfflineFixQueue
 import org.onebusaway.vehicletracker.data.SessionStore
 import org.onebusaway.vehicletracker.data.api.BoundApi
@@ -17,7 +16,6 @@ import org.onebusaway.vehicletracker.data.api.TrackerApiProvider
 import org.onebusaway.vehicletracker.data.api.toHistoryPoint
 import org.onebusaway.vehicletracker.data.offlineQueueAccount
 import org.onebusaway.vehicletracker.data.sameServer
-import org.onebusaway.vehicletracker.data.tooOldToUpload
 import retrofit2.HttpException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -129,19 +127,11 @@ class HistoryUploader private constructor(
         val email = session.email ?: return HistoryUpload.NOT_SIGNED_IN
         if (session.token == null) return HistoryUpload.NOT_SIGNED_IN
         val account = offlineQueueAccount(serverUrl, email)
-        if (offlineQueue.owner() != account) {
-            return HistoryUpload.NOT_SIGNED_IN
-        }
-        // The whole queue, as more fixes than a batch holds can be too old, and none of those is sent.
-        var queued = offlineQueue.oldest(OFFLINE_QUEUE_CAPACITY)
-        val expired = queued.takeWhile { tooOldToUpload(it.timestamp, nowEpochSec) }
-        if (expired.isNotEmpty()) {
-            offlineQueue.remove(expired)
-            queued = offlineQueue.oldest(HISTORY_BATCH)
-        }
+        val queued = offlineQueue.oldestForUpload(HISTORY_BATCH, account, nowEpochSec)
+            ?: return HistoryUpload.NOT_SIGNED_IN
         val oldest = queued.firstOrNull() ?: return HistoryUpload.NOTHING_QUEUED
         val vehicleId = oldest.vehicleId
-        val points = queued.take(HISTORY_BATCH).takeWhile { it.vehicleId == vehicleId && it.tripDbId == oldest.tripDbId }
+        val points = queued.takeWhile { it.vehicleId == vehicleId && it.tripDbId == oldest.tripDbId }
         // Re-check before talking to the server so an interleaved sign-in or sign-out while reading
         // the queue never uploads these fixes under another driver or to another server.
         if (!hasSession(account)) return HistoryUpload.NOT_SIGNED_IN

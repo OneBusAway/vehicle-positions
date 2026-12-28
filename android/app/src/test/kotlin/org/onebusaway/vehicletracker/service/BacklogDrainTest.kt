@@ -319,9 +319,9 @@ class BacklogDrainTest {
         var oldestFails = false
         var removeFails = false
 
-        override suspend fun oldest(max: Int): List<LocationReportDto> {
+        override suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>? {
             if (oldestFails) throw IOException("I/O error")
-            return inner.oldest(max)
+            return inner.oldestForUpload(max, account, nowEpochSec)
         }
 
         override suspend fun remove(fixes: List<LocationReportDto>) {
