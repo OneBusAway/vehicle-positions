@@ -692,12 +692,6 @@ func (s *evictedOutboxStore) MarkAlertWebhookDelivered(
 	return nil
 }
 
-func (s *evictedOutboxStore) expireLease() {
-	s.mu.Lock()
-	s.leaseUntil = time.Time{}
-	s.mu.Unlock()
-}
-
 func TestAlertWebhookQueueEvictionReleasesClaimedOutboxID(t *testing.T) {
 	var (
 		mu       sync.Mutex

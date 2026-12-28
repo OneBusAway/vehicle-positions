@@ -165,14 +165,6 @@ func (r RouteDayTotals) counts() ReportCounts {
 	return c
 }
 
-func (d DayTotals) counts() ReportCounts {
-	var c ReportCounts
-	for _, r := range d.Routes {
-		c.Add(r.counts())
-	}
-	return c
-}
-
 // NewDayTotals adds up rep, a day's service report worked out under s.
 func NewDayTotals(rep *ServiceReport, s ReportSettings) DayTotals {
 	day := DayTotals{

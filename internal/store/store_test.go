@@ -35,7 +35,7 @@ func TestStore_NewStore(t *testing.T) {
 }
 
 func TestStore_SaveLocation(t *testing.T) {
-	store := storetest.New(t)
+	_ = storetest.New(t)
 	url := storetest.TestDatabaseURL(t)
 	ctx := context.Background()
 
@@ -83,7 +83,7 @@ func TestStore_SaveLocation(t *testing.T) {
 }
 
 func TestStore_SaveLocation_CreatesVehicleOnce(t *testing.T) {
-	store := storetest.New(t)
+	_ = storetest.New(t)
 	url := storetest.TestDatabaseURL(t)
 	ctx := context.Background()
 
@@ -219,7 +219,7 @@ func TestStore_SaveLocation_DoesNotWaitOnTheVehicleRow(t *testing.T) {
 }
 
 func TestStore_GetRecentLocations(t *testing.T) {
-	store := storetest.New(t)
+	_ = storetest.New(t)
 	url := storetest.TestDatabaseURL(t)
 	ctx := context.Background()
 
