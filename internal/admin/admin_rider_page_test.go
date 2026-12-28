@@ -300,17 +300,19 @@ func TestRiderPage_ConfirmedByTrustedFeed(t *testing.T) {
 func TestRiderPage_TrustedFeeds(t *testing.T) {
 	env := admintest.NewServerRiderEnv(t, ridertest.LoadFixtureIndex(t))
 	published := time.Now().Add(-30 * time.Minute)
+	future := time.Now().Add(15 * time.Minute)
 	env.Trusted.FeedHealth = []rider.FeedHealth{
 		{URL: "https://agency.example/working", LastSuccess: time.Now().Add(-90 * time.Second), SourceTimestamp: published, Entities: 12},
 		{URL: "https://agency.example/failing", LastSuccess: time.Now().Add(-time.Hour), LastError: "status 503", Entities: 4},
 		{URL: "https://agency.example/new"},
+		{URL: "https://agency.example/future", LastSuccess: time.Now().Add(-90 * time.Second), SourceTimestamp: future},
 	}
 
 	feeds := riderPageSection(t, getAdminPage(t, riderEnvMux(t, env), "/admin/rider"), "rider-trusted-feeds")
 	assert.Contains(t, feeds, "Your own drivers' positions always count as trusted.")
 	assert.Contains(t, feeds, "<th>Published</th>")
 	rows := strings.Split(feeds[strings.Index(feeds, "<tbody>"):], "<tr>")[1:]
-	require.Len(t, rows, 3)
+	require.Len(t, rows, 4)
 	row := func(url string) string {
 		t.Helper()
 		for _, r := range rows {
@@ -334,6 +336,9 @@ func TestRiderPage_TrustedFeeds(t *testing.T) {
 	assert.Contains(t, waiting, "Not polled yet")
 	assert.Contains(t, waiting, "Never")
 	assert.Contains(t, waiting, "Unknown")
+	ahead := row("https://agency.example/future")
+	assert.Contains(t, ahead, "<td>"+formatTripTime(future, env.Index.Timezone())+"</td>")
+	assert.NotContains(t, ahead, "just now")
 }
 
 func TestRiderPage_Paging(t *testing.T) {

@@ -371,14 +371,19 @@ func riderPageFeeds(feeds []api.RiderFeedStatus, loc *time.Location) []riderPage
 }
 
 // riderPageTime is one of the status endpoint's RFC 3339 times on the page's
-// clock, with how long ago it was; "" for the empty string the endpoint gives
-// for a time that has not happened.
+// clock, with how long ago a past time was. An ahead-of-clock timestamp is
+// displayed without an age. An absent or invalid timestamp returns "".
 func riderPageTime(rfc3339 string, loc *time.Location) string {
 	t, err := time.Parse(time.RFC3339, rfc3339)
 	if err != nil {
 		return ""
 	}
-	return formatTripTime(t, loc) + ", " + humanizeAge(t)
+	stamp := formatTripTime(t, loc)
+	age := time.Since(t)
+	if age < 0 {
+		return stamp
+	}
+	return stamp + ", " + ageText(age)
 }
 
 type riderEndReasonOption struct {
