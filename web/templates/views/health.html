@@ -15,6 +15,19 @@
   <div class="card tile" data-count-key="refused"><span class="tile-label">Fetches refused</span><span class="tile-value"><span class="count-up" data-count="{{.Summary.FeedRefused}}">{{.Summary.FeedRefused}}</span></span><span class="tile-note">Missing or bad API key</span></div>
 </div>
 
+{{with .ScheduleGeometry}}
+<section class="card" aria-labelledby="schedule-geometry" style="margin-bottom:16px">
+  <div class="card-head"><h3 id="schedule-geometry">Schedule geometry</h3></div>
+  <p class="card-note">Stop-derived shapes on {{.StopShapes}} of {{.Trips}} indexed trips. Live arrival predictions need a published shape.</p>
+  {{if .Routes}}<div class="table-wrap"><table class="table table-dense">
+    <thead><tr><th>Route</th><th class="num">Indexed trips</th><th class="num">Stop-derived shapes</th></tr></thead>
+    <tbody>
+      {{range .Routes}}<tr data-route-id="{{.Route.ID}}"><td>{{template "route-badge" .Route}}</td><td class="num">{{.Trips}}</td><td class="num">{{.StopShapes}}</td></tr>{{end}}
+    </tbody>
+  </table></div>{{end}}
+</section>
+{{end}}
+
 <div class="an-grid">
   <section class="card an-wide" aria-labelledby="health-vehicles">
     <div class="card-head"><h3 id="health-vehicles" style="flex:1">Vehicles reporting per minute</h3><span class="sub hide-phone">Each vehicle with a live report accepted, counted once a minute</span></div>
