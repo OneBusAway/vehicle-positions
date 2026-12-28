@@ -426,7 +426,8 @@ final class HistoryUploader {
             var taken = 0
             do {
                 let answer = try await api.postLocationHistory(LocationHistoryRequest(vehicleID: vehicleID, reports: reports))
-                taken = min(reports.count, max(0, reports.count - max(0, answer.invalid) - max(0, answer.ignored)))
+                let skipped = min(reports.count, max(0, answer.invalid)) + min(reports.count, max(0, answer.ignored))
+                taken = max(0, reports.count - skipped)
                 log.notice("uploaded \(reports.count) kept reports for location history")
             } catch let APIError.status(code, message) where Self.refusedForGood.contains(code) {
                 log.warning("dropping \(reports.count) kept reports after HTTP \(code): \(message, privacy: .public)")

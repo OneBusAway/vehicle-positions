@@ -225,8 +225,12 @@ import Testing
                 == HistoryUploaded(invalid: 1, ignored: 2))
 
         StubURLProtocol.reset { _ in (200, Data("<html>portal</html>".utf8)) }
-        await #expect(throws: APIError.decoding("")) {
+        do {
             _ = try await client().postLocationHistory(LocationHistoryRequest(vehicleID: "bus-1", reports: [report]))
+            Issue.record("expected a decoding error")
+        } catch APIError.decoding {
+        } catch {
+            Issue.record("unexpected \(error)")
         }
     }
 
