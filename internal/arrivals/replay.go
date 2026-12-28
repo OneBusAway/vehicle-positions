@@ -3,6 +3,7 @@ package arrivals
 import (
 	"iter"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
@@ -97,6 +98,11 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 	var pending []completedRun
 	for run := range runs {
 		if !run.DayStart.Equal(day) {
+			// After the learning count caps, the most recent observations
+			// carry more weight. Fold runs in the order they completed.
+			slices.SortStableFunc(pending, func(a, b completedRun) int {
+				return a.lastObservation.Compare(b.lastObservation)
+			})
 			later := pending[:0]
 			for _, past := range pending {
 				if past.lastObservation.After(run.DayStart) {
