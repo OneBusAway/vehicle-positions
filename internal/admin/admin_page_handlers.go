@@ -2009,6 +2009,8 @@ func (ui *AdminUI) testAlertWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	if result.Plain == "" {
 		setFlash(w, fmt.Sprintf("webhook_test_sent:%d", result.Status))
+	} else if result.Status == 0 && result.Reason != "" {
+		setFlash(w, fmt.Sprintf("webhook_test_failed:0:%s", result.Reason))
 	} else {
 		setFlash(w, fmt.Sprintf("webhook_test_failed:%d", result.Status))
 	}
