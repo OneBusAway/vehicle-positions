@@ -459,6 +459,13 @@ func TestNoticesPage_SearchesEndedHistoryBeforePaging(t *testing.T) {
 	assert.Contains(t, missing, "No ended notices match this search.")
 	assert.Contains(t, missing, "Current Westbound notice")
 }
+func TestNoticesPage_QueryTooLong(t *testing.T) {
+	st := &fakeNoticeStore{}
+	mux, _ := noticesSite(t, st)
+	w := requestAdminPage(t, mux, "/admin/notices?q="+strings.Repeat("a", 256))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Zero(t, st.limit)
+}
 
 func TestNoticesPage_AStoreErrorIsA500(t *testing.T) {
 	logs := captureLogs(t)
