@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -783,9 +784,17 @@ func TestAlertsPage_WebhookTestFlashRendering(t *testing.T) {
 
 type failingWebhookAdminStore struct {
 	*admintest.NoopStore
+	countErr           error
 	listErr            error
 	retryableErr       error
 	retryableCallCount int
+}
+
+func (f *failingWebhookAdminStore) CountRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) (int, error) {
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
+	return f.NoopStore.CountRecentAlertWebhooks(ctx, filter)
 }
 
 func (f *failingWebhookAdminStore) ListRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) ([]alerting.WebhookOutboxEntry, error) {
@@ -804,7 +813,7 @@ func (f *failingWebhookAdminStore) CountRetryableAlertWebhooks(ctx context.Conte
 }
 
 func TestAlertsPage_RetryAllErrors(t *testing.T) {
-	newUI := func(t *testing.T, listErr, retryableErr error) (*failingWebhookAdminStore, *http.ServeMux) {
+	newUI := func(t *testing.T, countErr, listErr, retryableErr error) (*failingWebhookAdminStore, *http.ServeMux) {
 		t.Helper()
 		ui := newTestAdminUI(t)
 		base := ui.alertWebhooks.(*admintest.NoopStore)
@@ -817,6 +826,7 @@ func TestAlertsPage_RetryAllErrors(t *testing.T) {
 		require.NoError(t, err)
 		stub := &failingWebhookAdminStore{
 			NoopStore:    base,
+			countErr:     countErr,
 			listErr:      listErr,
 			retryableErr: retryableErr,
 		}
@@ -829,8 +839,8 @@ func TestAlertsPage_RetryAllErrors(t *testing.T) {
 		return stub, mux
 	}
 
-	t.Run("count error hides retry all", func(t *testing.T) {
-		stub, mux := newUI(t, nil, errors.New("boom"))
+	t.Run("count retryable error hides retry all", func(t *testing.T) {
+		stub, mux := newUI(t, nil, nil, errors.New("boom"))
 		w := requestAdminPage(t, mux, "/admin/alerts")
 		require.Equal(t, http.StatusOK, w.Code)
 		body := w.Body.String()
@@ -839,15 +849,85 @@ func TestAlertsPage_RetryAllErrors(t *testing.T) {
 		assert.Equal(t, 1, stub.retryableCallCount)
 	})
 
-	t.Run("list error skips retryable count", func(t *testing.T) {
-		stub, mux := newUI(t, errors.New("boom"), nil)
+	t.Run("list recent error still renders section and retry all", func(t *testing.T) {
+		stub, mux := newUI(t, nil, errors.New("boom"), nil)
 		w := requestAdminPage(t, mux, "/admin/alerts")
 		require.Equal(t, http.StatusOK, w.Code)
 		body := w.Body.String()
-		assert.NotContains(t, body, "Recent Deliveries")
-		assert.NotContains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
-		assert.Equal(t, 0, stub.retryableCallCount)
+		assert.Contains(t, body, "Recent Deliveries")
+		assert.Contains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
+		assert.Equal(t, 1, stub.retryableCallCount)
 	})
+
+	t.Run("count recent error still renders section and retry all", func(t *testing.T) {
+		stub, mux := newUI(t, errors.New("boom"), nil, nil)
+		w := requestAdminPage(t, mux, "/admin/alerts")
+		require.Equal(t, http.StatusOK, w.Code)
+		body := w.Body.String()
+		assert.Contains(t, body, "Recent Deliveries")
+		assert.Contains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
+		assert.Equal(t, 1, stub.retryableCallCount)
+	})
+}
+
+func TestReadWebhookDeliveryFilter(t *testing.T) {
+	cases := []struct {
+		raw      string
+		wantPage int
+	}{
+		{"", 1},
+		{"0", 1},
+		{"-1", 1},
+		{"abc", 1},
+		{"2", 2},
+		{"1000000", maxAdminPage},
+		{"1000001", 1},
+		{"2147483649", 1},
+	}
+	for _, tc := range cases {
+		q := url.Values{}
+		if tc.raw != "" {
+			q.Set("wh_page", tc.raw)
+		}
+		_, _, _, page := readWebhookDeliveryFilter(q)
+		assert.Equal(t, tc.wantPage, page, "wh_page=%q", tc.raw)
+	}
+}
+
+func TestAlertsPage_WebhookUnsetWithActiveFilterShowsClearableEmptyState(t *testing.T) {
+	ui := newTestAdminUI(t)
+	ui.alerts = alertingtest.QuietWatcher()
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := requestAdminPage(t, mux, "/admin/alerts?wh_status=failed&wh_q=NOPE").Body.String()
+	assert.Contains(t, body, "Recent Deliveries")
+	assert.Contains(t, body, "No posts match.")
+	assert.Contains(t, body, `href="/admin/alerts?wh_status=failed#webhook-deliveries"`)
+}
+
+func TestAlertsPage_ClearedLinksPreserveWebhookParams(t *testing.T) {
+	ui := newTestAdminUI(t)
+	ui.alerts = alertingtest.QuietWatcher()
+	// Seed > adminPageSize cleared alerts so NextURL renders.
+	cleared := make([]alerting.ClearedAlert, adminPageSize+1)
+	for i := range cleared {
+		cleared[i] = alerting.ClearedAlert{
+			Kind:       alerting.AlertQuiet,
+			VehicleID:  "v-1",
+			TripID:     int64(i + 1),
+			RaisedAt:   alertingtest.AlertT0,
+			ClearedAt:  alertingtest.AlertT0.Add(time.Minute),
+			GtfsTripID: "T1",
+		}
+	}
+	ui.clearedAlerts = &fakeClearedAlerts{alerts: cleared}
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := requestAdminPage(t, mux, "/admin/alerts?wh_status=failed&wh_q=T1&wh_page=2").Body.String()
+	assert.Contains(t, body, `href="/admin/alerts?kind=quiet&amp;wh_page=2&amp;wh_q=T1&amp;wh_status=failed#cleared"`)
+	assert.Contains(t, body, `href="/admin/alerts?page=2&amp;wh_page=2&amp;wh_q=T1&amp;wh_status=failed#cleared"`)
 }
 
 func TestAlertsPage_RecentDeliveries_StatusesAndSublines(t *testing.T) {

@@ -1343,7 +1343,7 @@ WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
       OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
       OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
   )
-ORDER BY id DESC
+ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
 -- name: CountRecentAlertWebhooks :one

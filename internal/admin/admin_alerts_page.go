@@ -350,7 +350,22 @@ func alertRowMatches(row alertRow, tripID int64, lowerQ string) bool {
 // kind, "" for every kind, on the route routeID, "" for every route, filtered
 // by q (when non-empty), from page, at the list.
 func clearedAlertsURL(kind, routeID, q string, page int) string {
-	v := clearedAlertsParams(kind, routeID, q)
+	return clearedAlertsURLWithBase(nil, kind, routeID, q, page)
+}
+
+func clearedAlertsURLWithBase(base url.Values, kind, routeID, q string, page int) string {
+	v := make(url.Values, len(base))
+	for k, vals := range base {
+		cp := make([]string, len(vals))
+		copy(cp, vals)
+		v[k] = cp
+	}
+	for _, k := range []string{"kind", "route_id", "q", "page"} {
+		v.Del(k)
+	}
+	for k, vals := range clearedAlertsParams(kind, routeID, q) {
+		v[k] = vals
+	}
 	if page > 1 {
 		v.Set("page", strconv.Itoa(page))
 	}
@@ -386,8 +401,10 @@ func readWebhookDeliveryFilter(query url.Values) (status, kind, q string, page i
 	}
 	q = strings.TrimSpace(withoutLineBreaks.Replace(query.Get("wh_q")))
 	page = 1
-	if p, err := strconv.Atoi(query.Get("wh_page")); err == nil && p >= 1 {
-		page = p
+	if raw := query.Get("wh_page"); raw != "" {
+		if p, err := strconv.Atoi(raw); err == nil && p >= 1 && p <= maxAdminPage {
+			page = p
+		}
 	}
 	return status, kind, q, page
 }
@@ -527,11 +544,11 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		clearedRows = append(clearedRows, newClearedAlertRow(a, ix, loc, now))
 	}
 	clearedKinds := make([]statusLink, 0, len(alertKinds)+1)
-	clearedKinds = append(clearedKinds, statusLink{Label: "All", URL: clearedAlertsURL("", routeID, q, 1), Current: kind == ""})
+	clearedKinds = append(clearedKinds, statusLink{Label: "All", URL: clearedAlertsURLWithBase(query, "", routeID, q, 1), Current: kind == ""})
 	for _, k := range alertKinds {
-		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURL(k.kind, routeID, q, 1), Current: kind == k.kind})
+		clearedKinds = append(clearedKinds, statusLink{Label: k.title, URL: clearedAlertsURLWithBase(query, k.kind, routeID, q, 1), Current: kind == k.kind})
 	}
-	clearSearchURL := strings.TrimSuffix(clearedAlertsURL(kind, routeID, "", 1), "#cleared")
+	clearSearchURL := strings.TrimSuffix(clearedAlertsURLWithBase(query, kind, routeID, "", 1), "#cleared")
 
 	whStatus, whKind, whQ, whPage := readWebhookDeliveryFilter(query)
 	whHasFilter := whStatus != "" || whKind != "" || whQ != ""
@@ -551,6 +568,13 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		} else {
 			failedCount = count
 		}
+		if failedCount > 0 {
+			if retryable, err := ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context()); err != nil {
+				slog.Error("alerts: count retryable alert webhooks", "error", err)
+			} else {
+				retryableCount = retryable
+			}
+		}
 		total, err := ui.alertWebhooks.CountRecentAlertWebhooks(r.Context(), whFilter)
 		if err != nil {
 			slog.Error("alerts: count recent alert webhooks", "error", err)
@@ -561,21 +585,6 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 			} else {
 				recentTotal = total
 				recentEntries = entries
-				if failedCount > 0 {
-					retryable, err := ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context())
-					if err != nil {
-						slog.Error("alerts: count retryable alert webhooks", "error", err)
-					} else {
-						retryableCount = retryable
-					}
-				}
-			}
-		} else if failedCount > 0 {
-			retryable, err := ui.alertWebhooks.CountRetryableAlertWebhooks(r.Context())
-			if err != nil {
-				slog.Error("alerts: count retryable alert webhooks", "error", err)
-			} else {
-				retryableCount = retryable
 			}
 		}
 	}
@@ -592,7 +601,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	if recentTotal > 0 {
 		webhook.TotalPages = (recentTotal + adminPageSize - 1) / adminPageSize
 	}
-	webhook.ShowDeliveries = recentTotal > 0 || len(recentEntries) > 0 || (webhookStatus != nil && whHasFilter)
+	webhook.ShowDeliveries = recentTotal > 0 || len(recentEntries) > 0 || whHasFilter || retryableCount > 0
 	webhook.StatusLinks = []statusLink{
 		{Label: "All", URL: webhookDeliveriesURL(query, "", whKind, whQ, 1), Current: whStatus == ""},
 		{Label: "Delivered", URL: webhookDeliveriesURL(query, "delivered", whKind, whQ, 1), Current: whStatus == "delivered"},
@@ -626,13 +635,13 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		"ClearedRouteID":   routeID,
 		"ClearedExportURL": (&url.URL{Path: "/admin/alerts/cleared.csv", RawQuery: clearedAlertsParams(kind, routeID, q).Encode()}).String(),
 		"ClearedRoute":     routeBadge(ix, routeID),
-		"AllRoutesURL":     clearedAlertsURL(kind, "", q, 1),
+		"AllRoutesURL":     clearedAlertsURLWithBase(query, kind, "", q, 1),
 		"Timezone":         loc.String(),
 		"Shown":            newPagerCount(len(clearedRows), "cleared alert", "cleared alerts"),
 		"PageNum":          page,
 		"HasMore":          hasMore,
-		"PrevURL":          clearedAlertsURL(kind, routeID, q, page-1),
-		"NextURL":          clearedAlertsURL(kind, routeID, q, page+1),
+		"PrevURL":          clearedAlertsURLWithBase(query, kind, routeID, q, page-1),
+		"NextURL":          clearedAlertsURLWithBase(query, kind, routeID, q, page+1),
 		"QuietAfter":       humanizeDuration(ui.alerts.Settings().QuietAfter),
 		"StoppedAfter":     humanizeDuration(ui.alerts.Settings().StoppedAfter),
 		"StoppedRadius":    fmt.Sprintf("%.0f m", alerting.StoppedRadius),

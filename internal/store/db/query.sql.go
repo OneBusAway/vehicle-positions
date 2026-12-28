@@ -2733,7 +2733,7 @@ WHERE ($1::text IS NULL OR status = $1::text)
       OR payload->>'gtfs_trip_id' = $3::text
       OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
   )
-ORDER BY id DESC
+ORDER BY created_at DESC, id DESC
 LIMIT $6 OFFSET $5
 `
 

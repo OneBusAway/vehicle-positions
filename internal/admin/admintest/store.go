@@ -1,8 +1,10 @@
 package admintest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -566,9 +568,9 @@ func (n *NoopStore) ListRecentAlertWebhooks(_ context.Context, filter alerting.W
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
 	var matched []alerting.WebhookOutboxEntry
-	for i := len(n.outbox) - 1; i >= 0; i-- {
-		if matchesWebhookDeliveryFilter(n.outbox[i], filter) {
-			entry := n.outbox[i]
+	for _, e := range n.outbox {
+		if matchesWebhookDeliveryFilter(e, filter) {
+			entry := e
 			if entry.Status == "" {
 				entry.Status = "pending"
 			}
@@ -576,6 +578,12 @@ func (n *NoopStore) ListRecentAlertWebhooks(_ context.Context, filter alerting.W
 			matched = append(matched, entry)
 		}
 	}
+	slices.SortFunc(matched, func(a, b alerting.WebhookOutboxEntry) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
 	if offset >= len(matched) {
 		return nil, nil
 	}

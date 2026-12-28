@@ -1692,3 +1692,41 @@ func TestStore_AlertWebhook_ListAndCountRecent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4, countAll)
 }
+
+func TestStore_AlertWebhook_ListRecentOrderByCreatedAtThenID(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	_, err := st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	enqueue := func(createdAt time.Time, eventID string) int64 {
+		t.Helper()
+		id, err := st.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:       eventID,
+			EventType:     "raised",
+			Payload:       []byte(`{"event":"raised","kind":"quiet","trip_id":4001,"gtfs_trip_id":"T-ORD"}`),
+			NextAttemptAt: createdAt,
+			CreatedAt:     createdAt,
+		})
+		require.NoError(t, err)
+		return id
+	}
+
+	// Enqueue newer CreatedAt first, then older CreatedAt, then two rows with equal CreatedAt.
+	newerID := enqueue(base.Add(2*time.Minute), "evt-ord-newer")
+	olderID := enqueue(base, "evt-ord-older")
+	tieLowID := enqueue(base.Add(time.Minute), "evt-ord-tie-1")
+	tieHighID := enqueue(base.Add(time.Minute), "evt-ord-tie-2")
+	assert.Less(t, newerID, olderID)
+	assert.Less(t, tieLowID, tieHighID)
+
+	got, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	assert.Equal(t, []int64{newerID, tieHighID, tieLowID, olderID},
+		[]int64{got[0].ID, got[1].ID, got[2].ID, got[3].ID})
+}
