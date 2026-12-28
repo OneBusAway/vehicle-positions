@@ -65,6 +65,20 @@ func TestAlerts_NotStarted(t *testing.T) {
 	}
 }
 
+func TestAlerts_NotStartedRequiresThePreviousTripToMatchAServiceRun(t *testing.T) {
+	ix := alertingtest.BlockFixtureIndex(t)
+	w := newBlockWatcher(ix)
+	saturday := alertingtest.OnBlockDay(0, 0, 0).AddDate(0, 0, 3)
+	require.False(t, ix.ActiveOn(ridertest.MustTrip(t, ix, "T1"), "20261121"))
+	require.True(t, ix.ActiveOn(ridertest.MustTrip(t, ix, "T2"), "20261121"))
+
+	// An unscheduled Saturday trip can still be started in the driver app.
+	// It does not establish who is working Saturday's block.
+	trip := alertingtest.BlockRun(7, "van-7", "T1", saturday.Add(8*time.Hour+time.Minute), saturday.Add(8*time.Hour+12*time.Minute))
+	now := saturday.Add(9*time.Hour + 6*time.Minute)
+	assert.Empty(t, w.NotStarted(nil, []model.TripSummary{trip}, now))
+}
+
 // TestAlerts_NotStartedWhileTheVehicleRuns: a vehicle with a trip running is
 // busy, on its block or off it.
 func TestAlerts_NotStartedWhileTheVehicleRuns(t *testing.T) {
