@@ -8,16 +8,13 @@ import (
 )
 
 // startArrivalLearning starts learning stop-to-stop travel times from ended
-// driver trips when ARRIVAL_PREDICTIONS_ENABLED is on, and returns the
-// predictor to place vehicles with and what stops the learning. Off, which is
-// the default, it starts nothing and the predictor is nil: no trip is read,
-// nothing is kept and nothing is predicted.
-func startArrivalLearning(store arrivals.Store, index func() *rider.Index, maxShapeDistance float64) (predict tracking.ArrivalPredictor, stop func()) {
+// driver trips when ARRIVAL_PREDICTIONS_ENABLED is on. Off, the default,
+// it returns nil and does not read the database.
+func startArrivalLearning(store arrivals.Store, index func() *rider.Index, maxShapeDistance float64) *arrivals.Learner {
 	if !config.EnvBoolOrDefault("ARRIVAL_PREDICTIONS_ENABLED", false) {
-		return nil, func() {}
+		return nil
 	}
-	learner := arrivals.StartLearner(store, index, maxShapeDistance, arrivals.LearnInterval)
-	return learner.Predictor(), learner.Stop
+	return arrivals.StartLearner(store, index, maxShapeDistance, arrivals.LearnInterval)
 }
 
 // tripLocator is the locator driver vehicles are placed on their trips with:

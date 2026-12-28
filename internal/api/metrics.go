@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
+	"github.com/OneBusAway/vehicle-positions/internal/arrivals"
 	"github.com/OneBusAway/vehicle-positions/internal/config"
 	"github.com/OneBusAway/vehicle-positions/internal/feedhealth"
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -154,6 +155,11 @@ type RetentionStatsProvider interface {
 	RetentionStats() retention.RetentionStats
 }
 
+// ArrivalReloadStatsProvider supplies a snapshot of arrivals table reads.
+type ArrivalReloadStatsProvider interface {
+	ArrivalReloadStats() *arrivals.ReloadStats
+}
+
 // HandleMetrics serves the counts the Health page shows, the schedule the
 // Overview names and the open alerts, in the Prometheus text format. It is
 // written by hand: the format is a few lines of text, and the counts already
@@ -164,7 +170,7 @@ type RetentionStatsProvider interface {
 // commit. The GTFS source URL is left out, since an agency's feed URL can
 // carry its API key. Working out the alerts reads the active and recent trips,
 // the same two queries the Alerts page makes each time it reloads.
-func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth, poolStats DatabasePoolStatsProvider, retentionStats RetentionStatsProvider) http.HandlerFunc {
+func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *feedhealth.FeedHealth, poolStats DatabasePoolStatsProvider, retentionStats RetentionStatsProvider, arrivalStats ArrivalReloadStatsProvider) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var out bytes.Buffer
 		snap := health.Snapshot()
@@ -255,6 +261,23 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 				"Routes in the GTFS schedule in use.", metricSample{value: uint64(stats.Routes)})
 			writeMetric(&out, "vehicle_positions_gtfs_trips", "gauge",
 				"Trips in the GTFS schedule in use.", metricSample{value: uint64(stats.Trips)})
+		}
+
+		if arrivalStats != nil {
+			if stats := arrivalStats.ArrivalReloadStats(); stats != nil {
+				writeMetric(&out, "vehicle_positions_arrival_table_reloads_total", "counter",
+					"Completed reads of the learned arrival travel times since startup, by outcome.",
+					metricSample{labels: metricLabel("outcome", "success"), value: stats.Success},
+					metricSample{labels: metricLabel("outcome", "error"), value: stats.Errors})
+				writeMetric(&out, "vehicle_positions_arrival_table_rows", "gauge",
+					"Learned stop-pair, day-type and hour rows used by arrival predictions.",
+					metricSample{value: uint64(stats.Rows)})
+				if !stats.LastSuccess.IsZero() {
+					writeMetric(&out, "vehicle_positions_arrival_table_last_success_timestamp_seconds", "gauge",
+						"When the learned arrival travel times were last read successfully, in Unix seconds.",
+						metricSample{value: uint64(stats.LastSuccess.Unix())})
+				}
+			}
 		}
 
 		listed := uint64(1)

@@ -56,11 +56,11 @@ func TestStartArrivalLearning_OnlyWhenTurnedOn(t *testing.T) {
 			ix := reportingtest.ReportFixtureIndex(t)
 			st := &askedStore{}
 
-			predict, stop := startArrivalLearning(st, func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance)
-			stop()
+			learner := startArrivalLearning(st, func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance)
+			learner.Stop()
 
 			assert.Equal(t, tc.learns, st.asked.Load() > 0)
-			assert.Equal(t, tc.learns, predict != nil)
+			assert.Equal(t, tc.learns, learner.Predictor() != nil)
 		})
 	}
 }
@@ -80,8 +80,9 @@ func TestStartArrivalLearning_LearnsTheFixtureDay(t *testing.T) {
 	trips, trails := reportingtest.ReportFixtureTrips(t, ix)
 	storetest.StoreReportDay(t, st, trips, trails)
 
-	predict, stop := startArrivalLearning(st, func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance)
-	t.Cleanup(stop)
+	learner := startArrivalLearning(st, func() *rider.Index { return ix }, rider.DefaultThresholds().MaxShapeDistance)
+	t.Cleanup(learner.Stop)
+	predict := learner.Predictor()
 
 	require.Eventually(t, func() bool { return len(storetest.LearnedTrips(t, st)) == len(trips) }, 10*time.Second, 20*time.Millisecond,
 		"every ended trip is done with, the ones with nothing to learn from too")

@@ -902,6 +902,7 @@ scrape_configs:
 | `vehicle_positions_vehicles_reporting` | Vehicles with a report accepted in the last full minute. |
 | `vehicle_positions_gtfs_checked_timestamp_seconds` | When the schedule was last loaded or confirmed unchanged. |
 | `vehicle_positions_gtfs_loaded_timestamp_seconds`, `_gtfs_routes`, `_gtfs_trips` | When the schedule was downloaded, and its size. |
+| `vehicle_positions_arrival_table_reloads_total{outcome}`, `vehicle_positions_arrival_table_rows`, `vehicle_positions_arrival_table_last_success_timestamp_seconds` | Successful and failed reads of learned arrival times, the number of stop-pair and time rows used for predictions, and the last successful read in Unix seconds. Present only with arrival predictions enabled. The last-success sample appears after the first successful read. |
 | `vehicle_positions_gtfs_service_ends_timestamp_seconds` | When the loaded timetable’s last scheduled trip finishes, including overnight and frequency runs. Omitted when there is no scheduled service. |
 | `vehicle_positions_alerts{kind}` | Open alerts by kind, as the Alerts page lists them. `vehicle_positions_alerts_listed` is 0 when the database could not be read and the alerts are missing. |
 | `vehicle_positions_build_info{goversion,revision}` | Always 1. The published image is built without git, so its `revision` is `unknown`. |
