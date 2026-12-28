@@ -921,6 +921,9 @@ func shapeFor(cache map[string]*ShapeGeom, shape *gtfs.Shape) *ShapeGeom {
 	points := make([]LatLon, len(shape.Points))
 	for i, p := range shape.Points {
 		points[i] = LatLon{Lat: p.Latitude, Lon: p.Longitude}
+		if !points[i].validCoordinates() {
+			return nil
+		}
 	}
 	geom := NewShapeGeom(points)
 	if geom.Length == 0 {
@@ -1097,12 +1100,13 @@ func feedShapeEnd(shape *gtfs.Shape) float64 {
 	return 0
 }
 
-// stopPos returns the coordinates of a stop, if it has any.
+// stopPos returns a stop's coordinates if they fall within latitude and longitude bounds.
 func stopPos(stop *gtfs.Stop) (LatLon, bool) {
 	if stop == nil || stop.Latitude == nil || stop.Longitude == nil {
 		return LatLon{}, false
 	}
-	return LatLon{Lat: *stop.Latitude, Lon: *stop.Longitude}, true
+	pos := LatLon{Lat: *stop.Latitude, Lon: *stop.Longitude}
+	return pos, pos.validCoordinates()
 }
 
 func stopID(stop *gtfs.Stop) string {
