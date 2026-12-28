@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -92,6 +93,30 @@ class HistoryUploaderTest {
         }
         server.close()
     }
+
+    @Test fun `an expired fix behind newer ones is dropped before upload`() = runTest {
+        val now = 1_000_000L
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(201).body("""{"saved":2,"invalid":0}""").build())
+            val recent = listOf(now - 20, now - 10)
+            val file = tmp.newFile()
+            val queue = FileOfflineFixQueue(file)
+            listOf(recent[0], now - MAX_HISTORY_AGE_SEC - 1, recent[1]).forEach {
+                queue.add(queuedFix("van-1", timestamp = it))
+            }
+            val uploader = uploaderFor(ApiFactory { "jwt" }.create(server.url("/").toString()), queue)
+            val counted = reportsWaiting(queue.contents.first(), signedInDriver, now)?.count
+
+            assertEquals(HistoryUpload.BATCH_SENT, uploader.upload(nowEpochSec = now))
+
+            assertEquals(1, server.requestCount)
+            assertEquals("one expired fix was never sent", recent, timestampsIn(server.takeRequest()))
+            assertEquals("waiting count agrees with the request", recent.size, counted)
+            assertTrue(FileOfflineFixQueue(file).oldest(10).isEmpty())
+        }
+    }
+
 
     // A phone coming out of a dead zone is often on weak 2G, about 2,500 bytes a second up. A batch that can't go inside
     // the call's ten second timeout there is kept and starts over each time, so it never goes. Eight seconds leaves room
@@ -182,8 +207,8 @@ class HistoryUploaderTest {
         val readGate = CompletableDeferred<Unit>()
         val readingStarted = CompletableDeferred<Unit>()
         val queue = object : OfflineFixQueue by inner {
-            override suspend fun oldest(max: Int): List<LocationReportDto> {
-                val items = inner.oldest(max)
+            override suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>? {
+                val items = inner.oldestForUpload(max, account, nowEpochSec)
                 readingStarted.complete(Unit)
                 readGate.await()
                 return items
@@ -315,8 +340,8 @@ class HistoryUploaderTest {
             }
         }
         val rotatingQueue = object : OfflineFixQueue by inner {
-            override suspend fun oldest(max: Int): List<LocationReportDto> {
-                val items = inner.oldest(max)
+            override suspend fun oldestForUpload(max: Int, account: String, nowEpochSec: Long): List<LocationReportDto>? {
+                val items = inner.oldestForUpload(max, account, nowEpochSec)
                 sessions.saveRefreshed(IssuedTokens("jwt-2", "r-2", 1900L, 1010L), spentRefreshToken = "r-1")
                 return items
             }
