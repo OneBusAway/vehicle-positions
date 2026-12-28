@@ -163,7 +163,12 @@ internal fun TripPanel(
                 val adherence = state.tracking.adherence
                 StopList(
                     geometry = geometry,
-                    rows = stopRows(geometry.stops, adherence?.let { geometry.stops.indexOf(it.nextStop) }, unfolded),
+                    rows = stopRows(
+                        geometry.stops,
+                        adherence?.let { geometry.stops.indexOf(it.nextStop) },
+                        unfolded,
+                        reachedLastStop = state.tracking.reachedLastStop,
+                    ),
                     vehicleId = state.activeTrip?.vehicleId.orEmpty(),
                     model = model,
                     vehicleTone = vehicleTone(adherence, state.tracking.problem),
