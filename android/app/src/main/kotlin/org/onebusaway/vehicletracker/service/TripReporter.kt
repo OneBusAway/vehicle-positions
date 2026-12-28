@@ -197,6 +197,7 @@ class TripReporter @Inject constructor(
                 runCatching { e.response()?.errorBody()?.string() }
                     .getOrNull()
                     ?.contains("timestamp") == true
+            if (!is400WithTimestamp) consecutiveTimestampRejects = 0
             when {
                 e.code() == 401 -> refreshProblem(sendProblem = TrackingProblem.AUTH_EXPIRED)
                 e.code() == 429 -> Unit // rate-limited: drop silently, keep current status
@@ -227,6 +228,7 @@ class TripReporter @Inject constructor(
             }
             return false
         } catch (e: IOException) {
+            consecutiveTimestampRejects = 0
             // Too late for the realtime feed by the time it could go, but it is still where the bus
             // was: kept for location history.
             AppLog.w(TAG, "Queueing location report for history after network failure", e)
