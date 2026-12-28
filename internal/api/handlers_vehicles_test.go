@@ -789,6 +789,7 @@ func TestHandleListVehicles_FilterParams(t *testing.T) {
 	}{
 		{name: "no filters", query: "", wantStatus: http.StatusOK},
 		{name: "search term", query: "?q=bus-10", wantStatus: http.StatusOK, wantQ: "bus-10"},
+		{name: "spaces around the search term", query: "?q=+bus-10+", wantStatus: http.StatusOK, wantQ: "bus-10"},
 		{name: "agency tag", query: "?agency_tag=nairobi", wantStatus: http.StatusOK, wantAgency: "nairobi"},
 		{name: "both filters", query: "?q=bus&agency_tag=nairobi", wantStatus: http.StatusOK, wantQ: "bus", wantAgency: "nairobi"},
 		{name: "empty q does not filter", query: "?q=", wantStatus: http.StatusOK},

@@ -943,6 +943,7 @@ func TestHandleListUsers_FilterParams(t *testing.T) {
 	}{
 		{name: "no filters", query: "", wantStatus: http.StatusOK},
 		{name: "search term", query: "?q=amina", wantStatus: http.StatusOK, wantQ: "amina"},
+		{name: "spaces around the search term", query: "?q=+amina+", wantStatus: http.StatusOK, wantQ: "amina"},
 		{name: "empty q does not filter", query: "?q=", wantStatus: http.StatusOK},
 		{name: "role driver", query: "?role=driver", wantStatus: http.StatusOK, wantRole: "driver"},
 		{name: "role admin", query: "?role=admin", wantStatus: http.StatusOK, wantRole: "admin"},

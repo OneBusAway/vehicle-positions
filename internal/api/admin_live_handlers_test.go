@@ -305,6 +305,18 @@ func TestHandleListTrips_BadStatus(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+// TestHandleListTrips_TrimsQuery: spaces around q are dropped, as on the
+// vehicles and users list endpoints.
+func TestHandleListTrips_TrimsQuery(t *testing.T) {
+	fake := &apitest.FakeTripLister{}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips?q=+t-41+", nil)
+	w := httptest.NewRecorder()
+	HandleListTrips(fake).ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "t-41", fake.Captured.Q)
+}
+
 // TestHandleListTrips_QueryLengthCap verifies q shares httpx.MaxFieldLength
 // with the vehicles and users list endpoints rather than forwarding unbounded
 // ILIKE patterns to Postgres.

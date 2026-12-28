@@ -2436,6 +2436,27 @@ func TestUsersPage_FilterFormPrefills(t *testing.T) {
 		"the hide-deactivated toggle must keep the search in progress")
 }
 
+// TestListPages_TrimTheSearch: a pasted search often carries a space at either
+// end, and the vehicle, user and trip lists search for what is between them.
+func TestListPages_TrimTheSearch(t *testing.T) {
+	ui := newTestAdminUI(t)
+	vehicles := newFakeVehicleStore(seedVehicles(3)...)
+	wireFakeVehicleStore(ui, vehicles)
+	users := newFakeUserStore(seedUsers(3)...)
+	wireFakeUserStore(ui, users, newFakeAssignmentStore())
+	trips := &apitest.FakeTripLister{}
+	ui.trips = trips
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	getAdminPage(t, mux, "/admin/vehicles?q=+bus+10+")
+	assert.Equal(t, "bus 10", vehicles.gotFilter.Q)
+	getAdminPage(t, mux, "/admin/users?q=+amina+")
+	assert.Equal(t, "amina", users.gotFilter.Q)
+	getAdminPage(t, mux, "/admin/trips?q=+t-41+")
+	assert.Equal(t, "t-41", trips.Captured.Q)
+}
+
 // TestVehiclesPage_RejectsOverlongQuery verifies the page enforces the same
 // length cap on q as the JSON endpoint, rather than passing an unbounded
 // search string through to Postgres.

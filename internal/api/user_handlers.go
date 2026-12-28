@@ -53,7 +53,7 @@ func HandleListUsers(st store.UserPager) http.HandlerFunc {
 		}
 
 		query := r.URL.Query()
-		q := query.Get("q")
+		q := strings.TrimSpace(query.Get("q"))
 		if err := httpx.ValidateListQuery(q); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

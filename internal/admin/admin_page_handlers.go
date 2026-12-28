@@ -702,7 +702,7 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
 
-	q := query.Get("q")
+	q := strings.TrimSpace(query.Get("q"))
 	if err := httpx.ValidateListQuery(q); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1055,7 +1055,7 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
 
-	q := query.Get("q")
+	q := strings.TrimSpace(query.Get("q"))
 	if err := httpx.ValidateListQuery(q); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1761,7 +1761,7 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	filters := tripListFilters{
 		VehicleID: query.Get("vehicle_id"),
 		RouteID:   query.Get("route_id"),
-		Query:     query.Get("q"),
+		Query:     strings.TrimSpace(query.Get("q")),
 		From:      query.Get("from"),
 		Through:   query.Get("through"),
 	}
