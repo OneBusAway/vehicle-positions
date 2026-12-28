@@ -15,6 +15,10 @@ type Run struct {
 	Trip *rider.TripInfo
 	// DayStart is when the run's service day began.
 	DayStart time.Time
+	// TimetableOrigin shifts the template clock to an exact frequency run.
+	// A zero value uses DayStart for regular trips and skips scoring for
+	// frequency trips whose run has no known timetable.
+	TimetableOrigin time.Time
 	// Reached is when the vehicle reached each of the trip's stops, and for
 	// the first stop left it, as Reached works it out of a trail. A stop's
 	// time is zero when it is not known.
@@ -85,8 +89,8 @@ func (s *Scores) add(timetable, delay, learned time.Duration) {
 //
 // A prediction is made at a stop, where the delay is measured as tracking
 // measures it there, and not between stops: the part of a stretch still ahead
-// of a vehicle on it is not replayed. A trip in frequencies.txt teaches and
-// is not scored, having no timetable to predict against.
+// of a vehicle on it is not replayed. A headway run teaches. An exact frequency
+// run is also scored when its timetable origin is known.
 func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 	table := NewTable(nil)
 	var report Report
@@ -120,12 +124,16 @@ func Replay(runs iter.Seq[Run], tz *time.Location, scoreFrom time.Time) Report {
 			first = day
 		}
 		report.Runs++
-		if !day.Before(scoreFrom) && !run.Trip.InFrequencies() {
+		origin := run.TimetableOrigin
+		if origin.IsZero() && !run.Trip.InFrequencies() {
+			origin = day
+		}
+		if !day.Before(scoreFrom) && !origin.IsZero() {
 			week := daysBetween(first, day, tz) / 7
 			for len(report.ByWeek) <= week {
 				report.ByWeek = append(report.ByWeek, Scores{})
 			}
-			report.score(table, run, tz, &report.ByWeek[week])
+			report.score(table, run, origin, tz, &report.ByWeek[week])
 		}
 		stretches := stretchesBetween(run.Trip, run.Reached, tz)
 		report.Stretches += len(stretches)
@@ -155,26 +163,26 @@ func daysBetween(a, b time.Time, tz *time.Location) int {
 
 // score adds what table predicts from each stop run reached, for every stop
 // after it that the run also reached.
-func (r *Report) score(table *Table, run Run, tz *time.Location, week *Scores) {
+func (r *Report) score(table *Table, run Run, origin time.Time, tz *time.Location, week *Scores) {
 	stops := run.Trip.StopTimes
 	for i, now := range run.Reached {
 		if now.IsZero() || !timed(run.Trip, i) {
 			continue
 		}
 		// Leaving the first stop, the vehicle is as late as it left.
-		delay := now.Sub(run.DayStart.Add(stops[0].Departure))
+		delay := now.Sub(origin.Add(stops[0].Departure))
 		if i > 0 {
-			delay = tracking.DeviationAtStop(stops[i], run.DayStart, now)
+			delay = tracking.DeviationAtStop(stops[i], origin, now)
 		}
 		if delay.Abs() > tracking.MaxScheduleDeviation {
 			continue
 		}
-		for _, a := range predictFrom(table, run.Trip, run.DayStart, tz, i, 0, now, delay) {
+		for _, a := range predictFrom(table, run.Trip, origin, tz, i, 0, now, delay) {
 			if a.Stop == i || run.Reached[a.Stop].IsZero() {
 				continue
 			}
 			got := run.Reached[a.Stop]
-			scheduled := run.DayStart.Add(stops[a.Stop].Arrival)
+			scheduled := origin.Add(stops[a.Stop].Arrival)
 			misses := [3]time.Duration{got.Sub(scheduled).Abs(), got.Sub(scheduled.Add(delay.Round(time.Second))).Abs(), got.Sub(a.At).Abs()}
 
 			band := 0
