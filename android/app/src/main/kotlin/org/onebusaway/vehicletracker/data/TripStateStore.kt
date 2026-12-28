@@ -78,6 +78,11 @@ data class UnconfirmedEnd(
     val endedAtEpochSec: Long? = null,
     val serverUrl: String? = null,
 ) {
+    /** Trip and driver ids belong to a server. The timestamp describes the end and is not part of its identity. */
+    internal fun sameTrip(other: UnconfirmedEnd): Boolean =
+        tripDbId == other.tripDbId && driverId == other.driverId &&
+            (serverUrl == other.serverUrl || sameServer(serverUrl, other.serverUrl))
+
     /**
      * Only the trip's own driver, on the trip's own server, can send its end: anywhere else the
      * server answers 404, as trip and driver ids are numbered per server, and a 404 would clear it
@@ -149,8 +154,8 @@ interface TripStateStore {
      */
     suspend fun endActiveTripLocally(signedInDriverId: String?)
 
-    /** Drops the end of [tripDbId] once the server has confirmed it, and only that one. */
-    suspend fun clearUnconfirmedEnd(tripDbId: Long)
+    /** Drops [end] once its server has confirmed it. */
+    suspend fun clearUnconfirmedEnd(end: UnconfirmedEnd)
     suspend fun addRecentRoute(routeId: String)
 }
 
@@ -353,15 +358,15 @@ class DataStoreTripStateStore(
                 val owner = prefs[Keys.TRIP_DRIVER_ID] ?: signedInDriverId
                 val ends = prefs.unconfirmedEnds()
                 val end = UnconfirmedEnd(tripDbId, owner, now(), prefs[Keys.TRIP_SERVER_URL])
-                prefs.writeUnconfirmedEnds(if (ends.any { it.tripDbId == tripDbId }) ends else ends + end)
+                prefs.writeUnconfirmedEnds(if (ends.any { it.sameTrip(end) }) ends else ends + end)
             }
             prefs.removeActiveTrip()
         }
     }
 
-    override suspend fun clearUnconfirmedEnd(tripDbId: Long) {
+    override suspend fun clearUnconfirmedEnd(end: UnconfirmedEnd) {
         dataStore.edit { prefs ->
-            prefs.writeUnconfirmedEnds(prefs.unconfirmedEnds().filter { it.tripDbId != tripDbId })
+            prefs.writeUnconfirmedEnds(prefs.unconfirmedEnds().filterNot { it.sameTrip(end) })
         }
     }
 
