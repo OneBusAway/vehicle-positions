@@ -249,33 +249,10 @@ func (s *Store) RecordRidePoints(ctx context.Context, rideID, riderID string, po
 	if len(points) > 0 {
 		params := make([]db.InsertRidePointParams, 0, len(points))
 		for _, p := range points {
-			params = append(params, db.InsertRidePointParams{
-				RideID:                   rideID,
-				Latitude:                 p.Latitude,
-				Longitude:                p.Longitude,
-				Accuracy:                 optionalFloat(p.Accuracy),
-				Speed:                    optionalFloat(p.Speed),
-				Bearing:                  optionalFloat(p.Bearing),
-				Timestamp:                p.Timestamp,
-				Outcome:                  p.Outcome,
-				Corroboration:            p.Corroboration,
-				AlongShape:               pgtype.Float8{Float64: p.AlongShape, Valid: true},
-				DistanceToShape:          pgtype.Float8{Float64: p.DistanceToShape, Valid: true},
-				ScheduleDeviationSeconds: optionalInt4(p.ScheduleDeviationSeconds),
-			})
+			params = append(params, insertRidePointParam(rideID, p))
 		}
-		results := qtx.InsertRidePoint(ctx, params)
-		var insertErr error
-		results.Exec(func(_ int, err error) {
-			if err != nil && insertErr == nil {
-				insertErr = err
-			}
-		})
-		if err := results.Close(); err != nil && insertErr == nil {
-			insertErr = err
-		}
-		if insertErr != nil {
-			return fmt.Errorf("insert ride points: %w", insertErr)
+		if err := execBatchFirstErr(qtx.InsertRidePoint(ctx, params)); err != nil {
+			return fmt.Errorf("insert ride points: %w", err)
 		}
 	}
 
@@ -503,6 +480,45 @@ func rideFromRow(row db.Ride) *Ride {
 		ride.EndedAt = &endedAt
 	}
 	return ride
+}
+
+// insertRidePointParam maps a RidePointRecord to sqlc batch insert parameters.
+// InsertRecoveredRidePointParams converts directly from this struct.
+func insertRidePointParam(rideID string, p RidePointRecord) db.InsertRidePointParams {
+	return db.InsertRidePointParams{
+		RideID:                   rideID,
+		Latitude:                 p.Latitude,
+		Longitude:                p.Longitude,
+		Accuracy:                 optionalFloat(p.Accuracy),
+		Speed:                    optionalFloat(p.Speed),
+		Bearing:                  optionalFloat(p.Bearing),
+		Timestamp:                p.Timestamp,
+		Outcome:                  p.Outcome,
+		Corroboration:            p.Corroboration,
+		AlongShape:               pgtype.Float8{Float64: p.AlongShape, Valid: true},
+		DistanceToShape:          pgtype.Float8{Float64: p.DistanceToShape, Valid: true},
+		ScheduleDeviationSeconds: optionalInt4(p.ScheduleDeviationSeconds),
+	}
+}
+
+type batchExecResults interface {
+	Exec(func(int, error))
+	Close() error
+}
+
+// execBatchFirstErr drains a sqlc :batchexec result stream and closes it,
+// returning the first error reported by Exec or Close.
+func execBatchFirstErr(results batchExecResults) error {
+	var firstErr error
+	results.Exec(func(_ int, err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	})
+	if err := results.Close(); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
 }
 
 // optionalInt4 converts an *int to a pgtype.Int4 (NULL when nil).
