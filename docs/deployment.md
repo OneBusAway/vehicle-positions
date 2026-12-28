@@ -1050,8 +1050,9 @@ or deactivate it.
 The upgrade that adds migration 000046 removes the spaces around vehicle
 labels, agency tags and user names saved by earlier versions, so a vehicle
 tagged `north ` now matches the `north` filter. A user whose name was blank
-gets their email address as the name. To list them after you upgrade, so you
-can give each one a real name:
+gets their email address as the name. To list them, run this right after you
+upgrade. It also lists anyone whose name was already their email address, so
+check each one before you change it:
 
 ```bash
 sudo -u postgres psql -d vehicle_positions -c "SELECT id, email FROM users
