@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
@@ -280,6 +281,85 @@ func (s *Store) ListFailedAlertWebhooks(ctx context.Context, limit, offset int) 
 		}
 		if r.AlertHistoryID.Valid {
 			entries[i].AlertHistoryID = &r.AlertHistoryID.Int64
+		}
+	}
+	return entries, nil
+}
+
+func webhookDeliveryFilterArgs(filter alerting.WebhookDeliveryFilter) (status, kind, gtfsTripID pgtype.Text, tripID pgtype.Int8) {
+	if filter.Status != "" {
+		status = pgtype.Text{String: filter.Status, Valid: true}
+	}
+	if filter.Kind != "" {
+		kind = pgtype.Text{String: filter.Kind, Valid: true}
+	}
+	if q := strings.TrimSpace(filter.TripQuery); q != "" {
+		gtfsTripID = pgtype.Text{String: q, Valid: true}
+		if id, err := strconv.ParseInt(q, 10, 64); err == nil {
+			tripID = pgtype.Int8{Int64: id, Valid: true}
+		}
+	}
+	return status, kind, gtfsTripID, tripID
+}
+
+// CountRecentAlertWebhooks returns the number of outbox rows matching filter.
+func (s *Store) CountRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) (int, error) {
+	status, kind, gtfsTripID, tripID := webhookDeliveryFilterArgs(filter)
+	count, err := s.queries.CountRecentAlertWebhooks(ctx, db.CountRecentAlertWebhooksParams{
+		Status:     status,
+		Kind:       kind,
+		GtfsTripID: gtfsTripID,
+		TripID:     tripID,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count recent alert webhooks: %w", err)
+	}
+	return int(count), nil
+}
+
+// ListRecentAlertWebhooks returns recent outbox rows matching filter, newest first.
+func (s *Store) ListRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) ([]alerting.WebhookOutboxEntry, error) {
+	limit := filter.Limit
+	if limit < 1 {
+		limit = 10
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	status, kind, gtfsTripID, tripID := webhookDeliveryFilterArgs(filter)
+	rows, err := s.queries.ListRecentAlertWebhooks(ctx, db.ListRecentAlertWebhooksParams{
+		Status:      status,
+		Kind:        kind,
+		GtfsTripID:  gtfsTripID,
+		TripID:      tripID,
+		LimitCount:  int32(limit),
+		OffsetCount: int32(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list recent alert webhooks: %w", err)
+	}
+	entries := make([]alerting.WebhookOutboxEntry, len(rows))
+	for i, r := range rows {
+		entries[i] = alerting.WebhookOutboxEntry{
+			ID:            r.ID,
+			EventID:       r.EventID,
+			EventType:     r.EventType,
+			Payload:       r.Payload,
+			Status:        r.Status,
+			Attempts:      int(r.Attempts),
+			NextAttemptAt: r.NextAttemptAt.Time,
+			LastError:     r.LastError,
+			CreatedAt:     r.CreatedAt.Time,
+			AlertOver:     r.AlertOver,
+			Superseded:    r.Superseded,
+		}
+		if r.AlertHistoryID.Valid {
+			entries[i].AlertHistoryID = &r.AlertHistoryID.Int64
+		}
+		if r.DeliveredAt.Valid {
+			t := r.DeliveredAt.Time
+			entries[i].DeliveredAt = &t
 		}
 	}
 	return entries, nil

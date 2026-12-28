@@ -1317,6 +1317,47 @@ WHERE status = 'failed'
 ORDER BY id DESC
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
+-- name: ListRecentAlertWebhooks :many
+-- Keep the WHERE predicate identical to CountRecentAlertWebhooks.
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, last_error, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+  AND (sqlc.narg(kind)::text IS NULL OR payload->>'kind' = sqlc.narg(kind)::text)
+  AND (
+      sqlc.narg(gtfs_trip_id)::text IS NULL
+      OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
+      OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
+  )
+ORDER BY id DESC
+LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: CountRecentAlertWebhooks :one
+-- Keep the WHERE predicate identical to ListRecentAlertWebhooks.
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+  AND (sqlc.narg(kind)::text IS NULL OR payload->>'kind' = sqlc.narg(kind)::text)
+  AND (
+      sqlc.narg(gtfs_trip_id)::text IS NULL
+      OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
+      OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
+  );
+
 -- name: RetryFailedAlertWebhook :execrows
 -- A raised post is left failed once its alert is over with no cleared post to
 -- follow it: the server restarted in between, and the receiver would show the

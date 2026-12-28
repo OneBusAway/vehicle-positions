@@ -440,6 +440,38 @@ func (q *Queries) CountPendingAlertWebhooks(ctx context.Context) (int32, error) 
 	return column_1, err
 }
 
+const countRecentAlertWebhooks = `-- name: CountRecentAlertWebhooks :one
+SELECT COUNT(*)::int
+FROM alert_webhook_outbox
+WHERE ($1::text IS NULL OR status = $1::text)
+  AND ($2::text IS NULL OR payload->>'kind' = $2::text)
+  AND (
+      $3::text IS NULL
+      OR payload->>'gtfs_trip_id' = $3::text
+      OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
+  )
+`
+
+type CountRecentAlertWebhooksParams struct {
+	Status     pgtype.Text
+	Kind       pgtype.Text
+	GtfsTripID pgtype.Text
+	TripID     pgtype.Int8
+}
+
+// Keep the WHERE predicate identical to ListRecentAlertWebhooks.
+func (q *Queries) CountRecentAlertWebhooks(ctx context.Context, arg CountRecentAlertWebhooksParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countRecentAlertWebhooks,
+		arg.Status,
+		arg.Kind,
+		arg.GtfsTripID,
+		arg.TripID,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countRetryableAlertWebhooks = `-- name: CountRetryableAlertWebhooks :one
 SELECT COUNT(*)::int
 FROM alert_webhook_outbox
@@ -2665,6 +2697,102 @@ func (q *Queries) ListPendingRideBatches(ctx context.Context) ([]PendingPosition
 			&i.Records,
 			&i.Progress,
 			&i.RetainedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentAlertWebhooks = `-- name: ListRecentAlertWebhooks :many
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, last_error, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE ($1::text IS NULL OR status = $1::text)
+  AND ($2::text IS NULL OR payload->>'kind' = $2::text)
+  AND (
+      $3::text IS NULL
+      OR payload->>'gtfs_trip_id' = $3::text
+      OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
+  )
+ORDER BY id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListRecentAlertWebhooksParams struct {
+	Status      pgtype.Text
+	Kind        pgtype.Text
+	GtfsTripID  pgtype.Text
+	TripID      pgtype.Int8
+	OffsetCount int32
+	LimitCount  int32
+}
+
+type ListRecentAlertWebhooksRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	LastError      string
+	CreatedAt      pgtype.Timestamptz
+	DeliveredAt    pgtype.Timestamptz
+	AlertOver      bool
+	Superseded     bool
+}
+
+// Keep the WHERE predicate identical to CountRecentAlertWebhooks.
+func (q *Queries) ListRecentAlertWebhooks(ctx context.Context, arg ListRecentAlertWebhooksParams) ([]ListRecentAlertWebhooksRow, error) {
+	rows, err := q.db.Query(ctx, listRecentAlertWebhooks,
+		arg.Status,
+		arg.Kind,
+		arg.GtfsTripID,
+		arg.TripID,
+		arg.OffsetCount,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentAlertWebhooksRow
+	for rows.Next() {
+		var i ListRecentAlertWebhooksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.AlertHistoryID,
+			&i.EventType,
+			&i.Payload,
+			&i.Status,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.DeliveredAt,
+			&i.AlertOver,
+			&i.Superseded,
 		); err != nil {
 			return nil, err
 		}

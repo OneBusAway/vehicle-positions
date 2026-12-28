@@ -1552,3 +1552,143 @@ func TestStore_AlertWebhookOutbox_ClaimLeaseSeparateFromRetrySchedule(t *testing
 	assert.Equal(t, id, scheduled[0].ID)
 	assert.True(t, scheduled[0].NextAttemptAt.Equal(retryAt))
 }
+
+func TestStore_AlertWebhook_ListAndCountRecent(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	_, err := st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	trip := storetest.StartAlertTrip(t, st)
+	alertID, err := st.RaiseAlert(ctx, alertingtest.Alert(alerting.AlertQuiet, base, trip, base.Add(4*time.Minute)))
+	require.NoError(t, err)
+
+	enqueue := func(alertHistID *int64, eventType, kind string, tripID int64, gtfsTripID string, createdAt time.Time) int64 {
+		t.Helper()
+		payload := fmt.Sprintf(`{"event":%q,"kind":%q,"trip_id":%d,"gtfs_trip_id":%q,"vehicle_id":"bus-1"}`,
+			eventType, kind, tripID, gtfsTripID)
+		id, err := st.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:        uuid.NewString(),
+			AlertHistoryID: alertHistID,
+			EventType:      eventType,
+			Payload:        []byte(payload),
+			NextAttemptAt:  createdAt.Add(time.Minute),
+			CreatedAt:      createdAt,
+		})
+		require.NoError(t, err)
+		return id
+	}
+
+	// 1. Oldest: failed raised row whose alert clears -> alert_over=true, superseded=true (later row same key).
+	idFailedEnded := enqueue(&alertID, "raised", alerting.AlertQuiet, 3001, "T-REC-1", base)
+	require.NoError(t, st.FailAlertWebhookAttempt(ctx, idFailedEnded, base.Add(time.Minute), 5, 5, "500 down"))
+	require.NoError(t, st.ClearAlert(ctx, alertID, base.Add(2*time.Minute)))
+
+	// 2. Row that failed once and then delivered -> keeps attempts & last_error.
+	idDeliveredAfterFail := enqueue(nil, "cleared", alerting.AlertQuiet, 3001, "T-REC-1", base.Add(time.Minute))
+	require.NoError(t, st.FailAlertWebhookAttempt(ctx, idDeliveredAfterFail, base.Add(2*time.Minute), 2, 5, "timeout once"))
+	deliveredAt := base.Add(3 * time.Minute)
+	require.NoError(t, st.MarkAlertWebhookDelivered(ctx, idDeliveredAfterFail, deliveredAt, 3))
+
+	// 3. Pending row with future next_attempt_at.
+	idPending := enqueue(nil, "raised", alerting.AlertOffRoute, 3002, "T-REC-2", base.Add(2*time.Minute))
+
+	// 4. Newest: failed row (active, not alert_over, not superseded).
+	idFailedActive := enqueue(nil, "raised", alerting.AlertNotMoving, 3003, "T-REC-3", base.Add(3*time.Minute))
+	require.NoError(t, st.FailAlertWebhookAttempt(ctx, idFailedActive, base.Add(4*time.Minute), 5, 5, "502 bad gateway"))
+
+	// Unfiltered: newest-first order across all statuses.
+	total, err := st.CountRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{})
+	require.NoError(t, err)
+	assert.Equal(t, 4, total)
+
+	all, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Limit: 10, Offset: 0})
+	require.NoError(t, err)
+	require.Len(t, all, 4)
+	assert.Equal(t, []int64{idFailedActive, idPending, idDeliveredAfterFail, idFailedEnded},
+		[]int64{all[0].ID, all[1].ID, all[2].ID, all[3].ID})
+
+	// Check status, delivered_at, attempts & last_error on delivered-after-fail row.
+	assert.Equal(t, "delivered", all[2].Status)
+	assert.Equal(t, 3, all[2].Attempts)
+	assert.Equal(t, "timeout once", all[2].LastError)
+	require.NotNil(t, all[2].DeliveredAt)
+	assert.True(t, all[2].DeliveredAt.Equal(deliveredAt))
+
+	// Check AlertOver & Superseded match ListFailedAlertWebhooks semantics.
+	assert.False(t, all[0].AlertOver)
+	assert.False(t, all[0].Superseded)
+	assert.True(t, all[3].AlertOver)
+	assert.True(t, all[3].Superseded)
+
+	failedOnly, err := st.ListFailedAlertWebhooks(ctx, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, failedOnly, 2)
+	assert.Equal(t, failedOnly[0].AlertOver, all[0].AlertOver)
+	assert.Equal(t, failedOnly[0].Superseded, all[0].Superseded)
+	assert.Equal(t, failedOnly[1].AlertOver, all[3].AlertOver)
+	assert.Equal(t, failedOnly[1].Superseded, all[3].Superseded)
+
+	// Status filter.
+	failedCount, err := st.CountRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Status: "failed"})
+	require.NoError(t, err)
+	assert.Equal(t, 2, failedCount)
+	pendingList, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Status: "pending", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, pendingList, 1)
+	assert.Equal(t, idPending, pendingList[0].ID)
+
+	// Kind filter.
+	offRouteList, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Kind: alerting.AlertOffRoute, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, offRouteList, 1)
+	assert.Equal(t, idPending, offRouteList[0].ID)
+
+	// Trip search by numeric trip_id and by gtfs_trip_id.
+	byNum, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{TripQuery: " 3001 ", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, byNum, 2)
+	assert.Equal(t, []int64{idDeliveredAfterFail, idFailedEnded}, []int64{byNum[0].ID, byNum[1].ID})
+
+	byGtfs, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{TripQuery: "T-REC-2", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, byGtfs, 1)
+	assert.Equal(t, idPending, byGtfs[0].ID)
+
+	// Combined filters.
+	combinedFilter := alerting.WebhookDeliveryFilter{Status: "delivered", Kind: alerting.AlertQuiet, TripQuery: "T-REC-1", Limit: 10}
+	combinedCount, err := st.CountRecentAlertWebhooks(ctx, combinedFilter)
+	require.NoError(t, err)
+	assert.Equal(t, 1, combinedCount)
+	combined, err := st.ListRecentAlertWebhooks(ctx, combinedFilter)
+	require.NoError(t, err)
+	require.Len(t, combined, 1)
+	assert.Equal(t, idDeliveredAfterFail, combined[0].ID)
+
+	// Non-matching query.
+	noneCount, err := st.CountRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{TripQuery: "NO-SUCH-TRIP"})
+	require.NoError(t, err)
+	assert.Equal(t, 0, noneCount)
+	none, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{TripQuery: "NO-SUCH-TRIP", Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	// Pagination: count returns filtered total, not page size.
+	page1, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Limit: 2, Offset: 0})
+	require.NoError(t, err)
+	require.Len(t, page1, 2)
+	assert.Equal(t, []int64{idFailedActive, idPending}, []int64{page1[0].ID, page1[1].ID})
+
+	page2, err := st.ListRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Limit: 2, Offset: 2})
+	require.NoError(t, err)
+	require.Len(t, page2, 2)
+	assert.Equal(t, []int64{idDeliveredAfterFail, idFailedEnded}, []int64{page2[0].ID, page2[1].ID})
+
+	countAll, err := st.CountRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{Limit: 2, Offset: 0})
+	require.NoError(t, err)
+	assert.Equal(t, 4, countAll)
+}
