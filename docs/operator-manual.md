@@ -1399,7 +1399,32 @@ vehicles reporting, the reports and the fetches a minute. A vehicle counts once
 in each minute the server accepted a live report from it; a phone uploading
 positions it saved offline does not count. It reloads every minute.
 
-Below them, **Last 24 hours** draws the same three charts an hour at a time,
+**Schedule geometry**, under the tiles, appears only when some trips in your
+GTFS schedule have no usable shape, the line in `shapes.txt` that a vehicle
+follows along the streets. For those trips the server draws straight lines from
+stop to stop instead, a **stop-derived shape**. The card says how many of the
+schedule's trips have one, and lists each route with any: **Indexed trips** is
+how many of the route's trips the server loaded, and **Stop-derived shapes** is
+how many of those have no shape of their own.
+
+Drivers can still pick and run these trips, and their vehicles still show on
+the **Live map** and in the feed. But the real route curves away from the
+straight lines, so the server does not work out how far along the trip the
+vehicle is. For these trips:
+
+- **Live map** leaves out **Schedule**, and the feed gives no delay and no
+  predicted arrivals.
+- **Alerts** never shows the vehicle as **Off route** or **Bunched**. **Gone
+  quiet**, **Not moving** and **Not started** still work.
+- **Analytics** counts the stops it would judge as **No report**, so the trip
+  adds nothing to **On time**, and leaves it out of the gaps between vehicles.
+
+To fix it, ask whoever maintains your GTFS feed to publish a shape for each trip
+on the routes listed: its points in `shapes.txt`, and its `shape_id` in
+`trips.txt`. The card goes away once the server has loaded a schedule where
+every trip has one.
+
+Below the charts, **Last 24 hours** draws the same three an hour at a time,
 and **7 days** beside it switches to the last week. **Show the last 24 hours
 hour by hour** opens a row for each hour, newest first. **Download hourly
 CSV** exports those counts for the selected period with UTC timestamps,
