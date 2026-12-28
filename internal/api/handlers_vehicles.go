@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -167,6 +168,11 @@ func HandleUpsertVehicle(store store.VehicleManager) http.HandlerFunc {
 		if !httpx.DecodeJSONBody(w, r, &req, 8<<10) {
 			return
 		}
+
+		// A stray space makes an agency tag the filter can't match, and a
+		// whitespace-only label would hide the id shown in its place.
+		req.Label = strings.TrimSpace(req.Label)
+		req.AgencyTag = strings.TrimSpace(req.AgencyTag)
 
 		if err := req.Validate(); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

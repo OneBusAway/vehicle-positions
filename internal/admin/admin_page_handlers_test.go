@@ -1365,6 +1365,34 @@ func TestUserCreate(t *testing.T) {
 		assert.Contains(t, w.Body.String(), `value="newguy@test.com"`)
 	})
 
+	t.Run("name of only spaces 422s without creating", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore()
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		w := post(mux, "   ", "newguy@test.com", "longenoughpassword", "driver")
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "name is required")
+		assert.Empty(t, users.users)
+	})
+
+	t.Run("name is saved without the spaces around it", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore()
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		w := post(mux, "  New Guy ", "newguy@test.com", "longenoughpassword", "driver")
+		require.Equal(t, http.StatusSeeOther, w.Code)
+		require.Len(t, users.users, 1)
+		for _, u := range users.users {
+			assert.Equal(t, "New Guy", u.Name)
+		}
+	})
+
 	t.Run("bad role 422s", func(t *testing.T) {
 		ui := newTestAdminUI(t)
 		wireFakeUserStore(ui, newFakeUserStore(), newFakeAssignmentStore())
@@ -1493,6 +1521,35 @@ func TestUserUpdate(t *testing.T) {
 		assert.Equal(t, "new@test.com", users.users[1].Email)
 		assert.Equal(t, "admin", users.users[1].Role)
 		assert.Empty(t, users.passwordUpdates, "password must not be touched when the field is blank")
+	})
+
+	t.Run("name of only spaces 422s without updating", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		wireFakeVehicleStore(ui, newFakeVehicleStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		form := url.Values{"name": {"   "}, "email": {"old@test.com"}, "role": {"driver"}, "password": {""}}
+		w := postTo(mux, "/admin/users/1", form)
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "name is required")
+		assert.Equal(t, "Old Name", users.users[1].Name)
+	})
+
+	t.Run("name is saved without the spaces around it", func(t *testing.T) {
+		ui := newTestAdminUI(t)
+		users := newFakeUserStore(store.UserResponse{ID: 1, Name: "Old Name", Email: "old@test.com", Role: "driver", Active: true})
+		wireFakeUserStore(ui, users, newFakeAssignmentStore())
+		wireFakeVehicleStore(ui, newFakeVehicleStore())
+		mux := http.NewServeMux()
+		RegisterAdminUI(mux, ui)
+
+		form := url.Values{"name": {"  New Name "}, "email": {"old@test.com"}, "role": {"driver"}, "password": {""}}
+		w := postTo(mux, "/admin/users/1", form)
+		require.Equal(t, http.StatusSeeOther, w.Code)
+		assert.Equal(t, "New Name", users.users[1].Name)
 	})
 
 	t.Run("non-empty password also resets the password and revokes sessions", func(t *testing.T) {

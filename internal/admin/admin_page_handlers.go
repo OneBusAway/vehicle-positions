@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -880,8 +881,8 @@ func (ui *AdminUI) vehicleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PostFormValue("id")
-	label := r.PostFormValue("label")
-	agencyTag := r.PostFormValue("agency_tag")
+	label := strings.TrimSpace(r.PostFormValue("label"))
+	agencyTag := strings.TrimSpace(r.PostFormValue("agency_tag"))
 
 	if err := api.ValidateNewVehicleID(id); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error(), ErrorField: "id"})
@@ -934,8 +935,8 @@ func (ui *AdminUI) vehicleUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderVehicleForm(w, r, http.StatusBadRequest, vehicleFormData{IsEdit: true, ID: id, Error: "Invalid form submission."})
 		return
 	}
-	label := r.PostFormValue("label")
-	agencyTag := r.PostFormValue("agency_tag")
+	label := strings.TrimSpace(r.PostFormValue("label"))
+	agencyTag := strings.TrimSpace(r.PostFormValue("agency_tag"))
 
 	if err := api.ValidateVehicleText(label, agencyTag); err != nil {
 		ui.renderVehicleForm(w, r, http.StatusUnprocessableEntity, vehicleFormData{IsEdit: true, ID: id, Label: label, AgencyTag: agencyTag, Error: err.Error()})
@@ -1238,7 +1239,7 @@ func (ui *AdminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusBadRequest, userFormData{Error: "Invalid form submission."})
 		return
 	}
-	name := r.PostFormValue("name")
+	name := strings.TrimSpace(r.PostFormValue("name"))
 	email := r.PostFormValue("email")
 	password := r.PostFormValue("password")
 	role := r.PostFormValue("role")
@@ -1385,7 +1386,7 @@ func (ui *AdminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusBadRequest, userFormData{IsEdit: true, ID: idStr, Error: "Invalid form submission."})
 		return
 	}
-	name := r.PostFormValue("name")
+	name := strings.TrimSpace(r.PostFormValue("name"))
 	email := r.PostFormValue("email")
 	role := r.PostFormValue("role")
 	password := r.PostFormValue("password")
