@@ -185,6 +185,11 @@ extension HistoryPoint {
 nonisolated struct HistoryUploaded: Sendable, Decodable, Equatable {
     var invalid: Int = 0
     var ignored: Int = 0
+
+    private enum CodingKeys: String, CodingKey {
+        case invalid
+        case ignored
+    }
 }
 
 extension HistoryUploaded {
