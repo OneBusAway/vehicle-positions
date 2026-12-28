@@ -35,13 +35,33 @@ func placeholderType(conversion string) string {
 	return conversion
 }
 
+// argumentIndex keeps the ordinary argument count separate from the last
+// argument used. Android's relative flag '<' reuses the latter.
+type argumentIndex struct {
+	ordinary int
+	last     int
+}
+
+func (i *argumentIndex) take(spec []string) int {
+	switch {
+	case strings.Contains(spec[0], "<"):
+		// A relative specifier leaves both counters where they are.
+	case spec[1] != "":
+		i.last, _ = strconv.Atoi(spec[1])
+	default:
+		i.ordinary++
+		i.last = i.ordinary
+	}
+	return i.last
+}
+
 // placeholders lists text's placeholders in order as "argument:type", the
 // argument numbered as the format would take it, or "plural:name" for a
 // String Catalog substitution. Two texts take the same values when they have
 // the same placeholders in any order.
 func placeholders(format, text string) []string {
 	var out []string
-	next := 1
+	var index argumentIndex
 	re := androidPlaceholder
 	if format == ios {
 		re = iosPlaceholder
@@ -56,12 +76,7 @@ func placeholders(format, text string) []string {
 		if kind == "" {
 			continue
 		}
-		arg := next
-		if m[1] != "" {
-			arg, _ = strconv.Atoi(m[1])
-		} else {
-			next++
-		}
+		arg := index.take(m)
 		out = append(out, fmt.Sprintf("%d:%s", arg, kind))
 	}
 	return out
@@ -156,7 +171,7 @@ func containsWord(text, word string) bool {
 // %1, %2 by argument, typographic apostrophes plain, and space collapsed, so
 // Android's "Can\'t reach %1$s." and iOS's "Can’t reach %@." are the same.
 func comparable(format, text string) string {
-	next := 1
+	var index argumentIndex
 	re := androidPlaceholder
 	if format == ios {
 		re = iosPlaceholder
@@ -169,12 +184,7 @@ func comparable(format, text string) string {
 		if placeholderType(m[len(m)-1]) == "" {
 			return p
 		}
-		arg := next
-		if m[1] != "" {
-			arg, _ = strconv.Atoi(m[1])
-		} else {
-			next++
-		}
+		arg := index.take(m)
 		return "%" + strconv.Itoa(arg)
 	})
 	text = strings.ReplaceAll(text, "’", "'")
