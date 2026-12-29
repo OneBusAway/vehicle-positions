@@ -51,3 +51,16 @@
   {{range .Hits}}<rect class="hit" x="{{.X}}" y="{{$.PlotY}}" width="{{.W}}" height="{{$.PlotH}}" data-tip="{{.Tip}}"/>{{end}}
 </svg>
 {{end}}
+
+{{/* Shared analytics period and date filter controls inside <form class="range-bar">. */}}
+{{define "report-range-periods"}}{{with .Range}}<div class="seg" role="group" aria-label="Period">{{range .}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}{{end}}
+{{define "report-range-date"}}  <span class="range-date">
+    {{with .PrevURL}}<a class="icon-btn" href="{{.}}" aria-label="Earlier">{{template "icon" "chevron_left"}}</a>{{end}}
+    <input class="input input-sm" type="date" name="date" value="{{.Date}}" aria-label="{{if .OneDay}}Service day{{else}}Last day shown{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="date-error"{{end}}>
+    {{if .NextURL}}<a class="icon-btn" href="{{.NextURL}}" aria-label="Later">{{template "icon" "chevron_right"}}</a>{{else if .PrevURL}}<span class="icon-btn off" aria-hidden="true">{{template "icon" "chevron_right"}}</span>{{end}}
+    <button class="btn btn-sm btn-outline" type="submit">Show</button>
+  </span>{{end}}
+{{define "report-driver-range-controls"}}  {{template "report-range-periods" .}}
+  {{if .OneDay}}<input type="hidden" name="range" value="day">{{else}}{{with .DaysParam}}<input type="hidden" name="days" value="{{.}}">{{end}}{{end}}
+  {{with .SortParam}}<input type="hidden" name="sort" value="{{.}}">{{end}}
+{{template "report-range-date" .}}{{end}}
