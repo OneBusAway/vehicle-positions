@@ -1347,7 +1347,8 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
 -- name: CountRecentAlertWebhooks :one
--- Keep the WHERE predicate identical to ListRecentAlertWebhooks.
+-- Keep the WHERE predicate identical to ListRecentAlertWebhooks; counting
+-- stops at cap_count (alerting.WebhookDeliveryCountCap).
 SELECT COUNT(*)::int
 FROM (
     SELECT 1
@@ -1359,7 +1360,7 @@ FROM (
           OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
           OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
       )
-    LIMIT 501
+    LIMIT sqlc.arg(cap_count)
 ) AS matching;
 
 -- name: RetryFailedAlertWebhook :execrows

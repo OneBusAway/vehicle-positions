@@ -452,7 +452,7 @@ FROM (
           OR payload->>'gtfs_trip_id' = $3::text
           OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
       )
-    LIMIT 501
+    LIMIT $5
 ) AS matching
 `
 
@@ -461,15 +461,18 @@ type CountRecentAlertWebhooksParams struct {
 	Kind       pgtype.Text
 	GtfsTripID pgtype.Text
 	TripID     pgtype.Int8
+	CapCount   int32
 }
 
-// Keep the WHERE predicate identical to ListRecentAlertWebhooks.
+// Keep the WHERE predicate identical to ListRecentAlertWebhooks; counting
+// stops at cap_count (alerting.WebhookDeliveryCountCap).
 func (q *Queries) CountRecentAlertWebhooks(ctx context.Context, arg CountRecentAlertWebhooksParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countRecentAlertWebhooks,
 		arg.Status,
 		arg.Kind,
 		arg.GtfsTripID,
 		arg.TripID,
+		arg.CapCount,
 	)
 	var column_1 int32
 	err := row.Scan(&column_1)
