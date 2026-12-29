@@ -252,9 +252,9 @@ func routeCounts(r reporting.RouteReport) reporting.ReportCounts {
 		Scheduled: r.TripsScheduled, Run: r.TripsRun,
 		OnTime: r.StopsOnTime, Early: r.StopsEarly, Late: r.StopsLate, Unknown: r.StopsUnknown,
 	}
-	for _, d := range r.Gaps {
-		for _, h := range d.Hours {
-			c.Gaps.AddCounts(h.GapCounts)
+	for i := range r.Gaps {
+		for j := range r.Gaps[i].Hours {
+			c.Gaps.AddCounts(r.Gaps[i].Hours[j].GapCounts)
 		}
 	}
 	return c

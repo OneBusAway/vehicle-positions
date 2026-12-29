@@ -266,7 +266,8 @@ type driverTiles struct {
 func newDriverTiles(drivers []reporting.DriverPeriod) driverTiles {
 	t := driverTiles{Drivers: len(drivers)}
 	var c reporting.ReportCounts
-	for _, d := range drivers {
+	for i := range drivers {
+		d := &drivers[i]
 		if d.Comparison.Status == reporting.DriverCompared {
 			t.Compared++
 		}
@@ -287,8 +288,8 @@ func newDriverTiles(drivers []reporting.DriverPeriod) driverTiles {
 // trips.
 func driversHeadline(drivers []reporting.DriverPeriod, when string, isToday bool) string {
 	trips := 0
-	for _, d := range drivers {
-		trips += d.TripsRun
+	for i := range drivers {
+		trips += drivers[i].TripsRun
 	}
 	switch {
 	case len(drivers) == 0 && isToday:

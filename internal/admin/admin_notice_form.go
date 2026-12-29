@@ -567,7 +567,7 @@ func (ui *AdminUI) noticeEditPage(w http.ResponseWriter, r *http.Request) {
 		form.EndsAt, form.Open = n.EndedAt.In(loc).Format(noticeFormTime), false
 	}
 	if p, onBoard := ui.notices.Snapshot(now).Posting(n.ID); onBoard {
-		form.InFeed, form.Why = p.InFeed(), noticeWhy(p, ix)
+		form.InFeed, form.Why = p.InFeed(), noticeWhy(&p, ix)
 	}
 	ui.renderNoticeForm(w, r, http.StatusOK, form)
 }

@@ -239,7 +239,7 @@ func targetWords(t notices.Target) string {
 }
 
 // noticeWhy says what the feed leaves out of the posting p, and why.
-func noticeWhy(p notices.Posting, ix *rider.Index) string {
+func noticeWhy(p *notices.Posting, ix *rider.Index) string {
 	if ix == nil {
 		return "No schedule is loaded, so apps could not place this notice. It goes out again once one is."
 	}
@@ -270,7 +270,7 @@ func joinWords(words []string) string {
 	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
-func newNoticeRow(p notices.Posting, ix *rider.Index, axis noticeAxis, now time.Time) noticeRow {
+func newNoticeRow(p *notices.Posting, ix *rider.Index, axis noticeAxis, now time.Time) noticeRow {
 	n := p.Notice
 	loc := axis.start.Location()
 	row := noticeRow{
@@ -391,7 +391,8 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	snap := ui.notices.Snapshot(now)
 	rows := make([]noticeRow, 0, len(snap.Postings))
 	inFeed := 0
-	for _, p := range snap.Postings {
+	for i := range snap.Postings {
+		p := &snap.Postings[i]
 		if p.InFeed() {
 			inFeed++
 		}

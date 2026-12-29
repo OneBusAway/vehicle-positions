@@ -146,7 +146,8 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 		loc = ix.Timezone()
 	}
 	rows := make([]riderRideRow, 0, len(rides))
-	for _, ride := range rides {
+	for i := range rides {
+		ride := &rides[i]
 		row := newRiderRideRow(ride, ix, loc)
 		if row.Live {
 			run := rider.TripKey{TripID: ride.TripID, StartDate: ride.StartDate}
@@ -289,7 +290,7 @@ func newRiderUse(days []store.RideDay, first time.Time) riderUseView {
 
 // newRiderRideRow is ride as the page lists it, its route named and coloured
 // from ix when the schedule has it, and its times on loc.
-func newRiderRideRow(ride store.Ride, ix *rider.Index, loc *time.Location) riderRideRow {
+func newRiderRideRow(ride *store.Ride, ix *rider.Index, loc *time.Location) riderRideRow {
 	row := riderRideRow{
 		TripID:        ride.TripID,
 		StartDay:      ride.StartDate,

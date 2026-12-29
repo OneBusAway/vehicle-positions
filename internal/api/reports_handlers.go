@@ -167,8 +167,9 @@ func writeDriverReportCSV(w http.ResponseWriter, rep *reporting.DriverPeriodRepo
 		slog.Error("reports: write driver CSV header", "date", rep.Date, "error", err)
 		return
 	}
-	for _, d := range rep.Drivers {
-		c := d.Comparison
+	for i := range rep.Drivers {
+		d := &rep.Drivers[i]
+		c := &d.Comparison
 		record := []string{
 			rep.FirstDate,
 			rep.Date,

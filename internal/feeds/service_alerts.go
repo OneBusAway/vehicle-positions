@@ -31,7 +31,8 @@ func HandleGetServiceAlerts(board *notices.Board) http.HandlerFunc {
 // and no app could place it.
 func buildServiceAlerts(snap *notices.Snapshot, now time.Time) *gtfsrt.FeedMessage {
 	entities := make([]*gtfsrt.FeedEntity, 0, len(snap.Postings))
-	for _, p := range snap.Postings {
+	for i := range snap.Postings {
+		p := &snap.Postings[i]
 		if p.InFeed() {
 			entities = append(entities, noticeEntity(p, snap.Language))
 		}
@@ -53,8 +54,8 @@ func NoticeEntityID(id int64) string { return "notice-" + strconv.FormatInt(id, 
 // start and end are. severity_level, the tts_ texts, cause_detail and
 // effect_detail are left out: they are experimental, and the apps that show
 // alerts work the severity out from the effect.
-func noticeEntity(p notices.Posting, language string) *gtfsrt.FeedEntity {
-	n := p.Notice
+func noticeEntity(p *notices.Posting, language string) *gtfsrt.FeedEntity {
+	n := &p.Notice
 	language = cmp.Or(n.Language, language)
 	period := &gtfsrt.TimeRange{Start: proto.Uint64(unixTimestamp(n.StartsAt))}
 	if n.EndsAt != nil {
