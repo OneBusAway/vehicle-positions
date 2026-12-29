@@ -195,7 +195,8 @@ type webhookView struct {
 	AnyRetryable bool
 
 	// ShowDeliveries controls whether the Recent Deliveries section renders.
-	ShowDeliveries bool
+	ShowDeliveries  bool
+	DeliveriesError bool
 	// Filter and pagination state for Recent Deliveries.
 	Status         string
 	Kind           string
@@ -203,6 +204,7 @@ type webhookView struct {
 	HasFilter      bool
 	Page           int
 	Total          int
+	TotalCapped    bool
 	TotalPages     int
 	StatusLinks    []statusLink
 	KindLinks      []statusLink
@@ -561,7 +563,8 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var recentEntries []alerting.WebhookOutboxEntry
-	var recentTotal, failedCount, retryableCount int
+	var recentTotal, totalPages, failedCount, retryableCount int
+	var deliveriesError bool
 	if ui.alertWebhooks != nil {
 		if count, err := ui.alertWebhooks.CountFailedAlertWebhooks(r.Context()); err != nil {
 			slog.Error("alerts: count failed alert webhooks", "error", err)
@@ -578,13 +581,26 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		total, err := ui.alertWebhooks.CountRecentAlertWebhooks(r.Context(), whFilter)
 		if err != nil {
 			slog.Error("alerts: count recent alert webhooks", "error", err)
-		} else if total > 0 {
-			entries, err := ui.alertWebhooks.ListRecentAlertWebhooks(r.Context(), whFilter)
-			if err != nil {
-				slog.Error("alerts: list recent alert webhooks", "error", err)
-			} else {
-				recentTotal = total
-				recentEntries = entries
+			deliveriesError = true
+		} else {
+			recentTotal = total
+			if recentTotal > 0 {
+				totalPages = (recentTotal + adminPageSize - 1) / adminPageSize
+			}
+			if recentTotal == 0 {
+				whPage = 1
+			} else if whPage > totalPages {
+				whPage = totalPages
+			}
+			whFilter.Offset = adminPageOffset(whPage)
+			if recentTotal > 0 {
+				entries, err := ui.alertWebhooks.ListRecentAlertWebhooks(r.Context(), whFilter)
+				if err != nil {
+					slog.Error("alerts: list recent alert webhooks", "error", err)
+					deliveriesError = true
+				} else {
+					recentEntries = entries
+				}
 			}
 		}
 	}
@@ -592,16 +608,16 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	webhookStatus := ui.alerts.WebhookStatus()
 	webhook := newWebhookView(webhookStatus, recentEntries, failedCount, loc, now)
 	webhook.AnyRetryable = retryableCount > 0
+	webhook.DeliveriesError = deliveriesError
 	webhook.Status = whStatus
 	webhook.Kind = whKind
 	webhook.Query = whQ
 	webhook.HasFilter = whHasFilter
 	webhook.Page = whPage
 	webhook.Total = recentTotal
-	if recentTotal > 0 {
-		webhook.TotalPages = (recentTotal + adminPageSize - 1) / adminPageSize
-	}
-	webhook.ShowDeliveries = recentTotal > 0 || len(recentEntries) > 0 || whHasFilter || retryableCount > 0
+	webhook.TotalCapped = recentTotal >= alerting.WebhookDeliveryCountCap
+	webhook.TotalPages = totalPages
+	webhook.ShowDeliveries = recentTotal > 0 || len(recentEntries) > 0 || whHasFilter || retryableCount > 0 || deliveriesError
 	webhook.StatusLinks = []statusLink{
 		{Label: "All", URL: webhookDeliveriesURL(query, "", whKind, whQ, 1), Current: whStatus == ""},
 		{Label: "Delivered", URL: webhookDeliveriesURL(query, "delivered", whKind, whQ, 1), Current: whStatus == "delivered"},
@@ -614,11 +630,13 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		webhook.KindLinks = append(webhook.KindLinks, statusLink{Label: k.title, URL: webhookDeliveriesURL(query, whStatus, k.kind, whQ, 1), Current: whKind == k.kind})
 	}
 	webhook.ClearSearchURL = webhookDeliveriesURL(query, whStatus, whKind, "", 1)
-	if whPage > 1 {
-		webhook.PrevURL = webhookDeliveriesURL(query, whStatus, whKind, whQ, whPage-1)
-	}
-	if whPage < webhook.TotalPages {
-		webhook.NextURL = webhookDeliveriesURL(query, whStatus, whKind, whQ, whPage+1)
+	if !deliveriesError {
+		if whPage > 1 {
+			webhook.PrevURL = webhookDeliveriesURL(query, whStatus, whKind, whQ, whPage-1)
+		}
+		if whPage < webhook.TotalPages {
+			webhook.NextURL = webhookDeliveriesURL(query, whStatus, whKind, whQ, whPage+1)
+		}
 	}
 
 	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{

@@ -266,6 +266,10 @@ type WebhookOutboxEntry struct {
 	DeliveredAt    *time.Time
 }
 
+// WebhookDeliveryCountCap caps CountRecentAlertWebhooks so counting stops
+// at 501; a count of 501 means "more than 500".
+const WebhookDeliveryCountCap = 501
+
 // WebhookDeliveryFilter narrows the outbox rows returned by
 // ListRecentAlertWebhooks and CountRecentAlertWebhooks. Status is "",
 // "delivered", "failed", or "pending" ("" matches all statuses).
