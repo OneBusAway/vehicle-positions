@@ -303,7 +303,7 @@ func webhookDeliveryFilterArgs(filter alerting.WebhookDeliveryFilter) (status, k
 }
 
 // CountRecentAlertWebhooks returns the number of outbox rows matching filter,
-// capped at alerting.WebhookDeliveryCountCap (501 = 500+).
+// capped at alerting.WebhookDeliveryCountCap.
 func (s *Store) CountRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) (int, error) {
 	status, kind, gtfsTripID, tripID := webhookDeliveryFilterArgs(filter)
 	count, err := s.queries.CountRecentAlertWebhooks(ctx, db.CountRecentAlertWebhooksParams{
@@ -311,6 +311,7 @@ func (s *Store) CountRecentAlertWebhooks(ctx context.Context, filter alerting.We
 		Kind:       kind,
 		GtfsTripID: gtfsTripID,
 		TripID:     tripID,
+		CapCount:   int32(alerting.WebhookDeliveryCountCap),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("count recent alert webhooks: %w", err)

@@ -97,7 +97,7 @@
   <div id="webhook-deliveries" class="card-head" style="justify-content:space-between">
     <div style="display:flex;align-items:center;gap:8px">
       <h4 style="font-size:14px;font-weight:600;margin:0">Recent Deliveries</h4>
-      <span class="pill plain">{{if .TotalCapped}}500+ total{{else}}{{.Total}} total{{end}}</span>
+      <span class="pill plain">{{.TotalLabel}}{{if .TotalCapped}}+{{end}} total</span>
     </div>
     {{if and $canRetry .AnyRetryable}}
     <form method="post" action="/admin/alerts/webhooks/retry-all" style="margin:0">

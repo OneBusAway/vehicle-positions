@@ -1129,9 +1129,43 @@ func TestAlertsPage_RecentDeliveries_CappedPagination(t *testing.T) {
 	assert.Contains(t, page12, ">Previous<")
 	assert.NotContains(t, page12, ">Next<")
 
-	clamped := requestAdminPage(t, mux, "/admin/alerts?wh_page=99").Body.String()
-	assert.Contains(t, clamped, "Page 12")
-	assert.NotContains(t, clamped, "Page 99")
-	assert.Contains(t, clamped, "Gone quiet for Bus 49, raised")
-	assert.NotContains(t, clamped, ">Next<")
+	req := httptest.NewRequest(http.MethodGet, "/admin/alerts?wh_page=99", nil)
+	req.AddCookie(admintest.CookieFor(t, model.RoleAdmin))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.Equal(t, "/admin/alerts?wh_page=12#webhook-deliveries", w.Header().Get("Location"))
+}
+
+func TestAlertsPage_ClearedFormCarriesWebhookFilters(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
+	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+	t.Cleanup(alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+	ui.alerts = watcher
+
+	base := alertingtest.AlertT0
+	for i := 1; i <= 51; i++ {
+		_, err := store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:    "delivered",
+			EventType: "raised",
+			Payload:   []byte(`{"event":"raised","kind":"quiet","trip_id":500,"gtfs_trip_id":"T-FORM","vehicle_id":"bus-5","vehicle_label":"Bus 5"}`),
+			Attempts:  1,
+			CreatedAt: base.Add(time.Duration(i) * time.Second),
+		})
+		require.NoError(t, err)
+	}
+
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := requestAdminPage(t, mux, "/admin/alerts?wh_status=delivered&wh_kind=quiet&wh_q=T-FORM&wh_page=2").Body.String()
+	idx := strings.Index(body, `id="alerts-q"`)
+	require.Greater(t, idx, 0)
+	prefix := body[:idx]
+	assert.Contains(t, prefix, `name="wh_status" value="delivered"`)
+	assert.Contains(t, prefix, `name="wh_kind" value="quiet"`)
+	assert.Contains(t, prefix, `name="wh_q" value="T-FORM"`)
+	assert.Contains(t, prefix, `name="wh_page" value="2"`)
 }

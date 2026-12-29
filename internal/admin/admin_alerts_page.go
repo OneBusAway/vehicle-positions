@@ -204,6 +204,7 @@ type webhookView struct {
 	HasFilter      bool
 	Page           int
 	Total          int
+	TotalLabel     string
 	TotalCapped    bool
 	TotalPages     int
 	StatusLinks    []statusLink
@@ -565,6 +566,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	var recentEntries []alerting.WebhookOutboxEntry
 	var recentTotal, totalPages, failedCount, retryableCount int
 	var deliveriesError, hasNext bool
+	var cappedRedirect string
 	if ui.alertWebhooks != nil {
 		if count, err := ui.alertWebhooks.CountFailedAlertWebhooks(r.Context()); err != nil {
 			slog.Error("alerts: count failed alert webhooks", "error", err)
@@ -656,14 +658,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 						deliveriesError = true
 					} else {
 						whPage = lastNonempty
-						entries, more, err = fetchPage(whPage)
-						if err != nil {
-							slog.Error("alerts: list recent alert webhooks", "error", err)
-							deliveriesError = true
-						} else {
-							recentEntries = entries
-							hasNext = more
-						}
+						cappedRedirect = webhookDeliveriesURL(query, whStatus, whKind, whQ, whPage)
 					}
 				} else {
 					recentEntries = entries
@@ -671,6 +666,11 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+
+	if cappedRedirect != "" {
+		http.Redirect(w, r, cappedRedirect, http.StatusFound)
+		return
 	}
 
 	webhookStatus := ui.alerts.WebhookStatus()
@@ -684,6 +684,11 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	webhook.Page = whPage
 	webhook.Total = recentTotal
 	webhook.TotalCapped = recentTotal >= alerting.WebhookDeliveryCountCap
+	if webhook.TotalCapped {
+		webhook.TotalLabel = strconv.Itoa(alerting.WebhookDeliveryCountCap - 1)
+	} else {
+		webhook.TotalLabel = strconv.Itoa(recentTotal)
+	}
 	webhook.TotalPages = totalPages
 	webhook.ShowDeliveries = recentTotal > 0 || len(recentEntries) > 0 || whHasFilter || retryableCount > 0 || deliveriesError
 	webhook.StatusLinks = []statusLink{
