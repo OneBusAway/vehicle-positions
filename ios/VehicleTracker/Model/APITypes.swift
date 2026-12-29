@@ -292,19 +292,8 @@ nonisolated struct MyTrip: Sendable, Decodable, Equatable, Identifiable {
     /// Nil while the trip runs.
     var endTime: Date?
 
-    nonisolated struct Route: Sendable, Decodable, Equatable {
-        var shortName: String
-        var longName: String
-        var color: String
-        var textColor: String
-
-        private enum CodingKeys: String, CodingKey {
-            case color
-            case shortName = "short_name"
-            case longName = "long_name"
-            case textColor = "text_color"
-        }
-    }
+    /// Matches the schedule's route summary returned alongside trip geometry.
+    typealias Route = RouteSummary
 
     private enum CodingKeys: String, CodingKey {
         case id, route, headsign
