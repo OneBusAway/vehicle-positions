@@ -2629,7 +2629,7 @@ paths:
       tags: [admin]
       summary: Create a user
       description: |
-        Requires the `admin` role. Request bodies are capped at 1 KiB.
+        Requires the `admin` role. Request bodies are capped at 8 KiB.
       requestBody:
         required: true
         content:
@@ -2698,7 +2698,7 @@ paths:
       summary: Update a user
       description: |
         Updates name, email, role and, optionally, password or active status. Requires the `admin` role. Request
-        bodies are capped at 1 KiB. Making an account a `viewer` unassigns
+        bodies are capped at 8 KiB. Making an account a `viewer` unassigns
         every vehicle assigned to it in the same change, since a viewer can't
         drive.
       requestBody:
@@ -3589,10 +3589,12 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 255
           description: Stored without surrounding spaces. One of only spaces is refused as missing.
         email:
           type: string
           format: email
+          maxLength: 255
           description: Stored lower-case. An email another account has in any case is a duplicate (409).
         password:
           $ref: '#/components/schemas/Password'
@@ -3608,10 +3610,12 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 255
           description: Stored without surrounding spaces. One of only spaces is refused as missing.
         email:
           type: string
           format: email
+          maxLength: 255
           description: Stored lower-case. An email another account has in any case is a duplicate (409).
         role:
           type: string

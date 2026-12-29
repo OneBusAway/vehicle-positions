@@ -294,10 +294,8 @@ func driverRows(recs []importRecord) ([]store.DriverImportRow, []importRowView) 
 			views[i].fail(rec.Problem)
 		} else if err := api.ValidateUserName(row.Name); err != nil {
 			views[i].fail(err.Error())
-		} else if row.Email == "" {
-			views[i].fail("email is required")
-		} else if !api.ValidEmail(row.Email) {
-			views[i].fail("email is not valid")
+		} else if err := api.ValidateUserEmail(row.Email); err != nil {
+			views[i].fail(err.Error())
 		} else if err := validateVehicleIDs(ids); err != nil {
 			views[i].fail(err.Error())
 		} else if line, ok := firstLine[row.Email]; ok {
