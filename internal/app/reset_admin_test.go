@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/stretchr/testify/assert"
@@ -111,6 +112,20 @@ func TestResetAdmin_RejectsInvalidEmail(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is not valid")
 	assert.Empty(t, store.calls)
+}
+
+// TestResetAdmin_LongEmail: no account is created with an email over the limit,
+// but one saved with it before there was a limit can still be reset.
+func TestResetAdmin_LongEmail(t *testing.T) {
+	email := strings.Repeat("a", httpx.MaxFieldLength) + "@example.org"
+
+	store := &fakeResetAdminStore{}
+	assert.EqualError(t, resetAdmin(context.Background(), store, email, "new-password"), "email must be at most 255 characters")
+	assert.Empty(t, store.calls)
+
+	store = &fakeResetAdminStore{user: &model.User{ID: 3, Email: email, Role: model.RoleAdmin, Active: true}}
+	require.NoError(t, resetAdmin(context.Background(), store, email, "new-password"))
+	assert.Equal(t, []string{"password"}, store.calls)
 }
 
 func TestReadPassword(t *testing.T) {

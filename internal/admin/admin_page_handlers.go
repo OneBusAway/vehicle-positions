@@ -1253,12 +1253,8 @@ func (ui *AdminUI) userCreate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "name"})
 		return
 	}
-	if email == "" {
-		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email is required", ErrorField: "email"})
-		return
-	}
-	if !api.ValidEmail(email) {
-		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: "email is not valid", ErrorField: "email"})
+	if err := api.ValidateUserEmail(email); err != nil {
+		ui.renderUserForm(w, r, http.StatusUnprocessableEntity, userFormData{Name: name, Email: email, Role: role, Error: err.Error(), ErrorField: "email"})
 		return
 	}
 	if err := auth.ValidatePassword(password); err != nil {
@@ -1399,12 +1395,8 @@ func (ui *AdminUI) userUpdate(w http.ResponseWriter, r *http.Request) {
 		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "name", err.Error())
 		return
 	}
-	if email == "" {
-		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email is required")
-		return
-	}
-	if !api.ValidEmail(email) {
-		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", "email is not valid")
+	if err := api.ValidateUserEmail(email); err != nil {
+		ui.renderUserEditError(w, r, http.StatusUnprocessableEntity, id, name, email, role, "email", err.Error())
 		return
 	}
 	if !model.ValidUserRole(role) {

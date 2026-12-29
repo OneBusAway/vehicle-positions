@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/OneBusAway/vehicle-positions/internal/store/storetest"
 	"github.com/stretchr/testify/assert"
@@ -80,6 +82,13 @@ func TestBootstrapAdminRejectsInvalidEmail(t *testing.T) {
 			assert.Empty(t, store.created, "must not create an admin when the email is rejected")
 		})
 	}
+}
+
+func TestBootstrapAdminRejectsLongEmail(t *testing.T) {
+	store := &fakeBootstrapStore{adminCount: 0}
+	err := bootstrapAdmin(context.Background(), store, strings.Repeat("a", httpx.MaxFieldLength)+"@example.org", "supersecret123")
+	require.ErrorContains(t, err, "email must be at most 255 characters")
+	assert.Empty(t, store.created)
 }
 
 // Once an admin exists the bootstrap variables do nothing, so a bad email left

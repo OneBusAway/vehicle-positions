@@ -567,8 +567,7 @@ func TestHandleCreateUser_ContentTypeWithCharsetAccepted(t *testing.T) {
 
 func TestHandleCreateUser_BodyTooLarge(t *testing.T) {
 	handler := HandleCreateUser(&mockUserCreator{})
-	// 1<<10 = 1024 bytes limit; send >1025 bytes
-	body := `{"name":"` + strings.Repeat("A", 1100) + `","email":"a@b.com","password":"securepass","role":"driver"}`
+	body := `{"name":"` + strings.Repeat("A", 8<<10) + `","email":"a@b.com","password":"securepass","role":"driver"}`
 	req := httptest.NewRequest("POST", "/api/v1/admin/users", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -576,6 +575,31 @@ func TestHandleCreateUser_BodyTooLarge(t *testing.T) {
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	assert.Equal(t, "request body too large", apitest.DecodeErrorResponse(t, w))
+}
+
+// TestUserHandlers_LongestTextFits: the longest name and email fit in the
+// body, even with every character in the longest form JSON has.
+func TestUserHandlers_LongestTextFits(t *testing.T) {
+	const domain = "@example.com"
+	fields := `{"name":"` + strings.Repeat(`\ud83d\ude8c`, httpx.MaxFieldLength) +
+		`","email":"` + strings.Repeat(`\ud83d\ude8c`, httpx.MaxFieldLength-len(domain)) + domain +
+		`","password":"` + strings.Repeat("p", 72) + `","role":"driver"`
+
+	t.Run("create", func(t *testing.T) {
+		creator := &mockUserCreator{user: newSampleUser()}
+		req := httptest.NewRequest("POST", "/api/v1/admin/users", strings.NewReader(fields+"}"))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		HandleCreateUser(creator)(w, req)
+
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.Equal(t, strings.Repeat("🚌", httpx.MaxFieldLength), creator.name)
+	})
+	t.Run("update", func(t *testing.T) {
+		updater := &apitest.MockUserUpdater{User: newSampleUser(), GetUserResp: &store.UserResponse{ID: 1, Role: "driver", Active: true}}
+		w := putUser(t, updater, 1, fields+`,"active":true}`)
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
 }
 
 // --- Update User ---
@@ -804,7 +828,7 @@ func TestHandleUpdateUser_DBError(t *testing.T) {
 
 func TestHandleUpdateUser_BodyTooLarge(t *testing.T) {
 	handler := HandleUpdateUser(&apitest.MockUserUpdater{})
-	body := `{"name":"` + strings.Repeat("A", 1100) + `","email":"a@b.com","role":"driver"}`
+	body := `{"name":"` + strings.Repeat("A", 8<<10) + `","email":"a@b.com","role":"driver"}`
 	req := httptest.NewRequest("PUT", "/api/v1/admin/users/1", bytes.NewReader([]byte(body)))
 	req.Header.Set("Content-Type", "application/json")
 	req.SetPathValue("id", "1")

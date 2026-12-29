@@ -43,6 +43,11 @@ func resetAdmin(ctx context.Context, st resetAdminStore, email, password string)
 	}
 	user, err := st.GetUserByEmail(ctx, email)
 	if errors.Is(err, store.ErrUserNotFound) {
+		// Only a new account is held to the length limit: an admin saved with
+		// a longer email before there was one still needs this way back in.
+		if err := api.ValidateUserEmail(email); err != nil {
+			return err
+		}
 		if _, err := st.CreateUser(ctx, "Administrator", email, password, model.RoleAdmin); err != nil {
 			return fmt.Errorf("create admin: %w", err)
 		}
