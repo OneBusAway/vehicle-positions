@@ -127,6 +127,9 @@ jobs:
       - name: Build Docker image
         run: docker build -t vehicle-positions:ci .
 
+      - name: Build demo simulator image
+        run: docker build -f demo/simulator.Dockerfile -t vehicle-positions-simulator:ci .
+
   web-assets:
     name: Tailwind CSS verification
     runs-on: ubuntu-latest
