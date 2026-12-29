@@ -16,6 +16,7 @@ import (
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
 	"github.com/OneBusAway/vehicle-positions/internal/auth/authtest"
+	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/model"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
 	"github.com/golang-jwt/jwt/v5"
@@ -270,7 +271,7 @@ func TestHandleLogin_DecodesLikeTheOtherEndpoints(t *testing.T) {
 		{"a second object", "application/json", valid + `{}`, http.StatusBadRequest, "invalid JSON: request body must contain a single JSON object and no trailing data"},
 		{"no Content-Type", "", valid, http.StatusUnsupportedMediaType, "Content-Type must be application/json"},
 		{"a form", "application/x-www-form-urlencoded", valid, http.StatusUnsupportedMediaType, "Content-Type must be application/json"},
-		{"a body over 1 KiB", "application/json", `{"email":"driver@test.com","password":"` + strings.Repeat("p", 1<<10) + `"}`, http.StatusRequestEntityTooLarge, "request body too large"},
+		{"a body over 8 KiB", "application/json", `{"email":"driver@test.com","password":"` + strings.Repeat("p", 8<<10) + `"}`, http.StatusRequestEntityTooLarge, "request body too large"},
 		{"JSON with a charset", "application/json; charset=utf-8", valid, http.StatusOK, ""},
 	}
 	for _, tc := range tests {
@@ -288,6 +289,27 @@ func TestHandleLogin_DecodesLikeTheOtherEndpoints(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestHandleLogin_LongestEmailFits: the longest email a user can be saved with
+// can sign in, with the longest password and every character of the email in
+// the longest form JSON has.
+func TestHandleLogin_LongestEmailFits(t *testing.T) {
+	const domain = "@example.com"
+	local := httpx.MaxFieldLength - len(domain)
+	password := strings.Repeat("p", 72)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	require.NoError(t, err)
+	users := &authtest.MockUserStore{User: &model.User{ID: 1, Email: strings.Repeat("🚌", local) + domain, PasswordHash: string(hash), Role: "driver", Active: true}}
+	handler := auth.HandleLogin(users, authtest.NewFakeRefreshTokens(), noFailedSignIns{}, authtest.TestSecret, authtest.TestTTLs, nil, false)
+
+	body := `{"email":"` + strings.Repeat(`\ud83d\ude8c`, local) + domain + `","password":"` + password + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 
 func TestRequireAuth_MissingHeader(t *testing.T) {

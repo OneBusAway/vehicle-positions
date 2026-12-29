@@ -157,8 +157,10 @@ func HandleLogin(fetcher UserFetcher, refreshTokens store.RefreshTokenCreator, f
 			return
 		}
 
+		// 8 KB, as for creating a user, so every email that can be saved can
+		// sign in.
 		var req LoginRequest
-		if !httpx.DecodeJSONBody(w, r, &req, 1<<10) {
+		if !httpx.DecodeJSONBody(w, r, &req, 8<<10) {
 			return
 		}
 
