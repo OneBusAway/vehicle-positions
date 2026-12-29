@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/OneBusAway/vehicle-positions/internal/httpx"
@@ -110,6 +111,7 @@ func HandleCreateAPIKey(store store.APIKeyManager) http.HandlerFunc {
 			return
 		}
 
+		req.Name = strings.TrimSpace(req.Name)
 		if err := req.Validate(); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

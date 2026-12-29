@@ -305,16 +305,17 @@ func TestHandleListTrips_BadStatus(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// TestHandleListTrips_TrimsQuery: spaces around q are dropped, as on the
-// vehicles and users list endpoints.
+// TestHandleListTrips_TrimsQuery: spaces around q and route_id are dropped, as
+// they are around the filters of the vehicles and users list endpoints.
 func TestHandleListTrips_TrimsQuery(t *testing.T) {
 	fake := &apitest.FakeTripLister{}
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips?q=+t-41+", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/trips?q=+t-41+&route_id=+R1+", nil)
 	w := httptest.NewRecorder()
 	HandleListTrips(fake).ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "t-41", fake.Captured.Q)
+	assert.Equal(t, "R1", fake.Captured.RouteID)
 }
 
 // TestHandleListTrips_QueryLengthCap verifies q shares httpx.MaxFieldLength

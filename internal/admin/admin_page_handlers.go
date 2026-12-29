@@ -713,7 +713,7 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 
 	filter := store.VehicleFilter{
 		IncludeInactive: query.Get("include_inactive") == "1",
-		AgencyTag:       query.Get("agency_tag"),
+		AgencyTag:       strings.TrimSpace(query.Get("agency_tag")),
 		Q:               q,
 		Limit:           adminPageSize + 1,
 		Offset:          int32(adminPageOffset(page)),
@@ -1762,7 +1762,7 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	filters := tripListFilters{
 		VehicleID: query.Get("vehicle_id"),
-		RouteID:   query.Get("route_id"),
+		RouteID:   strings.TrimSpace(query.Get("route_id")),
 		Query:     strings.TrimSpace(query.Get("q")),
 		From:      query.Get("from"),
 		Through:   query.Get("through"),
