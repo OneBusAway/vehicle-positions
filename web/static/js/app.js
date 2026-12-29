@@ -424,7 +424,7 @@
           return { g: "Routes", i: "route", t: (r.short_name + " " + r.long_name).trim() || r.id, s: "", h: "/admin/reports?route_id=" + encodeURIComponent(r.id) };
         });
         draw();
-      }, function () {});
+      }, function () { routes = null; });
     }
     sel = 0; q.value = ""; found = []; failed = null; draw(); pal.showModal(); q.focus();
   }
