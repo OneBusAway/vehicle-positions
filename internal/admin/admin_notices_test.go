@@ -211,12 +211,12 @@ func TestNewNoticeRow(t *testing.T) {
 	ix := ridertest.PlainFixtureIndex(t)
 	axis := newNoticeAxis(noticeNow, noticeLoc)
 	end := noticeAt(9, 18, 0)
-	post := func(n notices.Notice) notices.Posting {
+	post := func(n notices.Notice) *notices.Posting {
 		t.Helper()
 		board := notices.NewBoard([]notices.Notice{n}, func() *rider.Index { return ix })
 		snap := board.Snapshot(noticeNow)
 		require.Len(t, snap.Postings, 1)
-		return snap.Postings[0]
+		return &snap.Postings[0]
 	}
 
 	t.Run("live", func(t *testing.T) {
@@ -276,7 +276,7 @@ func TestNewNoticeRow(t *testing.T) {
 	t.Run("no schedule is loaded", func(t *testing.T) {
 		board := notices.NewBoard([]notices.Notice{aNotice(6, "DETOUR", "Diverted", noticeAt(7, 6, 0), nil, notices.Target{RouteID: "R1"})}, func() *rider.Index { return nil })
 		p := board.Snapshot(noticeNow).Postings[0]
-		row := newNoticeRow(p, nil, newNoticeAxis(noticeNow, time.UTC), noticeNow)
+		row := newNoticeRow(&p, nil, newNoticeAxis(noticeNow, time.UTC), noticeNow)
 		assert.Equal(t, "Not in the feed", row.State)
 		assert.Equal(t, "No schedule is loaded, so apps could not place this notice. It goes out again once one is.", row.Why)
 		assert.Equal(t, "R1", row.Covers[0].Badge.Name)
