@@ -25,13 +25,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mockTripStarter implements TripStarter for tests.
+// mockTripStarter implements TripStarter for tests, keeping the ids it was given.
 type mockTripStarter struct {
-	trip *store.TripResponse
-	err  error
+	trip       *store.TripResponse
+	err        error
+	routeID    string
+	gtfsTripID string
 }
 
 func (m *mockTripStarter) StartTrip(ctx context.Context, userID int64, vehicleID, routeID, gtfsTripID string) (*store.TripResponse, error) {
+	m.routeID, m.gtfsTripID = routeID, gtfsTripID
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -95,6 +98,17 @@ func TestHandleStartTrip_Success(t *testing.T) {
 	assert.Equal(t, int64(1), resp.ID)
 	assert.Equal(t, "bus-1", resp.VehicleID)
 	assert.Equal(t, "active", resp.Status)
+}
+
+func TestHandleStartTrip_TrimsIDs(t *testing.T) {
+	st := &mockTripStarter{trip: &store.TripResponse{ID: 1, UserID: 42, VehicleID: "bus-1", Status: "active"}}
+
+	handler := HandleStartTrip(st, nil, apitest.NewTestTracker(t))
+	w := tripRequest(t, handler, "42", StartTripRequest{VehicleID: "bus-1", RouteID: " R1", GtfsTripID: "T1 "})
+
+	require.Equal(t, http.StatusCreated, w.Code)
+	assert.Equal(t, "R1", st.routeID)
+	assert.Equal(t, "T1", st.gtfsTripID)
 }
 
 func TestHandleStartTrip_NotAssigned(t *testing.T) {
@@ -526,6 +540,7 @@ func TestHandleStartTrip_ChecksIDsAgainstSchedule(t *testing.T) {
 		message               string
 	}{
 		{"trip and route agree", "R1", "T1", http.StatusCreated, ""},
+		{"spaces around the ids", " R1 ", " T1 ", http.StatusCreated, ""},
 		{"route only", "R2", "", http.StatusCreated, ""},
 		{"trip only", "", "T3", http.StatusCreated, ""},
 		{"unknown route", "NOPE", "", http.StatusBadRequest, `route_id "NOPE" is not in the GTFS schedule`},

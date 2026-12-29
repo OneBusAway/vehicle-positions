@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/auth"
@@ -50,6 +51,11 @@ func HandleStartTrip(st store.TripStarter, catalog *GTFSCatalog, tracker *tracki
 		if !httpx.DecodeJSONBody(w, r, &req, 4<<10) {
 			return
 		}
+
+		// Trimmed as in a location report: a stray space would save a route id
+		// that the trips filter can't match.
+		req.RouteID = strings.TrimSpace(req.RouteID)
+		req.GtfsTripID = strings.TrimSpace(req.GtfsTripID)
 
 		if req.VehicleID == "" {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "vehicle_id is required"})
