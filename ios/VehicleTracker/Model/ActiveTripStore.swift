@@ -33,20 +33,30 @@ nonisolated protocol ActiveTripStoring: Sendable {
     /// were kept for it.
     func loadSent(for serverTripID: Int64) -> Int
     func saveSent(_ count: Int, for serverTripID: Int64) throws
+    /// Whether trip `serverTripID` was reporting when the app last ran: set
+    /// when tracking begins, and cleared by the launch that takes the trip up
+    /// paused. Only a trip that was reporting is carried on by a background
+    /// relaunch; one the driver left at Resume your trip? is not. False when
+    /// none was kept for it.
+    func loadReporting(for serverTripID: Int64) -> Bool
+    func saveReporting(_ reporting: Bool, for serverTripID: Int64) throws
     func loadPendingEnds() throws -> [PendingTripEnd]
     /// An empty list removes them all.
     func savePendingEnds(_ ends: [PendingTripEnd]) throws
 }
 
 /// `active-trip.json` in the app's Application Support directory, and
-/// `active-trip-sent.json` and `pending-trip-ends.json` beside it. The sent
-/// count has a file of its own: it changes every few seconds, and the trip's
-/// file carries the whole route, too much to write again for one number.
+/// `active-trip-sent.json`, `active-trip-reporting.json` and
+/// `pending-trip-ends.json` beside it. The sent count and the reporting flag
+/// have files of their own: the count changes every few seconds, and the
+/// trip's file carries the whole route, too much to write again for one
+/// number.
 nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
     private let url: URL
     /// `active-trip-marks.json`, a file of its own as the sent count's is.
     private let marksURL: URL
     private let sentURL: URL
+    private let reportingURL: URL
     private let pendingEndsURL: URL
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "active-trip-store")
 
@@ -55,6 +65,7 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
         url = base.appending(path: "active-trip.json")
         marksURL = base.appending(path: "active-trip-marks.json")
         sentURL = base.appending(path: "active-trip-sent.json")
+        reportingURL = base.appending(path: "active-trip-reporting.json")
         pendingEndsURL = base.appending(path: "pending-trip-ends.json")
     }
 
@@ -64,6 +75,7 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
     private var filePath: String { url.path(percentEncoded: false) }
     private var marksPath: String { marksURL.path(percentEncoded: false) }
     private var sentPath: String { sentURL.path(percentEncoded: false) }
+    private var reportingPath: String { reportingURL.path(percentEncoded: false) }
     private var pendingEndsPath: String { pendingEndsURL.path(percentEncoded: false) }
 
     func load() throws -> ActiveTrip? {
@@ -92,6 +104,9 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
         }
         if FileManager.default.fileExists(atPath: sentPath) {
             try FileManager.default.removeItem(at: sentURL)
+        }
+        if FileManager.default.fileExists(atPath: reportingPath) {
+            try FileManager.default.removeItem(at: reportingURL)
         }
     }
 
@@ -129,6 +144,24 @@ nonisolated final class FileActiveTripStore: ActiveTripStoring, Sendable {
     func saveSent(_ count: Int, for serverTripID: Int64) throws {
         try FileManager.default.createDirectory(at: sentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONCoding.encoder.encode(SentCount(serverTripID: serverTripID, count: count)).write(to: sentURL, options: .atomic)
+    }
+
+    // A trip stored by a build before the flag was kept has no file, and was
+    // not reporting as far as a relaunch can tell.
+    func loadReporting(for serverTripID: Int64) -> Bool {
+        guard FileManager.default.fileExists(atPath: reportingPath) else { return false }
+        do {
+            let flag = try JSONCoding.decoder.decode(ReportingFlag.self, from: Data(contentsOf: reportingURL))
+            return flag.serverTripID == serverTripID && flag.reporting
+        } catch {
+            log.error("could not read whether the trip was reporting; taking it as not: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    func saveReporting(_ reporting: Bool, for serverTripID: Int64) throws {
+        try FileManager.default.createDirectory(at: reportingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONCoding.encoder.encode(ReportingFlag(serverTripID: serverTripID, reporting: reporting)).write(to: reportingURL, options: .atomic)
     }
 
     func loadPendingEnds() throws -> [PendingTripEnd] {
@@ -177,11 +210,24 @@ private nonisolated struct SentCount: Codable {
     }
 }
 
+/// Whether a trip was reporting, as `active-trip-reporting.json` holds it: for
+/// one trip only.
+private nonisolated struct ReportingFlag: Codable {
+    var serverTripID: Int64
+    var reporting: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case reporting
+        case serverTripID = "server_trip_id"
+    }
+}
+
 nonisolated final class InMemoryActiveTripStore: ActiveTripStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var trip: ActiveTrip?
     private var kept: KeptMarks?
     private var sent: SentCount?
+    private var reporting: ReportingFlag?
     private var pendingEnds: [PendingTripEnd] = []
 
     init(_ initial: ActiveTrip? = nil) { trip = initial }
@@ -193,6 +239,7 @@ nonisolated final class InMemoryActiveTripStore: ActiveTripStoring, @unchecked S
             trip = nil
             kept = nil
             sent = nil
+            reporting = nil
         }
     }
     func loadMarks(for serverTripID: Int64) -> TripMarks {
@@ -206,6 +253,12 @@ nonisolated final class InMemoryActiveTripStore: ActiveTripStoring, @unchecked S
     }
     func saveSent(_ count: Int, for serverTripID: Int64) throws {
         lock.withLock { sent = SentCount(serverTripID: serverTripID, count: count) }
+    }
+    func loadReporting(for serverTripID: Int64) -> Bool {
+        lock.withLock { reporting?.serverTripID == serverTripID && reporting?.reporting == true }
+    }
+    func saveReporting(_ reporting: Bool, for serverTripID: Int64) throws {
+        lock.withLock { self.reporting = ReportingFlag(serverTripID: serverTripID, reporting: reporting) }
     }
     func loadPendingEnds() throws -> [PendingTripEnd] { lock.withLock { pendingEnds } }
     func savePendingEnds(_ ends: [PendingTripEnd]) throws { lock.withLock { pendingEnds = ends } }
