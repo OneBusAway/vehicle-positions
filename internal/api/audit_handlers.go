@@ -71,10 +71,7 @@ func HandleListAuditEntries(store audit.AuditLogLister, index func() *rider.Inde
 			return
 		}
 
-		hasMore := len(entries) > limit
-		if hasMore {
-			entries = entries[:limit]
-		}
+		entries, hasMore := httpx.TrimListPage(entries, limit)
 
 		viewer := auth.IsViewer(r)
 		resp := make([]auditEntryResponse, 0, len(entries))

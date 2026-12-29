@@ -90,18 +90,12 @@ type vehicleListResponse struct {
 // separate count query, as HandleListTrips does.
 func HandleListVehicles(st store.VehiclePager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := httpx.ParseListPageParams(w, r)
+		limit, offset, q, ok := httpx.ParseListSearchParams(w, r)
 		if !ok {
 			return
 		}
 
 		query := r.URL.Query()
-		q := strings.TrimSpace(query.Get("q"))
-		if err := httpx.ValidateListQuery(q); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-
 		vehicles, err := st.ListVehiclesPage(r.Context(), store.VehicleFilter{
 			IncludeInactive: true,
 			AgencyTag:       strings.TrimSpace(query.Get("agency_tag")),
@@ -116,13 +110,7 @@ func HandleListVehicles(st store.VehiclePager) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(vehicles) > limit
-		if hasMore {
-			vehicles = vehicles[:limit]
-		}
-		if vehicles == nil {
-			vehicles = make([]store.VehicleResponse, 0)
-		}
+		vehicles, hasMore := httpx.TrimListPage(vehicles, limit)
 
 		httpx.WriteJSON(w, http.StatusOK, vehicleListResponse{
 			Count:    len(vehicles),

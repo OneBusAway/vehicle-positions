@@ -47,17 +47,12 @@ type userListResponse struct {
 // query, as HandleListTrips does.
 func HandleListUsers(st store.UserPager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit, offset, ok := httpx.ParseListPageParams(w, r)
+		limit, offset, q, ok := httpx.ParseListSearchParams(w, r)
 		if !ok {
 			return
 		}
 
 		query := r.URL.Query()
-		q := strings.TrimSpace(query.Get("q"))
-		if err := httpx.ValidateListQuery(q); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
 		role := query.Get("role")
 		if !model.ValidUserRoleFilter(role) {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": `role must be "", "driver", "admin" or "viewer"`})
@@ -83,13 +78,7 @@ func HandleListUsers(st store.UserPager) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(users) > limit
-		if hasMore {
-			users = users[:limit]
-		}
-		if users == nil {
-			users = make([]store.UserResponse, 0)
-		}
+		users, hasMore := httpx.TrimListPage(users, limit)
 
 		httpx.WriteJSON(w, http.StatusOK, userListResponse{
 			Count:   len(users),

@@ -62,10 +62,7 @@ func HandleListMyTrips(store model.TripLister, catalog *GTFSCatalog) http.Handle
 			httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 			return
 		}
-		hasMore := len(trips) > limit
-		if hasMore {
-			trips = trips[:limit]
-		}
+		trips, hasMore := httpx.TrimListPage(trips, limit)
 		out := myTripListResponse{Count: len(trips), HasMore: hasMore, Trips: make([]myTrip, 0, len(trips))}
 		for _, trip := range trips {
 			out.Trips = append(out.Trips, catalog.myTrip(trip))
