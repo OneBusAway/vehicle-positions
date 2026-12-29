@@ -35,7 +35,7 @@ actor OfflineFixQueue {
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "offline-queue")
 
     private struct Held {
-        var reports: [LocationReport]
+        var entries: [Entry]
         var linesOnDisk: Int
     }
 
@@ -47,19 +47,21 @@ actor OfflineFixQueue {
     }
 
     /// Adds `report` behind `owner`'s others, dropping their oldest when there
-    /// are more than `capacity`.
-    func add(_ report: LocationReport, for owner: Owner) throws {
+    /// are more than `capacity`. `serverTripID` stays on the phone so an upload
+    /// after a restart still counts for that trip, never over the wire.
+    func add(_ report: LocationReport, for owner: Owner, serverTripID: Int64? = nil) throws {
+        let entry = Entry(report, serverTripID: serverTripID)
         var held = try read(owner)
-        held.reports.append(report)
-        if held.reports.count > capacity {
-            held.reports.removeFirst(held.reports.count - capacity)
+        held.entries.append(entry)
+        if held.entries.count > capacity {
+            held.entries.removeFirst(held.entries.count - capacity)
         }
         if held.linesOnDisk < capacity + slack {
-            try append(report, for: owner)
+            try append(entry, for: owner)
             held.linesOnDisk += 1
         } else {
-            try write(held.reports, for: owner)
-            held.linesOnDisk = held.reports.count
+            try write(held.entries, for: owner)
+            held.linesOnDisk = held.entries.count
         }
         // Only once the file has it, so a report that could not be written
         // is not read back either.
@@ -68,13 +70,19 @@ actor OfflineFixQueue {
 
     /// `owner`'s oldest reports, at most `max` of them.
     func oldest(_ max: Int, for owner: Owner) throws -> [LocationReport] {
-        Array(try read(owner).reports.prefix(max))
+        try read(owner).entries.prefix(max).map(\.report)
+    }
+
+    /// `owner`'s oldest queued entries (including each report's local trip id),
+    /// at most `max` of them.
+    func oldestEntries(_ max: Int, for owner: Owner) throws -> [Entry] {
+        Array(try read(owner).entries.prefix(max))
     }
 
     /// When each of `owner`'s reports was taken, in seconds since 1970, oldest
     /// kept first.
     func timestamps(for owner: Owner) throws -> [Int64] {
-        try read(owner).reports.map(\.timestamp)
+        try read(owner).entries.map(\.report.timestamp)
     }
 
     /// Removes `reports`, a run `oldest` returned, once they have been sent or
@@ -87,16 +95,16 @@ actor OfflineFixQueue {
         // the front or joined at the back since, so what is left of it is
         // still the front.
         var gone = 0
-        for report in reports where gone < held.reports.count {
-            let front = held.reports[gone]
+        for report in reports where gone < held.entries.count {
+            let front = held.entries[gone].report
             if front.vehicleID == report.vehicleID && front.timestamp == report.timestamp {
                 gone += 1
             }
         }
         guard gone > 0 else { return }
-        held.reports.removeFirst(gone)
-        try write(held.reports, for: owner)
-        held.linesOnDisk = held.reports.count
+        held.entries.removeFirst(gone)
+        try write(held.entries, for: owner)
+        held.linesOnDisk = held.entries.count
         self.held[owner.key] = held
     }
 
@@ -122,10 +130,10 @@ actor OfflineFixQueue {
         where url.pathExtension == "jsonl" {
             let key = url.deletingPathExtension().lastPathComponent
             var held = try read(key: key)
-            let young = held.reports.filter { $0.timestamp >= cutoff }
-            guard young.count < held.reports.count else { continue }
-            removed += held.reports.count - young.count
-            held.reports = young
+            let young = held.entries.filter { $0.report.timestamp >= cutoff }
+            guard young.count < held.entries.count else { continue }
+            removed += held.entries.count - young.count
+            held.entries = young
             try write(young, key: key)
             held.linesOnDisk = young.count
             self.held[key] = held
@@ -144,30 +152,30 @@ actor OfflineFixQueue {
         if let held = held[key] { return held }
         let url = file(key: key)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
-            let empty = Held(reports: [], linesOnDisk: 0)
+            let empty = Held(entries: [], linesOnDisk: 0)
             held[key] = empty
             return empty
         }
         let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
         let lines = text.split(separator: "\n")
-        let reports = lines.compactMap { try? JSONCoding.decoder.decode(LocationReport.self, from: Data($0.utf8)) }
-        var held = Held(reports: Array(reports.suffix(capacity)), linesOnDisk: lines.count)
-        let skipped = lines.count - reports.count
+        let entries = lines.compactMap { try? JSONCoding.decoder.decode(Entry.self, from: Data($0.utf8)) }
+        var held = Held(entries: Array(entries.suffix(capacity)), linesOnDisk: lines.count)
+        let skipped = lines.count - entries.count
         if skipped > 0 {
             log.warning("skipped \(skipped) unreadable queued reports")
         }
         // Left in place, a line cut short would join the next append and cost
         // that report too.
         if skipped > 0 || !(text.isEmpty || text.hasSuffix("\n")) {
-            try write(held.reports, key: key)
-            held.linesOnDisk = held.reports.count
+            try write(held.entries, key: key)
+            held.linesOnDisk = held.entries.count
         }
         self.held[key] = held
         return held
     }
 
-    private func append(_ report: LocationReport, for owner: Owner) throws {
-        var line = try JSONCoding.encoder.encode(report)
+    private func append(_ entry: Entry, for owner: Owner) throws {
+        var line = try JSONCoding.encoder.encode(entry)
         line.append(UInt8(ascii: "\n"))
         let url = file(for: owner)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
@@ -185,23 +193,23 @@ actor OfflineFixQueue {
         try handle.close()
     }
 
-    private func write(_ reports: [LocationReport], for owner: Owner) throws {
-        try write(reports, key: owner.key)
+    private func write(_ entries: [Entry], for owner: Owner) throws {
+        try write(entries, key: owner.key)
     }
 
-    /// Writes `reports` as the whole file kept under `key`, or removes it
+    /// Writes `entries` as the whole file kept under `key`, or removes it
     /// when there are none.
-    private func write(_ reports: [LocationReport], key: String) throws {
+    private func write(_ entries: [Entry], key: String) throws {
         let url = file(key: key)
-        guard !reports.isEmpty else {
+        guard !entries.isEmpty else {
             if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: url)
             }
             return
         }
         var data = Data()
-        for report in reports {
-            data.append(try JSONCoding.encoder.encode(report))
+        for entry in entries {
+            data.append(try JSONCoding.encoder.encode(entry))
             data.append(UInt8(ascii: "\n"))
         }
         try create(data, at: url)
@@ -224,6 +232,53 @@ actor OfflineFixQueue {
 }
 
 extension OfflineFixQueue {
+    /// One fix kept in the offline queue: its `report`, plus the server's id of
+    /// the trip it was taken on so uploads after a restart still count for that
+    /// trip (a GTFS trip id can repeat across runs). Only ever in the queue's
+    /// file, never on the wire. Older builds wrote plain `LocationReport` lines
+    /// with no trip id, which decode with `serverTripID == nil`.
+    nonisolated struct Entry: Sendable, Codable, Equatable {
+        var report: LocationReport
+        var serverTripID: Int64?
+
+        init(_ report: LocationReport, serverTripID: Int64? = nil) {
+            self.report = report
+            self.serverTripID = serverTripID
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case vehicleID = "vehicle_id"
+            case tripID = "trip_id"
+            case latitude, longitude, bearing, speed, accuracy, timestamp
+            case routeID = "route_id"
+            case startDate = "start_date"
+            case occupancyStatus = "occupancy_status"
+            case serverTripID = "local_trip_db_id"
+        }
+
+        nonisolated init(from decoder: any Decoder) throws {
+            report = try LocationReport(from: decoder)
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            serverTripID = try container.decodeIfPresent(Int64.self, forKey: .serverTripID)
+        }
+
+        nonisolated func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(report.vehicleID, forKey: .vehicleID)
+            try container.encode(report.tripID, forKey: .tripID)
+            try container.encode(report.latitude, forKey: .latitude)
+            try container.encode(report.longitude, forKey: .longitude)
+            try container.encodeIfPresent(report.bearing, forKey: .bearing)
+            try container.encodeIfPresent(report.speed, forKey: .speed)
+            try container.encodeIfPresent(report.accuracy, forKey: .accuracy)
+            try container.encode(report.timestamp, forKey: .timestamp)
+            try container.encodeIfPresent(report.routeID, forKey: .routeID)
+            try container.encodeIfPresent(report.startDate, forKey: .startDate)
+            try container.encodeIfPresent(report.occupancyStatus, forKey: .occupancyStatus)
+            try container.encodeIfPresent(serverTripID, forKey: .serverTripID)
+        }
+    }
+
     /// Whose reports a file holds: the driver and the server they were
     /// recorded under, as a SHA-256 hash, so the email of a driver who has
     /// handed the phone on is not in a file name. The server is read as

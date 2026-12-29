@@ -84,8 +84,8 @@ nonisolated final class TrackerClient: TrackerAPI, Sendable {
         _ = try await send("POST", "api/v1/locations", body: try encode(report))
     }
 
-    func postLocationHistory(_ request: LocationHistoryRequest) async throws {
-        _ = try await send("POST", "api/v1/locations/history", body: try encode(request))
+    func postLocationHistory(_ request: LocationHistoryRequest) async throws -> HistoryUploaded {
+        try decode(HistoryUploaded.self, try await send("POST", "api/v1/locations/history", body: try encode(request)))
     }
 
     func agency() async throws -> AgencyInfo {

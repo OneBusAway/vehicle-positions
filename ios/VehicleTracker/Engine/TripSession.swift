@@ -260,6 +260,9 @@ final class TripSession {
             }
             phase = .signedOut
         }
+        self.history?.onUploaded { [weak self] tripID, count in
+            self?.recordSent(count, for: tripID)
+        }
     }
 
     /// Takes up the stored trip as `.paused`, but only if this driver is the
@@ -885,8 +888,12 @@ final class TripSession {
         guard let api else { throw TripSessionError.notSignedIn }
         self.evaluator = evaluator
         // A fresh trip has no count kept, so it starts at 0.
-        reporter = LocationReporter(api: api, now: now, sent: store.loadSent(for: active.serverTripID),
-                                    history: history) { [weak self] in
+        fixesSent = store.loadSent(for: active.serverTripID)
+        let tripID = active.serverTripID
+        reporter = LocationReporter(api: api, now: now, sent: fixesSent, serverTripID: tripID,
+                                    history: history, onSent: { [weak self] in
+                                        self?.recordSent(1, for: tripID)
+                                    }) { [weak self] in
             // A send finishes long after the fix that started it was handed
             // over, so its outcome has to be published when it lands.
             self?.refreshReporting()
@@ -1056,10 +1063,6 @@ final class TripSession {
     }
 
     private func refreshReporting() {
-        if let reporter, reporter.fixesSent != fixesSent {
-            fixesSent = reporter.fixesSent
-            keepSent()
-        }
         let sent = Self.status(for: reporter?.problem ?? .none)
         // Signed out comes before the location problems: a driver who is
         // signed out and has also lost the stream has to sign in before
@@ -1090,6 +1093,15 @@ final class TripSession {
         } catch {
             log.error("could not keep the marks of trip \(active.serverTripID): \(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// Adds `count` accepted reports for `tripID` (either a live send or an
+    /// uploaded offline batch), keeping the total while that trip is still open
+    /// on the phone.
+    private func recordSent(_ count: Int, for tripID: Int64) {
+        guard count > 0, activeTrip?.serverTripID == tripID else { return }
+        fixesSent += count
+        keepSent()
     }
 
     /// Writes the count down as it changes, so a relaunch carries on from it

@@ -124,6 +124,7 @@ final class HistoryUploader {
     /// since 1970, and the wait that counts again then.
     private var countAgainAt: Int64?
     private var expiry: Task<Void, Never>?
+    private var uploadedHandler: ((Int64, Int) -> Void)?
     private let log = Logger(subsystem: "org.onebusaway.vehicletracker", category: "history-uploader")
 
     init(queue: OfflineFixQueue, settings: AppSettings, now: @escaping () -> Date = Date.init,
@@ -149,31 +150,38 @@ final class HistoryUploader {
         owner
     }
 
+    /// Registers `handler`, called once a batch tied to a trip has left the
+    /// queue with that trip's server id and how many of its reports the server
+    /// took.
+    func onUploaded(_ handler: @escaping (Int64, Int) -> Void) {
+        uploadedHandler = handler
+    }
+
     /// Keeps `report`, which could not be sent for want of a connection, for
     /// the driver signed in. One that can't be kept (a full disk, say) is
     /// lost, and the trip goes on.
-    func keep(_ report: LocationReport) async {
+    func keep(_ report: LocationReport, serverTripID: Int64? = nil) async {
         guard let owner else {
             log.warning("not keeping a location report for history: no driver and server to keep it for")
             return
         }
-        await keepReport(report, for: owner)
+        await keepReport(report, for: owner, serverTripID: serverTripID)
     }
 
     /// Keeps `report` only while `expectedOwner` is still the driver and
     /// server signed in, so a send that failed after sign-out or account
     /// switch never lands in another driver's queue.
-    func keep(_ report: LocationReport, for expectedOwner: OfflineFixQueue.Owner) async {
+    func keep(_ report: LocationReport, for expectedOwner: OfflineFixQueue.Owner, serverTripID: Int64? = nil) async {
         guard let owner, owner == expectedOwner else {
             log.notice("not keeping a location report for history: signed-in driver or server changed")
             return
         }
-        await keepReport(report, for: owner)
+        await keepReport(report, for: owner, serverTripID: serverTripID)
     }
 
-    private func keepReport(_ report: LocationReport, for owner: OfflineFixQueue.Owner) async {
+    private func keepReport(_ report: LocationReport, for owner: OfflineFixQueue.Owner, serverTripID: Int64?) async {
         do {
-            try await queue.add(report, for: owner)
+            try await queue.add(report, for: owner, serverTripID: serverTripID)
         } catch {
             log.error("could not keep a location report for history: \(String(describing: error), privacy: .public)")
             return
@@ -386,38 +394,58 @@ final class HistoryUploader {
         }
     }
 
+    /// Uploads the oldest kept reports of one vehicle and trip, adding those
+    /// the server took to that trip's sent count. The endpoint answers only with
+    /// how many of a batch were skipped, so a batch never mixes two trips.
     private func uploadOneBatch(through api: any TrackerAPI) async -> HistoryUpload {
         guard let owner else { return .notSignedIn }
         do {
             // The whole queue, as more reports than a batch holds can be too
             // old, and none of those is sent.
-            var queued = try await queue.oldest(.max, for: owner)
+            var queued = try await queue.oldestEntries(.max, for: owner)
             if let mismatch = ownerMismatch(expected: owner) { return mismatch }
             let seconds = Int64(now().timeIntervalSince1970)
-            let expired = queued.prefix { Self.isTooOld($0.timestamp, at: seconds) }
+            let expired = queued.prefix { Self.isTooOld($0.report.timestamp, at: seconds) }
             if !expired.isEmpty {
                 log.notice("dropping \(expired.count) kept reports older than the server takes")
-                try await queue.remove(Array(expired), for: owner)
+                try await queue.remove(expired.map(\.report), for: owner)
                 await countWaiting()
                 if let mismatch = ownerMismatch(expected: owner) { return mismatch }
-                queued = try await queue.oldest(Self.batchSize, for: owner)
+                queued = try await queue.oldestEntries(Self.batchSize, for: owner)
                 if let mismatch = ownerMismatch(expected: owner) { return mismatch }
             }
-            // The endpoint takes one vehicle per upload.
-            guard let vehicleID = queued.first?.vehicleID else { return .nothingQueued }
-            let reports = Array(queued.prefix(Self.batchSize).prefix { $0.vehicleID == vehicleID })
+            // The endpoint takes one vehicle per upload, and the server answers
+            // only with how many skipped, so a batch never mixes two trips.
+            guard let oldest = queued.first else { return .nothingQueued }
+            let vehicleID = oldest.report.vehicleID
+            let serverTripID = oldest.serverTripID
+            let reports = Array(queued.prefix(Self.batchSize).prefix {
+                $0.report.vehicleID == vehicleID && $0.serverTripID == serverTripID
+            }).map(\.report)
             guard !Task.isCancelled else { return .kept }
+            var taken = 0
             do {
-                try await api.postLocationHistory(LocationHistoryRequest(vehicleID: vehicleID, reports: reports))
+                let answer = try await api.postLocationHistory(LocationHistoryRequest(vehicleID: vehicleID, reports: reports))
+                let skipped = min(reports.count, max(0, answer.invalid)) + min(reports.count, max(0, answer.ignored))
+                taken = max(0, reports.count - skipped)
                 log.notice("uploaded \(reports.count) kept reports for location history")
             } catch let APIError.status(code, message) where Self.refusedForGood.contains(code) {
                 log.warning("dropping \(reports.count) kept reports after HTTP \(code): \(message, privacy: .public)")
+            } catch APIError.decoding {
+                // Taken, but the answer can't be read, so how many were skipped
+                // is not known: none are counted.
+                log.warning("could not read the answer to a location history upload of \(reports.count) reports")
             } catch {
                 log.warning("keeping \(reports.count) reports for the next upload: \(String(describing: error), privacy: .public)")
                 return .kept
             }
+            // Remove before counting, so fixes that could not leave the queue
+            // and go again later are never counted twice.
             try await queue.remove(reports, for: owner)
             await countWaiting()
+            if self.owner == owner, let serverTripID, taken > 0 {
+                uploadedHandler?(serverTripID, taken)
+            }
             return .batchSent
         } catch {
             // The upload's own failures are handled above; this is the

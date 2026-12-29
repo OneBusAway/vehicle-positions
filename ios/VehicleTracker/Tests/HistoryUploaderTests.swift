@@ -95,6 +95,53 @@ import VehiclePositionsKit
         #expect(api.historyUploads.map(\.points.count) == [2, 1])
     }
 
+    /// The server says only how many of a batch were skipped, not which, so an
+    /// upload stops where the trip changes (even on the same vehicle) and keeps
+    /// each trip's count apart (#1255).
+    @Test func anUploadStopsWhereTheTripChangesAndCountsAcceptedReportsOnly() async throws {
+        defer { cleanUp() }
+        let (history, queue, _) = try uploader()
+        var counted: [UploadedBatch] = []
+        history.onUploaded { counted.append(UploadedBatch(tripID: $0, count: $1)) }
+
+        await history.keep(report(50), serverTripID: 6)
+        await history.keep(report(40), serverTripID: 6)
+        await history.keep(report(30), serverTripID: 7)
+        await history.keep(report(20), serverTripID: 7)
+        await history.keep(report(10), serverTripID: 7)
+
+        api.historyResult = HistoryUploaded(invalid: 0, ignored: 0)
+        #expect(await history.uploadIfIdle(through: api) == .batchSent)
+        #expect(counted == [UploadedBatch(tripID: 6, count: 2)])
+
+        // Trip 7's 3-fix batch had 1 invalid and 1 ignored, so only 1 counts.
+        api.historyResult = HistoryUploaded(invalid: 1, ignored: 1)
+        #expect(await history.uploadIfIdle(through: api) == .batchSent)
+        #expect(counted == [UploadedBatch(tripID: 6, count: 2), UploadedBatch(tripID: 7, count: 1)])
+        #expect(api.historyUploads.map(\.points.count) == [2, 3])
+        #expect(try await queue.oldest(10, for: ana).isEmpty)
+    }
+
+    /// A batch dropped on permanent refusal or with an unreadable reply is
+    /// removed without inflating any trip's count.
+    @Test func refusedAndUnreadableUploadsAreDroppedWithoutCounting() async throws {
+        defer { cleanUp() }
+        let (history, queue, _) = try uploader()
+        var counted: [UploadedBatch] = []
+        history.onUploaded { counted.append(UploadedBatch(tripID: $0, count: $1)) }
+
+        await history.keep(report(20), serverTripID: 7)
+        api.historyError = APIError.status(403, message: "not assigned")
+        #expect(await history.uploadIfIdle(through: api) == .batchSent)
+
+        await history.keep(report(10), serverTripID: 7)
+        api.historyError = APIError.decoding("not json")
+        #expect(await history.uploadIfIdle(through: api) == .batchSent)
+
+        #expect(counted.isEmpty)
+        #expect(try await queue.oldest(10, for: ana).isEmpty)
+    }
+
     /// The connection drops again between two batches: the one that went is
     /// gone, the one that didn't is kept whole and goes next time.
     @Test func aBatchThatFailsIsKeptAndTheOnesBeforeItStayGone() async throws {
@@ -273,7 +320,7 @@ import VehiclePositionsKit
         api.postError = nil
         clock.advance(5)
         locations.emitFix(lat: 47.6046, lon: -122.3300, at: TripFixtures.at(8, 5, 5))
-        #expect(await eventually { api.historyUploads.count == 1 })
+        #expect(await eventually { session.fixesSent == 2 })
         #expect(api.historyUploads.first?.points.map(\.timestamp) == [Int64(TripFixtures.at(8, 5).timeIntervalSince1970)])
         #expect(session.reporting == .connected)
     }
@@ -561,4 +608,9 @@ import VehiclePositionsKit
 @MainActor private final class Handed {
     var api: (any TrackerAPI)?
     init(_ api: any TrackerAPI) { self.api = api }
+}
+
+private nonisolated struct UploadedBatch: Sendable, Equatable {
+    let tripID: Int64
+    let count: Int
 }

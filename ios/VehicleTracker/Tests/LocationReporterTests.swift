@@ -14,9 +14,11 @@ import VehiclePositionsKit
     }
 
     @Test func sendsTheFixAsAReport() async {
-        let r = reporter()
+        var sent = 0
+        let r = LocationReporter(api: api, now: { clock.now }, onSent: { sent += 1 })
         #expect(r.report(fix(), vehicleID: "bus-1", gtfsTripID: "T1"))
         await r.waitForInFlightSend()
+        #expect(sent == 1)
         #expect(api.posted.count == 1)
         let p = api.posted[0]
         #expect(p.vehicleID == "bus-1")
@@ -323,7 +325,7 @@ import VehiclePositionsKit
         let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
                                       backgroundTasks: FakeBackgroundTaskScheduler())
         var changes = 0
-        let r = LocationReporter(api: api, now: { clock.now }, history: history) { changes += 1 }
+        let r = LocationReporter(api: api, now: { clock.now }, history: history, onChange: { changes += 1 })
 
         let gate = ManualSleep()
         api.whilePosting = { try await gate.sleep(for: .zero) }
@@ -364,7 +366,7 @@ import VehiclePositionsKit
         let history = HistoryUploader(queue: queue, settings: settings, now: { clock.now },
                                       backgroundTasks: FakeBackgroundTaskScheduler())
         var changes = 0
-        let r = LocationReporter(api: api, now: { clock.now }, history: history) { changes += 1 }
+        let r = LocationReporter(api: api, now: { clock.now }, history: history, onChange: { changes += 1 })
 
         var continuation: CheckedContinuation<Void, Never>?
         api.whilePosting = {
@@ -590,7 +592,7 @@ import VehiclePositionsKit
 
     @Test func markAuthExpiredSetsProblemAndNotifiesUnlessStopped() {
         var changes = 0
-        let r = LocationReporter(api: api, now: { clock.now }) { changes += 1 }
+        let r = LocationReporter(api: api, now: { clock.now }, onChange: { changes += 1 })
         r.markAuthExpired()
         #expect(r.problem == .authExpired)
         #expect(changes == 1)
