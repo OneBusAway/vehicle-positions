@@ -251,6 +251,18 @@ func TestAPIKeyCreate_ShowsKeyOnce(t *testing.T) {
 	assert.NotContains(t, after, "cannot be shown again")
 }
 
+func TestAPIKeyCreate_TrimsName(t *testing.T) {
+	st := &apitest.FakeAPIKeyManager{}
+	mux := newAPIKeysMux(t, st)
+
+	w := postAdminForm(t, mux, "/admin/api-keys", "name=++OneBusAway+")
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Len(t, st.Keys, 1)
+	assert.Equal(t, "OneBusAway", st.Keys[0].Name)
+	assert.Contains(t, w.Body.String(), "Key for OneBusAway created.")
+}
+
 // TestAPIKeyCreate_NewKeyLeadsTheList verifies the new key's row is on the
 // page that shows the key even when the list was already a full page, with
 // the row it pushed off reachable on the next one.
@@ -283,6 +295,7 @@ func TestAPIKeyCreate_Validation(t *testing.T) {
 		wantValue  string
 	}{
 		{"empty name", "name=", http.StatusUnprocessableEntity, "name is required", ""},
+		{"name of only spaces", "name=+++", http.StatusUnprocessableEntity, "name is required", ""},
 		{"no name field", "", http.StatusUnprocessableEntity, "name is required", ""},
 		{"name past the length limit", "name=" + tooLong, http.StatusUnprocessableEntity, "name must be at most 255 characters", tooLong},
 		{"name past the length limit in Devanagari", "name=" + url.QueryEscape(tooLongDevanagari), http.StatusUnprocessableEntity, "name must be at most 255 characters", tooLongDevanagari},

@@ -80,6 +80,13 @@ func TestHandleCreateAPIKey_Validation(t *testing.T) {
 			wantError:   "name is required",
 		},
 		{
+			name:        "name of only spaces",
+			contentType: "application/json",
+			body:        `{"name":"   "}`,
+			wantStatus:  http.StatusBadRequest,
+			wantError:   "name is required",
+		},
+		{
 			name:        "missing content type",
 			contentType: "",
 			body:        `{"name":"feed"}`,
@@ -161,6 +168,16 @@ func TestHandleCreateAPIKey_ReturnsRawKeyOnce(t *testing.T) {
 	require.Len(t, st.Keys, 1)
 	assert.Equal(t, store.HashOpaqueToken(resp.Key), st.Keys[0].KeyHash, "only the hash is stored")
 	assert.NotContains(t, st.Keys[0].KeyHash, resp.Key)
+}
+
+func TestHandleCreateAPIKey_TrimsName(t *testing.T) {
+	st := &apitest.FakeAPIKeyManager{}
+
+	w := createAPIKeyRequestWith(st, "application/json", `{"name":"  transit-app "}`)
+
+	require.Equal(t, http.StatusCreated, w.Code)
+	require.Len(t, st.Keys, 1)
+	assert.Equal(t, "transit-app", st.Keys[0].Name)
 }
 
 func TestHandleCreateAPIKey_StoreError(t *testing.T) {
