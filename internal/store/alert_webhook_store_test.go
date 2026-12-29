@@ -1730,3 +1730,29 @@ func TestStore_AlertWebhook_ListRecentOrderByCreatedAtThenID(t *testing.T) {
 	assert.Equal(t, []int64{newerID, tieHighID, tieLowID, olderID},
 		[]int64{got[0].ID, got[1].ID, got[2].ID, got[3].ID})
 }
+
+func TestStore_AlertWebhook_CountRecentCapped(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	_, err := st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	for i := 0; i < alerting.WebhookDeliveryCountCap+1; i++ {
+		_, err := st.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+			EventID:       uuid.NewString(),
+			EventType:     "raised",
+			Payload:       []byte(`{"event":"raised","kind":"quiet","trip_id":5001,"gtfs_trip_id":"T-CAP"}`),
+			NextAttemptAt: base,
+			CreatedAt:     base.Add(time.Duration(i) * time.Second),
+		})
+		require.NoError(t, err)
+	}
+
+	count, err := st.CountRecentAlertWebhooks(ctx, alerting.WebhookDeliveryFilter{})
+	require.NoError(t, err)
+	assert.Equal(t, alerting.WebhookDeliveryCountCap, count)
+}

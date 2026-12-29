@@ -865,7 +865,11 @@ delivered time or next scheduled retry underneath. Failed posts that are still
 current show a **Retry** button, and **Retry all** appears while any failed
 post can be sent again. Use the status and alert-kind buttons, or search by
 numeric trip ID or GTFS trip ID, to narrow the list; changing a filter returns
-to the first page while keeping your **Cleared** alerts filters.
+to the first page while keeping your **Cleared** alerts filters. Opening a page
+past the end shows the last page. The total reads **500+ total** when more
+than 500 posts match, though paging still reaches older posts past the first
+500, and if deliveries cannot be loaded the section says so instead of looking
+empty.
 
 ### Trips and trails
 

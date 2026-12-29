@@ -442,14 +442,18 @@ func (q *Queries) CountPendingAlertWebhooks(ctx context.Context) (int32, error) 
 
 const countRecentAlertWebhooks = `-- name: CountRecentAlertWebhooks :one
 SELECT COUNT(*)::int
-FROM alert_webhook_outbox
-WHERE ($1::text IS NULL OR status = $1::text)
-  AND ($2::text IS NULL OR payload->>'kind' = $2::text)
-  AND (
-      $3::text IS NULL
-      OR payload->>'gtfs_trip_id' = $3::text
-      OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
-  )
+FROM (
+    SELECT 1
+    FROM alert_webhook_outbox
+    WHERE ($1::text IS NULL OR status = $1::text)
+      AND ($2::text IS NULL OR payload->>'kind' = $2::text)
+      AND (
+          $3::text IS NULL
+          OR payload->>'gtfs_trip_id' = $3::text
+          OR ($4::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = $4::bigint)
+      )
+    LIMIT 501
+) AS matching
 `
 
 type CountRecentAlertWebhooksParams struct {

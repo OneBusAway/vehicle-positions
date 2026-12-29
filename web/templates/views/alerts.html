@@ -9,6 +9,10 @@
 <form class="card-head filters" method="get" action="/admin/alerts" role="search" aria-label="Search alerts" style="padding:0 0 12px;min-height:0">
   {{if .ClearedKind}}<input type="hidden" name="kind" value="{{.ClearedKind}}">{{end}}
   {{if .ClearedRouteID}}<input type="hidden" name="route_id" value="{{.ClearedRouteID}}">{{end}}
+  {{if .Webhook.Status}}<input type="hidden" name="wh_status" value="{{.Webhook.Status}}">{{end}}
+  {{if .Webhook.Kind}}<input type="hidden" name="wh_kind" value="{{.Webhook.Kind}}">{{end}}
+  {{if .Webhook.Query}}<input type="hidden" name="wh_q" value="{{.Webhook.Query}}">{{end}}
+  {{if gt .Webhook.Page 1}}<input type="hidden" name="wh_page" value="{{.Webhook.Page}}">{{end}}
   <label class="sr-only" for="alerts-q">Search open and cleared alerts</label>
   <input class="input input-sm" id="alerts-q" type="search" name="q" placeholder="Search vehicle, trip, or route" value="{{.Q}}" style="flex:1 1 220px;max-width:340px">
   <button class="btn btn-sm btn-tonal" type="submit">Search</button>
@@ -93,7 +97,7 @@
   <div id="webhook-deliveries" class="card-head" style="justify-content:space-between">
     <div style="display:flex;align-items:center;gap:8px">
       <h4 style="font-size:14px;font-weight:600;margin:0">Recent Deliveries</h4>
-      <span class="pill plain">{{.Total}} total</span>
+      <span class="pill plain">{{if .TotalCapped}}500+ total{{else}}{{.Total}} total{{end}}</span>
     </div>
     {{if and $canRetry .AnyRetryable}}
     <form method="post" action="/admin/alerts/webhooks/retry-all" style="margin:0">
@@ -151,12 +155,14 @@
       {{end}}
     </tbody>
   </table></div>
+  {{else if .DeliveriesError}}
+  <p class="card-note muted">Couldn't load deliveries. Try again in a moment.</p>
   {{else}}
   <p class="card-note muted">No posts match.</p>
   {{end}}
   {{if or .PrevURL .NextURL}}
   <div class="pager" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px 0">
-    <span class="muted" style="font-size:13px">Page {{.Page}} of {{.TotalPages}}</span>
+    <span class="muted" style="font-size:13px">Page {{.Page}}{{if .TotalPages}} of {{.TotalPages}}{{end}}</span>
     <div style="display:flex;gap:8px">
       {{if .PrevURL}}<a class="btn btn-sm btn-outline" href="{{.PrevURL}}">Previous</a>{{end}}
       {{if .NextURL}}<a class="btn btn-sm btn-outline" href="{{.NextURL}}">Next</a>{{end}}

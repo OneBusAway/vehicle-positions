@@ -551,6 +551,9 @@ func (n *NoopStore) CountRecentAlertWebhooks(_ context.Context, filter alerting.
 	for _, e := range n.outbox {
 		if matchesWebhookDeliveryFilter(e, filter) {
 			count++
+			if count >= alerting.WebhookDeliveryCountCap {
+				break
+			}
 		}
 	}
 	return count, nil

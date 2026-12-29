@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -813,17 +814,19 @@ func (f *failingWebhookAdminStore) CountRetryableAlertWebhooks(ctx context.Conte
 }
 
 func TestAlertsPage_RetryAllErrors(t *testing.T) {
-	newUI := func(t *testing.T, countErr, listErr, retryableErr error) (*failingWebhookAdminStore, *http.ServeMux) {
+	newUI := func(t *testing.T, seedFailed bool, countErr, listErr, retryableErr error) (*failingWebhookAdminStore, *http.ServeMux) {
 		t.Helper()
 		ui := newTestAdminUI(t)
 		base := ui.alertWebhooks.(*admintest.NoopStore)
-		_, err := base.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
-			Status:    "failed",
-			EventType: "raised",
-			Payload:   []byte(`{"event":"raised","kind":"quiet","trip_id":7,"gtfs_trip_id":"T1"}`),
-			CreatedAt: alertingtest.AlertT0,
-		})
-		require.NoError(t, err)
+		if seedFailed {
+			_, err := base.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+				Status:    "failed",
+				EventType: "raised",
+				Payload:   []byte(`{"event":"raised","kind":"quiet","trip_id":7,"gtfs_trip_id":"T1"}`),
+				CreatedAt: alertingtest.AlertT0,
+			})
+			require.NoError(t, err)
+		}
 		stub := &failingWebhookAdminStore{
 			NoopStore:    base,
 			countErr:     countErr,
@@ -840,7 +843,7 @@ func TestAlertsPage_RetryAllErrors(t *testing.T) {
 	}
 
 	t.Run("count retryable error hides retry all", func(t *testing.T) {
-		stub, mux := newUI(t, nil, nil, errors.New("boom"))
+		stub, mux := newUI(t, true, nil, nil, errors.New("boom"))
 		w := requestAdminPage(t, mux, "/admin/alerts")
 		require.Equal(t, http.StatusOK, w.Code)
 		body := w.Body.String()
@@ -850,23 +853,38 @@ func TestAlertsPage_RetryAllErrors(t *testing.T) {
 	})
 
 	t.Run("list recent error still renders section and retry all", func(t *testing.T) {
-		stub, mux := newUI(t, nil, errors.New("boom"), nil)
+		stub, mux := newUI(t, true, nil, errors.New("boom"), nil)
 		w := requestAdminPage(t, mux, "/admin/alerts")
 		require.Equal(t, http.StatusOK, w.Code)
 		body := w.Body.String()
 		assert.Contains(t, body, "Recent Deliveries")
+		assert.Contains(t, body, "Couldn't load deliveries")
+		assert.NotContains(t, body, "No posts match.")
 		assert.Contains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
 		assert.Equal(t, 1, stub.retryableCallCount)
 	})
 
 	t.Run("count recent error still renders section and retry all", func(t *testing.T) {
-		stub, mux := newUI(t, errors.New("boom"), nil, nil)
+		stub, mux := newUI(t, true, errors.New("boom"), nil, nil)
 		w := requestAdminPage(t, mux, "/admin/alerts")
 		require.Equal(t, http.StatusOK, w.Code)
 		body := w.Body.String()
 		assert.Contains(t, body, "Recent Deliveries")
+		assert.Contains(t, body, "Couldn't load deliveries")
+		assert.NotContains(t, body, "No posts match.")
 		assert.Contains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
 		assert.Equal(t, 1, stub.retryableCallCount)
+	})
+
+	t.Run("recent error with nothing retryable still renders error note", func(t *testing.T) {
+		_, mux := newUI(t, false, errors.New("boom"), nil, nil)
+		w := requestAdminPage(t, mux, "/admin/alerts")
+		require.Equal(t, http.StatusOK, w.Code)
+		body := w.Body.String()
+		assert.Contains(t, body, "Recent Deliveries")
+		assert.Contains(t, body, "Couldn't load deliveries")
+		assert.NotContains(t, body, "No posts match.")
+		assert.NotContains(t, body, `action="/admin/alerts/webhooks/retry-all"`)
 	})
 }
 
@@ -1018,9 +1036,10 @@ func TestAlertsPage_RecentDeliveries_FiltersAndPagination(t *testing.T) {
 	assert.Contains(t, body, `name="wh_status" value="failed"`)
 	assert.Contains(t, body, `name="wh_kind" value="off_route"`)
 
-	// Filter links preserve cleared params and omit wh_page (reset to 1).
+	// Requesting a page past the end clamps to the last page (page 1 when 1 matches) and filter links omit wh_page.
 	fromPage2 := requestAdminPage(t, mux, "/admin/alerts?kind=quiet&route_id=R1&wh_status=failed&wh_kind=off_route&wh_q=T-UNIQUE&wh_page=2").Body.String()
-	assert.Contains(t, fromPage2, "No posts match.")
+	assert.Contains(t, fromPage2, "Off route for Bus 9, raised")
+	assert.NotContains(t, fromPage2, "No posts match.")
 	assert.Contains(t, fromPage2, `href="/admin/alerts?kind=quiet&amp;route_id=R1&amp;wh_kind=off_route&amp;wh_q=T-UNIQUE#webhook-deliveries"`)
 
 	// Unknown wh_status and wh_kind degrade to all.
@@ -1037,4 +1056,82 @@ func TestAlertsPage_RecentDeliveries_FiltersAndPagination(t *testing.T) {
 	assert.Contains(t, page2, "Previous")
 	assert.NotContains(t, page2, ">Next<")
 	assert.Contains(t, page2, `href="/admin/alerts?kind=quiet&amp;wh_status=delivered#webhook-deliveries"`)
+	assert.Contains(t, page2, `<input type="hidden" name="wh_page" value="2">`)
+
+	clamped := requestAdminPage(t, mux, "/admin/alerts?kind=quiet&wh_status=delivered&wh_page=99").Body.String()
+	assert.Contains(t, clamped, "Page 2 of 2")
+	assert.NotContains(t, clamped, "Page 99")
+	assert.Contains(t, clamped, "Previous")
+	assert.NotContains(t, clamped, ">Next<")
+}
+
+func TestAlertsPage_RecentDeliveries_TotalCapped(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
+	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+	t.Cleanup(alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+	ui.alerts = watcher
+
+	base := alertingtest.AlertT0
+	for i := 0; i < alerting.WebhookDeliveryCountCap; i++ {
+		_, err := store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:    "delivered",
+			EventType: "raised",
+			Payload:   []byte(`{"event":"raised","kind":"quiet","trip_id":500,"gtfs_trip_id":"T-CAP","vehicle_id":"bus-5","vehicle_label":"Bus 5"}`),
+			Attempts:  1,
+			CreatedAt: base.Add(time.Duration(i) * time.Second),
+		})
+		require.NoError(t, err)
+	}
+
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
+	assert.Contains(t, body, "500+ total")
+	assert.NotContains(t, body, "501 total")
+}
+
+func TestAlertsPage_RecentDeliveries_CappedPagination(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
+	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+	t.Cleanup(alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+	ui.alerts = watcher
+
+	base := alertingtest.AlertT0
+	for i := 0; i < 600; i++ {
+		_, err := store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:    "delivered",
+			EventType: "raised",
+			Payload:   []byte(`{"event":"raised","kind":"quiet","trip_id":500,"gtfs_trip_id":"T-CAP","vehicle_id":"bus-` + strconv.Itoa(i) + `","vehicle_label":"Bus ` + strconv.Itoa(i) + `"}`),
+			Attempts:  1,
+			CreatedAt: base.Add(time.Duration(i) * time.Second),
+		})
+		require.NoError(t, err)
+	}
+
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	page11 := requestAdminPage(t, mux, "/admin/alerts?wh_page=11").Body.String()
+	assert.Contains(t, page11, "500+ total")
+	assert.NotContains(t, page11, "Page 11 of 11")
+	assert.Contains(t, page11, `href="/admin/alerts?wh_page=12#webhook-deliveries"`)
+
+	page12 := requestAdminPage(t, mux, "/admin/alerts?wh_page=12").Body.String()
+	assert.Contains(t, page12, "Page 12")
+	assert.NotContains(t, page12, "Page 11 of 11")
+	assert.Contains(t, page12, "Gone quiet for Bus 49, raised")
+	assert.NotContains(t, page12, "Bus 599")
+	assert.Contains(t, page12, ">Previous<")
+	assert.NotContains(t, page12, ">Next<")
+
+	clamped := requestAdminPage(t, mux, "/admin/alerts?wh_page=99").Body.String()
+	assert.Contains(t, clamped, "Page 12")
+	assert.NotContains(t, clamped, "Page 99")
+	assert.Contains(t, clamped, "Gone quiet for Bus 49, raised")
+	assert.NotContains(t, clamped, ">Next<")
 }

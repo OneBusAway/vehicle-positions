@@ -1349,14 +1349,18 @@ LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 -- name: CountRecentAlertWebhooks :one
 -- Keep the WHERE predicate identical to ListRecentAlertWebhooks.
 SELECT COUNT(*)::int
-FROM alert_webhook_outbox
-WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
-  AND (sqlc.narg(kind)::text IS NULL OR payload->>'kind' = sqlc.narg(kind)::text)
-  AND (
-      sqlc.narg(gtfs_trip_id)::text IS NULL
-      OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
-      OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
-  );
+FROM (
+    SELECT 1
+    FROM alert_webhook_outbox
+    WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+      AND (sqlc.narg(kind)::text IS NULL OR payload->>'kind' = sqlc.narg(kind)::text)
+      AND (
+          sqlc.narg(gtfs_trip_id)::text IS NULL
+          OR payload->>'gtfs_trip_id' = sqlc.narg(gtfs_trip_id)::text
+          OR (sqlc.narg(trip_id)::bigint IS NOT NULL AND (payload->>'trip_id')::bigint = sqlc.narg(trip_id)::bigint)
+      )
+    LIMIT 501
+) AS matching;
 
 -- name: RetryFailedAlertWebhook :execrows
 -- A raised post is left failed once its alert is over with no cleared post to
