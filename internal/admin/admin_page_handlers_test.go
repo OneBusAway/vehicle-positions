@@ -2438,6 +2438,7 @@ func TestUsersPage_FilterFormPrefills(t *testing.T) {
 
 // TestListPages_TrimTheSearch: a pasted search often carries a space at either
 // end, and the vehicle, user and trip lists search for what is between them.
+// The agency tag and the route id are typed too.
 func TestListPages_TrimTheSearch(t *testing.T) {
 	ui := newTestAdminUI(t)
 	vehicles := newFakeVehicleStore(seedVehicles(3)...)
@@ -2449,12 +2450,14 @@ func TestListPages_TrimTheSearch(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
 
-	getAdminPage(t, mux, "/admin/vehicles?q=+bus+10+")
+	getAdminPage(t, mux, "/admin/vehicles?q=+bus+10+&agency_tag=+nairobi+")
 	assert.Equal(t, "bus 10", vehicles.gotFilter.Q)
+	assert.Equal(t, "nairobi", vehicles.gotFilter.AgencyTag)
 	getAdminPage(t, mux, "/admin/users?q=+amina+")
 	assert.Equal(t, "amina", users.gotFilter.Q)
-	getAdminPage(t, mux, "/admin/trips?q=+t-41+")
+	getAdminPage(t, mux, "/admin/trips?q=+t-41+&route_id=+R1+")
 	assert.Equal(t, "t-41", trips.Captured.Q)
+	assert.Equal(t, "R1", trips.Captured.RouteID)
 }
 
 // TestVehiclesPage_RejectsOverlongQuery verifies the page enforces the same

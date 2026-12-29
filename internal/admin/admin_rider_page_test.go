@@ -522,5 +522,7 @@ func TestRiderPage_FiltersHistoryByRouteAndEndReason(t *testing.T) {
 	second := getAdminPage(t, mux, "/admin/rider?"+filters+"&page=2")
 	require.Len(t, riderRideRows(t, second), 3, "filtering happens before pagination")
 	assert.Contains(t, second, `href="/admin/rider?end_reason=off_route&amp;route_id=R1&amp;status=ended"`)
+	spaced := getAdminPage(t, mux, "/admin/rider?route_id=+R1+&end_reason=off_route")
+	assert.Len(t, riderRideRows(t, spaced), adminPageSize, "spaces around the route id are ignored")
 	assert.Equal(t, http.StatusBadRequest, requestAdminPage(t, mux, "/admin/rider?end_reason=unknown").Code)
 }

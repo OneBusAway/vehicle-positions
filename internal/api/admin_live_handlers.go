@@ -281,7 +281,7 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 			}
 		}
 
-		routeID := query.Get("route_id")
+		routeID := strings.TrimSpace(query.Get("route_id"))
 		if err := model.ValidateTripField("route_id", routeID); err != nil {
 			httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

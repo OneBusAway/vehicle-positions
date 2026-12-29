@@ -104,7 +104,7 @@ func HandleListVehicles(st store.VehiclePager) http.HandlerFunc {
 
 		vehicles, err := st.ListVehiclesPage(r.Context(), store.VehicleFilter{
 			IncludeInactive: true,
-			AgencyTag:       query.Get("agency_tag"),
+			AgencyTag:       strings.TrimSpace(query.Get("agency_tag")),
 			Q:               q,
 			// Fetch one extra row to detect whether results were truncated at limit.
 			Limit:  int32(limit) + 1,

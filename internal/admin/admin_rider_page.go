@@ -95,7 +95,7 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "status must be active or ended", http.StatusBadRequest)
 		return
 	}
-	routeID := query.Get("route_id")
+	routeID := strings.TrimSpace(query.Get("route_id"))
 	if err := httpx.ValidateListQuery(routeID); err != nil {
 		http.Error(w, "route_id is too long", http.StatusBadRequest)
 		return
