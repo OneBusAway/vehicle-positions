@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1090,4 +1091,47 @@ func TestAlertsPage_RecentDeliveries_TotalCapped(t *testing.T) {
 	body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
 	assert.Contains(t, body, "500+ total")
 	assert.NotContains(t, body, "501 total")
+}
+
+func TestAlertsPage_RecentDeliveries_CappedPagination(t *testing.T) {
+	ui := newTestAdminUI(t)
+	store := ui.alertWebhooks.(*admintest.NoopStore)
+	cfg := alertingtest.ConfigFor(t, alertingtest.NewWebhookReceiver(t, http.StatusOK))
+	watcher := alerting.NewAlertWatcher(&alertingtest.TripLister{}, alertingtest.OffRouteSettings)
+	t.Cleanup(alerting.StartAlertJobs(store, watcher, func() *rider.Index { return nil }, &cfg, alertingtest.WebhookTiming()))
+	ui.alerts = watcher
+
+	base := alertingtest.AlertT0
+	for i := 0; i < 600; i++ {
+		_, err := store.EnqueueAlertWebhook(context.Background(), alerting.WebhookOutboxEntry{
+			Status:    "delivered",
+			EventType: "raised",
+			Payload:   []byte(`{"event":"raised","kind":"quiet","trip_id":500,"gtfs_trip_id":"T-CAP","vehicle_id":"bus-` + strconv.Itoa(i) + `","vehicle_label":"Bus ` + strconv.Itoa(i) + `"}`),
+			Attempts:  1,
+			CreatedAt: base.Add(time.Duration(i) * time.Second),
+		})
+		require.NoError(t, err)
+	}
+
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	page11 := requestAdminPage(t, mux, "/admin/alerts?wh_page=11").Body.String()
+	assert.Contains(t, page11, "500+ total")
+	assert.NotContains(t, page11, "Page 11 of 11")
+	assert.Contains(t, page11, `href="/admin/alerts?wh_page=12#webhook-deliveries"`)
+
+	page12 := requestAdminPage(t, mux, "/admin/alerts?wh_page=12").Body.String()
+	assert.Contains(t, page12, "Page 12")
+	assert.NotContains(t, page12, "Page 11 of 11")
+	assert.Contains(t, page12, "Gone quiet for Bus 49, raised")
+	assert.NotContains(t, page12, "Bus 599")
+	assert.Contains(t, page12, ">Previous<")
+	assert.NotContains(t, page12, ">Next<")
+
+	clamped := requestAdminPage(t, mux, "/admin/alerts?wh_page=99").Body.String()
+	assert.Contains(t, clamped, "Page 12")
+	assert.NotContains(t, clamped, "Page 99")
+	assert.Contains(t, clamped, "Gone quiet for Bus 49, raised")
+	assert.NotContains(t, clamped, ">Next<")
 }

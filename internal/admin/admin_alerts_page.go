@@ -564,7 +564,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 
 	var recentEntries []alerting.WebhookOutboxEntry
 	var recentTotal, totalPages, failedCount, retryableCount int
-	var deliveriesError bool
+	var deliveriesError, hasNext bool
 	if ui.alertWebhooks != nil {
 		if count, err := ui.alertWebhooks.CountFailedAlertWebhooks(r.Context()); err != nil {
 			slog.Error("alerts: count failed alert webhooks", "error", err)
@@ -584,22 +584,90 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 			deliveriesError = true
 		} else {
 			recentTotal = total
-			if recentTotal > 0 {
-				totalPages = (recentTotal + adminPageSize - 1) / adminPageSize
-			}
-			if recentTotal == 0 {
-				whPage = 1
-			} else if whPage > totalPages {
-				whPage = totalPages
-			}
-			whFilter.Offset = adminPageOffset(whPage)
-			if recentTotal > 0 {
-				entries, err := ui.alertWebhooks.ListRecentAlertWebhooks(r.Context(), whFilter)
+			if recentTotal < alerting.WebhookDeliveryCountCap {
+				if recentTotal > 0 {
+					totalPages = (recentTotal + adminPageSize - 1) / adminPageSize
+				}
+				if recentTotal == 0 {
+					whPage = 1
+				} else if whPage > totalPages {
+					whPage = totalPages
+				}
+				whFilter.Offset = adminPageOffset(whPage)
+				if recentTotal > 0 {
+					entries, err := ui.alertWebhooks.ListRecentAlertWebhooks(r.Context(), whFilter)
+					if err != nil {
+						slog.Error("alerts: list recent alert webhooks", "error", err)
+						deliveriesError = true
+					} else {
+						recentEntries = entries
+						hasNext = whPage < totalPages
+					}
+				}
+			} else {
+				fetchPage := func(p int) ([]alerting.WebhookOutboxEntry, bool, error) {
+					f := whFilter
+					f.Limit = adminPageSize + 1
+					f.Offset = adminPageOffset(p)
+					entries, err := ui.alertWebhooks.ListRecentAlertWebhooks(r.Context(), f)
+					if err != nil {
+						return nil, false, err
+					}
+					more := len(entries) > adminPageSize
+					if more {
+						entries = entries[:adminPageSize]
+					}
+					return entries, more, nil
+				}
+				pageHasRows := func(p int) (bool, error) {
+					f := whFilter
+					f.Limit = 1
+					f.Offset = adminPageOffset(p)
+					rows, err := ui.alertWebhooks.ListRecentAlertWebhooks(r.Context(), f)
+					if err != nil {
+						return false, err
+					}
+					return len(rows) > 0, nil
+				}
+				entries, more, err := fetchPage(whPage)
 				if err != nil {
 					slog.Error("alerts: list recent alert webhooks", "error", err)
 					deliveriesError = true
+				} else if len(entries) == 0 && whPage > 1 {
+					lo, hi := 1, whPage-1
+					lastNonempty := 1
+					var probeErr error
+					for lo <= hi {
+						mid := lo + (hi-lo)/2
+						ok, err := pageHasRows(mid)
+						if err != nil {
+							probeErr = err
+							break
+						}
+						if ok {
+							lastNonempty = mid
+							lo = mid + 1
+						} else {
+							hi = mid - 1
+						}
+					}
+					if probeErr != nil {
+						slog.Error("alerts: probe recent alert webhook page", "error", probeErr)
+						deliveriesError = true
+					} else {
+						whPage = lastNonempty
+						entries, more, err = fetchPage(whPage)
+						if err != nil {
+							slog.Error("alerts: list recent alert webhooks", "error", err)
+							deliveriesError = true
+						} else {
+							recentEntries = entries
+							hasNext = more
+						}
+					}
 				} else {
 					recentEntries = entries
+					hasNext = more
 				}
 			}
 		}
@@ -634,7 +702,7 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		if whPage > 1 {
 			webhook.PrevURL = webhookDeliveriesURL(query, whStatus, whKind, whQ, whPage-1)
 		}
-		if whPage < webhook.TotalPages {
+		if hasNext {
 			webhook.NextURL = webhookDeliveriesURL(query, whStatus, whKind, whQ, whPage+1)
 		}
 	}

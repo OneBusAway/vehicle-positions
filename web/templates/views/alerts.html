@@ -162,7 +162,7 @@
   {{end}}
   {{if or .PrevURL .NextURL}}
   <div class="pager" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px 0">
-    <span class="muted" style="font-size:13px">Page {{.Page}} of {{.TotalPages}}</span>
+    <span class="muted" style="font-size:13px">Page {{.Page}}{{if .TotalPages}} of {{.TotalPages}}{{end}}</span>
     <div style="display:flex;gap:8px">
       {{if .PrevURL}}<a class="btn btn-sm btn-outline" href="{{.PrevURL}}">Previous</a>{{end}}
       {{if .NextURL}}<a class="btn btn-sm btn-outline" href="{{.NextURL}}">Next</a>{{end}}
