@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -40,6 +41,37 @@ func ParseListPageParams(w http.ResponseWriter, r *http.Request) (limit, offset 
 	}
 
 	return limit, offset, true
+}
+
+// ParseListSearchParams reads limit, offset, and the trimmed free-text search
+// query q, writing a 400 JSON response and returning ok=false on any invalid
+// paging or search parameter.
+func ParseListSearchParams(w http.ResponseWriter, r *http.Request) (limit, offset int, q string, ok bool) {
+	limit, offset, ok = ParseListPageParams(w, r)
+	if !ok {
+		return 0, 0, "", false
+	}
+
+	q = strings.TrimSpace(r.URL.Query().Get("q"))
+	if err := ValidateListQuery(q); err != nil {
+		WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return 0, 0, "", false
+	}
+	return limit, offset, q, true
+}
+
+// TrimListPage slices a limit+1 lookahead query result to at most limit items,
+// reporting whether more items exist and replacing nil slices with an empty
+// slice so JSON encodes [].
+func TrimListPage[T any](items []T, limit int) ([]T, bool) {
+	hasMore := limit >= 0 && len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	if items == nil {
+		items = make([]T, 0)
+	}
+	return items, hasMore
 }
 
 // MaxFieldLength is the longest a free-text field such as a label or a name

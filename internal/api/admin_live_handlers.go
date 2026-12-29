@@ -305,13 +305,7 @@ func HandleListTrips(store model.TripLister) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(trips) > limit
-		if hasMore {
-			trips = trips[:limit]
-		}
-		if trips == nil {
-			trips = []model.TripSummary{}
-		}
+		trips, hasMore := httpx.TrimListPage(trips, limit)
 
 		httpx.WriteJSON(w, http.StatusOK, tripListResponse{
 			Count:   len(trips),

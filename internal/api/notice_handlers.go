@@ -114,10 +114,7 @@ func HandleListNotices(st store.NoticeReader, board *notices.Board) http.Handler
 			return
 		}
 
-		hasMore := len(page) > limit
-		if hasMore {
-			page = page[:limit]
-		}
+		page, hasMore := httpx.TrimListPage(page, limit)
 		resp := noticeListResponse{Count: len(page), HasMore: hasMore, Notices: make([]noticeResponse, 0, len(page))}
 		for _, n := range page {
 			resp.Notices = append(resp.Notices, newNoticeResponse(n, snap, now))

@@ -163,10 +163,7 @@ func HandleRiderAdminRides(store store.RideLister) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(rides) > limit
-		if hasMore {
-			rides = rides[:limit]
-		}
+		rides, hasMore := httpx.TrimListPage(rides, limit)
 
 		entries := make([]adminRideEntry, 0, len(rides))
 		for _, ride := range rides {

@@ -85,10 +85,7 @@ func HandleListAPIKeys(store store.APIKeyManager) http.HandlerFunc {
 			return
 		}
 
-		hasMore := len(keys) > limit
-		if hasMore {
-			keys = keys[:limit]
-		}
+		keys, hasMore := httpx.TrimListPage(keys, limit)
 		httpx.WriteJSON(w, http.StatusOK, apiKeyListResponse{
 			Count:   len(keys),
 			HasMore: hasMore,
