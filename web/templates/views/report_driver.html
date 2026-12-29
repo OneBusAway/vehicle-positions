@@ -12,15 +12,7 @@
 <div class="card"><div class="empty"><span class="step-icon">{{template "icon-lg" "route"}}</span><div class="empty-title">The GTFS schedule has not loaded</div><p>Check that GTFS_STATIC_URL names a GTFS zip the server can reach, and look at the server's log. This page fills in from the first trip after the schedule loads.</p><a class="btn btn-outline" href="/admin/health">Open Feed health</a></div></div>
 {{else}}
 <form class="range-bar" method="get">
-  {{with .Range}}<div class="seg" role="group" aria-label="Period">{{range .}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
-  {{if .OneDay}}<input type="hidden" name="range" value="day">{{else}}{{with .DaysParam}}<input type="hidden" name="days" value="{{.}}">{{end}}{{end}}
-  {{with .SortParam}}<input type="hidden" name="sort" value="{{.}}">{{end}}
-  <span class="range-date">
-    {{with .PrevURL}}<a class="icon-btn" href="{{.}}" aria-label="Earlier">{{template "icon" "chevron_left"}}</a>{{end}}
-    <input class="input input-sm" type="date" name="date" value="{{.Date}}" aria-label="{{if .OneDay}}Service day{{else}}Last day shown{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="date-error"{{end}}>
-    {{if .NextURL}}<a class="icon-btn" href="{{.NextURL}}" aria-label="Later">{{template "icon" "chevron_right"}}</a>{{else if .PrevURL}}<span class="icon-btn off" aria-hidden="true">{{template "icon" "chevron_right"}}</span>{{end}}
-    <button class="btn btn-sm btn-outline" type="submit">Show</button>
-  </span>
+{{template "report-driver-range-controls" .}}
 </form>
 
 {{if .Error}}
