@@ -6099,9 +6099,11 @@ components:
         route_id:
           type: string
           maxLength: 100
+          description: Stored without surrounding spaces.
         gtfs_trip_id:
           type: string
           maxLength: 100
+          description: Stored without surrounding spaces.
 
     EndTripRequest:
       type: object
