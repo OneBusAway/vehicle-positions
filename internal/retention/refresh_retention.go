@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -31,17 +29,8 @@ type TokenPruneStore interface {
 // Stop aborts a delete already running on the database rather than only
 // stopping the next one.
 type TokenPruner struct {
-	store    TokenPruneStore
-	interval time.Duration
-
-	runsSuccess atomic.Uint64
-	runsError   atomic.Uint64
-	prunedRows  atomic.Uint64
-
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
+	pruneRunner
+	store TokenPruneStore
 }
 
 // NewTokenPruner starts the background pruning goroutine.
@@ -54,26 +43,12 @@ func NewTokenPruner(store TokenPruneStore, interval time.Duration) (*TokenPruner
 		return nil, fmt.Errorf("token prune interval must be positive, got %s", interval)
 	}
 
-	// A background job outlives any single request, so it owns its context
-	// rather than borrowing a request's.
-	ctx, cancel := context.WithCancel(context.Background())
 	p := &TokenPruner{
-		store:    store,
-		interval: interval,
-		ctx:      ctx,
-		cancel:   cancel,
-		done:     make(chan struct{}),
+		pruneRunner: newPruneRunner(0, interval),
+		store:       store,
 	}
-
-	go p.run()
+	p.start(p.prune)
 	return p, nil
-}
-
-// Stop cancels any prune already in flight and waits for the goroutine to exit.
-// Safe to call more than once.
-func (p *TokenPruner) Stop() {
-	p.once.Do(p.cancel)
-	<-p.done
 }
 
 // Stats returns execution runs and deleted row counts for Prometheus metrics.
@@ -81,27 +56,7 @@ func (p *TokenPruner) Stats() PrunerStats {
 	if p == nil {
 		return PrunerStats{}
 	}
-	return PrunerStats{
-		RunsSuccess: p.runsSuccess.Load(),
-		RunsError:   p.runsError.Load(),
-		PrunedRows:  p.prunedRows.Load(),
-	}
-}
-
-func (p *TokenPruner) run() {
-	defer close(p.done)
-
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			p.prune(p.ctx)
-		case <-p.ctx.Done():
-			return
-		}
-	}
+	return p.stats()
 }
 
 // prune deletes the expired rows of each table, whether or not the other's
