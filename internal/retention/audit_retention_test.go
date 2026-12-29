@@ -60,16 +60,9 @@ func (f *fakeAuditPruneStore) callCount() int {
 // firing underneath it. done starts closed because there is no goroutine for
 // Stop to wait on.
 func newUnstartedAuditLogPruner(store audit.AuditLogPruneStore, retention time.Duration) *AuditLogPruner {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	close(done)
 	return &AuditLogPruner{
-		store:     store,
-		retention: retention,
-		interval:  time.Hour,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      done,
+		pruneRunner: newUnstartedRunner(retention, time.Hour),
+		store:       store,
 	}
 }
 

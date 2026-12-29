@@ -83,15 +83,9 @@ func (f *fakeTokenPruneStore) firstCutoff(t *testing.T) time.Time {
 // so a single pass can be driven and asserted with no ticker firing underneath
 // it. done starts closed because there is no goroutine for Stop to wait on.
 func newUnstartedTokenPruner(store TokenPruneStore, interval time.Duration) *TokenPruner {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	close(done)
 	return &TokenPruner{
-		store:    store,
-		interval: interval,
-		ctx:      ctx,
-		cancel:   cancel,
-		done:     done,
+		pruneRunner: newUnstartedRunner(0, interval),
+		store:       store,
 	}
 }
 

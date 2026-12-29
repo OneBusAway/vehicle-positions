@@ -10,8 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -24,19 +22,9 @@ import (
 // the worker owns a cancellable context, so Stop aborts a delete already running
 // on the database rather than only stopping the next one.
 type LocationPruner struct {
+	pruneRunner
 	store     store.LocationPruneStore
-	retention time.Duration
-	interval  time.Duration
 	batchSize int32
-
-	runsSuccess atomic.Uint64
-	runsError   atomic.Uint64
-	prunedRows  atomic.Uint64
-
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
 }
 
 // NewLocationPruner starts the background pruning goroutine.
@@ -45,37 +33,20 @@ type LocationPruner struct {
 // A non-positive retention would put the cutoff at "now" and delete every stored
 // location point, so invalid settings are rejected rather than defaulted.
 func NewLocationPruner(store store.LocationPruneStore, retention, interval time.Duration, batchSize int32) (*LocationPruner, error) {
-	switch {
-	case retention <= 0:
-		return nil, fmt.Errorf("retention period must be positive, got %s", retention)
-	case interval <= 0:
-		return nil, fmt.Errorf("prune interval must be positive, got %s", interval)
-	case batchSize < 1:
+	if err := validatePositiveRetentionAndInterval("", retention, interval); err != nil {
+		return nil, err
+	}
+	if batchSize < 1 {
 		return nil, fmt.Errorf("prune batch size must be at least 1, got %d", batchSize)
 	}
 
-	// A background job outlives any single request, so it owns its context
-	// rather than borrowing a request's.
-	ctx, cancel := context.WithCancel(context.Background())
 	p := &LocationPruner{
-		store:     store,
-		retention: retention,
-		interval:  interval,
-		batchSize: batchSize,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      make(chan struct{}),
+		pruneRunner: newPruneRunner(retention, interval),
+		store:       store,
+		batchSize:   batchSize,
 	}
-
-	go p.run()
+	p.start(p.pruneAll)
 	return p, nil
-}
-
-// Stop cancels any prune already in flight and waits for the goroutine to exit.
-// Safe to call more than once.
-func (p *LocationPruner) Stop() {
-	p.once.Do(p.cancel)
-	<-p.done
 }
 
 // Stats returns execution runs and deleted row counts for Prometheus metrics.
@@ -83,27 +54,7 @@ func (p *LocationPruner) Stats() PrunerStats {
 	if p == nil {
 		return PrunerStats{}
 	}
-	return PrunerStats{
-		RunsSuccess: p.runsSuccess.Load(),
-		RunsError:   p.runsError.Load(),
-		PrunedRows:  p.prunedRows.Load(),
-	}
-}
-
-func (p *LocationPruner) run() {
-	defer close(p.done)
-
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			p.pruneAll(p.ctx)
-		case <-p.ctx.Done():
-			return
-		}
-	}
+	return p.stats()
 }
 
 // pruneAll deletes the cleared alerts, the kept service days and the feed
