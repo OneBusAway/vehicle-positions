@@ -1756,3 +1756,52 @@ func TestStore_AlertWebhook_CountRecentCapped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, alerting.WebhookDeliveryCountCap, count)
 }
+
+func TestStore_AlertWebhook_GetOutbox(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	_, err := st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = st.Pool().Exec(ctx, "DELETE FROM alert_webhook_outbox")
+	})
+
+	_, err = st.GetAlertWebhookOutbox(ctx, 999999)
+	require.ErrorIs(t, err, store.ErrWebhookOutboxNotFound)
+
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	id1, err := st.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:       "evt-get-1",
+		EventType:     "raised",
+		Payload:       []byte(`{"event":"raised","kind":"quiet","trip_id":6001,"gtfs_trip_id":"T-GET"}`),
+		NextAttemptAt: base,
+		CreatedAt:     base,
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.FailAlertWebhookAttempt(ctx, id1, base.Add(time.Minute), 4, 1, "secret raw error"))
+
+	id2, err := st.EnqueueAlertWebhook(ctx, alerting.WebhookOutboxEntry{
+		EventID:       "evt-get-2",
+		EventType:     "cleared",
+		Payload:       []byte(`{"event":"cleared","kind":"quiet","trip_id":6001,"gtfs_trip_id":"T-GET"}`),
+		NextAttemptAt: base.Add(2 * time.Minute),
+		CreatedAt:     base.Add(2 * time.Minute),
+	})
+	require.NoError(t, err)
+
+	got1, err := st.GetAlertWebhookOutbox(ctx, id1)
+	require.NoError(t, err)
+	assert.Equal(t, id1, got1.ID)
+	assert.Equal(t, "evt-get-1", got1.EventID)
+	assert.Equal(t, "raised", got1.EventType)
+	assert.Equal(t, "failed", got1.Status)
+	assert.Equal(t, 4, got1.Attempts)
+	assert.True(t, got1.Superseded)
+	assert.Empty(t, got1.LastError)
+
+	got2, err := st.GetAlertWebhookOutbox(ctx, id2)
+	require.NoError(t, err)
+	assert.Equal(t, id2, got2.ID)
+	assert.Equal(t, "evt-get-2", got2.EventID)
+	assert.False(t, got2.Superseded)
+}

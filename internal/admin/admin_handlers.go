@@ -33,6 +33,7 @@ func loadTemplates(static *staticAssets) (*embeddedTemplates, error) {
 
 	adminViews := []string{
 		"alerts.html",
+		"webhook_detail.html",
 		"api_keys.html",
 		"audit.html",
 		"dashboard.html",

@@ -1463,6 +1463,26 @@ SELECT id, attempts_pruned_at
 FROM alert_webhook_outbox
 WHERE id = sqlc.arg(outbox_id);
 
+-- name: GetAlertWebhookOutbox :one
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.id = sqlc.arg(id);
+
 -- name: ListAlertWebhookAttempts :many
 SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
        http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,

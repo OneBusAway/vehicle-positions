@@ -302,7 +302,8 @@ func TestAlertWebhook_RetryRefusedWithoutWebhook(t *testing.T) {
 
 	body := requestAdminPage(t, mux, "/admin/alerts").Body.String()
 	assert.Contains(t, body, "Recent Deliveries")
-	assert.NotContains(t, body, "/admin/alerts/webhooks/")
+	assert.Contains(t, body, `href="/admin/alerts/webhooks/1"`)
+	assert.NotContains(t, body, "/retry")
 }
 
 func TestAlertWebhook_RetryEndpoints(t *testing.T) {

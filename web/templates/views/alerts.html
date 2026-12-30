@@ -127,7 +127,7 @@
   </div>
   {{if .Deliveries}}
   <div class="table-wrap" style="margin-top:8px"><table class="table table-dense">
-    <thead><tr><th>Alert</th><th>Status</th><th>Attempts</th><th>Error</th><th>When</th>{{if $canRetry}}<th>Action</th>{{end}}</tr></thead>
+    <thead><tr><th>Alert</th><th>Status</th><th>Attempts</th><th>Error</th><th>When</th><th>Actions</th></tr></thead>
     <tbody>
       {{range .Deliveries}}
       <tr>
@@ -136,21 +136,24 @@
         <td class="num nowrap">{{.Attempts}}</td>
         <td class="muted" style="max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.Error}}">{{if .Error}}{{.Error}}{{else}}—{{end}}</td>
         <td class="nowrap muted">{{.When}}{{with .DeliveredAt}}<span class="sub">Delivered {{.}}</span>{{else}}{{with .NextRetryAt}}<span class="sub">Next retry {{.}}</span>{{end}}{{end}}</td>
-        {{if $canRetry}}
         <td class="c-actions">
-          {{if eq .Status "failed"}}
-            {{if .AlertOver}}
-              <span class="muted">Alert Ended!</span>
-            {{else if .Superseded}}
-              <span class="muted">Superseded</span>
-            {{else}}
-              <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
-                <button class="btn btn-sm" type="submit">Retry</button>
-              </form>
+          <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
+            <a class="btn btn-sm btn-outline" href="{{.DetailsURL}}">Details</a>
+            {{if $canRetry}}
+              {{if eq .Status "failed"}}
+                {{if .AlertOver}}
+                  <span class="muted">Alert Ended!</span>
+                {{else if .Superseded}}
+                  <span class="muted">Superseded</span>
+                {{else}}
+                  <form method="post" action="/admin/alerts/webhooks/{{.ID}}/retry" style="margin:0">
+                    <button class="btn btn-sm" type="submit">Retry</button>
+                  </form>
+                {{end}}
+              {{end}}
             {{end}}
-          {{end}}
+          </div>
         </td>
-        {{end}}
       </tr>
       {{end}}
     </tbody>

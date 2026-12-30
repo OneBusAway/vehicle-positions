@@ -160,6 +160,7 @@ func newClearedAlertRow(a alerting.ClearedAlert, ix *rider.Index, loc *time.Loca
 // webhookDeliveryRow is one outbox post in the Alerts page's Recent Deliveries list.
 type webhookDeliveryRow struct {
 	ID          int64
+	DetailsURL  string
 	When        string
 	DeliveredAt string
 	NextRetryAt string
@@ -675,6 +676,15 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 
 	webhookStatus := ui.alerts.WebhookStatus()
 	webhook := newWebhookView(webhookStatus, recentEntries, failedCount, loc, now)
+	returnParams := readAlertsReturnParams(query)
+	if whPage > 1 {
+		returnParams.Set("wh_page", strconv.Itoa(whPage))
+	} else {
+		returnParams.Del("wh_page")
+	}
+	for i := range webhook.Deliveries {
+		webhook.Deliveries[i].DetailsURL = webhookDeliveryDetailURL(webhook.Deliveries[i].ID, returnParams)
+	}
 	webhook.AnyRetryable = retryableCount > 0
 	webhook.DeliveriesError = deliveriesError
 	webhook.Status = whStatus
