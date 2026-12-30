@@ -1392,6 +1392,30 @@ func (s *fakeWebhookStore) ReleaseClaimedAlertWebhooks(_ context.Context, ids []
 	return nil
 }
 
+func (s *fakeWebhookStore) StartAlertWebhookAttempt(_ context.Context, attemptKey string, outboxID int64, startedAt time.Time) (alerting.WebhookAttempt, error) {
+	return alerting.WebhookAttempt{
+		AttemptKey: attemptKey,
+		OutboxID:   outboxID,
+		StartedAt:  startedAt,
+		Outcome:    alerting.WebhookAttemptInProgress,
+	}, nil
+}
+
+func (s *fakeWebhookStore) CompleteAlertWebhookAttempt(_ context.Context, c alerting.WebhookAttemptCompletion) (alerting.WebhookAttempt, error) {
+	return alerting.WebhookAttempt{
+		AttemptKey:        c.AttemptKey,
+		CompletedAt:       &c.CompletedAt,
+		DurationMs:        &c.DurationMs,
+		HTTPStatus:        c.HTTPStatus,
+		Outcome:           c.Outcome,
+		FailureReason:     c.FailureReason,
+		RetryAfterMs:      c.RetryAfterMs,
+		RetryAfterClamped: c.RetryAfterClamped,
+		RetryDecision:     c.RetryDecision,
+		NextAttemptAt:     c.NextAttemptAt,
+	}, nil
+}
+
 func (s *fakeWebhookStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
 	s.mu.Lock()
 	hook := s.onCountPending

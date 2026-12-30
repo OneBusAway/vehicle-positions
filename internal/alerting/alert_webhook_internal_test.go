@@ -281,6 +281,14 @@ type retryScheduleFailureStore struct {
 	AlertWebhookStore
 }
 
+func (retryScheduleFailureStore) StartAlertWebhookAttempt(context.Context, string, int64, time.Time) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
+func (retryScheduleFailureStore) CompleteAlertWebhookAttempt(context.Context, WebhookAttemptCompletion) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
 func (retryScheduleFailureStore) FailAlertWebhookAttempt(
 	context.Context,
 	int64,
@@ -433,6 +441,14 @@ type retryAfterStopStore struct {
 	writeStarted chan struct{}
 	releaseWrite chan struct{}
 	retryAt      time.Time
+}
+
+func (*retryAfterStopStore) StartAlertWebhookAttempt(context.Context, string, int64, time.Time) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
+func (*retryAfterStopStore) CompleteAlertWebhookAttempt(context.Context, WebhookAttemptCompletion) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
 }
 
 func (s *retryAfterStopStore) ClaimPendingAlertWebhooks(
@@ -602,6 +618,14 @@ type evictedOutboxStore struct {
 	delivCount    int
 	releasedIDs   []int64
 	enqueueErr    error
+}
+
+func (*evictedOutboxStore) StartAlertWebhookAttempt(context.Context, string, int64, time.Time) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
+func (*evictedOutboxStore) CompleteAlertWebhookAttempt(context.Context, WebhookAttemptCompletion) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
 }
 
 func (s *evictedOutboxStore) ReleaseClaimedAlertWebhooks(
@@ -852,6 +876,14 @@ type recordingFailStore struct {
 	failedCalls []recordedFailCall
 	deliveredID int64
 	deliveredAt int
+}
+
+func (*recordingFailStore) StartAlertWebhookAttempt(context.Context, string, int64, time.Time) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
+func (*recordingFailStore) CompleteAlertWebhookAttempt(context.Context, WebhookAttemptCompletion) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
 }
 
 type recordedFailCall struct {
