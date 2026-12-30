@@ -871,6 +871,19 @@ than 500 posts match, though paging still reaches older posts past the first
 500, and if deliveries cannot be loaded the section says so instead of looking
 empty.
 
+Each row in **Recent Deliveries** has a **Details** link that opens a
+read-only delivery timeline for that outbox entry, including when webhook sending
+is currently disabled. The page separates **Current outbox state** (the event ID,
+summary, status, queued/delivered/next-attempt times, and the current outbox
+attempt counter) from **Attempt history** (retained HTTP delivery attempts,
+newest first, showing each attempt's ID and key, start and completion times,
+duration, outcome, HTTP status, sanitized failure label, accepted `Retry-After`
+and clamping, and the retry decision recorded for that attempt). A manual retry
+resets the outbox attempt counter without removing retained attempt history.
+Unfinished attempts show an unknown outcome, missing retry decisions are shown
+as unrecorded, and older attempts may be absent if pruned or if they predated
+attempt history tracking (even when no pruning marker is recorded).
+
 ### Trips and trails
 
 **Trips** is the history, under a headline that counts the trips running now.
