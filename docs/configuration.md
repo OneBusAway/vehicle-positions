@@ -243,6 +243,13 @@ already-active alerts as `raised`, while alerts that cleared during downtime
 emit a single `cleared` event once the settle window ends. Delivered and failed
 outbox records are retained for auditing and automatically pruned when
 `ALERT_WEBHOOK_RETENTION_PERIOD` (or `LOCATION_RETENTION_PERIOD`) is set.
+Individual durable delivery attempts (not **Send test post** or memory-only
+events) are recorded best-effort in `alert_webhook_attempts` with a bounded
+per-round metadata budget; recording errors, budget exhaustion, or process
+crashes can leave gaps or `in_progress` rows without fabricated outcomes.
+`alert_webhook_outbox` remains the authoritative delivery and retry state, while
+attempt history reflects observed HTTP outcomes and confirmed retry decisions;
+retained history is not proof of lifetime completeness.
 
 ## Service reports
 
