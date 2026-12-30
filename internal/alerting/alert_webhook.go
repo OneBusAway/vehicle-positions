@@ -1129,7 +1129,7 @@ func (h *alertWebhook) sendQueued() {
 
 			result := h.deliverWithOutbox(ev.payload, ev.attempts, ev.outboxID != 0, ev.outboxID)
 			if h.ctx.Err() != nil {
-				if !result.retryAt.IsZero() && result.err != nil {
+				if result.err == nil || (!result.retryAt.IsZero() && result.err != nil) {
 					h.settle(ev, result)
 				} else if result.err != nil && result.attemptKey != "" {
 					h.recordRetryDecision(result.metadataBudget, result.attemptKey, WebhookRetryDecisionCanceled, nil)
@@ -1600,20 +1600,28 @@ func (h *alertWebhook) recordAttemptCompletion(
 		CompletedAt: completedAt,
 		DurationMs:  durationMs,
 	}
-	if postRes.status > 0 {
+	switch {
+	case postRes.status >= 100 && postRes.status <= 599:
 		s := postRes.status
 		c.HTTPStatus = &s
-	}
-	if postRes.err == nil {
-		c.Outcome = WebhookAttemptSucceeded
-		c.RetryDecision = WebhookRetryDecisionNone
-	} else {
+	case postRes.status != 0:
+		// Nonzero status outside 100-599 violates the schema check; record an
+		// invalid_response failure with HTTPStatus unset.
 		c.Outcome = WebhookAttemptFailed
-		c.FailureReason = postRes.failureReason
-		if postRes.retryAfterPresent {
-			ms := postRes.retryAfter.Milliseconds()
-			c.RetryAfterMs = &ms
-			c.RetryAfterClamped = postRes.retryAfterClamped
+		c.FailureReason = WebhookFailureInvalidResponse
+	}
+	if c.Outcome == "" {
+		if postRes.err == nil {
+			c.Outcome = WebhookAttemptSucceeded
+			c.RetryDecision = WebhookRetryDecisionNone
+		} else {
+			c.Outcome = WebhookAttemptFailed
+			c.FailureReason = postRes.failureReason
+			if postRes.retryAfterPresent {
+				ms := postRes.retryAfter.Milliseconds()
+				c.RetryAfterMs = &ms
+				c.RetryAfterClamped = postRes.retryAfterClamped
+			}
 		}
 	}
 	// Detach from h.ctx cancellation so an already-observed HTTP outcome (including

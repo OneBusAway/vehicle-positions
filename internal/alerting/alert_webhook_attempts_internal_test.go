@@ -1284,3 +1284,98 @@ func TestAlertWebhook_RetryDecisions_MetadataErrorsAndTimeoutsIsolated(t *testin
 	require.Len(t, dec, 1)
 	assert.True(t, dec[0].hasDL)
 }
+
+func TestAlertWebhook_AttemptRecording_CancelDuringSuccessCompletionSettlesOutbox(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	var h *alertWebhook
+	store := &attemptRecordingStore{
+		completeHook: func(context.Context, WebhookAttemptCompletion) error {
+			// Simulate shutdown cancellation occurring while the 2xx completion is
+			// being persisted, before deliverWithOutbox returns to sendQueued.
+			h.cancel()
+			return nil
+		},
+	}
+	h = newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second, Interval: 50 * time.Millisecond}, store)
+	close(h.checkDone)
+
+	done := make(chan struct{})
+	h.mu.Lock()
+	h.queue = append(h.queue, testWebhookEvent("evt-cancel-during-comp", 111, 0))
+	h.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		h.sendQueued()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for sendQueued to exit")
+	}
+
+	store.mu.Lock()
+	delivered := store.delivered
+	store.mu.Unlock()
+	assert.Equal(t, 1, delivered, "MarkAlertWebhookDelivered must still be called once")
+
+	_, completed := store.snapshot()
+	require.Len(t, completed, 1)
+	assert.Equal(t, WebhookAttemptSucceeded, completed[0].completion.Outcome)
+	assert.Equal(t, WebhookRetryDecisionNone, completed[0].completion.RetryDecision)
+}
+
+func TestAlertWebhook_AttemptRecording_HTTPStatusBounds(t *testing.T) {
+	cases := []struct {
+		name           string
+		status         int
+		wantHTTPStatus *int
+		wantReason     string
+	}{
+		{name: "status 599 stored", status: 599, wantHTTPStatus: intPtr(599), wantReason: WebhookFailureHTTP5xx},
+		{name: "status 600 unset as invalid_response", status: 600, wantHTTPStatus: nil, wantReason: WebhookFailureInvalidResponse},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &attemptRecordingStore{}
+			timing := AlertWebhookTiming{
+				Timeout:     time.Second,
+				MaxAttempts: 3,
+			}
+			h := newTestDeliveryWebhook(t, "http://example.com/hook", timing, store)
+			h.client = &http.Client{
+				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: tc.status,
+						Body:       io.NopCloser(stringsReader("")),
+					}, nil
+				}),
+			}
+
+			ev := testWebhookEvent("evt-status-bounds", 112, 0)
+			res := h.deliverWithOutbox(ev.payload, ev.attempts, true, ev.outboxID)
+			require.Error(t, res.err)
+			assert.False(t, res.retryAt.IsZero(), "retry eligibility and scheduling must remain unchanged")
+			assert.Equal(t, 1, res.attempts)
+
+			_, completed := store.snapshot()
+			require.Len(t, completed, 1)
+			c := completed[0].completion
+			assert.Equal(t, WebhookAttemptFailed, c.Outcome)
+			assert.Equal(t, tc.wantReason, c.FailureReason)
+			if tc.wantHTTPStatus == nil {
+				assert.Nil(t, c.HTTPStatus)
+			} else {
+				require.NotNil(t, c.HTTPStatus)
+				assert.Equal(t, *tc.wantHTTPStatus, *c.HTTPStatus)
+			}
+		})
+	}
+}
+
+func intPtr(v int) *int { return &v }
