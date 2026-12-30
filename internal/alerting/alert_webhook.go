@@ -305,6 +305,7 @@ type AlertWebhookStore interface {
 	PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error)
 	StartAlertWebhookAttempt(ctx context.Context, attemptKey string, outboxID int64, startedAt time.Time) (WebhookAttempt, error)
 	CompleteAlertWebhookAttempt(ctx context.Context, completion WebhookAttemptCompletion) (WebhookAttempt, error)
+	RecordAlertWebhookAttemptRetryDecision(ctx context.Context, decision WebhookAttemptRetryDecision) (WebhookAttempt, error)
 }
 
 // alertKey tells one alert from another. A trip has at most one alert of each
@@ -359,9 +360,12 @@ type alertWebhookEvent struct {
 }
 
 type webhookDeliveryResult struct {
-	attempts int
-	err      error
-	retryAt  time.Time
+	attempts       int
+	err            error
+	retryAt        time.Time
+	attemptKey     string
+	metadataBudget *webhookMetadataBudget
+	nonRetryable   bool
 }
 
 // alertWebhook posts each alert to ALERT_WEBHOOK_URL once when it is raised and
@@ -1127,6 +1131,8 @@ func (h *alertWebhook) sendQueued() {
 			if h.ctx.Err() != nil {
 				if !result.retryAt.IsZero() && result.err != nil {
 					h.settle(ev, result)
+				} else if result.err != nil && result.attemptKey != "" {
+					h.recordRetryDecision(result.metadataBudget, result.attemptKey, WebhookRetryDecisionCanceled, nil)
 				}
 				restoreHeld()
 				return
@@ -1347,6 +1353,7 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 			}
 		}
 		if storeErr != nil {
+			h.recordRetryDecision(result.metadataBudget, result.attemptKey, WebhookRetryDecisionScheduleFailed, nil)
 			h.mu.Lock()
 			if h.retryDeadlines == nil {
 				h.retryDeadlines = make(map[int64]time.Time)
@@ -1356,6 +1363,8 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 
 			slog.Error("alert webhook: schedule retry", "id", ev.outboxID, "error", storeErr)
 		} else {
+			nextAt := result.retryAt
+			h.recordRetryDecision(result.metadataBudget, result.attemptKey, WebhookRetryDecisionScheduled, &nextAt)
 			h.mu.Lock()
 			delete(h.retryDeadlines, ev.outboxID)
 			if h.last != nil && h.last.EventID == ev.payload.ID {
@@ -1373,7 +1382,13 @@ func (h *alertWebhook) settle(ev alertWebhookEvent, result webhookDeliveryResult
 	default:
 		if storeErr := h.store.FailAlertWebhookAttempt(storeCtx, ev.outboxID, time.Now(), result.attempts, result.attempts, result.err.Error()); storeErr != nil {
 			slog.Error("alert webhook: mark failed attempt", "id", ev.outboxID, "error", storeErr)
+			return
 		}
+		decision := WebhookRetryDecisionExhausted
+		if result.nonRetryable {
+			decision = WebhookRetryDecisionTerminal
+		}
+		h.recordRetryDecision(result.metadataBudget, result.attemptKey, decision, nil)
 	}
 }
 
@@ -1504,30 +1519,63 @@ func (h *alertWebhook) deliverWithOutbox(p alertWebhookPayload, previousAttempts
 		postStart := time.Now()
 		postRes := h.post(body)
 		postElapsed := time.Since(postStart)
-		if startRecorded {
-			h.recordAttemptCompletion(budget, attemptKey, outboxID, attemptStart, postElapsed, postRes)
+		var recordedKey string
+		if startRecorded && h.recordAttemptCompletion(budget, attemptKey, outboxID, attemptStart, postElapsed, postRes) {
+			recordedKey = attemptKey
 		}
 
 		attempts++
 		h.attemptCount.Add(1)
-		if postRes.err == nil || !postRes.retry {
-			return webhookDeliveryResult{attempts: attempts, err: postRes.err}
+		if postRes.err == nil {
+			return webhookDeliveryResult{attempts: attempts}
+		}
+		if !postRes.retry {
+			return webhookDeliveryResult{
+				attempts:       attempts,
+				err:            postRes.err,
+				attemptKey:     recordedKey,
+				metadataBudget: budget,
+				nonRetryable:   true,
+			}
 		}
 		if durable && postRes.retryAfter > 0 && attempts < roundLimit {
 			backoff := h.timing.Backoff[attempts-1]
 			delay := max(postRes.retryAfter, backoff)
-			return webhookDeliveryResult{attempts: attempts, err: postRes.err, retryAt: time.Now().Add(delay)}
+			return webhookDeliveryResult{
+				attempts:       attempts,
+				err:            postRes.err,
+				retryAt:        time.Now().Add(delay),
+				attemptKey:     recordedKey,
+				metadataBudget: budget,
+			}
 		}
 		if attempts == roundLimit {
 			if durable && attempts < maxAttempts {
 				delay := max(postRes.retryAfter, h.retryDelay(attempts))
-				return webhookDeliveryResult{attempts: attempts, err: postRes.err, retryAt: time.Now().Add(delay)}
+				return webhookDeliveryResult{
+					attempts:       attempts,
+					err:            postRes.err,
+					retryAt:        time.Now().Add(delay),
+					attemptKey:     recordedKey,
+					metadataBudget: budget,
+				}
 			}
-			return webhookDeliveryResult{attempts: attempts, err: postRes.err}
+			return webhookDeliveryResult{
+				attempts:       attempts,
+				err:            postRes.err,
+				attemptKey:     recordedKey,
+				metadataBudget: budget,
+			}
 		}
 		select {
 		case <-time.After(h.timing.Backoff[attempts-1]):
+			if h.ctx.Err() != nil {
+				h.recordRetryDecision(budget, recordedKey, WebhookRetryDecisionCanceled, nil)
+				return webhookDeliveryResult{attempts: attempts, err: h.ctx.Err()}
+			}
+			h.recordRetryDecision(budget, recordedKey, WebhookRetryDecisionInlineRetry, nil)
 		case <-h.ctx.Done():
+			h.recordRetryDecision(budget, recordedKey, WebhookRetryDecisionCanceled, nil)
 			return webhookDeliveryResult{attempts: attempts, err: h.ctx.Err()}
 		}
 	}
@@ -1541,7 +1589,7 @@ func (h *alertWebhook) recordAttemptCompletion(
 	startedAt time.Time,
 	postElapsed time.Duration,
 	postRes postAttemptResult,
-) {
+) bool {
 	durationMs := max(int64(0), postElapsed.Milliseconds())
 	completedAt := time.Now().UTC()
 	if completedAt.Before(startedAt) {
@@ -1572,10 +1620,32 @@ func (h *alertWebhook) recordAttemptCompletion(
 	// a 2xx response or a canceled transport error) still completes within the
 	// remaining metadata budget rather than being left in_progress.
 	var compErr error
-	if ran := budget.run(context.WithoutCancel(h.ctx), func(recCtx context.Context) {
+	ran := budget.run(context.WithoutCancel(h.ctx), func(recCtx context.Context) {
 		_, compErr = h.store.CompleteAlertWebhookAttempt(recCtx, c)
-	}); ran && compErr != nil {
+	})
+	if !ran {
+		return false
+	}
+	if compErr != nil {
 		slog.Warn("alert webhook: complete attempt record", "outbox_id", outboxID, "error", compErr)
+		return false
+	}
+	return true
+}
+
+func (h *alertWebhook) recordRetryDecision(budget *webhookMetadataBudget, attemptKey, decision string, nextAttemptAt *time.Time) {
+	if budget == nil || attemptKey == "" || decision == "" {
+		return
+	}
+	var err error
+	if ran := budget.run(context.WithoutCancel(h.ctx), func(recCtx context.Context) {
+		_, err = h.store.RecordAlertWebhookAttemptRetryDecision(recCtx, WebhookAttemptRetryDecision{
+			AttemptKey:    attemptKey,
+			RetryDecision: decision,
+			NextAttemptAt: nextAttemptAt,
+		})
+	}); ran && err != nil {
+		slog.Warn("alert webhook: record attempt retry decision", "attempt_key", attemptKey, "decision", decision, "error", err)
 	}
 }
 

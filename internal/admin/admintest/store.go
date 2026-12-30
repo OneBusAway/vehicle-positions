@@ -491,6 +491,14 @@ func (n *NoopStore) CompleteAlertWebhookAttempt(_ context.Context, c alerting.We
 	}, nil
 }
 
+func (n *NoopStore) RecordAlertWebhookAttemptRetryDecision(_ context.Context, d alerting.WebhookAttemptRetryDecision) (alerting.WebhookAttempt, error) {
+	return alerting.WebhookAttempt{
+		AttemptKey:    d.AttemptKey,
+		RetryDecision: d.RetryDecision,
+		NextAttemptAt: d.NextAttemptAt,
+	}, nil
+}
+
 func (n *NoopStore) CountFailedAlertWebhooks(_ context.Context) (int, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()

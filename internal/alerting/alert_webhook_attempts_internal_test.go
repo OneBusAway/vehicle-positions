@@ -30,17 +30,27 @@ type completedAttemptCall struct {
 	hasDL      bool
 }
 
+type retryDecisionCall struct {
+	decision WebhookAttemptRetryDecision
+	ctxErr   error
+	hasDL    bool
+}
+
 type attemptRecordingStore struct {
 	AlertWebhookStore
 
-	mu        sync.Mutex
-	started   []startedAttemptCall
-	completed []completedAttemptCall
-	delivered int
-	failed    int
+	mu             sync.Mutex
+	started        []startedAttemptCall
+	completed      []completedAttemptCall
+	retryDecisions []retryDecisionCall
+	events         []string
+	delivered      int
+	failed         int
 
-	startHook    func(ctx context.Context, attemptKey string, outboxID int64, startedAt time.Time) error
-	completeHook func(ctx context.Context, c WebhookAttemptCompletion) error
+	startHook         func(ctx context.Context, attemptKey string, outboxID int64, startedAt time.Time) error
+	completeHook      func(ctx context.Context, c WebhookAttemptCompletion) error
+	retryDecisionHook func(ctx context.Context, d WebhookAttemptRetryDecision) error
+	failOutboxHook    func(ctx context.Context, id int64, nextAttempt time.Time, attempts, maxAttempts int, lastErr string) error
 }
 
 func (s *attemptRecordingStore) StartAlertWebhookAttempt(ctx context.Context, attemptKey string, outboxID int64, startedAt time.Time) (WebhookAttempt, error) {
@@ -52,6 +62,7 @@ func (s *attemptRecordingStore) StartAlertWebhookAttempt(ctx context.Context, at
 		startedAt:  startedAt,
 		hasDL:      hasDL,
 	})
+	s.events = append(s.events, "start:"+attemptKey)
 	hook := s.startHook
 	s.mu.Unlock()
 
@@ -76,6 +87,7 @@ func (s *attemptRecordingStore) CompleteAlertWebhookAttempt(ctx context.Context,
 		ctxErr:     ctx.Err(),
 		hasDL:      hasDL,
 	})
+	s.events = append(s.events, "complete:"+c.AttemptKey)
 	hook := s.completeHook
 	s.mu.Unlock()
 
@@ -98,17 +110,47 @@ func (s *attemptRecordingStore) CompleteAlertWebhookAttempt(ctx context.Context,
 	}, nil
 }
 
+func (s *attemptRecordingStore) RecordAlertWebhookAttemptRetryDecision(ctx context.Context, d WebhookAttemptRetryDecision) (WebhookAttempt, error) {
+	_, hasDL := ctx.Deadline()
+	s.mu.Lock()
+	s.retryDecisions = append(s.retryDecisions, retryDecisionCall{
+		decision: d,
+		ctxErr:   ctx.Err(),
+		hasDL:    hasDL,
+	})
+	s.events = append(s.events, "decision:"+d.AttemptKey+":"+d.RetryDecision)
+	hook := s.retryDecisionHook
+	s.mu.Unlock()
+
+	if hook != nil {
+		if err := hook(ctx, d); err != nil {
+			return WebhookAttempt{}, err
+		}
+	}
+	return WebhookAttempt{
+		AttemptKey:    d.AttemptKey,
+		RetryDecision: d.RetryDecision,
+		NextAttemptAt: d.NextAttemptAt,
+	}, nil
+}
+
 func (s *attemptRecordingStore) MarkAlertWebhookDelivered(context.Context, int64, time.Time, int) error {
 	s.mu.Lock()
 	s.delivered++
+	s.events = append(s.events, "mark_delivered")
 	s.mu.Unlock()
 	return nil
 }
 
-func (s *attemptRecordingStore) FailAlertWebhookAttempt(context.Context, int64, time.Time, int, int, string) error {
+func (s *attemptRecordingStore) FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttempt time.Time, attempts, maxAttempts int, lastErr string) error {
 	s.mu.Lock()
 	s.failed++
+	s.events = append(s.events, "fail_outbox")
+	hook := s.failOutboxHook
 	s.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, id, nextAttempt, attempts, maxAttempts, lastErr)
+	}
 	return nil
 }
 
@@ -132,12 +174,28 @@ func (*attemptRecordingStore) ListUnsentClearedAlertHistory(context.Context) ([]
 	return nil, nil
 }
 
+func (*attemptRecordingStore) CountPendingAlertWebhooks(context.Context) (int, error) {
+	return 0, nil
+}
+
+func (*attemptRecordingStore) ListScheduledAlertWebhookRetries(context.Context, int) ([]WebhookRetrySchedule, error) {
+	return nil, nil
+}
+
 func (s *attemptRecordingStore) snapshot() ([]startedAttemptCall, []completedAttemptCall) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := append([]startedAttemptCall(nil), s.started...)
 	co := append([]completedAttemptCall(nil), s.completed...)
 	return st, co
+}
+
+func (s *attemptRecordingStore) snapshotDecisions() ([]retryDecisionCall, []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rd := append([]retryDecisionCall(nil), s.retryDecisions...)
+	ev := append([]string(nil), s.events...)
+	return rd, ev
 }
 
 func testWebhookEvent(id string, outboxID int64, attempts int) alertWebhookEvent {
@@ -254,6 +312,15 @@ func TestAlertWebhook_AttemptRecording_SuccessAndDistinctKeysAcrossRetries(t *te
 		assert.Nil(t, c.RetryAfterMs)
 		assert.False(t, c.RetryAfterClamped)
 	}
+
+	decisions, _ := store.snapshotDecisions()
+	require.Len(t, decisions, 2)
+	assert.Equal(t, started[0].attemptKey, decisions[0].decision.AttemptKey)
+	assert.Equal(t, WebhookRetryDecisionInlineRetry, decisions[0].decision.RetryDecision)
+	assert.Nil(t, decisions[0].decision.NextAttemptAt)
+	assert.Equal(t, started[1].attemptKey, decisions[1].decision.AttemptKey)
+	assert.Equal(t, WebhookRetryDecisionInlineRetry, decisions[1].decision.RetryDecision)
+	assert.Nil(t, decisions[1].decision.NextAttemptAt)
 }
 
 func TestAlertWebhook_AttemptRecording_DurationExcludesDBWriteLatency(t *testing.T) {
@@ -857,4 +924,363 @@ func (r *sliceReader) Read(p []byte) (int, error) {
 	n := copy(p, r.s[r.i:])
 	r.i += n
 	return n, nil
+}
+
+func TestAlertWebhook_RetryDecisions_DurableSchedulingAndOrdering(t *testing.T) {
+	t.Run("retry_scheduled recorded only after authoritative outbox write succeeds", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer server.Close()
+
+		store := &attemptRecordingStore{}
+		timing := AlertWebhookTiming{
+			Timeout:     time.Second,
+			Backoff:     []time.Duration{time.Millisecond},
+			MaxAttempts: 5,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		ev := testWebhookEvent("evt-sched-ok", 101, 0)
+		res := h.deliverWithOutbox(ev.payload, ev.attempts, true, ev.outboxID)
+		require.Error(t, res.err)
+		require.False(t, res.retryAt.IsZero())
+
+		h.settle(ev, res)
+
+		started, completed := store.snapshot()
+		require.Len(t, started, 1)
+		require.Len(t, completed, 1)
+
+		decisions, events := store.snapshotDecisions()
+		require.Len(t, decisions, 1)
+		assert.Equal(t, started[0].attemptKey, decisions[0].decision.AttemptKey)
+		assert.Equal(t, WebhookRetryDecisionScheduled, decisions[0].decision.RetryDecision)
+		require.NotNil(t, decisions[0].decision.NextAttemptAt)
+		assert.True(t, decisions[0].decision.NextAttemptAt.Equal(res.retryAt))
+
+		key := started[0].attemptKey
+		assert.Equal(t, []string{
+			"start:" + key,
+			"complete:" + key,
+			"fail_outbox",
+			"decision:" + key + ":" + WebhookRetryDecisionScheduled,
+		}, events)
+	})
+
+	t.Run("retry_schedule_failed recorded with nil NextAttemptAt when all outbox retries fail", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer server.Close()
+
+		store := &attemptRecordingStore{
+			failOutboxHook: func(context.Context, int64, time.Time, int, int, string) error {
+				return errors.New("outbox unavailable")
+			},
+		}
+		timing := AlertWebhookTiming{
+			Timeout:     time.Second,
+			Backoff:     []time.Duration{time.Millisecond},
+			MaxAttempts: 5,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		ev := testWebhookEvent("evt-sched-fail", 102, 0)
+		res := h.deliverWithOutbox(ev.payload, ev.attempts, true, ev.outboxID)
+		require.Error(t, res.err)
+		require.False(t, res.retryAt.IsZero())
+
+		h.settle(ev, res)
+
+		assert.True(t, h.status().Last.RetryAt.IsZero(), "unconfirmed retryAt must not be exposed on status")
+
+		started, _ := store.snapshot()
+		require.Len(t, started, 1)
+		decisions, events := store.snapshotDecisions()
+		require.Len(t, decisions, 1)
+		assert.Equal(t, started[0].attemptKey, decisions[0].decision.AttemptKey)
+		assert.Equal(t, WebhookRetryDecisionScheduleFailed, decisions[0].decision.RetryDecision)
+		assert.Nil(t, decisions[0].decision.NextAttemptAt)
+
+		key := started[0].attemptKey
+		assert.Equal(t, []string{
+			"start:" + key,
+			"complete:" + key,
+			"fail_outbox",
+			"fail_outbox",
+			"fail_outbox",
+			"decision:" + key + ":" + WebhookRetryDecisionScheduleFailed,
+		}, events)
+	})
+}
+
+func TestAlertWebhook_RetryDecisions_TerminalVsExhausted(t *testing.T) {
+	t.Run("non-retryable 400 records terminal", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		defer server.Close()
+
+		store := &attemptRecordingStore{}
+		timing := AlertWebhookTiming{
+			Timeout:     time.Second,
+			Backoff:     []time.Duration{time.Millisecond},
+			MaxAttempts: 5,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		ev := testWebhookEvent("evt-terminal", 103, 0)
+		res := h.deliverWithOutbox(ev.payload, ev.attempts, true, ev.outboxID)
+		require.Error(t, res.err)
+		assert.True(t, res.retryAt.IsZero())
+
+		h.settle(ev, res)
+
+		decisions, _ := store.snapshotDecisions()
+		require.Len(t, decisions, 1)
+		assert.Equal(t, WebhookRetryDecisionTerminal, decisions[0].decision.RetryDecision)
+		assert.Nil(t, decisions[0].decision.NextAttemptAt)
+	})
+
+	t.Run("retryable 503 at maxAttempts records exhausted", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+
+		store := &attemptRecordingStore{}
+		timing := AlertWebhookTiming{
+			Timeout:     time.Second,
+			MaxAttempts: 1,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		ev := testWebhookEvent("evt-exhausted", 104, 0)
+		res := h.deliverWithOutbox(ev.payload, ev.attempts, true, ev.outboxID)
+		require.Error(t, res.err)
+		assert.True(t, res.retryAt.IsZero())
+
+		h.settle(ev, res)
+
+		decisions, _ := store.snapshotDecisions()
+		require.Len(t, decisions, 1)
+		assert.Equal(t, WebhookRetryDecisionExhausted, decisions[0].decision.RetryDecision)
+		assert.Nil(t, decisions[0].decision.NextAttemptAt)
+	})
+
+	t.Run("outbox failure skips terminal and exhausted annotations", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			status      int
+			maxAttempts int
+			outboxID    int64
+		}{
+			{name: "non-retryable 400", status: http.StatusBadRequest, maxAttempts: 5, outboxID: 109},
+			{name: "retryable 503 with MaxAttempts=1", status: http.StatusServiceUnavailable, maxAttempts: 1, outboxID: 110},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var posts atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					posts.Add(1)
+					w.WriteHeader(tc.status)
+				}))
+				defer server.Close()
+
+				store := &attemptRecordingStore{
+					failOutboxHook: func(context.Context, int64, time.Time, int, int, string) error {
+						return errors.New("outbox write failed")
+					},
+				}
+				timing := AlertWebhookTiming{
+					Timeout:     time.Second,
+					MaxAttempts: tc.maxAttempts,
+				}
+				h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+				ev := testWebhookEvent("evt-outbox-fail", tc.outboxID, 0)
+				res := h.deliverWithOutbox(ev.payload, ev.attempts, true, ev.outboxID)
+				require.Error(t, res.err)
+				assert.True(t, res.retryAt.IsZero())
+
+				h.settle(ev, res)
+
+				assert.Equal(t, int32(1), posts.Load())
+				assert.Equal(t, uint64(1), h.attemptCount.Load())
+				store.mu.Lock()
+				failedOutboxCalls := store.failed
+				store.mu.Unlock()
+				assert.Equal(t, 1, failedOutboxCalls)
+
+				decisions, _ := store.snapshotDecisions()
+				assert.Empty(t, decisions)
+			})
+		}
+	})
+}
+
+func TestAlertWebhook_RetryDecisions_InlineBackoffAndCancellation(t *testing.T) {
+	t.Run("inline_retry not recorded before backoff finishes; canceled recorded on backoff interruption", func(t *testing.T) {
+		var posts atomic.Int32
+		firstPostDone := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if posts.Add(1) == 1 {
+				close(firstPostDone)
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+
+		store := &attemptRecordingStore{}
+		timing := AlertWebhookTiming{
+			Timeout:     time.Second,
+			Backoff:     []time.Duration{500 * time.Millisecond},
+			MaxAttempts: 3,
+		}
+		h := newTestDeliveryWebhook(t, server.URL, timing, store)
+
+		done := make(chan webhookDeliveryResult, 1)
+		go func() {
+			done <- h.deliverWithOutbox(testWebhookEvent("evt-inline-cancel", 105, 0).payload, 0, true, 105)
+		}()
+
+		select {
+		case <-firstPostDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for first HTTP attempt")
+		}
+		require.Eventually(t, func() bool {
+			_, co := store.snapshot()
+			return len(co) == 1
+		}, 2*time.Second, 5*time.Millisecond)
+
+		// While sleeping in backoff, no inline_retry decision has been recorded yet.
+		decisionsBeforeCancel, _ := store.snapshotDecisions()
+		assert.Empty(t, decisionsBeforeCancel)
+
+		h.cancel()
+
+		var res webhookDeliveryResult
+		select {
+		case res = <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for deliverWithOutbox to exit")
+		}
+		require.ErrorIs(t, res.err, context.Canceled)
+		assert.Equal(t, int32(1), posts.Load())
+
+		decisions, _ := store.snapshotDecisions()
+		require.Len(t, decisions, 1)
+		assert.NoError(t, decisions[0].ctxErr)
+		assert.True(t, decisions[0].hasDL)
+		assert.Equal(t, WebhookRetryDecisionCanceled, decisions[0].decision.RetryDecision)
+		assert.Nil(t, decisions[0].decision.NextAttemptAt)
+	})
+
+	t.Run("sendQueued records canceled on interrupted terminal-eligible attempt and preserves 2xx none", func(t *testing.T) {
+		var posts atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if posts.Add(1) == 1 {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+
+		// First: 2xx followed immediately by h.cancel() preserves WebhookRetryDecisionNone.
+		storeOK := &attemptRecordingStore{}
+		hOK := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second, Interval: 50 * time.Millisecond}, storeOK)
+		origTransport := http.DefaultTransport
+		hOK.client = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				resp, err := origTransport.RoundTrip(req)
+				hOK.cancel()
+				return resp, err
+			}),
+		}
+		close(hOK.checkDone)
+		doneOK := make(chan struct{})
+		hOK.mu.Lock()
+		hOK.queue = append(hOK.queue, testWebhookEvent("evt-q-ok-cancel", 106, 0))
+		hOK.mu.Unlock()
+		go func() {
+			defer close(doneOK)
+			hOK.sendQueued()
+		}()
+		select {
+		case <-doneOK:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for sendQueued to exit")
+		}
+		_, compOK := storeOK.snapshot()
+		require.Len(t, compOK, 1)
+		assert.Equal(t, WebhookAttemptSucceeded, compOK[0].completion.Outcome)
+		assert.Equal(t, WebhookRetryDecisionNone, compOK[0].completion.RetryDecision)
+		decOK, _ := storeOK.snapshotDecisions()
+		assert.Empty(t, decOK)
+
+		// Second: 503 at MaxAttempts=1 followed by h.cancel() during post records WebhookRetryDecisionCanceled.
+		storeFail := &attemptRecordingStore{}
+		hFail := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second, Interval: 50 * time.Millisecond, MaxAttempts: 1}, storeFail)
+		hFail.client = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				resp, err := origTransport.RoundTrip(req)
+				hFail.cancel()
+				return resp, err
+			}),
+		}
+		close(hFail.checkDone)
+		doneFail := make(chan struct{})
+		hFail.mu.Lock()
+		hFail.queue = append(hFail.queue, testWebhookEvent("evt-q-fail-cancel", 107, 0))
+		hFail.mu.Unlock()
+		go func() {
+			defer close(doneFail)
+			hFail.sendQueued()
+		}()
+		select {
+		case <-doneFail:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for sendQueued to exit")
+		}
+		decFail, _ := storeFail.snapshotDecisions()
+		require.Len(t, decFail, 1)
+		assert.NoError(t, decFail[0].ctxErr)
+		assert.Equal(t, WebhookRetryDecisionCanceled, decFail[0].decision.RetryDecision)
+	})
+}
+
+func TestAlertWebhook_RetryDecisions_MetadataErrorsAndTimeoutsIsolated(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	store := &attemptRecordingStore{
+		retryDecisionHook: func(ctx context.Context, _ WebhookAttemptRetryDecision) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	h := newTestDeliveryWebhook(t, server.URL, AlertWebhookTiming{Timeout: time.Second, MaxAttempts: 1}, store)
+
+	ev := testWebhookEvent("evt-dec-timeout", 108, 0)
+	res := h.deliverWithOutbox(ev.payload, ev.attempts, true, ev.outboxID)
+	require.Error(t, res.err)
+
+	h.settle(ev, res)
+
+	assert.Equal(t, uint64(1), h.attemptCount.Load())
+	assert.Equal(t, uint64(1), h.failedCount.Load())
+	store.mu.Lock()
+	failedOutbox := store.failed
+	store.mu.Unlock()
+	assert.Equal(t, 1, failedOutbox)
+	dec, _ := store.snapshotDecisions()
+	require.Len(t, dec, 1)
+	assert.True(t, dec[0].hasDL)
 }

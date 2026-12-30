@@ -289,6 +289,10 @@ func (retryScheduleFailureStore) CompleteAlertWebhookAttempt(context.Context, We
 	return WebhookAttempt{}, nil
 }
 
+func (retryScheduleFailureStore) RecordAlertWebhookAttemptRetryDecision(context.Context, WebhookAttemptRetryDecision) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
 func (retryScheduleFailureStore) FailAlertWebhookAttempt(
 	context.Context,
 	int64,
@@ -448,6 +452,10 @@ func (*retryAfterStopStore) StartAlertWebhookAttempt(context.Context, string, in
 }
 
 func (*retryAfterStopStore) CompleteAlertWebhookAttempt(context.Context, WebhookAttemptCompletion) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
+func (*retryAfterStopStore) RecordAlertWebhookAttemptRetryDecision(context.Context, WebhookAttemptRetryDecision) (WebhookAttempt, error) {
 	return WebhookAttempt{}, nil
 }
 
@@ -625,6 +633,10 @@ func (*evictedOutboxStore) StartAlertWebhookAttempt(context.Context, string, int
 }
 
 func (*evictedOutboxStore) CompleteAlertWebhookAttempt(context.Context, WebhookAttemptCompletion) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
+func (*evictedOutboxStore) RecordAlertWebhookAttemptRetryDecision(context.Context, WebhookAttemptRetryDecision) (WebhookAttempt, error) {
 	return WebhookAttempt{}, nil
 }
 
@@ -883,6 +895,10 @@ func (*recordingFailStore) StartAlertWebhookAttempt(context.Context, string, int
 }
 
 func (*recordingFailStore) CompleteAlertWebhookAttempt(context.Context, WebhookAttemptCompletion) (WebhookAttempt, error) {
+	return WebhookAttempt{}, nil
+}
+
+func (*recordingFailStore) RecordAlertWebhookAttemptRetryDecision(context.Context, WebhookAttemptRetryDecision) (WebhookAttempt, error) {
 	return WebhookAttempt{}, nil
 }
 

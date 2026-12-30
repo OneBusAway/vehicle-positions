@@ -1416,6 +1416,14 @@ func (s *fakeWebhookStore) CompleteAlertWebhookAttempt(_ context.Context, c aler
 	}, nil
 }
 
+func (s *fakeWebhookStore) RecordAlertWebhookAttemptRetryDecision(_ context.Context, d alerting.WebhookAttemptRetryDecision) (alerting.WebhookAttempt, error) {
+	return alerting.WebhookAttempt{
+		AttemptKey:    d.AttemptKey,
+		RetryDecision: d.RetryDecision,
+		NextAttemptAt: d.NextAttemptAt,
+	}, nil
+}
+
 func (s *fakeWebhookStore) CountPendingAlertWebhooks(_ context.Context) (int, error) {
 	s.mu.Lock()
 	hook := s.onCountPending
