@@ -531,8 +531,8 @@ takes about ten minutes. Before you start, make sure the driver has an account
      the first trip, the routes that phone has driven appear at the top under
      **Recent**; this is what most drivers will use day to day. If a route the
      driver needs is missing, tell your IT contact: a route is listed only if
-     the GTFS feed gives at least one of its trips a shape (the line drawn on
-     the map).
+     the GTFS feed gives at least one of its trips stop times, and either a
+     shape (the line drawn on the map) or two stops with a location.
    - **Choose a run** shows that route's runs for today as a departure board:
      each run's start time over where it is headed, with a line at the current
      time. When the schedule gives the route two directions, a switch at the top
@@ -1432,7 +1432,8 @@ vehicle is. For these trips:
 - **Alerts** never shows the vehicle as **Off route** or **Bunched**. **Gone
   quiet**, **Not moving** and **Not started** still work.
 - **Analytics** counts the stops it would judge as **No report**, so the trip
-  adds nothing to **On time**, and leaves it out of the gaps between vehicles.
+  adds nothing to **On time**. It has no gaps of its own, and a gap between two
+  other vehicles is **unknown** if this one could have passed between them.
 
 To fix it, ask whoever maintains your GTFS feed to publish a shape for each trip
 on the routes listed: its points in `shapes.txt`, and its `shape_id` in
