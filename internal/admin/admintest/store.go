@@ -22,9 +22,12 @@ import (
 // method is called. For admin-token tests, handlers do reach the store; stubs
 // return zero values, which is safe for wiring-only assertions.
 type NoopStore struct {
-	outboxMu sync.Mutex
-	outbox   []alerting.WebhookOutboxEntry
-	outboxID int64
+	outboxMu     sync.Mutex
+	outbox       []alerting.WebhookOutboxEntry
+	outboxID     int64
+	attempts     []alerting.WebhookAttempt
+	attemptID    int64
+	outboxPruned map[int64]time.Time
 }
 
 func (n *NoopStore) GetUserByEmail(_ context.Context, _ string) (*model.User, error) {
@@ -657,4 +660,87 @@ func (n *NoopStore) RetryAllFailedAlertWebhooks(_ context.Context) (int64, error
 
 func (n *NoopStore) RecordAlertWebhookTest(_ context.Context, _ int, _ string) error {
 	return nil
+}
+
+func (n *NoopStore) GetAlertWebhookOutbox(_ context.Context, id int64) (alerting.WebhookOutboxEntry, error) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	for _, entry := range n.outbox {
+		if entry.ID == id {
+			entry.Superseded = entry.Superseded || n.isWebhookSuperseded(entry)
+			entry.LastError = ""
+			return entry, nil
+		}
+	}
+	return alerting.WebhookOutboxEntry{}, store.ErrWebhookOutboxNotFound
+}
+
+func (n *NoopStore) ListAlertWebhookAttempts(_ context.Context, outboxID int64, limit, offset int) (alerting.WebhookAttemptPage, error) {
+	if limit < 1 {
+		limit = alerting.DefaultWebhookAttemptLimit
+	} else if limit > alerting.MaxWebhookAttemptLimit {
+		limit = alerting.MaxWebhookAttemptLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	found := false
+	for _, entry := range n.outbox {
+		if entry.ID == outboxID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return alerting.WebhookAttemptPage{}, store.ErrWebhookOutboxNotFound
+	}
+	page := alerting.WebhookAttemptPage{
+		OutboxID: outboxID,
+		Attempts: []alerting.WebhookAttempt{},
+	}
+	if prunedAt, ok := n.outboxPruned[outboxID]; ok {
+		t := prunedAt
+		page.AttemptsPrunedAt = &t
+	}
+	var matched []alerting.WebhookAttempt
+	for _, a := range n.attempts {
+		if a.OutboxID == outboxID {
+			matched = append(matched, a)
+		}
+	}
+	slices.SortFunc(matched, func(a, b alerting.WebhookAttempt) int {
+		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
+	if offset >= len(matched) {
+		return page, nil
+	}
+	end := min(offset+limit, len(matched))
+	page.HasMore = len(matched) > offset+limit
+	page.Attempts = append([]alerting.WebhookAttempt(nil), matched[offset:end]...)
+	return page, nil
+}
+
+func (n *NoopStore) SeedAlertWebhookAttempt(a alerting.WebhookAttempt) alerting.WebhookAttempt {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	n.attemptID++
+	if a.ID == 0 {
+		a.ID = n.attemptID
+	}
+	n.attempts = append(n.attempts, a)
+	return a
+}
+
+func (n *NoopStore) SetAlertWebhookAttemptsPrunedAt(outboxID int64, at time.Time) {
+	n.outboxMu.Lock()
+	defer n.outboxMu.Unlock()
+	if n.outboxPruned == nil {
+		n.outboxPruned = make(map[int64]time.Time)
+	}
+	n.outboxPruned[outboxID] = at
 }
