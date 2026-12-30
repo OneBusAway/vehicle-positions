@@ -136,25 +136,42 @@ func AlertWebhookConfigFromEnv() (*AlertWebhookConfig, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	u, err := parseHTTPURL("ALERT_WEBHOOK_URL", raw)
-	if err != nil {
-		return nil, err
-	}
 	kinds, err := parseWebhookKinds(os.Getenv("ALERT_WEBHOOK_KINDS"))
 	if err != nil {
 		return nil, err
 	}
-	cfg := &AlertWebhookConfig{
-		url:       raw,
+	cfg, err := buildAlertWebhookConfig("ALERT_WEBHOOK_URL", raw, os.Getenv("ALERT_WEBHOOK_SECRET"), kinds, publicURL)
+	if err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func buildAlertWebhookConfig(urlSetting, rawURL, secret string, kinds map[string]struct{}, publicURL string) (AlertWebhookConfig, error) {
+	u, err := parseHTTPURL(urlSetting, rawURL)
+	if err != nil {
+		return AlertWebhookConfig{}, err
+	}
+	cfg := AlertWebhookConfig{
+		url:       rawURL,
 		Host:      u.Host,
 		TextOnly:  strings.EqualFold(u.Hostname(), googleChatHost),
 		PublicURL: publicURL,
 		kinds:     kinds,
 	}
-	if secret := os.Getenv("ALERT_WEBHOOK_SECRET"); secret != "" {
+	if secret != "" {
 		cfg.Secret = []byte(secret)
 	}
 	return cfg, nil
+}
+
+func isSupportedAlertKind(kind string) bool {
+	switch kind {
+	case AlertQuiet, AlertNotMoving, AlertOffRoute, AlertNotStarted, AlertBunched:
+		return true
+	default:
+		return false
+	}
 }
 
 func parseWebhookKinds(raw string) (map[string]struct{}, error) {
@@ -164,13 +181,11 @@ func parseWebhookKinds(raw string) (map[string]struct{}, error) {
 	kinds := make(map[string]struct{})
 	for value := range strings.SplitSeq(raw, ",") {
 		kind := strings.TrimSpace(value)
-		switch kind {
-		case AlertQuiet, AlertNotMoving, AlertOffRoute, AlertNotStarted, AlertBunched:
-			kinds[kind] = struct{}{}
-		default:
+		if !isSupportedAlertKind(kind) {
 			return nil, fmt.Errorf("ALERT_WEBHOOK_KINDS must contain comma-separated alert kinds: %s, %s, %s, %s, %s",
 				AlertQuiet, AlertNotMoving, AlertOffRoute, AlertNotStarted, AlertBunched)
 		}
+		kinds[kind] = struct{}{}
 	}
 	return kinds, nil
 }
