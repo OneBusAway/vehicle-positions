@@ -209,9 +209,20 @@ func (s *Store) FailAlertWebhookAttempt(ctx context.Context, id int64, nextAttem
 
 // PruneDeliveredAlertWebhooks cleans up delivered/failed outbox rows older than cutoff.
 func (s *Store) PruneDeliveredAlertWebhooks(ctx context.Context, cutoff time.Time) (int64, error) {
-	n, err := s.queries.PruneDeliveredAlertWebhooks(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
+	var n int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		if err := q.AcquireAlertWebhookPruneLock(ctx, alertWebhookPruneLockKey); err != nil {
+			return fmt.Errorf("acquire alert webhook prune lock: %w", err)
+		}
+		var err error
+		n, err = q.PruneDeliveredAlertWebhooks(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
+		if err != nil {
+			return fmt.Errorf("prune delivered alert webhooks: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("prune delivered alert webhooks: %w", err)
+		return 0, err
 	}
 	return n, nil
 }

@@ -322,6 +322,7 @@ func HandleMetrics(catalog *GTFSCatalog, alerts *alerting.AlertWatcher, health *
 				{"audit", rs.AuditLog},
 				{"tokens", rs.RefreshToken},
 				{"webhooks", rs.AlertWebhook},
+				{"webhook_attempts", rs.AlertWebhookAttempt},
 			}
 			var runSamples []metricSample
 			var prunedSamples []metricSample

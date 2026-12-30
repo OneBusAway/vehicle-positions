@@ -11,6 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acquireAlertWebhookPruneLock = `-- name: AcquireAlertWebhookPruneLock :exec
+SELECT pg_advisory_xact_lock($1::bigint)
+`
+
+func (q *Queries) AcquireAlertWebhookPruneLock(ctx context.Context, lockKey int64) error {
+	_, err := q.db.Exec(ctx, acquireAlertWebhookPruneLock, lockKey)
+	return err
+}
+
 const addRiderNoticeTarget = `-- name: AddRiderNoticeTarget :exec
 INSERT INTO rider_notice_targets (notice_id, position, route_id, stop_id)
 VALUES ($1, $2, $3, $4)
@@ -368,6 +377,69 @@ DELETE FROM pending_position_batches WHERE ride_id = $1
 func (q *Queries) ClearPendingRideBatch(ctx context.Context, rideID string) error {
 	_, err := q.db.Exec(ctx, clearPendingRideBatch, rideID)
 	return err
+}
+
+const completeAlertWebhookAttempt = `-- name: CompleteAlertWebhookAttempt :one
+UPDATE alert_webhook_attempts
+SET completed_at        = $1,
+    duration_ms         = $2,
+    http_status         = $3,
+    outcome             = $4,
+    failure_reason      = $5,
+    retry_after_ms      = $6,
+    retry_after_clamped = $7,
+    retry_decision      = $8,
+    next_attempt_at     = $9
+WHERE attempt_key = $10
+  AND outcome = 'in_progress'
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at
+`
+
+type CompleteAlertWebhookAttemptParams struct {
+	CompletedAt       pgtype.Timestamptz
+	DurationMs        pgtype.Int8
+	HttpStatus        pgtype.Int4
+	Outcome           string
+	FailureReason     pgtype.Text
+	RetryAfterMs      pgtype.Int8
+	RetryAfterClamped bool
+	RetryDecision     pgtype.Text
+	NextAttemptAt     pgtype.Timestamptz
+	AttemptKey        string
+}
+
+func (q *Queries) CompleteAlertWebhookAttempt(ctx context.Context, arg CompleteAlertWebhookAttemptParams) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, completeAlertWebhookAttempt,
+		arg.CompletedAt,
+		arg.DurationMs,
+		arg.HttpStatus,
+		arg.Outcome,
+		arg.FailureReason,
+		arg.RetryAfterMs,
+		arg.RetryAfterClamped,
+		arg.RetryDecision,
+		arg.NextAttemptAt,
+		arg.AttemptKey,
+	)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
 }
 
 const countActiveAPIKeys = `-- name: CountActiveAPIKeys :one
@@ -1303,6 +1375,53 @@ func (q *Queries) GetActiveTripByVehicle(ctx context.Context, vehicleID string) 
 	return i, err
 }
 
+const getAlertWebhookAttemptByKey = `-- name: GetAlertWebhookAttemptByKey :one
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE attempt_key = $1
+`
+
+func (q *Queries) GetAlertWebhookAttemptByKey(ctx context.Context, attemptKey string) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, getAlertWebhookAttemptByKey, attemptKey)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
+}
+
+const getAlertWebhookOutboxAttemptMeta = `-- name: GetAlertWebhookOutboxAttemptMeta :one
+SELECT id, attempts_pruned_at
+FROM alert_webhook_outbox
+WHERE id = $1
+`
+
+type GetAlertWebhookOutboxAttemptMetaRow struct {
+	ID               int64
+	AttemptsPrunedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetAlertWebhookOutboxAttemptMeta(ctx context.Context, outboxID int64) (GetAlertWebhookOutboxAttemptMetaRow, error) {
+	row := q.db.QueryRow(ctx, getAlertWebhookOutboxAttemptMeta, outboxID)
+	var i GetAlertWebhookOutboxAttemptMetaRow
+	err := row.Scan(&i.ID, &i.AttemptsPrunedAt)
+	return i, err
+}
+
 const getGTFSFeedCache = `-- name: GetGTFSFeedCache :one
 SELECT source, body, fetched_at FROM gtfs_feed_cache WHERE id = 1
 `
@@ -2212,6 +2331,56 @@ func (q *Queries) ListActiveVehiclesByUser(ctx context.Context, userID int64) ([
 			&i.Active,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAlertWebhookAttempts = `-- name: ListAlertWebhookAttempts :many
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE outbox_id = $1
+ORDER BY started_at DESC, id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListAlertWebhookAttemptsParams struct {
+	OutboxID    int64
+	OffsetCount int32
+	LimitCount  int32
+}
+
+func (q *Queries) ListAlertWebhookAttempts(ctx context.Context, arg ListAlertWebhookAttemptsParams) ([]AlertWebhookAttempt, error) {
+	rows, err := q.db.Query(ctx, listAlertWebhookAttempts, arg.OutboxID, arg.OffsetCount, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AlertWebhookAttempt
+	for rows.Next() {
+		var i AlertWebhookAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.AttemptKey,
+			&i.OutboxID,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.DurationMs,
+			&i.HttpStatus,
+			&i.Outcome,
+			&i.FailureReason,
+			&i.RetryAfterMs,
+			&i.RetryAfterClamped,
+			&i.RetryDecision,
+			&i.NextAttemptAt,
 		); err != nil {
 			return nil, err
 		}
@@ -3922,6 +4091,22 @@ func (q *Queries) MarkAlertWebhookDelivered(ctx context.Context, arg MarkAlertWe
 	return err
 }
 
+const markAlertWebhookOutboxAttemptsPruned = `-- name: MarkAlertWebhookOutboxAttemptsPruned :exec
+UPDATE alert_webhook_outbox
+SET attempts_pruned_at = GREATEST(attempts_pruned_at, $1)
+WHERE id = ANY($2::bigint[])
+`
+
+type MarkAlertWebhookOutboxAttemptsPrunedParams struct {
+	PrunedAt pgtype.Timestamptz
+	Ids      []int64
+}
+
+func (q *Queries) MarkAlertWebhookOutboxAttemptsPruned(ctx context.Context, arg MarkAlertWebhookOutboxAttemptsPrunedParams) error {
+	_, err := q.db.Exec(ctx, markAlertWebhookOutboxAttemptsPruned, arg.PrunedAt, arg.Ids)
+	return err
+}
+
 const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :execrows
 UPDATE refresh_tokens
 SET used_at = NOW()
@@ -3946,6 +4131,32 @@ UPDATE trips SET arrivals_learned_at = now() WHERE id = ANY($1::bigint[])
 func (q *Queries) MarkTripsLearned(ctx context.Context, ids []int64) error {
 	_, err := q.db.Exec(ctx, markTripsLearned, ids)
 	return err
+}
+
+const pruneAlertWebhookAttempts = `-- name: PruneAlertWebhookAttempts :many
+DELETE FROM alert_webhook_attempts
+WHERE started_at < $1
+RETURNING outbox_id
+`
+
+func (q *Queries) PruneAlertWebhookAttempts(ctx context.Context, cutoff pgtype.Timestamptz) ([]int64, error) {
+	rows, err := q.db.Query(ctx, pruneAlertWebhookAttempts, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var outbox_id int64
+		if err := rows.Scan(&outbox_id); err != nil {
+			return nil, err
+		}
+		items = append(items, outbox_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pruneDeliveredAlertWebhooks = `-- name: PruneDeliveredAlertWebhooks :execrows
@@ -4007,6 +4218,45 @@ func (q *Queries) RaiseAlert(ctx context.Context, arg RaiseAlertParams) (int64, 
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const recordAlertWebhookAttemptRetryDecision = `-- name: RecordAlertWebhookAttemptRetryDecision :one
+UPDATE alert_webhook_attempts
+SET retry_decision  = $1,
+    next_attempt_at = $2
+WHERE attempt_key = $3
+  AND outcome <> 'in_progress'
+  AND retry_decision IS NULL
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at
+`
+
+type RecordAlertWebhookAttemptRetryDecisionParams struct {
+	RetryDecision pgtype.Text
+	NextAttemptAt pgtype.Timestamptz
+	AttemptKey    string
+}
+
+func (q *Queries) RecordAlertWebhookAttemptRetryDecision(ctx context.Context, arg RecordAlertWebhookAttemptRetryDecisionParams) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, recordAlertWebhookAttemptRetryDecision, arg.RetryDecision, arg.NextAttemptAt, arg.AttemptKey)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
 }
 
 const recordImportConfirmation = `-- name: RecordImportConfirmation :execrows
@@ -4364,6 +4614,42 @@ func (q *Queries) SetVehicleActive(ctx context.Context, arg SetVehicleActivePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const startAlertWebhookAttempt = `-- name: StartAlertWebhookAttempt :one
+INSERT INTO alert_webhook_attempts (attempt_key, outbox_id, started_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (attempt_key) DO NOTHING
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at
+`
+
+type StartAlertWebhookAttemptParams struct {
+	AttemptKey string
+	OutboxID   int64
+	StartedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) StartAlertWebhookAttempt(ctx context.Context, arg StartAlertWebhookAttemptParams) (AlertWebhookAttempt, error) {
+	row := q.db.QueryRow(ctx, startAlertWebhookAttempt, arg.AttemptKey, arg.OutboxID, arg.StartedAt)
+	var i AlertWebhookAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.AttemptKey,
+		&i.OutboxID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.DurationMs,
+		&i.HttpStatus,
+		&i.Outcome,
+		&i.FailureReason,
+		&i.RetryAfterMs,
+		&i.RetryAfterClamped,
+		&i.RetryDecision,
+		&i.NextAttemptAt,
+	)
+	return i, err
 }
 
 const startTrip = `-- name: StartTrip :one

@@ -1414,3 +1414,73 @@ WHERE alert_webhook_outbox.status = 'failed'
         AND ended.id = alert_webhook_outbox.alert_history_id
         AND ended.cleared_at IS NOT NULL
   );
+
+-- name: StartAlertWebhookAttempt :one
+INSERT INTO alert_webhook_attempts (attempt_key, outbox_id, started_at)
+VALUES (sqlc.arg(attempt_key), sqlc.arg(outbox_id), sqlc.arg(started_at))
+ON CONFLICT (attempt_key) DO NOTHING
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at;
+
+-- name: GetAlertWebhookAttemptByKey :one
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE attempt_key = sqlc.arg(attempt_key);
+
+-- name: CompleteAlertWebhookAttempt :one
+UPDATE alert_webhook_attempts
+SET completed_at        = sqlc.arg(completed_at),
+    duration_ms         = sqlc.arg(duration_ms),
+    http_status         = sqlc.narg(http_status),
+    outcome             = sqlc.arg(outcome),
+    failure_reason      = sqlc.narg(failure_reason),
+    retry_after_ms      = sqlc.narg(retry_after_ms),
+    retry_after_clamped = sqlc.arg(retry_after_clamped),
+    retry_decision      = sqlc.narg(retry_decision),
+    next_attempt_at     = sqlc.narg(next_attempt_at)
+WHERE attempt_key = sqlc.arg(attempt_key)
+  AND outcome = 'in_progress'
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at;
+
+-- name: RecordAlertWebhookAttemptRetryDecision :one
+UPDATE alert_webhook_attempts
+SET retry_decision  = sqlc.arg(retry_decision),
+    next_attempt_at = sqlc.narg(next_attempt_at)
+WHERE attempt_key = sqlc.arg(attempt_key)
+  AND outcome <> 'in_progress'
+  AND retry_decision IS NULL
+RETURNING id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+          http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+          retry_decision, next_attempt_at;
+
+-- name: GetAlertWebhookOutboxAttemptMeta :one
+SELECT id, attempts_pruned_at
+FROM alert_webhook_outbox
+WHERE id = sqlc.arg(outbox_id);
+
+-- name: ListAlertWebhookAttempts :many
+SELECT id, attempt_key, outbox_id, started_at, completed_at, duration_ms,
+       http_status, outcome, failure_reason, retry_after_ms, retry_after_clamped,
+       retry_decision, next_attempt_at
+FROM alert_webhook_attempts
+WHERE outbox_id = sqlc.arg(outbox_id)
+ORDER BY started_at DESC, id DESC
+LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: AcquireAlertWebhookPruneLock :exec
+SELECT pg_advisory_xact_lock(sqlc.arg(lock_key)::bigint);
+
+-- name: PruneAlertWebhookAttempts :many
+DELETE FROM alert_webhook_attempts
+WHERE started_at < sqlc.arg(cutoff)
+RETURNING outbox_id;
+
+-- name: MarkAlertWebhookOutboxAttemptsPruned :exec
+UPDATE alert_webhook_outbox
+SET attempts_pruned_at = GREATEST(attempts_pruned_at, sqlc.arg(pruned_at))
+WHERE id = ANY(sqlc.arg(ids)::bigint[]);
