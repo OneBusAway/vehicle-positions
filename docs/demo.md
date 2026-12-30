@@ -163,8 +163,8 @@ make demo-down
 This stops the three containers and removes them, the demo's network, its
 database volume, the two images it built and `.env.demo.local`. Nothing of the
 demo is left running or stored; the next `make demo` starts from scratch with
-a new password. Docker keeps the `postgres:17-alpine` image and its build
-cache, which `docker image rm postgres:17-alpine` and `docker builder prune`
+a new password. Docker keeps the `postgres:19-alpine` image and its build
+cache, which `docker image rm postgres:19-alpine` and `docker builder prune`
 remove if you want the disk space back.
 
 ## Add the feed to a OneBusAway server
