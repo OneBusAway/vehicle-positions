@@ -303,12 +303,13 @@ func TestRiderPage_TrustedFeeds(t *testing.T) {
 		{URL: "https://agency.example/working", LastSuccess: time.Now().Add(-90 * time.Second), Entities: 12},
 		{URL: "https://agency.example/failing", LastSuccess: time.Now().Add(-time.Hour), LastError: "status 503", Entities: 4},
 		{URL: "https://agency.example/new"},
+		{URL: "https://agency.example/ahead", LastSuccess: time.Now().Add(3*time.Hour + time.Minute)},
 	}
 
 	feeds := riderPageSection(t, getAdminPage(t, riderEnvMux(t, env), "/admin/rider"), "rider-trusted-feeds")
 	assert.Contains(t, feeds, "Your own drivers' positions always count as trusted.")
 	rows := strings.Split(feeds[strings.Index(feeds, "<tbody>"):], "<tr>")[1:]
-	require.Len(t, rows, 3)
+	require.Len(t, rows, 4)
 	row := func(url string) string {
 		t.Helper()
 		for _, r := range rows {
@@ -330,6 +331,7 @@ func TestRiderPage_TrustedFeeds(t *testing.T) {
 	waiting := row("https://agency.example/new")
 	assert.Contains(t, waiting, "Not polled yet")
 	assert.Contains(t, waiting, "Never")
+	assert.Contains(t, row("https://agency.example/ahead"), "3 h ahead")
 }
 
 func TestRiderPage_Paging(t *testing.T) {
