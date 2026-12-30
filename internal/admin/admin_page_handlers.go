@@ -579,6 +579,8 @@ func humanizeAge(t time.Time) string {
 // ageText is humanizeAge for an age already worked out.
 func ageText(age time.Duration) string {
 	switch {
+	case age < -model.MaxTimestampSkew:
+		return humanizeDuration(-age) + " ahead"
 	case age < 2*time.Second:
 		return "just now"
 	case age < time.Minute:

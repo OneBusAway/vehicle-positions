@@ -32,6 +32,9 @@ func TestAgeText(t *testing.T) {
 		{59*time.Minute + 59*time.Second, "59 min ago"},
 		{time.Hour, "1 h ago"},
 		{26 * time.Hour, "26 h ago"},
+		{-3 * time.Hour, "3 h ahead"},
+		{-6 * time.Minute, "6 min ahead"},
+		{-5 * time.Minute, "just now"},
 	} {
 		assert.Equal(t, tc.want, ageText(tc.age), tc.age.String())
 	}
