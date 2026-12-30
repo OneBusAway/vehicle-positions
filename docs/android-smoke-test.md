@@ -59,7 +59,7 @@ rather use the defaults: `lsof -nP -iTCP:5432 -sTCP:LISTEN` and the same for
 ```bash
 docker run -d --name vt-smoke-db -p 5433:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
-  -e POSTGRES_DB=vehicle_positions postgres:17-alpine
+  -e POSTGRES_DB=vehicle_positions postgres:19-alpine
 
 export JWT_SECRET=$(openssl rand -hex 32)   # the server exits below 32 bytes
 export PORT=8081

@@ -79,12 +79,12 @@ The package boundaries and permitted imports are enforced by `TestPackageLayout`
 |-----------|-------|
 | Language | Go 1.27.5 |
 | HTTP Server | Go stdlib `net/http` with `ServeMux` |
-| Database | PostgreSQL 17, accessed via `github.com/jackc/pgx/v5` and `pgxpool` |
+| Database | PostgreSQL 19, accessed via `github.com/jackc/pgx/v5` and `pgxpool` |
 | Query Layer | sqlc-generated typed query package (`internal/store/db/`) |
 | Migrations | `github.com/golang-migrate/migrate/v4` with embedded SQL migration files |
 | Feed Format | GTFS-Realtime 2.0 protobuf, with optional JSON serialization for debugging |
 | GTFS-Realtime Bindings | `github.com/OneBusAway/go-gtfs/proto` v1.1.1 (the same generated bindings, re-exported by the GTFS library the rider engine already uses; MobilityData's `gtfs-realtime-bindings` registers the same protobuf file names, so linking both panics the protobuf registry at init) |
-| Containerization | Multi-stage Docker build (`golang:1.27.5-alpine` -> `alpine:3.25`) plus Docker Compose with `postgres:17-alpine` |
+| Containerization | Multi-stage Docker build (`golang:1.27.5-alpine` -> `alpine:3.25`) plus Docker Compose with `postgres:19-alpine` |
 
 ### 3.2 System Actors
 
@@ -638,7 +638,7 @@ The repository includes a two-stage `Dockerfile` configured to build with `CGO_E
 
 Docker Compose provides a local development environment:
 
-- **`db` service:** `postgres:17-alpine`, healthcheck via `pg_isready -U postgres`, data persisted in a named volume.
+- **`db` service:** `postgres:19-alpine`, healthcheck via `pg_isready -U postgres`, data persisted in a named volume.
 - **`server` service:** builds from the repository root, maps `8080:8080`, sets `PORT`, `DATABASE_URL`, and `STALENESS_THRESHOLD`, and waits for the database healthcheck before starting.
 
 **Core environment variables:**

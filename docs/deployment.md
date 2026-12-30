@@ -35,7 +35,7 @@ few seconds of feed continuity.
 |---|---|
 | Host | A Linux server with a public IP. 1 vCPU and 1 GB RAM comfortably serves a fleet of tens of vehicles; the process holds one small record per active vehicle in memory. [`load-test.md`](load-test.md) has measured numbers for 50, 100 and 200 vehicles reporting every 10 seconds, with the server and PostgreSQL given one CPU and 1 GB each. |
 | Disk | Sized for `location_points`, the only table that grows quickly. Fifty vehicles reporting every 10 seconds over a 16-hour service day is roughly 105 million rows a year (see the README's [Data Retention & Privacy](../README.md#31-server-go) notes). Turn on retention (section 6) and this stops mattering. |
-| PostgreSQL | 15 or newer. The project's own stack runs `postgres:17-alpine` (`docker-compose.yml`), so 17 is the best-tested choice for a new install. It may run on the same host or a managed service. |
+| PostgreSQL | 15 or newer. The project's own stack runs `postgres:19-alpine` (`docker-compose.yml`), so 19 is the best-tested choice for a new install. It may run on the same host or a managed service. |
 | GTFS schedule | Your agency's GTFS static zip, at a URL the server can download or as a file on the host. The server will not start without one: drivers pick their route and run from it. Use the same feed OneBusAway uses (section 11). |
 | DNS + TLS | A hostname (`tracker.example.org` throughout this guide) pointing at the host, and a certificate. Section 7 uses Let's Encrypt. |
 | Build tooling | Either Docker (option A) **or** Go 1.27.5 or newer (option B, `go.mod` declares `go 1.27.5`). Option A can pull the published image, `ghcr.io/onebusaway/vehicle-positions`, instead of building one. |
@@ -303,6 +303,43 @@ who can read this file can mint an administrator session for your server.
 
 ### 4.3 `compose.yaml`
 
+#### Upgrading an existing PostgreSQL 17 volume
+
+For a fresh installation, skip to the Compose file below. PostgreSQL 19 cannot
+use a 17 data directory directly. The image now stores the cluster under
+`/var/lib/postgresql/19/docker` and mounts the volume at `/var/lib/postgresql`.
+Keep the old volume intact for rollback. Do not run `docker compose down -v`.
+
+1. Before changing the Compose file, save a copy of it and stop all writers.
+   With the 17 database still running, run the following from the project
+   directory in a POSIX shell. Use the same Compose file and project name
+   throughout. These commands use the database user configured in the container.
+
+   ```sh
+   umask 077
+   docker compose stop server
+   docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > vehicle-positions-17.dump
+   ```
+
+2. Check that the dump succeeded and keep a backup off the host. Run
+   `docker compose down` without removing volumes. Update the image and mount
+   as shown below, changing **both** occurrences of `pgdata` to a fresh volume
+   name such as `pgdata19` in your file. Keep the database name and user unchanged.
+3. Start only the new database and restore before starting the application.
+
+   ```sh
+   docker compose up -d --wait db
+   docker compose exec -T db sh -c 'pg_restore --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < vehicle-positions-17.dump
+   ```
+
+4. Verify the restore succeeded and compare table counts with the old database.
+   Run `docker compose up -d` and check the server logs before allowing writes.
+   If the restore fails, stop the new stack, restore the saved Compose file and
+   start the 17 stack with its original volume. Rolling back after writes resume
+   requires reconciling those writes.
+
+#### Compose file
+
 Save this next to the `.env` file as `/srv/vehicle-positions/compose.yaml`,
 replacing `X.Y.Z` with the version you pulled (or the whole `image:` value with
 `vehicle-positions:<SHA>` if you built your own).
@@ -310,7 +347,7 @@ replacing `X.Y.Z` with the version you pulled (or the whole `image:` value with
 ```yaml
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: vehicle_positions
@@ -319,7 +356,7 @@ services:
     # No `ports:` on purpose. The database is reachable from the server
     # container over the compose network and from nowhere else.
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U vehicle_positions"]
       interval: 5s
