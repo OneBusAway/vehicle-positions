@@ -1404,6 +1404,62 @@ func (q *Queries) GetAlertWebhookAttemptByKey(ctx context.Context, attemptKey st
 	return i, err
 }
 
+const getAlertWebhookOutbox = `-- name: GetAlertWebhookOutbox :one
+SELECT id, event_id, alert_history_id, event_type, payload, status, attempts,
+  next_attempt_at, created_at, delivered_at,
+  EXISTS (
+      SELECT 1 FROM alert_history ended
+      WHERE alert_webhook_outbox.event_type = 'raised'
+        AND ended.id = alert_webhook_outbox.alert_history_id
+        AND ended.cleared_at IS NOT NULL
+  ) AS alert_over,
+  EXISTS (
+      SELECT 1 FROM alert_webhook_outbox later
+      WHERE (later.created_at, later.id) >
+      (alert_webhook_outbox.created_at, alert_webhook_outbox.id)
+        AND later.payload->>'kind' = alert_webhook_outbox.payload->>'kind'
+        AND (later.payload->>'trip_id')::bigint = (alert_webhook_outbox.payload->>'trip_id')::bigint
+        AND later.payload->>'gtfs_trip_id' = alert_webhook_outbox.payload->>'gtfs_trip_id'
+  ) AS superseded
+FROM alert_webhook_outbox
+WHERE alert_webhook_outbox.id = $1
+`
+
+type GetAlertWebhookOutboxRow struct {
+	ID             int64
+	EventID        string
+	AlertHistoryID pgtype.Int8
+	EventType      string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	DeliveredAt    pgtype.Timestamptz
+	AlertOver      bool
+	Superseded     bool
+}
+
+func (q *Queries) GetAlertWebhookOutbox(ctx context.Context, id int64) (GetAlertWebhookOutboxRow, error) {
+	row := q.db.QueryRow(ctx, getAlertWebhookOutbox, id)
+	var i GetAlertWebhookOutboxRow
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.AlertHistoryID,
+		&i.EventType,
+		&i.Payload,
+		&i.Status,
+		&i.Attempts,
+		&i.NextAttemptAt,
+		&i.CreatedAt,
+		&i.DeliveredAt,
+		&i.AlertOver,
+		&i.Superseded,
+	)
+	return i, err
+}
+
 const getAlertWebhookOutboxAttemptMeta = `-- name: GetAlertWebhookOutboxAttemptMeta :one
 SELECT id, attempts_pruned_at
 FROM alert_webhook_outbox

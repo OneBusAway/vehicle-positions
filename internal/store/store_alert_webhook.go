@@ -378,6 +378,39 @@ func (s *Store) ListRecentAlertWebhooks(ctx context.Context, filter alerting.Web
 	return entries, nil
 }
 
+// GetAlertWebhookOutbox returns the outbox summary for id, or
+// ErrWebhookOutboxNotFound if no outbox row exists for id. LastError is
+// omitted because callers must not render raw error strings.
+func (s *Store) GetAlertWebhookOutbox(ctx context.Context, id int64) (alerting.WebhookOutboxEntry, error) {
+	r, err := s.queries.GetAlertWebhookOutbox(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return alerting.WebhookOutboxEntry{}, ErrWebhookOutboxNotFound
+		}
+		return alerting.WebhookOutboxEntry{}, fmt.Errorf("get alert webhook outbox: %w", err)
+	}
+	entry := alerting.WebhookOutboxEntry{
+		ID:            r.ID,
+		EventID:       r.EventID,
+		EventType:     r.EventType,
+		Payload:       r.Payload,
+		Status:        r.Status,
+		Attempts:      int(r.Attempts),
+		NextAttemptAt: r.NextAttemptAt.Time,
+		CreatedAt:     r.CreatedAt.Time,
+		AlertOver:     r.AlertOver,
+		Superseded:    r.Superseded,
+	}
+	if r.AlertHistoryID.Valid {
+		entry.AlertHistoryID = &r.AlertHistoryID.Int64
+	}
+	if r.DeliveredAt.Valid {
+		t := r.DeliveredAt.Time
+		entry.DeliveredAt = &t
+	}
+	return entry, nil
+}
+
 func (s *Store) RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error) {
 	var n int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
