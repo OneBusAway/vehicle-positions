@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/OneBusAway/vehicle-positions/internal/alerting"
@@ -209,10 +210,14 @@ func (s *Store) CompleteAlertWebhookAttempt(ctx context.Context, c alerting.Webh
 }
 
 // RecordAlertWebhookAttemptRetryDecision annotates a completed attempt whose
-// retry decision is not yet set. Repeating the same annotation is idempotent;
-// annotating an in-progress attempt or passing a different decision returns
+// retry decision is not yet set. RetryDecision must be non-empty (and not
+// whitespace-only). Repeating the same annotation is idempotent; annotating an
+// in-progress attempt or passing a different decision returns
 // ErrWebhookAttemptConflict.
 func (s *Store) RecordAlertWebhookAttemptRetryDecision(ctx context.Context, d alerting.WebhookAttemptRetryDecision) (alerting.WebhookAttempt, error) {
+	if strings.TrimSpace(d.RetryDecision) == "" {
+		return alerting.WebhookAttempt{}, errors.New("record alert webhook attempt retry decision: retry decision is required")
+	}
 	row, err := s.queries.RecordAlertWebhookAttemptRetryDecision(ctx, db.RecordAlertWebhookAttemptRetryDecisionParams{
 		AttemptKey:    d.AttemptKey,
 		RetryDecision: pgTextPtr(d.RetryDecision),

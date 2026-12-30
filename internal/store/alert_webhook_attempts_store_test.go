@@ -252,6 +252,21 @@ func TestStore_RecordAlertWebhookAttemptRetryDecision(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// Empty and whitespace-only decisions are rejected and leave the attempt unchanged.
+	for _, blank := range []string{"", "   ", "\t\n"} {
+		_, err = store.RecordAlertWebhookAttemptRetryDecision(ctx, alerting.WebhookAttemptRetryDecision{
+			AttemptKey:    key,
+			RetryDecision: blank,
+		})
+		require.Error(t, err)
+	}
+	page, err := store.ListAlertWebhookAttempts(ctx, outboxID, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Attempts, 1)
+	assert.Equal(t, alerting.WebhookAttemptFailed, page.Attempts[0].Outcome)
+	assert.Empty(t, page.Attempts[0].RetryDecision)
+	assert.Nil(t, page.Attempts[0].NextAttemptAt)
+
 	// Schema rejects retry_scheduled without next_attempt_at.
 	_, err = store.RecordAlertWebhookAttemptRetryDecision(ctx, alerting.WebhookAttemptRetryDecision{
 		AttemptKey:    key,
@@ -273,12 +288,26 @@ func TestStore_RecordAlertWebhookAttemptRetryDecision(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, got.ID, again.ID)
 
-	// Conflicting decision is rejected.
+	// Established decision cannot be erased or overwritten.
+	for _, blank := range []string{"", "   "} {
+		_, err = store.RecordAlertWebhookAttemptRetryDecision(ctx, alerting.WebhookAttemptRetryDecision{
+			AttemptKey:    key,
+			RetryDecision: blank,
+		})
+		require.Error(t, err)
+	}
 	_, err = store.RecordAlertWebhookAttemptRetryDecision(ctx, alerting.WebhookAttemptRetryDecision{
 		AttemptKey:    key,
 		RetryDecision: alerting.WebhookRetryDecisionScheduleFailed,
 	})
 	require.ErrorIs(t, err, ErrWebhookAttemptConflict)
+
+	page, err = store.ListAlertWebhookAttempts(ctx, outboxID, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Attempts, 1)
+	assert.Equal(t, alerting.WebhookRetryDecisionScheduled, page.Attempts[0].RetryDecision)
+	require.NotNil(t, page.Attempts[0].NextAttemptAt)
+	assert.True(t, page.Attempts[0].NextAttemptAt.Equal(nextAt))
 }
 
 func TestStore_ListAlertWebhookAttempts_PaginationAndEqualTimestamps(t *testing.T) {
@@ -537,6 +566,12 @@ func TestStore_AlertWebhookAttempts_CanceledContext(t *testing.T) {
 	cancel()
 
 	_, err := store.StartAlertWebhookAttempt(ctx, "canceled-key", 1, time.Now().UTC())
+	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = store.RecordAlertWebhookAttemptRetryDecision(ctx, alerting.WebhookAttemptRetryDecision{
+		AttemptKey:    "canceled-key",
+		RetryDecision: alerting.WebhookRetryDecisionNone,
+	})
 	require.ErrorIs(t, err, context.Canceled)
 
 	_, err = store.ListAlertWebhookAttempts(ctx, 1, 10, 0)
