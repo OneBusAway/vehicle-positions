@@ -470,6 +470,38 @@ func (n *NoopStore) PruneDeliveredAlertWebhooks(_ context.Context, _ time.Time) 
 	return 0, nil
 }
 
+func (n *NoopStore) StartAlertWebhookAttempt(_ context.Context, attemptKey string, outboxID int64, startedAt time.Time) (alerting.WebhookAttempt, error) {
+	return alerting.WebhookAttempt{
+		AttemptKey: attemptKey,
+		OutboxID:   outboxID,
+		StartedAt:  startedAt,
+		Outcome:    alerting.WebhookAttemptInProgress,
+	}, nil
+}
+
+func (n *NoopStore) CompleteAlertWebhookAttempt(_ context.Context, c alerting.WebhookAttemptCompletion) (alerting.WebhookAttempt, error) {
+	return alerting.WebhookAttempt{
+		AttemptKey:        c.AttemptKey,
+		CompletedAt:       &c.CompletedAt,
+		DurationMs:        &c.DurationMs,
+		HTTPStatus:        c.HTTPStatus,
+		Outcome:           c.Outcome,
+		FailureReason:     c.FailureReason,
+		RetryAfterMs:      c.RetryAfterMs,
+		RetryAfterClamped: c.RetryAfterClamped,
+		RetryDecision:     c.RetryDecision,
+		NextAttemptAt:     c.NextAttemptAt,
+	}, nil
+}
+
+func (n *NoopStore) RecordAlertWebhookAttemptRetryDecision(_ context.Context, d alerting.WebhookAttemptRetryDecision) (alerting.WebhookAttempt, error) {
+	return alerting.WebhookAttempt{
+		AttemptKey:    d.AttemptKey,
+		RetryDecision: d.RetryDecision,
+		NextAttemptAt: d.NextAttemptAt,
+	}, nil
+}
+
 func (n *NoopStore) CountFailedAlertWebhooks(_ context.Context) (int, error) {
 	n.outboxMu.Lock()
 	defer n.outboxMu.Unlock()
