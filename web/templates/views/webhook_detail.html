@@ -73,7 +73,7 @@
             </td>
             <td class="num nowrap">{{.HTTPStatus}}</td>
             <td class="nowrap">{{.FailureLabel}}</td>
-            <td class="num nowrap">{{if .RetryAfter}}{{.RetryAfter}}{{else}}<span class="muted">Not present</span>{{end}}</td>
+            <td class="num nowrap">{{if .RetryAfter}}{{.RetryAfter}}{{else if eq .Outcome "in_progress"}}<span class="muted">Unrecorded</span>{{else}}<span class="muted">Not present</span>{{end}}</td>
             <td class="nowrap">{{.RetryDecision}}{{with .NextAttemptAt}}<span class="sub">Next attempt {{.}}</span>{{end}}</td>
           </tr>
           {{end}}

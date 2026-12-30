@@ -157,13 +157,15 @@ func TestWebhookDetailPage_MixedOutcomesTruthfulnessAndResetCounter(t *testing.T
 	assert.Less(t, strings.Index(body, "att-12"), strings.Index(body, "att-11"))
 	assert.Less(t, strings.Index(body, "att-11"), strings.Index(body, "att-10"))
 
-	// Unfinished attempt: outcome unknown, unrecorded decision (not "None").
+	// Unfinished attempt: outcome unknown, unrecorded decision (not "None"),
+	// and unrecorded Retry-After (not "Not present").
 	assert.Contains(t, body, "Unfinished (outcome unknown)")
 	assert.Contains(t, body, "Unrecorded")
+	assert.Contains(t, body, `<td class="num nowrap"><span class="muted">Unrecorded</span></td>`)
 
-	// Retry-After 0 ms (clamped) vs Not present.
+	// Retry-After 0 ms (clamped) vs Not present (on completed attempt).
 	assert.Contains(t, body, "0 ms (clamped)")
-	assert.Contains(t, body, "Not present")
+	assert.Contains(t, body, `<td class="num nowrap"><span class="muted">Not present</span></td>`)
 
 	// Explicit "none" decision vs missing decision.
 	assert.Contains(t, body, "None (no retry)")
@@ -252,16 +254,36 @@ func TestWebhookDetailPage_PaginationAndFilterPreservation(t *testing.T) {
 	detail1 := requestAdminPage(t, mux, fmt.Sprintf("/admin/alerts/webhooks/%d?kind=quiet&route_id=R1&q=bus&wh_status=failed&wh_kind=quiet&wh_q=T-PAGE&return_to=https://evil.example", id)).Body.String()
 	assert.Contains(t, detail1, `href="/admin/alerts?kind=quiet&amp;q=bus&amp;route_id=R1&amp;wh_kind=quiet&amp;wh_q=T-PAGE&amp;wh_status=failed#webhook-deliveries"`)
 	assert.Contains(t, detail1, `attempt_page=2`)
-	assert.Contains(t, detail1, "att-p-23")
-	assert.NotContains(t, detail1, "att-p-1\"")
+	assert.Equal(t, alerting.DefaultWebhookAttemptLimit, strings.Count(detail1, `<span class="sub">att-p-`))
+	assert.Contains(t, detail1, `<span class="sub">att-p-23</span>`)
+	assert.Contains(t, detail1, `<span class="sub">att-p-4</span>`)
+	assert.NotContains(t, detail1, `<span class="sub">att-p-3</span>`)
+	assert.NotContains(t, detail1, `<span class="sub">att-p-2</span>`)
+	assert.NotContains(t, detail1, `<span class="sub">att-p-1</span>`)
 	assert.NotContains(t, detail1, "evil.example")
 
 	// Open Details page 2 and check Prev link + remaining items.
 	detail2 := requestAdminPage(t, mux, fmt.Sprintf("/admin/alerts/webhooks/%d?kind=quiet&route_id=R1&q=bus&wh_status=failed&wh_kind=quiet&wh_q=T-PAGE&attempt_page=2", id)).Body.String()
-	assert.Contains(t, detail2, "att-p-3")
-	assert.Contains(t, detail2, "att-p-1")
+	assert.Equal(t, 3, strings.Count(detail2, `<span class="sub">att-p-`))
+	assert.Contains(t, detail2, `<span class="sub">att-p-3</span>`)
+	assert.Contains(t, detail2, `<span class="sub">att-p-1</span>`)
 	assert.Contains(t, detail2, "Previous")
 	assert.NotContains(t, detail2, "Next</a>")
+
+	// Long zero-padded numeric wh_q accepted by Recent Deliveries is preserved across
+	// Details, attempt pagination, and Back navigation; long nonnumeric wh_q is dropped.
+	longNumericQ := strings.Repeat("0", 256) + "40"
+	alertsLongNum := requestAdminPage(t, mux, "/admin/alerts?wh_q="+longNumericQ).Body.String()
+	assert.Contains(t, alertsLongNum, fmt.Sprintf(`href="/admin/alerts/webhooks/%d?wh_q=40"`, id))
+
+	detailLongNum := requestAdminPage(t, mux, fmt.Sprintf("/admin/alerts/webhooks/%d?wh_q=%s", id, longNumericQ)).Body.String()
+	assert.Contains(t, detailLongNum, `href="/admin/alerts?wh_q=40#webhook-deliveries"`)
+	assert.Contains(t, detailLongNum, fmt.Sprintf(`href="/admin/alerts/webhooks/%d?attempt_page=2&amp;wh_q=40"`, id))
+
+	longNonNumericQ := strings.Repeat("x", 256)
+	detailLongNonNum := requestAdminPage(t, mux, fmt.Sprintf("/admin/alerts/webhooks/%d?wh_q=%s", id, longNonNumericQ)).Body.String()
+	assert.Contains(t, detailLongNonNum, `href="/admin/alerts#webhook-deliveries"`)
+	assert.NotContains(t, detailLongNonNum, longNonNumericQ)
 }
 
 func TestWebhookDetailPage_ErrorsAndRedaction(t *testing.T) {

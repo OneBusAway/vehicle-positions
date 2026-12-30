@@ -83,8 +83,12 @@ func readAlertsReturnParams(query url.Values) url.Values {
 	if whKind != "" {
 		v.Set("wh_kind", whKind)
 	}
-	if whQ != "" && httpx.ValidateListQuery(whQ) == nil {
-		v.Set("wh_q", whQ)
+	if whQ != "" {
+		if httpx.ValidateListQuery(whQ) == nil {
+			v.Set("wh_q", whQ)
+		} else if tripID, err := strconv.ParseInt(whQ, 10, 64); err == nil {
+			v.Set("wh_q", strconv.FormatInt(tripID, 10))
+		}
 	}
 	if whPage > 1 {
 		v.Set("wh_page", strconv.Itoa(whPage))
