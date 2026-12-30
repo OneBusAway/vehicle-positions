@@ -434,7 +434,7 @@
       var typing = /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName || "") || ev.target.isContentEditable;
       if ((ev.key === "/" && !typing) || ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k")) { ev.preventDefault(); openPalette(); }
     });
-    q.addEventListener("input", function () { sel = 0; draw(); clearTimeout(timer); timer = setTimeout(ask, 150); });
+    q.addEventListener("input", function () { sel = 0; clearTimeout(timer); if (q.value.trim()) timer = setTimeout(ask, 150); else { ++asked; failed = null; found = []; foundFor = ""; } draw(); });
     q.addEventListener("keydown", function (ev) {
       if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && shown.length) {
         ev.preventDefault();
