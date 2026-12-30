@@ -2,14 +2,14 @@ name: Android release
 
 # Publishes a signed APK, and a signed app bundle for Google Play, as a GitHub Release when a tag
 # like `android-v1.2.0` is pushed.
-# Needs four repository secrets (Settings â†’ Secrets and variables â†’ Actions):
+# Needs four repository secrets (Settings → Secrets and variables → Actions):
 #   ANDROID_KEYSTORE_BASE64   base64 of the .jks file (`base64 -i vehicle-tracker-release.jks`)
 #   ANDROID_KEYSTORE_PASSWORD
 #   ANDROID_KEY_ALIAS
 #   ANDROID_KEY_PASSWORD
 # Optional: a repository variable DEFAULT_SERVER_URL builds that https:// address into the app as
-# the server Sign in starts from (docs/deployment.md Â§13.2).
-# See docs/deployment.md Â§12.4.
+# the server Sign in starts from (docs/deployment.md §13.2).
+# See docs/deployment.md §12.4.
 on:
   push:
     tags: ['android-v*']
@@ -40,7 +40,7 @@ jobs:
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "ANDROID_KEYSTORE_BASE64 is not set; see docs/deployment.md Â§12.4" >&2; exit 1; }
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "ANDROID_KEYSTORE_BASE64 is not set; see docs/deployment.md §12.4" >&2; exit 1; }
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
       - name: Build signed release
         env:
