@@ -103,6 +103,8 @@ type AlertWebhookAdminStore interface {
 	ListFailedAlertWebhooks(ctx context.Context, limit, offset int) ([]alerting.WebhookOutboxEntry, error)
 	CountRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) (int, error)
 	ListRecentAlertWebhooks(ctx context.Context, filter alerting.WebhookDeliveryFilter) ([]alerting.WebhookOutboxEntry, error)
+	GetAlertWebhookOutbox(ctx context.Context, id int64) (alerting.WebhookOutboxEntry, error)
+	ListAlertWebhookAttempts(ctx context.Context, outboxID int64, limit, offset int) (alerting.WebhookAttemptPage, error)
 	RetryFailedAlertWebhook(ctx context.Context, id int64) (int64, error)
 	RetryAllFailedAlertWebhooks(ctx context.Context) (int64, error)
 	RecordAlertWebhookTest(ctx context.Context, status int, plain string) error
@@ -279,6 +281,7 @@ func RegisterAdminUI(mux *http.ServeMux, ui *AdminUI) {
 	mux.Handle("GET /admin/alerts/cleared.csv", protect(http.HandlerFunc(ui.clearedAlertsExport)))
 	mux.Handle("POST /admin/alerts/webhooks/retry-all", protect(http.HandlerFunc(ui.retryAllAlertWebhooks)))
 	mux.Handle("POST /admin/alerts/webhooks/test", protect(http.HandlerFunc(ui.testAlertWebhook)))
+	mux.Handle("GET /admin/alerts/webhooks/{id}", protect(http.HandlerFunc(ui.alertWebhookDetailPage)))
 	mux.Handle("POST /admin/alerts/webhooks/{id}/retry", protect(http.HandlerFunc(ui.retryAlertWebhook)))
 	mux.Handle("GET /admin/vehicles", protect(http.HandlerFunc(ui.vehiclesPage)))
 	mux.Handle("GET /admin/vehicles/new", protect(http.HandlerFunc(ui.vehicleNewPage)))

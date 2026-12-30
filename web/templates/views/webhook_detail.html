@@ -1,0 +1,107 @@
+{{define "content"}}
+{{with .Detail}}
+<div class="page-head">
+  <div class="page-head-main">
+    <a class="back" href="{{.BackURL}}">{{template "icon-sm" "arrow_back"}}Back to alerts</a>
+    <h2 class="h1">{{.What}}</h2>
+    <p class="lede">Outbox delivery #{{.ID}}. Times are {{.Timezone}} time.</p>
+  </div>
+</div>
+
+<section class="card" aria-labelledby="outbox-summary-title">
+  <div class="card-head">
+    <h3 id="outbox-summary-title" style="flex:1">Current outbox state</h3>
+    {{if eq .Status "delivered"}}<span class="pill pill-ok">Delivered</span>{{else if eq .Status "failed"}}<span class="pill pill-warn">Failed</span>{{else}}<span class="pill plain">Pending</span>{{end}}
+    {{if .AlertOver}}<span class="pill plain">Alert ended</span>{{end}}
+    {{if .Superseded}}<span class="pill plain">Superseded</span>{{end}}
+  </div>
+  <dl class="kv strip" id="webhook-outbox-facts">
+    <div><dt>Event ID</dt><dd class="num">{{.EventID}}</dd></div>
+    {{if .Vehicle}}<div><dt>Vehicle</dt><dd>{{.Vehicle}}</dd></div>{{end}}
+    <div><dt>Queued</dt><dd>{{.CreatedAt}}</dd></div>
+    {{if .DeliveredAt}}<div><dt>Delivered</dt><dd>{{.DeliveredAt}}</dd></div>{{end}}
+    {{if .NextAttemptAt}}<div><dt>Next scheduled attempt</dt><dd>{{.NextAttemptAt}}</dd></div>{{end}}
+    <div><dt>Outbox attempt counter</dt><dd class="num">{{.Attempts}}</dd></div>
+  </dl>
+  <p class="card-note">Current outbox state reflects the latest delivery status. A manual retry resets the outbox attempt counter without removing retained attempt history below.</p>
+</section>
+
+<section class="card" aria-labelledby="attempt-history-title" style="margin-top:16px">
+  <div class="card-head">
+    <h3 id="attempt-history-title" style="flex:1">Attempt history</h3>
+    <span class="sub">Newest first</span>
+  </div>
+  {{if .AttemptsError}}
+  <div class="empty">
+    <div class="empty-title">Attempt history is unavailable</div>
+    <p>Couldn't load delivery attempt history. Try again in a moment.</p>
+  </div>
+  {{else}}
+    {{if .AttemptsPrunedAt}}
+    <p class="card-note">Older attempts before {{.AttemptsPrunedAt}} may have been pruned.</p>
+    {{else}}
+    <p class="card-note">No pruning marker is recorded on this outbox entry, though earlier attempts may still be absent if they were never recorded or predated attempt history tracking.</p>
+    {{end}}
+    {{if .AttemptRows}}
+    <div class="table-wrap">
+      <table class="table table-dense">
+        <thead>
+          <tr>
+            <th>Attempt</th>
+            <th>Started</th>
+            <th>Completed</th>
+            <th class="num">Duration</th>
+            <th>Outcome</th>
+            <th class="num">HTTP</th>
+            <th>Failure</th>
+            <th>Retry-After</th>
+            <th>Historical retry decision</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .AttemptRows}}
+          <tr>
+            <td class="num nowrap"><span class="strong">#{{.ID}}</span><span class="sub">{{.AttemptKey}}</span></td>
+            <td class="num nowrap">{{.StartedAt}}</td>
+            <td class="num nowrap">{{.CompletedAt}}</td>
+            <td class="num nowrap">{{.Duration}}</td>
+            <td class="nowrap">
+              {{if eq .Outcome "succeeded"}}<span class="pill pill-ok">Succeeded</span>
+              {{else if eq .Outcome "failed"}}<span class="pill pill-warn">Failed</span>
+              {{else if eq .Outcome "in_progress"}}<span class="pill plain">Unfinished (outcome unknown)</span>
+              {{else}}<span class="pill plain">{{.Outcome}}</span>{{end}}
+            </td>
+            <td class="num nowrap">{{.HTTPStatus}}</td>
+            <td class="nowrap">{{.FailureLabel}}</td>
+            <td class="num nowrap">{{if .RetryAfter}}{{.RetryAfter}}{{else}}<span class="muted">Not present</span>{{end}}</td>
+            <td class="nowrap">{{.RetryDecision}}{{with .NextAttemptAt}}<span class="sub">Next attempt {{.}}</span>{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else if gt .AttemptPage 1}}
+    <div class="empty">
+      <div class="empty-title">No attempts on page {{.AttemptPage}}</div>
+      <p>There are no retained attempts on this page.</p>
+      {{if .FirstPageURL}}<a class="btn btn-tonal" href="{{.FirstPageURL}}">Go to page 1</a>{{end}}
+    </div>
+    {{else}}
+    <div class="empty">
+      <div class="empty-title">No retained attempt history available</div>
+      <p>No delivery attempt records are currently available for this outbox entry.</p>
+    </div>
+    {{end}}
+    {{if or .PrevURL .NextURL}}
+    <div class="pager" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px 0">
+      <span class="muted" style="font-size:13px">Page {{.AttemptPage}}</span>
+      <div style="display:flex;gap:8px">
+        {{if .PrevURL}}<a class="btn btn-sm btn-outline" href="{{.PrevURL}}">Previous</a>{{end}}
+        {{if .NextURL}}<a class="btn btn-sm btn-outline" href="{{.NextURL}}">Next</a>{{end}}
+      </div>
+    </div>
+    {{end}}
+  {{end}}
+</section>
+{{end}}
+{{end}}
