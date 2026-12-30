@@ -14,6 +14,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// alertWebhookPruneLockKey is the transaction-scoped PostgreSQL advisory lock
+// shared by PruneDeliveredAlertWebhooks and PruneAlertWebhookAttempts so they
+// never run concurrently in opposite lock orders (parent->child vs child->parent).
+const alertWebhookPruneLockKey int64 = 1621
+
 // ErrWebhookAttemptNotFound is returned when no attempt row exists for attempt_key.
 var ErrWebhookAttemptNotFound = errors.New("webhook attempt not found")
 
@@ -326,6 +331,9 @@ func (s *Store) ListAlertWebhookAttempts(ctx context.Context, outboxID int64, li
 func (s *Store) PruneAlertWebhookAttempts(ctx context.Context, cutoff time.Time) (int64, error) {
 	var deleted int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
+		if err := q.AcquireAlertWebhookPruneLock(ctx, alertWebhookPruneLockKey); err != nil {
+			return fmt.Errorf("acquire alert webhook prune lock: %w", err)
+		}
 		outboxIDs, err := q.PruneAlertWebhookAttempts(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
 		if err != nil {
 			return fmt.Errorf("delete expired alert webhook attempts: %w", err)

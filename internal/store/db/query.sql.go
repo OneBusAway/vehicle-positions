@@ -11,6 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acquireAlertWebhookPruneLock = `-- name: AcquireAlertWebhookPruneLock :exec
+SELECT pg_advisory_xact_lock($1::bigint)
+`
+
+func (q *Queries) AcquireAlertWebhookPruneLock(ctx context.Context, lockKey int64) error {
+	_, err := q.db.Exec(ctx, acquireAlertWebhookPruneLock, lockKey)
+	return err
+}
+
 const addRiderNoticeTarget = `-- name: AddRiderNoticeTarget :exec
 INSERT INTO rider_notice_targets (notice_id, position, route_id, stop_id)
 VALUES ($1, $2, $3, $4)

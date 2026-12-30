@@ -705,3 +705,218 @@ func TestStore_PruneAlertWebhookAttempts_ParentDeleteCascade(t *testing.T) {
 	).Scan(&remaining))
 	assert.Equal(t, 0, remaining)
 }
+
+// sqlPauseTracer pauses once immediately before a query matching matchSQL runs.
+type sqlPauseTracer struct {
+	matchSQL string
+	once     sync.Once
+	paused   chan struct{}
+	release  chan struct{}
+}
+
+func (tr *sqlPauseTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, tr.matchSQL) {
+		tr.once.Do(func() {
+			close(tr.paused)
+			select {
+			case <-tr.release:
+			case <-ctx.Done():
+			}
+		})
+	}
+	return ctx
+}
+
+func (tr *sqlPauseTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// sqlSignalTracer closes seen once when a query matching matchSQL starts.
+type sqlSignalTracer struct {
+	matchSQL string
+	once     sync.Once
+	seen     chan struct{}
+}
+
+func (tr *sqlSignalTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, tr.matchSQL) {
+		tr.once.Do(func() { close(tr.seen) })
+	}
+	return ctx
+}
+
+func (tr *sqlSignalTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func newTracedTestStore(t *testing.T, ctx context.Context, tracer pgx.QueryTracer) *Store {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(storetest.TestDatabaseURL(t))
+	require.NoError(t, err)
+	cfg.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return NewStoreOn(pool)
+}
+
+func TestStore_PruneAlertWebhook_SerializesParentAndAttemptPruning(t *testing.T) {
+	baseStore := storetest.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cutoff := time.Date(2020, 1, 10, 12, 0, 0, 0, time.UTC)
+	createdAt := cutoff.Add(-2 * time.Hour)
+
+	p1 := insertTestOutboxRow(t, baseStore, fmt.Sprintf("ser-p1-%d", time.Now().UnixNano()))
+	p2 := insertTestOutboxRow(t, baseStore, fmt.Sprintf("ser-p2-%d", time.Now().UnixNano()))
+	for _, id := range []int64{p1, p2} {
+		_, err := baseStore.Pool().Exec(ctx,
+			`UPDATE alert_webhook_outbox SET status = 'delivered', created_at = $1, delivered_at = $1 WHERE id = $2`,
+			createdAt, id)
+		require.NoError(t, err)
+		_, err = baseStore.StartAlertWebhookAttempt(ctx, fmt.Sprintf("ser-a-%d-%d", id, time.Now().UnixNano()), id, cutoff.Add(-time.Hour))
+		require.NoError(t, err)
+	}
+
+	pauseTracer := &sqlPauseTracer{
+		matchSQL: "UPDATE alert_webhook_outbox",
+		paused:   make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releaseAttempts := func() { releaseOnce.Do(func() { close(pauseTracer.release) }) }
+	t.Cleanup(releaseAttempts)
+
+	outboxTracer := &sqlSignalTracer{
+		matchSQL: "DELETE FROM alert_webhook_outbox",
+		seen:     make(chan struct{}),
+	}
+
+	attemptsStore := newTracedTestStore(t, ctx, pauseTracer)
+	outboxStore := newTracedTestStore(t, ctx, outboxTracer)
+
+	type pruneResult struct {
+		deleted int64
+		err     error
+	}
+	attemptsResCh := make(chan pruneResult, 1)
+	go func() {
+		n, err := attemptsStore.PruneAlertWebhookAttempts(ctx, cutoff)
+		attemptsResCh <- pruneResult{deleted: n, err: err}
+	}()
+
+	select {
+	case <-pauseTracer.paused:
+	case <-ctx.Done():
+		releaseAttempts()
+		t.Fatalf("timed out waiting for PruneAlertWebhookAttempts to pause: %v", ctx.Err())
+	}
+
+	outboxResCh := make(chan pruneResult, 1)
+	go func() {
+		n, err := outboxStore.PruneDeliveredAlertWebhooks(ctx, cutoff)
+		outboxResCh <- pruneResult{deleted: n, err: err}
+	}()
+
+	// PruneDeliveredAlertWebhooks must block on the shared advisory lock rather
+	// than entering DELETE FROM alert_webhook_outbox while attempts pruning holds it.
+	require.Eventually(t, func() bool {
+		select {
+		case <-outboxTracer.seen:
+			releaseAttempts()
+			t.Fatal("PruneDeliveredAlertWebhooks started deleting outbox rows while PruneAlertWebhookAttempts was in-flight")
+		default:
+		}
+		var waiting bool
+		err := baseStore.Pool().QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM pg_locks
+				WHERE locktype = 'advisory' AND NOT granted AND objid = 1621
+			)`).Scan(&waiting)
+		return err == nil && waiting
+	}, 5*time.Second, 10*time.Millisecond, "expected PruneDeliveredAlertWebhooks to wait on advisory lock 1621")
+
+	releaseAttempts()
+
+	var attemptsRes, outboxRes pruneResult
+	select {
+	case attemptsRes = <-attemptsResCh:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for PruneAlertWebhookAttempts: %v", ctx.Err())
+	}
+	select {
+	case outboxRes = <-outboxResCh:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for PruneDeliveredAlertWebhooks: %v", ctx.Err())
+	}
+
+	require.NoError(t, attemptsRes.err)
+	assert.Equal(t, int64(2), attemptsRes.deleted)
+	require.NoError(t, outboxRes.err)
+	assert.GreaterOrEqual(t, outboxRes.deleted, int64(2))
+
+	var remainingOutbox, remainingAttempts int
+	require.NoError(t, baseStore.Pool().QueryRow(ctx,
+		`SELECT COUNT(*) FROM alert_webhook_outbox WHERE id = ANY($1)`, []int64{p1, p2},
+	).Scan(&remainingOutbox))
+	require.NoError(t, baseStore.Pool().QueryRow(ctx,
+		`SELECT COUNT(*) FROM alert_webhook_attempts WHERE outbox_id = ANY($1)`, []int64{p1, p2},
+	).Scan(&remainingAttempts))
+	assert.Equal(t, 0, remainingOutbox)
+	assert.Equal(t, 0, remainingAttempts)
+}
+
+func TestStore_PruneAlertWebhook_ReleasesLockOnCancel(t *testing.T) {
+	baseStore := storetest.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cutoff := time.Date(2020, 1, 10, 12, 0, 0, 0, time.UTC)
+	outboxID := insertTestOutboxRow(t, baseStore, fmt.Sprintf("lock-cancel-%d", time.Now().UnixNano()))
+	_, err := baseStore.Pool().Exec(ctx,
+		`UPDATE alert_webhook_outbox SET status = 'delivered', created_at = $1, delivered_at = $1 WHERE id = $2`,
+		cutoff.Add(-2*time.Hour), outboxID)
+	require.NoError(t, err)
+	attKey := fmt.Sprintf("lock-cancel-att-%d", time.Now().UnixNano())
+	_, err = baseStore.StartAlertWebhookAttempt(ctx, attKey, outboxID, cutoff.Add(-time.Hour))
+	require.NoError(t, err)
+
+	pauseTracer := &sqlPauseTracer{
+		matchSQL: "UPDATE alert_webhook_outbox",
+		paused:   make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releaseAttempts := func() { releaseOnce.Do(func() { close(pauseTracer.release) }) }
+	t.Cleanup(releaseAttempts)
+
+	attemptsStore := newTracedTestStore(t, ctx, pauseTracer)
+	ctxA, cancelA := context.WithCancel(ctx)
+	defer cancelA()
+
+	resCh := make(chan error, 1)
+	go func() {
+		_, err := attemptsStore.PruneAlertWebhookAttempts(ctxA, cutoff)
+		resCh <- err
+	}()
+
+	select {
+	case <-pauseTracer.paused:
+	case <-ctx.Done():
+		releaseAttempts()
+		t.Fatalf("timed out waiting for pause: %v", ctx.Err())
+	}
+
+	cancelA()
+	releaseAttempts()
+
+	select {
+	case err := <-resCh:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for canceled prune: %v", ctx.Err())
+	}
+
+	// Lock was released on rollback, and the attempt row was rolled back too;
+	// parent pruning can now acquire the lock and cascade-delete both.
+	deleted, err := baseStore.PruneDeliveredAlertWebhooks(ctx, cutoff)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, deleted, int64(1))
+}

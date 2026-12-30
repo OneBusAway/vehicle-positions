@@ -1472,6 +1472,9 @@ WHERE outbox_id = sqlc.arg(outbox_id)
 ORDER BY started_at DESC, id DESC
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
+-- name: AcquireAlertWebhookPruneLock :exec
+SELECT pg_advisory_xact_lock(sqlc.arg(lock_key)::bigint);
+
 -- name: PruneAlertWebhookAttempts :many
 DELETE FROM alert_webhook_attempts
 WHERE started_at < sqlc.arg(cutoff)
