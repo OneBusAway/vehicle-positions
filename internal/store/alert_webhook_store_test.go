@@ -925,11 +925,11 @@ func TestStore_AlertWebhookOutbox_ListUnsentClearedWithLongHistory(t *testing.T)
 	store := storetest.New(t)
 	ctx := context.Background()
 	userID := storetest.SetupTripTestData(t, store)
-	_, err := store.Pool().Exec(ctx, "TRUNCATE alert_webhook_outbox, alert_history")
+	_, err := store.Pool().Exec(ctx, "TRUNCATE alert_webhook_attempts, alert_webhook_outbox, alert_history")
 	require.NoError(t, err)
 	// Before the trips go: deleting them one by one looks each one up in both.
 	t.Cleanup(func() {
-		_, _ = store.Pool().Exec(ctx, "TRUNCATE alert_webhook_outbox, alert_history")
+		_, _ = store.Pool().Exec(ctx, "TRUNCATE alert_webhook_attempts, alert_webhook_outbox, alert_history")
 	})
 
 	_, err = store.Pool().Exec(ctx, `

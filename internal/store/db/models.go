@@ -19,19 +19,36 @@ type AlertHistory struct {
 	ClearedAt  pgtype.Timestamptz
 }
 
+type AlertWebhookAttempt struct {
+	ID                int64
+	AttemptKey        string
+	OutboxID          int64
+	StartedAt         pgtype.Timestamptz
+	CompletedAt       pgtype.Timestamptz
+	DurationMs        pgtype.Int8
+	HttpStatus        pgtype.Int4
+	Outcome           string
+	FailureReason     pgtype.Text
+	RetryAfterMs      pgtype.Int8
+	RetryAfterClamped bool
+	RetryDecision     pgtype.Text
+	NextAttemptAt     pgtype.Timestamptz
+}
+
 type AlertWebhookOutbox struct {
-	ID             int64
-	EventID        string
-	AlertHistoryID pgtype.Int8
-	EventType      string
-	Payload        []byte
-	Status         string
-	Attempts       int32
-	NextAttemptAt  pgtype.Timestamptz
-	LastError      string
-	CreatedAt      pgtype.Timestamptz
-	DeliveredAt    pgtype.Timestamptz
-	ClaimedUntil   pgtype.Timestamptz
+	ID               int64
+	EventID          string
+	AlertHistoryID   pgtype.Int8
+	EventType        string
+	Payload          []byte
+	Status           string
+	Attempts         int32
+	NextAttemptAt    pgtype.Timestamptz
+	LastError        string
+	CreatedAt        pgtype.Timestamptz
+	DeliveredAt      pgtype.Timestamptz
+	ClaimedUntil     pgtype.Timestamptz
+	AttemptsPrunedAt pgtype.Timestamptz
 }
 
 type ApiKey struct {
