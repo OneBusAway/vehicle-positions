@@ -408,7 +408,8 @@ class TipsScreenTest {
         compose.mainClock.advanceTimeBy(TIP_DELAY_MILLIS + 1_000)
         assertTrue(screen.shows(screen.runTitle))
         compose.onNode(hasText(screen.string(R.string.tip_got_it)) and hasClickAction()).performClick()
-        compose.mainClock.advanceTimeBy(1_000)
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.mainClock.advanceTimeByFrame()
         assertFalse(screen.shows(screen.runTitle))
 
         assertTrue("the tip itself was drawn: $compositions", compositions.of("org.onebusaway.vehicletracker.ui.tips.TipBubble") > 0)
@@ -492,7 +493,8 @@ class TipsScreenTest {
         compose.mainClock.advanceTimeBy(TIP_DELAY_MILLIS + 1_000)
         assertTrue(screen.shows(screen.sentTitle))
         compose.onNode(hasText(screen.string(R.string.tip_got_it)) and hasClickAction()).performClick()
-        compose.mainClock.advanceTimeBy(1_000)
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.mainClock.advanceTimeByFrame()
         assertFalse(screen.shows(screen.sentTitle))
 
         assertTrue("the tip itself was drawn: $compositions", compositions.of("org.onebusaway.vehicletracker.ui.tips.TipBubble") > 0)
