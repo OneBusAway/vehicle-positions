@@ -41,6 +41,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Hilt 2.61 cannot read Kotlin 2.5 metadata (#1326). Keep compiler
+    # plugins and KSP on their current minor lines until Hilt catches up.
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin.plugin.*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "com.google.devtools.ksp*"
+        update-types: ["version-update:semver-minor"]
     groups:
       android-minor-patch:
         patterns:
