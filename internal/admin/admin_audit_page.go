@@ -40,8 +40,8 @@ var auditActions = map[string]map[string]string{
 	},
 	audit.AuditAlertWebhook: {
 		audit.AuditRetry:    "Retried alert webhook",
-		audit.AuditRetryAll: "Retried all failed alert webhooks",
-		audit.AuditTest:     "Sent test alert webhook",
+		audit.AuditRetryAll: "Retried",
+		audit.AuditTest:     "Sent",
 	},
 	audit.AuditAPIKey: {
 		audit.AuditCreate:     "Created API key",
@@ -165,6 +165,12 @@ func newAuditRow(e audit.AuditEntry, loc *time.Location, now time.Time) auditRow
 		// A row with no name of its own, such as a new password's, names an
 		// account by what it is called now.
 		name: cmp.Or(auditObjectName(e.ObjectType, named), e.AccountName),
+	}
+	switch e.Action {
+	case audit.AuditRetryAll:
+		row.name = "all failed alert webhooks"
+	case audit.AuditTest:
+		row.name = "test alert webhook"
 	}
 	switch {
 	case row.name != "":

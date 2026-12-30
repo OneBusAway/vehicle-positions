@@ -163,6 +163,21 @@ func TestAuditPage_Rows(t *testing.T) {
 	assert.Contains(t, body, `<span class="muted">Status</span> Running &rarr; Ended`)
 }
 
+func TestAuditPage_WebhookRows(t *testing.T) {
+	log := &apitest.FakeAuditLog{Entries: []audit.AuditEntry{
+		{ObjectType: audit.AuditAlertWebhook, ObjectID: "all", Action: audit.AuditRetryAll},
+		{ObjectType: audit.AuditAlertWebhook, ObjectID: "test", Action: audit.AuditTest},
+	}}
+	mux := newAuditMux(t, log)
+
+	body := getAdminPage(t, mux, "/admin/audit")
+	assert.Contains(t, body, `Retried <a href="/admin/audit?id=all&amp;type=alert_webhook">all failed alert webhooks</a>`)
+	assert.Contains(t, body, `Sent <a href="/admin/audit?id=test&amp;type=alert_webhook">test alert webhook</a>`)
+
+	body = getAdminPage(t, mux, "/admin/audit?type=alert_webhook&id=all")
+	assert.Contains(t, body, "History of all failed alert webhooks")
+}
+
 // TestAuditPage_Filters checks the page asks the store for what its query
 // names, a page at a time, and refuses a filter that names nothing.
 func TestAuditPage_Filters(t *testing.T) {
