@@ -317,3 +317,42 @@ func (s *Store) ListAlertWebhookAttempts(ctx context.Context, outboxID int64, li
 	}
 	return page, nil
 }
+
+// PruneAlertWebhookAttempts deletes attempt rows with started_at strictly
+// before cutoff and stamps attempts_pruned_at on affected surviving outbox rows
+// atomically in a single transaction. Existing markers are never cleared or
+// moved backward, and old incomplete (in_progress) attempts are deleted without
+// inventing a completion outcome. Returns the number of attempt rows deleted.
+func (s *Store) PruneAlertWebhookAttempts(ctx context.Context, cutoff time.Time) (int64, error) {
+	var deleted int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		outboxIDs, err := q.PruneAlertWebhookAttempts(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
+		if err != nil {
+			return fmt.Errorf("delete expired alert webhook attempts: %w", err)
+		}
+		deleted = int64(len(outboxIDs))
+		if len(outboxIDs) == 0 {
+			return nil
+		}
+		seen := make(map[int64]struct{}, len(outboxIDs))
+		uniqueIDs := make([]int64, 0, len(outboxIDs))
+		for _, id := range outboxIDs {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			uniqueIDs = append(uniqueIDs, id)
+		}
+		if err := q.MarkAlertWebhookOutboxAttemptsPruned(ctx, db.MarkAlertWebhookOutboxAttemptsPrunedParams{
+			PrunedAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+			Ids:      uniqueIDs,
+		}); err != nil {
+			return fmt.Errorf("mark alert webhook outbox attempts pruned: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}

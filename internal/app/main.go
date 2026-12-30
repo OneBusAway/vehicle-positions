@@ -514,6 +514,11 @@ func Main() {
 		defer webhookPruner.Stop()
 	}
 
+	webhookAttemptPruner := retention.StartAlertWebhookAttemptRetention(store)
+	if webhookAttemptPruner != nil {
+		defer webhookAttemptPruner.Stop()
+	}
+
 	riderCfg := riderConfigFromEnv()
 	// The driver catalog serves the schedule, and rider mode verifies against
 	// it when enabled. An empty source was already refused above.
@@ -537,7 +542,7 @@ func Main() {
 	learner := startArrivalLearning(store, schedule.Index, riderCfg.Thresholds.MaxShapeDistance)
 	defer learner.Stop()
 	retentionRegistry := workerMetrics{
-		Registry: retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner),
+		Registry: retention.NewRegistry(locationPruner, auditPruner, tokenPruner, webhookPruner, webhookAttemptPruner),
 		learner:  learner,
 	}
 	// Driver vehicles are placed on their trips against the same schedule, and

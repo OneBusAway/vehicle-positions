@@ -541,4 +541,167 @@ func TestStore_AlertWebhookAttempts_CanceledContext(t *testing.T) {
 
 	_, err = store.ListAlertWebhookAttempts(ctx, 1, 10, 0)
 	require.ErrorIs(t, err, context.Canceled)
+
+	_, err = store.PruneAlertWebhookAttempts(ctx, time.Now().UTC())
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestStore_PruneAlertWebhookAttempts(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+
+	// Use a timestamp far in the past so any concurrent/other test rows are
+	// unaffected, and isolate our test rows with exact timestamps.
+	cutoff := time.Date(2020, 1, 10, 12, 0, 0, 0, time.UTC)
+
+	affectedOutbox := insertTestOutboxRow(t, store, fmt.Sprintf("prune-aff-%d", time.Now().UnixNano()))
+	unaffectedOutbox := insertTestOutboxRow(t, store, fmt.Sprintf("prune-unaff-%d", time.Now().UnixNano()))
+	futureMarkedOutbox := insertTestOutboxRow(t, store, fmt.Sprintf("prune-fut-%d", time.Now().UnixNano()))
+
+	// Preserve existing outbox fields so we can verify pruning does not alter them.
+	_, err := store.Pool().Exec(ctx,
+		`UPDATE alert_webhook_outbox SET status = 'failed', attempts = 4, last_error = 'answered 503' WHERE id = $1`,
+		affectedOutbox)
+	require.NoError(t, err)
+
+	// Pre-seed a future marker on futureMarkedOutbox to verify pruning never moves
+	// an existing marker backward.
+	futureMarker := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	_, err = store.Pool().Exec(ctx,
+		`UPDATE alert_webhook_outbox SET attempts_pruned_at = $1 WHERE id = $2`,
+		futureMarker, futureMarkedOutbox)
+	require.NoError(t, err)
+
+	// 1) Expired completed attempt (strictly < cutoff) on affectedOutbox.
+	expiredOK := fmt.Sprintf("prune-exp-ok-%d", time.Now().UnixNano())
+	_, err = store.StartAlertWebhookAttempt(ctx, expiredOK, affectedOutbox, cutoff.Add(-time.Hour))
+	require.NoError(t, err)
+	_, err = store.CompleteAlertWebhookAttempt(ctx, alerting.WebhookAttemptCompletion{
+		AttemptKey:    expiredOK,
+		CompletedAt:   cutoff.Add(-59 * time.Minute),
+		DurationMs:    100,
+		HTTPStatus:    intPtr(503),
+		Outcome:       alerting.WebhookAttemptFailed,
+		FailureReason: alerting.WebhookFailureHTTP5xx,
+	})
+	require.NoError(t, err)
+
+	// 2) Expired incomplete (in_progress) attempt (1 microsecond before cutoff) on affectedOutbox.
+	expiredInProg := fmt.Sprintf("prune-exp-inprog-%d", time.Now().UnixNano())
+	_, err = store.StartAlertWebhookAttempt(ctx, expiredInProg, affectedOutbox, cutoff.Add(-time.Microsecond))
+	require.NoError(t, err)
+
+	// 3) Exact boundary attempt (started_at == cutoff) on affectedOutbox -> must be retained.
+	exactBoundary := fmt.Sprintf("prune-exact-%d", time.Now().UnixNano())
+	_, err = store.StartAlertWebhookAttempt(ctx, exactBoundary, affectedOutbox, cutoff)
+	require.NoError(t, err)
+
+	// 4) Retained attempt (>= cutoff) on unaffectedOutbox -> parent marker stays NULL.
+	retainedKey := fmt.Sprintf("prune-ret-%d", time.Now().UnixNano())
+	_, err = store.StartAlertWebhookAttempt(ctx, retainedKey, unaffectedOutbox, cutoff.Add(time.Second))
+	require.NoError(t, err)
+
+	// 5) Expired attempt on futureMarkedOutbox -> deleted, marker stays futureMarker.
+	futExpired := fmt.Sprintf("prune-fut-exp-%d", time.Now().UnixNano())
+	_, err = store.StartAlertWebhookAttempt(ctx, futExpired, futureMarkedOutbox, cutoff.Add(-2*time.Hour))
+	require.NoError(t, err)
+
+	deleted, err := store.PruneAlertWebhookAttempts(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), deleted)
+
+	// Repeating with the same cutoff is a no-op and preserves markers.
+	deletedAgain, err := store.PruneAlertWebhookAttempts(ctx, cutoff)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), deletedAgain)
+
+	// Parent outbox row remains with unchanged delivery fields and stamped marker.
+	var outStatus, outLastErr string
+	var outAttempts int
+	require.NoError(t, store.Pool().QueryRow(ctx,
+		`SELECT status, attempts, last_error FROM alert_webhook_outbox WHERE id = $1`, affectedOutbox,
+	).Scan(&outStatus, &outAttempts, &outLastErr))
+	assert.Equal(t, "failed", outStatus)
+	assert.Equal(t, 4, outAttempts)
+	assert.Equal(t, "answered 503", outLastErr)
+
+	affPage, err := store.ListAlertWebhookAttempts(ctx, affectedOutbox, 10, 0)
+	require.NoError(t, err)
+	require.NotNil(t, affPage.AttemptsPrunedAt)
+	require.Len(t, affPage.Attempts, 1)
+	assert.Equal(t, exactBoundary, affPage.Attempts[0].AttemptKey)
+
+	unaffPage, err := store.ListAlertWebhookAttempts(ctx, unaffectedOutbox, 10, 0)
+	require.NoError(t, err)
+	assert.Nil(t, unaffPage.AttemptsPrunedAt)
+	require.Len(t, unaffPage.Attempts, 1)
+	assert.Equal(t, retainedKey, unaffPage.Attempts[0].AttemptKey)
+
+	futPage, err := store.ListAlertWebhookAttempts(ctx, futureMarkedOutbox, 10, 0)
+	require.NoError(t, err)
+	require.NotNil(t, futPage.AttemptsPrunedAt)
+	assert.True(t, futPage.AttemptsPrunedAt.Equal(futureMarker), "existing marker must not move backward")
+	assert.Empty(t, futPage.Attempts)
+}
+
+func TestStore_PruneAlertWebhookAttempts_RollbackOnMarkerFailure(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+	cutoff := time.Date(2020, 1, 10, 12, 0, 0, 0, time.UTC)
+
+	outboxID := insertTestOutboxRow(t, store, fmt.Sprintf("prune-rb-%d", time.Now().UnixNano()))
+	key := fmt.Sprintf("prune-rb-k-%d", time.Now().UnixNano())
+	_, err := store.StartAlertWebhookAttempt(ctx, key, outboxID, cutoff.Add(-time.Minute))
+	require.NoError(t, err)
+
+	// Install a temporary trigger that fails the outbox marker update so we can
+	// verify the preceding DELETE rolls back atomically.
+	fnName := fmt.Sprintf("fail_prune_marker_%d", time.Now().UnixNano())
+	trigName := fmt.Sprintf("trig_%s", fnName)
+	_, err = store.Pool().Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION %s() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.id = %d THEN
+				RAISE EXCEPTION 'simulated marker update failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql;
+		CREATE TRIGGER %s BEFORE UPDATE ON alert_webhook_outbox
+		FOR EACH ROW EXECUTE FUNCTION %s();`, fnName, outboxID, trigName, fnName))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(),
+			fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON alert_webhook_outbox; DROP FUNCTION IF EXISTS %s();`, trigName, fnName))
+	})
+
+	_, err = store.PruneAlertWebhookAttempts(ctx, cutoff)
+	require.Error(t, err)
+
+	// Because deletion and marker update share one transaction, the attempt row
+	// must still exist and attempts_pruned_at must remain NULL.
+	page, err := store.ListAlertWebhookAttempts(ctx, outboxID, 10, 0)
+	require.NoError(t, err)
+	assert.Nil(t, page.AttemptsPrunedAt)
+	require.Len(t, page.Attempts, 1)
+	assert.Equal(t, key, page.Attempts[0].AttemptKey)
+}
+
+func TestStore_PruneAlertWebhookAttempts_ParentDeleteCascade(t *testing.T) {
+	store := storetest.New(t)
+	ctx := context.Background()
+
+	outboxID := insertTestOutboxRow(t, store, fmt.Sprintf("prune-cas-%d", time.Now().UnixNano()))
+	key := fmt.Sprintf("prune-cas-k-%d", time.Now().UnixNano())
+	_, err := store.StartAlertWebhookAttempt(ctx, key, outboxID, time.Now().UTC())
+	require.NoError(t, err)
+
+	_, err = store.Pool().Exec(ctx, `DELETE FROM alert_webhook_outbox WHERE id = $1`, outboxID)
+	require.NoError(t, err)
+
+	var remaining int
+	require.NoError(t, store.Pool().QueryRow(ctx,
+		`SELECT COUNT(*) FROM alert_webhook_attempts WHERE attempt_key = $1`, key,
+	).Scan(&remaining))
+	assert.Equal(t, 0, remaining)
 }

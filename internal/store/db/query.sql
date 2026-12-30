@@ -1471,3 +1471,13 @@ FROM alert_webhook_attempts
 WHERE outbox_id = sqlc.arg(outbox_id)
 ORDER BY started_at DESC, id DESC
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+
+-- name: PruneAlertWebhookAttempts :many
+DELETE FROM alert_webhook_attempts
+WHERE started_at < sqlc.arg(cutoff)
+RETURNING outbox_id;
+
+-- name: MarkAlertWebhookOutboxAttemptsPruned :exec
+UPDATE alert_webhook_outbox
+SET attempts_pruned_at = GREATEST(attempts_pruned_at, sqlc.arg(pruned_at))
+WHERE id = ANY(sqlc.arg(ids)::bigint[]);

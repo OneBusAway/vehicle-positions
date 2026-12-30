@@ -4082,6 +4082,22 @@ func (q *Queries) MarkAlertWebhookDelivered(ctx context.Context, arg MarkAlertWe
 	return err
 }
 
+const markAlertWebhookOutboxAttemptsPruned = `-- name: MarkAlertWebhookOutboxAttemptsPruned :exec
+UPDATE alert_webhook_outbox
+SET attempts_pruned_at = GREATEST(attempts_pruned_at, $1)
+WHERE id = ANY($2::bigint[])
+`
+
+type MarkAlertWebhookOutboxAttemptsPrunedParams struct {
+	PrunedAt pgtype.Timestamptz
+	Ids      []int64
+}
+
+func (q *Queries) MarkAlertWebhookOutboxAttemptsPruned(ctx context.Context, arg MarkAlertWebhookOutboxAttemptsPrunedParams) error {
+	_, err := q.db.Exec(ctx, markAlertWebhookOutboxAttemptsPruned, arg.PrunedAt, arg.Ids)
+	return err
+}
+
 const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :execrows
 UPDATE refresh_tokens
 SET used_at = NOW()
@@ -4106,6 +4122,32 @@ UPDATE trips SET arrivals_learned_at = now() WHERE id = ANY($1::bigint[])
 func (q *Queries) MarkTripsLearned(ctx context.Context, ids []int64) error {
 	_, err := q.db.Exec(ctx, markTripsLearned, ids)
 	return err
+}
+
+const pruneAlertWebhookAttempts = `-- name: PruneAlertWebhookAttempts :many
+DELETE FROM alert_webhook_attempts
+WHERE started_at < $1
+RETURNING outbox_id
+`
+
+func (q *Queries) PruneAlertWebhookAttempts(ctx context.Context, cutoff pgtype.Timestamptz) ([]int64, error) {
+	rows, err := q.db.Query(ctx, pruneAlertWebhookAttempts, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var outbox_id int64
+		if err := rows.Scan(&outbox_id); err != nil {
+			return nil, err
+		}
+		items = append(items, outbox_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pruneDeliveredAlertWebhooks = `-- name: PruneDeliveredAlertWebhooks :execrows
