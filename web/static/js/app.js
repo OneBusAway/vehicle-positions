@@ -397,7 +397,7 @@
   }
   function ask() {
     var term = q.value.trim(), mine = ++asked;
-    if (!term) return;
+    if (!term) { failed = null; found = []; foundFor = ""; return; }
     var p = "?limit=5&q=" + encodeURIComponent(term), lost = null;
     Promise.all(["vehicles", "users", "trips"].map(function (k) {
       return VT.getJSON("/api/v1/admin/" + k + p).then(function (d) { return d[k]; }, function (e) { lost = VT.signedOut(lost) ? lost : e; return []; });
@@ -434,7 +434,7 @@
       var typing = /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName || "") || ev.target.isContentEditable;
       if ((ev.key === "/" && !typing) || ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k")) { ev.preventDefault(); openPalette(); }
     });
-    q.addEventListener("input", function () { sel = 0; draw(); clearTimeout(timer); timer = setTimeout(ask, 150); });
+    q.addEventListener("input", function () { sel = 0; if (!q.value.trim()) { failed = null; found = []; foundFor = ""; } draw(); clearTimeout(timer); timer = setTimeout(ask, 150); });
     q.addEventListener("keydown", function (ev) {
       if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && shown.length) {
         ev.preventDefault();
