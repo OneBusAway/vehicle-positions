@@ -649,6 +649,15 @@ func newPagerCount(n int, one, many string) pagerCount {
 	return pagerCount{N: n, Text: countOf(n, one, many)}
 }
 
+// searchProblem is why a list page refuses the search q, or "". The API's
+// message calls it q, a name the page does not show.
+func searchProblem(q string) string {
+	if httpx.ValidateListQuery(q) != nil {
+		return fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength)
+	}
+	return ""
+}
+
 // adminPageOffset converts a page number into the SQL offset for a page of
 // adminPageSize rows. maxAdminPage keeps the result well inside int32, the
 // offset type the paged store queries take.
@@ -710,10 +719,6 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	q := strings.TrimSpace(query.Get("q"))
-	if err := httpx.ValidateListQuery(q); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	page := adminPageNumber(query)
 
 	filter := store.VehicleFilter{
@@ -724,8 +729,14 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 		Offset:          int32(adminPageOffset(page)),
 	}
 
-	vehicles, err := ui.vehiclePager.ListVehiclesPage(ctx, filter)
-	if err != nil {
+	// A search that is refused is shown with its error, over an empty list.
+	status := http.StatusOK
+	var vehicles []store.VehicleResponse
+	var err error
+	problem := searchProblem(q)
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if vehicles, err = ui.vehiclePager.ListVehiclesPage(ctx, filter); err != nil {
 		slog.Error("vehicles: list vehicles page", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -784,10 +795,11 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	toggled := filter
 	toggled.IncludeInactive = !filter.IncludeInactive
 
-	ui.renderAdminWithAlerts(w, r, http.StatusOK, "vehicles.html", map[string]interface{}{
+	ui.renderAdminWithAlerts(w, r, status, "vehicles.html", map[string]interface{}{
 		"Title":             "Vehicles",
 		"Page":              "vehicles",
 		"Headline":          vehiclesHeadline(total, ui.fleetNow(alerts).Reporting),
+		"Error":             problem,
 		"Total":             total,
 		"Filtered":          filter.Q != "" || filter.AgencyTag != "",
 		"Vehicles":          rows,
@@ -1063,10 +1075,6 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	q := strings.TrimSpace(query.Get("q"))
-	if err := httpx.ValidateListQuery(q); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	role := query.Get("role")
 	if !model.ValidUserRoleFilter(role) {
 		http.Error(w, "role must be driver, admin or viewer", http.StatusBadRequest)
@@ -1088,8 +1096,14 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		Offset:     int32(adminPageOffset(page)),
 	}
 
-	users, err := ui.userPager.ListUsersPage(ctx, filter)
-	if err != nil {
+	// A search that is refused is shown with its error, over an empty list.
+	status := http.StatusOK
+	var users []store.UserResponse
+	var err error
+	problem := searchProblem(q)
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if users, err = ui.userPager.ListUsersPage(ctx, filter); err != nil {
 		slog.Error("users: list users page", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -1155,10 +1169,11 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	toggled := filter
 	toggled.ActiveOnly = !filter.ActiveOnly
 
-	ui.renderAdmin(w, r, http.StatusOK, "users.html", map[string]interface{}{
+	ui.renderAdmin(w, r, status, "users.html", map[string]interface{}{
 		"Title":           "Drivers and users",
 		"Page":            "users",
 		"Headline":        usersHeadline(drivers, admins, viewers),
+		"Error":           problem,
 		"Users":           rows,
 		"Role":            filter.Role,
 		"Roles":           roles,
@@ -1744,10 +1759,33 @@ func parseTripHistoryDate(raw string) (*time.Time, error) {
 	return &date, nil
 }
 
+// check reads the start dates, or says which field is wrong and why.
+func (f tripListFilters) check() (from, through *time.Time, field, problem string) {
+	if problem := searchProblem(f.Query); problem != "" {
+		return nil, nil, "q", problem
+	}
+	if err := model.ValidateTripField("route_id", f.RouteID); err != nil {
+		return nil, nil, "route_id", err.Error()
+	}
+	from, err := parseTripHistoryDate(f.From)
+	if err != nil {
+		return nil, nil, "from", "From: " + err.Error()
+	}
+	through, err = parseTripHistoryDate(f.Through)
+	if err != nil {
+		return nil, nil, "through", "Through: " + err.Error()
+	}
+	if from != nil && through != nil && through.Before(*from) {
+		return nil, nil, "through", "Through must be on or after From"
+	}
+	return from, through, "", ""
+}
+
 // tripsPage renders the trip history list: real trips from the store,
 // filtered by status, vehicle, route, text and start date, adminPageSize per page.
 // status must be ""/active/completed (else 400); an invalid or missing page
-// falls back to page 1, as on the other admin list pages.
+// falls back to page 1, as on the other admin list pages. Any other filter that
+// is refused is shown with its error, over an empty list.
 func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
@@ -1764,28 +1802,7 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		From:      query.Get("from"),
 		Through:   query.Get("through"),
 	}
-	if err := httpx.ValidateListQuery(filters.Query); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if err := model.ValidateTripField("route_id", filters.RouteID); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	from, err := parseTripHistoryDate(filters.From)
-	if err != nil {
-		http.Error(w, "From: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	through, err := parseTripHistoryDate(filters.Through)
-	if err != nil {
-		http.Error(w, "Through: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	if from != nil && through != nil && through.Before(*from) {
-		http.Error(w, "Through must be on or after From", http.StatusBadRequest)
-		return
-	}
+	from, through, problemField, problem := filters.check()
 
 	page := adminPageNumber(query)
 	ix := ui.reports.Index()
@@ -1805,8 +1822,12 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		filter.StartDateLocation = loc
 	}
 
-	trips, err := ui.trips.ListTrips(ctx, filter)
-	if err != nil {
+	code := http.StatusOK
+	var trips []model.TripSummary
+	var err error
+	if problem != "" {
+		code = http.StatusBadRequest
+	} else if trips, err = ui.trips.ListTrips(ctx, filter); err != nil {
 		slog.Error("trips: list trips", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -1880,27 +1901,29 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		{Label: "Completed", URL: filters.url("completed", 1), Current: status == "completed"},
 	}
 
-	ui.renderAdmin(w, r, http.StatusOK, "trips.html", map[string]interface{}{
-		"Title":     "Trips",
-		"Page":      "trips",
-		"Headline":  tripsHeadline(running),
-		"Timezone":  loc.String(),
-		"Trips":     rows,
-		"Lateness":  lateness,
-		"Vehicles":  activeVehicles,
-		"Status":    status,
-		"Statuses":  statuses,
-		"VehicleID": filters.VehicleID,
-		"RouteID":   filters.RouteID,
-		"Q":         filters.Query,
-		"From":      filters.From,
-		"Through":   filters.Through,
-		"Filtered":  status != "" || filters != (tripListFilters{}),
-		"Shown":     newPagerCount(len(rows), "trip", "trips"),
-		"PageNum":   page,
-		"HasMore":   hasMore,
-		"PrevURL":   filters.url(status, page-1),
-		"NextURL":   filters.url(status, page+1),
+	ui.renderAdmin(w, r, code, "trips.html", map[string]interface{}{
+		"Title":      "Trips",
+		"Page":       "trips",
+		"Headline":   tripsHeadline(running),
+		"Timezone":   loc.String(),
+		"Error":      problem,
+		"ErrorField": problemField,
+		"Trips":      rows,
+		"Lateness":   lateness,
+		"Vehicles":   activeVehicles,
+		"Status":     status,
+		"Statuses":   statuses,
+		"VehicleID":  filters.VehicleID,
+		"RouteID":    filters.RouteID,
+		"Q":          filters.Query,
+		"From":       filters.From,
+		"Through":    filters.Through,
+		"Filtered":   status != "" || filters != (tripListFilters{}),
+		"Shown":      newPagerCount(len(rows), "trip", "trips"),
+		"PageNum":    page,
+		"HasMore":    hasMore,
+		"PrevURL":    filters.url(status, page-1),
+		"NextURL":    filters.url(status, page+1),
 	})
 }
 

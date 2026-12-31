@@ -11,12 +11,14 @@
     {{with .Filter.ObjectType}}<input type="hidden" name="type" value="{{.}}">{{end}}
     {{with .Filter.ObjectID}}<input type="hidden" name="id" value="{{.}}">{{end}}
     {{with .Filter.ActorID}}<input type="hidden" name="actor" value="{{.}}">{{end}}
-    <label class="range-date">From <input class="input input-sm" type="date" name="from" value="{{with .Filter.FromDate}}{{.Format "2006-01-02"}}{{end}}"></label>
-    <label class="range-date">Through <input class="input input-sm" type="date" name="through" value="{{with .Filter.ThroughDate}}{{.Format "2006-01-02"}}{{end}}"></label>
+    <label class="range-date">From <input class="input input-sm" type="date" name="from" value="{{with .Filter.FromDate}}{{.Format "2006-01-02"}}{{end}}"{{if .DatesWrong}} aria-invalid="true" aria-describedby="filter-error"{{end}}></label>
+    <label class="range-date">Through <input class="input input-sm" type="date" name="through" value="{{with .Filter.ThroughDate}}{{.Format "2006-01-02"}}{{end}}"{{if .DatesWrong}} aria-invalid="true" aria-describedby="filter-error"{{end}}></label>
     <button class="btn btn-sm btn-outline" type="submit">Show dates</button>
     {{with .ClearDatesURL}}<a class="btn btn-sm btn-outline" href="{{.}}">Clear dates</a>{{end}}
   </form>
-  {{if .Rows}}
+  {{if .Error}}
+  {{template "filter-error" .Error}}
+  {{else if .Rows}}
   <div class="table-wrap"><table class="table cards">
     <thead><tr><th>What</th><th>When</th><th>By</th><th>Details</th></tr></thead>
     <tbody>

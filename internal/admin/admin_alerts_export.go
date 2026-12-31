@@ -19,6 +19,10 @@ func (ui *AdminUI) clearedAlertsExport(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
+	if err := httpx.ValidateListQuery(q); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, routeID, q, clearedAlertsExportLimit+1, 0)
 	if err != nil {
 		slog.Error("alerts: export cleared alerts", "error", err)

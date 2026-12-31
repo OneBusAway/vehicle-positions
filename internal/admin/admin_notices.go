@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OneBusAway/vehicle-positions/internal/httpx"
 	"github.com/OneBusAway/vehicle-positions/internal/notices"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
 	"github.com/OneBusAway/vehicle-positions/internal/store"
@@ -368,12 +367,15 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	page := adminPageNumber(query)
 	search := strings.TrimSpace(query.Get("q"))
-	if err := httpx.ValidateListQuery(search); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	ended, err := ui.noticeStore.SearchEndedNotices(r.Context(), now, search, adminPageSize+1, adminPageOffset(page))
-	if err != nil {
+	// A search that is refused is shown with its error, and the notices that
+	// have not ended are listed as ever.
+	status := http.StatusOK
+	var ended []notices.Notice
+	var err error
+	problem := searchProblem(search)
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if ended, err = ui.noticeStore.SearchEndedNotices(r.Context(), now, search, adminPageSize+1, adminPageOffset(page)); err != nil {
 		slog.Error("rider notices: list ended notices", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -403,7 +405,7 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 		endedRows = append(endedRows, newEndedNoticeRow(n, ix, loc, now))
 	}
 
-	ui.renderAdmin(w, r, http.StatusOK, "notices.html", map[string]interface{}{
+	ui.renderAdmin(w, r, status, "notices.html", map[string]interface{}{
 		"Title":    "Rider notices",
 		"Page":     "notices",
 		"Headline": noticesHeadline(inFeed),
@@ -413,6 +415,7 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 		"Days":     axis.days(now),
 		"NowLeft":  percent(axis.at(now)),
 		"NowClock": now.In(loc).Format("15:04"),
+		"Error":    problem,
 		"Ended":    endedRows,
 		"Search":   search,
 		"Shown":    newPagerCount(len(endedRows), "ended notice", "ended notices"),
