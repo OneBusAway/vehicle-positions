@@ -191,12 +191,14 @@ func (t *Tracker) Update(loc *model.LocationReport) {
 
 // UpdateAuthorized is Update for a report whose authorization began at
 // authorizedAt, placing the vehicle on its trip when a locator is set. A
-// Remove since then wins and the report is not applied: the vehicle was
-// deactivated while the report was being authorized and saved, and publishing
-// it would put the vehicle back in the feed until it went stale. A vehicle
-// removed before authorizedAt and reactivated since is updated as usual. A
-// report older than the vehicle's current one is dropped, since it would move
-// the vehicle back. It reports false only when a Remove won.
+// vehicle-wide Remove or a trip-scoped RemoveTrip (for loc.ServerTripID) at or
+// after authorizedAt wins and the report is not applied, because the vehicle
+// was deactivated or that trip ended while the report was being authorized and
+// saved. A removal before authorizedAt does not block reports for a reactivated
+// vehicle or a later trip. An outdated report — from an earlier server trip, or
+// with an older timestamp on the same trip — is ignored while still returning
+// true; false is returned only when an applicable Remove or RemoveTrip fence
+// blocked the report.
 func (t *Tracker) UpdateAuthorized(loc *model.LocationReport, authorizedAt time.Time) bool {
 	id := loc.VehicleID
 	for {

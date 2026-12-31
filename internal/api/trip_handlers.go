@@ -110,9 +110,12 @@ func HandleStartTrip(st store.TripStarter, catalog *GTFSCatalog, tracker *tracki
 	}
 }
 
-// HandleEndTrip also drops the trip's vehicle from the tracker, so the feed
-// stops publishing a bus that is out of service now rather than when its last
-// report goes stale.
+// HandleEndTrip ends the trip in the store and performs trip-scoped tracker
+// cleanup via RemoveTrip, so the feed stops publishing a bus whose trip ended
+// rather than waiting for its last report to go stale. It removes the vehicle's
+// cached position only if it belongs to the ended trip (or has an unknown
+// server trip ID, such as startup-restored state), leaving any newer trip's
+// position intact.
 func HandleEndTrip(st store.TripEnder, tracker *tracking.Tracker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !httpx.RequireJSON(w, r) {

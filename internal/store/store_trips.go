@@ -149,8 +149,13 @@ func (s *Store) StartTrip(ctx context.Context, userID int64, vehicleID, routeID,
 	}
 
 	// The assignment's foreign key guarantees the vehicle row exists.
-	// FOR NO KEY UPDATE serializes trip starts on the same vehicle so trips.id
-	// reflects lifecycle order, without blocking SaveLocation's KEY SHARE.
+	// FOR NO KEY UPDATE serializes trip starts on the same vehicle before
+	// trips.id is allocated, without blocking SaveLocation's KEY SHARE. The
+	// one-active-trip unique index alone does not establish lifecycle order
+	// for UpdateAuthorized/MarkTripStarted: without pre-allocation locking, an
+	// earlier start could draw a lower sequence ID and pause while a higher-ID
+	// start commits and ends before the lower-ID insert resumes, letting both
+	// succeed with inverted IDs.
 	active, err := qtx.GetVehicleActiveForNoKeyUpdate(ctx, vehicleID)
 	if err != nil {
 		return nil, fmt.Errorf("check vehicle active: %w", err)
