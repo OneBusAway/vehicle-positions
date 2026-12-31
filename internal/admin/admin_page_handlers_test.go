@@ -2060,29 +2060,6 @@ func TestTripsPageStoreErrorReturns500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
-// TestTripsPageVehicleSelectActiveOnly verifies the vehicle filter dropdown
-// is populated from active vehicles only.
-func TestTripsPageVehicleSelectActiveOnly(t *testing.T) {
-	ui := newTestAdminUI(t)
-	ui.trips = &apitest.FakeTripLister{}
-	wireFakeVehicleStore(ui, newFakeVehicleStore(
-		store.VehicleResponse{ID: "bus-1", Label: "Active Bus", Active: true},
-		store.VehicleResponse{ID: "bus-2", Label: "Retired Bus", Active: false},
-	))
-	mux := http.NewServeMux()
-	RegisterAdminUI(mux, ui)
-
-	req := httptest.NewRequest(http.MethodGet, "/admin/trips", nil)
-	req.AddCookie(admintest.CookieFor(t, "admin"))
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-
-	require.Equal(t, http.StatusOK, w.Code)
-	body := w.Body.String()
-	assert.Contains(t, body, "Active Bus")
-	assert.NotContains(t, body, "Retired Bus")
-}
-
 // TestTripsPageEndTripButtonOnActiveRowsOnly verifies the End trip form is
 // offered on an active trip only: a completed trip has nothing to end.
 func TestTripsPageEndTripButtonOnActiveRowsOnly(t *testing.T) {

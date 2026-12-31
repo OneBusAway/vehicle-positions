@@ -1824,19 +1824,21 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allVehicles, err := ui.vehicles.ListVehicles(ctx)
+	vehicles, err := ui.vehicles.ListVehicles(ctx)
 	if err != nil {
 		slog.Error("trips: list vehicles", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	activeVehicles := make([]store.VehicleResponse, 0, len(allVehicles))
-	for _, v := range allVehicles {
-		if v.Active {
-			activeVehicles = append(activeVehicles, v)
+
+	// A deactivated vehicle keeps its trips, so it can be picked too, after
+	// the active ones.
+	sort.Slice(vehicles, func(i, j int) bool {
+		if vehicles[i].Active != vehicles[j].Active {
+			return vehicles[i].Active
 		}
-	}
-	sort.Slice(activeVehicles, func(i, j int) bool { return activeVehicles[i].ID < activeVehicles[j].ID })
+		return vehicles[i].ID < vehicles[j].ID
+	})
 
 	now := time.Now()
 	// The list is worth more than its lateness lines: End trip is on it. When
@@ -1887,7 +1889,7 @@ func (ui *AdminUI) tripsPage(w http.ResponseWriter, r *http.Request) {
 		"Timezone":  loc.String(),
 		"Trips":     rows,
 		"Lateness":  lateness,
-		"Vehicles":  activeVehicles,
+		"Vehicles":  vehicles,
 		"Status":    status,
 		"Statuses":  statuses,
 		"VehicleID": filters.VehicleID,

@@ -12,7 +12,7 @@
     <div class="seg" role="group" aria-label="Status">{{range .Statuses}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}{{if .Count}} <span class="muted">{{.Count}}</span>{{end}}</a>{{end}}</div>
     <select class="select input-sm" name="vehicle_id" aria-label="Vehicle" style="width:auto;max-width:220px">
       <option value="">All vehicles</option>
-      {{range .Vehicles}}<option value="{{.ID}}"{{if eq .ID $.VehicleID}} selected{{end}}>{{if .Label}}{{.Label}}{{else}}{{.ID}}{{end}}</option>
+      {{range .Vehicles}}<option value="{{.ID}}"{{if eq .ID $.VehicleID}} selected{{end}}>{{if .Label}}{{.Label}}{{else}}{{.ID}}{{end}}{{if not .Active}} (deactivated){{end}}</option>
       {{end}}
     </select>
     <input class="input input-sm" type="text" name="route_id" placeholder="Route ID" value="{{.RouteID}}" aria-label="Route ID" style="max-width:140px">
