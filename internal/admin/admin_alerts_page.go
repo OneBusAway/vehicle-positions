@@ -472,6 +472,7 @@ func alertsUnavailable(w http.ResponseWriter, r *http.Request) {
 var withoutLineBreaks = strings.NewReplacer("\r", "", "\n", "")
 
 // readClearedAlertsFilter applies the same filters to the history list and CSV.
+// Whether q is too long is left to them: the page shows it beside the search.
 func readClearedAlertsFilter(w http.ResponseWriter, query url.Values) (kind, routeID, q string, valid bool) {
 	kind = query.Get("kind")
 	if _, ok := alertKindTitle(kind); kind != "" && !ok {
@@ -484,16 +485,13 @@ func readClearedAlertsFilter(w http.ResponseWriter, query url.Values) (kind, rou
 		return "", "", "", false
 	}
 	q = strings.TrimSpace(withoutLineBreaks.Replace(query.Get("q")))
-	if err := httpx.ValidateListQuery(q); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return "", "", "", false
-	}
 	return kind, routeID, q, true
 }
 
 // alertsPage renders the current alerts, longest-running first, and below
 // them a page of the cleared ones, newest first, of every kind or of the one
 // ?kind= names, and on every route or on the one ?route_id= names.
+// A search that is refused is shown with its error, over empty lists.
 func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	kind, routeID, q, valid := readClearedAlertsFilter(w, query)
@@ -513,8 +511,12 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	// reads through an index on when each alert cleared so the page cost stays
 	// bounded; either one filters retained history (bounded by pruning) before
 	// pagination.
-	cleared, err := ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, routeID, q, adminPageSize+1, adminPageOffset(page))
-	if err != nil {
+	status := http.StatusOK
+	var cleared []alerting.ClearedAlert
+	problem := searchProblem(q)
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if cleared, err = ui.clearedAlerts.ListClearedAlerts(r.Context(), kind, routeID, q, adminPageSize+1, adminPageOffset(page)); err != nil {
 		slog.Error("alerts: list cleared alerts", "kind", kind, "error", err)
 		alertsUnavailable(w, r)
 		return
@@ -722,11 +724,12 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ui.renderAdminWithAlerts(w, r, http.StatusOK, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{
+	ui.renderAdminWithAlerts(w, r, status, "alerts.html", reloadData(r, alertsPageRefresh, map[string]interface{}{
 		"Title":            "Alerts",
 		"Page":             "alerts",
 		"Headline":         alertsHeadline(len(alerts)),
 		"Q":                q,
+		"Error":            problem,
 		"ClearSearchURL":   clearSearchURL,
 		"Alerts":           rows,
 		"Kinds":            kinds,

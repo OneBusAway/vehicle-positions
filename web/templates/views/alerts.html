@@ -14,15 +14,19 @@
   {{if .Webhook.Query}}<input type="hidden" name="wh_q" value="{{.Webhook.Query}}">{{end}}
   {{if gt .Webhook.Page 1}}<input type="hidden" name="wh_page" value="{{.Webhook.Page}}">{{end}}
   <label class="sr-only" for="alerts-q">Search open and cleared alerts</label>
-  <input class="input input-sm" id="alerts-q" type="search" name="q" placeholder="Search vehicle, trip, or route" value="{{.Q}}" style="flex:1 1 220px;max-width:340px">
+  <input class="input input-sm" id="alerts-q" type="search" name="q" placeholder="Search vehicle, trip, or route" value="{{.Q}}"{{if .Error}} aria-invalid="true" aria-describedby="filter-error"{{end}} style="flex:1 1 220px;max-width:340px">
   <button class="btn btn-sm btn-tonal" type="submit">Search</button>
   {{if .Q}}<a class="btn btn-sm btn-outline" href="{{.ClearSearchURL}}">Clear search</a>{{end}}
 </form>
+{{if not .Error}}
 <div class="alert-kinds js-only" role="group" aria-label="Show alerts by kind">
   {{range $i, $k := .Kinds}}<button class="chip" type="button" data-filter="{{.Kind}}" aria-pressed="{{if $i}}false{{else}}true{{end}}">{{.Label}} <span class="n">{{.Count}}</span></button>
   {{end}}
 </div>
-{{if .Alerts}}
+{{end}}
+{{if .Error}}
+<div class="banner banner-error" role="alert" id="filter-error">{{template "icon" "error"}}<div>{{.Error}}</div></div>
+{{else if .Alerts}}
 <div class="alert-list rise" id="alert-list">
   {{range .Alerts}}
   <article class="card alert-row" data-kind="{{.Kind}}">
@@ -64,6 +68,7 @@
       {{end}}
     </tbody>
   </table></div>
+  {{else if .Error}}
   {{else if .Q}}
   <div class="empty"><div class="empty-title">No cleared alerts match "{{.Q}}"</div><p>Cleared alerts are searched by vehicle ID or label, trip ID, GTFS trip ID, and route ID. Clear the search to see more history.</p><a class="btn btn-tonal" href="{{.ClearSearchURL}}#cleared">Clear search</a></div>
   {{else}}

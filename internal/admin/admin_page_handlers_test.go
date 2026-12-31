@@ -1965,7 +1965,7 @@ func TestTripsPage_RejectsOverlongQuery(t *testing.T) {
 	w := requestAdminPage(t, mux, "/admin/trips?q="+strings.Repeat("a", httpx.MaxFieldLength+1))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength))
+	assert.Contains(t, w.Body.String(), fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength))
 }
 
 // TestTripsPageInvalidPageDefaultsToOne verifies a missing or non-numeric
@@ -2472,7 +2472,7 @@ func TestVehiclesPage_RejectsOverlongQuery(t *testing.T) {
 	w := requestAdminPage(t, mux, "/admin/vehicles?q="+strings.Repeat("a", httpx.MaxFieldLength+1))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength))
+	assert.Contains(t, w.Body.String(), fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength))
 }
 
 // TestUsersPage_RejectsInvalidFilters verifies the user list rejects a role
@@ -2494,7 +2494,7 @@ func TestUsersPage_RejectsInvalidFilters(t *testing.T) {
 		{
 			name:  "q one past the maximum length",
 			query: "?q=" + strings.Repeat("a", httpx.MaxFieldLength+1),
-			want:  fmt.Sprintf("q must be at most %d characters", httpx.MaxFieldLength),
+			want:  fmt.Sprintf("Search must be at most %d characters", httpx.MaxFieldLength),
 		},
 	}
 
