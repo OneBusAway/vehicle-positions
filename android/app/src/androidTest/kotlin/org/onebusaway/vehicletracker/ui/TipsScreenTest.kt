@@ -407,11 +407,13 @@ class TipsScreenTest {
         compositions.reset()
         compose.mainClock.advanceTimeBy(TIP_DELAY_MILLIS + 1_000)
         assertTrue(screen.shows(screen.runTitle))
+        compose.waitForIdle()
         compose.onNode(hasText(screen.string(R.string.tip_got_it)) and hasClickAction()).performClick()
         compose.mainClock.advanceTimeBy(1_000)
+        val stillShown = screen.shows(screen.runTitle)
         assertFalse(
             "tip still shown after Got it (show=${tip.show.value}, seen=${screen.seen(DriverFlag.RunBoardTipSeen)}, compositions=$compositions)",
-            screen.shows(screen.runTitle),
+            stillShown,
         )
 
         assertTrue("the tip itself was drawn: $compositions", compositions.of("org.onebusaway.vehicletracker.ui.tips.TipBubble") > 0)
@@ -494,11 +496,13 @@ class TipsScreenTest {
         screen.mapCompositions = 0
         compose.mainClock.advanceTimeBy(TIP_DELAY_MILLIS + 1_000)
         assertTrue(screen.shows(screen.sentTitle))
+        compose.waitForIdle()
         compose.onNode(hasText(screen.string(R.string.tip_got_it)) and hasClickAction()).performClick()
         compose.mainClock.advanceTimeBy(1_000)
+        val stillShown = screen.shows(screen.sentTitle)
         assertFalse(
             "tip still shown after Got it (show=${tip.show.value}, seen=${screen.seen(DriverFlag.SentCountTipSeen)}, compositions=$compositions)",
-            screen.shows(screen.sentTitle),
+            stillShown,
         )
 
         assertTrue("the tip itself was drawn: $compositions", compositions.of("org.onebusaway.vehicletracker.ui.tips.TipBubble") > 0)
