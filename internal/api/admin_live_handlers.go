@@ -389,7 +389,7 @@ func HandleAdminEndTrip(st store.TripByIDEnder, tracker *tracking.Tracker) http.
 			return
 		}
 
-		tracker.Remove(trip.VehicleID)
+		tracker.RemoveTrip(trip.VehicleID, trip.ID)
 		slog.Info("admin ended trip", "trip_id", trip.ID, "driver_id", trip.UserID, "vehicle_id", trip.VehicleID, "admin_sub", sub)
 		httpx.WriteJSON(w, http.StatusOK, trip)
 	}

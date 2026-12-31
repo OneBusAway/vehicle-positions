@@ -499,7 +499,7 @@ func TestDashboardPage_Overview(t *testing.T) {
 	ui.activeTrips = &apitest.FakeActiveTrips{M: map[string]store.ActiveTripInfo{"bus-1": {TripID: 8, RouteID: "R1", GtfsTripID: "T1", DriverName: "Achieng"}}}
 	t1 := ridertest.MustTrip(t, ix, "T1")
 	mid := t1.Shape.PointAt(t1.Shape.Length / 2)
-	ui.tracker.MarkTripStarted("bus-1")
+	ui.tracker.MarkTripStarted("bus-1", 8)
 	require.True(t, ui.tracker.UpdateAuthorized(&model.LocationReport{VehicleID: "bus-1", VehicleLabel: "Bus <1>", TripID: "T1", RouteID: "R1", Latitude: mid.Lat, Longitude: mid.Lon, Timestamp: time.Now().Unix()}, time.Now()))
 
 	body := getAdminPage(t, mux, "/admin/dashboard")
