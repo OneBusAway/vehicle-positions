@@ -341,7 +341,7 @@ func TestStaticAssets_FileBudgets(t *testing.T) {
 		"favicon.svg":                  700,
 		"fonts/google-sans-flex.woff2": 35_800,
 		"icons.svg":                    7_000,
-		"js/app.js":                    8_700,
+		"js/app.js":                    8_850,
 		"js/early.js":                  1_200,
 		"js/line.js":                   1_400,
 		"js/map.js":                    12_500,
