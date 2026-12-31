@@ -314,13 +314,12 @@ func auditHeadline(f audit.AuditFilter, rows []auditRow) string {
 // auditPage renders one page of the audit log, newest first, of every kind of
 // object or of the one ?type= names, narrowed to one object by ?id= or to what
 // one account did by ?actor=. The from and through dates use the page's clock.
+// A filter that is refused is shown as it was typed, with its error, over an
+// empty list.
 func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	from, through := query.Get("from"), query.Get("through")
 	filter, problem := audit.ParseAuditFilter(query)
-	if problem != "" {
-		http.Error(w, problem, http.StatusBadRequest)
-		return
-	}
 	page := adminPageNumber(query)
 	loc := pageLocation(ui.reports.Index())
 	hasDateFilter := filter.FromDate != nil || filter.ThroughDate != nil
@@ -329,8 +328,12 @@ func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter.Limit, filter.Offset = adminPageSize+1, adminPageOffset(page)
-	entries, err := ui.auditLog.ListAuditEntries(r.Context(), filter)
-	if err != nil {
+	status := http.StatusOK
+	var entries []audit.AuditEntry
+	var err error
+	if problem != "" {
+		status = http.StatusBadRequest
+	} else if entries, err = ui.auditLog.ListAuditEntries(r.Context(), filter); err != nil {
 		slog.Error("audit: list audit entries", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
@@ -373,13 +376,17 @@ func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 		clearDatesURL = auditPageURL(clearDates, 1)
 	}
 
-	ui.renderAdmin(w, r, http.StatusOK, "audit.html", map[string]interface{}{
+	ui.renderAdmin(w, r, status, "audit.html", map[string]interface{}{
 		"Title":         "Audit log",
 		"Page":          "audit",
 		"Headline":      auditHeadline(filter, rows),
+		"Error":         problem,
+		"DatesWrong":    problem != "" && (from != "" || through != ""),
 		"Rows":          rows,
 		"Chips":         chips,
 		"Filter":        filter,
+		"From":          from,
+		"Through":       through,
 		"Filtered":      filter.ObjectType != "" || filter.ActorID != nil || hasDateFilter,
 		"ClearDatesURL": clearDatesURL,
 		"Timezone":      loc.String(),

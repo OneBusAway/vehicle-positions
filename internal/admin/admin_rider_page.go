@@ -69,7 +69,7 @@ type riderRideRow struct {
 // riderPage renders the Rider mode page: what rider mode is doing, from the
 // rider service's own status, and its rides a page at a time, from the store
 // query the admin rides list uses. With rider mode off it says so and nothing
-// else.
+// else. A route ID that is too long is shown with its error, over an empty list.
 func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	status, err := ui.rider.RiderStatus(ctx)
@@ -96,10 +96,6 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	routeID := strings.TrimSpace(query.Get("route_id"))
-	if err := httpx.ValidateListQuery(routeID); err != nil {
-		http.Error(w, "route_id is too long", http.StatusBadRequest)
-		return
-	}
 	endReason := query.Get("end_reason")
 	if endReason != "" {
 		if _, ok := rider.ParseEndReason(endReason); !ok {
@@ -109,8 +105,13 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	}
 	page := adminPageNumber(query)
 	limit, offset := adminPageSize+1, adminPageOffset(page)
+	code := http.StatusOK
 	var rides []store.Ride
-	if routeID != "" || endReason != "" {
+	var problem string
+	if httpx.ValidateListQuery(routeID) != nil {
+		code = http.StatusBadRequest
+		problem = fmt.Sprintf("Route ID must be at most %d characters", httpx.MaxFieldLength)
+	} else if routeID != "" || endReason != "" {
 		rides, err = ui.rideHistory.SearchRideHistory(ctx, store.RideHistoryFilter{
 			Status: rideStatus, RouteID: routeID, EndReason: endReason, Limit: limit, Offset: offset,
 		})
@@ -175,6 +176,7 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	data["Rides"] = status.Rides
 	data["Timezone"] = loc.String()
 	data["Status"] = rideStatus
+	data["Error"] = problem
 	data["RouteID"] = routeID
 	data["EndReason"] = endReason
 	if ix != nil {
@@ -198,7 +200,7 @@ func (ui *AdminUI) riderPage(w http.ResponseWriter, r *http.Request) {
 	data["HasMore"] = hasMore
 	data["PrevURL"] = riderPageURL(rideStatus, routeID, endReason, page-1)
 	data["NextURL"] = riderPageURL(rideStatus, routeID, endReason, page+1)
-	ui.renderAdmin(w, r, http.StatusOK, "rider.html", data)
+	ui.renderAdmin(w, r, code, "rider.html", data)
 }
 
 // riderUseDays is how many service days, today's the last, the page adds up

@@ -55,7 +55,7 @@
   <form class="card-head filters" method="get" action="/admin/rider">
     {{if .Status}}<input type="hidden" name="status" value="{{.Status}}">{{end}}
     <label class="sr-only" for="rider-route-filter">Route ID</label>
-    <input class="input input-sm" type="search" id="rider-route-filter" name="route_id" list="rider-route-options" value="{{.RouteID}}" placeholder="Route ID">
+    <input class="input input-sm" type="search" id="rider-route-filter" name="route_id" list="rider-route-options" value="{{.RouteID}}" placeholder="Route ID"{{if .Error}} aria-invalid="true" aria-describedby="filter-error"{{end}}>
     <datalist id="rider-route-options">{{range .Routes}}<option value="{{.ID}}">{{.ShortName}} {{.LongName}}</option>{{end}}</datalist>
     <label class="sr-only" for="rider-end-reason">End reason</label>
     <select class="select input-sm" id="rider-end-reason" name="end_reason">
@@ -65,7 +65,9 @@
     <button class="btn btn-sm btn-tonal" type="submit">Apply</button>
     {{if or .RouteID .EndReason}}<a class="btn btn-sm btn-outline" href="/admin/rider{{if .Status}}?status={{.Status}}{{end}}">Clear filters</a>{{end}}
   </form>
-  {{if .List}}
+  {{if .Error}}
+  {{template "filter-error" .Error}}
+  {{else if .List}}
   <div class="table-wrap"><table class="table cards">
     <thead><tr><th>Trip</th><th>Route</th><th>Ride</th><th>Riders on trip</th><th class="hide-phone hide-md">Trusted feed</th><th class="hide-phone hide-md">Points matched</th><th>Started</th></tr></thead>
     <tbody>

@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"cmp"
 	"net/url"
 	"strconv"
 	"time"
@@ -33,7 +34,8 @@ func AuditTypeNoun(kind string) (string, bool) {
 // page's and GET /api/v1/admin/audit's alike: ?type= one kind of object, with
 // ?id= one object of it, ?actor= one account's user id, and ?from= and
 // ?through= inclusive calendar dates. Invalid filters return a message for
-// the 400 response.
+// the 400 response; when it is the dates, the filter keeps the rest, and the
+// dates it could read, for the page to show again.
 func ParseAuditFilter(q url.Values) (AuditFilter, string) {
 	f := AuditFilter{ObjectType: q.Get("type"), ObjectID: q.Get("id")}
 	if _, ok := AuditTypeNoun(f.ObjectType); f.ObjectType != "" && !ok {
@@ -49,18 +51,15 @@ func ParseAuditFilter(q url.Values) (AuditFilter, string) {
 		}
 		f.ActorID = &id
 	}
-	from, problem := parseAuditDate(q, "from")
-	if problem != "" {
-		return AuditFilter{}, problem
+	var fromProblem, throughProblem string
+	f.FromDate, fromProblem = parseAuditDate(q, "from")
+	f.ThroughDate, throughProblem = parseAuditDate(q, "through")
+	if problem := cmp.Or(fromProblem, throughProblem); problem != "" {
+		return f, problem
 	}
-	through, problem := parseAuditDate(q, "through")
-	if problem != "" {
-		return AuditFilter{}, problem
+	if f.FromDate != nil && f.ThroughDate != nil && f.FromDate.After(*f.ThroughDate) {
+		return f, "from must be on or before through"
 	}
-	if from != nil && through != nil && from.After(*through) {
-		return AuditFilter{}, "from must be on or before through"
-	}
-	f.FromDate, f.ThroughDate = from, through
 	return f, ""
 }
 

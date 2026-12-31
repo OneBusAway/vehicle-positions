@@ -15,13 +15,15 @@
   {{/* No page param: a new search starts over at page 1. include_inactive rides along so the search survives the toggle. */}}
   <form class="card-head filters" method="get" action="/admin/vehicles">
     {{if .IncludeInactive}}<input type="hidden" name="include_inactive" value="1">{{end}}
-    <input class="input input-sm" type="search" name="q" placeholder="Search id or label" value="{{.Q}}" aria-label="Search vehicles" style="max-width:280px">
+    <input class="input input-sm" type="search" name="q" placeholder="Search id or label" value="{{.Q}}" aria-label="Search vehicles"{{if .Error}} aria-invalid="true" aria-describedby="filter-error"{{end}} style="max-width:280px">
     <input class="input input-sm" type="text" name="agency_tag" placeholder="Agency tag" value="{{.AgencyTag}}" aria-label="Agency tag" style="max-width:160px">
     <button class="btn btn-sm btn-tonal" type="submit">Apply</button>
     <span style="flex:1"></span>
     <a class="chip" href="{{.ToggleInactiveURL}}"{{if .IncludeInactive}} aria-current="true"{{end}}>{{if .IncludeInactive}}{{template "icon-sm" "check"}}Showing deactivated{{else}}Show deactivated{{end}}</a>
   </form>
-  {{if .Vehicles}}
+  {{if .Error}}
+  {{template "filter-error" .Error}}
+  {{else if .Vehicles}}
   <div class="table-wrap">
     <table class="table cards">
       <thead><tr><th>Vehicle</th><th class="hide-phone hide-md">Agency tag</th><th>Status</th><th>Last report</th><th>Driver now</th><th><span class="sr-only">Actions</span></th></tr></thead>
