@@ -44,9 +44,9 @@ type Snapshot struct {
 // Posting returns the posting of the notice with the id, and false when the
 // notice is not on the board: it has ended, or there is none.
 func (s *Snapshot) Posting(id int64) (Posting, bool) {
-	for _, p := range s.Postings {
-		if p.Notice.ID == id {
-			return p, true
+	for i := range s.Postings {
+		if s.Postings[i].Notice.ID == id {
+			return s.Postings[i], true
 		}
 	}
 	return Posting{}, false
