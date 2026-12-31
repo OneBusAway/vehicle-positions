@@ -149,13 +149,37 @@ func TestBoard_Selectors(t *testing.T) {
 }
 
 func TestSnapshot_Posting(t *testing.T) {
-	board := NewBoard([]Notice{boardNotice(4, nil, Target{RouteID: "R1"})}, fixtureSchedule(t).Index)
+	board := NewBoard([]Notice{
+		boardNotice(4, nil, Target{RouteID: "R1"}),
+		boardNotice(7, nil, Target{RouteID: "R2"}),
+	}, fixtureSchedule(t).Index)
 	snap := board.Snapshot(boardNow)
 	p, ok := snap.Posting(4)
 	require.True(t, ok)
 	assert.Equal(t, int64(4), p.Notice.ID)
+	p7, ok := snap.Posting(7)
+	require.True(t, ok)
+	assert.Equal(t, int64(7), p7.Notice.ID)
+	p7.Notice.Header = "mutated"
+	again, ok := snap.Posting(7)
+	require.True(t, ok)
+	assert.NotEqual(t, "mutated", again.Notice.Header, "returned Posting keeps value semantics")
 	_, ok = snap.Posting(5)
 	assert.False(t, ok)
+}
+
+func BenchmarkSnapshot_Posting(b *testing.B) {
+	postings := make([]Posting, 100)
+	for i := range postings {
+		postings[i].Notice = Notice{ID: int64(i + 1), Effect: "DETOUR", Header: "Header", Description: "Body"}
+	}
+	snap := Snapshot{Postings: postings}
+	for b.Loop() {
+		p, ok := snap.Posting(99)
+		if !ok || p.Notice.ID != 99 {
+			b.Fatal("unexpected posting lookup result")
+		}
+	}
 }
 
 func TestBoard_NetworkOfSeveralAgenciesAndOfOneWithNoID(t *testing.T) {
