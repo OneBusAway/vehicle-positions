@@ -28,6 +28,8 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 	ui.auditLog = &apitest.FakeAuditLog{}
 	ui.clearedAlerts = &fakeClearedAlerts{}
 	ui.noticeStore = &fakeNoticeStore{}
+	rides := &recordingRideLister{}
+	ui.rider, ui.rides, ui.rideHistory = fakeRiderPageSource{status: enabledRiderStatus()}, rides, rides
 	ui.SetNotices(notices.NewBoard(nil, func() *rider.Index { return ix }))
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
@@ -65,6 +67,8 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 			[]string{`value="` + long + `" placeholder="Search title or description"` + invalid}, "No ended notices match"},
 		{"alerts search", "/admin/alerts?kind=quiet&q=" + long, tooLong,
 			[]string{`name="kind" value="quiet"`, `value="` + long + `"` + invalid}, "alerts match"},
+		{"rider route", "/admin/rider?status=ended&end_reason=arrived&route_id=" + long, "Route ID must be at most 255 characters",
+			[]string{`name="status" value="ended"`, `value="` + long + `" placeholder="Route ID"` + invalid, `<option value="arrived" selected>`}, "No rides match"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
