@@ -105,7 +105,7 @@ func HandleStartTrip(st store.TripStarter, catalog *GTFSCatalog, tracker *tracki
 			return
 		}
 
-		tracker.MarkTripStarted(trip.VehicleID)
+		tracker.MarkTripStarted(trip.VehicleID, trip.ID)
 		httpx.WriteJSON(w, http.StatusCreated, trip)
 	}
 }
@@ -157,7 +157,7 @@ func HandleEndTrip(st store.TripEnder, tracker *tracking.Tracker) http.HandlerFu
 			return
 		}
 
-		tracker.Remove(vehicleID)
+		tracker.RemoveTrip(vehicleID, req.TripID)
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "trip ended"})
 	}
 }

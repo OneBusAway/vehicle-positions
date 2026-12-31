@@ -1520,6 +1520,7 @@ SELECT
         WHERE uv.user_id = $1 AND uv.vehicle_id = v.id
     )::boolean AS assigned,
     (t.id IS NOT NULL)::boolean AS has_active_trip,
+    COALESCE(t.id, 0)::bigint AS trip_id,
     COALESCE(t.route_id, '')::text AS trip_route_id,
     COALESCE(t.gtfs_trip_id, '')::text AS trip_gtfs_trip_id,
     t.start_time AS trip_start_time
@@ -1539,6 +1540,7 @@ type GetLocationAuthorizationRow struct {
 	VehicleLabel   string
 	Assigned       bool
 	HasActiveTrip  bool
+	TripID         int64
 	TripRouteID    string
 	TripGtfsTripID string
 	TripStartTime  pgtype.Timestamptz
@@ -1557,6 +1559,7 @@ func (q *Queries) GetLocationAuthorization(ctx context.Context, arg GetLocationA
 		&i.VehicleLabel,
 		&i.Assigned,
 		&i.HasActiveTrip,
+		&i.TripID,
 		&i.TripRouteID,
 		&i.TripGtfsTripID,
 		&i.TripStartTime,
@@ -2022,6 +2025,20 @@ func (q *Queries) GetUserPasswordForUpdate(ctx context.Context, id int64) (strin
 	var password_hash string
 	err := row.Scan(&password_hash)
 	return password_hash, err
+}
+
+const getVehicleActiveForNoKeyUpdate = `-- name: GetVehicleActiveForNoKeyUpdate :one
+SELECT active FROM vehicles WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// FOR NO KEY UPDATE serializes StartTrip calls on the same vehicle so trips.id
+// order matches trip lifecycle order, without blocking SaveLocation's KEY SHARE
+// foreign-key check on vehicles.
+func (q *Queries) GetVehicleActiveForNoKeyUpdate(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, getVehicleActiveForNoKeyUpdate, id)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
 }
 
 const getVehicleActiveForShare = `-- name: GetVehicleActiveForShare :one

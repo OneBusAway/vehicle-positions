@@ -1237,12 +1237,17 @@ func TestStore_StartTrip_TwoStartsAndAnUnassignDoNotDeadlock(t *testing.T) {
 			started <- err
 		}()
 	}
-	require.Eventually(t, func() bool { return blockedBehind(store, holder, 1) == 2 },
-		5*time.Second, 10*time.Millisecond, "the starts never both got past their assignment checks")
+	// With FOR NO KEY UPDATE on vehicles, the first start waits directly on the
+	// holder (depth 1) and the second start queues behind the first (depth 2).
+	require.Eventually(t, func() bool {
+		return blockedBehind(store, holder, 1) == 1 && blockedBehind(store, holder, 2) == 1
+	}, 5*time.Second, 10*time.Millisecond, "the starts never both got past their assignment checks")
 
 	unassigned := make(chan error, 1)
 	go func() { unassigned <- store.DeleteAssignment(ctx, userID, "bus-trip-1") }()
-	require.Eventually(t, func() bool { return blockedBehind(store, holder, 2) == 1 },
+	// The unassign waits on both starts' user_vehicles SHARE locks, putting it
+	// at depth 2 behind the holder (via the first start) alongside the second start.
+	require.Eventually(t, func() bool { return blockedBehind(store, holder, 2) == 2 },
 		5*time.Second, 10*time.Millisecond, "the unassign never queued behind the starts")
 
 	release()

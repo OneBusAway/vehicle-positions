@@ -113,6 +113,39 @@ func TestTracker_SeededVehicleOnReturnLegStaysOnIt(t *testing.T) {
 	assert.Equal(t, 5, later.StopSequence)
 }
 
+func TestTracker_TripHandover_SeededReturnLegWithPositiveIDStaysOnReturnLeg(t *testing.T) {
+	ix := ridertest.LocatorFixtureIndex(t)
+	t6 := ridertest.MustTrip(t, ix, "T6")
+	tracker := trackingtest.NewPlacingTracker(t, ix)
+
+	now := time.Now()
+	pos := t6.Shape.PointAt(1400)
+	tracker.Update(&model.LocationReport{
+		VehicleID: "bus-1",
+		TripID:    "T6",
+		StartDate: "20260902",
+		Latitude:  pos.Lat,
+		Longitude: pos.Lon,
+		Timestamp: now.Unix(),
+	})
+
+	nextPos := t6.Shape.PointAt(1450)
+	require.True(t, tracker.UpdateAuthorized(&model.LocationReport{
+		VehicleID:    "bus-1",
+		TripID:       "T6",
+		StartDate:    "20260902",
+		Latitude:     nextPos.Lat,
+		Longitude:    nextPos.Lon,
+		Timestamp:    now.Add(5 * time.Second).Unix(),
+		ServerTripID: 101,
+	}, now))
+
+	active := tracker.ActiveVehicles()
+	require.Len(t, active, 1)
+	assert.Equal(t, "RT2", active[0].StopID)
+	assert.Equal(t, 4, active[0].StopSequence)
+}
+
 func TestTracker_StaleVehicleOnReturnLegStaysOnIt(t *testing.T) {
 	ix := ridertest.LocatorFixtureIndex(t)
 	t6 := ridertest.MustTrip(t, ix, "T6")

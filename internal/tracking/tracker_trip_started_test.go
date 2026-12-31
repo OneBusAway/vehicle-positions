@@ -17,11 +17,11 @@ import (
 func TestTracker_AnOldTripStartGivesNoHintBeforeCleanup(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	tracker.MarkTripStarted("bus-old")
-	tracker.MarkTripStarted("bus-new")
+	tracker.MarkTripStarted("bus-old", 1)
+	tracker.MarkTripStarted("bus-new", 2)
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
-	tracker.tripStarted["bus-old"] = time.Now().Add(-6 * time.Minute)
+	tracker.tripStarted["bus-old"] = tripStartHint{serverTripID: 1, at: time.Now().Add(-6 * time.Minute)}
 
 	assert.Nil(t, tracker.hint(&model.LocationReport{VehicleID: "bus-old", TripID: "T1"}), "no hint once the start is stale")
 	hint := tracker.hint(&model.LocationReport{VehicleID: "bus-new", TripID: "T1"})
@@ -35,10 +35,10 @@ func TestTracker_AnOldTripStartGivesNoHintBeforeCleanup(t *testing.T) {
 func TestTracker_CleanupDropsAnOldTripStart(t *testing.T) {
 	tracker := NewTracker(5 * time.Minute)
 	defer tracker.Stop()
-	tracker.MarkTripStarted("bus-old")
-	tracker.MarkTripStarted("bus-new")
+	tracker.MarkTripStarted("bus-old", 1)
+	tracker.MarkTripStarted("bus-new", 2)
 	tracker.mu.Lock()
-	tracker.tripStarted["bus-old"] = time.Now().Add(-6 * time.Minute)
+	tracker.tripStarted["bus-old"] = tripStartHint{serverTripID: 1, at: time.Now().Add(-6 * time.Minute)}
 	tracker.mu.Unlock()
 
 	tracker.cleanup()

@@ -149,7 +149,9 @@ func (s *Store) StartTrip(ctx context.Context, userID int64, vehicleID, routeID,
 	}
 
 	// The assignment's foreign key guarantees the vehicle row exists.
-	active, err := qtx.GetVehicleActiveForShare(ctx, vehicleID)
+	// FOR NO KEY UPDATE serializes trip starts on the same vehicle so trips.id
+	// reflects lifecycle order, without blocking SaveLocation's KEY SHARE.
+	active, err := qtx.GetVehicleActiveForNoKeyUpdate(ctx, vehicleID)
 	if err != nil {
 		return nil, fmt.Errorf("check vehicle active: %w", err)
 	}

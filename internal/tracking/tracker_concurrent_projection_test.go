@@ -43,7 +43,7 @@ func TestTracker_UpdateAuthorizedUsesLatestProjectionHint(t *testing.T) {
 			Timestamp: now.Add(elapsed).Unix(),
 		}
 	}
-	tracker.MarkTripStarted("bus-1")
+	tracker.MarkTripStarted("bus-1", 0)
 	require.True(t, tracker.UpdateAuthorized(report(trip.Shape.PointAt(0), 0), now))
 
 	pauseNext <- struct{}{}
