@@ -714,6 +714,7 @@ func vehiclesPageURL(f store.VehicleFilter, page int) string {
 // driver (if any) from the active-trips map. Rows are ordered newest-first
 // by the store. Inactive vehicles are hidden unless ?include_inactive=1 is
 // set; that filter runs in SQL so a page holds a full page of rows.
+// A search that is refused is shown with its error, over an empty list.
 func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
@@ -729,7 +730,6 @@ func (ui *AdminUI) vehiclesPage(w http.ResponseWriter, r *http.Request) {
 		Offset:          int32(adminPageOffset(page)),
 	}
 
-	// A search that is refused is shown with its error, over an empty list.
 	status := http.StatusOK
 	var vehicles []store.VehicleResponse
 	var err error
@@ -1070,6 +1070,7 @@ func usersPageURL(f store.UserFilter, page int) string {
 // store's query surface simple (no bulk "counts by user" query needed just
 // for this list). Paging the list bounds it further: at most adminPageSize
 // lookups per request, whatever the table holds.
+// A search that is refused is shown with its error, over an empty list.
 func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
@@ -1096,7 +1097,6 @@ func (ui *AdminUI) usersPage(w http.ResponseWriter, r *http.Request) {
 		Offset:     int32(adminPageOffset(page)),
 	}
 
-	// A search that is refused is shown with its error, over an empty list.
 	status := http.StatusOK
 	var users []store.UserResponse
 	var err error

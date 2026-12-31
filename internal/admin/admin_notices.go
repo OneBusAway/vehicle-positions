@@ -367,6 +367,7 @@ func (ui *AdminUI) noticesPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	page := adminPageNumber(query)
 	search := strings.TrimSpace(query.Get("q"))
+
 	// A search that is refused is shown with its error, and the notices that
 	// have not ended are listed as ever.
 	status := http.StatusOK

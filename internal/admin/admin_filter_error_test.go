@@ -59,6 +59,8 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 			[]string{`value="dana" aria-label="Search trips" style=`, `name="from" type="date" value="2026-12-30">`, `name="through" type="date" value="2026-12-01"` + invalid}, "Nothing fits"},
 		{"audit dates", "/admin/audit?type=vehicle&from=2026-12-30&through=2026-12-01", "from must be on or before through",
 			[]string{`name="type" value="vehicle"`, `name="from" value="2026-12-30"` + invalid, `name="through" value="2026-12-01"` + invalid}, "No entries match"},
+		{"audit date that cannot be read", "/admin/audit?from=12026-01-01", "from must be a date in YYYY-MM-DD form",
+			[]string{`name="from" value="12026-01-01"` + invalid}, "No entries match"},
 		{"notices search", "/admin/notices?q=" + long, tooLong,
 			[]string{`value="` + long + `" placeholder="Search title or description"` + invalid}, "No ended notices match"},
 		{"alerts search", "/admin/alerts?kind=quiet&q=" + long, tooLong,
@@ -66,7 +68,8 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := requestAdminPage(t, mux, tt.path)
+			// On a later page, which has a pager even with no rows.
+			w := requestAdminPage(t, mux, tt.path+"&page=2")
 			assert.Equal(t, http.StatusBadRequest, w.Code)
 			body := w.Body.String()
 			assert.Contains(t, body, `href="/admin/trips"`, "the menu is there")
@@ -76,6 +79,8 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 				assert.Contains(t, body, kept)
 			}
 			assert.NotContains(t, body, tt.empty)
+			assert.NotContains(t, body, "shown, page 2")
+			assert.NotContains(t, body, `data-filter="all"`, "no count of open alerts of a kind")
 		})
 	}
 }

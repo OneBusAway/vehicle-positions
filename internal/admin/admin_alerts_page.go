@@ -491,6 +491,7 @@ func readClearedAlertsFilter(w http.ResponseWriter, query url.Values) (kind, rou
 // alertsPage renders the current alerts, longest-running first, and below
 // them a page of the cleared ones, newest first, of every kind or of the one
 // ?kind= names, and on every route or on the one ?route_id= names.
+// A search that is refused is shown with its error, over empty lists.
 func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	kind, routeID, q, valid := readClearedAlertsFilter(w, query)
@@ -510,7 +511,6 @@ func (ui *AdminUI) alertsPage(w http.ResponseWriter, r *http.Request) {
 	// reads through an index on when each alert cleared so the page cost stays
 	// bounded; either one filters retained history (bounded by pruning) before
 	// pagination.
-	// A search that is refused is shown with its error, over empty lists.
 	status := http.StatusOK
 	var cleared []alerting.ClearedAlert
 	problem := searchProblem(q)

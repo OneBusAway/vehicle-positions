@@ -314,9 +314,11 @@ func auditHeadline(f audit.AuditFilter, rows []auditRow) string {
 // auditPage renders one page of the audit log, newest first, of every kind of
 // object or of the one ?type= names, narrowed to one object by ?id= or to what
 // one account did by ?actor=. The from and through dates use the page's clock.
-// A filter that is refused is shown with its error, over an empty list.
+// A filter that is refused is shown as it was typed, with its error, over an
+// empty list.
 func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	from, through := query.Get("from"), query.Get("through")
 	filter, problem := audit.ParseAuditFilter(query)
 	page := adminPageNumber(query)
 	loc := pageLocation(ui.reports.Index())
@@ -379,10 +381,12 @@ func (ui *AdminUI) auditPage(w http.ResponseWriter, r *http.Request) {
 		"Page":          "audit",
 		"Headline":      auditHeadline(filter, rows),
 		"Error":         problem,
-		"DatesWrong":    problem != "" && hasDateFilter,
+		"DatesWrong":    problem != "" && (from != "" || through != ""),
 		"Rows":          rows,
 		"Chips":         chips,
 		"Filter":        filter,
+		"From":          from,
+		"Through":       through,
 		"Filtered":      filter.ObjectType != "" || filter.ActorID != nil || hasDateFilter,
 		"ClearDatesURL": clearDatesURL,
 		"Timezone":      loc.String(),

@@ -18,10 +18,12 @@
   <button class="btn btn-sm btn-tonal" type="submit">Search</button>
   {{if .Q}}<a class="btn btn-sm btn-outline" href="{{.ClearSearchURL}}">Clear search</a>{{end}}
 </form>
+{{if not .Error}}
 <div class="alert-kinds js-only" role="group" aria-label="Show alerts by kind">
   {{range $i, $k := .Kinds}}<button class="chip" type="button" data-filter="{{.Kind}}" aria-pressed="{{if $i}}false{{else}}true{{end}}">{{.Label}} <span class="n">{{.Count}}</span></button>
   {{end}}
 </div>
+{{end}}
 {{if .Error}}
 <div class="banner banner-error" role="alert" id="filter-error">{{template "icon" "error"}}<div>{{.Error}}</div></div>
 {{else if .Alerts}}
