@@ -46,6 +46,10 @@ type LocationReport struct {
 	// by AuthorizeLocation; never decoded from JSON. Zero for the startup
 	// seed.
 	TripStartedAt time.Time `json:"-"`
+	// ServerTripID is the database trips.id of the driver's active trip, set
+	// server-side by AuthorizeLocation; never decoded from JSON. Zero for
+	// startup seeds or direct tracker.Update calls.
+	ServerTripID int64 `json:"-"`
 	// ReceivedAt is when the server received the report, set by
 	// GetRecentLocations for the startup seed; never decoded from JSON. Zero
 	// for a live report, which is received now.

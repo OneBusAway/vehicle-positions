@@ -226,6 +226,7 @@ func (s *Store) AuthorizeLocation(ctx context.Context, loc *model.LocationReport
 	}
 	loc.VehicleLabel = auth.VehicleLabel
 	loc.TripStartedAt = auth.TripStartTime.Time
+	loc.ServerTripID = auth.TripID
 	return nil
 }
 

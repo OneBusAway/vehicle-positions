@@ -229,6 +229,7 @@ SELECT
         WHERE uv.user_id = sqlc.arg(user_id) AND uv.vehicle_id = v.id
     )::boolean AS assigned,
     (t.id IS NOT NULL)::boolean AS has_active_trip,
+    COALESCE(t.id, 0)::bigint AS trip_id,
     COALESCE(t.route_id, '')::text AS trip_route_id,
     COALESCE(t.gtfs_trip_id, '')::text AS trip_gtfs_trip_id,
     t.start_time AS trip_start_time
@@ -242,6 +243,12 @@ WHERE v.id = sqlc.arg(vehicle_id);
 -- transaction commits, so a trip or assignment never lands on a vehicle that
 -- was deactivated while it was being checked.
 SELECT active FROM vehicles WHERE id = $1 FOR SHARE;
+
+-- name: GetVehicleActiveForNoKeyUpdate :one
+-- FOR NO KEY UPDATE serializes StartTrip calls on the same vehicle so trips.id
+-- order matches trip lifecycle order, without blocking SaveLocation's KEY SHARE
+-- foreign-key check on vehicles.
+SELECT active FROM vehicles WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: GetActiveTripByVehicle :one
 SELECT id, user_id FROM trips WHERE vehicle_id = $1 AND status = 'active';
