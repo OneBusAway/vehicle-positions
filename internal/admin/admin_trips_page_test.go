@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html"
 	"net/http"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportertest"
 	"github.com/OneBusAway/vehicle-positions/internal/reporting/reportingtest"
 	"github.com/OneBusAway/vehicle-positions/internal/rider"
+	"github.com/OneBusAway/vehicle-positions/internal/store"
 )
 
 func TestFormatMinutes(t *testing.T) {
@@ -174,6 +176,38 @@ func TestTripsPage_StatusLinksKeepTheSearch(t *testing.T) {
 	assert.Contains(t, body, `<div class="empty-title">Nothing fits "route 9"</div>`)
 	assert.Contains(t, body, `<a class="btn btn-tonal" href="/admin/trips">Clear the search</a>`)
 	assert.NotContains(t, body, "No trips yet")
+}
+
+// TestTripsPage_OffersDeactivatedVehicles: a deactivated vehicle keeps its
+// trips, so it can be picked, and stays picked when the page is filtered by it.
+func TestTripsPage_OffersDeactivatedVehicles(t *testing.T) {
+	ui := newTestAdminUI(t)
+	trips := &apitest.FakeTripLister{}
+	ui.trips = trips
+	wireFakeVehicleStore(ui, newFakeVehicleStore(
+		store.VehicleResponse{ID: "bus-1", Label: "Retired Bus"},
+		store.VehicleResponse{ID: "bus-2"},
+		store.VehicleResponse{ID: "bus-3", Label: "Bus Three", Active: true},
+		store.VehicleResponse{ID: "bus-4", Active: true},
+	))
+	mux := http.NewServeMux()
+	RegisterAdminUI(mux, ui)
+
+	options := func(body string) []string {
+		return regexp.MustCompile(`<option value="[^"]*"[^<]*</option>`).FindAllString(body, -1)
+	}
+
+	assert.Equal(t, []string{
+		`<option value="">All vehicles</option>`,
+		`<option value="bus-3">Bus Three</option>`,
+		`<option value="bus-4">bus-4</option>`,
+		`<option value="bus-1">Retired Bus (deactivated)</option>`,
+		`<option value="bus-2">bus-2 (deactivated)</option>`,
+	}, options(getAdminPage(t, mux, "/admin/trips")), "the active vehicles come first")
+
+	body := getAdminPage(t, mux, "/admin/trips?vehicle_id=bus-1")
+	assert.Equal(t, "bus-1", trips.Captured.VehicleID)
+	assert.Contains(t, options(body), `<option value="bus-1" selected>Retired Bus (deactivated)</option>`)
 }
 
 // TestTripDetailPage_Tones: early is red and late is blue, as in the driver

@@ -890,7 +890,8 @@ attempt history tracking (even when no pruning marker is recorded).
 Each row shows **Trip**, **Vehicle**, **Driver**, **Route**, **Started**,
 **Ended**, **Status** and **Actions**. Show **All**, **Running** or
 **Completed** trips with the buttons above the list, pick one vehicle from the
-dropdown (**All vehicles**), or search by driver, route or trip id.
+dropdown (**All vehicles**), or search by driver, route or trip id. Deactivated
+vehicles are at the end of the dropdown, so you can still find their trips.
 **From** and **Through** filter by when a trip started on the agency's
 clock and include both dates. Leave either date blank for an open-ended
 range. Click **Apply**.
