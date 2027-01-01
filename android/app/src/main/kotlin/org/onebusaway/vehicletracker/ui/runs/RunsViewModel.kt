@@ -59,7 +59,7 @@ fun Throwable.toTripError(): TripError = when {
 /** How a start came out. A session the server has ended has no banner: the screen leaves for Sign in. */
 private sealed interface StartOutcome {
     data object Started : StartOutcome
-    data class Refused(val error: TripError) : StartOutcome
+    data class Refused(val error: TripError, val reloadDate: String? = null) : StartOutcome
     data object SessionEnded : StartOutcome
 }
 
@@ -133,6 +133,8 @@ class RunsViewModel @Inject constructor(
 
     private val startingRun = MutableStateFlow<String?>(null)
     private val startError = MutableStateFlow<TripError?>(null)
+    // Keep the requested day through a failed reload. A successful load consumes it.
+    private var reloadDate: String? = null
     private val sessionEnded = MutableStateFlow(false)
     private val tripStarted = MutableStateFlow(false)
 
@@ -217,7 +219,8 @@ class RunsViewModel @Inject constructor(
         viewModelScope.launch {
             // mapCatching: a zone or a schedule time this platform cannot read is a bad reply,
             // not a crash — the screen offers a retry as it would for any other failed load.
-            val result = catalogRepository.trips(routeId).mapCatching { it.toRunPage() }
+            val result = catalogRepository.trips(routeId, reloadDate).mapCatching { it.toRunPage() }
+            if (result.isSuccess) reloadDate = null
             if (result.exceptionOrNull() is ApiError.Unauthorized) endSession()
             now.value = Instant.ofEpochSecond(clock())
             loadResult.value = result
@@ -264,6 +267,7 @@ class RunsViewModel @Inject constructor(
                 StartOutcome.Started -> startReporting()
                 is StartOutcome.Refused -> {
                     startingRun.value = null
+                    reloadDate = outcome.reloadDate
                     startError.value = outcome.error
                 }
                 StartOutcome.SessionEnded -> {
@@ -306,10 +310,11 @@ class RunsViewModel @Inject constructor(
      */
     private suspend fun startRun(runId: String, serviceDate: String): StartOutcome {
         val geometry = catalogRepository.trip(runId).getOrElse { return it.toStartOutcome() }
-        // The server dates the run by the day it runs on now. If the service day has rolled over
-        // at 03:00 since the list was loaded, that is not the list's date, and the feed would
-        // carry one day's start_date against the other day's schedule.
-        if (geometry.serviceDate != serviceDate) return StartOutcome.Refused(TripError.TRIP_NOT_ACTIVE)
+        // Before 03:00 the default board can still be yesterday's even when this run resolves
+        // to today. Reload that day's board so the driver can confirm the run on the right date.
+        if (geometry.serviceDate != serviceDate) {
+            return StartOutcome.Refused(TripError.TRIP_NOT_ACTIVE, reloadDate = geometry.serviceDate)
+        }
         if (AdherenceEvaluator.of(geometry) == null) return StartOutcome.Refused(TripError.NO_GEOMETRY)
         val trip = tripRepository.start(vehicleId, routeId, runId, serviceDate).getOrElse { return it.toStartOutcome() }
         // Best-effort, as the other writes after a start are: without it the trip still reports,

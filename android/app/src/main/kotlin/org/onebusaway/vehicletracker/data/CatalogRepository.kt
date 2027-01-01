@@ -40,8 +40,8 @@ class CatalogRepository @Inject constructor(
      * A 404 here means "unknown route", which is a real error rather than a missing schedule: the
      * routes call has already succeeded by the time a driver can ask for one route's runs.
      */
-    suspend fun trips(routeId: String): Result<RouteTripsDto> = try {
-        Result.success(apiProvider.get().routeTrips(routeId))
+    suspend fun trips(routeId: String, date: String? = null): Result<RouteTripsDto> = try {
+        Result.success(apiProvider.get().routeTrips(routeId, date))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

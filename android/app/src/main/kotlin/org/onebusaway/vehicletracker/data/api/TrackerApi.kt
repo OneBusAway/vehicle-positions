@@ -22,7 +22,7 @@ interface TrackerApi {
     // A GTFS route_id is arbitrary text, so the id is left to Retrofit to percent-encode
     // rather than interpolated raw: "1/A" must stay one path segment.
     @GET("api/v1/gtfs/routes/{route_id}/trips")
-    suspend fun routeTrips(@Path("route_id") routeId: String): RouteTripsDto
+    suspend fun routeTrips(@Path("route_id") routeId: String, @Query("date") date: String? = null): RouteTripsDto
 
     // A GTFS trip_id is arbitrary text too, so it is Retrofit's to percent-encode as well.
     @GET("api/v1/gtfs/trips/{trip_id}")

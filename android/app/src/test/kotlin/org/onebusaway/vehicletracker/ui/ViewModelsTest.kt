@@ -2191,6 +2191,56 @@ class ViewModelsTest {
         }
     }
 
+    @Test fun `reload after a date mismatch requests the resolved day and waits for a fresh start`() = runTest(dispatcher) {
+        // Before 03:00 the default board is still yesterday's, but the morning run resolves to today.
+        val today = twoRunsJson.replace("20260922", "20260923").replace("2026-09-22", "2026-09-23")
+        val calls = AtomicInteger()
+        withRunsViewModel(
+            now = "2026-09-23T00:57:00-07:00",
+            tripsReply = { MockResponse.Builder().body(if (calls.getAndIncrement() == 0) twoRunsJson else today).build() },
+            geometry = { MockResponse.Builder().body(TripFixtures.tripJson(serviceDate = "20260923")).build() },
+            startResponses = listOf(t1Started),
+        ) { vm, server, serviceController, tripState ->
+            vm.onStartRun("T1")
+            awaitCondition(description = "date mismatch") { loadedRuns(vm).error == TripError.TRIP_NOT_ACTIVE }
+            vm.retry()
+            awaitCondition(description = "new board") {
+                (vm.uiState.value as? RunsUiState.Loaded)?.page?.serviceDate == "20260923"
+            }
+            assertNull(loadedRuns(vm).error)
+            assertEquals(0, serviceController.startCount)
+            assertEquals(
+                listOf("/api/v1/gtfs/routes/R1/trips", "/api/v1/gtfs/trips/T1", "/api/v1/gtfs/routes/R1/trips?date=20260923"),
+                requestPaths(server),
+            )
+
+            vm.onStartRun("T1")
+            awaitCondition(description = "confirmed run started") { tripStarted(vm) }
+            assertEquals("20260923", tripState.tripState.value!!.startDate)
+            assertEquals(listOf("/api/v1/gtfs/trips/T1", "/api/v1/trips/start"), requestPaths(server))
+        }
+    }
+
+    @Test fun `a failed reload keeps the resolved service date for retry`() = runTest(dispatcher) {
+        val calls = AtomicInteger()
+        withRunsViewModel(
+            tripsReply = {
+                if (calls.getAndIncrement() == 0) MockResponse.Builder().body(twoRunsJson).build()
+                else MockResponse.Builder().code(503).build()
+            },
+            geometry = { MockResponse.Builder().body(TripFixtures.tripJson(serviceDate = "20260923")).build() },
+        ) { vm, server, _, _ ->
+            vm.onStartRun("T1")
+            awaitCondition(description = "date mismatch") { loadedRuns(vm).error == TripError.TRIP_NOT_ACTIVE }
+            repeat(2) {
+                vm.retry()
+                awaitCondition(description = "reload failed") { vm.uiState.value == RunsUiState.Error }
+            }
+            val dated = "/api/v1/gtfs/routes/R1/trips?date=20260923"
+            assertEquals(listOf(dated, dated), requestPaths(server).takeLast(2))
+        }
+    }
+
     private val t1Started = MockResponse.Builder().code(201).body(
         """{"id":7,"user_id":1,"vehicle_id":"bus-1","route_id":"R1","gtfs_trip_id":"T1","start_time":"2026-09-22T15:00:00Z","status":"active"}""",
     ).build()
