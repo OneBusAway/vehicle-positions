@@ -243,11 +243,17 @@ func TestFailedSignIns_StopDuringASweep(t *testing.T) {
 	h.Settle(t)
 	require.Equal(t, []int{1, 1, 1}, store.Attempts())
 
-	// The worker is idle until the tick, and takes these with it.
+	// The next sweep takes these with it. Settle's last one may still be under
+	// way and be that sweep, so a tick is only offered, until the write is held.
 	store.Hold = make(chan struct{})
 	h.Clock.Advance(auth.FailedSignInWindow)
-	h.Sweep <- time.Time{}
-	require.Eventually(t, func() bool { return store.Tries() == 4 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		select {
+		case h.Sweep <- time.Time{}:
+		default:
+		}
+		return store.Tries() == 4
+	}, 5*time.Second, time.Millisecond)
 	h.Stop()
 
 	assert.Equal(t, 4, store.Tries(), "the write in hand is the last")
