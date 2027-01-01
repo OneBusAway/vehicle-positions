@@ -611,6 +611,7 @@ type fakeVehicleStore struct {
 	// Recorded by ListVehiclesPage so the page tests can assert which filter
 	// the handler built from the query string.
 	gotFilter store.VehicleFilter
+	pageCalls int
 }
 
 func newFakeVehicleStore(vehicles ...store.VehicleResponse) *fakeVehicleStore {
@@ -635,6 +636,7 @@ func (f *fakeVehicleStore) ListVehicles(_ context.Context) ([]store.VehicleRespo
 // order matters to the page handler. Q and AgencyTag are recorded rather
 // than applied — matching them is the store's job, tested against Postgres.
 func (f *fakeVehicleStore) ListVehiclesPage(_ context.Context, filter store.VehicleFilter) ([]store.VehicleResponse, error) {
+	f.pageCalls++
 	f.gotFilter = filter
 
 	ids := make([]string, 0, len(f.vehicles))
@@ -1042,6 +1044,7 @@ type fakeUserStore struct {
 	// Recorded by ListUsersPage so the page tests can assert which filter
 	// the handler built from the query string.
 	gotFilter store.UserFilter
+	pageCalls int
 }
 
 func newFakeUserStore(users ...store.UserResponse) *fakeUserStore {
@@ -1070,6 +1073,7 @@ func (f *fakeUserStore) ListUsers(_ context.Context) ([]store.UserResponse, erro
 // are recorded rather than applied — matching them is the store's job,
 // tested against Postgres.
 func (f *fakeUserStore) ListUsersPage(_ context.Context, filter store.UserFilter) ([]store.UserResponse, error) {
+	f.pageCalls++
 	f.gotFilter = filter
 
 	ids := make([]int64, 0, len(f.users))

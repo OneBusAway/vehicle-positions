@@ -1764,7 +1764,7 @@ func (f tripListFilters) check() (from, through *time.Time, field, problem strin
 	if problem := searchProblem(f.Query); problem != "" {
 		return nil, nil, "q", problem
 	}
-	if err := model.ValidateTripField("route_id", f.RouteID); err != nil {
+	if err := model.ValidateTripField("Route ID", f.RouteID); err != nil {
 		return nil, nil, "route_id", err.Error()
 	}
 	from, err := parseTripHistoryDate(f.From)

@@ -18,18 +18,10 @@ import (
 
 // TestListPages_ARefusedFilterKeepsThePage checks a filter a list refuses
 // leaves the admin on the page, with the menu, what they typed and the error,
-// and does not say the list is empty.
+// without querying the list or saying it is empty.
 func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 	ix := ridertest.PlainFixtureIndex(t)
 	ui := newTestAdminUI(t)
-	wireFakeVehicleStore(ui, newFakeVehicleStore(seedVehicles(3)...))
-	wireFakeUserStore(ui, newFakeUserStore(seedUsers(3)...), newFakeAssignmentStore())
-	ui.trips = &apitest.FakeTripLister{}
-	ui.auditLog = &apitest.FakeAuditLog{}
-	ui.clearedAlerts = &fakeClearedAlerts{}
-	ui.noticeStore = &fakeNoticeStore{}
-	rides := &recordingRideLister{}
-	ui.rider, ui.rides, ui.rideHistory = fakeRiderPageSource{status: enabledRiderStatus()}, rides, rides
 	ui.SetNotices(notices.NewBoard(nil, func() *rider.Index { return ix }))
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
@@ -55,14 +47,18 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 			[]string{`value="` + long + `" aria-label="Search users"` + invalid, `name="role" value="driver"`}, "No account matches"},
 		{"trips search", "/admin/trips?status=active&q=" + long, tooLong,
 			[]string{`value="` + long + `" aria-label="Search trips"` + invalid, `name="status" value="active"`}, "Nothing fits"},
-		{"trips route", "/admin/trips?route_id=" + longRoute, fmt.Sprintf("route_id must be at most %d characters", model.MaxTripFieldLength),
+		{"trips route", "/admin/trips?route_id=" + longRoute, fmt.Sprintf("Route ID must be at most %d characters", model.MaxTripFieldLength),
 			[]string{`value="` + longRoute + `" aria-label="Route ID"` + invalid}, "No trip matches"},
 		{"trips dates", "/admin/trips?q=dana&from=2026-12-30&through=2026-12-01", "Through must be on or after From",
 			[]string{`value="dana" aria-label="Search trips" style=`, `name="from" type="date" value="2026-12-30">`, `name="through" type="date" value="2026-12-01"` + invalid}, "Nothing fits"},
+		{"audit actor with date", "/admin/audit?actor=abc&from=2026-01-01", "actor must be a user id",
+			[]string{`name="from" value="2026-01-01">`, `name="through" value="">`}, "No entries match"},
 		{"audit dates", "/admin/audit?type=vehicle&from=2026-12-30&through=2026-12-01", "from must be on or before through",
-			[]string{`name="type" value="vehicle"`, `name="from" value="2026-12-30"` + invalid, `name="through" value="2026-12-01"` + invalid}, "No entries match"},
-		{"audit date that cannot be read", "/admin/audit?from=12026-01-01", "from must be a date in YYYY-MM-DD form",
-			[]string{`name="from" value="12026-01-01"` + invalid}, "No entries match"},
+			[]string{`name="type" value="vehicle"`, `name="from" value="2026-12-30">`, `name="through" value="2026-12-01"` + invalid}, "No entries match"},
+		{"audit invalid from", "/admin/audit?from=12026-01-01&through=2026-01-10", "from must be a date in YYYY-MM-DD form",
+			[]string{`name="from" value="12026-01-01"` + invalid, `name="through" value="2026-01-10">`}, "No entries match"},
+		{"audit invalid through", "/admin/audit?from=2026-01-01&through=bad", "through must be a date in YYYY-MM-DD form",
+			[]string{`name="from" value="2026-01-01">`, `name="through" value="bad"` + invalid}, "No entries match"},
 		{"notices search", "/admin/notices?q=" + long, tooLong,
 			[]string{`value="` + long + `" placeholder="Search title or description"` + invalid}, "No ended notices match"},
 		{"alerts search", "/admin/alerts?kind=quiet&q=" + long, tooLong,
@@ -72,9 +68,30 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			vehicles := newFakeVehicleStore(seedVehicles(3)...)
+			users := newFakeUserStore(seedUsers(3)...)
+			trips := &apitest.FakeTripLister{}
+			log := &apitest.FakeAuditLog{}
+			cleared := &fakeClearedAlerts{}
+			ended := &fakeNoticeStore{}
+			rides := &recordingRideLister{}
+			wireFakeVehicleStore(ui, vehicles)
+			wireFakeUserStore(ui, users, newFakeAssignmentStore())
+			ui.trips, ui.auditLog = trips, log
+			ui.clearedAlerts, ui.noticeStore = cleared, ended
+			ui.rider, ui.rides, ui.rideHistory = fakeRiderPageSource{status: enabledRiderStatus()}, rides, rides
+
 			// On a later page, which has a pager even with no rows.
 			w := requestAdminPage(t, mux, tt.path+"&page=2")
 			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Zero(t, vehicles.pageCalls, "ListVehiclesPage")
+			assert.Zero(t, users.pageCalls, "ListUsersPage")
+			assert.Zero(t, trips.Calls, "ListTrips")
+			assert.Empty(t, log.Asked, "ListAuditEntries")
+			assert.Zero(t, cleared.calls, "ListClearedAlerts")
+			assert.Zero(t, ended.searchCalls, "SearchEndedNotices")
+			assert.Empty(t, rides.calls, "ListRides or SearchRideHistory")
+
 			body := w.Body.String()
 			assert.Contains(t, body, `href="/admin/trips"`, "the menu is there")
 			assert.Equal(t, 1, strings.Count(body, `id="filter-error"`))

@@ -29,6 +29,7 @@ type fakeNoticeStore struct {
 	err  error
 	// limit and offset are what the page last asked for.
 	limit, offset int
+	searchCalls   int
 
 	// created, updated and endedIDs are the writes that were asked for, and
 	// writeErr what each of them answers when it is set.
@@ -83,6 +84,7 @@ func (f *fakeNoticeStore) EndNotice(ctx context.Context, id int64, now time.Time
 }
 
 func (f *fakeNoticeStore) SearchEndedNotices(_ context.Context, _ time.Time, search string, limit, offset int) ([]notices.Notice, error) {
+	f.searchCalls++
 	f.limit, f.offset = limit, offset
 	if f.err != nil {
 		return nil, f.err

@@ -36,11 +36,13 @@ type fakeClearedAlerts struct {
 	q       string
 	limit   int
 	offset  int
+	calls   int
 }
 
 func (f *fakeClearedAlerts) ListClearedAlerts(_ context.Context, kind, routeID, q string, limit, offset int) ([]alerting.ClearedAlert, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	f.kind, f.routeID, f.q, f.limit, f.offset = kind, routeID, q, limit, offset
 	return f.alerts, f.err
 }
