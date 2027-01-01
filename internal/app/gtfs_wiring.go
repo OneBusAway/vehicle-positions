@@ -82,6 +82,8 @@ func newGTFSRuntimeRetrying(ctx context.Context, source string, refresh, cachedR
 			// The schedule is already loaded; a cache that cannot be
 			// written only costs the fallback, not this load.
 			if err := cache.SaveGTFSFeed(ctx, source, download.Body); err != nil {
+				// A 304 would leave us without a body to retry the save.
+				download.Validators = rider.FeedValidators{}
 				slog.Warn("gtfs: could not cache the schedule for a later outage", "error", err)
 			}
 		}

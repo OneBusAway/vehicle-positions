@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,8 +53,9 @@ func TestNewGTFSRuntime_StopReturns(t *testing.T) {
 
 // fakeGTFSCache is an in-memory gtfsFeedCache.
 type fakeGTFSCache struct {
-	feed  *store.CachedGTFSFeed
-	saves int
+	feed    *store.CachedGTFSFeed
+	saves   int
+	saveErr error
 }
 
 func (c *fakeGTFSCache) LoadGTFSFeed(context.Context) (*store.CachedGTFSFeed, error) {
@@ -65,6 +67,9 @@ func (c *fakeGTFSCache) LoadGTFSFeed(context.Context) (*store.CachedGTFSFeed, er
 
 func (c *fakeGTFSCache) SaveGTFSFeed(_ context.Context, source string, body []byte) error {
 	c.saves++
+	if c.saveErr != nil {
+		return c.saveErr
+	}
 	c.feed = &store.CachedGTFSFeed{Source: source, Body: body, FetchedAt: time.Now()}
 	return nil
 }
@@ -80,6 +85,34 @@ func TestNewGTFSRuntime_CachesTheFeedItLoads(t *testing.T) {
 	require.NotNil(t, cache.feed)
 	assert.Equal(t, "../rider/testdata/fixture.zip", cache.feed.Source)
 	assert.Equal(t, want, cache.feed.Body)
+}
+
+func TestGTFSRuntime_RetriesFailedCacheSave(t *testing.T) {
+	body, err := os.ReadFile("../rider/testdata/fixture.zip")
+	require.NoError(t, err)
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"feed"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"feed"`)
+		w.Write(body)
+	}))
+	defer host.Close()
+
+	cache := &fakeGTFSCache{saveErr: errors.New("database unavailable")}
+	rt, err := newGTFSRuntime(t.Context(), host.URL, time.Hour, defaultScheduleLate, cache)
+	require.NoError(t, err)
+	defer rt.Stop()
+	require.Nil(t, cache.feed)
+
+	cache.saveErr = nil
+	require.NoError(t, rt.refresher.RefreshNow(t.Context()))
+	require.NotNil(t, cache.feed)
+	assert.Equal(t, body, cache.feed.Body)
+
+	require.NoError(t, rt.refresher.RefreshNow(t.Context()))
+	assert.Equal(t, 2, cache.saves, "resume conditional requests after saving")
 }
 
 func TestGTFSRuntime_RevalidatesUnchangedRemoteFeeds(t *testing.T) {
