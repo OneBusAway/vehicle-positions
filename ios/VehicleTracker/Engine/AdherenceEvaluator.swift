@@ -17,7 +17,8 @@ nonisolated struct Adherence: Sendable, Equatable {
     var fix: LocationFix
     var projection: Projection
     var isOnRoute: Bool
-    /// Where the schedule says the vehicle should be at this along-shape position.
+    /// The schedule time at this position, or the closest time within the
+    /// stop's dwell window.
     var scheduledTime: Date
     /// Seconds behind schedule; negative is early.
     var scheduleDeviation: TimeInterval
@@ -32,8 +33,9 @@ nonisolated struct Adherence: Sendable, Equatable {
 /// Judges each fix against the trip's shape and schedule with the rules the
 /// server's rider engine applies (spec §5.5): the on-route tolerance is the
 /// server's shape distance plus the fix's own accuracy, and the schedule
-/// window is the server's. The display cut-offs for early and late are this
-/// app's own.
+/// window is the server's. A vehicle at a scheduled dwell is judged against
+/// the stop's arrival and departure, as in the driver report path. The display
+/// cut-offs for early and late are this app's own.
 nonisolated struct AdherenceEvaluator: Sendable {
     /// More than a minute ahead of schedule shows as early.
     static let earlyThreshold: TimeInterval = -60
@@ -42,6 +44,9 @@ nonisolated struct AdherenceEvaluator: Sendable {
     /// Speed floor for the time-to-next-stop estimate, so a stopped or
     /// speed-less fix still yields a finite time.
     static let minimumSpeed = 3.0
+    /// Along-shape distance to a stop, matching the server's
+    /// `tracking.StoppedAtDistance`.
+    private static let stoppedAtDistance = 30.0
 
     let trip: TripGeometry
     let shape: ShapeGeometry
@@ -77,7 +82,19 @@ nonisolated struct AdherenceEvaluator: Sendable {
         // `rider.Verify`. Progress along it and the schedule are still judged.
         let isOnRoute = trip.shape.fromStops || projection.distanceToShape <= tolerance(of: fix)
 
-        let scheduledTime = ScheduleInterpolator.scheduledTime(at: projection.alongShape, stops: trip.stops) ?? fix.timestamp
+        // On route at a stop with a scheduled hold, any time from arrival to
+        // departure is on time, as in the server's `DeviationAtStop`.
+        let nearbyStop = trip.stops.min {
+            abs($0.alongShapeM - projection.alongShape) < abs($1.alongShapeM - projection.alongShape)
+        }
+        let dwellStop = nearbyStop.flatMap { stop in
+            isOnRoute
+                && abs(stop.alongShapeM - projection.alongShape) <= Self.stoppedAtDistance
+                && stop.departureAt > stop.arrivalAt ? stop : nil
+        }
+        let scheduledTime = dwellStop.map { min(max(fix.timestamp, $0.arrivalAt), $0.departureAt) }
+            ?? ScheduleInterpolator.scheduledTime(at: projection.alongShape, stops: trip.stops)
+            ?? fix.timestamp
         let deviation = fix.timestamp.timeIntervalSince(scheduledTime)
 
         let nextStop = trip.stops.first { $0.alongShapeM > projection.alongShape } ?? trip.stops[trip.stops.count - 1]
