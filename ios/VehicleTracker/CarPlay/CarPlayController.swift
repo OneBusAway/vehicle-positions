@@ -211,7 +211,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     private func renderActive(_ active: ActiveTrip) {
         // One judgement for the marker's ring, the maneuver and the details,
         // the same one the phone shows.
-        guard let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting) else { return }
+        guard let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting,
+                                      reachedLastStop: session.reachedLastStop) else { return }
         map.setTrip(active.trip)
         map.update(session.latest, ring: status.ring)
         // A different run is a fresh start: whatever the car's navigation took
@@ -407,7 +408,8 @@ final class CarPlayController: NSObject, CPMapTemplateDelegate {
     }
 
     private func showDetails() {
-        guard let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting) else { return }
+        guard let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting,
+                                      reachedLastStop: session.reachedLastStop) else { return }
         if let details, interface.topTemplate === details { return }
         let template = CPInformationTemplate(title: CarPlayTemplates.trip, layout: .leading,
                                              items: detailItems(status), actions: [])

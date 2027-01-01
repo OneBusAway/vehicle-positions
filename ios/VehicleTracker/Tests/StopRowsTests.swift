@@ -26,6 +26,18 @@ import Testing
             == [.folded(count: 1), .stop(st1, .passed), .stop(st2, .passed), .vehicle, .stop(st3, .next)])
     }
 
+    /// After the terminal, every stop is passed and the vehicle sits below
+    /// the last: the folded and the unfolded list alike, as on Android.
+    @Test func afterTheLastStopEveryStopIsPassedAndTheVehicleIsBelowTheLast() {
+        #expect(StopRows.rows(stops: stops, nextStopIndex: 2, unfolded: false, reachedLastStop: true)
+            == [.folded(count: 2), .stop(st3, .passed), .vehicle])
+        #expect(StopRows.rows(stops: stops, nextStopIndex: 2, unfolded: true, reachedLastStop: true)
+            == [.folded(count: 2), .stop(st1, .passed), .stop(st2, .passed), .stop(st3, .passed), .vehicle])
+        // The mark alone is enough, even with no next stop index to go by.
+        #expect(StopRows.rows(stops: stops, nextStopIndex: nil, unfolded: false, reachedLastStop: true)
+            == [.folded(count: 2), .stop(st3, .passed), .vehicle])
+    }
+
     @Test func withNoFixTheWholeRunShowsFromItsFirstStopAndNoVehicle() {
         let whole: [StopRows.Row] = [.stop(st1, .next), .stop(st2, .upcoming), .stop(st3, .last)]
         #expect(StopRows.rows(stops: stops, nextStopIndex: nil, unfolded: false) == whole)

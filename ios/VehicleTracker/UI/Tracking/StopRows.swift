@@ -32,9 +32,16 @@ enum StopRows {
     /// place: the whole run, from its first stop. After it: the folded row
     /// (and, `unfolded`, the stops it stands for under it, so they can be
     /// folded again, as on Android), the last passed stop, the vehicle, the
-    /// next stop, and the rest to the end of the line.
-    static func rows(stops: [TripStop], nextStopIndex: Int?, unfolded: Bool) -> [Row] {
-        guard let next = nextStopIndex, stops.indices.contains(next) else {
+    /// next stop, and the rest to the end of the line. Once `reachedLastStop`
+    /// is set, every stop is passed and the vehicle sits below the last.
+    static func rows(stops: [TripStop], nextStopIndex: Int?, unfolded: Bool, reachedLastStop: Bool = false) -> [Row] {
+        guard !stops.isEmpty else { return [] }
+        let next: Int
+        if reachedLastStop {
+            next = stops.count
+        } else if let nextStopIndex, stops.indices.contains(nextStopIndex) {
+            next = nextStopIndex
+        } else {
             return stops.indices.map { .stop(stops[$0], $0 == 0 ? .next : upcoming($0, in: stops)) }
         }
         var rows: [Row] = []
@@ -45,8 +52,10 @@ enum StopRows {
         }
         if next > 0 { rows.append(.stop(stops[next - 1], .passed)) }
         rows.append(.vehicle)
-        rows.append(.stop(stops[next], .next))
-        rows += stops.indices.dropFirst(next + 1).map { .stop(stops[$0], upcoming($0, in: stops)) }
+        if next < stops.count {
+            rows.append(.stop(stops[next], .next))
+            rows += stops.indices.dropFirst(next + 1).map { .stop(stops[$0], upcoming($0, in: stops)) }
+        }
         return rows
     }
 

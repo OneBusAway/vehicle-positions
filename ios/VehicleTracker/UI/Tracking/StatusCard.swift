@@ -62,6 +62,7 @@ struct StatusCard: View {
     static func labelLine(_ card: TripStatus.Card) -> AttributedString {
         var emphasis = AttributedString(card.emphasis.bidiIsolated)
         emphasis.font = labelFont.weight(.semibold)
+        guard !card.label.isEmpty else { return emphasis }
         return AttributedString(card.label + " ") + emphasis
     }
 }

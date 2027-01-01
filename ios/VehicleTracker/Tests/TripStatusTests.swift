@@ -135,6 +135,24 @@ import Testing
         #expect(s.nextStopIndex == 2)
     }
 
+    /// At the last stop the card only names the stop: no "Next" in front of
+    /// it, since there is nothing ahead.
+    @Test func atTheLastStopTheCardOnlyNamesTheStop() throws {
+        let atLast = evaluator.evaluate(TripFixtures.fix(lat: 47.6090, lon: -122.3300, at: TripFixtures.at(8, 10)), previous: nil)
+        try #require(atLast.nextStop.id == "ST3")
+        let s = try #require(TripStatus(phase: .active(active), latest: atLast, reporting: .connected,
+                                        reachedLastStop: true))
+        #expect(s.reachedLastStop)
+        #expect(s.card.label == "")
+        #expect(s.card.emphasis == "Stop ST3")
+        #expect(s.card.tone == .onTime)
+
+        let before = try status(atLast)
+        #expect(!before.reachedLastStop)
+        #expect(before.card.label == "Next")
+        #expect(before.card.emphasis == "Stop ST3")
+    }
+
     // MARK: A run frequencies.txt runs
 
     /// The stops' times are the pattern every run follows, so no line says
