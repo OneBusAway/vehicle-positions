@@ -15,7 +15,7 @@ data class RouteMapState(
     val isOnRoute: Boolean,
     /** Where on the shape the vehicle was matched to. Drawn only while it is off the route. */
     val snapped: GeoPoint?,
-    /** The next stop's place in the trip's stop list. */
+    /** The next stop's place in the trip's stop list, or -1 once the trip has come to its last stop. */
     val nextStopIndex: Int,
 )
 
@@ -32,12 +32,13 @@ fun routeMapState(
     shape: ShapeGeometry,
     adherence: Adherence,
     heading: FollowHeading,
+    reachedLastStop: Boolean = false,
 ): RouteMapState = RouteMapState(
     vehicle = GeoPoint(adherence.fix.latitude, adherence.fix.longitude),
     course = heading.update(adherence.fix.bearing),
     isOnRoute = adherence.isOnRoute,
     snapped = if (adherence.isOnRoute) null else shape.pointAt(adherence.projection.alongShape),
-    nextStopIndex = geometry.stops.indexOf(adherence.nextStop),
+    nextStopIndex = if (reachedLastStop) -1 else geometry.stops.indexOf(adherence.nextStop),
 )
 
 /**
