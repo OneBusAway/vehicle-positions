@@ -203,6 +203,10 @@ func TestStore_ChangeEndsASignInItWaitedFor(t *testing.T) {
 					store.SetClock(func() time.Time { return time.Now().Add(skew.by) })
 					t.Cleanup(func() { store.SetClock(nil) })
 					fx := storetest.NewAuditFixture(t, store)
+					if tt.name == "a role change" {
+						_, err := store.CreateUser(ctx, "Other Admin", "other-admin@example.org", "password123", model.RoleAdmin)
+						require.NoError(t, err)
+					}
 					user := storetest.CheckedUser(t, store, fx.UserID)
 					change := tt.change(t, fx.UserID)
 					pid, commit := holdUser(t, fx.UserID, "SELECT 1 FROM users WHERE id = $1 FOR UPDATE")
