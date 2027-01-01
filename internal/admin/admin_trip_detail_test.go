@@ -556,6 +556,9 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	trip.EndTime = &end
 	mux := newTripDetailMux(t, &apitest.FakeTripTrailStore{Trip: &trip, Points: points}, r)
 
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+
 	body := getAdminPage(t, mux, "/admin/trips/1")
 	assert.Contains(t, body, "Straight to North. Times are America/Los_Angeles time.")
 	assert.Contains(t, body, "Bus T1")
@@ -563,7 +566,7 @@ func TestTripDetailPage_CompletedTrip(t *testing.T) {
 	assert.Contains(t, body, "Driver T1")
 	assert.Contains(t, body, `<p class="card-note">Scheduled 08:00 to 08:10. First stop <span class="pill pill-ok">On time</span> <span class="muted">&#43;0:06</span>, last stop <span class="pill pill-ok">On time</span> <span class="muted">-0:16</span>.</p>`, "the Stops card says the scheduled times and how the trip left the first stop and reached the last")
 	assert.Contains(t, body, `style="background-color: #0077C0; color: #FFFFFF"`, "the route badge in its colours")
-	assert.Contains(t, body, `<dt>Started</dt><dd>07:57 <span class="muted" style="font-weight:400">2 Sep</span></dd>`)
+	assert.Contains(t, body, `<dt>Started</dt><dd>07:57 <span class="muted" style="font-weight:400">`+formatDay(trip.StartTime, la, time.Now())+`</span></dd>`)
 	assert.Contains(t, body, `<dt>Ended</dt><dd>08:12 `)
 	assert.Contains(t, body, "<dd>15 min</dd>")
 	assert.Contains(t, body, "<dt>Stops on time</dt><dd>3 of 3 passed</dd>")

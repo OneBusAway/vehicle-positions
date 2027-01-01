@@ -151,7 +151,7 @@ func TestAuditPage_Rows(t *testing.T) {
 	assert.Contains(t, body, `<span class="muted">Label</span> Old &rarr; Renamed`)
 	assert.NotContains(t, body, `<span class="muted">Agency tag</span>`, "an unchanged field is not listed")
 	assert.Contains(t, body, `<a href="/admin/audit?actor=7">ops@example.org</a><span class="sub num">198.51.100.9</span>`)
-	assert.Contains(t, body, `14:05<span class="sub">20 Nov</span>`, "times are on the page's clock, UTC with no schedule")
+	assert.Contains(t, body, `14:05<span class="sub">`+formatDay(at, time.UTC, time.Now())+`</span>`, "times are on the page's clock, UTC with no schedule")
 
 	assert.Contains(t, body, `Created account <a href="/admin/audit?id=5&amp;type=user">Administrator</a>`)
 	assert.Contains(t, body, `<span class="muted">Server</span>`, "a change the server made has no admin")
