@@ -58,10 +58,108 @@ func TestCatalogRouteTrips_DefaultsToTodaysServiceDate(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"id": "T1", "headsign": "North", "short_name": "", "block_id": "", "direction_id": float64(0),
 		"starts_at": "2026-09-02T08:00:00-07:00", "ends_at": "2026-09-02T08:10:00-07:00",
-		"first_stop": "Stop ST1", "last_stop": "Stop ST3", "from_frequencies": false,
+		"first_stop": "Stop ST1", "last_stop": "Stop ST3", "service_date": "20260902", "from_frequencies": false,
 	}, trips[0])
 	// T4 has no shape in the feed; drivers can still pick it.
 	assert.Equal(t, "T4", trips[1].(map[string]any)["id"])
+}
+
+// nightCatalog is a catalog of runs around midnight. R1 has D2300 and D0005
+// every day, leaving at 23:00 and 00:05, and on weekdays W0030 at 00:30 and
+// W2430 at 24:30, besides T1 at 08:00 and T4 at 10:00. R2 has D0500 every day
+// and on weekdays T3 at 25:00 and FREQ, which frequencies.txt runs from 06:00
+// to 26:00.
+func nightCatalog(t *testing.T) (*GTFSCatalog, *rider.Index) {
+	t.Helper()
+	rows := map[string]string{
+		"calendar.txt": "DAILY,1,1,1,1,1,1,1,20260101,20351231\n",
+		"trips.txt": "R1,DAILY,D2300,S1,North,0\nR1,DAILY,D0005,S1,North,0\nR1,WEEKDAY,W0030,S1,North,0\nR1,WEEKDAY,W2430,S1,North,0\n" +
+			"R2,DAILY,D0500,S2,Loop,1\nR2,WEEKDAY,FREQ,S2,Loop,1\n",
+		"stop_times.txt": "D2300,23:00:00,23:00:00,ST1,1,0.000000\nD2300,23:40:00,23:40:00,ST3,3,1001.000000\n" +
+			"D0005,00:05:00,00:05:00,ST1,1,0.000000\nD0005,00:25:00,00:25:00,ST3,3,1001.000000\n" +
+			"W0030,00:30:00,00:30:00,ST1,1,0.000000\nW0030,00:45:00,00:45:00,ST3,3,1001.000000\n" +
+			"W2430,24:30:00,24:30:00,ST1,1,0.000000\nW2430,24:50:00,24:50:00,ST3,3,1001.000000\n" +
+			"D0500,05:00:00,05:00:00,LP1,1,\nD0500,05:20:00,05:20:00,LP1,4,\n" +
+			"FREQ,06:00:00,06:00:00,LP1,1,\nFREQ,06:20:00,06:20:00,LP1,4,\n",
+	}
+	ix := ridertest.FixtureIndexEdited(t, func(name string, body []byte) []byte {
+		return []byte(strings.TrimRight(string(body), "\n") + "\n" + rows[name])
+	}, ridertest.FixtureMember{Name: "frequencies.txt",
+		Body: "trip_id,start_time,end_time,headway_secs,exact_times\nFREQ,06:00:00,26:00:00,600,0\n"})
+	return NewGTFSCatalog(func() *rider.Index { return ix }, rider.DefaultThresholds()), ix
+}
+
+// TestCatalogRouteTrips_AfterMidnight: asked for with no date, the list has the
+// runs a driver can start now, each on its own day, in the order they leave.
+// Until 03:00 it was the day before's list, which at 00:20 on Monday had no
+// weekday run and D0005 a day too early. Its own date is the day before's only
+// while one of that day's runs is still to finish.
+func TestCatalogRouteTrips_AfterMidnight(t *testing.T) {
+	c, ix := nightCatalog(t)
+	at := func(day, hour, minute int) time.Time {
+		return time.Date(2026, 9, day, hour, minute, 0, 0, ix.Timezone())
+	}
+	tests := []struct {
+		name, route, query string
+		now                time.Time
+		wantDate           string
+		wantRuns           []string
+	}{
+		{"Monday, Sunday's last run over", "R1", "", at(14, 0, 20), "20260914", []string{
+			"D2300 20260913 13T23:00", "D0005 20260914 14T00:05", "W0030 20260914 14T00:30", "T1 20260914 14T08:00", "T4 20260914 14T10:00", "W2430 20260914 15T00:30"}},
+		{"Tuesday, Monday's 24:30 run still to come", "R1", "", at(15, 0, 20), "20260914", []string{
+			"D2300 20260914 14T23:00", "D0005 20260915 15T00:05", "W0030 20260915 15T00:30", "W2430 20260914 15T00:30", "T1 20260915 15T08:00", "T4 20260915 15T10:00"}},
+		{"Tuesday, Monday's 24:30 run over", "R1", "", at(15, 0, 51), "20260915", []string{
+			"D2300 20260914 14T23:00", "D0005 20260915 15T00:05", "W0030 20260915 15T00:30", "W2430 20260914 15T00:30", "T1 20260915 15T08:00", "T4 20260915 15T10:00"}},
+		{"Tuesday, in Monday's frequencies.txt window", "R2", "", at(15, 1, 30), "20260914", []string{
+			"FREQ 20260914 14T06:00", "T3 20260914 15T01:00", "D0500 20260915 15T05:00"}},
+		{"a day asked for by name", "R1", "?date=20260913", at(14, 0, 20), "20260913", []string{
+			"D0005 20260913 13T00:05", "D2300 20260913 13T23:00"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c.SetClock(func() time.Time { return tc.now })
+			code, body := catalogGet(t, c.handleRouteTrips(), "/api/v1/gtfs/routes/"+tc.route+"/trips"+tc.query, map[string]string{"route_id": tc.route})
+			require.Equal(t, http.StatusOK, code, body)
+			assert.Equal(t, tc.wantDate, body["service_date"])
+			var runs []string
+			for _, trip := range body["trips"].([]any) {
+				run := trip.(map[string]any)
+				startsAt, err := time.Parse(time.RFC3339, run["starts_at"].(string))
+				require.NoError(t, err)
+				runs = append(runs, strings.Join([]string{run["id"].(string), run["service_date"].(string), startsAt.Format("02T15:04")}, " "))
+			}
+			assert.Equal(t, tc.wantRuns, runs)
+		})
+	}
+}
+
+// TestCatalogRouteTrips_ListsTheRunsTheTripAnswers: at any hour, a trip is in
+// the list asked for with no date on the day, and at the time, the trip itself
+// answers with when asked for none, and is left out when the trip is refused.
+func TestCatalogRouteTrips_ListsTheRunsTheTripAnswers(t *testing.T) {
+	c, ix := nightCatalog(t)
+	// Friday to Monday, so each weekday service starts and ends once.
+	start := time.Date(2026, 9, 11, 12, 0, 0, 0, ix.Timezone())
+	for now := start; now.Before(start.AddDate(0, 0, 3)); now = now.Add(15 * time.Minute) {
+		c.SetClock(func() time.Time { return now })
+		for _, route := range ix.Routes() {
+			_, body := catalogGet(t, c.handleRouteTrips(), "/api/v1/gtfs/routes/"+route.ID+"/trips", map[string]string{"route_id": route.ID})
+			listed := map[string][2]any{}
+			for _, trip := range body["trips"].([]any) {
+				run := trip.(map[string]any)
+				listed[run["id"].(string)] = [2]any{run["service_date"], run["starts_at"]}
+			}
+			answered := map[string][2]any{}
+			for _, trip := range ix.RouteTrips(route.ID) {
+				code, detail := catalogGet(t, c.handleTrip(), "/api/v1/gtfs/trips/"+trip.ID, map[string]string{"trip_id": trip.ID})
+				if code == http.StatusOK {
+					answered[trip.ID] = [2]any{detail["service_date"], detail["stops"].([]any)[0].(map[string]any)["departure_at"]}
+				}
+			}
+			assert.Equal(t, answered, listed, "route %s at %s", route.ID, now)
+		}
+	}
 }
 
 // TestCatalogRouteTrips_SaysWhichTripsRunFromFrequencies: the list gives a

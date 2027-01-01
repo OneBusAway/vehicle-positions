@@ -1513,7 +1513,13 @@ paths:
     get:
       tags: [gtfs]
       summary: List a route's trips on a service date
-      description: Requires a driver, admin or viewer bearer token.
+      description: |
+        With a `date`, the trips of that service date. With none, each trip's
+        run nearest now, on the service date `GET /api/v1/gtfs/trips/{trip_id}`
+        gives it with no `date`. For most of the day those are the runs of one
+        service date. Near midnight they can be of two, as each trip's own
+        `service_date` says. A trip that runs on neither is left out. Requires a
+        driver, admin or viewer bearer token.
       parameters:
         - $ref: '#/components/parameters/ServiceDateQuery'
       responses:
@@ -3183,7 +3189,8 @@ components:
         pattern: '^[0-9]{8}$'
       description: |
         GTFS service date as `YYYYMMDD`. Defaults to the schedule's current
-        service date.
+        service date, or near midnight to the day of each trip's run nearest
+        now.
     TripGTFSIDPath:
       name: trip_id
       in: path
@@ -4229,6 +4236,10 @@ components:
         service_date:
           type: string
           pattern: '^[0-9]{8}$'
+          description: |
+            The date asked for. With none, the current service date, which until
+            03:00 is the day before's, or the day of the next run once none of
+            that date's is still to finish. Each trip has its own.
         timezone:
           type: string
           description: IANA name the schedule's times are expressed in.
@@ -4239,7 +4250,7 @@ components:
 
     CatalogTripSummary:
       type: object
-      required: [id, headsign, short_name, block_id, direction_id, starts_at, ends_at, first_stop, last_stop, from_frequencies]
+      required: [id, headsign, short_name, block_id, direction_id, service_date, starts_at, ends_at, first_stop, last_stop, from_frequencies]
       properties:
         id:
           type: string
@@ -4254,6 +4265,10 @@ components:
         direction_id:
           type: [integer, 'null']
           description: Null when the schedule does not give one.
+        service_date:
+          type: string
+          pattern: '^[0-9]{8}$'
+          description: The service date starts_at and ends_at are on.
         starts_at:
           type: string
           format: date-time
