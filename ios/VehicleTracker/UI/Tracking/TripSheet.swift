@@ -28,7 +28,8 @@ struct TripSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting) {
+            if let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting,
+                                       reachedLastStop: session.reachedLastStop) {
                 TripBar(active: status.active, reports: status.reports, isEnding: session.phase.isEnding) { confirmEnd = true }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { peek = max(Self.minimumPeek, $0) }
                 ScrollViewReader { proxy in
@@ -45,7 +46,8 @@ struct TripSheet: View {
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 8)
                             StopList(trip: status.active.trip,
-                                     rows: StopRows.rows(stops: status.active.trip.stops, nextStopIndex: status.nextStopIndex, unfolded: unfolded),
+                                     rows: StopRows.rows(stops: status.active.trip.stops, nextStopIndex: status.nextStopIndex,
+                                                         unfolded: unfolded, reachedLastStop: status.reachedLastStop),
                                      vehicleName: status.vehicleName, vehicleStatus: status.vehicleRowStatus,
                                      vehicleTone: status.ring, strip: stripColors(for: status.active.trip.route),
                                      unfolded: $unfolded)

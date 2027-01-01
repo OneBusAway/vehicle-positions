@@ -121,7 +121,8 @@ private struct TrackingMap: View {
     let following: MapFollowing
 
     var body: some View {
-        let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting)
+        let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting,
+                                reachedLastStop: session.reachedLastStop)
         RouteMapView(trip: status?.active.trip, adherence: session.latest, ring: status?.ring ?? .neutral,
                      vehicleName: status?.vehicleName ?? "", coveredBottom: coveredBottom, framing: framing, following: following)
     }
@@ -143,7 +144,7 @@ private struct StatusArea: View {
         let vibrates = session.settings.vibratesOnProblem
         let asksToEnd = session.asksToEnd
         if let status = TripStatus(phase: session.phase, latest: session.latest, reporting: session.reporting,
-                                   reportsWaiting: waiting.count) {
+                                   reportsWaiting: waiting.count, reachedLastStop: session.reachedLastStop) {
             VStack(spacing: 8) {
                 if status.isSignedOut {
                     SignedOutCard { showingSignInAgain = true }

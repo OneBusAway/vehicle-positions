@@ -292,6 +292,11 @@ final class TripSession {
         }
     }
 
+    /// Whether the trip has come to its last stop, whether or not the driver
+    /// has said to keep going: the stop list then has every stop behind the
+    /// vehicle, and the status card only names the stop.
+    var reachedLastStop: Bool { activeTrip != nil && marks.contains(.reachedLastStop) }
+
     /// Whether Tracking asks to end the trip, which has come to its last stop.
     /// Not while an end is on its way.
     var asksToEnd: Bool {

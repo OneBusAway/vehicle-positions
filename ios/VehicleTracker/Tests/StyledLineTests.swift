@@ -19,6 +19,17 @@ import Testing
         #expect(fonts.last?.1 == "3rd Ave".bidiIsolated)
     }
 
+    @Test func aCardWithNoLabelNamesOnlyTheStop() {
+        let card = TripStatus.Card(tone: .onTime, symbol: "clock", answer: "On time",
+                                   label: "", emphasis: "3rd Ave", line2: "7:18 AM · 232 m")
+        let line = StatusCard.labelLine(card)
+
+        #expect(String(line.characters) == "3rd Ave".bidiIsolated)
+        let fonts = line.runs.map { ($0.font, String(line[$0.range].characters)) }
+        #expect(fonts.count == 1)
+        #expect(fonts.first?.0 == Font.title3.weight(.semibold))
+    }
+
     @Test func theProblemLineSetsOnlyWhatHappenedInTheHeadline() {
         let problem = TripStatus.Problem(kind: .noNetwork, symbol: "wifi.slash", what: "No connection",
                                          meaning: "Riders can't see you")

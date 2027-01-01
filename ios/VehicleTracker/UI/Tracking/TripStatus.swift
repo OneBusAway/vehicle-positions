@@ -126,6 +126,9 @@ struct TripStatus: Equatable {
     /// The next stop's place in the trip's stops, by id and sequence: a loop
     /// calls at the same stop twice. Nil before the first fix.
     let nextStopIndex: Int?
+    /// Whether the trip has come to its last stop: the stop list then has
+    /// every stop behind the vehicle, and the card only names the last stop.
+    let reachedLastStop: Bool
 
     var category: Category {
         Category(answer: answer, problem: problem?.kind, isSignedOut: isSignedOut)
@@ -148,14 +151,14 @@ struct TripStatus: Equatable {
     /// `reportsWaiting` is how many reports kept with no connection are young
     /// enough to upload (`ReportsWaiting.count`).
     init?(phase: TripSession.Phase, latest: Adherence?, reporting: TripSession.ReportingStatus,
-          reportsWaiting: Int = 0) {
+          reportsWaiting: Int = 0, reachedLastStop: Bool = false) {
         let active: ActiveTrip
         switch phase {
         case .active(let trip), .paused(let trip), .ending(let trip): active = trip
         case .signedOut, .idle, .starting: return nil
         }
         let vehicleName = active.vehicle.label.isEmpty ? active.vehicle.id : active.vehicle.label
-        let judged = Self.judge(latest, trip: active.trip, vehicleName: vehicleName)
+        let judged = Self.judge(latest, trip: active.trip, vehicleName: vehicleName, reachedLastStop: reachedLastStop)
         let isSignedOut = reporting == .authExpired
         let problem = isSignedOut ? nil : Self.problemKind(phase: phase, reporting: reporting).map(Self.line)
 
@@ -175,6 +178,7 @@ struct TripStatus: Equatable {
         nextStopIndex = latest.flatMap { judged in
             active.trip.stops.firstIndex { $0.id == judged.nextStop.id && $0.sequence == judged.nextStop.sequence }
         }
+        self.reachedLastStop = reachedLastStop
         self.isSignedOut = isSignedOut
         self.problem = problem
         reports = Self.reports(isSignedOut: isSignedOut, isEnding: phase.isEnding, problem: problem)
@@ -190,7 +194,7 @@ struct TripStatus: Equatable {
         var vehicleRowStatus: String?
     }
 
-    private static func judge(_ latest: Adherence?, trip: TripGeometry, vehicleName: String) -> Judgement {
+    private static func judge(_ latest: Adherence?, trip: TripGeometry, vehicleName: String, reachedLastStop: Bool) -> Judgement {
         guard let latest else {
             return waiting(trip: trip, vehicleName: vehicleName)
         }
@@ -208,7 +212,8 @@ struct TripStatus: Equatable {
             let spoken = answer == .offRoute ? TripStatusText.offRouteShort : text
             return Judgement(
                 answer: answer,
-                card: Card(tone: tone, symbol: symbol, answer: text, label: TripStatusText.next, emphasis: stop.name,
+                card: Card(tone: tone, symbol: symbol, answer: text,
+                           label: reachedLastStop ? "" : TripStatusText.next, emphasis: stop.name,
                            line2: time.map { TripStatusText.pair($0, distance) } ?? distance),
                 sentence: TripStatusText.spokenNextStop(spoken, name: stop.name, time: time, distance: spokenDistance),
                 vehicleRowStatus: row
