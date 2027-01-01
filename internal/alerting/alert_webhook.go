@@ -1576,6 +1576,19 @@ func (h *alertWebhook) deliverWithOutbox(p alertWebhookPayload, previousAttempts
 		}
 		if attempts == roundLimit {
 			if durable && attempts < maxAttempts {
+				// A transport attempt cut off by server shutdown has no HTTP
+				// response to honor. Release it for the next startup instead of
+				// persisting a backoff window that delays the post (#1660). A real
+				// 429/503 Retry-After received during shutdown keeps its wait.
+				if h.ctx.Err() != nil && postRes.status == 0 {
+					h.recordRetryDecision(budget, recordedKey, WebhookRetryDecisionCanceled, nil)
+					return webhookDeliveryResult{
+						attempts:       attempts,
+						err:            postRes.err,
+						attemptKey:     recordedKey,
+						metadataBudget: budget,
+					}
+				}
 				delay := max(postRes.retryAfter, h.retryDelay(attempts))
 				return webhookDeliveryResult{
 					attempts:       attempts,
@@ -1584,6 +1597,15 @@ func (h *alertWebhook) deliverWithOutbox(p alertWebhookPayload, previousAttempts
 					attemptKey:     recordedKey,
 					metadataBudget: budget,
 					retryAfter:     postRes.retryAfter,
+				}
+			}
+			if h.ctx.Err() != nil && postRes.status == 0 {
+				h.recordRetryDecision(budget, recordedKey, WebhookRetryDecisionCanceled, nil)
+				return webhookDeliveryResult{
+					attempts:       attempts,
+					err:            postRes.err,
+					attemptKey:     recordedKey,
+					metadataBudget: budget,
 				}
 			}
 			return webhookDeliveryResult{
