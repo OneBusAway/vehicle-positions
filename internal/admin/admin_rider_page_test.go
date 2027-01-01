@@ -84,6 +84,7 @@ func (f *recordingRideLister) ListRides(_ context.Context, status string, limit,
 }
 
 func (f *recordingRideLister) SearchRideHistory(_ context.Context, filters store.RideHistoryFilter) ([]store.Ride, error) {
+	f.calls = append(f.calls, fmt.Sprintf("history %+v", filters))
 	var matching []store.Ride
 	for _, ride := range f.rides {
 		if (filters.Status == "" || filters.Status == ride.Status) &&

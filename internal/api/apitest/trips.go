@@ -35,9 +35,11 @@ type FakeTripLister struct {
 	Trips    []model.TripSummary
 	Err      error
 	Captured model.TripFilter
+	Calls    int
 }
 
 func (f *FakeTripLister) ListTrips(_ context.Context, filter model.TripFilter) ([]model.TripSummary, error) {
+	f.Calls++
 	f.Captured = filter
 	if f.Err != nil {
 		return nil, f.Err

@@ -18,18 +18,10 @@ import (
 
 // TestListPages_ARefusedFilterKeepsThePage checks a filter a list refuses
 // leaves the admin on the page, with the menu, what they typed and the error,
-// and does not say the list is empty.
+// without querying the list or saying it is empty.
 func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 	ix := ridertest.PlainFixtureIndex(t)
 	ui := newTestAdminUI(t)
-	wireFakeVehicleStore(ui, newFakeVehicleStore(seedVehicles(3)...))
-	wireFakeUserStore(ui, newFakeUserStore(seedUsers(3)...), newFakeAssignmentStore())
-	ui.trips = &apitest.FakeTripLister{}
-	ui.auditLog = &apitest.FakeAuditLog{}
-	ui.clearedAlerts = &fakeClearedAlerts{}
-	ui.noticeStore = &fakeNoticeStore{}
-	rides := &recordingRideLister{}
-	ui.rider, ui.rides, ui.rideHistory = fakeRiderPageSource{status: enabledRiderStatus()}, rides, rides
 	ui.SetNotices(notices.NewBoard(nil, func() *rider.Index { return ix }))
 	mux := http.NewServeMux()
 	RegisterAdminUI(mux, ui)
@@ -76,9 +68,30 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			vehicles := newFakeVehicleStore(seedVehicles(3)...)
+			users := newFakeUserStore(seedUsers(3)...)
+			trips := &apitest.FakeTripLister{}
+			log := &apitest.FakeAuditLog{}
+			cleared := &fakeClearedAlerts{}
+			ended := &fakeNoticeStore{}
+			rides := &recordingRideLister{}
+			wireFakeVehicleStore(ui, vehicles)
+			wireFakeUserStore(ui, users, newFakeAssignmentStore())
+			ui.trips, ui.auditLog = trips, log
+			ui.clearedAlerts, ui.noticeStore = cleared, ended
+			ui.rider, ui.rides, ui.rideHistory = fakeRiderPageSource{status: enabledRiderStatus()}, rides, rides
+
 			// On a later page, which has a pager even with no rows.
 			w := requestAdminPage(t, mux, tt.path+"&page=2")
 			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Zero(t, vehicles.pageCalls, "ListVehiclesPage")
+			assert.Zero(t, users.pageCalls, "ListUsersPage")
+			assert.Zero(t, trips.Calls, "ListTrips")
+			assert.Empty(t, log.Asked, "ListAuditEntries")
+			assert.Zero(t, cleared.calls, "ListClearedAlerts")
+			assert.Zero(t, ended.searchCalls, "SearchEndedNotices")
+			assert.Empty(t, rides.calls, "ListRides or SearchRideHistory")
+
 			body := w.Body.String()
 			assert.Contains(t, body, `href="/admin/trips"`, "the menu is there")
 			assert.Equal(t, 1, strings.Count(body, `id="filter-error"`))
