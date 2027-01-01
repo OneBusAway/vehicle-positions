@@ -23,7 +23,7 @@
   map.on("zoomend", function () { requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.remove("is-zooming"); }); }); });
 
   var agencyTag = null, tagSig = "";
-  var routes = {}, routesOk = false, heads = {}, askedHeads = {}, trips = {};
+  var routes = Object.create(null), routesOk = false, heads = Object.create(null), askedHeads = Object.create(null), trips = Object.create(null);
   var markers = Object.create(null), last = null, filter = "all", picked = null, follow = false, listOpen = !phone.matches, lastOk = 0;
   var linkedVehicle = box.dataset.focusVehicle || null, linkedLabel = box.dataset.focusLabel;
   // emptyShut: the list was closed because nothing was reporting, not by the dispatcher.
@@ -52,7 +52,7 @@
   function agoText(s) { return s < 2 ? "just now" : ageText(s) + " ago"; }
   function isQuiet(v) { return ageOf(v) > QUIET; }
   // Open alerts by vehicle, from the alerts endpoint. Going quiet is seen here from the report's age; the others only the server knows.
-  var alertBy = {}, KIND = { not_moving: "Not moving", off_route: "Off route", not_started: "Not started", bunched: "Bunched" };
+  var alertBy = Object.create(null), KIND = { not_moving: "Not moving", off_route: "Off route", not_started: "Not started", bunched: "Bunched" };
   function alertOf(v) { var a = alertBy[v.vehicle_id]; return a && KIND[a.kind] ? a : null; }
   function needs(v) { return isQuiet(v) || !!alertOf(v); }
   function alertText(a) { return KIND[a.kind] + " " + ageText(a.duration_seconds); }
@@ -96,7 +96,7 @@
     routesAsking = true;
     VT.getJSON(GTFS + "/routes").then(function (d) {
       routesAsking = false;
-      routes = {};
+      routes = Object.create(null);
       d.routes.forEach(function (r) { r.hex = hex(r.color); routes[r.id] = r; });
       routesOk = true;
       chipSig = listSig = "";
@@ -280,7 +280,7 @@
 
   function chips(live) {
     var scoped = live.vehicles.filter(inAgency);
-    var host = $("map-chips"), attn = scoped.filter(needs).length, per = {};
+    var host = $("map-chips"), attn = scoped.filter(needs).length, per = Object.create(null);
     scoped.forEach(function (v) { var k = v.route_id || ""; per[k] = (per[k] || 0) + 1; });
     $("map-agency-empty").hidden = !live.count || scoped.length > 0;
     // A filter that no vehicle matches any more goes back to All, so the map never stands empty with vehicles on it.
@@ -309,7 +309,7 @@
   }
 
   /* The vehicle list: grouped by route, what needs attention first. Above 40 vehicles a route opens when asked. */
-  var closed = {};
+  var closed = Object.create(null);
   function rowText(v) {
     var q = isQuiet(v), a = q ? null : alertOf(v), hs = headsign(v);
     var occupancy = q ? "" : occupancyText(v), crowding = occupancy ? " · " + occupancy : "";
@@ -319,7 +319,7 @@
   }
   function list(live) {
     var scoped = live.vehicles.filter(inAgency);
-    var host = $("fleet-list"), groups = {}, keys = [], folds = scoped.length > 40;
+    var host = $("fleet-list"), groups = Object.create(null), keys = [], folds = scoped.length > 40;
     $("map-count").textContent = String(scoped.length);
     scoped.forEach(function (v) {
       var n = needs(v), key = v.route_id || "";
@@ -452,7 +452,7 @@
   // Its scheduled time in the agency's clock, as the trip page's Stops table gives it: leaving the stop, or reaching
   // it when it is the last. A trip run from frequencies.txt, whose stop times are only the pattern of its runs, and a
   // zone this browser does not know both give the name alone.
-  var clocks = {};
+  var clocks = Object.create(null);
   function due(t, s) {
     if (t.from_frequencies) return "";
     if (!(t.timezone in clocks)) {
@@ -619,7 +619,7 @@
     VT.getJSON(el.dataset.alertsUrl).then(function (a) {
       if (mine < alertsAnswered) return;
       alertsAnswered = mine;
-      var by = {};
+      var by = Object.create(null);
       a.alerts.forEach(function (x) { if (x.trip && !by[x.trip.vehicle_id]) by[x.trip.vehicle_id] = x; });
       alertBy = by;
       if (VT.alerts) VT.alerts(a);
