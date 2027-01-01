@@ -2209,15 +2209,21 @@ class ViewModelsTest {
             }
             assertNull(loadedRuns(vm).error)
             assertEquals(0, serviceController.startCount)
-            assertEquals(
-                listOf("/api/v1/gtfs/routes/R1/trips", "/api/v1/gtfs/trips/T1", "/api/v1/gtfs/routes/R1/trips?date=20260923"),
-                requestPaths(server),
-            )
+            assertEquals(3, server.requestCount)
 
             vm.onStartRun("T1")
             awaitCondition(description = "confirmed run started") { tripStarted(vm) }
             assertEquals("20260923", tripState.tripState.value!!.startDate)
-            assertEquals(listOf("/api/v1/gtfs/trips/T1", "/api/v1/trips/start"), requestPaths(server))
+            assertEquals(
+                listOf(
+                    "/api/v1/gtfs/routes/R1/trips",
+                    "/api/v1/gtfs/trips/T1",
+                    "/api/v1/gtfs/routes/R1/trips?date=20260923",
+                    "/api/v1/gtfs/trips/T1",
+                    "/api/v1/trips/start",
+                ),
+                requestPaths(server),
+            )
         }
     }
 
