@@ -29,6 +29,42 @@ import Testing
         #expect(status(secondsLate: -901) == .offSchedule, "beyond the server's early window")
     }
 
+    /// T1 with an 08:05 to 08:13 hold at ST2, and ST3 moved to 08:18.
+    private var heldTrip: TripGeometry {
+        var trip = TripFixtures.t1
+        trip.stops[1].departureAt = TripFixtures.at(8, 13)
+        trip.stops[2].arrivalAt = TripFixtures.at(8, 18)
+        trip.stops[2].departureAt = TripFixtures.at(8, 18)
+        return trip
+    }
+
+    @Test func onTimeDuringAScheduledHold() throws {
+        let held = try #require(AdherenceEvaluator(trip: heldTrip))
+        let cases: [(minute: Int, deviation: TimeInterval, status: AdherenceStatus)] = [
+            (5, 0, .onTime), (9, 0, .onTime), (13, 0, .onTime),
+            (3, -120, .early), (19, 360, .late),
+        ]
+        for c in cases {
+            let a = held.evaluate(TripFixtures.fix(lat: 47.6045, lon: -122.3300, at: TripFixtures.at(8, c.minute), speed: 0), previous: nil)
+            #expect(a.scheduleDeviation == c.deviation, "08:\(c.minute) at the stop")
+            #expect(a.status == c.status, "08:\(c.minute) at the stop")
+            #expect(a.nextStop.id == "ST3")
+        }
+    }
+
+    @Test func theHoldAppliesOnlyWithinTheStoppedAtDistance() throws {
+        let held = try #require(AdherenceEvaluator(trip: heldTrip))
+        func deviation(lat: Double) -> TimeInterval {
+            held.evaluate(TripFixtures.fix(lat: lat, lon: -122.3300, at: TripFixtures.at(8, 9)), previous: nil).scheduleDeviation
+        }
+        // About 20 m before and after ST2: inside the hold.
+        #expect(deviation(lat: 47.60432) == 0)
+        #expect(deviation(lat: 47.60468) == 0)
+        // About 40 m before and after: interpolated between the stops again.
+        #expect(abs(deviation(lat: 47.60414) - 264) <= 3)
+        #expect(abs(deviation(lat: 47.60486) + 264) <= 3)
+    }
+
     @Test func offRouteUsesThresholdPlusAccuracy() {
         // ~75 m east of the line: beyond 60 m with 5 m accuracy, within it with 20 m accuracy.
         let coarse = evaluator.evaluate(TripFixtures.fix(lat: 47.60225, lon: -122.3290, at: TripFixtures.at(8, 2, 30), accuracy: 20), previous: nil)
