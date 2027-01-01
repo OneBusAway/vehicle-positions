@@ -21,6 +21,11 @@ const (
 	// to the previous service day, so after-midnight trips keep yesterday's
 	// service date.
 	serviceDayCutoffHour = 3
+
+	// earlyStartLead is how long before its first departure a run on the next
+	// service day is already the one a driver or a rider means: as long as the
+	// day before's run may be late by default.
+	earlyStartLead = 90 * time.Minute
 	// shapeDistMaxFraction is the furthest along its shape a trip's last stop
 	// may sit for a unit to be believable. Slightly over 1 because rounding in
 	// the feed can put the final stop a hair past the end of the shape.
@@ -555,13 +560,18 @@ func (ix *Index) ServiceDateBegins(serviceDate string) (time.Time, error) {
 }
 
 // ServiceDateFor is ServiceDate narrowed to one trip: of the day before, the
-// calendar day, and (once its service anchor has started) the next day, the one
-// the trip runs on whose run, from first departure to last arrival, is nearest
-// now, with ties going to the earlier day. The 03:00 cutoff alone cannot say:
-// a trip on a daily calendar runs on both days, and its run in progress at
-// 00:32 is today's if it is scheduled at 00:30 but yesterday's if at 24:30,
-// while one scheduled at 27:30 is still yesterday's at 03:32; on a
-// spring-forward weekend, tomorrow's service day begins at 23:00 today.
+// calendar day, and the next day, the one the trip runs on whose run, from
+// first departure to last arrival, is nearest now, with ties going to the
+// earlier day. The 03:00 cutoff alone cannot say: a trip on a daily calendar
+// runs on both days, and its run in progress at 00:32 is today's if it is
+// scheduled at 00:30 but yesterday's if at 24:30, while one scheduled at 27:30
+// is still yesterday's at 03:32.
+//
+// The next day only counts from earlyStartLead before its run leaves: a driver
+// who starts the 00:30 run at 23:50 is on tomorrow's, not on the one that ended
+// this morning. It also counts once its service day has started, which is at
+// 23:00 today on a spring-forward weekend. The lead is not for a trip in
+// frequencies.txt, whose stop times do not say when its next run leaves.
 //
 // The day before only counts until runningLateGrace after its run's last
 // arrival, whatever the hour: a weekday trip looked up on Saturday morning
@@ -580,10 +590,11 @@ func (ix *Index) ServiceDateFor(trip *TripInfo, now time.Time) string {
 		if err != nil {
 			continue
 		}
-		if day.Equal(nextDay) && now.Before(dayStart) {
+		first, last := runSpan(trip, dayStart)
+		leavesSoon := !trip.InFrequencies() && first.Sub(now) <= earlyStartLead
+		if day.Equal(nextDay) && now.Before(dayStart) && !leavesSoon {
 			continue
 		}
-		first, last := runSpan(trip, dayStart)
 		if day.Equal(dayBefore) && now.After(last.Add(ix.runningLateGrace)) {
 			continue
 		}

@@ -206,7 +206,8 @@ func TestServiceDate_ThreeAMBoundary(t *testing.T) {
 // both the calendar day and the day before, so neither the 03:00 cutoff nor
 // the calendar day alone names the run in progress. A trip that ran the day
 // before but not today keeps the day before only while a late vehicle could
-// still be on that run; otherwise the date is one the caller refuses.
+// still be on that run; otherwise the date is one the caller refuses. A run
+// early the next day counts from 90 minutes before it leaves.
 func TestServiceDateFor_PicksTheNearestRun(t *testing.T) {
 	ix := fixtureIndexEditedFiles(t, map[string]string{
 		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
@@ -242,6 +243,13 @@ func TestServiceDateFor_PicksTheNearestRun(t *testing.T) {
 		{"27:30 daily run of the day before, after the cutoff", "LATE_DAILY", time.Date(2026, 9, 2, 3, 32, 0, 0, la), "20260901", true},
 		{"25:00 run of the day before", "T3", time.Date(2026, 9, 2, 1, 5, 0, 0, la), "20260901", true},
 		{"00:30 weekday run on Monday, Sunday has none", "EARLY_WEEKDAY", time.Date(2026, 9, 14, 0, 32, 0, 0, la), "20260914", true},
+		{"00:30 daily run, started before midnight", "EARLY_DAILY", time.Date(2026, 9, 1, 23, 50, 0, 0, la), "20260902", true},
+		{"00:30 daily run, 90 minutes before it leaves", "EARLY_DAILY", time.Date(2026, 9, 1, 23, 0, 0, 0, la), "20260902", true},
+		{"00:30 daily run, earlier than that", "EARLY_DAILY", time.Date(2026, 9, 1, 22, 59, 59, 0, la), "20260901", true},
+		{"00:30 weekday run, started on Sunday night", "EARLY_WEEKDAY", time.Date(2026, 9, 13, 23, 50, 0, 0, la), "20260914", true},
+		{"00:30 weekday run on Friday night, Saturday has none", "EARLY_WEEKDAY", time.Date(2026, 9, 11, 23, 50, 0, 0, la), "20260911", true},
+		{"25:00 run of today, before midnight", "T3", time.Date(2026, 9, 2, 23, 50, 0, 0, la), "20260902", true},
+		{"27:30 daily run of today, before midnight", "LATE_DAILY", time.Date(2026, 9, 2, 23, 50, 0, 0, la), "20260902", true},
 		{"daytime run later today, before the cutoff", "T1", time.Date(2026, 9, 2, 1, 0, 0, 0, la), "20260902", true},
 		{"no run on either day gives the calendar day", "T1", time.Date(2026, 9, 6, 10, 0, 0, 0, la), "20260906", false},
 		{"Friday's 08:00 run, Saturday mid-morning", "T1", time.Date(2026, 9, 12, 10, 0, 0, 0, la), "20260912", false},
@@ -258,6 +266,17 @@ func TestServiceDateFor_PicksTheNearestRun(t *testing.T) {
 			assert.Equal(t, tc.runs, ix.ActiveOn(trip, got), "whether the caller accepts the date")
 		})
 	}
+
+	// How early a run may be started does not follow how late one may be.
+	trip, ok := ix.Trip("EARLY_DAILY")
+	require.True(t, ok)
+	assert.Equal(t, "20260902", ix.WithLateGrace(0).ServiceDateFor(trip, time.Date(2026, 9, 1, 23, 50, 0, 0, la)))
+	assert.Equal(t, "20260901", ix.WithLateGrace(24*time.Hour).ServiceDateFor(trip, time.Date(2026, 9, 1, 22, 50, 0, 0, la)))
+
+	// In frequencies.txt the trip's stop times are only a pattern, often written
+	// from midnight: with a window to 22:00, a late run is still today's.
+	trip.frequencies = []gtfs.Frequency{{StartTime: 6 * time.Hour, EndTime: 22 * time.Hour, Headway: 10 * time.Minute, ExactTimes: gtfs.ScheduleBased}}
+	assert.Equal(t, "20260901", ix.ServiceDateFor(trip, time.Date(2026, 9, 1, 23, 50, 0, 0, la)))
 }
 
 func TestServiceDateFor_SpringForwardAnchorAlreadyPassed(t *testing.T) {
@@ -266,10 +285,13 @@ func TestServiceDateFor_SpringForwardAnchorAlreadyPassed(t *testing.T) {
 			"SUN,0,0,0,0,0,0,1,20260101,20261231\n",
 		"calendar_dates.txt": "service_id,date,exception_type\n",
 		"trips.txt": "route_id,service_id,trip_id,shape_id,trip_headsign,direction_id\n" +
-			"R1,SUN,T_SUN,S1,North,0\n",
+			"R1,SUN,T_SUN,S1,North,0\n" +
+			"R1,SUN,T_SUN_LATER,S1,North,0\n",
 		"stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled\n" +
 			stopTimeRow("T_SUN", "00:20:00", "ST1", 1, "0") +
-			stopTimeRow("T_SUN", "00:40:00", "ST3", 2, "1001"),
+			stopTimeRow("T_SUN", "00:40:00", "ST3", 2, "1001") +
+			stopTimeRow("T_SUN_LATER", "01:45:00", "ST1", 1, "0") +
+			stopTimeRow("T_SUN_LATER", "01:55:00", "ST3", 2, "1001"),
 	})
 	la := ix.Timezone()
 	trip, ok := ix.Trip("T_SUN")
@@ -278,8 +300,16 @@ func TestServiceDateFor_SpringForwardAnchorAlreadyPassed(t *testing.T) {
 	// On 2026-03-07 at 23:30 PST, Sunday 2026-03-08's ServiceDayStart (23:00 PST)
 	// has already begun because clocks spring forward at 02:00.
 	assert.Equal(t, "20260308", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 23, 30, 0, 0, la)))
-	// Before 23:00 PST Sunday's service anchor has not started yet.
-	assert.Equal(t, "20260307", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 22, 55, 0, 0, la)))
+	// Before 23:00 PST it has not, and the run, which leaves at 23:20 PST, only
+	// counts from 90 minutes before that.
+	assert.Equal(t, "20260308", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 21, 50, 0, 0, la)))
+	assert.Equal(t, "20260307", ix.ServiceDateFor(trip, time.Date(2026, 3, 7, 21, 49, 0, 0, la)))
+
+	// Once it has begun, a run further off than that counts too: this one leaves
+	// 100 minutes later.
+	later, ok := ix.Trip("T_SUN_LATER")
+	require.True(t, ok)
+	assert.Equal(t, "20260308", ix.ServiceDateFor(later, time.Date(2026, 3, 7, 23, 5, 0, 0, la)))
 }
 
 // TestWithLateGrace: the day before's run counts for as long after its last
