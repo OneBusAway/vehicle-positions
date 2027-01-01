@@ -14,9 +14,10 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /vehicle-positio
 
 FROM alpine:3.25
 RUN apk add --no-cache ca-certificates \
-    && addgroup -S vehicle-positions \
-    && adduser -S -D -H -G vehicle-positions vehicle-positions
+    && addgroup -S -g 10001 vehicle-positions \
+    && adduser -S -u 10001 -D -H -G vehicle-positions vehicle-positions
 COPY --from=build /vehicle-positions /usr/local/bin/vehicle-positions
-USER vehicle-positions
+# Numeric IDs let Kubernetes verify runAsNonRoot before starting the container.
+USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["vehicle-positions"]
