@@ -213,12 +213,12 @@ func TestAuditPage_Filters(t *testing.T) {
 	})
 
 	for query, want := range map[string]string{
-		"type=driver": "type must be vehicle, user, trip, api_key, session, notice or alert_webhook",
-		"id=v-12":     "id needs a type",
-		"actor=ops":   "actor must be a user id",
-		"actor=0":     "actor must be a user id",
-		"actor=-7":    "actor must be a user id",
-		"from=bad":    "from must be a date in YYYY-MM-DD form",
+		"type=driver": "Type must be vehicle, user, trip, api_key, session, notice or alert_webhook",
+		"id=v-12":     "ID needs a type",
+		"actor=ops":   "Actor must be a user id",
+		"actor=0":     "Actor must be a user id",
+		"actor=-7":    "Actor must be a user id",
+		"from=bad":    "From must be a date in YYYY-MM-DD form",
 	} {
 		t.Run("refuses "+query, func(t *testing.T) {
 			log := &apitest.FakeAuditLog{}
