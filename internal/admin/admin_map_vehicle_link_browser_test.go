@@ -111,3 +111,22 @@ func TestLiveMap_VehicleLinkWaitsForThatVehicle(t *testing.T) {
 		b.Until("the bus opens when it reports", `document.querySelector("#map-detail .veh-name")?.textContent === "bus-link" && document.querySelector("#map-target-missing").hidden`)
 	})
 }
+
+// A link to a vehicle that is reporting flies to it as soon as the first view
+// is up. The vehicle has to be drawn where it is as the map lands: it used to
+// glide there over the ten seconds after.
+func TestLiveMap_VehicleLinkDrawsTheVehicleInPlace(t *testing.T) {
+	b := admintest.OpenBrowser(t)
+	site, report := vehicleLinkSite(t)
+	report("bus-link")
+	b.Open(site, "/admin/map?vehicle_id=bus-link", admintest.MapProbe)
+	b.Until("the map has flown to the bus", `window.maps && maps[0].getZoom() === 15 && !probe.marked()`)
+
+	var off float64
+	b.Eval(`(() => {
+		const map = maps[0], at = map.latLngToContainerPoint([-1.29, 36.82]);
+		const box = map.getContainer().getBoundingClientRect(), marker = document.querySelector(".veh-icon").getBoundingClientRect();
+		return Math.hypot(marker.left + marker.width / 2 - box.left - at.x, marker.top + marker.height / 2 - box.top - at.y);
+	})()`, &off)
+	assert.Less(t, off, 5.0, "pixels between the marker and the bus")
+}

@@ -18,9 +18,14 @@
   // The map and its tiles are set up in maps.js, which the trip page shares.
   var map = VT.newMap(el);
   var box = map.getContainer();
-  // Leaflet runs its own 0.25 s marker transition while it zooms; the 10 s glide stands aside for it.
-  map.on("zoomstart", function () { box.classList.add("is-zooming"); });
-  map.on("zoomend", function () { requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.remove("is-zooming"); }); }); });
+  // Leaflet runs its own 0.25 s marker transition while it zooms; the 10 s glide stands aside for it, and comes back
+  // two frames after the zoom unless another has begun.
+  var zooms = 0;
+  map.on("zoomstart", function () { zooms++; box.classList.add("is-zooming"); });
+  map.on("zoomend", function () {
+    var mine = zooms;
+    requestAnimationFrame(function () { requestAnimationFrame(function () { if (mine === zooms) box.classList.remove("is-zooming"); }); });
+  });
 
   var agencyTag = null, tagSig = "";
   var routes = {}, routesOk = false, heads = {}, askedHeads = {}, trips = {};
