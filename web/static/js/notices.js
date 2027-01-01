@@ -14,7 +14,7 @@
 
   // Each stop of the schedule, from the list's options: the first is the stop whatever the route, the rest the
   // stop for one route alone.
-  var stops = {}, order = [];
+  var stops = Object.create(null), order = [];
   (list ? Array.prototype.slice.call(list.options) : []).forEach(function (o) {
     var id = o.dataset.stop, s = stops[id];
     if (!s) { s = stops[id] = { id: id, name: o.dataset.name, at: [Number(o.dataset.lat), Number(o.dataset.lon)], options: [] }; order.push(s); }
@@ -33,7 +33,7 @@
     var pick = make("div", "nt-pick"), help = document.getElementById("stops-help"), label = form.querySelector('label[for="stops"]');
     if (locked) { help.hidden = true; label.removeAttribute("for"); }
     else {
-      var named = {}, twice = {}, keys = {};
+      var named = Object.create(null), twice = Object.create(null), keys = Object.create(null);
       order.forEach(function (s) { if (named[s.name]) twice[s.name] = true; named[s.name] = true; });
       var names = make("datalist");
       names.id = "stop-names";
@@ -114,7 +114,7 @@
      the route's trips, asked for when the route is first chosen. */
   var mapEl = document.getElementById("notice-map"), note = document.getElementById("notice-covers");
   // shown is what the map was last moved to show: null before its first view, and when a line has come since.
-  var map, dots = {}, lines = {}, shown = null, fitted = false;
+  var map, dots = Object.create(null), lines = Object.create(null), shown = null, fitted = false;
   if (mapEl && typeof L !== "undefined" && VT.newMap && VT.getJSON && order.length) {
     map = VT.newMap(mapEl, { preferCanvas: true });
     document.getElementById("notice-in").addEventListener("click", function () { map.zoomIn(); });
