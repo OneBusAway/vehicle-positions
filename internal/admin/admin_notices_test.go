@@ -190,6 +190,45 @@ func TestNoticeAxis_DaysAreTheClocksDays(t *testing.T) {
 	assert.True(t, axis.days(now)[1].Today)
 }
 
+// TestNoticeAxis_DaysAcrossASkippedMidnight holds the axis's labels and
+// Today to the civil dates when the page's zone skips a day's midnight:
+// America/Santiago moves the clocks from 00:00 to 01:00 on 5 September 2027,
+// so time.Date on that day lands on the 4th at 23:00 and stepping the axis
+// from its start would label it Sat 4 twice and lose the 5th.
+func TestNoticeAxis_DaysAcrossASkippedMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+	open := func(day int) time.Time { return time.Date(2027, 9, day, 12, 0, 0, 0, loc) }
+	labels := func(texts ...string) []noticeAxisDay {
+		days := make([]noticeAxisDay, len(texts))
+		for i, text := range texts {
+			days[i] = noticeAxisDay{Text: text, Today: i == 1}
+		}
+		return days
+	}
+	cases := []struct {
+		name string
+		now  time.Time
+		want []noticeAxisDay
+	}{
+		{"opened on 3 Sep", open(3), labels("Thu 2", "Fri 3", "Sat 4", "Sun 5", "Mon 6", "Tue 7", "Wed 8", "Thu 9")},
+		{"opened on 4 Sep", open(4), labels("Fri 3", "Sat 4", "Sun 5", "Mon 6", "Tue 7", "Wed 8", "Thu 9", "Fri 10")},
+		{"opened on 5 Sep", open(5), labels("Sat 4", "Sun 5", "Mon 6", "Tue 7", "Wed 8", "Thu 9", "Fri 10", "Sat 11")},
+		{"opened on 6 Sep", open(6), labels("Sun 5", "Mon 6", "Tue 7", "Wed 8", "Thu 9", "Fri 10", "Sat 11", "Sun 12")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			axis := newNoticeAxis(tc.now, loc)
+			assert.Equal(t, tc.want, axis.days(tc.now))
+		})
+	}
+
+	// The day whose midnight the clocks skip starts when the new offset does.
+	axis := newNoticeAxis(open(6), loc)
+	assert.Equal(t, time.Date(2027, 9, 5, 1, 0, 0, 0, loc), axis.start)
+	assert.Equal(t, time.Date(2027, 9, 13, 0, 0, 0, 0, loc), axis.end)
+}
+
 func TestNoticeTimesInWords(t *testing.T) {
 	end := noticeAt(9, 18, 0)
 	sameDay := noticeAt(12, 14, 0)

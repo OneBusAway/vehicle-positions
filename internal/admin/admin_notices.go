@@ -98,14 +98,34 @@ type noticeAxisDay struct {
 // yesterday's midnight.
 type noticeAxis struct {
 	start, end time.Time
+	// first is the civil date of the axis's first day, held at UTC midnight
+	// so that adding days lands on dates rather than on the clock's hours,
+	// which a zone can skip or repeat.
+	first time.Time
+	loc   *time.Location
 }
 
 func newNoticeAxis(now time.Time, loc *time.Location) noticeAxis {
 	y, m, d := now.In(loc).Date()
 	return noticeAxis{
-		start: time.Date(y, m, d-1, 0, 0, 0, 0, loc),
-		end:   time.Date(y, m, d-1+noticeAxisDays, 0, 0, 0, 0, loc),
+		start: civilDayStart(y, m, d-1, loc),
+		end:   civilDayStart(y, m, d-1+noticeAxisDays, loc),
+		first: time.Date(y, m, d-1, 0, 0, 0, 0, time.UTC),
+		loc:   loc,
 	}
+}
+
+// civilDayStart is the first instant of the civil date y-m-d on loc's clock.
+// Where the zone skips that date's midnight (clocks move forward across it),
+// time.Date gives the day before, so the day starts when the new offset does.
+func civilDayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	want := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	if ty, tm, td := t.Date(); ty != want.Year() || tm != want.Month() || td != want.Day() {
+		_, end := t.ZoneBounds()
+		return end
+	}
+	return t
 }
 
 // at is how far along the axis t falls, a percentage kept within it.
@@ -115,12 +135,12 @@ func (a noticeAxis) at(t time.Time) float64 {
 }
 
 func (a noticeAxis) days(now time.Time) []noticeAxisDay {
-	loc := a.start.Location()
-	today := now.In(loc).YearDay()
+	ny, nm, nd := now.In(a.loc).Date()
 	days := make([]noticeAxisDay, 0, noticeAxisDays)
 	for i := range noticeAxisDays {
-		day := a.start.AddDate(0, 0, i)
-		days = append(days, noticeAxisDay{Text: day.Format("Mon 2"), Today: day.YearDay() == today})
+		day := a.first.AddDate(0, 0, i)
+		y, m, d := day.Date()
+		days = append(days, noticeAxisDay{Text: day.Format("Mon 2"), Today: y == ny && m == nm && d == nd})
 	}
 	return days
 }
@@ -271,7 +291,7 @@ func joinWords(words []string) string {
 
 func newNoticeRow(p *notices.Posting, ix *rider.Index, axis noticeAxis, now time.Time) noticeRow {
 	n := p.Notice
-	loc := axis.start.Location()
+	loc := axis.loc
 	row := noticeRow{
 		ID:     n.ID,
 		URL:    noticeEditURL(n.ID),
