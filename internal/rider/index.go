@@ -980,6 +980,26 @@ func stopTimesAlong(stopTimes []gtfs.ScheduledStopTime, shape *ShapeGeom, shapeE
 
 	scale, useDist := shapeDistScale(sorted, shape.Length, shapeEnd)
 	useDist = useDist && shapeDist
+	out := placeStopTimes(sorted, shape, scale, useDist, nil)
+	if !startsInOrder(out) {
+		// The nearest pass put the first stop after the second: a loop's terminal
+		// nearer its closing leg. Look for it from the start of the shape.
+		start := 0.0
+		if fromStart := placeStopTimes(sorted, shape, scale, useDist, &start); startsInOrder(fromStart) {
+			return fromStart
+		}
+	}
+	return out
+}
+
+// startsInOrder reports whether the first stop is not placed after the second.
+func startsInOrder(stops []StopTimeInfo) bool {
+	return len(stops) < 2 || stops[0].AlongShape <= stops[1].AlongShape
+}
+
+// placeStopTimes does the placing for stopTimesAlong. The first stop is looked for
+// from hint, or at the nearest pass of the shape when hint is nil.
+func placeStopTimes(sorted []gtfs.ScheduledStopTime, shape *ShapeGeom, scale float64, useDist bool, hint *float64) []StopTimeInfo {
 	out := make([]StopTimeInfo, 0, len(sorted))
 	for i, st := range sorted {
 		pos, located := stopPos(st.Stop)
@@ -990,7 +1010,6 @@ func stopTimesAlong(stopTimes []gtfs.ScheduledStopTime, shape *ShapeGeom, shapeE
 		case located:
 			// Hinting with the previous stop keeps repeated stops on a loop
 			// from snapping back to the shape's first pass.
-			var hint *float64
 			if i > 0 {
 				previous := out[i-1].AlongShape
 				hint = &previous
