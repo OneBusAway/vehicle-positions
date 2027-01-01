@@ -55,7 +55,7 @@ func TestListPages_ARefusedFilterKeepsThePage(t *testing.T) {
 			[]string{`value="` + long + `" aria-label="Search users"` + invalid, `name="role" value="driver"`}, "No account matches"},
 		{"trips search", "/admin/trips?status=active&q=" + long, tooLong,
 			[]string{`value="` + long + `" aria-label="Search trips"` + invalid, `name="status" value="active"`}, "Nothing fits"},
-		{"trips route", "/admin/trips?route_id=" + longRoute, fmt.Sprintf("route_id must be at most %d characters", model.MaxTripFieldLength),
+		{"trips route", "/admin/trips?route_id=" + longRoute, fmt.Sprintf("Route ID must be at most %d characters", model.MaxTripFieldLength),
 			[]string{`value="` + longRoute + `" aria-label="Route ID"` + invalid}, "No trip matches"},
 		{"trips dates", "/admin/trips?q=dana&from=2026-12-30&through=2026-12-01", "Through must be on or after From",
 			[]string{`value="dana" aria-label="Search trips" style=`, `name="from" type="date" value="2026-12-30">`, `name="through" type="date" value="2026-12-01"` + invalid}, "Nothing fits"},
